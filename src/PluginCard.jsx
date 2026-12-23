@@ -2,23 +2,29 @@
 
 import { useId } from 'react'
 import PluginIcon from './PluginIcon.jsx'
+import { useConsole } from './state/console.jsx'
+import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
 import Toggle from './Toggle.jsx'
-import { entryState, notSandboxed, pluginTitle } from './plugins.js'
+import { entryState, installedAppId, marketplaceName, notSandboxed, pluginTitle } from './plugins.js'
 
 export function PluginCard({ entry, onInstall, onInspect, enablement, showSource = false }) {
   const id = useId()
+  const { plugins } = useConsole()
   if (!entry) return null
+  // Waiting for a newer RMA is said in the plugin's details only.
+  const blocked = needsNewerApp(entry) ? null : blockedUpdateNote(entry)
 
   const displayName = pluginTitle(entry.display_name ?? entry.name ?? '')
   const state = entryState(entry)
   const isNotSandboxed = Boolean(entry.not_sandboxed) || notSandboxed(entry)
-  const source = showSource && (entry.marketplace || entry.from || entry.author)
+  const source = showSource && (marketplaceName(entry.marketplace) || entry.from || entry.author)
   const canToggle = Boolean(entry.id && enablement?.set) && typeof entry.installed?.enabled === 'boolean'
   const toggleError = enablement?.error?.id === entry.id ? enablement.error?.message : null
   const describedBy = [
     entry.description && `${id}-description`,
     source && `${id}-source`,
     isNotSandboxed && `${id}-warning`,
+    blocked && `${id}-blocked`,
   ].filter(Boolean).join(' ') || undefined
 
   return (
@@ -31,18 +37,23 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
         aria-describedby={describedBy}
         onClick={() => onInspect?.(entry)}
       >
-        <PluginIcon name={displayName} id={entry.id} category={entry.category} icon={entry.icon_data_url} size={36} />
+        <PluginIcon name={displayName} id={entry.id} category={entry.category} icon={entry.icon_data_url} harness={installedAppId(plugins, entry.id)} size={36} />
         <span className="pg-card-body">
           <span className="pg-card-name" id={id}>{displayName}</span>
           {entry.description && (
             <span className="pg-card-desc" id={`${id}-description`}>{entry.description}</span>
           )}
-          {(source || isNotSandboxed) && (
+          {(source || isNotSandboxed || blocked) && (
             <span className="pg-card-meta">
               {source && <span className="pg-card-meta-text" id={`${id}-source`}>{source}</span>}
               {isNotSandboxed && (
                 <span className="pg-chip pg-warn" id={`${id}-warning`} title="Runs as you, not sandboxed">
                   Not sandboxed
+                </span>
+              )}
+              {blocked && (
+                <span className="pg-card-meta-text" id={`${id}-blocked`} title={blocked}>
+                  Update cannot be installed
                 </span>
               )}
             </span>
@@ -83,8 +94,8 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
           <span className="pg-card-status pg-card-status--installed">Installed</span>
         )}
         {state === 'unavailable' && (
-          <span className="pg-card-status" title={entry.why_not || undefined}>
-            Can&apos;t install
+          <span className="pg-card-status" title={unavailableNote(entry) ?? undefined}>
+            {needsNewerApp(entry) ? 'Needs a newer RMA' : 'Can\u2019t install'}
           </span>
         )}
       </div>

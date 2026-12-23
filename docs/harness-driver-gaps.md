@@ -11,6 +11,14 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-22
+
+| Item | Now |
+|---|---|
+| G3 (Pi MCP) | Pi 0.99.0 and later now gets the chat's `mcp_servers` and `allowed_tools`, through an extension RMA writes and loads with `-e` (`openremote-pi/src/mcp-extension.js`). It asks before any tool of those servers that is neither marked read only nor in `allowed_tools`, so `@`-mentions work. Hand-added servers are registered as `rma-<id>` so a server of the same name in the user's `mcp.json` stays untouched and ungated; RMA's own keeps the name `openremote` and gets a 670 s tool time limit. A Pi team worker is still briefed with `rma-cli team`, because nobody is there to answer the question `agents_act` would raise. Pi's `plugin_dirs` are still not read. |
+
+---
+
 ## Status on 2026-12-19
 
 | Item | Now |

@@ -112,6 +112,7 @@ fn core_schemas() -> Value {
                     "items": { "$ref": "#/components/schemas/Harness" }
                 },
                 "commands_rev": { "type": "integer", "minimum": 0 },
+                "plugins_rev": { "type": "integer", "minimum": 0 },
                 "chat_app_switch": { "type": "boolean" },
                 "integration_level": {
                     "type": "string",
@@ -125,6 +126,10 @@ fn core_schemas() -> Value {
             "properties": {
                 "id": { "type": "string" },
                 "name": { "type": "string" },
+                "icon_data_url": {
+                    "type": "string",
+                    "description": "A plugin App's own mark as a data URL (image/svg+xml or image/png), shown as an image. Absent when the plugin ships none that can be used."
+                },
                 "path": { "type": ["string", "null"] },
                 "version": { "type": ["string", "null"] },
                 "available": { "type": "boolean" },

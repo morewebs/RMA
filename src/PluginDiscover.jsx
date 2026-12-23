@@ -1,6 +1,6 @@
 // Plugins > Discover: every plugin the marketplaces offer,
 // read from their cached catalogs. Opening it fetches any catalog over a
-// day old - nothing refreshes in the background.
+// day old.
 
 import { useAnchoredPicker } from './use-anchored-picker.js'
 import SearchResetButton from './SearchResetButton.jsx'
@@ -23,6 +23,7 @@ import {
   entriesWithSharedTitles,
   groupEntriesByCategory,
   isStale,
+  marketplaceName,
   searchEntries,
 } from './plugins.js'
 import { errorCopy } from './error-copy.js'
@@ -203,10 +204,10 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
           {...menus.trigger('market')}
           data-filtered={Boolean(market) || undefined}
           aria-label="Marketplace"
-          aria-description={market || undefined}
-          title={market || undefined}
+          aria-description={marketplaceName(market) || undefined}
+          title={marketplaceName(market) || undefined}
         >
-          <span>{market || 'Marketplace'}</span>
+          <span>{marketplaceName(market) || 'Marketplace'}</span>
           <CaretDown size={11} aria-hidden="true" />
         </button>
         {menus.isOpen('market') && (
@@ -215,7 +216,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             searchPlaceholder="Search marketplaces"
             items={[
               { id: '', name: 'All marketplaces' },
-              ...on.map((m) => ({ id: m.name, name: m.name })),
+              ...on.map((m) => ({ id: m.name, name: marketplaceName(m.name) })),
             ]}
             groups={null}
             selectedId={market}
@@ -243,7 +244,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             <div className="pg-error-card-main">
               <Warning size={16} weight="bold" className="pg-error-icon" />
               <div className="pg-error-content">
-                <h4 className="pg-error-title">Couldn&apos;t refresh {refreshError.name}</h4>
+                <h4 className="pg-error-title">Couldn&apos;t refresh {marketplaceName(refreshError.name)}</h4>
                 <p className="pg-error-msg">{refreshError.message}</p>
               </div>
             </div>
@@ -267,7 +268,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
               <div className="pg-error-card-main">
                 <Warning size={16} weight="bold" className="pg-error-icon" />
                 <div className="pg-error-content">
-                  <h4 className="pg-error-title">Couldn&apos;t refresh {m.name}</h4>
+                  <h4 className="pg-error-title">Couldn&apos;t refresh {marketplaceName(m.name)}</h4>
                   <p className="pg-error-msg">{m.error}</p>
                 </div>
               </div>
@@ -383,7 +384,8 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
 
       {inspectedEntry && (
         <PluginDetailModal
-          entry={inspectedEntry}
+          // As the catalog has it now: it can change while this is open.
+          entry={all.find((e) => e.id === inspectedEntry.id) ?? inspectedEntry}
           onClose={() => setInspectedEntry(null)}
           onInstall={onInstall}
         />

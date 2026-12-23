@@ -14,7 +14,10 @@ use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId};
 use openremote_harness::CommandCatalog;
 use serde::Serialize;
 
-use super::{Supervisor, SupervisorError, lock_recovering, now_ms, store_error};
+use super::{
+    Supervisor, SupervisorError, ToolMoment, ToolPhase, lock_recovering, now_ms, store_error,
+    tells_of_tools,
+};
 
 /// Why a plugin's command or agent is shown but can't be picked.
 const NOT_HERE: &str = "needs a harness that runs plugins";
@@ -197,10 +200,41 @@ impl Supervisor {
         servers
     }
 
+    /// What the chat's App runs around each tool call, while a plugin that
+    /// rides the chat wants to know of them. None for an App with no wire for
+    /// it, and for Codex on a ChatGPT plan, which runs without tools.
+    pub(super) fn tool_hook_for(
+        &self,
+        id: &SessionId,
+        harness: &str,
+        on_plan: bool,
+    ) -> Option<openremote_harness::ToolHook> {
+        if !tells_of_tools(harness, on_plan) || !self.turn_hooks.get()?.wants_tools(id) {
+            return None;
+        }
+        let controls = self.controls.get()?;
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        Some(openremote_harness::ToolHook {
+            command: controls.exe.to_string_lossy().into_owned(),
+            args: vec![
+                "chat-hook".into(),
+                "--app".into(),
+                harness.into(),
+                "--session".into(),
+                id.to_string(),
+                "--port".into(),
+                controls.port.to_string(),
+                "--data-dir".into(),
+                data_dir.to_string_lossy().into_owned(),
+            ],
+        })
+    }
+
     /// The tools a chat runs without asking: OpenRemote's read-only browser,
     /// team, mention, and plugin-schema inspection tools, named as its MCP
-    /// server's tools.
-    pub(super) fn allowed_tools(&self, harness: &str) -> Vec<String> {
+    /// server's tools. In Grok, which cannot ask, also the ones plugins mark
+    /// read-only.
+    pub(super) fn allowed_tools(&self, id: &SessionId, harness: &str) -> Vec<String> {
         if self.integration_level().is_direct() {
             return Vec::new();
         }
@@ -213,10 +247,25 @@ impl Supervisor {
                 "mcp__openremote__{}",
                 crate::plugin_runtime::catalog::INFO_TOOL
             ));
+            if let Some(hooks) = self.turn_hooks.get().filter(|_| harness == "grok") {
+                let reading = hooks.reading_tools(id);
+                names.extend(reading.iter().map(|n| format!("mcp__openremote__{n}")));
+            }
             allowed_for(harness, names)
         } else {
             Vec::new()
         }
+    }
+
+    /// Whether Grok would end the turn at this call. In these modes it asks
+    /// before every MCP tool it is not told to allow, and nobody can answer.
+    pub(super) fn grok_would_stop(&self, id: &SessionId, call: &ToolMoment) -> bool {
+        let name = call.tool["name"].as_str().unwrap_or_default();
+        call.phase == ToolPhase::Start
+            && name.starts_with("mcp__openremote__")
+            && matches!(call.mode.as_deref(), Some("default" | "plan"))
+            && self.session(id).is_ok_and(|s| s.harness == "grok")
+            && !self.allowed_tools(id, "grok").iter().any(|n| n == name)
     }
 
     /// What `/` and `@` offer for a chat on `harness` in `workspace`.

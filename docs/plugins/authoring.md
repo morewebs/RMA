@@ -94,6 +94,7 @@ installs and runs those too (its runtime is shown as "Claude plugin").
 | `api` | yes | `1`. |
 | `name` | yes, here or in `.claude-plugin/plugin.json` | Lowercase letters, digits and dashes, up to 64. Not a built-in harness's id. |
 | `version` | no | Shown at install; updates compare it. |
+| `requires` | no | Feature words the host must have (below). |
 | `description` | no | One line, shown at install. |
 | `runtime` | yes | `process`, `wasm`, `js` or `content` (below). |
 | `entry` | when it contributes something that runs | What it runs (below). |
@@ -106,11 +107,31 @@ refused with a message that names it, and a `contributes` kind this
 OpenRemote doesn't know is refused rather than ignored, so the user always
 sees everything a plugin adds before approving it.
 
+### requires
+
+A plugin that depends on something an older RMA lacks names it:
+
+```json
+"requires": ["turn_hooks"]
+```
+
+| Word | What the host has |
+|---|---|
+| `turn_hooks` | Turn hooks (`contributes.hooks`): `turn_start` and `turn_end`. |
+| `tool_hooks` | Tool hooks as well: `session_start`, `tool_start` and `tool_end`. |
+| `harness_icon` | A harness plugin's own mark (`harness.icon`). |
+
+A host that does not know a word refuses the plugin at review, saying it needs
+a newer RMA and naming the word. So does a value that is not a list of words.
+Leave the field out when there is nothing to require. An icon is cosmetic, so
+a plugin does not require `harness_icon` just to have one. An RMA from before
+`requires` existed ignores the field.
+
 ### Runtimes
 
 - **`process`**: a program in the plugin's folder that OpenRemote starts
   and talks to over stdio ([protocol.md](protocol.md)). It can give agents
-  tools and answer its own views. It **runs as you, not sandboxed**, and
+  tools, answer its own views and take part in chats' turns. It **runs as you, not sandboxed**, and
   the install screen says so. It gets a cleared environment (only the
   variables protocol.md lists), so it can't count on whatever the daemon
   was started with. A harness driver (the `harness` block) is different:
@@ -128,8 +149,8 @@ sees everything a plugin adds before approving it.
 ### entry
 
 An entry is needed only when the plugin contributes something that runs:
-a process plugin's tools, views or composer buttons, a wasm plugin's
-tools. A harness plugin's driver is named by its `harness` block, not by
+a process plugin's tools, views, composer buttons or turn hooks, a wasm
+plugin's tools. A harness plugin's driver is named by its `harness` block, not by
 `entry`.
 
 - A **process** plugin's entry is its program:
@@ -175,8 +196,9 @@ What a plugin may do, approved by the user at install, in these words:
 
 Some powers come with what a plugin is, and are shown like the rest
 without being listed: a process plugin runs programs, a harness block runs
-programs, a plugin with agent tools has `agent_tools`, and a Claude Code
-plugin's hooks and MCP servers run programs.
+programs, a plugin with agent tools has `agent_tools`, a plugin with turn
+hooks has `read_chats`, and a Claude Code plugin's hooks and MCP servers
+run programs.
 
 **Powers come only from the install review.** What the user approved is
 written into the plugin's install record, and every check reads the
@@ -203,7 +225,8 @@ user decides on what you say.
 
 ### contributes
 
-`contributes` takes `tools`, `composer_inputs`, `views` and `settings`.
+`contributes` takes `tools`, `composer_inputs`, `views`, `settings` and
+`hooks`.
 A harness is not a contribution: `contributes.harnesses` is refused, and
 the plugin's `harness` block is the one place a harness is declared (the
 review still lists it under what the plugin adds).
@@ -234,7 +257,8 @@ Tools a chat's agent can call. Process and wasm plugins.
 - `input_schema`: a JSON Schema object (MCP's `inputSchema` spelling
   reads too).
 - `read_only`: the tool only reads. The agent sees it as MCP's
-  read-only hint; it never skips the chat's own approval.
+  read-only hint. In Grok and Pi such a tool runs without a question, so mark
+  only a tool that changes nothing. Elsewhere the chat asks as it always does.
 - `timeout_secs`: 1 to 600; 120 when left out.
 
 At install review, a plugin may declare at most **16 agent tools**, each
@@ -248,6 +272,62 @@ a process plugin starts at its first call. Every chat on the machine gets
 a Global or Machine plugin's tools; a chat in a project gets that
 project's too. Two installed plugins with the same name can't both offer
 tools to the same chats: the second install is refused.
+
+#### hooks
+
+Moments of a chat the plugin's program is told of. Process plugins
+only: a WASM or JavaScript plugin that declares one is refused.
+
+```json
+"contributes": {"hooks": ["turn_start", "turn_end"]}
+```
+
+| Hook | What it lets the plugin do | The review says |
+|---|---|---|
+| `turn_start` | Read a message before the App gets it, and add up to 4,000 characters of context to it. The chat's transcript does not show what was added. | Reads each message before the App gets it, and can add text to it that the chat does not show |
+| `turn_end` | Get what was written and what the agent replied once the turn closes. | Gets what was written and what the agent replied after each turn |
+| `session_start` | Add up to 4,000 characters of context as a conversation begins, is cleared or is compacted. | Can add text the chat does not show when a conversation begins or is compacted |
+| `tool_start` | See a tool call before it runs, and stop it with a reason the agent reads. | Sees each tool the agent is about to use, and can stop it |
+| `tool_end` | Read a tool's output, and give the agent other words in its place or beside it. The chat still shows the user the tool's own output. | Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show |
+
+- These are words written in the chat by the user, and also messages other
+  agents send it (`origin` says which).
+- Declaring a hook implies the `read_chats` power. The review lists each
+  hook, and an update that adds one marks it as new. A command plugin's
+  rebuild that adds one is not swapped in.
+- An entry is required. A plugin may contribute hooks and nothing else.
+- A Global or Machine plugin hears every chat on the machine; a project's
+  plugin hears that project's chats.
+- Do not count on context arriving: all plugins together have 8 seconds
+  at `turn_start`, and a late reply is dropped.
+
+The last three (the tool hooks) work in Claude Code, Codex, OpenCode, Pi
+(0.99.0 and later) and Grok. Antigravity does not give its hooks a tool's
+output and Codex on a ChatGPT plan takes none, so a plugin hears of no tool
+calls there. Grok runs the hooks from an agent file RMA writes for the chat.
+When the user has a default agent of their own in Grok (`[agent]` in its config
+or `GROK_AGENT`), RMA adds the hooks to a copy of it. It leaves the agent alone
+when it cannot tell which file Grok would use (a project has an agent of that
+name too, an organization's `managed_config.toml` or `requirements.toml` names
+one, or the `[agent]` table is not plain `name = "..."` lines) or when the
+agent's settings hold more than a name, a description, a prompt mode and a
+model. Tool hooks and plugins' tools are then off in that user's Grok chats.
+
+A Grok chat cannot ask the user: a call that needs a question ends the turn. So
+a plugin's tool that is not `read_only` runs there only in the auto and bypass
+permission modes. In the others RMA stops the call, even when a rule of the
+user's own in Grok allows it, and tells the agent to go on with its other tools.
+
+No hook can approve a call: one a plugin says nothing about asks the user
+whatever it would have asked. A chat that is already open gets the hooks with
+its next message.
+
+None of these are Claude Code hooks, which go in the plugin's `hooks/` folder
+and reach Claude chats only. [protocol.md](protocol.md#turn-hooks) has the
+requests and their limits.
+
+An OpenRemote that does not know `contributes.hooks` refuses the plugin at
+review.
 
 #### composer_inputs
 
@@ -385,6 +465,53 @@ Discover can show it before anyone installs:
 
 The install still reads and checks the plugin itself, and the review
 shows what the plugin says, not what the catalog says.
+
+Mirror the plugin's `requires` as `metadata.openremote.requires`. A host that
+lacks one of the words lists the entry as not installable, with that reason,
+and does not offer an update to it: the installed copy keeps working.
+
+### Updates
+
+A plugin installed from OpenRemote's own marketplace, for one machine or for
+every device, updates itself. The daemon refreshes that catalog shortly after
+it starts and every few hours, with or without a console open. Plugins from
+other marketplaces, from a folder, a git repository or an archive, and a
+project's copies never update themselves: the user reviews each update.
+
+A new version goes in without a review only when it asks for nothing new over
+what the user approved. It waits for the review if any of these is true:
+
+- it names a power or a turn hook the installed copy lacks, or changes its
+  `runtime`;
+- it marks a tool `read_only` that was not before, or adds a composer button;
+- it adds a Claude Code part, or adds or changes a hook, an MCP or language
+  server, a monitor, the plugin's `settings.json`, or an `allowed-tools`,
+  `tools`, `hooks`, `mcpServers` or `permissionMode` line in the front matter
+  of a Markdown file;
+- it takes a limit off a Markdown file: drops its `tools` line or widens the
+  list, removes a `disallowedTools` entry, or leaves a `permissionMode` such
+  as `plan`;
+- it adds, removes or renames an App, or lets its App do more (`mcp`, a new
+  permission word, another default permission);
+- it needs a setting the user has not filled in, or a saved value no longer
+  fits;
+- a secret would go elsewhere: its `sendTo` changes, it stops being a
+  secret, or, where the plugin has a secret, the value another setting has for
+  this user changes or a new setting brings an address;
+- it is made by a command, or this computer requires SHA-256 pins and the
+  entry names none.
+
+An older version than the installed one is never put back. The daemon compares
+what a plugin declares, not what its code does. It waits
+while the plugin is in use (a chat on its App, a call into it, a program that
+has spoken in the last 15 minutes, or a Claude turn under way for a plugin
+with Claude Code parts) and tries again later. A failed update leaves the
+installed copy. The plugin stays on or off as it was, and keeps its settings,
+secrets and captured model catalog.
+
+A console that is open takes the new pages without going blank: a view
+switches once its new page has drawn and the user is not in the old one, and
+a composer button's page once the button is at rest (`idle`).
 
 ## Plugins written for a sibling layout
 

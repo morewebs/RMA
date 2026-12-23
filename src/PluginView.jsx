@@ -3,7 +3,7 @@
 // own sandboxed frame; when the plugin is off, gone, or the list is still on
 // its way, the pane says so plainly.
 
-import { PluginFrame, usePlugins } from './plugins-host.jsx'
+import { LivePluginFrame, usePlugins } from './plugins-host.jsx'
 import { viewShown } from './plugin-runtime.js'
 
 export default function PluginView({ viewKey }) {
@@ -24,14 +24,12 @@ export default function PluginView({ viewKey }) {
     return <div className="cv-none">{info.record.name} belongs to one project. Open it from that project&apos;s chats.</div>
   }
   return (
-    <div className="plg-view">
-      <PluginFrame
-        key={`${info.plugin.id}|${info.plugin.updated_at ?? ''}|${info.view.id}`}
-        pluginId={info.plugin.id}
-        place={{ kind: 'view', view: info.view.id }}
-        title={`${info.view.title} (${info.record.name} plugin)`}
-        className="plg-view-frame"
-      />
-    </div>
+    <LivePluginFrame
+      key={`${info.plugin.id}|${info.view.id}`}
+      version={info.plugin.updated_at ?? ''}
+      pluginId={info.plugin.id}
+      place={{ kind: 'view', view: info.view.id }}
+      title={`${info.view.title} (${info.record.name} plugin)`}
+    />
   )
 }

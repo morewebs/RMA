@@ -22,11 +22,13 @@ import {
   defaultScope,
   entrySource,
   installFailedNote,
+  marketplaceName,
   pluginTitle,
   sourceRequest,
 } from './plugins.js'
 import { checkSource } from './form-checks.js'
 import { errorCopy } from './error-copy.js'
+import { plainInstallError } from './plugin-updates.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import './devices.css'
@@ -109,7 +111,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
         setProject(reply.result?.for_project ?? reply.result?.installed_project ?? null)
       }
     } catch (err) {
-      setError(errorCopy(err))
+      setError(plainInstallError(errorCopy(err)))
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -124,9 +126,15 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
   }, [])
 
   const forProject = scope === 'project' || scope === 'project_local'
+  // Opened as an update: the plugin stays where it is installed, so there is
+  // nothing to choose again. A new version that no longer fits there asks.
+  const updatingEntry = Boolean(entry?.installed)
+  const keepsPlace = updatingEntry && staged?.replaces != null &&
+    (staged.scopes ?? []).includes(staged.installed_scope) && (!forProject || Boolean(project))
+  const asksProject = forProject && !keepsPlace
 
   const install = async () => {
-    if (inFlight.current || (forProject && (!choosingProject || !project))) return
+    if (inFlight.current || (forProject && !project) || (asksProject && !choosingProject)) return
     inFlight.current = true
     setBusy(true)
     setError(null)
@@ -141,7 +149,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
       // more. Its value is still in state, so that is one press.
       setStaged(null)
       setProjectStepHeight(null)
-      setError(installFailedNote(errorCopy(err)))
+      setError(installFailedNote(plainInstallError(errorCopy(err))))
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -166,7 +174,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
     : needsCommand
       ? 'Run this command?'
       : entry || source
-        ? `Install ${name ?? 'the plugin'}`
+        ? `${updatingEntry ? 'Update' : 'Install'} ${name ?? 'the plugin'}`
         : 'Install a plugin'
 
   // What the X says while the guard refuses it. A disabled control with a
@@ -199,13 +207,13 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
         <div className={manifest ? 'pg-detail-header' : 'dv-modal-head'}>
           {manifest ? (
             <>
-              <PluginIcon name={manifest.name} id={entry?.id} category={entry?.category} icon={entry?.icon_data_url} size={46} />
+              <PluginIcon name={manifest.name} id={entry?.id} category={entry?.category} icon={entry?.icon_data_url} harness={manifest.harness?.id} size={46} />
               <div className="pg-detail-identity">
                 <h2>{title}</h2>
                 {(manifest.version || marketplace) && (
                   <p className="pg-install-meta">
                     {manifest.version && <span>Version {manifest.version}</span>}
-                    {marketplace && <span>{marketplace}</span>}
+                    {marketplace && <span>{marketplaceName(marketplace)}</span>}
                   </p>
                 )}
               </div>
@@ -241,12 +249,13 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
               onProject={setProject}
               busy={busy}
               error={error}
+              keepsPlace={keepsPlace}
             />
             <footer className="pg-detail-footer pg-install-footer">
               <button type="button" className="dv-act" onClick={back} disabled={busy}>
                 {choosingProject ? 'Back' : 'Cancel'}
               </button>
-              {forProject && !choosingProject ? (
+              {asksProject && !choosingProject ? (
                 <button type="button" className="dv-act primary pg-detail-primary" disabled={busy}
                   onClick={() => setProjectStepHeight(panelRef.current.getBoundingClientRect().height)}>
                   Choose project

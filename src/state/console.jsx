@@ -1530,6 +1530,19 @@ export function ConsoleProvider({ children }) {
     }
   }, [api, stillCurrent])
 
+  // The daemon's plugins_rev moves when it updated a plugin or refreshed a
+  // catalog by itself: the lists here are read again. The first one a
+  // connection answers with is where the lists already stand.
+  const pluginsRev = capabilities?.plugins_rev ?? null
+  const seenPluginsRev = useRef(null)
+  useEffect(() => {
+    const seen = seenPluginsRev.current
+    seenPluginsRev.current = pluginsRev
+    if (seen === null || pluginsRev === null || seen === pluginsRev) return
+    refreshPlugins()
+    refreshMarketplaces()
+  }, [pluginsRev, refreshPlugins, refreshMarketplaces])
+
   const addMarketplace = useCallback(
     async (source) => {
       const reply = await api.addMarketplace(source)

@@ -606,7 +606,16 @@ export function WebConsoleProvider({
 
   // Load capabilities + projects + (in Account mode) plugins, marketplaces, MCP,
   // automations, and machines whenever the target machine changes or retries.
+  const pluginListsFor = useRef(machineId)
   useEffect(() => {
+    // Another machine's plugins and update count are not this one's, whether
+    // or not this one answers. A retry of the same machine keeps them.
+    if (pluginListsFor.current !== machineId) {
+      pluginListsFor.current = machineId
+      setPlugins(NO_PLUGINS)
+      setMarketplaces([])
+      setCatalog(EMPTY_CATALOG)
+    }
     if (!machineId) {
       setMachineLoading(false)
       setMachineError(null)

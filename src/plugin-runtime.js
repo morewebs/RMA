@@ -179,6 +179,21 @@ export function inputPage(ui, inputId) {
   return found?.entry ?? ui?.entry ?? null
 }
 
+// Which version of a plugin a running page should be: the newest, except
+// that a page at work stays as it is until it is at rest.
+export function heldVersion(held, key, latest, busy) {
+  const version = busy && held.has(key) ? held.get(key) : latest
+  held.set(key, version)
+  return version
+}
+
+/** Whether any composer button of a plugin is doing something. */
+export function inputBusy(states, pluginId) {
+  return Object.entries(states).some(
+    ([key, value]) => key.slice(0, key.lastIndexOf('/')) === pluginId && value?.state && value.state !== 'idle',
+  )
+}
+
 // Unique key for a plugin's background frame (one frame per distinct entry
 // page its composer buttons use).
 export function backgroundKey(pluginId, entry) {

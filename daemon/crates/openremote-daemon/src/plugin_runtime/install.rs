@@ -96,6 +96,27 @@ pub async fn install(
     scope: PluginScope,
     project: Option<ProjectId>,
 ) -> Result<InstalledPlugin, Failure> {
+    let _placing = app.plugin_updates.placing.lock().await;
+    place(app, staged, scope, project, Word::Users).await
+}
+
+/// Whose word an install is.
+pub(super) enum Word {
+    /// The user approved it here.
+    Users,
+    /// The daemon took an update by itself. Calls into the plugin are held
+    /// off until the new copy is in place, and no longer.
+    Automatic(tokio::sync::OwnedRwLockWriteGuard<()>),
+}
+
+/// `install` with `placing` already held.
+pub(super) async fn place(
+    app: &Arc<App>,
+    staged: Staged,
+    scope: PluginScope,
+    project: Option<ProjectId>,
+    word: Word,
+) -> Result<InstalledPlugin, Failure> {
     let refuse = |staged: Staged, failure: Failure| {
         app.plugins.discard(staged);
         Err(failure)
@@ -145,10 +166,7 @@ pub async fn install(
     // instead of an access-denied from the filesystem.
     let chats = app.supervisor.plugin_chats(&id).await;
     if !chats.is_empty() {
-        let why = format!(
-            "stop {} running on this plugin's App before updating it",
-            chats.join(", ")
-        );
+        let why = chats_still_open(&chats, "update the plugin");
         return refuse(staged, (StatusCode::CONFLICT, why));
     }
     // Agent tools are named `<plugin>__<tool>`: two plugins of one name that
@@ -248,9 +266,20 @@ pub async fn install(
             project,
             contributes: manifest.contributes.clone(),
             harness,
-            enabled: before.as_ref().is_none_or(|p| p.enabled),
+            // Read now: it may have been switched while the files moved.
+            enabled: store
+                .installed_plugin(&id)
+                .ok()
+                .or(before.as_ref())
+                .is_none_or(|p| p.enabled),
             installed_at: before.as_ref().map_or(now, |p| p.installed_at),
-            updated_at: now,
+            // An update taken by itself is no newer word than the install
+            // it replaces: a removal made elsewhere since that one still
+            // applies. It still moves, so open pages of the plugin reload.
+            updated_at: match (&word, &before) {
+                (Word::Automatic(_), Some(before)) => before.updated_at.saturating_add(1),
+                _ => now,
+            },
         };
         store
             .put_installed_plugin(plugin.clone())
@@ -277,8 +306,23 @@ pub async fn install(
             forget_in_repo(app, before);
         }
     }
+    // Telling the other devices and reading the Apps again can be slow: a
+    // tool call must not wait on either.
+    let automatic = match word {
+        Word::Users => false,
+        Word::Automatic(claim) => {
+            drop(claim);
+            true
+        }
+    };
     match scope {
-        PluginScope::Global => super::global::publish(app, &plugin, hash, false).await,
+        PluginScope::Global => match automatic {
+            false => super::global::publish(app, &plugin, hash, false).await,
+            true => {
+                let replaced = before.as_ref().and_then(|b| b.version.as_deref());
+                super::global::publish_update(app, &plugin, hash, replaced).await
+            }
+        },
         // Moved from every device to this machine alone: the other devices
         // let their copies go.
         _ if before
@@ -319,6 +363,35 @@ fn project_files<S>(
     place_snapshot(staged).map_err(failure)
 }
 
+/// What to say when chats are still open on a plugin's App: which ones, by
+/// the names the user knows them by, and how to close them. An idle chat has
+/// no Stop button, so it is closed with `/stop`.
+fn chats_still_open(titles: &[String], then: &str) -> String {
+    const NAMED: usize = 3;
+    let mut names: Vec<String> = titles
+        .iter()
+        .take(NAMED)
+        .map(|title| format!("\"{title}\""))
+        .collect();
+    if titles.len() > NAMED {
+        names.push(format!("{} more", titles.len() - NAMED));
+    }
+    let last = names.pop().unwrap_or_default();
+    let list = if names.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", names.join(", "))
+    };
+    let (chats, are, open) = if titles.len() == 1 {
+        ("Your chat", "is", "Open it")
+    } else {
+        ("Your chats", "are", "Open each one")
+    };
+    format!(
+        "{chats} {list} {are} still open on this plugin's App. {open}, type /stop, then {then}."
+    )
+}
+
 /// A plugin folder's failure as the routes answer it.
 fn failure(err: crate::plugins::PluginError) -> Failure {
     use crate::plugins::PluginError;
@@ -347,6 +420,7 @@ fn forget_in_repo(app: &App, plugin: &InstalledPlugin) {
 /// record and settings go, and with `tell_account` a Global plugin goes
 /// from every device.
 pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), Failure> {
+    let _placing = app.plugin_updates.placing.lock().await;
     let plugin = lock_recovering(&app.store)
         .installed_plugin(id)
         .cloned()
@@ -358,10 +432,7 @@ pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), 
     if !chats.is_empty() {
         return Err((
             StatusCode::CONFLICT,
-            format!(
-                "stop {} running on this plugin's App before removing it",
-                chats.join(", ")
-            ),
+            chats_still_open(&chats, "remove the plugin"),
         ));
     }
     // A repo copy is deleted only through a path that is no link and stays
@@ -518,6 +589,25 @@ mod tests {
             .path()
             .join(".openremote/plugins/shout/openremote.json");
         assert_eq!(std::fs::read_to_string(copy).unwrap(), "new");
+    }
+
+    #[test]
+    fn open_chats_are_named_by_their_titles_with_a_way_to_close_them() {
+        let titles = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            chats_still_open(&titles(&["Fix the login"]), "update the plugin"),
+            "Your chat \"Fix the login\" is still open on this plugin's App. \
+             Open it, type /stop, then update the plugin."
+        );
+        assert_eq!(
+            chats_still_open(&titles(&["A", "B"]), "remove the plugin"),
+            "Your chats \"A\" and \"B\" are still open on this plugin's App. \
+             Open each one, type /stop, then remove the plugin."
+        );
+        assert!(
+            chats_still_open(&titles(&["A", "B", "C", "D", "E"]), "remove the plugin")
+                .starts_with("Your chats \"A\", \"B\", \"C\" and 2 more are still open")
+        );
     }
 
     #[test]

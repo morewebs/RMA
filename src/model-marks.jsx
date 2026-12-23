@@ -61,7 +61,7 @@ export function ClaudeModelMark() {
 export function OpenAIModelMark() {
   // The hexapod, white - OpenAI's own dark-mode rendition.
   return (
-    <Mark viewBox="0 0 24 24" color="#FFFFFF" title="OpenAI">
+    <Mark viewBox="0 0 24 24" color="var(--mono-mark, #FFFFFF)" title="OpenAI">
       <path fill="var(--mark)" d={OPENAI_PATH} />
     </Mark>
   )
@@ -70,7 +70,7 @@ export function OpenAIModelMark() {
 export function XaiModelMark() {
   // xAI's mark, white on dark (x.ai itself is dark with a white mark).
   return (
-    <Mark viewBox="0 0 466.04 516.93" color="#FFFFFF" title="xAI">
+    <Mark viewBox="0 0 466.04 516.93" color="var(--mono-mark, #FFFFFF)" title="xAI">
       <g fill="var(--mark)">
         {XAI_POLYGONS.map((points) => (
           <polygon key={points} points={points} />
@@ -128,7 +128,7 @@ export function MetaModelMark() {
 export function KimiModelMark() {
   // Kimi's own mark is black; white is its dark-mode rendition.
   return (
-    <Mark viewBox="0 0 24 24" color="#FFFFFF" title="Kimi">
+    <Mark viewBox="0 0 24 24" color="var(--mono-mark, #FFFFFF)" title="Kimi">
       <path fill="var(--mark)" d={siKimi.path} />
     </Mark>
   )

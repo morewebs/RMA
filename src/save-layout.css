@@ -33,14 +33,14 @@
 
 .sl-input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: rgb(var(--ink-rgb) / 22%);
 }
 
 .sl-error {
   margin: 10px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: #f87171;
+  color: var(--red);
 }
 
 /* Amber marks the primary interaction, and only the border and the label say

@@ -410,6 +410,26 @@ fn emit(stdout: &mut impl Write, value: serde_json::Value) {
     stdout.flush().expect("flush an event");
 }
 
+/// Append one hook call to `hooks.jsonl` in the plugin's data folder.
+fn keep_hook(method: &str, params: &serde_json::Value) {
+    let Some(data) = std::env::var_os("OPENREMOTE_PLUGIN_DATA") else {
+        return;
+    };
+    let data = std::path::PathBuf::from(data);
+    let _ = std::fs::create_dir_all(&data);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("hooks.jsonl"))
+    {
+        let _ = writeln!(
+            file,
+            "{}",
+            serde_json::json!({"method": method, "params": params})
+        );
+    }
+}
+
 /// A process plugin's program: answers `initialize`, `tools/call` and
 /// `ui/request`; `ask` makes its own call to OpenRemote and waits for it.
 fn plugin_rpc() {
@@ -427,6 +447,9 @@ fn plugin_rpc() {
             // settings/changed and other notifications.
             if message["method"] == "settings/changed" {
                 settings = message["params"]["settings"].clone();
+            }
+            if message["method"] == "call/cancelled" {
+                keep_hook("call/cancelled", &message["params"]);
             }
             continue;
         };
@@ -455,6 +478,11 @@ fn plugin_rpc() {
                 }
                 json!(format!("asked: {answer}"))
             }
+            // Never answered: the test stops waiting.
+            "tools/call" if params["name"] == "wait" => {
+                keep_hook("tools/call", &json!({"id": id}));
+                continue;
+            }
             "tools/call" if params["name"] == "env" => json!(format!(
                 "{}:{} path:{}",
                 params["arguments"]["name"].as_str().unwrap_or_default(),
@@ -469,6 +497,38 @@ fn plugin_rpc() {
                 params["chat"]["id"],
             )}]}),
             "ui/request" => json!({"pong": params["name"]}),
+            // Turn hooks: the context names the words it was asked about, a
+            // message saying SLOWHOOK is held, and what each hook was handed
+            // is kept in the plugin's own folder.
+            method @ ("chat/turn_start" | "chat/turn_end") => {
+                keep_hook(method, params);
+                let text = params["text"].as_str().unwrap_or_default();
+                if text.contains("SLOWHOOK") {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+                if method == "chat/turn_start" {
+                    json!({"context": format!("remembered about: {text}")})
+                } else {
+                    json!({})
+                }
+            }
+            // Tool hooks: FORBID in a command stops it, BIG in an output is
+            // made small, and NOTE is answered with a note.
+            method @ ("chat/session_start" | "chat/tool_start" | "chat/tool_end") => {
+                keep_hook(method, params);
+                let output = params["output"].as_str().unwrap_or_default();
+                match method {
+                    "chat/session_start" => {
+                        json!({"context": format!("opening words, {}", params["source"].as_str().unwrap_or_default())})
+                    }
+                    "chat/tool_start" if params["tool"]["input"].to_string().contains("FORBID") => {
+                        json!({"deny": "not that one"})
+                    }
+                    "chat/tool_end" if output.contains("BIG") => json!({"output": "small"}),
+                    "chat/tool_end" if output.contains("NOTE") => json!({"context": "noted"}),
+                    _ => json!({}),
+                }
+            }
             other => {
                 emit(
                     &mut stdout,

@@ -104,6 +104,39 @@
   cursor: pointer;
 }
 .rma-workspace-state button:first-child { color: var(--text-accent); }
+.rma-first-machine {
+  width: min(100%, 34rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  overflow-wrap: anywhere;
+}
+.rma-first-machine p { color: var(--text-2); }
+.rma-machine-paths { display: grid; margin: 1.3rem 0 0; padding: 0; list-style: none; }
+.rma-machine-paths li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .85rem;
+  border-top: 1px solid var(--line-control);
+  padding-block: .95rem;
+}
+.rma-machine-paths li > svg { margin-block-start: .1rem; color: var(--text-accent); }
+.rma-machine-paths h3 { margin: 0; font-size: 1rem; }
+.rma-machine-paths p { margin: .35rem 0 .45rem; font-size: .9rem; }
+.rma-machine-paths strong { color: var(--text-1); }
+.rma-machine-paths a, .rma-machine-paths button {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--text-accent);
+  font-size: .9rem;
+  font-weight: 550;
+  text-align: start;
+}
+.rma-machine-paths a { text-decoration: underline; text-underline-offset: .22em; }
+.rma-machine-paths a svg { flex: none; }
+.rma-machine-paths button:hover { background: var(--surface-hover); }
+.rma-machine-paths :is(a, button):focus-visible { outline: 2px solid var(--text-accent); outline-offset: 3px; }
 .web-shell .main {
   flex: 1;
   min-width: 0;
@@ -130,6 +163,14 @@
   padding-right: max(8px, env(safe-area-inset-right));
   background: var(--bg-app);
   border-bottom: 0;
+}
+
+/* iOS standalone uses light status-bar ink over a translucent safe area.
+   Paint only that inset, not the titlebar or the workspace. */
+@media (display-mode: standalone) {
+  .web-titlebar--phone {
+    background: linear-gradient(to bottom, #191919 env(safe-area-inset-top), var(--bg-app) env(safe-area-inset-top));
+  }
 }
 
 .web-titlebar--phone .web-tb-title {

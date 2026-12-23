@@ -65,16 +65,67 @@ pub struct Packed {
 /// plugin: the record is kept here and sent to every device online now.
 /// `resolved` is the installed folder's content hash.
 pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String, removed: bool) {
+    tell(app, plugin, resolved, removed, None).await;
+}
+
+/// `publish` for a copy this device took by itself. Nobody here decided
+/// anything, so the record is dated just after the one it replaces, not
+/// now: whatever a person did on another device since, a removal above all,
+/// stays the newer word, and a removal already known is left standing.
+/// Nothing is said over a record that is already ahead of this copy.
+/// `replaced`: the version this copy took the place of.
+pub(crate) async fn publish_update(
+    app: &Arc<App>,
+    plugin: &InstalledPlugin,
+    resolved: String,
+    replaced: Option<&str>,
+) {
+    tell(app, plugin, resolved, false, Some(Replaced(replaced))).await;
+}
+
+/// The version an update taken by itself replaced.
+#[derive(Clone, Copy)]
+struct Replaced<'a>(Option<&'a str>);
+
+/// Whether the account's record is behind a copy of version `installing`
+/// taken by itself in place of `replaced`: it names the replaced version, or
+/// an older one. Another device may be ahead of this one's catalog, or have
+/// approved there a copy that needed review; that stays the account's word.
+fn behind(held: &GlobalPluginRecord, replaced: Option<&str>, installing: Option<&str>) -> bool {
+    let recorded = held.version.as_deref();
+    if recorded == installing {
+        return false;
+    }
+    if recorded == replaced {
+        return true;
+    }
+    let parse = |v: Option<&str>| v.and_then(|v| semver::Version::parse(v).ok());
+    matches!(
+        (parse(recorded), parse(installing)),
+        (Some(recorded), Some(installing)) if recorded < installing
+    )
+}
+
+async fn tell(
+    app: &Arc<App>,
+    plugin: &InstalledPlugin,
+    resolved: String,
+    removed: bool,
+    by_itself: Option<Replaced<'_>>,
+) {
     // The archive every device packs of these bytes, so a copy is checked
     // before a byte of it is unpacked.
     let archive = if removed {
         None
     } else {
         let dir = crate::plugins::plugin_dir(&app.data_dir, &plugin.marketplace, &plugin.name);
-        let packed = tokio::task::spawn_blocking(move || pack(&dir).map(|bytes| sha256(&bytes)))
-            .await
-            .map_err(|e| std::io::Error::other(e.to_string()))
-            .and_then(|r| r);
+        let approved = resolved.clone();
+        let packed = tokio::task::spawn_blocking(move || {
+            pack_approved(&dir, &approved).map(|bytes| sha256(&bytes))
+        })
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))
+        .and_then(|r| r);
         match packed {
             Ok(sha) => Some(sha),
             // A record no device could check a copy against is one no
@@ -90,7 +141,20 @@ pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String,
     };
     let record = {
         let mut store = lock_recovering(&app.store);
-        let held = store.global_plugin(&plugin.id()).map(|r| r.at);
+        let held = store.global_plugin(&plugin.id());
+        // Decided under the same lock as the write, so a record that arrived
+        // while the copy was being packed counts.
+        if let Some(Replaced(replaced)) = by_itself {
+            let installing = plugin.version.as_deref();
+            if held.is_some_and(|r| r.removed || !behind(r, replaced, installing)) {
+                return;
+            }
+        }
+        let at = match held.map(|r| r.at) {
+            Some(at) if by_itself.is_some() => at.saturating_add(1),
+            None if by_itself.is_some() => plugin.updated_at,
+            held => local_at(openremote_core::now_ms(), held),
+        };
         let record = GlobalPluginRecord {
             name: plugin.name.clone(),
             marketplace: plugin.marketplace.clone(),
@@ -102,7 +166,7 @@ pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String,
             source: super::scope::shareable_source(&plugin.source),
             resolved,
             archive,
-            at: local_at(openremote_core::now_ms(), held),
+            at,
             by: store.this_device(),
             removed,
         };
@@ -164,7 +228,10 @@ pub async fn sync_with(app: &Arc<App>, peer: DeviceId) {
         for raw in theirs["plugins"].as_array().into_iter().flatten() {
             if let Ok(mut record) = serde_json::from_value::<GlobalPluginRecord>(raw.clone()) {
                 record.at = clamp_at(record.at, openremote_core::now_ms());
-                let _ = lock_recovering(&app.store).merge_global_plugin(record);
+                let kept = lock_recovering(&app.store).merge_global_plugin(record.clone());
+                if matches!(kept, Ok(true)) {
+                    super::updates::heard(app, &record);
+                }
             }
         }
     }
@@ -182,14 +249,17 @@ pub async fn sync_with(app: &Arc<App>, peer: DeviceId) {
 }
 
 /// Keep one record from a peer; a kept removal is carried out here.
-async fn take(app: &Arc<App>, record: GlobalPluginRecord) {
-    let removal = {
+pub(super) async fn take(app: &Arc<App>, record: GlobalPluginRecord) {
+    let (kept, removal) = {
         let mut store = lock_recovering(&app.store);
         match store.merge_global_plugin(record.clone()) {
-            Ok(true) => removal_here(&store, &record),
-            _ => None,
+            Ok(true) => (true, removal_here(&store, &record)),
+            _ => (false, None),
         }
     };
+    if kept {
+        super::updates::heard(app, &record);
+    }
     if let Some(id) = removal {
         follow_removal(app, &id).await;
     }
@@ -469,6 +539,17 @@ fn encode(raw: &str) -> String {
 /// (sorted, no owners or times), so slices built on different requests fit
 /// together.
 pub fn pack(dir: &Path) -> std::io::Result<Vec<u8>> {
+    pack_without(dir, None)
+}
+
+/// A folder's approved files as one archive: what a driver captured beside
+/// them on this device stays here.
+pub(crate) fn pack_approved(dir: &Path, approved: &str) -> std::io::Result<Vec<u8>> {
+    let captured = super::scope::approved_copy(dir, approved).flatten();
+    pack_without(dir, captured.as_deref())
+}
+
+fn pack_without(dir: &Path, left_out: Option<&str>) -> std::io::Result<Vec<u8>> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
@@ -493,6 +574,9 @@ pub fn pack(dir: &Path) -> std::io::Result<Vec<u8>> {
     for file in files {
         let relative = file.strip_prefix(dir).unwrap_or(&file);
         let name = relative.to_string_lossy().replace('\\', "/");
+        if left_out == Some(name.as_str()) {
+            continue;
+        }
         let bytes = std::fs::read(&file)?;
         // Every header is written the same on every system: no time, no
         // owner, and a mode from the manifest rather than the file system
@@ -640,7 +724,8 @@ impl super::PluginRuntime {
             }
         }
         let dir = dir.to_path_buf();
-        let bytes = tokio::task::spawn_blocking(move || pack(&dir))
+        let approved = resolved.to_string();
+        let bytes = tokio::task::spawn_blocking(move || pack_approved(&dir, &approved))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
@@ -686,6 +771,24 @@ mod tests {
             by: Some(DeviceId::new()),
             removed,
         }
+    }
+
+    #[test]
+    fn an_update_taken_by_itself_speaks_only_over_a_record_that_is_behind() {
+        let held = |version: &str| GlobalPluginRecord {
+            version: Some(version.into()),
+            ..record("shout", false)
+        };
+        let (old, new) = (Some("1.1.0"), Some("1.3.0"));
+        assert!(behind(&held("1.1.0"), old, new), "the replaced copy");
+        assert!(behind(&held("1.0.0"), old, new), "older still");
+        assert!(behind(&held("1.2.0"), old, new), "between the two");
+        assert!(!behind(&held("1.3.0"), old, new), "told already");
+        assert!(!behind(&held("1.4.0"), old, new), "another device is ahead");
+        // A catalog that went back a version: the record names what was here.
+        assert!(behind(&held("1.3.0"), Some("1.3.0"), Some("1.2.0")));
+        // Versions that can't be ordered say nothing over each other.
+        assert!(!behind(&held("tuesday"), old, new));
     }
 
     #[test]
@@ -962,6 +1065,96 @@ mod tests {
             }
             assert_eq!(pack(from.path()).unwrap(), packed);
         }
+    }
+
+    /// The catalog a driver captured is carried into an update, but it is
+    /// this device's own: the record must name the bytes the archive route
+    /// hands another device, or no device could take the update.
+    #[tokio::test]
+    async fn an_update_with_a_captured_catalog_publishes_the_archive_it_serves() {
+        use tower::ServiceExt;
+
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let os = std::env::consts::OS;
+        std::fs::create_dir_all(source.path().join("bin")).unwrap();
+        std::fs::write(source.path().join("bin/driver"), "driver").unwrap();
+        std::fs::write(
+            source.path().join("openremote.json"),
+            json!({"api": 1, "name": "freebuff", "runtime": "process", "harness": {
+                "api": 1, "id": "freebuff", "name": "Freebuff",
+                "driver": {os: "bin/driver"}, "models_file": "state/models.json",
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let store = Arc::new(std::sync::Mutex::new(
+            Store::open(data.path().to_path_buf()).unwrap(),
+        ));
+        let supervisor = crate::supervisor::Supervisor::new(
+            Arc::clone(&store),
+            crate::registry::HarnessRegistry::none(),
+        );
+        let app = App::assemble(
+            crate::app::AppOptions {
+                data_dir: data.path().to_path_buf(),
+                token: "test".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        );
+        let installed = data.path().join("plugins/local/freebuff");
+        // Installed, then captured by the driver, then updated.
+        for update in [false, true] {
+            if update {
+                std::fs::create_dir_all(installed.join("state")).unwrap();
+                std::fs::write(installed.join("state/models.json"), "captured here").unwrap();
+                std::fs::write(source.path().join("bin/driver"), "driver 2").unwrap();
+            }
+            let request = crate::plugins::StageRequest {
+                fetch: crate::plugins::Fetch::Folder(source.path().to_path_buf()),
+                marketplace: "local".into(),
+                entry_name: None,
+                entry: None,
+                recorded: PluginSource::Folder {
+                    path: source.path().display().to_string(),
+                },
+            };
+            let (stage, _, _) = app.plugins.stage(request, Vec::new()).await.unwrap();
+            let staged = app.plugins.take_staged(&stage).unwrap();
+            super::super::install::install(&app, staged, PluginScope::Global, None)
+                .await
+                .unwrap();
+        }
+        assert!(installed.join("state/models.json").is_file());
+
+        let record = lock_recovering(&app.store)
+            .global_plugin("freebuff@local")
+            .cloned()
+            .unwrap();
+        let uri = format!(
+            "/sync/plugins/freebuff@local/archive?resolved={}",
+            record.resolved
+        );
+        let response = peer_routes()
+            .with_state(Arc::clone(&app))
+            .oneshot(
+                axum::http::Request::get(uri)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let slice: Value = serde_json::from_slice(&body).unwrap();
+        let served = base64::engine::general_purpose::STANDARD
+            .decode(slice["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(record.archive, Some(sha256(&served)));
     }
 
     #[test]

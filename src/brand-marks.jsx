@@ -14,12 +14,14 @@
 //   opencode   OpenCode's mark - simple-icons' official path
 //   agy        Antigravity's wave - the shape path from its own favicon
 //   kilo       Kilo Code's mark - console/kilo-logo.svg from the CLI release
-//   freebuff   Freebuff's mark - two green geometric polygons
 //   freehand   Microsoft Freehand's mark - src/freehand/web/favicon.svg verbatim
+//
+// Other plugin Apps bring their own mark (harness-icons.js).
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { siClaudecode, siOpencode } from 'simple-icons'
 import codexUrl from './assets/codex.png'
+import { useHarnessIcon } from './harness-icons.js'
 
 // simple-icons dropped the OpenAI mark in v12; this is their last
 // published official path (v11.6.0), byte for byte. Shared with the
@@ -34,11 +36,6 @@ export const XAI_POLYGONS = [
   '0 516.92 104.08 516.92 156.08 442.67 104.04 368.34 0 516.92',
   '466.04 0 361.96 0 182.1 256.86 234.15 331.18 466.04 0',
   '380.78 516.92 466.04 516.92 466.04 37.16 380.78 158.92 380.78 516.92',
-]
-
-export const FREEBUFF_POLYGONS = [
-  '77.18 12.74 77.18 32.04 19.3 32.04 19.3 89.93 0 89.93 0 12.74 77.18 12.74',
-  '63.62 37.63 63.62 56.93 44.32 56.93 44.32 89.93 25.03 89.93 25.03 37.63 63.62 37.63',
 ]
 
 // One mark: full-bleed svg that fills the box the parent sizes. The
@@ -72,10 +69,9 @@ export function CodexMark() {
 }
 
 export function GrokMark() {
-  // xAI renders its mark black-on-light or white-on-dark (x.ai itself
-  // is dark with a white mark). White it is.
+  // xAI renders its mark black-on-light or white-on-dark.
   return (
-    <Mark viewBox="0 0 466.04 516.93" color="#FFFFFF" title="Grok Build">
+    <Mark viewBox="0 0 466.04 516.93" color="var(--mono-mark, #FFFFFF)" title="Grok Build">
       <g fill="var(--mark)">
         {XAI_POLYGONS.map((points) => (
           <polygon key={points} points={points} />
@@ -105,9 +101,9 @@ export function PiMark() {
 }
 
 export function OpencodeMark() {
-  // OpenCode's own mark is black; white is its dark-mode rendition.
+  // Use OpenCode's monochrome mark in both appearances.
   return (
-    <Mark viewBox="0 0 24 24" color="#FFFFFF" title="OpenCode">
+    <Mark viewBox="0 0 24 24" color="var(--mono-mark, #FFFFFF)" title="OpenCode">
       <path fill="var(--mark)" d={siOpencode.path} />
     </Mark>
   )
@@ -133,18 +129,6 @@ export function KiloMark() {
     <Mark viewBox="0 0 512 512" color="#FAF74F" title="Kilo Code">
       <path d="M512 0H0V512H512V0Z" fill="black" />
       <path fill="var(--mark)" d="M322 377H377V421H307.857L278 391.143V322H322V377ZM421 307.857L391.143 278H322V322L377 322V377H421V307.857ZM234 278H190V322H234V278ZM91 391.143L120.857 421H234V377H135V278H91V391.143ZM371.172 189.999V120.856L341.315 90.9995H278V135H327.172V189.999H278V233.999H421V189.999H371.172ZM135 91H91V233.999H135V184.5H190V233.999H234V184.5L190 140.5H135V91ZM234 91H190V140.5H234V91Z" />
-    </Mark>
-  )
-}
-
-export function FreebuffMark() {
-  return (
-    <Mark viewBox="0 12.74 77.18 77.19" color="#7CFF3F" title="Freebuff">
-      <g fill="var(--mark)">
-        {FREEBUFF_POLYGONS.map((points) => (
-          <polygon key={points} points={points} />
-        ))}
-      </g>
     </Mark>
   )
 }
@@ -207,7 +191,6 @@ const MARKS = {
   opencode: { M: OpencodeMark, optical: 1 },
   agy: { M: AntigravityMark, optical: 1.08 },
   kilo: { M: KiloMark, optical: 1 },
-  freebuff: { M: FreebuffMark, optical: 1.0 },
   freehand: { M: FreehandMark, optical: 1.0 },
 }
 
@@ -229,9 +212,19 @@ function MonogramMark({ harness, size }) {
   )
 }
 
-// Renders a harness's brand mark at the given size. An id with no mark here
-// (a plugin's) is a monogram tile; no id at all renders nothing.
+// Renders a harness's mark at the given size: the icon a plugin App brought
+// (never one of the built-in Apps'), else the mark bundled here, else a
+// monogram tile. No id at all renders nothing.
 export function HarnessMark({ harness, size = 14 }) {
+  const own = useHarnessIcon(harness)
+  const [failed, setFailed] = useState(null)
+  if (own && own !== failed) {
+    return (
+      <span className="brand-mark-box" style={{ width: size, height: size }}>
+        <img className="brand-mark" src={own} alt="" draggable={false} onError={() => setFailed(own)} />
+      </span>
+    )
+  }
   // hasOwn, not a plain lookup: a harness id is an arbitrary word, and one
   // like "constructor" would otherwise resolve to Object's own member.
   const mark = Object.hasOwn(MARKS, harness) ? MARKS[harness] : null

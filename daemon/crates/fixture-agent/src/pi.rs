@@ -3,11 +3,12 @@
 //! "response", id, command, success, data}` answers, `message_update` /
 //! `tool_execution_*` / `message_end` notifications, and
 //! `extension_ui_request` dialogs answered with
-//! `extension_ui_response` (`{value}` or `{cancelled}`).
+//! `extension_ui_response` (`{value}`, `{confirmed}` or `{cancelled}`).
 //!
 //! Scenarios: `plain` completes without dialogs; `dialog` asks a
 //! select question mid-turn and reflects the answer; `mcp-tool` runs one
-//! tool between two assistant messages before settling; `boot-crash`
+//! tool between two assistant messages before settling; `mcp-gate` asks a
+//! confirm dialog the way RMA's extension does before a tool; `boot-crash`
 //! dies before answering `get_state` - the broken-install shape whose
 //! exit status is available in the first second.
 
@@ -22,7 +23,22 @@ pub fn main_pi() {
     if let Some(pair) = argv.windows(2).find(|pair| pair[0] == "--session-dir") {
         crate::record("fixture-pi-session-dir", &pair[1]);
     }
+    // Stand in for RMA's extension: record what it was handed and say the
+    // servers were taken, before the first call is read.
+    let extension = argv.windows(2).find(|pair| pair[0] == "-e");
+    let servers = std::env::var("OPENREMOTE_PI_MCP").ok();
+    crate::record(
+        "fixture-pi-mcp",
+        &json!({"extension": extension.map(|pair| &pair[1]), "servers": servers, "argv": argv})
+            .to_string(),
+    );
     let mut server = PiFixture::from_env();
+    if extension.is_some() {
+        server.notify(json!({
+            "type": "extension_ui_request", "id": "status", "method": "setStatus",
+            "statusKey": "rma-mcp", "statusText": "on"
+        }));
+    }
     server.run();
 }
 
@@ -233,6 +249,18 @@ impl PiFixture {
             self.notify(json!({"type": "agent_settled", "aborted": false}));
             return;
         }
+        if self.scenario == "mcp-gate" && self.pending_dialog.is_none() {
+            let dialog_id = format!("dialog-{}", self.prompt_count);
+            self.notify(json!({
+                "type": "extension_ui_request", "id": dialog_id, "method": "confirm",
+                "title": "Allow mcp__openremote__browser_click?", "message": ""
+            }));
+            self.pending_dialog = Some(PendingDialog {
+                dialog_id,
+                message: message.to_string(),
+            });
+            return;
+        }
         if self.scenario == "dialog" && self.pending_dialog.is_none() {
             let dialog_id = format!("dialog-{}", self.prompt_count);
             self.notify(json!({
@@ -258,10 +286,18 @@ impl PiFixture {
         if frame.get("id").and_then(Value::as_str) != Some(pending.dialog_id.as_str()) {
             return;
         }
-        let chosen = frame
-            .get("value")
-            .and_then(Value::as_str)
-            .unwrap_or("cancelled");
+        // Pi reads a confirm dialog's answer from `confirmed` and no other.
+        let chosen = if self.scenario == "mcp-gate" {
+            match frame.get("confirmed").and_then(Value::as_bool) {
+                Some(true) => "allowed",
+                _ => "blocked",
+            }
+        } else {
+            frame
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or("cancelled")
+        };
         self.notify(json!({
             "type": "message_update",
             "assistantMessageEvent": {"type": "text_delta", "delta": chosen}

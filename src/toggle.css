@@ -9,13 +9,13 @@
   padding: 0;
   border: 0;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgb(var(--ink-rgb) / 10%);
   cursor: pointer;
   transition: background 0.15s ease;
 }
 
 .tg-switch:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgb(var(--ink-rgb) / 16%);
 }
 
 .tg-switch.on {
@@ -35,7 +35,7 @@
 
 .tg-switch.on .tg-knob {
   transform: translateX(12px);
-  background: #0a0c0f;
+  background: var(--on-accent);
 }
 
 .tg-switch:disabled {

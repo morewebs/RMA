@@ -310,7 +310,7 @@
   border-left: 1px solid var(--line);
   background: var(--bg-side);
   color: var(--text-1);
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .sc-head {

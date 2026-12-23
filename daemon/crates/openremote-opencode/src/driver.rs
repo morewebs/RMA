@@ -427,6 +427,22 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
         }
         sections.push(format!(r#""mcp":{}"#, Value::Object(mcp)));
     }
+    command.env_remove(TOOL_HOOK_ENV);
+    if let (Some(hook), Some(state)) = (&opts.tool_hook, &opts.state_dir) {
+        match write_tool_hook(state) {
+            Ok(folder) => {
+                sections.push(format!(r#""plugins":{}"#, json!([folder])));
+                let setup = json!({
+                    "command": hook.command,
+                    "args": hook.args,
+                    "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+                });
+                command.env(TOOL_HOOK_ENV, setup.to_string());
+            }
+            // The chat matters more than the plugins that watch it.
+            Err(e) => eprintln!("opencode's tool hook could not be written: {e}"),
+        }
+    }
     if sections.is_empty() {
         command.env_remove("OPENCODE_CONFIG_CONTENT");
         return Ok(());
@@ -436,6 +452,33 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
         format!("{{{}}}", sections.join(",")),
     );
     Ok(())
+}
+
+/// Tells the plugin of [`write_tool_hook`] what to run.
+const TOOL_HOOK_ENV: &str = "OPENREMOTE_TOOL_HOOK";
+
+/// The OpenCode plugin that carries the chat's tool hook. OpenCode loads a
+/// folder with a package in it, not a file.
+fn write_tool_hook(state: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    const PACKAGE: &str = r#"{"name":"rma-tool-hook","version":"1.0.0","type":"module","main":"index.js","exports":{".":"./index.js","./server":"./index.js"}}"#;
+    let folder = state.join("tool-hook");
+    openremote_core::fsx::create_private_dir(&folder)?;
+    for (name, text) in [
+        ("package.json", PACKAGE),
+        ("index.js", include_str!("tool-hook.js")),
+    ] {
+        let path = folder.join(name);
+        let current = || std::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+        if current() {
+            continue;
+        }
+        match openremote_core::fsx::write_private(&path, text.as_bytes()) {
+            // Another chat starting at the same moment may have written it.
+            Err(_) if current() => {}
+            result => result?,
+        }
+    }
+    Ok(folder)
 }
 
 fn validate_mcp_server(server: &openremote_harness::McpServer) -> Result<(), DriverError> {
@@ -812,6 +855,7 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
         // would swing the context between the two figures and repeat the
         // thinking count, so the running total is left out.
         "session.usage.updated" => Vec::new(),
+        "session.compaction.ended" => vec![DriverEvent::Compacted],
         "message.updated" => usage_events(properties),
         "message.part.updated" => {
             if properties.pointer("/part/type").and_then(Value::as_str) == Some("step-finish") {
@@ -1484,6 +1528,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_chat_starts_without_the_tool_hook_when_it_cannot_be_written() {
+        let file = std::env::temp_dir().join(format!("rma-oc-not-a-folder-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let opts = SpawnOptions {
+            state_dir: Some(file.clone()),
+            tool_hook: Some(openremote_harness::ToolHook {
+                command: "rma".into(),
+                args: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let mut command = Command::new("opencode");
+        apply_config_content(&mut command, &opts).unwrap();
+        let _ = std::fs::remove_file(file);
+        let set = |name: &str| {
+            let mut envs = command.as_std().get_envs();
+            envs.any(|(key, value)| key == name && value.is_some())
+        };
+        assert!(!set(TOOL_HOOK_ENV) && !set("OPENCODE_CONFIG_CONTENT"));
+    }
+
+    #[test]
+    fn only_a_compaction_that_ended_here_is_told() {
+        let told = |kind: &str, chat: &str| {
+            let event = json!({"type": kind, "data": {"sessionID": chat}});
+            matches!(map_events(&event, "ses_1")[..], [DriverEvent::Compacted])
+        };
+        assert!(told("session.compaction.ended", "ses_1"));
+        assert!(!told("session.compaction.started", "ses_1"));
+        assert!(!told("session.compaction.ended", "ses_2"));
+    }
 
     #[test]
     fn a_form_with_an_unsupported_field_is_not_partially_answerable() {

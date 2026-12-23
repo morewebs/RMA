@@ -349,11 +349,11 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 .sb-list::-webkit-scrollbar-thumb {
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
 }
 
 .sb-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ink-rgb) / 14%);
 }
 
 .section-title {
@@ -765,7 +765,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 
 /* Unread stays below hover and selection. Leave the status column for work. */
 .chat-row[data-unread='true'] {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgb(var(--ink-rgb) / 3%);
 }
 
 .chat-item:hover > .chat-row {
@@ -1449,6 +1449,39 @@ html[data-reduce-motion] .app-frame .sidebar {
   height: 44px;
   opacity: 1;
   pointer-events: auto;
+}
+
+/* A phone with a stylus or a mouse reports hover, but a tap has none: an icon
+   that waits for hover would take two taps. */
+.app-frame.is-mobile .sidebar :is(.sb-section-add, .sb-project-organize),
+.app-frame.is-mobile .project:not(.armed) :is(.sb-project-new, .sb-project-more) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.app-frame.is-mobile .project:not(.armed) > .project-head {
+  padding-right: calc(2 * var(--sb-action-size) + 6px);
+}
+
+/* The same on a tablet, where the sidebar keeps its desktop layout. Pin stays
+   in the chat menu. */
+@media (hover: none) {
+  .app-frame:not(.is-mobile) .chat-item > .chat-row {
+    padding-inline-end: calc(var(--sb-action-size) + 6px);
+  }
+
+  .app-frame:not(.is-mobile) .chat-item > .chat-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .app-frame:not(.is-mobile) .chat-item > .chat-quick-pin {
+    display: none;
+  }
+
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+    mask-image: none;
+  }
 }
 
 /* Attention uses the same navigation, but not the same text budget. Keep

@@ -18,6 +18,7 @@ mod chatgpt_plan;
 pub mod driver;
 mod managed_account;
 pub mod resolve;
+mod tool_hook;
 
 use std::path::Path;
 

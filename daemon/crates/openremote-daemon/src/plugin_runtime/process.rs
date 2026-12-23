@@ -40,6 +40,8 @@ const STABLE: Duration = Duration::from_secs(60);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// A plugin's log line is cut here on the daemon's stderr.
 const LOG_LINE: usize = 2000;
+/// The error code of a call the plugin did not answer in time.
+const TIMED_OUT: i64 = -32001;
 
 /// A JSON-RPC error: its code and its words.
 #[derive(Debug, Clone)]
@@ -95,6 +97,10 @@ pub struct Conn {
     /// Stopped on purpose (turned off, updated, removed): not a crash.
     stopping: AtomicBool,
     started: Instant,
+    /// The last message either way, and how many of the plugin's own
+    /// requests are being answered.
+    spoke: StdMutex<Instant>,
+    asking: AtomicU64,
 }
 
 impl Conn {
@@ -102,7 +108,29 @@ impl Conn {
         self.alive.load(Ordering::SeqCst)
     }
 
+    fn heard(&self) {
+        *self.spoke.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// How long since anything was said either way; zero while a call is
+    /// waiting for an answer.
+    fn idle(&self) -> Duration {
+        let waiting = !self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
+        if waiting || self.asking.load(Ordering::SeqCst) > 0 {
+            return Duration::ZERO;
+        }
+        self.spoke
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
     async fn write(&self, frame: &Value) -> Result<(), RpcError> {
+        self.heard();
         let mut line = serde_json::to_string(frame).expect("a frame serializes");
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
@@ -123,10 +151,43 @@ impl Conn {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.call_as(id, method, params, timeout).await
+    }
+
+    /// Run one of the plugin's tools. When nobody waits for it any more (the
+    /// user stopped the agent, or the time is up) the plugin is told, so its
+    /// work can stop too.
+    pub async fn call_tool(
+        self: &Arc<Self>,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let mut unanswered = Unanswered(Some(Arc::clone(self)), id);
+        // A task of its own: a line is always written whole.
+        let conn = Arc::clone(self);
+        let call =
+            tokio::spawn(async move { conn.call_as(id, "tools/call", params, timeout).await });
+        let answer = call
+            .await
+            .unwrap_or_else(|_| Err(RpcError::new(-32000, "the call failed")));
+        if !matches!(&answer, Err(e) if e.code == TIMED_OUT) {
+            unanswered.0 = None;
+        }
+        answer
+    }
+
+    async fn call_as(
+        &self,
+        id: u64,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
         if !self.is_alive() {
             return Err(RpcError::new(-32000, "the plugin stopped"));
         }
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -143,7 +204,7 @@ impl Conn {
             Err(_) => {
                 self.abandon(id);
                 Err(RpcError::new(
-                    -32001,
+                    TIMED_OUT,
                     format!(
                         "the plugin didn't answer {method} within {}s",
                         timeout.as_secs()
@@ -171,6 +232,21 @@ impl Conn {
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    }
+}
+
+/// A tool call whose answer has not come. Dropped, it says so to the plugin.
+struct Unanswered(Option<Arc<Conn>>, u64);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let (Some(conn), Ok(tokio)) = (self.0.take(), tokio::runtime::Handle::try_current()) else {
+            return;
+        };
+        let id = self.1;
+        tokio.spawn(async move {
+            let _ = conn.notify("call/cancelled", json!({"id": id})).await;
+        });
     }
 }
 
@@ -271,6 +347,12 @@ impl ProcessHost {
             .cloned()?;
         let state = slot.state.lock().await;
         state.conn.as_ref().filter(|c| c.is_alive()).cloned()
+    }
+
+    /// How long a running program has been at rest; none when it isn't
+    /// running.
+    pub async fn idle_for(&self, id: &str) -> Option<Duration> {
+        Some(self.running(id).await?.idle())
     }
 
     /// Stop a plugin's program (turned off, updated, removed, or its
@@ -399,6 +481,8 @@ async fn start(
         alive: AtomicBool::new(true),
         stopping: AtomicBool::new(false),
         started: Instant::now(),
+        spoke: StdMutex::new(Instant::now()),
+        asking: AtomicU64::new(0),
     });
     tokio::spawn(read_stdout(Arc::clone(&conn), stdout, requests, slot));
     tokio::spawn(read_stderr(spec.id.clone(), stderr));
@@ -508,12 +592,14 @@ async fn read_stdout(
         };
         let method = message.get("method").and_then(Value::as_str);
         let params = message.get("params").cloned().unwrap_or(Value::Null);
+        conn.heard();
         match (method, message.get("id").cloned()) {
             // The plugin asks OpenRemote something.
             (Some(method), Some(id)) => {
                 let conn = Arc::clone(&conn);
                 let method = method.to_string();
                 let requests = requests.clone();
+                conn.asking.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(async move {
                     let answer = match requests {
                         Some(answer) => answer(conn.id.clone(), method, params).await,
@@ -526,6 +612,7 @@ async fn read_stdout(
                         }
                     };
                     let _ = conn.write(&frame).await;
+                    conn.asking.fetch_sub(1, Ordering::SeqCst);
                 });
             }
             (Some(method), None) => notification(&conn, method, &params),

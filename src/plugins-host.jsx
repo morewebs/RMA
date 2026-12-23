@@ -27,6 +27,8 @@ import {
   frameAllow,
   frameDocument,
   frameOf,
+  heldVersion,
+  inputBusy,
   inputPage,
   keyPassesUp,
   parseViewKey,
@@ -74,6 +76,11 @@ function themeTokens() {
 
 const BACKGROUND = { kind: 'background', view: null }
 
+// How long a new version's page has to draw before it takes over regardless,
+// and how often a user still in the old one is looked for again.
+const SETTLE_MS = 10_000
+const IN_USE_MS = 1000
+
 export function PluginProvider({ children }) {
   const { api, plugins } = useConsole()
   const keyboard = useKeyboard()
@@ -101,6 +108,7 @@ export function PluginProvider({ children }) {
   const grantsRef = useRef(composerGrants())
   const clicksRef = useRef([])
   const navRef = useRef({ openView: null, openSettings: null })
+  const heldRef = useRef(new Map())
 
   // Every frame boots from the same small page (the policy and the bridge);
   // the bridge then asks for the plugin's own.
@@ -222,7 +230,7 @@ export function PluginProvider({ children }) {
     clicksRef.current = waiting
   }
 
-  const registerFrame = useCallback((iframe, { pluginId, place }) => {
+  const registerFrame = useCallback((iframe, { pluginId, place, onSettled }) => {
     const win = iframe.contentWindow
     if (!win) return undefined
     // React can replay the layout effect before a new iframe has booted.
@@ -236,6 +244,7 @@ export function PluginProvider({ children }) {
       (cached.place.entry ?? null) === (place.entry ?? null)
         ? cached
         : { win, el: iframe, pluginId, place, booted: false, queue: [] }
+    frame.onSettled = onSettled
     frameCacheRef.current.set(win, frame)
     framesRef.current.set(win, frame)
     if (place.kind === 'background') deliverClicks()
@@ -288,6 +297,7 @@ export function PluginProvider({ children }) {
       entry: entry ? { path: entry } : null,
       error: entry ? null : `${record.name} names no page for this place.`,
       theme: themeTokens(),
+      colorScheme: document.documentElement.dataset.theme,
       reduceMotion: reduceMotionNow(),
     })
   }
@@ -310,6 +320,7 @@ export function PluginProvider({ children }) {
     }
     if (message.kind === 'booted') {
       frame.booted = true
+      frame.onSettled?.()
       const queued = frame.queue.splice(0)
       for (const item of queued) post(frame, { kind: 'event', type: item.type, detail: item.detail })
       return
@@ -323,6 +334,7 @@ export function PluginProvider({ children }) {
       const words = String(message.text ?? '').slice(0, 200)
       console.warn(`[plugin ${who}] ${words}`)
       if (frame.place.kind === 'background') live.current.toast(who, `It could not start: ${words}`)
+      frame.onSettled?.()
       return
     }
     if (message.kind === 'key') {
@@ -377,6 +389,19 @@ export function PluginProvider({ children }) {
       for (const frame of framesRef.current.values()) postEvent(frame, 'motion', { reduce })
     })
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-reduce-motion'] })
+    return () => observer.disconnect()
+    // postEvent reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Match the console without remounting a plugin or losing its view state.
+  useEffect(() => {
+    const root = document.documentElement
+    const observer = new MutationObserver(() => {
+      const detail = { theme: themeTokens(), colorScheme: root.dataset.theme }
+      for (const frame of framesRef.current.values()) postEvent(frame, 'theme', detail)
+    })
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
     return () => observer.disconnect()
     // postEvent reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -490,7 +515,9 @@ export function PluginProvider({ children }) {
       <div className="plg-hidden" aria-hidden="true">
         {backgroundFrames.map(({ key, pluginId, entry, record }) => (
           <PluginFrame
-            key={`${key}|${record?.plugin.updated_at ?? ''}`}
+            // An update reloads it, but not while its button is at work (a
+            // recording, say).
+            key={`${key}|${heldVersion(heldRef.current, key, record?.plugin.updated_at ?? '', inputBusy(inputStates, pluginId))}`}
             pluginId={pluginId}
             place={{ ...BACKGROUND, entry }}
             title={`${record?.name ?? pluginId} (background)`}
@@ -508,7 +535,7 @@ export function usePlugins() {
 
 // One plugin page in a frame: sandboxed to scripts alone (never the same
 // origin), the microphone allowed only for a plugin given it.
-export function PluginFrame({ pluginId, place, title, className = 'plg-frame' }) {
+export function PluginFrame({ pluginId, place, title, className = 'plg-frame', onSettled }) {
   const host = useContext(PluginContext)
   const record = host?.records.get(pluginId)
   if (!host || !record) return null
@@ -522,18 +549,65 @@ export function PluginFrame({ pluginId, place, title, className = 'plg-frame' })
       allow={frameAllow(record.plugin.powers)}
       title={title}
       className={className}
+      onSettled={onSettled}
     />
+  )
+}
+
+// A view's page across updates of its plugin. The page on screen stays until
+// the new version's has drawn behind it and the user is not in the old one,
+// so nothing goes blank and nothing is taken from under their hands.
+export function LivePluginFrame({ version, pluginId, place, title }) {
+  const [shown, setShown] = useState(version)
+  const [drawn, setDrawn] = useState(null)
+  const box = useRef(null)
+  const next = version === shown ? null : version
+
+  useEffect(() => {
+    if (next === null) return undefined
+    const timer = setTimeout(() => setDrawn(next), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [next])
+
+  useEffect(() => {
+    if (next === null || drawn !== next) return undefined
+    const swap = () => {
+      const old = box.current?.querySelector('iframe')
+      if (document.activeElement === old) return
+      setShown(next)
+    }
+    swap()
+    const timer = setInterval(swap, IN_USE_MS)
+    return () => clearInterval(timer)
+  }, [next, drawn])
+
+  // In this order and by version: a frame that moves in the page reloads.
+  return (
+    <div className="plg-view" ref={box}>
+      {(next === null ? [shown] : [shown, next]).map((v) => (
+        <PluginFrame
+          key={v}
+          pluginId={pluginId}
+          place={place}
+          title={title}
+          className={v === shown ? 'plg-view-frame' : 'plg-view-frame plg-view-frame--next'}
+          onSettled={() => setDrawn(v)}
+        />
+      ))}
+    </div>
   )
 }
 
 // The frame itself, noted with the host before its page can speak: a
 // layout effect runs before the browser gets a turn to load the frame.
-function FrameElement({ host, pluginId, kind, view, entry, allow, title, className }) {
+function FrameElement({ host, pluginId, kind, view, entry, allow, title, className, onSettled }) {
   const ref = useRef(null)
   const { registerFrame } = host
+  const settled = useRef(onSettled)
+  settled.current = onSettled
   useLayoutEffect(() => {
     if (!ref.current) return undefined
-    return registerFrame(ref.current, { pluginId, place: { kind, view, entry } })
+    return registerFrame(ref.current, { pluginId, place: { kind, view, entry }, onSettled: () => settled.current?.() })
   }, [registerFrame, pluginId, kind, view, entry])
   return (
     <iframe

@@ -13,6 +13,7 @@ import NativeChatTranscript from './NativeChatTranscript.jsx'
 import { useNativeCatalog } from './state/use-native-catalog.js'
 import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
+import { usePluginUpdateChecks } from './PluginUpdates.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
@@ -35,7 +36,7 @@ import { onBrowserRequest, openedKey, shouldAutoOpen } from './browser-placement
 import { DEFAULT_PANE_WIDTH, MIN_PANE_WIDTH, clampPaneWidth, loadPaneWidth, savePaneWidth } from './pane-width.js'
 import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
-import { defaultMachine, machinePickerItems, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
+import { defaultMachine, machinePickerItems, resolveScopeMachine, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
 import { hasTauri, isIOS, isMobile } from './platform.js'
 import { PHONE_WEB_QUERY, PhoneLayoutContext } from './phone-layout.js'
@@ -55,6 +56,7 @@ import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
 import { textFieldOf, textMenuItems } from './text-menu.js'
+import { keepsNativeTextMenu } from './touch.js'
 import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
 import ChangesModal, { openChanges } from './ChangesModal.jsx'
@@ -234,6 +236,10 @@ function Shell() {
         ? mobileMachinePref
         : (defaultMachine(mobileMachines)?.id ?? mobileMachines[0]?.id ?? null))
     : null
+  // The badges count for whichever computer the Plugins page shows.
+  const pluginMachineId = resolveScopeMachine(mobileMachines, mobilePluginTarget ?? activeMobileMachine ?? 'local', true)
+  const phonePluginMachine = mobileMachines.find((m) => m.id === pluginMachineId) ?? null
+  usePluginUpdateChecks(phonePluginMachine)
   const chooseMobileMachine = useCallback((id) => {
     setMobileMachinePref(id)
     try {
@@ -851,7 +857,7 @@ function Shell() {
   useEffect(() => {
     const onMenu = (e) => {
       const el = textFieldOf(e.target)
-      if (!el) return
+      if (!el || keepsNativeTextMenu(e)) return
       e.preventDefault()
       e.stopPropagation()
       setTextMenu({ x: e.clientX, y: e.clientY, el })

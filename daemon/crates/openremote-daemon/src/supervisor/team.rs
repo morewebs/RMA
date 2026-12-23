@@ -1232,10 +1232,13 @@ impl Supervisor {
             start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
             return (Some(worker_id), Err(why));
         }
-        let rides_mcp = match self.entry(&worker.id).await {
-            Ok(entry) => entry.driver.lock().await.rides_mcp(),
-            Err(_) => false,
-        };
+        // Pi and Grok ask before `agents_act`, and nobody watches a worker: it
+        // is briefed with `rma-cli team`.
+        let rides_mcp = !asks_before_team_tools(&worker.harness)
+            && match self.entry(&worker.id).await {
+                Ok(entry) => entry.driver.lock().await.rides_mcp(),
+                Err(_) => false,
+            };
         // A worker the user runs read-only starts and messages no one.
         let acts = !read_only(&worker);
         let words = worker_brief(
@@ -2795,6 +2798,25 @@ impl Supervisor {
         end
     }
 
+    /// A worker interrupted before its App had the message: no driver event
+    /// will report it.
+    pub(super) async fn team_held_turn_interrupted(&self, id: &SessionId, turn: u64) {
+        if self.session(id).map_or(true, |s| s.parent.is_none()) {
+            return;
+        }
+        self.report_due(id);
+        lock_recovering(&self.team.book).closed.insert(*id, turn);
+        self.team_turn_ended(
+            id,
+            End::Turn {
+                turn,
+                coarse: TurnOutcome::Interrupted,
+                reason: None,
+            },
+        )
+        .await;
+    }
+
     /// A report for this worker is about to be made: `team_turn_ended`
     /// takes the mark back when it has handed the report over.
     fn report_due(&self, id: &SessionId) {
@@ -3557,6 +3579,11 @@ fn ago(ms: i64) -> String {
         60..=3599 => format!("{} min ago", seconds / 60),
         _ => format!("{} h ago", seconds / 3600),
     }
+}
+
+/// Apps that ask before a team tool that acts, even in a worker.
+fn asks_before_team_tools(harness: &str) -> bool {
+    matches!(harness, "pi" | "grok")
 }
 
 /// What a worker is told it can do with the team tools - only what is so.
@@ -4554,6 +4581,12 @@ Do the thing."
             ),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn a_worker_whose_app_asks_first_is_briefed_with_the_command_line() {
+        assert!(asks_before_team_tools("grok") && asks_before_team_tools("pi"));
+        assert!(!asks_before_team_tools("claude"));
     }
 
     /// A tool an App was not listed is a call it refuses: what a worker is

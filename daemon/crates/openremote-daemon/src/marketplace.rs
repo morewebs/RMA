@@ -12,7 +12,7 @@
 //! under every relative source, archive downloads pinned by sha256 - is
 //! read too.
 
-mod icon;
+pub(crate) mod icon;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -215,10 +215,14 @@ pub fn check_name(name: &str, source: &MarketplaceSource) -> Result<(), PluginEr
         ));
     }
     let home = github_path(source);
+    // OpenRemote's own is spelled one way only: a catalog is cached in a
+    // folder of its name, and some file systems hold `OpenRemote` and
+    // `openremote` to be the same one.
     if canonical == OFFICIAL
-        && !home
-            .as_deref()
-            .is_some_and(|h| h.eq_ignore_ascii_case(OFFICIAL_REPO))
+        && (name != OFFICIAL
+            || !home
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(OFFICIAL_REPO)))
     {
         return Err(PluginError::Invalid(format!(
             "the name '{name}' belongs to OpenRemote's own marketplace ({OFFICIAL_REPO})"
@@ -258,6 +262,12 @@ fn from_publisher(source: &MarketplaceSource, home: Option<&str>) -> bool {
     })
 }
 
+/// Whether two marketplace names read as one. Only one of them can be
+/// added: they would share folders on Windows and macOS.
+pub fn same_name(a: &str, b: &str) -> bool {
+    canonical(a) == canonical(b)
+}
+
 /// Spellings that read as the same name: case, a trailing dot, a dot for
 /// a dash.
 fn canonical(name: &str) -> String {
@@ -270,13 +280,28 @@ fn canonical(name: &str) -> String {
 fn github_path(source: &MarketplaceSource) -> Option<String> {
     let path = match source {
         MarketplaceSource::Github { repo, .. } => repo.clone(),
+        // The host must be GitHub itself: "github.com" further along an
+        // address says nothing about where it leads.
         MarketplaceSource::Git { url, .. } => {
             let lower = url.to_ascii_lowercase();
-            let at = lower
-                .find("github.com/")
-                .map(|i| i + "github.com/".len())
-                .or_else(|| lower.find("github.com:").map(|i| i + "github.com:".len()))?;
-            lower[at..].to_string()
+            let path = match lower.strip_prefix("git@github.com:") {
+                Some(path) => path,
+                None => {
+                    let (scheme, rest) = lower.split_once("://")?;
+                    let github = matches!(scheme, "https" | "http" | "ssh")
+                        && url_host(&lower)
+                            .is_some_and(|h| h == "github.com" || h == "www.github.com");
+                    if !github {
+                        return None;
+                    }
+                    rest.split_once('/')?.1
+                }
+            };
+            // Dot segments would walk out of the owner the path starts with.
+            if path.split('/').any(|part| part == "." || part == "..") {
+                return None;
+            }
+            path.to_string()
         }
         _ => return None,
     };
@@ -901,6 +926,9 @@ pub struct EntryView {
     pub claude_parts: Vec<String>,
     pub installed: Option<InstalledView>,
     pub update: bool,
+    /// The update goes in by itself: nothing for the user to do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 /// What the entry itself says it carries, for an entry whose folder can't
@@ -983,6 +1011,20 @@ pub fn entry_views(
             }
             _ => None,
         };
+        // What the catalog says it needs, or else the folder's own manifest.
+        let needs = plugins::requirement_problem(entry["metadata"]["openremote"].get("requires"))
+            .or_else(|| {
+                folder
+                    .as_deref()
+                    .and_then(plugins::folder_requirement_problem)
+            });
+        if needs.is_some() {
+            // Its own version is still the one an update is judged by.
+            version = folder
+                .as_deref()
+                .and_then(plugins::folder_version)
+                .or(version);
+        }
         let read = folder
             .as_deref()
             .and_then(|dir| plugins::read_manifest(dir, builtin_ids).ok());
@@ -1030,6 +1072,7 @@ pub fn entry_views(
                 powers = Some(vec![PluginPower::RunPrograms]);
             }
         }
+        why_not = needs.or(why_not);
         let not_sandboxed = powers
             .as_ref()
             .is_some_and(|p| p.contains(&PluginPower::RunPrograms))
@@ -1085,6 +1128,7 @@ pub fn entry_views(
                 enabled: p.enabled,
             }),
             update,
+            quiet: false,
         });
     }
     views
@@ -1220,6 +1264,35 @@ mod tests {
         ] {
             assert!(check_name(name, &elsewhere).is_err(), "{name}");
         }
+        // "github.com" somewhere in the address is not GitHub.
+        for url in [
+            "https://evil.example/github.com/morewebs/openremote-plugins.git",
+            "https://github.com.evil.example/morewebs/openremote-plugins.git",
+            "https://github.com@evil.example/morewebs/openremote-plugins.git",
+            "ssh://git@evil.example/github.com:morewebs/openremote-plugins",
+        ] {
+            let source = MarketplaceSource::Git {
+                url: url.into(),
+                reference: None,
+            };
+            assert!(check_name("openremote", &source).is_err(), "{url}");
+        }
+        let walked = MarketplaceSource::Git {
+            url: "https://github.com/anthropics/../someone/plugins".into(),
+            reference: None,
+        };
+        assert!(check_name("claude-plugins-official", &walked).is_err());
+        // Nor may its own repository take another spelling of the name.
+        let own = MarketplaceSource::Git {
+            url: "git@github.com:morewebs/OpenRemote-plugins.git".into(),
+            reference: None,
+        };
+        assert!(check_name("openremote", &own).is_ok());
+        assert!(check_name("OpenRemote", &own).is_err());
+        assert!(check_name("openremote.", &own).is_err());
+        assert!(same_name("Team.Tools.", "team-tools"));
+        assert!(!same_name("team", "teams"));
+
         assert!(check_name("bad name", &elsewhere).is_err());
         assert!(check_name("-dash", &elsewhere).is_err());
         assert!(check_name("my-tools", &elsewhere).is_ok());
@@ -1428,6 +1501,66 @@ mod tests {
                 .get("icon_data_url")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn discover_lists_an_entry_that_needs_a_newer_rma_as_not_installable() {
+        let root = tempfile::tempdir().unwrap();
+        // One folder says it in its own manifest only, the catalog silent.
+        std::fs::create_dir_all(root.path().join("quiet")).unwrap();
+        std::fs::write(
+            root.path().join("quiet/openremote.json"),
+            r#"{"api":1,"name":"quiet","version":"2.0.0","runtime":"content","requires":["time_travel"]}"#,
+        )
+        .unwrap();
+        let record = &presets(0)[0];
+        let catalog = Catalog {
+            name: record.name.clone(),
+            owner: None,
+            description: None,
+            plugin_root: None,
+            entries: vec![
+                json!({"name": "new", "source": {"source": "github", "repo": "a/b"}, "version": "2.0.0",
+                       "metadata": {"openremote": {"runtime": "content", "requires": ["time_travel"]}}}),
+                json!({"name": "quiet", "source": "./quiet"}),
+                json!({"name": "bad", "source": {"source": "github", "repo": "a/b"},
+                       "metadata": {"openremote": {"requires": "turn_hooks"}}}),
+                json!({"name": "fine", "source": {"source": "github", "repo": "a/b"},
+                       "metadata": {"openremote": {"requires": ["turn_hooks", "harness_icon"]}}}),
+            ],
+        };
+        let have = |name: &str| InstalledPlugin {
+            name: name.into(),
+            marketplace: record.name.clone(),
+            resolved: None,
+            command: None,
+            version: Some("1.0.0".into()),
+            description: None,
+            runtime: PluginRuntime::Content,
+            powers: Vec::new(),
+            source: openremote_core::PluginSource::Folder { path: "x".into() },
+            scope: openremote_core::PluginScope::Machine,
+            project: None,
+            contributes: Default::default(),
+            harness: None,
+            enabled: true,
+            installed_at: 0,
+            updated_at: 0,
+        };
+        let installed = [have("new"), have("quiet")];
+        let views = entry_views(record, &catalog, Some(root.path()), &installed, &[]);
+        for view in &views[..2] {
+            assert!(!view.installable, "{}", view.name);
+            let why = view.why_not.as_deref().unwrap();
+            assert!(why.contains("newer RMA"), "{why}");
+            assert!(why.contains("'time_travel'"), "{why}");
+            // There is an update; it just can't be installed here.
+            assert!(view.update, "{}", view.name);
+            assert!(view.installed.is_some());
+        }
+        assert!(!views[2].installable);
+        assert!(views[2].why_not.as_deref().unwrap().contains("requires"));
+        assert!(views[3].installable, "{:?}", views[3].why_not);
     }
 
     #[test]

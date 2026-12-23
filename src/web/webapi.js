@@ -33,6 +33,8 @@ export function webApi(peer, machineId, { locked = false } = {}) {
     throw new Error('a machine is required to use the web link')
   }
   const api = new DaemonApi(PEER_ORIGIN, 'web-link', '', peer.fetchFor(machineId))
+  // Every machine shares that origin: its App marks are filed under its id.
+  api.iconSource = `peer:${machineId}`
   api.messageBodyLimit = 4 * 1024 * 1024
   // Calling api.device(otherId) on Web switches the peer link directly to that
   // machine instead of prefixing `/devices/{id}` onto a remote daemon.

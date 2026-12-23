@@ -1,0 +1,107 @@
+/* Shared by the boot document and the mounted workspaces. Dark stays the
+   default for existing installs. Color roles never change the layout. */
+:root {
+  color-scheme: dark;
+  --surface-canvas: #191919;
+  --surface-scrim: rgb(0 0 0 / 58%);
+  --surface-rail: #202020;
+  --surface-field: #242424;
+  --surface-raised: #292929;
+  --surface-composer: #303030;
+  /* Menus float over the composer, so they sit one step lighter than it,
+     never darker: a menu darker than its host reads as a hole. */
+  --surface-menu: #333333;
+  --surface-control: rgb(255 255 255 / 6%);
+  --surface-hover: rgb(255 255 255 / 8%);
+  --surface-pressed: rgb(255 255 255 / 19%);
+  --surface-selected: rgb(255 255 255 / 14%);
+  /* Legacy names stay available to views that haven't migrated. */
+  --bg-app: var(--surface-canvas);
+  --bg-side: var(--surface-rail);
+  --bg-hover: var(--surface-hover);
+  --bg-active: var(--surface-selected);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-control: rgba(255, 255, 255, 0.14);
+  --text-primary: #f2f2f2;
+  --text-secondary: #c9c9c9;
+  --text-muted: #adadad;
+  --text-1: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-3: var(--text-muted);
+  --accent: #8ebfff;
+  --focus-ring: #b3d4ff;
+  --text-accent: #b3d4ff;
+  --green: #65cf9c;
+  --red: #ff8585;
+  --attention: #f2ba65;
+  --dot-idle: #606060;
+  --menu-edge: rgb(255 255 255 / 12%);
+  --menu-rule: rgb(255 255 255 / 8%);
+  --menu-fill: rgb(255 255 255 / 7%);
+  --menu-press: rgb(255 255 255 / 12%);
+  --menu-danger-fill: rgb(255 133 133 / 12%);
+  --menu-shadow:
+    0 0 0 1px rgb(0 0 0 / 40%),
+    0 6px 16px -4px rgb(0 0 0 / 45%),
+    0 16px 32px -8px rgb(0 0 0 / 35%);
+  --ink-rgb: 255 255 255;
+  --surface-inset: rgb(0 0 0 / 28%);
+  --surface-well: rgb(0 0 0 / 22%);
+  --text-strong: #ffffff;
+  --on-accent: #0a0c0f;
+  --mono-mark: #ffffff;
+  --warn: var(--attention);
+  --danger: var(--red);
+  --focus-edge: rgb(255 255 255 / 28%);
+  --attention-button: #f2ba65;
+  --attention-button-hover: #efc594;
+  --on-attention-button: #1f170d;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --surface-canvas: #fbfcfe;
+  --surface-rail: #eef1f5;
+  --surface-field: #f1f4f8;
+  --surface-raised: #ffffff;
+  --surface-composer: #ffffff;
+  --surface-menu: #ffffff;
+  --surface-control: rgb(33 53 82 / 7%);
+  --surface-hover: rgb(33 53 82 / 10%);
+  --surface-pressed: rgb(33 53 82 / 19%);
+  --surface-selected: #e2eaf6;
+  --surface-scrim: rgb(22 34 52 / 36%);
+  --surface-inset: #edf1f6;
+  --surface-well: #f0f3f7;
+  --line: rgb(33 53 82 / 14%);
+  --line-control: rgb(33 53 82 / 25%);
+  --ink-rgb: 33 53 82;
+  --text-primary: #172333;
+  --text-secondary: #34445a;
+  --text-muted: #536277;
+  --text-strong: #0d1827;
+  --accent: #245aa2;
+  --focus-ring: #2267bc;
+  --text-accent: #215490;
+  --on-accent: #ffffff;
+  --mono-mark: #131a24;
+  --focus-edge: #678bb6;
+  --green: #126343;
+  --red: #a62333;
+  --attention: #86510c;
+  --attention-button: #f4cf8e;
+  --attention-button-hover: #efbf70;
+  --on-attention-button: #301e06;
+  --dot-idle: #788497;
+  --menu-edge: rgb(33 53 82 / 17%);
+  --menu-rule: var(--line);
+  --menu-fill: var(--surface-control);
+  --menu-press: var(--surface-hover);
+  --menu-danger-fill: rgb(166 35 51 / 9%);
+  --menu-shadow:
+    0 0 0 1px rgb(33 53 82 / 8%),
+    0 6px 16px -4px rgb(33 53 82 / 21%),
+    0 16px 32px -8px rgb(33 53 82 / 15%);
+}
+
+html { background-color: var(--surface-canvas); }

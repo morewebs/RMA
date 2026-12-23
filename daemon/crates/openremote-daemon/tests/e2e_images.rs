@@ -359,6 +359,7 @@ async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_writte
         settings_live: false,
         traits: HarnessTraits::default(),
         enabled: true,
+        icon: None,
         problem: None,
     };
     let daemon = start_daemon_with_plugins(&[], &[spec]).await;
@@ -451,6 +452,7 @@ async fn a_picture_reaches_a_plugin_driver_whose_manifest_reads_pictures() {
             ..HarnessTraits::default()
         },
         enabled: true,
+        icon: None,
         problem: None,
     };
     let daemon = start_daemon_with_plugins(&[], &[spec]).await;

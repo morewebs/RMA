@@ -42,7 +42,7 @@
 
 .race-prompt:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: rgb(var(--ink-rgb) / 22%);
 }
 
 .race-prompt:disabled {
@@ -113,7 +113,7 @@
 }
 
 .race-state.is-failed {
-  color: #f87171;
+  color: var(--red);
 }
 
 .race-retry {
@@ -193,7 +193,7 @@
 
 .race-failure-reason {
   min-width: 0;
-  color: #f87171;
+  color: var(--red);
   overflow-wrap: anywhere;
 }
 

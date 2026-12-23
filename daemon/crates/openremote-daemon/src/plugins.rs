@@ -188,6 +188,11 @@ pub struct HarnessManifest {
     /// carries pictures is refused before it reaches the driver.
     #[serde(default)]
     pub attachments: bool,
+    /// The harness's mark: a path inside the plugin folder to an .svg or
+    /// .png. Cosmetic, so it is read loosely: a value that is not a usable
+    /// image leaves the generic mark rather than refusing the harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Value>,
 }
 
 /// One permission word in a harness manifest: the `{ "w", "l" }` row the
@@ -365,6 +370,8 @@ pub struct HarnessSpec {
     /// Its permission words, fast mode, MCP, command menus and prompt rules.
     pub traits: HarnessTraits,
     pub enabled: bool,
+    /// Its mark as an image data URL, when the plugin ships a usable one.
+    pub icon: Option<String>,
     /// Why this harness cannot be offered, in one sentence the console shows.
     pub problem: Option<String>,
 }
@@ -411,6 +418,7 @@ pub fn installed_harnesses(data_dir: &Path, installed: &[&InstalledPlugin]) -> V
                 settings_live: false,
                 traits: HarnessTraits::default(),
                 enabled: plugin.enabled,
+                icon: None,
                 problem,
             });
             continue;
@@ -433,6 +441,11 @@ pub fn installed_harnesses(data_dir: &Path, installed: &[&InstalledPlugin]) -> V
             },
             None => (harness.models, None),
         };
+        let icon = harness
+            .icon
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(|path| crate::marketplace::icon::harness_mark(&dir, path));
         specs.push(HarnessSpec {
             id: harness.id,
             name: harness.name,
@@ -446,6 +459,7 @@ pub fn installed_harnesses(data_dir: &Path, installed: &[&InstalledPlugin]) -> V
             settings_live: harness.settings.as_deref() == Some(SETTINGS_LIVE),
             traits,
             enabled: plugin.enabled,
+            icon,
             problem,
         });
     }
@@ -552,6 +566,45 @@ struct OpenRemoteManifest {
     powers: Vec<String>,
     #[serde(default)]
     harness: Option<HarnessManifest>,
+}
+
+/// The feature words this host knows, as a plugin's `requires` names them.
+const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
+
+/// Why a `requires` value (openremote.json's, or a catalog entry's
+/// `metadata.openremote.requires`) keeps a plugin off this host. None when
+/// there is no requirement, or every word is one this host knows.
+pub fn requirement_problem(requires: Option<&Value>) -> Option<String> {
+    let words: Option<Vec<&str>> = requires?
+        .as_array()
+        .and_then(|list| list.iter().map(Value::as_str).collect());
+    let Some(words) = words else {
+        return Some("its 'requires' is not a list of feature words".into());
+    };
+    let unknown: Vec<String> = words
+        .into_iter()
+        .filter(|word| !HOST_FEATURES.contains(word))
+        .map(|word| format!("'{word}'"))
+        .collect();
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "it needs a newer RMA: it requires {}, which this version does not have",
+            unknown.join(", ")
+        )
+    })
+}
+
+/// `requirement_problem` of the manifest a folder carries.
+pub(crate) fn folder_requirement_problem(dir: &Path) -> Option<String> {
+    let raw: Value = read_json(&dir.join("openremote.json")).ok()??;
+    requirement_problem(raw.get("requires"))
+}
+
+/// The version a folder's openremote.json names, for one this host can't read
+/// in full.
+pub(crate) fn folder_version(dir: &Path) -> Option<String> {
+    let raw: Value = read_json(&dir.join("openremote.json")).ok()??;
+    raw.get("version")?.as_str().map(String::from)
 }
 
 /// The `harness` block's api this daemon speaks.
@@ -709,6 +762,12 @@ pub fn read_manifest(dir: &Path, builtin_ids: &[String]) -> Result<Manifest, Plu
     // Claude's says nothing (or there is none), that one speaks.
     let alternate: Option<ClaudeManifest> =
         read_json(&dir.join(crate::adapt::MANIFEST_DIR).join("plugin.json"))?;
+    // Asked before the manifest is read for what it says: a plugin written
+    // for a newer host may use words this one would only call mistakes.
+    let raw: Option<Value> = read_json(&dir.join("openremote.json"))?;
+    if let Some(why) = requirement_problem(raw.as_ref().and_then(|r| r.get("requires"))) {
+        return Err(PluginError::Invalid(why));
+    }
     let ours: Option<OpenRemoteManifest> = read_json(&dir.join("openremote.json"))?;
     if claude.is_none() && alternate.is_none() && ours.is_none() && claude_dirs(dir).is_empty() {
         return Err(PluginError::Invalid(
@@ -1264,6 +1323,15 @@ impl PluginHost {
         if let Some(entry_name) = &request.entry_name {
             plugin_dir_checked(&self.data_dir, &request.marketplace, entry_name)?;
         }
+        // What the catalog says the plugin needs is refused before anything
+        // is fetched; the fetched manifest is asked again when it is read.
+        let requires = request
+            .entry
+            .as_ref()
+            .and_then(|e| e.get("metadata")?.get("openremote")?.get("requires"));
+        if let Some(why) = requirement_problem(requires) {
+            return Err(PluginError::Invalid(why));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let dir = self.root.join(".staging").join(&id);
         let fetched = dir.join("plugin");
@@ -1382,7 +1450,10 @@ impl PluginHost {
     /// same id is replaced whole - an update never mixes two versions.
     pub fn install(&self, staged: Staged) -> Result<(), PluginError> {
         let result = plugin_dir_checked(&self.data_dir, &staged.marketplace, &staged.name)
-            .and_then(|target| swap_in(&self.root, &staged.root, &target));
+            .and_then(|target| {
+                carry_models_file(&target, &staged.root);
+                swap_in(&self.root, &staged.root, &target)
+            });
         let _ = std::fs::remove_dir_all(&staged.dir);
         result
     }
@@ -1397,7 +1468,10 @@ impl PluginHost {
     /// as any install's.
     pub fn install_at(&self, staged: Staged, target: &Path) -> Result<(), PluginError> {
         let result = plugin_dir_checked(&self.data_dir, &staged.marketplace, &staged.name)
-            .and_then(|_| place(&staged.root, target));
+            .and_then(|_| {
+                carry_models_file(target, &staged.root);
+                place(&staged.root, target)
+            });
         let _ = std::fs::remove_dir_all(&staged.dir);
         result
     }
@@ -1501,6 +1575,57 @@ fn remove_plugin_folder(data_dir: &Path, marketplace: &str, name: &str) -> Resul
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
+    }
+}
+
+/// The largest captured catalog an update carries over.
+const MAX_CAPTURED_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The catalog file the harness in `dir` says its driver captures
+/// (`harness.models_file`), as a path that stays inside the folder.
+pub(crate) fn captured_file(dir: &Path) -> Option<String> {
+    let raw: Value = read_json(&dir.join("openremote.json")).ok()??;
+    let name = raw.get("harness")?.get("models_file")?.as_str()?;
+    let name = name.trim_start_matches("./");
+    relative_inside(name).then(|| name.to_string())
+}
+
+/// Whether no part of `relative` under `root` that exists is a link.
+fn no_links(root: &Path, relative: &str) -> bool {
+    let mut path = root.to_path_buf();
+    !crate::plugin_runtime::scope::is_link(&path)
+        && Path::new(relative).components().all(|part| {
+            path.push(part);
+            !crate::plugin_runtime::scope::is_link(&path)
+        })
+}
+
+/// An update replaces a plugin's folder whole, which would lose the catalog
+/// its harness's driver captured on this machine. Copy that one declared
+/// file from the `old` folder into the `new` one, unless the new copy ships
+/// its own. It is a cache: anything unusual (a link, not a plain file, too
+/// large, unreadable) leaves it behind rather than failing the update.
+pub(crate) fn carry_models_file(old: &Path, new: &Path) {
+    let Some(name) = captured_file(new) else {
+        return;
+    };
+    if !no_links(old, &name) || !no_links(new, &name) {
+        return;
+    }
+    let (from, to) = (old.join(&name), new.join(&name));
+    let plain = std::fs::symlink_metadata(&from)
+        .is_ok_and(|m| m.is_file() && m.len() <= MAX_CAPTURED_BYTES);
+    if !plain || std::fs::symlink_metadata(&to).is_ok() {
+        return;
+    }
+    let copied = std::fs::read(&from).and_then(|bytes| {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&to, bytes)
+    });
+    if let Err(e) = copied {
+        eprintln!("could not keep the captured catalog {name}: {e}");
     }
 }
 
@@ -1815,6 +1940,15 @@ fn copy_tree(from: &Path, to: &Path, budget: &mut CopyBudget) -> Result<(), Plug
 /// A folder's content as one digest: every plain file's path and bytes,
 /// in order, git history and links left out (as copying leaves them out).
 pub fn content_hash(dir: &Path) -> Result<String, PluginError> {
+    content_hash_without(dir, None)
+}
+
+/// `content_hash` with one file, named by its path inside the folder with
+/// forward slashes, left out.
+pub(crate) fn content_hash_without(
+    dir: &Path,
+    left_out: Option<&str>,
+) -> Result<String, PluginError> {
     fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -1836,7 +1970,11 @@ pub fn content_hash(dir: &Path) -> Result<String, PluginError> {
     let mut hasher = sha2::Sha256::new();
     for file in files {
         let relative = file.strip_prefix(dir).unwrap_or(&file);
-        hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        if left_out == Some(relative.as_str()) {
+            continue;
+        }
+        hasher.update(relative.as_bytes());
         hasher.update([0]);
         hasher.update(std::fs::read(&file)?);
         hasher.update([0]);
@@ -2434,8 +2572,8 @@ where
     // review shows it. A copy that would not pass is refused for the same
     // reason - the last copy stays, and the note says what happened.
     let harness_ids: Vec<String> = HARNESS_IDS.iter().map(|id| id.to_string()).collect();
-    let new_powers = match read_manifest(&fresh, &harness_ids) {
-        Ok(manifest) => manifest.powers,
+    let fresh_manifest = match read_manifest(&fresh, &harness_ids) {
+        Ok(manifest) => manifest,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&fresh);
             return Err(PluginError::Invalid(format!(
@@ -2443,11 +2581,21 @@ where
             )));
         }
     };
-    let added: Vec<&str> = new_powers
+    let mut added: Vec<&str> = fresh_manifest
+        .powers
         .iter()
         .filter(|power| !plugin.powers.contains(power))
         .map(|power| power_word(*power))
         .collect();
+    // A new hook is new reach into chats, even under a power it already has.
+    if fresh_manifest
+        .contributes
+        .hooks
+        .iter()
+        .any(|hook| !plugin.contributes.hooks.contains(hook))
+    {
+        added.push("hearing about your chats' turns");
+    }
     if !added.is_empty() {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(PluginError::Invalid(format!(
@@ -2458,6 +2606,7 @@ where
     // A program running the old copy holds its folder (Windows refuses to
     // move a running program's folder): it stops first.
     before_swap.await;
+    carry_models_file(&target, &fresh);
     let swapped = swap_in(&root, &fresh, &target);
     let _ = std::fs::remove_dir_all(&fresh);
     swapped?;
@@ -3750,6 +3899,315 @@ mod tests {
             plugin_json(dir.path()),
             json!({"name": "greeter", "version": "1.0.0"})
         );
+    }
+
+    // ---- requires ----
+
+    fn requiring(requires: &str) -> tempfile::TempDir {
+        folder(&[(
+            "openremote.json",
+            &format!(r#"{{"api":1,"name":"toy","runtime":"content","requires":{requires}}}"#),
+        )])
+    }
+
+    #[test]
+    fn a_requirement_this_host_has_is_accepted() {
+        for requires in [
+            r#"[]"#,
+            r#"["turn_hooks"]"#,
+            r#"["turn_hooks","tool_hooks","harness_icon"]"#,
+        ] {
+            read_manifest(requiring(requires).path(), &builtins()).expect(requires);
+        }
+    }
+
+    #[test]
+    fn an_unknown_requirement_is_refused_naming_the_word() {
+        let dir = requiring(r#"["turn_hooks","time_travel"]"#);
+        let err = read_manifest(dir.path(), &builtins())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("newer RMA"), "{err}");
+        assert!(err.contains("'time_travel'"), "{err}");
+        assert!(!err.contains("'turn_hooks'"), "{err}");
+    }
+
+    #[test]
+    fn a_requirement_is_checked_before_words_a_newer_rma_might_add() {
+        let dir = folder(&[(
+            "openremote.json",
+            r#"{"api":1,"name":"toy","runtime":"hologram","requires":["holograms"]}"#,
+        )]);
+        let err = read_manifest(dir.path(), &builtins())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'holograms'"), "{err}");
+    }
+
+    #[test]
+    fn a_requires_that_is_not_a_list_of_words_is_refused() {
+        for requires in [
+            r#""turn_hooks""#,
+            "null",
+            "{}",
+            "[1]",
+            r#"["turn_hooks",null]"#,
+        ] {
+            let err = read_manifest(requiring(requires).path(), &builtins())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("requires"), "{requires}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_catalog_entry_that_requires_more_is_refused_before_anything_is_fetched() {
+        let data = tempfile::tempdir().unwrap();
+        let host = PluginHost::new(data.path());
+        let request = StageRequest {
+            fetch: Fetch::Folder(data.path().join("not-there")),
+            marketplace: "local".into(),
+            entry_name: Some("toy".into()),
+            entry: Some(json!({
+                "name": "toy",
+                "metadata": {"openremote": {"requires": ["time_travel"]}}
+            })),
+            recorded: PluginSource::Folder { path: "x".into() },
+        };
+        let err = host
+            .stage(request, builtins())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'time_travel'"), "{err}");
+    }
+
+    // ---- the captured catalog across updates ----
+
+    /// A harness plugin's folder; `files` are added beside it.
+    fn catalog_plugin(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let manifest =
+            harness_manifest_json(driver_path(), r#","models_file":"state/models.json""#);
+        let mut all = vec![
+            ("openremote.json", manifest.as_str()),
+            (driver_path(), "driver"),
+        ];
+        all.extend_from_slice(files);
+        folder(&all)
+    }
+
+    async fn staged_from(host: &PluginHost, source: &Path) -> Staged {
+        let request = StageRequest {
+            fetch: Fetch::Folder(source.to_path_buf()),
+            marketplace: "local".into(),
+            entry_name: Some("freebuff".into()),
+            entry: None,
+            recorded: PluginSource::Folder { path: "x".into() },
+        };
+        let (id, _, _) = host.stage(request, builtins()).await.expect("staged");
+        host.take_staged(&id).expect("staged")
+    }
+
+    /// The driver's own write, beside what was installed.
+    fn capture(installed: &Path, text: &str) {
+        std::fs::create_dir_all(installed.join("state")).unwrap();
+        std::fs::write(installed.join("state/models.json"), text).unwrap();
+    }
+
+    fn captured(installed: &Path) -> Option<String> {
+        std::fs::read_to_string(installed.join("state/models.json")).ok()
+    }
+
+    #[tokio::test]
+    async fn an_update_keeps_the_captured_catalog_unless_it_ships_one() {
+        let data = tempfile::tempdir().unwrap();
+        let host = PluginHost::new(data.path());
+        let installed = data.path().join("plugins/local/freebuff");
+        let first = catalog_plugin(&[]);
+        host.install(staged_from(&host, first.path()).await)
+            .unwrap();
+        capture(&installed, "captured here");
+        std::fs::write(installed.join("other.txt"), "left behind").unwrap();
+
+        let second = catalog_plugin(&[("new.txt", "2")]);
+        host.install(staged_from(&host, second.path()).await)
+            .unwrap();
+        assert_eq!(captured(&installed).as_deref(), Some("captured here"));
+        assert!(installed.join("new.txt").is_file());
+        assert!(
+            !installed.join("other.txt").exists(),
+            "only the declared file"
+        );
+
+        let third = catalog_plugin(&[("state/models.json", "shipped")]);
+        host.install(staged_from(&host, third.path()).await)
+            .unwrap();
+        assert_eq!(captured(&installed).as_deref(), Some("shipped"));
+    }
+
+    #[tokio::test]
+    async fn an_install_at_a_folder_keeps_the_captured_catalog_too() {
+        let data = tempfile::tempdir().unwrap();
+        let host = PluginHost::new(data.path());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("freebuff");
+        let source = catalog_plugin(&[]);
+        host.install_at(staged_from(&host, source.path()).await, &target)
+            .unwrap();
+        capture(&target, "captured here");
+        host.install_at(staged_from(&host, source.path()).await, &target)
+            .unwrap();
+        assert_eq!(captured(&target).as_deref(), Some("captured here"));
+    }
+
+    #[tokio::test]
+    async fn a_command_plugins_rebuild_keeps_the_captured_catalog() {
+        let data = tempfile::tempdir().unwrap();
+        let installed = data.path().join("plugins/local/freebuff");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        let source = catalog_plugin(&[("new.txt", "2")]);
+        copy_folder(catalog_plugin(&[]).path(), &installed).unwrap();
+        capture(&installed, "captured here");
+        let mut record = installed_record(data.path(), "freebuff", "freebuff");
+        record.runtime = PluginRuntime::Process;
+        record.powers = vec![PluginPower::RunPrograms];
+        record.command = Some(ApprovedCommand {
+            command: format!("echo {}", source.path().display()),
+            timeout_secs: 30,
+        });
+        assert!(
+            rerun_command(data.path(), &record, async {})
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(installed.join("new.txt").is_file());
+        assert_eq!(captured(&installed).as_deref(), Some("captured here"));
+    }
+
+    #[test]
+    fn a_catalog_reached_through_a_link_is_not_carried() {
+        let outside = folder(&[("models.json", "somebody else's")]);
+        let old = catalog_plugin(&[]);
+        link_dir(&old.path().join("state"), outside.path());
+        let new = catalog_plugin(&[]);
+        carry_models_file(old.path(), new.path());
+        assert!(!new.path().join("state/models.json").exists());
+
+        // Nor written through one in the new copy.
+        let old = catalog_plugin(&[("state/models.json", "captured")]);
+        let target = tempfile::tempdir().unwrap();
+        let new = catalog_plugin(&[]);
+        link_dir(&new.path().join("state"), target.path());
+        carry_models_file(old.path(), new.path());
+        assert!(!target.path().join("models.json").exists());
+    }
+
+    #[test]
+    fn a_catalog_name_that_leaves_the_folder_is_not_carried() {
+        let parent = tempfile::tempdir().unwrap();
+        let old = parent.path().join("old");
+        let new = parent.path().join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(parent.path().join("secret"), "s").unwrap();
+        std::fs::write(
+            new.join("openremote.json"),
+            harness_manifest_json(driver_path(), r#","models_file":"../secret""#),
+        )
+        .unwrap();
+        carry_models_file(&old, &new);
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1);
+    }
+
+    /// The capture is not part of what was approved, so it neither makes a
+    /// Global copy look like another version nor goes to another device.
+    #[test]
+    fn the_captured_catalog_is_no_change_to_the_approved_copy() {
+        let dir = catalog_plugin(&[]);
+        let approved = content_hash(dir.path()).unwrap();
+        capture(dir.path(), "captured here");
+        assert!(crate::plugin_runtime::scope::unchanged(
+            dir.path(),
+            Some(&approved)
+        ));
+        let archive = crate::plugin_runtime::global::pack_approved(dir.path(), &approved).unwrap();
+        let to = tempfile::tempdir().unwrap();
+        unpack_tar_gz(&archive, to.path(), 1 << 20).unwrap();
+        assert_eq!(content_hash(to.path()).unwrap(), approved);
+        std::fs::write(dir.path().join("other.txt"), "a real change").unwrap();
+        assert!(!crate::plugin_runtime::scope::unchanged(
+            dir.path(),
+            Some(&approved)
+        ));
+    }
+
+    // ---- the harness's mark ----
+
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+
+    /// The one harness an installed plugin with this `icon` value and these
+    /// files declares.
+    fn marked(icon: &str, files: &[(&str, &[u8])]) -> HarnessSpec {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("plugins/local/freebuff");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join(driver_path()), "driver").unwrap();
+        std::fs::write(
+            dir.join("openremote.json"),
+            harness_manifest_json(driver_path(), &format!(r#","icon":{icon}"#)),
+        )
+        .unwrap();
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let record = installed_record(data.path(), "freebuff", "freebuff");
+        installed_harnesses(data.path(), &[&record]).remove(0)
+    }
+
+    #[test]
+    fn a_harness_mark_is_served_as_an_image_data_url() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>"#;
+        let spec = marked(r#""./mark.svg""#, &[("mark.svg", svg)]);
+        assert_eq!(
+            spec.icon.as_deref(),
+            Some(format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg)).as_str())
+        );
+        let png = STANDARD.decode(PNG).unwrap();
+        let spec = marked(r#""mark.png""#, &[("mark.png", &png)]);
+        assert_eq!(
+            spec.icon.as_deref(),
+            Some(format!("data:image/png;base64,{PNG}").as_str())
+        );
+    }
+
+    #[test]
+    fn a_missing_or_invalid_mark_never_breaks_the_harness() {
+        let big = vec![b' '; 129 * 1024];
+        let huge = [b"<svg>".as_slice(), &big, b"</svg>"].concat();
+        for (icon, files) in [
+            ("7", vec![]),
+            ("null", vec![]),
+            (r#""missing.svg""#, vec![]),
+            (r#""../mark.svg""#, vec![]),
+            (r#""/mark.svg""#, vec![]),
+            (r#""mark.gif""#, vec![("mark.gif", b"GIF89a".as_slice())]),
+            (
+                r#""mark.svg""#,
+                vec![("mark.svg", b"<html></html>".as_slice())],
+            ),
+            (
+                r#""mark.svg""#,
+                vec![("mark.svg", b"\xff\xfe<svg/>".as_slice())],
+            ),
+            (r#""mark.png""#, vec![("mark.png", b"<svg/>".as_slice())]),
+            (r#""mark.svg""#, vec![("mark.svg", huge.as_slice())]),
+        ] {
+            let spec = marked(icon, &files);
+            assert_eq!(spec.icon, None, "{icon}");
+            assert_eq!(spec.problem, None, "{icon}");
+        }
     }
 
     // ---- harness plugins ----

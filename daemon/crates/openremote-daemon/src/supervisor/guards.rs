@@ -378,6 +378,12 @@ pub(super) struct SessionEntry {
     /// Serializes event sequences for this session across tasks.
     pub(super) order: Arc<AsyncMutex<()>>,
     pub(super) stopping: Arc<AtomicBool>,
+    /// Held while a message is on its way to the App, so they keep order.
+    pub(super) sending: Arc<AsyncMutex<()>>,
+    /// Counts the sends called off, for the ones waiting their turn.
+    pub(super) cancels: Arc<std::sync::atomic::AtomicU64>,
+    /// Set while plugins' hooks hold a message; taking it cancels the send.
+    pub(super) hooking: Arc<StdMutex<Option<oneshot::Sender<()>>>>,
     /// Fired by the pump when the stop it was told about completes.
     pub(super) done: Option<oneshot::Sender<Session>>,
 }
@@ -385,6 +391,8 @@ pub(super) struct SessionEntry {
 pub(super) struct ProcessBinding {
     pub(super) generation: Uuid,
     pub(super) plan_generation: Option<Uuid>,
+    /// Whether this process tells plugins of its tool calls.
+    pub(super) tool_hook: bool,
     pub(super) permission: Option<String>,
     pub(super) pending_steers: Option<super::Steered>,
 }
@@ -396,11 +404,15 @@ impl SessionEntry {
             process: Arc::new(StdMutex::new(ProcessBinding {
                 generation: Uuid::new_v4(),
                 plan_generation: None,
+                tool_hook: false,
                 permission,
                 pending_steers: None,
             })),
             order: Arc::new(AsyncMutex::new(())),
             stopping: Arc::new(AtomicBool::new(false)),
+            sending: Arc::new(AsyncMutex::new(())),
+            cancels: Arc::default(),
+            hooking: Arc::new(StdMutex::new(None)),
             done: None,
         }
     }

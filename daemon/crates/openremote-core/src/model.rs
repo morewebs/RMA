@@ -143,6 +143,10 @@ pub struct Harness {
     /// plugin's harness says where it came from. `None` for the built-in six.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// A plugin harness's own mark, as an image data URL. `None` shows the
+    /// console's mark for the id, or the generic one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
     /// Why this harness cannot be used, when it cannot: its driver or CLI is
     /// missing, or its plugin speaks a version this OpenRemote does not.
     /// `None` on a usable harness.
@@ -917,6 +921,10 @@ pub struct PluginContributions {
     /// The values the user sets for it (Settings > Plugins > its name).
     #[serde(default)]
     pub settings: Vec<SettingField>,
+    /// The moments of a chat's turn its program is told of. Words, not an
+    /// enum: a record a newer daemon wrote must still load on an older one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<String>,
 }
 
 impl PluginContributions {

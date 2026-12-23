@@ -20,7 +20,7 @@ test('a discover refresh that throws becomes a card with a Try again', () => {
   // retries the same call.
   assert.match(pane, /\{refreshError && \(\s*<div className="pg-errors">/)
   assert.match(pane, /className="pg-error-card" role="alert"/)
-  assert.match(pane, /Couldn&apos;t refresh \{refreshError\.name\}/)
+  assert.match(pane, /Couldn&apos;t refresh \{marketplaceName\(refreshError\.name\)\}/)
   assert.match(pane, /\{refreshError\.message\}/)
   assert.match(pane, /onClick=\{\(\) => handleRetry\(refreshError\.name\)\}/)
   assert.match(pane, />\s*Try again\s*</)

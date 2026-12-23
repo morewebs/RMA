@@ -33,6 +33,29 @@ from a peer's client. That is a property of the design, not an oversight to patc
 | Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
 
+## Plugin updates this computer takes by itself
+
+One thing on this computer installs a plugin with nobody pressing: the daemon's
+own update of a plugin from OpenRemote's marketplace, for this machine or for
+every device (`plugin_runtime/updates.rs`). It runs only the version that
+catalog offers, only when the fetched copy asks for nothing beyond the install
+record the user approved, and no peer route starts it or chooses what it
+fetches. Anything more waits for the user: among other things a new power, hook,
+program in `bin/`, output style or tool grant, or a setting that would take up a
+value the user saved earlier, secrets included.
+
+The catalog is trusted only from OpenRemote's own repository on github.com. No
+other marketplace can be added under any spelling of its name, and while one
+added earlier is still there, nothing updates by itself.
+
+A Global plugin updated this way is told to the account like any other install,
+unless the account already has that version. The record is dated just after the
+one it replaces, not now, so a removal made on any device since then stays the
+newer word, and a removal this computer has already heard of is never written
+over. A peer's record of a newer copy can make this computer read the official
+catalog again; what it fetches still comes from there. The rules are under
+Updates in [plugins/authoring.md](plugins/authoring.md).
+
 ## The rows
 
 242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
@@ -44,7 +67,7 @@ sessions.
 |---|---|---|---|
 | `GET /sync/summary` | Sync | list every synced chat on this computer: id, executor device, head, updated_at, plus deletion tombstones | see a private chat at all: the store filters to chats with an executor (`store.rs`, `summaries`) |
 | `GET /sync/sessions/{id}/events` | Sync | read a synced chat's event log verbatim, from an event number (`seq >= from`, `store.rs`): the whole transcript, tool inputs and outputs included | read a private chat (404, `sync.rs`, `range`), read a tombstoned chat (410), or write anything into the log through this route |
-| `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review |
+| `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review (a caller whose own copy updates itself from the official marketplace takes the version from there, not from this record) |
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
@@ -52,7 +75,7 @@ sessions.
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
-| `GET /capabilities` | Machine | learn this machine's daemon version, harnesses, platforms, and what the daemon can do | change anything |
+| `GET /capabilities` | Machine | learn this machine's daemon version, harnesses (with a plugin App's mark as an image), platforms, and what the daemon can do | change anything |
 | `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | read credentials or raw billing responses, choose a destination, or run a model turn |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
@@ -254,6 +277,12 @@ sessions.
 | `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state |
 | `GET /diagnostics` | Machine | read redacted daemon version, schema, counts, and harness availability | read transcripts, paths, or secrets |
 | `POST /state/backup` | Machine | write a timestamped backup of the daemon store inside the daemon's own data folder | write to a caller-chosen path |
+
+Plugin turn hooks (`plugin_runtime/hooks.rs`) run on the machine that runs the chat, so a chat driven
+from another device reaches that machine's plugins. A peer's message (`POST /sessions`,
+`POST /sessions/{id}/prompts`, the queue and steer rows) is handed to the plugins installed here that
+hook turns, which may add context to it and receive the turn's messages. The driving device's plugins
+are not asked.
 
 A harness a plugin provides is a machine harness like any other: once the
 plugin is installed here, `GET /capabilities` lists it and a peer may start a

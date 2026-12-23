@@ -127,6 +127,16 @@ export function defaultMachine(items) {
   return items.find((machine) => machine.online) ?? items[0] ?? null
 }
 
+/**
+ * The machine a phone's scoped page shows for a chosen one: the choice when it
+ * is still there, else one that is online. 'local' is the phone itself.
+ */
+export function resolveScopeMachine(machines, machineId, allowLocal) {
+  if (allowLocal && machineId === 'local') return 'local'
+  if (machineId && machines.some((m) => m.id === machineId)) return machineId
+  return defaultMachine(machines)?.id ?? (allowLocal ? 'local' : null)
+}
+
 /** A phone drives the account's machines and is never one itself. */
 export function isPhone(device) {
   return device?.platform === 'android' || device?.platform === 'ios'

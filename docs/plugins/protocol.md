@@ -5,8 +5,8 @@ and share one tool contract:
 
 - **Process plugins** (`"runtime": "process"`): a program in the plugin's
   folder that OpenRemote starts and talks to over its stdin and stdout. It
-  can give agents tools and answer its own views. It runs as the user, not
-  sandboxed.
+  can give agents tools, answer its own views and take part in chats'
+  turns. It runs as the user, not sandboxed.
 - **WASM plugins** (`"runtime": "wasm"`): agent tools compiled to
   WebAssembly, run inside the daemon, sandboxed.
 
@@ -58,8 +58,8 @@ you support.
 ### Lifecycle
 
 - One program per plugin per machine, started the first time something
-  needs it: an agent's tool call, or one of its views asking it something.
-  Nothing starts at install or at boot.
+  needs it: an agent's tool call, one of its views asking it something, or
+  a turn hook it declared. Nothing starts at install or at boot.
 - It is started only while the plugin is on, its install record holds
   `run_programs` (a process plugin always declares it), and every setting
   marked `required` is set. Otherwise the call fails and says which
@@ -200,8 +200,201 @@ result:
   project.
 - Every call is approved like any other MCP tool call: the chat's
   permission mode decides whether the user is asked. A tool's
-  `read_only` flag reaches the agent as MCP's `readOnlyHint` and never
-  skips that approval.
+  `read_only` flag reaches the agent as MCP's `readOnlyHint`. It skips that
+  approval only in Pi and Grok. In Grok, which cannot ask, a tool without it
+  runs only in the auto and bypass permission modes: in the others RMA denies
+  the call itself, with a reason the agent reads, and sends no
+  `chat/tool_start`.
+
+### Turn hooks
+
+A process plugin that declares `contributes.hooks`
+([authoring.md](authoring.md#hooks)) is sent these for the chats it rides:
+every chat on the machine for a Global or Machine plugin, the project's
+chats for a project's. Both are JSON-RPC requests. Hooks run on the
+machine that runs the chat.
+
+#### `chat/turn_start` (OpenRemote to plugin)
+
+A message that opens a turn is about to go to the App.
+
+```json
+{"jsonrpc": "2.0", "id": 9, "method": "chat/turn_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "claude", "model": null},
+  "turn": 3,
+  "text": "what the user wrote",
+  "origin": null
+}}
+```
+
+- `origin` is null for the user's own message. For one another agent sent
+  it is `{"kind": "agent", "chat", "title"}`, with `report` or `note` set
+  to true when it is a worker's report or note.
+- `text` is cut at 100,000 characters.
+
+Answer with the context to add, or `{}` to add nothing:
+
+```json
+{"jsonrpc": "2.0", "id": 9, "result": {"context": "Last week the user chose Postgres."}}
+```
+
+OpenRemote appends it to the message the App receives, inside
+`<rma-plugin-context plugin="name">` ... `</rma-plugin-context>`. It is not
+stored or shown in the transcript, but it stays in the App's own
+conversation.
+
+- Sent once for the message that opens a turn. Not for empty text, a
+  message that starts with `/`, a message steered into a running turn, or
+  a command OpenRemote runs itself.
+- All plugins together have 8 seconds, starting the program and
+  `initialize` included. A late or failed reply is dropped and the message
+  goes without it. A program that is still starting carries on, so it is
+  there for the next turn.
+- Each plugin gets at most 4,000 characters and all of them together 8,000,
+  or 4,000 for Apps that take the prompt on the command line. The rest is
+  cut off.
+- Messages of one chat reach the App in the order they were sent. An
+  interrupt or stop while the hooks run sends nothing to the App.
+
+#### `chat/turn_end` (OpenRemote to plugin)
+
+A turn closed.
+
+```json
+{"jsonrpc": "2.0", "id": 10, "method": "chat/turn_end", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "claude", "model": null},
+  "turn": 3,
+  "outcome": "completed",
+  "origin": null,
+  "user": "what the user wrote",
+  "assistant": "what the agent replied"
+}}
+```
+
+- `outcome` is `completed`, `interrupted` or `failed`.
+- `origin` is null for the user's own words. When another agent sent the
+  turn's message it is that agent's object, as in `chat/turn_start`.
+- `user` and `assistant` are the turn's messages from the stored
+  transcript, several joined by a blank line, each side cut at 100,000
+  characters. OpenRemote's hidden notes, bot briefs and plugins' context
+  are not in them.
+- Not sent for a turn that starts with `/`, or one with no messages.
+- Answer `{}`; the result is ignored. Nothing waits for it, but answer
+  within 60 seconds.
+
+Neither is sent at the Direct integration level, for chats driven in an
+App's own terminal, or for replies to an agent's questions.
+
+### Tool hooks
+
+Three more names for `contributes.hooks`, all JSON-RPC requests with the same
+`chat` object. The App waits for each answer, so they are short: all plugins
+together have 6 seconds for a tool call. A late or failed reply is dropped and
+the call goes on as it was. Not sent at the Direct integration level or for
+chats in an App's own terminal.
+
+#### `chat/session_start` (OpenRemote to plugin)
+
+```json
+{"jsonrpc": "2.0", "id": 11, "method": "chat/session_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "codex", "model": null},
+  "source": "startup"
+}}
+```
+
+- Sent only when the chat's agent has plugins' tools: in Claude Code, Codex
+  (not on a ChatGPT plan), OpenCode, Pi 0.99.0 and later, and Grok when the
+  chat runs from [RMA's agent file](authoring.md#hooks).
+- Sent once per conversation, before the message that is the first to go to
+  it. A message the user stopped does not count: the next one asks again. Nor
+  is a plugin asked about a message it sends itself. `source` is `startup`,
+  `resume` (the chat had begun before the plugin or this daemon), `clear` or
+  `compact`.
+- Answer `{"context": "..."}` or `{}`. The context goes with that message under
+  the limits of `chat/turn_start`. It is asked for again after a compaction, in
+  all five Apps. A conversation compacted in the middle of a turn gets it with
+  the next tool result when a plugin on the chat declares `tool_end`, and else
+  with the next message. A subagent never gets it.
+
+#### `chat/tool_start` (OpenRemote to plugin)
+
+```json
+{"jsonrpc": "2.0", "id": 12, "method": "chat/tool_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "codex", "model": null},
+  "turn": 3,
+  "call": "call_1",
+  "tool": {"name": "exec_command", "kind": "shell", "input": {"command": "npm test"}}
+}}
+```
+
+- `tool.name` is the App's own. `tool.kind` is `shell`, `read`, `search`,
+  `fetch`, `edit`, `mcp` or `other` in every App. An MCP call is named
+  `mcp__<server>__<tool>`, with every `-` as `_` in Codex and Pi, so compare
+  names with `-` and `_` taken as the same. In Grok `tool.input` is that tool's
+  own input. In OpenCode the name is `<server>_<tool>`, called from the agent's
+  `execute` script, which is itself a call of kind `other`.
+- `tool.input` is what the App sent, with `command`, `path`, `url` and
+  `pattern` under those names whatever the App calls them. Each is there only
+  when the App's call has one: `apply_patch` names its files inside its text.
+- `tool.agent` (`{"id", "type"}`) is there for a subagent's call, in every App
+  that says so.
+- Answer `{"deny": "why"}` to stop the call, or `{}`. The first plugin to deny
+  wins. There is no answer that approves a call.
+
+#### `chat/tool_end` (OpenRemote to plugin)
+
+The params of `chat/tool_start`, with `output` (text, empty when the App gave
+none), `is_error` and `can_replace`. Answer any of:
+
+- `{"output": "..."}`: what the agent reads in the output's place. Ignored
+  when `can_replace` is false. The transcript keeps the tool's own output, up
+  to 256 KB of it. In Codex an empty text becomes `(no output)`.
+- `{"context": "..."}`: text the agent reads after the result, whatever
+  `can_replace` says. All plugins together have 4,000 characters for one
+  result. The transcript does not show it. After a failed call in OpenCode it
+  is the end of the error's text.
+
+`can_replace` is false for:
+
+- a result with a picture in it, whose text alone is in `output`;
+- a failed call in Claude Code and OpenCode;
+- a list of files in Claude Code (Glob, and Grep unless it is asked for lines
+  or counts), which is one name per line in `output`;
+- an output longer than 8 MB in Claude Code, of which `output` is only the head;
+- a call the agent's own script made in Codex (`call` starts with `exec-`):
+  Codex would make the script fail. Most current Codex models use tools only
+  through such scripts, so there a plugin cannot shorten output;
+- a result whose text RMA does not find, which is JSON in `output`.
+
+Grok takes pictures off some MCP results without saying so. Such a result looks
+like plain text here, and replacing it drops its pictures. In Pi and OpenCode, a
+call made by the agent's own script sends `chat/tool_start` alone: the script
+reads the whole result.
+
+Plugins are asked one after the other, each given the output the one before it
+left.
+
+#### A plugin's tools in each App
+
+Text that tells the agent to call a plugin's tool should name it as that App
+does: `mcp__openremote__<plugin>__<tool>` in Claude Code, the same with `-` as
+`_` in Codex and Pi, `openremote__<plugin>-<tool>` through `use_tool` in Grok
+(which takes no second `__`), and `tools.openremote["<plugin>__<tool>"]` inside
+`execute` in OpenCode.
+
+### `call/cancelled` (OpenRemote to plugin, notification)
+
+```json
+{"jsonrpc": "2.0", "method": "call/cancelled", "params": {"id": 7}}
+```
+
+Nobody waits any more for the `tools/call` with this `id`: the user stopped the
+agent, or its time is up. Stop the work if you can. An answer that still comes
+is ignored.
 
 ### Views: `ui/request` (OpenRemote to plugin)
 

@@ -26,7 +26,7 @@ test('an unknown harness id gets a quiet monogram, never another owner\'s mark',
   // The tile's look is the plugin icons' own grey, at the mark's size.
   assert.match(
     source('composer.css'),
-    /\.brand-mark-mono \{[\s\S]{0,240}rgba\(255, 255, 255, 0\.05\)/,
+    /\.brand-mark-mono \{[\s\S]{0,240}rgb\(var\(--ink-rgb\) \/ 5%\)/,
   )
 })
 

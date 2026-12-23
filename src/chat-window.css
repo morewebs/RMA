@@ -24,7 +24,7 @@
   gap: 4px;
   height: var(--chrome-height);
   flex: none;
-  background: #1b1c20;
+  background: var(--surface-rail);
   border-bottom: 1px solid var(--line);
   user-select: none;
 }

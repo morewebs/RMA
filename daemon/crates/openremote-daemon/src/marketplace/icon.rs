@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 const MAX_ICON_BYTES: usize = 128 * 1024;
 const MAX_CATALOG_ICON_BYTES: usize = 1024 * 1024;
 const MAX_SIDE: u32 = 1024;
+const MAX_HARNESS_ICON_BYTES: usize = 128 * 1024;
 const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR";
 
 /// A catalog can only contribute small, local PNGs. Keeping a shared budget
@@ -25,44 +26,78 @@ impl Default for CatalogIcons {
 
 impl CatalogIcons {
     pub(super) fn read(&mut self, root: &Path, value: &str) -> Option<String> {
-        let relative = value.strip_prefix("./").unwrap_or(value);
-        if !crate::plugins::relative_inside(relative)
-            || !relative.ends_with(".png")
-            || !relative.split('/').all(|part| {
-                !part.is_empty() && !part.starts_with('.') && !part.ends_with(['.', ' '])
-            })
-        {
+        if !value.ends_with(".png") {
             return None;
         }
-        let root = root.canonicalize().ok()?;
-        let path = root.join(relative).canonicalize().ok()?;
-        // Check the resolved path too, so a symlink cannot expose another
-        // directory or reach a hidden path in the marketplace checkout.
-        let inside = path.strip_prefix(&root).ok()?;
-        if inside
-            .components()
-            .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
-        {
-            return None;
-        }
-
         let limit = self.remaining.min(MAX_ICON_BYTES);
-        let metadata = path.metadata().ok()?;
-        if !metadata.is_file() || metadata.len() > limit as u64 {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .ok()?
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() > limit || !valid_header(&bytes) {
+        let bytes = read_image(root, value, limit)?;
+        if !valid_header(&bytes) {
             return None;
         }
         self.remaining -= bytes.len();
-        Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+        Some(data_url("image/png", &bytes))
     }
+}
+
+/// A plugin harness's mark as a data URL: a small .svg or .png inside the
+/// plugin folder, or None. The console shows it as an image, never as
+/// markup, so a script in an SVG cannot run.
+pub(crate) fn harness_mark(root: &Path, value: &str) -> Option<String> {
+    let svg = value.ends_with(".svg");
+    if !svg && !value.ends_with(".png") {
+        return None;
+    }
+    let bytes = read_image(root, value, MAX_HARNESS_ICON_BYTES)?;
+    let valid = if svg {
+        std::str::from_utf8(&bytes).is_ok_and(|text| {
+            text.trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with('<')
+                && text.contains("<svg")
+        })
+    } else {
+        valid_header(&bytes)
+    };
+    valid.then(|| data_url(if svg { "image/svg+xml" } else { "image/png" }, &bytes))
+}
+
+fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+}
+
+/// The bytes of a file of at most `limit` bytes named by a relative path
+/// that stays inside `root` and names nothing hidden.
+fn read_image(root: &Path, value: &str, limit: usize) -> Option<Vec<u8>> {
+    let relative = value.strip_prefix("./").unwrap_or(value);
+    if !crate::plugins::relative_inside(relative)
+        || !relative
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(['.', ' ']))
+    {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let path = root.join(relative).canonicalize().ok()?;
+    // Check the resolved path too, so a symlink cannot expose another
+    // directory or reach a hidden path inside the folder.
+    let inside = path.strip_prefix(&root).ok()?;
+    if inside
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return None;
+    }
+    let metadata = path.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= limit).then_some(bytes)
 }
 
 fn valid_header(bytes: &[u8]) -> bool {

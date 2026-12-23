@@ -66,6 +66,8 @@ pub struct App {
     /// The installed plugins at work beyond their harnesses: their programs
     /// and WASM modules, their settings, their agent tools.
     pub plugin_runtime: Arc<crate::plugin_runtime::PluginRuntime>,
+    /// The official plugins that update themselves.
+    pub plugin_updates: crate::plugin_runtime::updates::AutoUpdates,
     /// Local-only OpenRemote Bots backend state (store, secret store, webhooks).
     pub bots: crate::bots::BotsState,
     /// Idle session sleep/wake lifecycle tracker.
@@ -682,6 +684,7 @@ impl App {
         let app = Arc::new(Self {
             features,
             plugin_runtime,
+            plugin_updates: Default::default(),
             bots,
             lifecycle,
             push,
@@ -717,6 +720,14 @@ impl App {
         // supervisor don't keep each other alive.
         app.supervisor
             .set_prompt_notes(Arc::new(TabsNotes(Arc::downgrade(&app))));
+        // Plugins that declare turn hooks are asked before a message goes and
+        // told when its turn closes.
+        app.supervisor.set_turn_hooks(Arc::new(
+            crate::plugin_runtime::hooks::DaemonTurnHooks::new(
+                Arc::downgrade(&app.plugin_runtime),
+                Arc::downgrade(&app.supervisor),
+            ),
+        ));
         // A command plugin made again before a chat replaces its folder: the
         // runtime stops the program that ran the old copy.
         let runtime = Arc::downgrade(&app.plugin_runtime);
@@ -737,6 +748,7 @@ impl App {
             app.native_chats.start();
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
+            crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }
         app

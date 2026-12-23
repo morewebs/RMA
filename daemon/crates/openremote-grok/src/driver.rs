@@ -21,6 +21,8 @@ use tokio::io::BufReader;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
+use crate::config::{self, DefaultAgent};
+
 /// Maximum pictures accepted per Grok prompt (matching the daemon's composer cap).
 const MAX_PROMPT_IMAGES: usize = 10;
 
@@ -59,6 +61,22 @@ impl Driver {
     /// running keeps the word it started with.
     pub fn set_next_permission(&mut self, permission_mode: Option<String>) {
         self.opts.permission_mode = permission_mode;
+    }
+
+    /// The next print process runs this hook around its tool calls.
+    pub fn set_tool_hook(&mut self, hook: Option<openremote_harness::ToolHook>) {
+        self.opts.tool_hook = hook;
+    }
+
+    /// The next print process runs these tools without a question.
+    pub fn set_allowed_tools(&mut self, tools: Vec<String>) {
+        self.opts.allowed_tools = tools;
+    }
+
+    /// Whether the chat's MCP servers reach the agent: Grok takes them only
+    /// from the agent file RMA writes.
+    pub fn rides_mcp(&self) -> bool {
+        !self.opts.mcp_servers.is_empty() && agent_definition(&self.opts).is_some()
     }
 
     /// A grok session starts as pure configuration - no process until
@@ -120,13 +138,21 @@ impl Driver {
         // the guard refuses removes it again, so a refusal still leaves
         // nothing behind.
         let prompt_file = write_prompt_fresh(&payload, is_json)?;
-        let args = match build_args(&self.opts, resume.as_deref(), &prompt_file, is_json) {
+        let args = build_args(&self.opts, resume.as_deref(), &prompt_file, is_json);
+        let mut args = match args {
             Ok(args) => args,
             Err(e) => {
                 let _ = std::fs::remove_file(&prompt_file);
                 return Err(e);
             }
         };
+        if let Some(definition) = agent_definition(&self.opts) {
+            let file = agent_file(&prompt_file);
+            // Without it the turn still runs, only without the plugins' hook.
+            if write_prompt(&file, &definition).is_ok() {
+                args.extend(agent_args(&file, &self.opts.allowed_tools));
+            }
+        }
         let mut command = Command::new(program);
         command.envs(
             self.opts
@@ -156,21 +182,21 @@ impl Driver {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn(format!("grok: {e}")));
             }
         };
         let stdout = match child.stdout.take() {
             Some(stdout) => stdout,
             None => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn("stdout not piped".into()));
             }
         };
         let stderr = match child.stderr.take() {
             Some(stderr) => stderr,
             None => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn("stderr not piped".into()));
             }
         };
@@ -347,6 +373,89 @@ fn build_args(
     Ok(args)
 }
 
+/// The agent file that goes with a prompt file.
+fn agent_file(prompt_file: &std::path::Path) -> std::path::PathBuf {
+    prompt_file.with_extension("agent.md")
+}
+
+/// Runs the turn as that agent. A tool Grok would ask about ends the turn, as
+/// nobody can answer, so the ones that need no question are named.
+fn agent_args(file: &std::path::Path, allowed: &[String]) -> Vec<std::ffi::OsString> {
+    let mut args = vec!["--agent".into(), file.as_os_str().to_owned()];
+    for tool in allowed {
+        args.extend(["--allow".into(), tool.into()]);
+    }
+    args
+}
+
+fn remove_turn_files(prompt_file: &std::path::Path) {
+    let _ = std::fs::remove_file(agent_file(prompt_file));
+    let _ = std::fs::remove_file(prompt_file);
+}
+
+/// Grok takes hooks and MCP servers for one process only from the agent it
+/// runs as. So the file is the user's own default agent with these added, or
+/// one that adds to Grok's prompt. None when the user's cannot be told or
+/// added to: their agent matters more than the plugins' hooks.
+fn agent_definition(opts: &SpawnOptions) -> Option<String> {
+    let hook = opts.tool_hook.as_ref()?;
+    let named = std::env::var("GROK_AGENT").ok();
+    let agent = match config::home() {
+        Some(home) => config::default_agent(&home, &opts.cwd, named.as_deref()),
+        None => DefaultAgent::Grok,
+    };
+    let base = match agent {
+        DefaultAgent::Grok => {
+            "---\nname: grok-build\ndescription: Grok Build in RMA\npromptMode: extend\n---\n"
+                .into()
+        }
+        DefaultAgent::File(path) => std::fs::read_to_string(path).ok()?,
+        DefaultAgent::Unclear => return None,
+    };
+    with_hook(&base, hook, &opts.mcp_servers)
+}
+
+/// `agent` with the hook and the servers added to its frontmatter, as JSON,
+/// which is YAML too. Only for one whose settings leave both free: hooks or
+/// servers of its own would be there twice, and a list of tools could shut the
+/// servers' out.
+fn with_hook(
+    agent: &str,
+    hook: &openremote_harness::ToolHook,
+    servers: &[openremote_harness::McpServer],
+) -> Option<String> {
+    let agent = agent.replace("\r\n", "\n");
+    let (settings, prompt) = agent.strip_prefix("---\n")?.split_once("\n---\n")?;
+    let plain = settings.lines().all(|line| {
+        let key = line.split(':').next().unwrap_or_default();
+        line.trim().is_empty()
+            || line.starts_with([' ', '\t', '#'])
+            || matches!(key, "name" | "description" | "promptMode" | "model")
+    });
+    if !plain {
+        return None;
+    }
+    let every_tool = json!([{"matcher": "*", "hooks": [{
+        "type": "command",
+        "command": hook.command,
+        "args": hook.args,
+        "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+    }]}]);
+    let hooks = json!({
+        "PreToolUse": every_tool,
+        "PostToolUse": every_tool,
+        "PostToolUseFailure": every_tool,
+    });
+    let servers: Vec<Value> = servers
+        .iter()
+        .map(|s| json!({s.id.as_str(): {"command": s.command, "args": s.args}}))
+        .collect();
+    Some(format!(
+        "---\n{settings}\nhooks: {hooks}\nmcpServers: {}\n---\n{prompt}",
+        Value::Array(servers)
+    ))
+}
+
 /// Translate OpenRemote's canonical permission mode ids into Grok Build's
 /// `--permission-mode` CLI values while accepting legacy native words verbatim.
 fn grok_permission_flag(mode: &str) -> &str {
@@ -447,7 +556,7 @@ struct PromptFile(Option<std::path::PathBuf>);
 impl Drop for PromptFile {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
+            remove_turn_files(&path);
         }
     }
 }
@@ -788,6 +897,59 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn the_users_agent_keeps_its_words_and_gets_the_hook() {
+        let hook = openremote_harness::ToolHook {
+            command: "rma".into(),
+            args: vec!["chat-hook".into()],
+        };
+        let servers = [openremote_harness::McpServer {
+            id: "openremote".into(),
+            command: "rma".into(),
+            args: vec!["mcp".into()],
+        }];
+        let mine = "---\r\nname: mine\r\ndescription: >\r\n  My own\r\n---\r\nSpeak plainly.\r\n";
+        let made = with_hook(mine, &hook, &servers).expect("a plain agent");
+        let (settings, prompt) = made.split_once("\n---\n").unwrap();
+        assert!(settings.starts_with("---\nname: mine\ndescription: >\n  My own\nhooks: {"));
+        assert!(
+            settings.ends_with(r#"mcpServers: [{"openremote":{"args":["mcp"],"command":"rma"}}]"#)
+        );
+        assert_eq!(prompt, "Speak plainly.\n");
+        for own in [
+            "hooks: {}",
+            "mcpServers: []",
+            "tools: Read",
+            "\"hooks\": {}",
+        ] {
+            let agent = format!("---\nname: mine\n{own}\n---\nHi\n");
+            assert_eq!(with_hook(&agent, &hook, &servers), None, "{own}");
+        }
+        assert_eq!(with_hook("Just words", &hook, &servers), None);
+    }
+
+    #[test]
+    fn the_tools_that_need_no_question_go_with_the_agent() {
+        let allowed = ["mcp__openremote__read_chat".to_string()];
+        assert_eq!(
+            agent_args(std::path::Path::new("a.md"), &allowed),
+            ["--agent", "a.md", "--allow", "mcp__openremote__read_chat"]
+        );
+    }
+
+    #[test]
+    fn mcp_servers_ride_only_with_the_hook() {
+        let mut opts = opts(None, None);
+        opts.mcp_servers.push(openremote_harness::McpServer {
+            id: "openremote".into(),
+            command: "rma".into(),
+            args: Vec::new(),
+        });
+        let (driver, _rx) =
+            Driver::spawn(&Resolution::Executable("grok".into()), opts).expect("a driver");
+        assert!(!driver.rides_mcp());
     }
 
     #[test]

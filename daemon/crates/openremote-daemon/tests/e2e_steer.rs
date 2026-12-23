@@ -118,9 +118,9 @@ async fn a_message_sent_mid_turn_keeps_the_turn_whole() {
 #[tokio::test]
 async fn a_message_claude_takes_up_after_the_run_stays_in_the_same_turn() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
-    // `slow` works for a moment and reads its next message only after
+    // `hold` works until it is released and reads its next message only after
     // the result: a message sent meanwhile waits behind the run.
-    let ws = workspace(Some("slow"));
+    let ws = workspace(Some("hold"));
     let created = call(
         &daemon,
         "POST",
@@ -149,6 +149,7 @@ async fn a_message_claude_takes_up_after_the_run_stays_in_the_same_turn() {
     )
     .await;
     assert!(second.status < 300, "raw: {}", second.raw);
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
 
     // Both runs answer, then the chat settles.
     let replies = |events: &[(u64, Value)]| -> Vec<String> {

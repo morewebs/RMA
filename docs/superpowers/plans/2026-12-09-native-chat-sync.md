@@ -85,9 +85,11 @@
 
 ### Task 5: Console integration and release gate
 
+Use the existing Chats list, project groups, and command palette. There is no standalone history inbox. Put the one-time opt-in beside Chats and provider controls under Settings > Apps.
+
 **Files:** Modify `src/api/daemon.js`, `src/state/console.jsx`, `src/Sidebar.jsx`, and the existing App and Settings composition. Create `src/state/native-chats.js`, `src/state/native-chats.test.js`, and a source-aware native transcript view. Record supported surfaces in `docs/integration-verification.md`.
 
-**Interfaces:** `mergeNativeChatRows(rmaRows, nativeRows, provenBindings)` projects the sidebar without modifying RMA identity. Use the same RMA row for a verified match; native-only rows link to a read-only pane with App/source provenance, history paging, and stale/unsupported states. No composer, approvals, relocation or delete action for native-only rows. Catalog settings controls are local only. Older daemons that do not implement these routes keep the existing console.
+**Interfaces:** `nativeChatIndex(nativeRows, rmaSessions)` projects the sidebar without modifying RMA identity. Use the same RMA row for a verified match; native-only rows link to a read-only pane with App/source provenance, history paging, and stale/unsupported states. No composer, approvals, relocation or delete action for native-only rows. Catalog settings controls are local only. Older daemons that do not implement these routes keep the existing console.
 
 - [ ] Write tests for one exact match, ambiguous match, separate homes, archive and restore, stale revisions and restart, and old-daemon 404. Assert a selected native chat does not change when another chat is discovered. Assert no RMA APIs for send/delete/authorize are invoked when a native-only row is selected.
 - [ ] Run `node --test src/state/native-chats.test.js`; expect failure before adding the projection. Read the design laws/tips skills before implementing the UI.

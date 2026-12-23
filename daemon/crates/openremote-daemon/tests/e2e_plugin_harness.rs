@@ -64,6 +64,7 @@ fn spec(folder: &Path) -> HarnessSpec {
         settings_live: false,
         traits: HarnessTraits::default(),
         enabled: true,
+        icon: None,
         problem: None,
     }
 }

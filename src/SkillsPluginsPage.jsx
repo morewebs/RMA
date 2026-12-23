@@ -1,5 +1,6 @@
 import { BookOpen, PuzzlePiece } from '@phosphor-icons/react'
 import './skills-plugins.css'
+import { UpdateBadge } from './PluginUpdates.jsx'
 
 export default function SkillsPluginsPage({ view, onSelect, children }) {
   return (
@@ -12,6 +13,7 @@ export default function SkillsPluginsPage({ view, onSelect, children }) {
               onClick={() => { if (view !== id) onSelect(id) }}>
               {id === 'skills' ? <BookOpen size={17} aria-hidden="true" /> : <PuzzlePiece size={17} aria-hidden="true" />}
               {id === 'skills' ? 'Skills' : 'Plugins'}
+              {id === 'plugins' && <UpdateBadge />}
             </button>
           ))}
         </nav>

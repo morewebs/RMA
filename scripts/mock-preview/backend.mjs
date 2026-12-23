@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 
 // A large team, so the Teams page can be read at the size it is built for.
@@ -43,7 +44,7 @@ export const harnesses = [
 
 export function createMockBackend() {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
-  let recap
+  let recap, bots
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
@@ -94,6 +95,33 @@ export function createMockBackend() {
       session('navigation', 'Simplify navigation', 'codex', '/preview/openremote'),
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
+    bots = []
+    if (next === 'showcase') {
+      const workspace = '/preview/calendar'
+      projects = [{ id: 'calendar', name: 'Calendar', folders: [workspace] }]
+      sessions = [
+        session('parser-review', 'Fix invalid calendar dates', 'codex', workspace),
+        session('release-review', 'Review the release branch', 'claude', workspace),
+        session('docs', 'Document date validation', 'grok', workspace),
+        session('fixtures', 'Check leap-year fixtures', 'opencode', workspace),
+        session('changelog', 'Draft the release notes', 'claude', workspace),
+        session('timezone', 'Audit timezone offsets', 'codex', workspace),
+        session('exports', 'Test calendar exports', 'opencode', workspace),
+      ]
+      const reviewer = createBotFromTemplate('pr-reviewer', { id: 'pr-reviewer', name: 'PR Reviewer', now })
+      reviewer.suggestions = []
+      reviewer.automations = [{
+        id: 'review-opened-pr', name: 'Review new pull requests', trigger_type: 'event',
+        schedule_or_event: 'pull_request.opened', paused: false,
+      }]
+      reviewer.threads = [{
+        id: 'calendar-pr-48', status: 'needs_you', title: 'Post a comment on PR #48?',
+        summary: 'The parser rejects February 30 now. Suggest adding 1900 and 2000 as regression cases for century leap years.',
+        connector: 'github', guard_action: 'ask', quick_replies: ['Post comment', 'Keep as draft'],
+        updated_at: now - 4 * 60_000,
+      }]
+      bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
+    }
     automations = []
     acpApps = []
     appSettings = {
@@ -102,6 +130,7 @@ export function createMockBackend() {
     }
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
     for (const chat of sessions) {
+      if (next === 'showcase') continue
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: chat.title } })
       if (chat.id === 'design-review') {
         addEvent(chat, { type: 'tool.started', name: 'write', turn: 1, input: { path: '/preview/openremote/hello.md', content: '# Hello\n\nThis file is sample data.\n\n- Created from a tool event\n- Expand to inspect the content\n' } })
@@ -120,6 +149,36 @@ export function createMockBackend() {
         addEvent(chat, { type: 'tool.result', name: 'Read', turn: 2, output: 'ok', is_error: false })
         addEvent(chat, { type: 'tool.started', name: 'Bash', turn: 2, input: { command } })
       }
+    }
+    if (next === 'showcase') {
+      const say = (chat, role, text) => addEvent(chat, {
+        type: 'message.added', message: { id: randomUUID(), role, text },
+      })
+      const [parser, review, docs, fixtures, changelog, timezone, exports] = sessions
+      say(parser, 'user', 'Reject impossible dates before they reach the calendar. Add a regression test and ask me before committing.')
+      say(parser, 'assistant', 'The parser no longer rolls February 30 into March. I added regression tests for invalid month lengths and leap years. All nine tests pass.')
+      addEvent(parser, { type: 'decision.requested', decision: {
+        id: 'preview-parser-commit', turn: 1, kind: 'approval', state: 'pending',
+        created_at: now, tool_name: 'commandExecution',
+        harness_request: { input: { command: 'git commit -m "Reject invalid calendar dates"', description: 'Commit the parser fix and regression tests' } },
+        options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
+      } })
+      status(parser, 'waiting')
+      say(review, 'user', 'Review the date parser changes for the next calendar release.')
+      say(review, 'assistant', 'I checked the patch against the input format. The round-trip check catches overflow without changing valid ISO dates. I’d keep this release focused on validation and leave timezone normalization for a follow-up.')
+      say(docs, 'user', 'Explain what happens when an imported date is invalid.')
+      say(docs, 'assistant', 'The import report now shows the original row and explains why the date was rejected. I’m updating the examples in the import guide.')
+      say(fixtures, 'user', 'Check the leap-year fixtures against the new parser.')
+      say(fixtures, 'assistant', '**All 9 tests passed.** February 29 is accepted in leap years; February 30 and April 31 are rejected.')
+      say(changelog, 'assistant', 'The release note now describes the validation change and what users see on import.')
+      say(timezone, 'assistant', 'Checking offset handling at the end-of-day boundary.')
+      say(exports, 'assistant', 'The exported dates round-trip without a timezone shift.')
+      status(docs, 'running')
+      status(timezone, 'running')
+      review.updated_at = now - 17 * 60_000
+      fixtures.updated_at = now - 34 * 60_000
+      changelog.updated_at = now - 47 * 60_000
+      exports.updated_at = now - 61 * 60_000
     }
     if (next === 'questions' || next === 'attention') {
       const chat = sessions[0]
@@ -214,7 +273,7 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         reset(body.scenario)
         return reply(res, { ok: true, scenario })
       }
@@ -261,6 +320,7 @@ export function createMockBackend() {
         res.on('close', () => streams.get('workspace')?.delete(res))
         return
       }
+      if (scenario === 'showcase' && path === '/bots' && method === 'GET') return reply(res, { bots })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')
@@ -536,7 +596,7 @@ export function createMockBackend() {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })

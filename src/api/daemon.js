@@ -6,6 +6,7 @@
 // instead of a hang.
 
 import { seg } from '../shape.js'
+import { rememberHarnessIcons } from '../harness-icons.js'
 import { TOO_LONG_SENTENCE } from '../send-bound.js'
 import { STILL_WORKING, consoleError } from '../error-copy.js'
 
@@ -431,7 +432,12 @@ export class DaemonApi {
   }
 
   capabilities() {
-    return this.call('GET', '/capabilities')
+    return this.call('GET', '/capabilities').then((caps) => {
+      rememberHarnessIcons(this.iconSource ?? `${this.url ?? ''}${this.prefix}`, caps?.harnesses, {
+        remote: Boolean(this.iconSource || this.prefix),
+      })
+      return caps
+    })
   }
 
   integrationMode() {

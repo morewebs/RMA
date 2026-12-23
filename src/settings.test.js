@@ -16,6 +16,7 @@ const {
   loadPrefs,
   savePrefs,
   applyReduceMotion,
+  applyAppearance,
   applyDensity,
   applyPrivacyMode,
   restoreBootPrefs,
@@ -45,6 +46,25 @@ test('prefs round-trip through the single key', () => {
   assert.equal(p.reduce_motion, true)
   assert.equal(p.density, 'compact')
   assert.equal(p.startup_view, 'last')
+})
+
+test('appearance keeps the existing default and restores explicit or system choices', () => {
+  localStorage.clear()
+  assert.equal(loadPrefs().appearance, 'dark')
+  savePrefs({ appearance: 'light', density: 'compact' })
+  savePrefs({ reduce_motion: true })
+  assert.equal(loadPrefs().appearance, 'light')
+  const doc = stubDoc()
+  restoreBootPrefs(doc, { hash: '' })
+  assert.equal(doc.attrs.get('data-theme'), 'light')
+  applyAppearance(doc, 'system', true)
+  assert.equal(doc.attrs.get('data-theme'), 'light')
+  applyAppearance(doc, 'system', false)
+  assert.equal(doc.attrs.get('data-theme'), 'dark')
+  applyAppearance(doc, 'dark', true)
+  assert.equal(doc.attrs.get('data-theme'), 'dark')
+  savePrefs({ appearance: 'other' })
+  assert.equal(loadPrefs().appearance, 'dark')
 })
 
 test('sidebar search defaults to the palette and preserves an explicit inline choice', () => {

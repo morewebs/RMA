@@ -35,23 +35,23 @@ test('a built-in keeps its own name even when the daemon words it differently', 
 })
 
 test('a harness this build has no name for is named by the daemon', () => {
-  assert.equal(harnessLabel({ id: 'freebuff', name: 'Freebuff' }), 'Freebuff')
+  assert.equal(harnessLabel({ id: 'sample', name: 'Sample' }), 'Sample')
   // The same name, reached from an id alone and the daemon's harness list.
-  assert.equal(harnessLabel('freebuff', [{ id: 'freebuff', name: 'Freebuff' }]), 'Freebuff')
+  assert.equal(harnessLabel('sample', [{ id: 'sample', name: 'Sample' }]), 'Sample')
 })
 
 test('the daemon name is trimmed, and a blank one says nothing', () => {
-  assert.equal(harnessLabel({ id: 'freebuff', name: '  Freebuff  ' }), 'Freebuff')
-  assert.equal(harnessLabel({ id: 'freebuff', name: '   ' }), 'freebuff')
-  assert.equal(harnessLabel({ id: 'freebuff', name: 7 }), 'freebuff')
+  assert.equal(harnessLabel({ id: 'sample', name: '  Sample  ' }), 'Sample')
+  assert.equal(harnessLabel({ id: 'sample', name: '   ' }), 'sample')
+  assert.equal(harnessLabel({ id: 'sample', name: 7 }), 'sample')
 })
 
 test('with no name to be had, an unknown id prints as it came', () => {
-  assert.equal(harnessLabel('freebuff'), 'freebuff')
-  assert.equal(harnessLabel({ id: 'freebuff' }), 'freebuff')
+  assert.equal(harnessLabel('sample'), 'sample')
+  assert.equal(harnessLabel({ id: 'sample' }), 'sample')
   // A list that does not hold this harness names nothing either.
-  assert.equal(harnessLabel('freebuff', [{ id: 'claude', name: 'Claude Code' }]), 'freebuff')
-  assert.equal(harnessLabel('freebuff', null), 'freebuff')
+  assert.equal(harnessLabel('sample', [{ id: 'claude', name: 'Claude Code' }]), 'sample')
+  assert.equal(harnessLabel('sample', null), 'sample')
 })
 
 test('nothing at all has no label, so the caller can say its own words', () => {

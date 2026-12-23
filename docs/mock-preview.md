@@ -31,11 +31,15 @@ await fetch('/__mock/__preview/reset', {
 location.reload()
 ```
 
-Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`. In `questions`,
+Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`, `showcase`. In `questions`,
 open **Polish the chat composer** to try a radio question, a checkbox
 question, a custom answer, and an existing queued message. They affect sample API data,
 not the real app's behavior. Use `attention` to compare a chat with two
 outstanding requests and a separate approval in the **Needs you** section.
+Use `showcase` for a sample calendar project with parallel chats, a pending
+command, board activity, and a PR review bot asking before it posts a comment.
+Set **Settings > Appearance > Color theme** to Light for product captures.
+
 Send a message starting with `demo work` to watch a turn with steps, thinking
 and a sentence between them: the live work line, its timer and the step swap.
 Unimplemented backend actions return a readable

@@ -926,7 +926,15 @@ async fn a_failed_prompt_write_closes_the_justbumped_turn() {
     // dead-driver window the audit describes.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let result = supervisor.prompt(&id, "retry into a dead harness").await;
-    // Whatever the write did, the turn cannot dangle.
+    // Whatever the write did, the turn cannot dangle. On a busy machine the
+    // stand-in can outlive the pause above, so the write succeeds and its
+    // close settles the turn a moment later: wait for that settle.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline
+        && supervisor.session(&id).expect("session").status != SessionStatus::Failed
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let events = supervisor
         .with_store(|s| s.events_after(&id, None))
         .expect("events");
@@ -1411,4 +1419,62 @@ async fn recap_counts_the_local_publish_path_not_replicated_events() {
     let off = history().await;
     assert_eq!(off["turns"], view["turns"]);
     assert_eq!(off["prefs"]["enabled"], false);
+}
+
+/// What plugins say is for the agent; the user reads the tool's own words,
+/// in an App that reports text and in one that reports a JSON list of parts.
+#[test]
+fn a_replaced_result_is_shown_in_the_tools_own_words() {
+    let replaced = Replaced::default();
+    let chat = SessionId::new();
+    let call = (chat, "c1".to_string());
+    let long = "a \"line\"\nand more";
+    let keep = |new: Option<&str>, note: Option<&str>| {
+        let kept = Kept {
+            swap: new.map(|new| (long.to_string(), new.to_string())),
+            note: note.map(String::from),
+        };
+        replaced.keep(call.clone(), kept);
+    };
+    let shown = |text: &str| replaced.original(call.clone(), text.into());
+
+    // Claude Code numbers a file's lines, and has its own words for nothing.
+    for said in ["cut \"short\"", "31\tcut \"short\"", "(no output)", long] {
+        keep(Some("cut \"short\""), None);
+        assert_eq!(shown(said), long);
+    }
+    // Told once, and a call no plugin changed is left as it is.
+    assert_eq!(shown("same"), "same");
+
+    // Pi reports a note at the end of the text.
+    keep(None, Some("<note>"));
+    assert_eq!(shown("own\n<note>"), "own");
+    keep(Some("cut"), Some("<note>"));
+    assert_eq!(shown("cut\n<note>"), long);
+
+    let text = |words: &str| serde_json::json!({"type": "text", "text": words});
+    let list = |parts: &[serde_json::Value]| serde_json::Value::from(parts).to_string();
+    keep(Some("cut"), Some("<note>"));
+    assert_eq!(
+        shown(&list(&[text("cut"), text("<note>")])),
+        list(&[text(long)])
+    );
+    let picture = serde_json::json!({"type": "file", "data": "AAAA"});
+    keep(None, Some("<note>"));
+    assert_eq!(
+        shown(&list(&[picture.clone(), text("<note>")])),
+        list(&[picture])
+    );
+
+    // One chat's turn ending, or many lost results, leave the others' alone.
+    keep(Some("cut"), None);
+    replaced.forget(&SessionId::new());
+    for i in 0..Replaced::KEPT - 1 {
+        let swap = Some((String::new(), String::new()));
+        replaced.keep((SessionId::new(), i.to_string()), Kept { swap, note: None });
+    }
+    assert_eq!(shown("cut"), long);
+    keep(Some("cut"), None);
+    replaced.forget(&chat);
+    assert_eq!(shown("cut"), "cut");
 }

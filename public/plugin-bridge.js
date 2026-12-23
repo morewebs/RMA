@@ -82,19 +82,20 @@
 
   // ---- the page ----
 
-  function applyTheme(tokens) {
+  const baseStyle = document.createElement('style')
+  baseStyle.setAttribute('data-openremote', 'base')
+
+  function applyTheme(tokens, colorScheme) {
     const vars = Object.entries(tokens ?? {})
       .filter(([name, value]) => /^--[a-z0-9-]+$/.test(name) && typeof value === 'string' && !/[;{}<]/.test(value))
       .map(([name, value]) => `${name}: ${value};`)
       .join(' ')
-    const style = document.createElement('style')
-    style.setAttribute('data-openremote', 'base')
-    style.textContent =
-      `:root { color-scheme: dark; ${vars} } ` +
+    baseStyle.textContent =
+      `:root { color-scheme: ${colorScheme === 'light' ? 'light' : 'dark'}; ${vars} } ` +
       'html, body { margin: 0; min-height: 100%; background: var(--bg-app); color: var(--text-1); ' +
       'font: 13px/1.5 var(--font-sans, system-ui, sans-serif); } ' +
       '*, *::before, *::after { box-sizing: border-box; }'
-    document.head.prepend(style)
+    if (!baseStyle.isConnected) document.head.prepend(baseStyle)
   }
 
   function applyMotion(reduce) {
@@ -193,7 +194,7 @@
 
   async function boot(message) {
     info = { plugin: message.plugin, place: message.place }
-    applyTheme(message.theme)
+    applyTheme(message.theme, message.colorScheme)
     applyMotion(message.reduceMotion)
     const entry = message.entry?.path
     if (!entry) {
@@ -225,6 +226,8 @@
       for (const handler of clickHandlers) safely(handler, message.detail)
     } else if (message.type === 'settings.changed') {
       for (const handler of settingsHandlers) safely(handler, message.detail)
+    } else if (message.type === 'theme') {
+      applyTheme(message.detail?.theme, message.detail?.colorScheme)
     } else if (message.type === 'motion') {
       applyMotion(message.detail?.reduce)
     }

@@ -345,6 +345,7 @@ async fn fetch(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<FetchBody>,
 ) -> Response {
+    let _use = app.plugin_runtime.using(&id).await;
     let plugin = match js_plugin(&app, &id) {
         Ok(plugin) => plugin,
         Err(refused) => return *refused,

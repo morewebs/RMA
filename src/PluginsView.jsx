@@ -14,6 +14,8 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
+import { UpdateBadge } from './PluginUpdates.jsx'
+import { blockedUpdateNote, needsNewerApp, plainInstallError, updateOffered } from './plugin-updates.js'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
 import Toggle from './Toggle.jsx'
 import {
@@ -21,10 +23,12 @@ import {
   POWER_SHORT,
   RUNTIME_LABEL,
   activeInstalledSection,
+  appNote,
   clashes,
   installedCountLine,
   installedEmptyLine,
   installedSearchHint,
+  marketplaceName,
   notSandboxed,
   pluginTitle,
   removeScopeNote,
@@ -137,6 +141,7 @@ export default function PluginsView() {
               onClick={() => setTab(t.id)}
             >
               {t.label}
+              {t.id === 'installed' && <UpdateBadge />}
             </button>
           ))}
         </div>
@@ -262,7 +267,7 @@ function InstalledJumps({ reviewCount, installedCount, builtinCount }) {
 }
 
 function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
-  const { plugins, catalog, marketplaces, projects, removePlugin } = useConsole()
+  const { plugins, catalog, marketplaces, projects, removePlugin, capabilities } = useConsole()
   // Which plugins have settings of their own, and where a JavaScript
   // plugin shows up in the app - both read from the install record.
   const pluginHost = usePlugins()
@@ -303,7 +308,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
     try {
       await action()
     } catch (err) {
-      setError(errorCopy(err))
+      setError(plainInstallError(errorCopy(err)))
     }
   }
   const switchError = (id) => enablement.error?.id === id && (
@@ -436,6 +441,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
           const author = p.author ?? entry?.author
           const open = expanded === p.id
           const scope = scopeLabel(p, nameOf(p.project))
+          const appProblem = appNote(p, capabilities?.harnesses)
           return (
             <div className="pg-installed-item" key={p.id}>
               <div className="pg-installed-line">
@@ -446,6 +452,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     id={p.id}
                     category={entry?.category}
                     icon={entry?.icon_data_url}
+                    harness={p.harness?.id}
                     size={36}
                   />
                   <span className="pg-installed-copy">
@@ -464,7 +471,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   <CaretRight size={14} aria-hidden="true" />
                 </button>
                 <div className="pn-actions">
-                  {entry?.update && (
+                  {updateOffered(entry) && (
                     <button type="button" className="pn-btn pg-update" onClick={() => onUpdate(entry)}>
                       Update{entry.version ? ` to ${entry.version}` : ''}
                     </button>
@@ -472,13 +479,15 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   <Toggle
                     variant="inline"
                     checked={p.enabled}
-                    label={`Enable ${pluginTitle(p.name)} (${p.marketplace})`}
+                    label={`Enable ${pluginTitle(p.name)} (${marketplaceName(p.marketplace)})`}
                     pending={enablement.pending}
                     onChange={() => enablement.set(p.id, !p.enabled)}
                   />
                 </div>
               </div>
               {switchError(p.id)}
+              {appProblem && <div className="pg-sub" role="status">{appProblem}</div>}
+              {(open || !needsNewerApp(entry)) && blockedUpdateNote(entry) && <div className="pg-sub">{blockedUpdateNote(entry)}</div>}
               {orphaned && (
                 <div className="pg-sub">Its marketplace was removed: it keeps working, with no more updates.</div>
               )}
@@ -507,7 +516,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   {(author || p.marketplace !== 'local') && (
                     <div className="pg-sub">
                       {author && <span>By {author} </span>}
-                      {p.marketplace !== 'local' && <span className="pg-badge-marketplace">@{p.marketplace}</span>}
+                      {p.marketplace !== 'local' && <span className="pg-badge-marketplace">{marketplaceName(p.marketplace)}</span>}
                     </div>
                   )}
                   <p>Turning off a plugin keeps its settings.</p>

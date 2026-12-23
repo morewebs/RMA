@@ -78,7 +78,7 @@ const server = await createServer({
               machine: { id: 'preview-desktop', this_machine: true },
               harnesses: [
                 ...harnesses.map(app => ({ ...app, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
-                ...[['kilo', 'Kilo Code'], ['freehand', 'Freehand'], ['freebuff', 'Freebuff']].map(([id, name]) => ({
+                ...[['kilo', 'Kilo Code'], ['freehand', 'Freehand'], ['sample', 'Sample']].map(([id, name]) => ({
                   id, name, available: id !== 'freehand', enabled: true,
                 })),
               ],

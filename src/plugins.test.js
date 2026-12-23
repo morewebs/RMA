@@ -13,6 +13,8 @@ import {
   filterEntries,
   groupEntriesByCategory,
   installFailedNote,
+  appNote,
+  marketplaceName,
   isStale,
   notSandboxed,
   resolvePluginMark,
@@ -124,6 +126,8 @@ test('an entry installs by its marketplace and name, a command only once approve
   assert.equal(entryState({ installable: true, installed: null }), 'available')
   assert.equal(entryState({ installable: true, installed: {}, update: false }), 'installed')
   assert.equal(entryState({ installable: true, installed: {}, update: true }), 'update')
+  // One that goes in by itself is just installed: no button for it.
+  assert.equal(entryState({ installable: true, installed: {}, update: true, quiet: true }), 'installed')
   assert.equal(entryState({ installable: false, installed: { enabled: false }, update: true }), 'installed')
 })
 
@@ -413,19 +417,17 @@ test('category filter options and searchEntries handle General and case-insensit
   )
 })
 
-test('a failed install sends the user back to reading the source', () => {
-  // The daemon's own words come through, and the sentence adds what the
-  // screen now does: the review it came from is spent, so the way back is
-  // the source, not an Install to press again.
+test('a failed install says why and that nothing changed', () => {
+  // The daemon's own words come through. The dialog's button is the way
+  // back, so the sentence does not send the person anywhere else.
   const said = installFailedNote('the folder is in use by another program')
   assert.match(said, /the folder is in use by another program/)
   assert.match(said, /Nothing was installed/)
-  assert.match(said, /open the plugin again from where you found it/)
+  assert.doesNotMatch(said, /open the plugin again/)
   // A failure the daemon described with nothing at all still says
   // something a person can act on.
   const bare = installFailedNote('')
   assert.match(bare, /The install did not go through/)
-  assert.match(bare, /open the plugin again from where you found it/)
   assert.doesNotMatch(bare, /^ .*Nothing was installed/)
   // It never claims the install can be retried from the same review.
   assert.doesNotMatch(said, /try again/i)
@@ -525,3 +527,27 @@ test('the hint appears when the list is long enough to need one', () => {
 })
 
 
+
+test('the official marketplace is shown as RMA, others by their own name', () => {
+  assert.equal(marketplaceName('openremote'), 'RMA official')
+  assert.equal(marketplaceName('team'), 'team')
+  assert.equal(
+    sourceLabel({ kind: 'marketplace', marketplace: 'openremote', from: './freebuff' }),
+    'RMA official plugins',
+  )
+})
+
+test("an installed App that cannot be used says why on the plugin's row", () => {
+  const plugin = { id: 'fb@openremote', name: 'freebuff', enabled: true, harness: { id: 'freebuff' } }
+  const app = (fields) => [{ id: 'freebuff', name: 'Freebuff', plugin: plugin.id, available: true, ...fields }]
+  assert.equal(appNote(plugin, app({})), null)
+  assert.equal(appNote(plugin, app({ available: false, problem: 'Freebuff is not installed' })), 'Freebuff is not installed.')
+  assert.equal(
+    appNote(plugin, app({ available: false, problem: "driver 'bin/x' is not in the plugin folder (expected y)" })),
+    'Freebuff does not run on this kind of computer.',
+  )
+  assert.match(appNote(plugin, app({ signed_in: false })), /^Freebuff is not signed in yet/)
+  assert.equal(appNote({ ...plugin, enabled: false }, app({ signed_in: false })), null)
+  assert.equal(appNote(plugin, []), null)
+  assert.equal(appNote(plugin, undefined), null)
+})

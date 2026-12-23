@@ -4,8 +4,11 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
   ALL_CALLS,
+  heldVersion,
+  inputBusy,
   CHAT_CALLS,
   FRAME_SANDBOX,
   contributionsOf,
@@ -389,4 +392,33 @@ test('multi-button composer inputs resolve distinct entry pages and deduplicate 
   assert.equal(inputPage(ui, 'two'), 'ui/two.js')
   assert.equal(inputPage(ui, 'three'), 'ui/one.js')
   assert.notEqual(backgroundKey('p@local', 'ui/one.js'), backgroundKey('p@local', 'ui/two.js'))
+})
+
+test('a running plugin page is not replaced while its button is at work', () => {
+  const held = new Map()
+  assert.equal(heldVersion(held, 'p', 1, false), 1)
+  // Updated while recording: the page that is recording stays.
+  assert.equal(heldVersion(held, 'p', 2, true), 1)
+  assert.equal(heldVersion(held, 'p', 2, false), 2)
+  // Nothing was running before: the newest, busy or not.
+  assert.equal(heldVersion(held, 'q', 2, true), 2)
+
+  const states = { 'a@m/mic': { state: 'active' }, 'b@m/mic': { state: 'idle' } }
+  assert.equal(inputBusy(states, 'a@m'), true)
+  assert.equal(inputBusy(states, 'b@m'), false)
+  assert.equal(inputBusy(states, 'a'), false)
+})
+
+test('an open plugin view swaps to the new version without going blank', () => {
+  const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+  const view = read('PluginView.jsx')
+  // The view is one element across versions; the version is the frame's.
+  assert.match(view, /<LivePluginFrame\s+key=\{`\$\{info\.plugin\.id\}\|\$\{info\.view\.id\}`\}\s+version=\{info\.plugin\.updated_at/)
+  const host = read('plugins-host.jsx')
+  // The old page stays up until the new one has drawn itself and the user
+  // is not in it.
+  assert.match(host, /export function LivePluginFrame/)
+  assert.match(host, /frame\.onSettled\?\.\(\)/)
+  assert.match(host, /document\.activeElement === /)
+  assert.match(host, /heldVersion\(/)
 })

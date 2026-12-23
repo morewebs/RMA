@@ -45,7 +45,15 @@ const MAX_TOOL_SCHEMA: usize = 4096;
 /// The places a plugin's view can show.
 pub const VIEW_PLACES: &[&str] = &["sidebar", "machines", "settings"];
 
-const CONTRIBUTION_KINDS: &[&str] = &["tools", "composer_inputs", "views", "settings"];
+const CONTRIBUTION_KINDS: &[&str] = &["tools", "composer_inputs", "views", "settings", "hooks"];
+
+/// The moments of a turn a plugin may ask to hear of.
+pub const TURN_START: &str = "turn_start";
+pub const TURN_END: &str = "turn_end";
+pub const SESSION_START: &str = "session_start";
+pub const TOOL_START: &str = "tool_start";
+pub const TOOL_END: &str = "tool_end";
+const HOOKS: [&str; 5] = [TURN_START, TURN_END, SESSION_START, TOOL_START, TOOL_END];
 
 /// What a plugin runs: a file in its folder, or a program in its folder
 /// with arguments.
@@ -210,6 +218,16 @@ pub fn agent_tool_name(plugin: &str, tool: &str) -> String {
     format!("{plugin}__{tool}")
 }
 
+/// The name in a chat of `harness`. Grok joins server and tool with `__` and
+/// drops a tool that has one of its own; no built-in tool has a `-`.
+pub fn tool_name_for(harness: &str, plugin: &str, tool: &str) -> String {
+    if harness == "grok" {
+        format!("{plugin}-{tool}")
+    } else {
+        agent_tool_name(plugin, tool)
+    }
+}
+
 /// Read and check `entry` and `contributes` from openremote.json. `name` is
 /// the plugin's name.
 pub fn read_section(
@@ -228,7 +246,8 @@ pub fn read_section(
         PluginRuntime::Process => {
             !(contributes.tools.is_empty()
                 && contributes.views.is_empty()
-                && contributes.composer_inputs.is_empty())
+                && contributes.composer_inputs.is_empty()
+                && contributes.hooks.is_empty())
         }
         PluginRuntime::Wasm => !contributes.tools.is_empty(),
         _ => false,
@@ -237,6 +256,10 @@ pub fn read_section(
     let mut implied = Vec::new();
     if !contributes.tools.is_empty() {
         implied.push(PluginPower::AgentTools);
+    }
+    // A hook is handed what was said, so the review says it reads chats.
+    if !contributes.hooks.is_empty() {
+        implied.push(PluginPower::ReadChats);
     }
     Ok(Section {
         entry,
@@ -407,7 +430,28 @@ fn read_contributes(
     check_composer_inputs(&out.composer_inputs, dir, runtime)?;
     check_views(&out.views, dir)?;
     check_settings(&out.settings)?;
+    if let Some(raw) = fields.get("hooks") {
+        out.hooks = list(raw, "hooks")?;
+    }
+    check_hooks(&out.hooks, runtime)?;
     Ok(out)
+}
+
+fn check_hooks(hooks: &[String], runtime: PluginRuntime) -> Result<(), PluginError> {
+    if !hooks.is_empty() && runtime != PluginRuntime::Process {
+        return Err(invalid(
+            "only a process plugin can declare contributes.hooks",
+        ));
+    }
+    for hook in hooks {
+        if !HOOKS.contains(&hook.as_str()) {
+            return Err(invalid(format!(
+                "contributes.hooks names '{hook}'; it takes {}",
+                HOOKS.join(", ")
+            )));
+        }
+    }
+    unique(hooks.iter().map(String::as_str), "hooks")
 }
 
 /// An enum's options may be plain strings: each is its own label.

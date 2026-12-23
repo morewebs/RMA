@@ -306,6 +306,9 @@ pub struct Supervisor {
     /// menu shows it (composer.rs).
     command_cache: Arc<StdMutex<HashMap<(String, std::path::PathBuf), composer::CachedCommands>>>,
     commands_rev: Arc<std::sync::atomic::AtomicU64>,
+    /// Moves when plugins or their catalogs change by themselves, so an open
+    /// console reads them again.
+    plugins_rev: std::sync::atomic::AtomicU64,
     command_watch: std::sync::OnceLock<Arc<crate::command_watch::CommandWatch>>,
     /// The command names a running chat last listed, per harness and
     /// workspace. They stand in when the harness has no way to list its
@@ -319,6 +322,12 @@ pub struct Supervisor {
     /// receives it - never to what is stored or shown (the browser's open
     /// tabs). Set once by whoever assembles the app.
     prompt_note: std::sync::OnceLock<Arc<dyn PromptNotes>>,
+    turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    /// Tool results plugins put other words in the place of, until the App
+    /// reports them.
+    replaced: Replaced,
+    /// What a turn that carries on steered messages was sent.
+    continued: std::sync::Mutex<std::collections::HashMap<(SessionId, u64), String>>,
     /// The plugin runtime's ear for a plugin folder replaced here.
     plugin_changed: std::sync::OnceLock<PluginChanged>,
     /// Agent teams: the user's limits and the reports in flight.
@@ -359,6 +368,177 @@ pub trait PromptNotes: Send + Sync {
     }
     /// Whether the prompt carrying the one-time Bot Brief reached the harness.
     fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
+}
+
+/// Whether plugins hear of the tool calls in an App's chats. Codex on a
+/// ChatGPT plan runs without RMA's tools, and without this.
+pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
+    !on_plan && matches!(harness, "claude" | "codex" | "grok" | "opencode" | "pi")
+}
+
+/// The plugins that hear of a chat's turns (plugin_runtime/hooks.rs).
+pub trait TurnHooks: Send + Sync {
+    /// Whether any plugin wants to be asked before this chat's messages.
+    fn wants_start(&self, id: &SessionId) -> bool;
+    /// What those plugins add to the message.
+    fn start(
+        &self,
+        id: SessionId,
+        turn: u64,
+        text: String,
+        origin: Option<Origin>,
+        room: HookRoom,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+    /// A turn closed. Returns at once; the plugins are told on their own task.
+    /// `continued` is what a turn with no message of its own was sent.
+    fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
+    /// Whether any plugin wants to know of this chat's tool calls.
+    fn wants_tools(&self, id: &SessionId) -> bool;
+    /// The tools plugins give this chat's agent and mark read-only.
+    fn reading_tools(&self, id: &SessionId) -> Vec<String>;
+    /// What those plugins say of one: `deny`, `output`, `context` or nothing.
+    fn tool(
+        &self,
+        id: SessionId,
+        turn: u64,
+        call: ToolMoment,
+    ) -> futures_util::future::BoxFuture<'static, serde_json::Value>;
+    /// The App shortened the chat's conversation: what plugins told the agent
+    /// at its start may be gone from it.
+    fn compacted(&self, id: &SessionId);
+    /// Whether the message that carried what `start` gave reached the App.
+    fn settled(&self, id: &SessionId, delivered: bool);
+    /// The App said its own name for the chat's conversation.
+    fn began(&self, id: &SessionId, conversation: &str);
+    /// The chat goes on in a new conversation of the App's: the agent there
+    /// was told nothing.
+    fn forget(&self, id: &SessionId);
+}
+
+/// A tool call as the chat's App reports it, before it runs or after.
+#[derive(serde::Deserialize)]
+pub struct ToolMoment {
+    pub phase: ToolPhase,
+    /// The App's own id for the call.
+    #[serde(default)]
+    pub call: String,
+    /// `name`, `kind`, `input`, and `agent` for a subagent's call.
+    pub tool: serde_json::Value,
+    /// What the agent would read, after the call.
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    /// Whether the App takes other words in the output's place.
+    #[serde(default)]
+    pub can_replace: bool,
+    /// The App's own word for how it asks before a call.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// What a Grok agent reads in place of a question nobody can answer there.
+const NOBODY_TO_ASK: &str = "This tool did not run. It needs the user's approval, and this chat's permission mode cannot ask for it. Go on with your other tools.";
+
+/// What tools said before plugins put other words there for the agent, or a
+/// note beside them.
+#[derive(Default)]
+struct Replaced(StdMutex<Vec<((SessionId, String), Kept)>>);
+
+struct Kept {
+    /// The tool's own output and what stands in its place.
+    swap: Option<(String, String)>,
+    note: Option<String>,
+}
+
+impl Replaced {
+    /// More than any App has calls open at once: a result that never came.
+    const KEPT: usize = 64;
+    const BYTES: usize = 256 * 1024;
+
+    fn keep(&self, call: (SessionId, String), mut kept: Kept) {
+        if let Some((output, _)) = &mut kept.swap {
+            if output.len() > Self::BYTES {
+                let end = (0..=Self::BYTES)
+                    .rev()
+                    .find(|&i| output.is_char_boundary(i))
+                    .unwrap_or(0);
+                output.truncate(end);
+                output.push_str("\n...");
+            }
+        }
+        let mut all = lock_recovering(&self.0);
+        if all.len() >= Self::KEPT {
+            all.remove(0);
+        }
+        all.push((call, kept));
+    }
+
+    /// A chat's turn is over: no more results come for its calls.
+    fn forget(&self, id: &SessionId) {
+        lock_recovering(&self.0).retain(|((chat, _), _)| chat != id);
+    }
+
+    /// The result as the tool gave it. An App reports it as text, or as a
+    /// JSON list of the parts the agent was handed.
+    fn original(&self, call: (SessionId, String), text: String) -> String {
+        let kept = {
+            let mut all = lock_recovering(&self.0);
+            let Some(at) = all.iter().position(|(key, _)| *key == call) else {
+                return text;
+            };
+            all.remove(at).1
+        };
+        let is = |part: &Value, words: &str| part["text"].as_str() == Some(words);
+        let parts = serde_json::from_str::<Vec<Value>>(&text).ok();
+        let ours = |part: &Value| {
+            kept.note.as_deref().is_some_and(|note| is(part, note))
+                || kept.swap.as_ref().is_some_and(|(_, new)| is(part, new))
+        };
+        if let Some(mut parts) = parts.filter(|parts| parts.iter().any(ours)) {
+            parts.retain(|part| !kept.note.as_deref().is_some_and(|note| is(part, note)));
+            if let Some((output, new)) = &kept.swap {
+                for part in parts.iter_mut().filter(|part| is(part, new)) {
+                    part["text"] = Value::from(output.as_str());
+                }
+            }
+            return Value::from(parts).to_string();
+        }
+        if let Some((output, _)) = kept.swap {
+            return output;
+        }
+        let own = kept.note.and_then(|note| {
+            let own = text.strip_suffix(note.as_str())?;
+            Some(own.strip_suffix('\n').unwrap_or(own).to_string())
+        });
+        own.unwrap_or(text)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolPhase {
+    Start,
+    End,
+}
+
+/// The room hooks' context has in one message, in characters; less for an
+/// App that takes its prompt on the command line.
+const HOOK_CONTEXT: usize = 8_000;
+const HOOK_CONTEXT_ARGV: usize = 4_000;
+
+/// What a message can take from the hooks.
+#[derive(Clone, Copy)]
+pub struct HookRoom {
+    /// The most characters of context.
+    pub budget: usize,
+    /// Whether the agent has plugins' tools, which `session_start` is about.
+    pub tools: bool,
+}
+
+enum HookContext {
+    Send(Option<String>),
+    Dropped,
 }
 
 type PluginChanged =
@@ -459,10 +639,14 @@ impl Supervisor {
             this_machine,
             command_cache: Arc::new(StdMutex::new(HashMap::new())),
             commands_rev: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            plugins_rev: std::sync::atomic::AtomicU64::new(1),
             command_watch: std::sync::OnceLock::new(),
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
             prompt_note: std::sync::OnceLock::new(),
+            turn_hooks: Default::default(),
+            replaced: Default::default(),
+            continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
             receipts: StdMutex::new(receipts),
@@ -789,8 +973,36 @@ impl Supervisor {
         Ok(events)
     }
 
+    /// A chat's stored events, for the hooks told of its turns.
+    pub(crate) fn turn_events(&self, id: &SessionId) -> Vec<Event> {
+        self.with_store(|s| s.events_after(id, None).unwrap_or_default())
+    }
+
+    /// Whether the chat's agent has ever said something. Some Apps give their
+    /// words only as fragments.
+    fn has_reply(&self, id: &SessionId) -> bool {
+        self.turn_events(id)
+            .iter()
+            .any(|event| match &event.payload {
+                EventPayload::MessageAdded { message } => {
+                    message.role == openremote_core::MessageRole::Assistant
+                }
+                EventPayload::MessageDelta { .. } => true,
+                _ => false,
+            })
+    }
+
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         crate::features::recap::record(self, id, events);
+        if let Some(hooks) = self.turn_hooks.get() {
+            for event in events {
+                if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
+                    let continued = lock_recovering(&self.continued).remove(&(*id, *turn));
+                    self.replaced.forget(id);
+                    hooks.ended(*id, *turn, *coarse, continued);
+                }
+            }
+        }
         let mut structural = false;
         for event in events {
             if !matches!(
@@ -1477,6 +1689,17 @@ impl Supervisor {
         })
     }
 
+    pub fn plugins_rev(&self) -> u64 {
+        self.plugins_rev.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Plugins or catalogs changed with nobody asking.
+    pub fn plugins_changed(&self) {
+        self.plugins_rev
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.bump_workspace_rev();
+    }
+
     /// Re-probe after a plugin changed what it provides. Called by the
     /// plugin routes; chats already running keep their driver process.
     pub async fn reprobe_harnesses(&self) {
@@ -1507,7 +1730,7 @@ impl Supervisor {
             .any(|row| row.id == harness && row.settings_live)
     }
 
-    /// The live chats running a plugin's harnesses, by session id. A plugin
+    /// The live chats running a plugin's harnesses, by title. A plugin
     /// update or removal replaces the folder its driver runs from, and
     /// Windows will not rename or delete a folder holding a running image,
     /// so the caller refuses with these instead of a bare access error.
@@ -1540,9 +1763,12 @@ impl Supervisor {
                     | openremote_core::SessionStatus::Waiting
                     | openremote_core::SessionStatus::Idle
             ) {
-                chats.push(session.id.to_string());
+                let title = session.title.as_deref().map(str::trim);
+                let title = title.filter(|t| !t.is_empty()).unwrap_or("Untitled chat");
+                chats.push(title.to_string());
             }
         }
+        chats.sort();
         chats
     }
 
@@ -2679,12 +2905,14 @@ impl Supervisor {
             fast: current.fast,
             mcp_servers: self.mcp_servers_for(&id, &current.harness, current.workspace.as_deref()),
             plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
-            allowed_tools: self.allowed_tools(&current.harness),
+            allowed_tools: self.allowed_tools(&id, &current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
             codex_home,
             codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
+            tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
         };
+        let tool_hook = opts.tool_hook.is_some();
         match backend.spawn(opts).await {
             Ok((mut driver, rx)) => {
                 let mut sessions = self.sessions.lock().await;
@@ -2698,9 +2926,12 @@ impl Supervisor {
                     let _ = driver.shutdown().await;
                 } else {
                     let entry = SessionEntry::new(driver, current.permission_mode.clone());
-                    lock_recovering(&entry.process).plan_generation =
-                        plan.as_ref().map(|lease| lease.generation);
-                    let generation = lock_recovering(&entry.process).generation;
+                    let generation = {
+                        let mut process = lock_recovering(&entry.process);
+                        process.plan_generation = plan.as_ref().map(|lease| lease.generation);
+                        process.tool_hook = tool_hook;
+                        process.generation
+                    };
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
@@ -2896,7 +3127,8 @@ impl Supervisor {
         // leaves no turn behind.
         let pictures = self.harness_images(entry, images).await?;
         self.bind_prompt_permission(id, entry).await?;
-        self.open_prompt_locked(id, entry, text, origin, images)
+        let held = self
+            .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
         match verdict {
@@ -2904,7 +3136,7 @@ impl Supervisor {
                 self.run_command_turn(id, entry, action, &args).await
             }
             _ => {
-                self.send_prompt_text(id, entry, text, origin, pictures)
+                self.send_prompt_text(id, entry, text, origin, pictures, held)
                     .await
             }
         }
@@ -3063,7 +3295,7 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: &[ImageRef],
-    ) -> Result<(), SupervisorError> {
+    ) -> Result<Option<oneshot::Receiver<()>>, SupervisorError> {
         self.require_no_question(id)?;
         // The Working gate: a driver that runs one
         // process per prompt cannot take a second while a turn is open -
@@ -3149,7 +3381,13 @@ impl Supervisor {
             pending.text.push_str(text);
             pending.images.extend_from_slice(images);
         }
-        Ok(())
+        // Only a message that opens a turn on an idle chat is held: one that
+        // joins a running turn goes straight on.
+        Ok(if turn_open {
+            None
+        } else {
+            self.hold_for_hooks(id, entry, text)
+        })
     }
 
     async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
@@ -3177,10 +3415,23 @@ impl Supervisor {
         let _ = self.prompt_note.set(notes);
     }
 
+    /// The plugins told of chats' turns, from here on.
+    pub fn set_turn_hooks(&self, hooks: Arc<dyn TurnHooks>) {
+        let _ = self.turn_hooks.set(hooks);
+    }
+
     /// A chat's conversation starts over, or the chat is gone.
     pub(crate) fn forget_prompt_note(&self, id: &SessionId) {
         if let Some(notes) = self.prompt_note.get() {
             notes.forget(id);
+        }
+    }
+
+    /// The chat goes on in a new conversation of its App's.
+    pub(crate) fn conversation_lost(&self, id: &SessionId) {
+        self.forget_prompt_note(id);
+        if let Some(hooks) = self.turn_hooks.get() {
+            hooks.forget(id);
         }
     }
 
@@ -3242,6 +3493,124 @@ impl Supervisor {
         (words, noted, briefed)
     }
 
+    /// What plugins say of a tool call the chat's agent is making or has made.
+    pub(crate) async fn tool_moment(&self, id: &SessionId, call: ToolMoment) -> serde_json::Value {
+        let Some(hooks) = self.turn_hooks.get() else {
+            return serde_json::json!({});
+        };
+        if self.grok_would_stop(id, &call) {
+            return serde_json::json!({"deny": NOBODY_TO_ASK});
+        }
+        let (key, output) = ((*id, call.call.clone()), call.output.clone());
+        let reply = hooks.tool(*id, self.current_turn(id), call).await;
+        // Codex and Grok report the tool's own words by themselves. Pi and
+        // OpenCode report a note too, which Claude Code keeps apart.
+        let app = self.session(id).map(|s| s.harness).unwrap_or_default();
+        let words = |key: &str| reply[key].as_str().map(String::from);
+        let kept = Kept {
+            swap: words("output")
+                .filter(|_| matches!(app.as_str(), "claude" | "opencode" | "pi"))
+                .map(|new| (output.unwrap_or_default(), new)),
+            note: words("context").filter(|_| matches!(app.as_str(), "opencode" | "pi")),
+        };
+        if kept.swap.is_some() || kept.note.is_some() {
+            self.replaced.keep(key, kept);
+        }
+        reply
+    }
+
+    /// Whether plugins are to be asked about a message that opens a turn:
+    /// if so, the mark an interrupt takes, and its other end for the send.
+    /// Made under the order lock, so no interrupt can fall between the turn
+    /// opening and the mark.
+    fn hold_for_hooks(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        text: &str,
+    ) -> Option<oneshot::Receiver<()>> {
+        let hooks = self.turn_hooks.get()?;
+        let said = text.trim_start();
+        if said.is_empty() || said.starts_with('/') || !hooks.wants_start(id) {
+            return None;
+        }
+        let (cancel, cancelled) = oneshot::channel();
+        lock_recovering(&entry.hooking).replace(cancel);
+        Some(cancelled)
+    }
+
+    /// End the turn of a message still with the hooks: the App has not had
+    /// it, so there is nothing to interrupt. The turn it ended, if there was
+    /// one. The caller holds the order lock.
+    async fn drop_held(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+    ) -> Result<Option<u64>, SupervisorError> {
+        if lock_recovering(&entry.hooking).take().is_none() {
+            return Ok(None);
+        }
+        // Follow-ups waiting behind it are stopped with it.
+        entry.cancels.fetch_add(1, AtomicOrdering::SeqCst);
+        lock_recovering(&entry.process).pending_steers = None;
+        let ended = self.current_turn(id);
+        let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
+        payloads.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Idle,
+            reason: None,
+        });
+        self.capture_post_turn_for_payloads(id, &payloads).await;
+        self.emit_all(id, payloads)?;
+        Ok(Some(ended))
+    }
+
+    /// Ask the plugins what to add to a held message, outside the chat's
+    /// locks so a slow one never holds up an interrupt or a stop.
+    async fn hook_context(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        cancelled: oneshot::Receiver<()>,
+        text: &str,
+        origin: Option<&Origin>,
+    ) -> HookContext {
+        let Some(hooks) = self.turn_hooks.get() else {
+            return HookContext::Send(None);
+        };
+        // A chat that could not be started again with the hooks yet has no
+        // plugin's tools either: words about them wait until it is.
+        let without = !lock_recovering(&entry.process).tool_hook
+            && self.session(id).is_ok_and(|s| {
+                let on_plan = s.app_account_id.is_some();
+                self.tool_hook_for(id, &s.harness, on_plan).is_some()
+            });
+        let room = {
+            let driver = entry.driver.lock().await;
+            HookRoom {
+                budget: if driver.per_prompt_process() {
+                    HOOK_CONTEXT_ARGV
+                } else {
+                    HOOK_CONTEXT
+                },
+                tools: driver.rides_mcp() && !without,
+            }
+        };
+        let turn = self.current_turn(id);
+        let context = tokio::select! {
+            biased;
+            _ = cancelled => return HookContext::Dropped,
+            context = hooks.start(*id, turn, text.to_string(), origin.cloned(), room) => context,
+        };
+        // Whoever takes the mark wins: an interrupt that got there first has
+        // already closed the turn.
+        if lock_recovering(&entry.hooking).take().is_none()
+            || entry.stopping.load(AtomicOrdering::SeqCst)
+        {
+            return HookContext::Dropped;
+        }
+        HookContext::Send(context)
+    }
+
     /// Write a prompt whose turn is already open to the harness. A failed
     /// write settles that turn (and the session, when the process died).
     async fn send_prompt_text(
@@ -3251,18 +3620,42 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: Vec<openremote_harness::Image>,
+        held: Option<oneshot::Receiver<()>>,
     ) -> Result<(), SupervisorError> {
+        // Messages of one chat reach its App in the order they were sent,
+        // however long the hooks take over one of them.
+        let cancels = entry.cancels.load(AtomicOrdering::SeqCst);
+        let _sending = entry.sending.lock().await;
+        if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
+            return Ok(());
+        }
+        let asked = held.is_some();
+        let context = match held {
+            None => None,
+            Some(cancelled) => match self.hook_context(id, entry, cancelled, text, origin).await {
+                HookContext::Send(context) => context,
+                // Interrupted or stopped while the hooks ran: nothing is sent.
+                HookContext::Dropped => return Ok(()),
+            },
+        };
         let mut driver = entry.driver.lock().await;
         // The first plain message after a move the harness's conversation
         // couldn't follow carries the chat so far (carry.rs); the
         // transcript keeps the message as the user wrote it.
         let carried = self.carried_prompt(id, text, driver.per_prompt_process());
         let said = carried.as_deref().unwrap_or(text);
-        let (text, noted, briefed) = self.with_prompt_note(id, driver.rides_mcp(), said, origin);
+        let (mut text, noted, briefed) =
+            self.with_prompt_note(id, driver.rides_mcp(), said, origin);
+        if let Some(context) = context {
+            text = format!("{text}\n\n{context}");
+        }
         let prompt = openremote_harness::Prompt { text, images };
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         self.note_delivered(id, noted, sent.is_ok());
+        if let Some(hooks) = self.turn_hooks.get().filter(|_| asked) {
+            hooks.settled(id, sent.is_ok());
+        }
         if briefed {
             if let Some(notes) = self.prompt_note.get() {
                 notes.bot_brief_settled(id, sent.is_ok());
@@ -3587,8 +3980,14 @@ impl Supervisor {
         let entry = self.entry(id).await?;
         // An interrupt usually means "wait, not that": the queue holds
         // until the user resumes it, instead of firing the next message.
-        let _order = entry.order.lock().await;
+        let order = entry.order.lock().await;
         self.hold_queue(id)?;
+        if let Some(ended) = self.drop_held(id, &entry).await? {
+            drop(order);
+            self.team_held_turn_interrupted(id, ended).await;
+            self.after_turn(id, ended).await;
+            return Ok(());
+        }
         if lock_recovering(&self.steer_next).contains_key(id) {
             return Ok(());
         }
@@ -3998,12 +4397,13 @@ impl Supervisor {
         let harness_ref = match session.carry_transcript {
             Some(_) => {
                 // A fresh conversation has been told nothing.
-                self.forget_prompt_note(id);
+                self.conversation_lost(id);
                 None
             }
             // A chat stopped before its first message has nothing to go
             // back to and nothing to lose: it starts a fresh conversation.
-            None if session.harness_session_ref.is_none() && session.next_turn == 0 => None,
+            // Codex and Pi name one at once and save it with that message.
+            None if session.next_turn == 0 => None,
             None => Some(session.harness_session_ref.clone().ok_or_else(|| {
                 SupervisorError::Conflict(
                     "the harness never reported a conversation to resume".to_string(),
@@ -4013,6 +4413,7 @@ impl Supervisor {
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
         let (backend, opts) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
+        let tool_hook = opts.tool_hook.is_some();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -4024,9 +4425,12 @@ impl Supervisor {
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
-        lock_recovering(&entry.process).plan_generation =
-            plan.as_ref().map(|lease| lease.generation);
-        let generation = lock_recovering(&entry.process).generation;
+        let generation = {
+            let mut process = lock_recovering(&entry.process);
+            process.plan_generation = plan.as_ref().map(|lease| lease.generation);
+            process.tool_hook = tool_hook;
+            process.generation
+        };
         self.sessions.lock().await.insert(*id, entry);
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
@@ -4079,11 +4483,12 @@ impl Supervisor {
                     session.workspace.as_deref(),
                 ),
                 plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
-                allowed_tools: self.allowed_tools(&session.harness),
+                allowed_tools: self.allowed_tools(&session.id, &session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
                 codex_home,
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
+                tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
             },
         ))
     }
@@ -4119,7 +4524,31 @@ impl Supervisor {
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
-        if lock_recovering(&entry.process).permission == session.permission_mode && !needs_rotation
+        // A plugin turned on since this process started wants to know of its
+        // tool calls: the chat goes on from here with it, between turns and
+        // only where there is a conversation to go back to. An App saves one
+        // with the first message it gets, and a message stopped before that
+        // left a turn all the same: a reply is the proof. Grok starts a
+        // process for each message and needs none.
+        let tool_hook = (!busy
+            && !lock_recovering(&entry.process).tool_hook
+            && (session.harness_session_ref.is_some() || session.next_turn == 0))
+            .then(|| {
+                let on_plan = session.app_account_id.is_some();
+                self.tool_hook_for(id, &session.harness, on_plan)
+            })
+            .flatten()
+            .filter(|_| session.next_turn == 0 || session.harness == "grok" || self.has_reply(id));
+        // Each message starts its own Grok, and plugins may have changed.
+        if !busy && session.harness == "grok" {
+            let allowed = self.allowed_tools(id, &session.harness);
+            if let SessionDriver::Grok(grok) = &mut *entry.driver.lock().await {
+                grok.set_allowed_tools(allowed);
+            }
+        }
+        if lock_recovering(&entry.process).permission == session.permission_mode
+            && !needs_rotation
+            && tool_hook.is_none()
         {
             return Ok(());
         }
@@ -4139,7 +4568,12 @@ impl Supervisor {
         }
         if let SessionDriver::Grok(grok) = &mut *driver {
             grok.set_next_permission(session.permission_mode.clone());
-            lock_recovering(&entry.process).permission = session.permission_mode;
+            let mut process = lock_recovering(&entry.process);
+            process.permission = session.permission_mode;
+            if tool_hook.is_some() {
+                grok.set_tool_hook(tool_hook);
+                process.tool_hook = true;
+            }
             return Ok(());
         }
         if let SessionDriver::Agy(agy) = &mut *driver {
@@ -4147,8 +4581,12 @@ impl Supervisor {
             lock_recovering(&entry.process).permission = session.permission_mode;
             return Ok(());
         }
-        let (backend, opts) =
-            self.relaunch_options(&session, session.harness_session_ref.clone(), plan.as_ref())?;
+        let conversation = session
+            .harness_session_ref
+            .clone()
+            .filter(|_| session.next_turn > 0);
+        let (backend, opts) = self.relaunch_options(&session, conversation, plan.as_ref())?;
+        let tool_hook = opts.tool_hook.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -4173,6 +4611,7 @@ impl Supervisor {
             permission: session.permission_mode,
             pending_steers: None,
             plan_generation: new_plan_generation,
+            tool_hook,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
@@ -4423,6 +4862,9 @@ impl Supervisor {
             process: Arc::clone(&entry.process),
             order: Arc::clone(&entry.order),
             stopping: Arc::clone(&entry.stopping),
+            sending: Arc::clone(&entry.sending),
+            cancels: Arc::clone(&entry.cancels),
+            hooking: Arc::clone(&entry.hooking),
             done: None,
         })
     }
@@ -4612,6 +5054,15 @@ impl Supervisor {
         if entry.stopping.load(AtomicOrdering::SeqCst) {
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
         }
+        let (per_prompt, steers_mid_turn) = {
+            let driver = entry.driver.lock().await;
+            (driver.per_prompt_process(), driver.steers_mid_turn())
+        };
+        // A message still with the hooks is replaced outright: its App has
+        // nothing to interrupt yet.
+        if per_prompt || !steers_mid_turn {
+            self.drop_held(id, &entry).await?;
+        }
         let turn_open = matches!(
             self.session(id)?.status,
             SessionStatus::Working | SessionStatus::Waiting
@@ -4638,10 +5089,6 @@ impl Supervisor {
         if !dismiss {
             self.require_no_question(id)?;
         }
-        let (per_prompt, steers_mid_turn) = {
-            let driver = entry.driver.lock().await;
-            (driver.per_prompt_process(), driver.steers_mid_turn())
-        };
         if turn_open && (dismiss || per_prompt || !steers_mid_turn) {
             // Validate slash commands and image support before interrupting
             // the running turn so a refusal leaves the active turn intact.
@@ -4823,7 +5270,8 @@ impl Supervisor {
         let pictures = self.harness_images(&entry, &next.images).await?;
         self.bind_prompt_permission(id, &entry).await?;
         self.emit_queue(id, queue, false)?;
-        self.open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
+        let held = self
+            .open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
             .await?;
         drop(order);
         // A queued command was checked when it was queued; one the App runs
@@ -4835,7 +5283,7 @@ impl Supervisor {
                 return Box::pin(self.run_command_turn(id, &entry, action, &args)).await;
             }
         }
-        self.send_prompt_text(id, &entry, &next.text, next.origin.as_ref(), pictures)
+        self.send_prompt_text(id, &entry, &next.text, next.origin.as_ref(), pictures, held)
             .await
     }
 
@@ -4913,8 +5361,14 @@ impl Supervisor {
                 EventPayload::TurnStarted { turn },
             ],
         )?;
+        // This turn adds no message of its own; the hooks are told the
+        // words it carries on with.
+        if self.turn_hooks.get().is_some() {
+            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+        }
+        let held = self.hold_for_hooks(id, entry, &pending.text);
         drop(order);
-        self.send_prompt_text(id, entry, &pending.text, None, pictures)
+        self.send_prompt_text(id, entry, &pending.text, None, pictures, held)
             .await
     }
 
@@ -5017,6 +5471,7 @@ impl Supervisor {
                 model,
                 permission_mode,
             } => {
+                let conversation = session_ref.clone();
                 let changed = self.with_store(|s| {
                     let session = s.session(id)?;
                     // This process may have started before the latest choice.
@@ -5028,6 +5483,9 @@ impl Supervisor {
                     };
                     s.note_session(id, Some(session_ref), model, permission_mode)
                 })?;
+                if let Some(hooks) = self.turn_hooks.get() {
+                    hooks.began(id, &conversation);
+                }
                 // A slow-booting harness may deliver init after a prompt
                 // already moved the session to working - init only settles
                 // a session that is still starting.
@@ -5150,6 +5608,8 @@ impl Supervisor {
                 // A screenshot's bytes go to the blob store; the event
                 // only names it.
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
+                // The user reads what the tool really said.
+                let text = self.replaced.original((*id, tool_use_id.clone()), text);
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5271,6 +5731,9 @@ impl Supervisor {
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the
                 // transcript says so where it happened.
+                if let Some(hooks) = self.turn_hooks.get() {
+                    hooks.compacted(id);
+                }
                 self.emit_all(
                     id,
                     vec![EventPayload::NoteAdded {
@@ -5708,7 +6171,7 @@ impl Supervisor {
                     let (rewound_session, removed_events) = self
                         .with_store(|s| s.rewind_session_before_turn(id, turn))
                         .map_err(store_error)?;
-                    self.forget_prompt_note(id);
+                    self.conversation_lost(id);
                     forget_live_settings(id);
                     Ok(crate::snapshots::RevertOutcome::Reverted {
                         report,

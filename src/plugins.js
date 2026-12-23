@@ -26,6 +26,15 @@ export const POWER_SHORT = {
   microphone: 'Microphone',
 }
 
+// Each hook as what it lets the plugin do (contributes.hooks).
+export const HOOK_LABEL = {
+  turn_start: 'Reads each message before the App gets it, and can add text to it that the chat does not show',
+  turn_end: 'Gets what was written and what the agent replied after each turn',
+  session_start: 'Can add text the chat does not show when a conversation begins or is compacted',
+  tool_start: 'Sees each tool the agent is about to use, and can stop it',
+  tool_end: 'Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show',
+}
+
 // Marketplace IDs can double as labels when no display name is supplied.
 export function pluginTitle(value) {
   const label = String(value ?? '').trim()
@@ -96,6 +105,7 @@ export function contributionLines(contributes) {
   add(c.composer_inputs, 'Composer button', 'Composer buttons', 'label')
   add(c.views, 'View', 'Views', 'title')
   add(c.settings, 'Setting', 'Settings', 'label')
+  for (const hook of c.hooks ?? []) lines.push(HOOK_LABEL[hook] ?? hook)
   return lines
 }
 
@@ -127,6 +137,29 @@ export function notSandboxed(plugin) {
   )
 }
 
+// The official marketplace's id is an old product name; people read RMA.
+export function marketplaceName(name) {
+  return name === 'openremote' ? 'RMA official' : (name ?? '')
+}
+
+// What stands between an installed plugin's App and using it, from the
+// App's own row in the daemon's capabilities; null when nothing does.
+export function appNote(plugin, harnesses) {
+  if (!plugin?.enabled || !plugin.harness) return null
+  const app = (harnesses ?? []).find((h) => h.id === plugin.harness.id && (!h.plugin || h.plugin === plugin.id))
+  if (!app) return null
+  const name = app.name || pluginTitle(plugin.name)
+  if (app.available === false) {
+    const problem = String(app.problem ?? '').trim()
+    if (!problem) return null
+    // The daemon's words for a driver this kind of computer was not given.
+    if (/is not in the plugin folder/.test(problem)) return `${name} does not run on this kind of computer.`
+    return /[.!?]$/.test(problem) ? problem : `${problem}.`
+  }
+  if (app.signed_in === false) return `${name} is not signed in yet. It signs in through its own setup, in a terminal.`
+  return null
+}
+
 // Where a plugin came from, in a line.
 export function sourceLabel(source) {
   if (!source) return ''
@@ -136,7 +169,9 @@ export function sourceLabel(source) {
   if (source.kind === 'git') return `Git: ${source.url}`
   if (source.kind === 'archive')
     return source.location ? `Archive: ${source.location}` : 'An archive on another of your devices'
-  if (source.kind === 'marketplace') return `${source.marketplace}: ${source.from}`
+  if (source.kind === 'marketplace') {
+    return source.marketplace === 'openremote' ? 'RMA official plugins' : `${source.marketplace}: ${source.from}`
+  }
   return ''
 }
 
@@ -154,9 +189,15 @@ export function clashes(installed) {
     .map(([name, ids]) => ({ name, ids }))
 }
 
-// A catalog is fetched again when Discover opens and its copy is over a
-// day old (or was never fetched). Nothing refreshes in the background.
+// A catalog is stale once its copy is over a day old (or was never
+// fetched). Discover fetches stale ones when it opens, and an open console
+// checks those something is installed from (plugin-updates.js).
 export const STALE_MS = 24 * 60 * 60 * 1000
+
+/** The first of an icon's candidates that has not failed to decode. */
+export function usableMark(marks, failed) {
+  return marks.find((mark) => mark && !failed.includes(mark)) ?? null
+}
 
 export function isStale(record, now = Date.now()) {
   return Boolean(record?.enabled) && (!record.refreshed_at || now - record.refreshed_at > STALE_MS)
@@ -338,6 +379,11 @@ export function searchEntries(entries, filters = {}) {
     .map((item) => item.entry)
 }
 
+// The App an installed plugin provides, by the plugin's id.
+export function installedAppId(plugins, pluginId) {
+  return plugins?.installed?.find((p) => p.id === pluginId)?.harness?.id
+}
+
 // A Discover entry's install, as the daemon takes it. A command entry
 // stages only with the exact command the user was shown.
 export function entrySource(entry, approveCommand = null) {
@@ -353,7 +399,8 @@ export function entrySource(entry, approveCommand = null) {
 // or installed with something newer on offer.
 export function entryState(entry) {
   // An installed copy is still usable even if its catalog source broke.
-  if (entry.installed) return entry.installable && entry.update ? 'update' : 'installed'
+  // A `quiet` update goes in by itself: nothing to press.
+  if (entry.installed) return entry.installable && entry.update && !entry.quiet ? 'update' : 'installed'
   return entry.installable ? 'available' : 'unavailable'
 }
 
@@ -379,14 +426,13 @@ export function sourceRequest(kind, value) {
   return null
 }
 
-// What the review says after an install attempt failed. The daemon takes
-// the staged copy the moment an install starts, so a failed attempt
-// leaves no stage id that could work again: the sentence sends the user
-// back to reading the source, not to pressing Install twice.
+// What the dialog says after an install attempt failed. The review is spent
+// by then, and the dialog's own button reads the source again, so the
+// sentence sends the person nowhere else.
 export function installFailedNote(message) {
   const said = String(message ?? '').trim()
   const why = said || 'The install did not go through.'
-  return `${why} Nothing was installed. To retry, open the plugin again from where you found it.`
+  return `${why} Nothing was installed.`
 }
 
 // ---- the Installed tab's search ----

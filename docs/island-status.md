@@ -1,8 +1,8 @@
 # The island: where it stands
 
 The island is a small always-on-top window for your chats, at the top of the
-screen or in a corner. It is on the `coucou/island` branch only. It is not
-merged, pushed or released, so an installed RMA does not have it.
+screen or in a corner. It is on `main`, so nightly builds carry it, switched
+off. No stable release has it yet.
 
 **It has never run in the real desktop app.** Everything below was checked with
 unit tests and in headless Edge against the mock preview, with sample data.

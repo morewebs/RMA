@@ -5,7 +5,7 @@
 //! (`wasm`), the user's settings (`settings`), who each plugin is for
 //! (`scope`), placing and removing an approved plugin (`install`), the
 //! account's Global plugins (`global`) and the routes that reach them
-//! (`routes`).
+//! (`routes`), and the official plugins that update themselves (`updates`).
 //!
 //! The trust boundary: nothing runs that the user didn't approve. What a
 //! plugin may do is read from its install record - the powers and
@@ -21,6 +21,7 @@
 
 pub(crate) mod catalog;
 pub mod global;
+pub mod hooks;
 pub mod install;
 pub mod js;
 pub mod manifest;
@@ -28,6 +29,7 @@ pub mod process;
 pub mod routes;
 pub mod scope;
 pub mod settings;
+pub mod updates;
 pub mod wasm;
 
 use std::path::{Path, PathBuf};
@@ -77,6 +79,9 @@ pub struct PluginRuntime {
     /// A Global plugin's folder packed for another device's copy, kept for
     /// the slices that follow the first.
     archive: tokio::sync::Mutex<Option<global::Packed>>,
+    /// Each plugin's gate: every call into it holds it shared, and an
+    /// update takes it whole, so neither starts under the other.
+    gates: StdMutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
 }
 
 /// At review: a WASM plugin's module compiles, exports what OpenRemote
@@ -161,6 +166,7 @@ impl PluginRuntime {
             wasm,
             settings: settings::SettingsStore::new(data_dir),
             archive: tokio::sync::Mutex::new(None),
+            gates: Default::default(),
         });
         let weak = Arc::downgrade(&runtime);
         runtime
@@ -175,6 +181,26 @@ impl PluginRuntime {
                 })
             }));
         runtime
+    }
+
+    fn gate(&self, id: &str) -> Arc<tokio::sync::RwLock<()>> {
+        Arc::clone(
+            lock_recovering(&self.gates)
+                .entry(id.to_string())
+                .or_default(),
+        )
+    }
+
+    /// Held for the length of one call into a plugin; waits out an update
+    /// that is being put in place.
+    pub async fn using(&self, id: &str) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        self.gate(id).read_owned().await
+    }
+
+    /// The plugin to oneself, for an update: none while a call is running.
+    /// It never queues, so a call that leads to another is not held up.
+    pub fn claim(&self, id: &str) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        self.gate(id).try_write_owned().ok()
     }
 
     /// One installed plugin by id.
@@ -330,7 +356,7 @@ impl PluginRuntime {
     /// those of the enabled plugins it gets that the user approved to give
     /// agents tools. Two of one name would give two tools one name: the
     /// first (by id) keeps it, and the clash is noted on stderr.
-    pub fn tool_listing(&self, workspace: Option<&Path>) -> Vec<Value> {
+    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::new();
         for active in self.active(workspace) {
@@ -349,7 +375,7 @@ impl PluginRuntime {
                 );
             }
             for tool in &plugin.contributes.tools {
-                let name = manifest::agent_tool_name(&plugin.name, &tool.name);
+                let name = manifest::tool_name_for(harness, &plugin.name, &tool.name);
                 if !seen.insert(name.clone()) {
                     eprintln!(
                         "plugin {}: its tool {name} is hidden behind another plugin's of the same name",
@@ -357,7 +383,7 @@ impl PluginRuntime {
                     );
                     continue;
                 }
-                out.push(tool_definition(&plugin.name, tool));
+                out.push(tool_definition(harness, &plugin.name, tool));
             }
         }
         catalog::listing(out)
@@ -369,13 +395,9 @@ impl PluginRuntime {
         chat: &ChatInfo,
         name: &str,
     ) -> Result<(Active, ToolContribution), String> {
-        let Some((plugin_name, tool_name)) = name.split_once("__") else {
-            return Err(format!("there is no plugin tool named {name}"));
-        };
         for active in self.active(chat.workspace.as_deref()) {
             let plugin = &active.plugin;
-            if plugin.name != plugin_name
-                || !plugin.powers.contains(&PluginPower::AgentTools)
+            if !plugin.powers.contains(&PluginPower::AgentTools)
                 || !matches!(plugin.runtime, Runtime::Process | Runtime::Wasm)
             {
                 continue;
@@ -384,7 +406,7 @@ impl PluginRuntime {
                 .contributes
                 .tools
                 .iter()
-                .find(|t| t.name == tool_name)
+                .find(|t| manifest::tool_name_for(&chat.harness, &plugin.name, &t.name) == name)
             {
                 let tool = tool.clone();
                 return Ok((active, tool));
@@ -406,7 +428,8 @@ impl PluginRuntime {
         };
         match self.visible_tool(chat, name) {
             Ok((active, tool)) => {
-                catalog::details(&tool_definition(&active.plugin.name, &tool), cursor)
+                let definition = tool_definition(&chat.harness, &active.plugin.name, &tool);
+                catalog::details(&definition, cursor)
             }
             Err(error) => error_result(&error),
         }
@@ -415,6 +438,12 @@ impl PluginRuntime {
     /// Run one of a chat's plugin tools. Always answers an MCP tool
     /// result: a refusal is an error the agent reads.
     pub async fn call_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
+        let active = match self.visible_tool(chat, name) {
+            Ok((active, _)) => active,
+            Err(error) => return error_result(&error),
+        };
+        let _use = self.using(&active.plugin.id()).await;
+        // Read again: an update may have gone in while this waited.
         let (active, tool) = match self.visible_tool(chat, name) {
             Ok(found) => found,
             Err(error) => return error_result(&error),
@@ -442,8 +471,7 @@ impl PluginRuntime {
                     }
                 };
                 match conn
-                    .call(
-                        "tools/call",
+                    .call_tool(
                         json!({"name": tool.name, "arguments": arguments, "chat": chat_json}),
                         time,
                     )
@@ -480,6 +508,7 @@ impl PluginRuntime {
     /// A call from one of a plugin's views (through the console) to its
     /// own program: the view's way to ask the plugin for its data.
     pub async fn request(&self, id: &str, name: &str, params: Value) -> Result<Value, String> {
+        let _use = self.using(id).await;
         let plugin = self
             .plugin(id)
             .ok_or_else(|| format!("{id} is not installed"))?;
@@ -681,8 +710,8 @@ impl PluginRuntime {
                     .await
                     .map_err(failed)?;
                 if let Some(prompt) = text("prompt") {
-                    supervisor
-                        .prompt(&session.id, &prompt)
+                    hooks::ASKING
+                        .scope(id.to_string(), supervisor.prompt(&session.id, &prompt))
                         .await
                         .map_err(failed)?;
                 }
@@ -695,7 +724,10 @@ impl PluginRuntime {
                     .get("text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| RpcError::new(-32602, "send some text"))?;
-                supervisor.queue_add(&id, text).await.map_err(failed)?;
+                hooks::ASKING
+                    .scope(plugin.id(), supervisor.queue_add(&id, text))
+                    .await
+                    .map_err(failed)?;
                 Ok(json!({"queued": true}))
             }
             "chats/stop" => {
@@ -709,9 +741,9 @@ impl PluginRuntime {
     }
 }
 
-fn tool_definition(plugin: &str, tool: &ToolContribution) -> Value {
+fn tool_definition(harness: &str, plugin: &str, tool: &ToolContribution) -> Value {
     json!({
-        "name": manifest::agent_tool_name(plugin, &tool.name),
+        "name": manifest::tool_name_for(harness, plugin, &tool.name),
         "description": tool.description,
         "inputSchema": tool.input_schema,
         "annotations": {
@@ -849,15 +881,17 @@ mod tests {
             PluginScope::Machine,
             program(),
         );
-        let listed = runtime.tool_listing(None);
+        let listed = runtime.tool_listing(None, "claude");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["name"], "tools__t");
+        let grok = runtime.tool_listing(None, "grok");
+        assert_eq!(grok[0]["name"], "tools-t");
         let (_data, runtime, _) = installed(
             vec![PluginPower::RunPrograms],
             PluginScope::Machine,
             program(),
         );
-        assert!(runtime.tool_listing(None).is_empty());
+        assert!(runtime.tool_listing(None, "claude").is_empty());
     }
 
     fn placing<'a>(

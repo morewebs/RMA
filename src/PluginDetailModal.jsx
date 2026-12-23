@@ -2,7 +2,9 @@
 import { useRef } from 'react'
 import { ArrowRight, ArrowSquareOut, CaretDown, Shield, Warning, X } from '@phosphor-icons/react'
 import PluginIcon from './PluginIcon.jsx'
-import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, notSandboxed, pluginTitle } from './plugins.js'
+import { useConsole } from './state/console.jsx'
+import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
+import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, installedAppId, marketplaceName, notSandboxed, pluginTitle } from './plugins.js'
 import { openExternal, webLink } from './platform.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -11,7 +13,7 @@ import './plugins.css'
 
 function TechnicalDetails({ entry, technicalId }) {
   const facts = [
-    ['Marketplace', entry.marketplace],
+    ['Marketplace', marketplaceName(entry.marketplace)],
     ['Source', entry.from || (!entry.marketplace && entry.source_kind)],
     ['Runtime', RUNTIME_LABEL[entry.runtime] ?? entry.runtime],
     ['Includes', entry.claude_parts?.map((part) => CLAUDE_PART_LABEL[part] ?? part).join(', ')],
@@ -40,6 +42,7 @@ function TechnicalDetails({ entry, technicalId }) {
 
 export function PluginDetailModal({ entry, onClose, onInstall }) {
   const panelRef = useRef(null)
+  const { plugins } = useConsole()
   const handleClose = () => onClose?.()
   useBack(Boolean(entry), handleClose)
   useDialog(panelRef, handleClose, { open: Boolean(entry) })
@@ -72,7 +75,7 @@ export function PluginDetailModal({ entry, onClose, onInstall }) {
         aria-label={displayName}
       >
         <header className="pg-detail-header">
-          <PluginIcon name={displayName} id={technicalId} category={entry.category} icon={entry.icon_data_url} size={46} />
+          <PluginIcon name={displayName} id={technicalId} category={entry.category} icon={entry.icon_data_url} harness={installedAppId(plugins, entry.id)} size={46} />
           <div className="pg-detail-identity">
             <h2>{displayName}</h2>
             {entry.author && <p>By {entry.author}</p>}
@@ -104,7 +107,8 @@ export function PluginDetailModal({ entry, onClose, onInstall }) {
           </section>
 
           <TechnicalDetails entry={entry} technicalId={technicalId} />
-          {state === 'unavailable' && entry.why_not && <p className="pg-detail-unavailable">{entry.why_not}</p>}
+          {state === 'unavailable' && entry.why_not && <p className="pg-detail-unavailable">{unavailableNote(entry)}</p>}
+          {blockedUpdateNote(entry) && <p className="pg-detail-unavailable">{blockedUpdateNote(entry)}</p>}
         </div>
 
         <footer className="pg-detail-footer">
@@ -122,7 +126,7 @@ export function PluginDetailModal({ entry, onClose, onInstall }) {
               </button>
             ) : (
               <span className="pg-detail-status" data-installed={state === 'installed' || undefined}>
-                {state === 'installed' ? 'Installed' : 'Can’t install'}
+                {state === 'installed' ? 'Installed' : needsNewerApp(entry) ? 'Needs a newer RMA' : 'Can’t install'}
               </span>
             )}
           </div>

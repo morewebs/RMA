@@ -1291,6 +1291,7 @@ mod tests {
             codex_home: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
+            tool_hook: None,
         };
         let ids = |line: &Value| -> Vec<String> {
             line["mcp_servers"]

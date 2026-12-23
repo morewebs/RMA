@@ -533,6 +533,7 @@ mod tests {
             update_available: false,
             updating: false,
             update_command: None,
+            icon_data_url: None,
         };
         cache.apply_to_harness(&mut codex, false, false);
         assert_eq!(codex.latest_version.as_deref(), Some("0.177.4"));

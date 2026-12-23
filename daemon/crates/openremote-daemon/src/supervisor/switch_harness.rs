@@ -83,7 +83,7 @@ impl Supervisor {
             });
             Ok((session, store.append_batch(*id, events)?))
         })?;
-        self.forget_prompt_note(id);
+        self.conversation_lost(id);
         self.publish_batch(id, &events);
         Ok(session)
     }

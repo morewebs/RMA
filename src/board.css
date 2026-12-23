@@ -1,6 +1,5 @@
-/* Kanban task board view: four quiet columns on the dark console tokens.
-   Only the contract's accent (--accent), running green (--green), and failure
-   red (--red) carry hue; every surface, rule, and shadow stays flat. */
+/* Kanban columns show where work is organized. The activity strip shows
+   what the chats are doing now, independent of their assigned columns. */
 
 .board {
   flex: 1;
@@ -8,7 +7,7 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  color-scheme: dark;
+  color-scheme: inherit;
   background: var(--bg-app);
   container: board / inline-size;
 }
@@ -16,10 +15,10 @@
 .bd-workspace {
   width: min(100% - 48px, 1280px);
   margin-inline: auto;
-  padding-block: 36px 48px;
+  padding-block: 28px 48px;
   display: flex;
   flex-direction: column;
-  --board-gap: 22px;
+  --board-gap: 16px;
   gap: var(--board-gap);
 }
 
@@ -28,17 +27,11 @@
 .bd-editor { margin-bottom: var(--board-gap); }
 
 .bd-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.bd-head-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
+  gap: clamp(7px, 2cqi, 16px);
+  min-height: 38px;
 }
 
 .bd-head h1 {
@@ -48,14 +41,101 @@
   letter-spacing: -0.02em;
 }
 
-.bd-warning {
+.bd-sync-status {
+  min-width: 0;
   margin: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--bg-side);
-  color: var(--accent);
+  color: var(--attention);
   font-size: 12px;
+  line-height: 1.25;
+}
+
+.bd-sync-label {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bd-sync-label--compact { display: none; }
+
+.bd-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The lens changes which cards are shown. It never changes their stages. */
+.bd-activity {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-width: 520px;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bd-activity-filter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+  min-height: var(--control-touch);
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-compact) var(--radius-compact) 0 0;
+  background: transparent;
+  color: var(--text-2);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.bd-activity-filter:hover { background: var(--surface-hover); }
+.bd-activity-filter[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+
+.bd-activity-filter[data-activity='attention'][data-has-items='true'] {
+  color: var(--attention);
+  background: color-mix(in srgb, var(--attention) 9%, var(--surface-canvas));
+}
+
+.bd-activity-filter[data-activity='attention'][aria-pressed='true'] {
+  border-bottom-color: var(--attention);
+  color: var(--attention);
+}
+
+.bd-activity-count {
+  min-inline-size: 2ch;
+  font: 500 12px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.bd-feedback {
+  margin: 0 0 10px;
+  color: var(--attention);
+  font-size: 13px;
+}
+
+.bd-feedback:empty { margin: 0; }
+
+.bd-empty-results {
+  margin: 0;
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-control);
+  padding: 20px;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 .bd-toolbar {
@@ -69,10 +149,11 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  flex: 1 1 220px;
+  flex: 1 1 120px;
+  min-width: 120px;
   max-width: 340px;
-  min-height: 32px;
-  padding: 0 9px;
+  min-height: 36px;
+  padding: 0 10px;
   border-radius: 8px;
   background: var(--bg-side);
   color: var(--text-3);
@@ -102,8 +183,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  min-width: 24px;
+  align-self: stretch;
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -117,12 +198,8 @@
   color: var(--text-1);
 }
 
-.bd-total {
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
+/* The slot is reserved so filtering never changes the search field width. */
+.bd-clear:disabled { visibility: hidden; }
 
 .bd-btn {
   display: inline-flex;
@@ -130,7 +207,7 @@
   justify-content: center;
   gap: 6px;
   flex: none;
-  min-height: 32px;
+  min-height: 36px;
   padding: 5px 11px;
   border-radius: 8px;
   color: var(--text-1);
@@ -146,6 +223,8 @@
   background: var(--bg-hover);
 }
 
+.bd-activity-filter:focus-visible,
+.bd-search-clear:focus-visible,
 .bd-btn:focus-visible,
 .bd-icon-btn:focus-visible,
 .bd-mini-btn:focus-visible,
@@ -173,7 +252,7 @@
 }
 
 .bd-picker-btn {
-  max-width: 240px;
+  max-width: min(240px, 100%);
   justify-content: space-between;
   color: var(--text-2);
 }
@@ -256,7 +335,7 @@
 }
 
 .bd-editor-pickers .bd-field {
-  min-width: 170px;
+  min-width: min(170px, 100%);
 }
 
 .bd-editor-foot {
@@ -280,17 +359,19 @@
 .bd-columns {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
   align-items: stretch;
   padding-bottom: 6px;
 }
+
+.bd-columns[hidden] { display: none; }
 
 .bd-col {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 180px;
-  padding: 12px;
+  padding: 0 9px 10px;
   border-radius: var(--radius-panel);
   background: var(--surface-field);
 }
@@ -306,14 +387,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 4px;
+  min-height: 46px;
+  padding: 4px 5px;
+  border-bottom: 1px solid var(--line);
 }
 
 /* As tall as the Pending column's + button, so all four titles sit on one line. */
 .bd-col-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  flex: 1;
+  gap: 8px;
   min-width: 0;
   min-height: 24px;
 }
@@ -321,44 +406,17 @@
 .bd-col-title h2 {
   margin: 0;
   color: var(--text-1);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 
 .bd-col-count {
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: var(--bg-active);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  min-inline-size: 2ch;
+  color: var(--text-3);
+  font: 500 12px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-
-.bd-stage-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--dot-idle);
-}
-
-.bd-stage-dot--pending {
-  background: transparent;
-  border: 1.5px solid var(--text-3);
-}
-
-.bd-stage-dot--in_progress {
-  background: var(--green);
-}
-
-.bd-stage-dot--review {
-  background: var(--accent);
-}
-
-.bd-stage-dot--settled {
-  background: var(--dot-idle);
+  text-align: end;
 }
 
 .bd-col-body {
@@ -380,16 +438,15 @@
   display: flex;
   flex-direction: column;
   border-radius: 8px;
+  border: 1px solid var(--line);
+  border-inline-start-width: 2px;
   background: var(--surface-raised);
   min-width: 0;
 }
 
-.bd-card:hover {
-  background: color-mix(in srgb, var(--surface-raised) 92%, var(--text-1));
-}
-
-.bd-card.is-unread {
-  background: color-mix(in srgb, var(--surface-raised) 84%, var(--accent));
+.bd-card[data-status='attention'] {
+  border-inline-start-color: var(--attention);
+  background: color-mix(in srgb, var(--attention) 6%, var(--surface-raised));
 }
 
 .bd-card.is-dragging {
@@ -401,9 +458,12 @@
   flex-direction: column;
   gap: 7px;
   width: 100%;
-  padding: 10px 10px 8px;
+  min-width: 0;
+  min-height: var(--control-touch);
+  flex: 1;
+  padding: 10px 8px 10px 11px;
   border: 0;
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-1);
   text-align: left;
@@ -416,66 +476,35 @@
 
 .bd-card-top {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
+  align-items: flex-start;
 }
 
 .bd-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--text-3);
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 550;
 }
 
 .bd-status-dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--dot-idle);
+  background: currentColor;
 }
 
-.bd-status--running {
-  color: var(--green);
-}
+.bd-card[data-status='attention'] .bd-status { color: var(--attention); }
+.bd-card[data-status='running'] .bd-status { color: var(--green); }
+.bd-card[data-status='unread'] .bd-status { color: var(--accent); }
 
-.bd-status--running .bd-status-dot {
-  background: var(--green);
-}
-
-.bd-status--review {
-  color: var(--accent);
-}
-
-.bd-status--review .bd-status-dot {
-  background: var(--accent);
-}
-
-.bd-status--failed {
-  color: var(--red);
-}
-
-.bd-status--failed .bd-status-dot {
-  background: var(--red);
-}
-
-.bd-status--pending .bd-status-dot {
-  background: transparent;
-  border: 1.5px solid var(--text-3);
-}
-
-.bd-time {
-  color: var(--text-3);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
+.bd-time { font-variant-numeric: tabular-nums; }
 
 .bd-card-title-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
 }
@@ -487,8 +516,8 @@
 .bd-card-title {
   min-width: 0;
   color: var(--text-1);
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 620;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -524,40 +553,30 @@
 .bd-card-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-3);
 }
 
 .bd-meta-text {
-  max-width: 100%;
+  min-width: 0;
+  max-width: min(100%, 18ch);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.bd-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 7px 6px;
-  opacity: 0.25;
-}
-
-.bd-card:hover .bd-card-foot,
-.bd-card:focus-within .bd-card-foot,
-.bd-card-foot.is-pinned {
-  opacity: 1;
-}
-
-.bd-move-group,
 .bd-card-actions {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  padding: 0 8px 7px 10px;
 }
+
+.bd-card-actions .bd-mini-btn--start { margin-inline-end: auto; }
 
 .bd-icon-btn {
   display: inline-flex;
@@ -594,8 +613,16 @@
   color: var(--red);
 }
 
-.bd-reset-btn {
-  color: var(--accent);
+.bd-move-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin: 3px 3px 0 0;
+}
+
+.bd-move-btn[aria-expanded='true'] {
+  background: var(--surface-selected);
+  color: var(--text-1);
 }
 
 .bd-mini-btn {
@@ -620,13 +647,15 @@
 }
 
 .bd-mini-btn--start {
-  border-color: rgba(76, 180, 135, 0.35);
-  color: var(--green);
+  min-height: 28px;
+  border-color: transparent;
+  background: var(--surface-control);
+  color: var(--text-1);
 }
 
 .bd-mini-btn--start:hover {
-  background: rgba(76, 180, 135, 0.12);
-  color: var(--green);
+  background: var(--surface-hover);
+  color: var(--text-1);
 }
 
 .bd-mini-btn--danger {
@@ -687,9 +716,21 @@ html[data-reduce-motion] .bd-editor {
     padding-block: 20px 32px;
   }
 
-  .bd-head {
-    flex-wrap: wrap;
+  .bd-activity-filter {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-height: 48px;
+    font-size: 12px;
   }
+
+  .bd-toolbar { gap: 6px; }
+  .bd-toolbar .bd-picker-btn { max-width: 128px; }
+  .bd-toolbar .bd-clear { padding-inline: 8px; }
+
+  /* On short displays, put matching work first. While dragging, empty
+     stages return to their normal positions to remain valid drop targets. */
+  .bd-columns[data-lens='true'][data-dragging='false'] .bd-col[data-empty='true'] { display: none; }
 
   .bd-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -709,16 +750,26 @@ html[data-reduce-motion] .bd-editor {
     margin-block: 0;
   }
 
-  .bd-total {
-    margin-inline-start: 0;
-  }
+}
+
+/* Below the combined controls' minimums, give text input its own row. */
+@container board (max-width: 370px) {
+  .bd-search { flex-basis: 100%; max-width: none; }
+}
+
+/* A split pane can be narrower than a phone. Keep the notice on one line,
+   using the shorter label and preserving space for the New task button. */
+/* The query measures the content box, excluding its scrollbar gutters. */
+@container board (max-width: 320px) {
+  .bd-workspace { width: calc(100% - 20px); }
+  .bd-head { gap: 6px; }
+  .bd-head h1 { font-size: 24px; }
+  .bd-head .bd-btn { padding-inline: 8px; }
+  .bd-head .bd-btn > svg, .bd-sync-label { display: none; }
+  .bd-sync-label--compact { display: block; }
 }
 
 @media (pointer: coarse) {
-  .bd-card-foot {
-    opacity: 1;
-  }
-
   .bd-btn,
   .bd-mini-btn {
     min-height: 40px;
@@ -733,8 +784,17 @@ html[data-reduce-motion] .bd-editor {
     min-height: 40px;
   }
 
+  .bd-move-btn, .bd-card-actions .bd-icon-btn, .bd-search-clear {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+  }
+
+  .bd-toolbar .bd-btn, .bd-head .bd-btn, .bd-card-actions .bd-mini-btn {
+    min-height: var(--control-touch);
+  }
+
   .bd-search input {
-    min-height: 40px;
+    min-height: var(--control-touch);
     font-size: 16px;
   }
 }
