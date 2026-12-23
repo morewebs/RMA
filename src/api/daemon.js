@@ -1382,12 +1382,95 @@ export class DaemonApi {
     return this.call('GET', `/model-endpoints/${seg(id)}/models`, null, { timeoutMs: BOOT_TIMEOUT_MS })
   }
 
-  // Point a stopped chat at another endpoint (or back at the harness's
-  // own provider with no id). A live chat answers 409 - stop it first.
-  setSessionEndpoint(id, endpointId = null) {
+  // Point a stopped chat at another model source: a connection id, or 'app'
+  // for the App's own. `model` moves with it, so one pick sets both. A live
+  // chat answers 409 - stop it first.
+  setSessionEndpoint(id, endpointId = null, model = null) {
     return this.call('POST', `/sessions/${seg(id)}/endpoint`, {
       request_id: newRequestId(),
       ...(endpointId ? { endpoint_id: endpointId } : {}),
+      ...(model ? { model } : {}),
+    })
+  }
+
+  // ---- model connections (belong to the machine that answers) ----
+
+  // { connections, chatgpt_sharing }. A key is never part of an answer.
+  connections({ signal = null } = {}) {
+    return this.call('GET', '/connections', null, { signal })
+  }
+
+  // Model servers found on their usual local ports. This computer only.
+  detectConnections({ signal = null } = {}) {
+    return this.call('POST', '/connections/detect', {}, { signal })
+  }
+
+  // Start a check of a saved connection (`connectionId`) or of an address the
+  // person typed. The answer carries `check_id`; the steps come from
+  // `connectionCheck`.
+  startConnectionCheck({ connectionId = null, address = null, key = null, authKind = null, model = null } = {}) {
+    return this.call('POST', '/connections/checks', {
+      ...(connectionId ? { connection_id: connectionId } : {}),
+      ...(address ? { address } : {}),
+      ...(key ? { key } : {}),
+      ...(authKind ? { auth_kind: authKind } : {}),
+      ...(model ? { model } : {}),
+    })
+  }
+
+  connectionCheck(checkId, { signal = null } = {}) {
+    return this.call('GET', `/connections/checks/${seg(checkId)}`, null, { signal })
+  }
+
+  // Keep what a check found. The daemon holds the draft and its key, so
+  // neither is sent back. `requestId` is the caller's, so a repeated press
+  // after a lost answer does not save it twice.
+  saveConnection({ checkId, name, useAnyway = false, apps = null, requestId = null }) {
+    return this.call('POST', '/connections', {
+      request_id: requestId ?? newRequestId(),
+      check_id: checkId,
+      name,
+      ...(useAnyway ? { use_anyway: true } : {}),
+      ...(apps ? { apps } : {}),
+    })
+  }
+
+  // `apps` is { appId: { enabled?, is_default? } }, `modelTypes` { modelId: type }.
+  updateConnection(id, { name, enabled, apps, modelTypes } = {}) {
+    return this.call('PATCH', `/connections/${seg(id)}`, {
+      request_id: newRequestId(),
+      ...(name !== undefined ? { name } : {}),
+      ...(enabled !== undefined ? { enabled } : {}),
+      ...(apps ? { apps } : {}),
+      ...(modelTypes ? { model_types: modelTypes } : {}),
+    })
+  }
+
+  setConnectionKey(id, key, authKind = null) {
+    return this.call('POST', `/connections/${seg(id)}/key`, {
+      request_id: newRequestId(),
+      key,
+      ...(authKind ? { auth_kind: authKind } : {}),
+    })
+  }
+
+  removeConnection(id) {
+    return this.call('DELETE', `/connections/${seg(id)}?request_id=${encodeURIComponent(newRequestId())}`)
+  }
+
+  // Which model speaks and listens: { speech_to_text, text_to_speech, plugins }.
+  modelDefaults({ signal = null } = {}) {
+    return this.call('GET', '/model-defaults', null, { signal })
+  }
+
+  // `kind` is speech_to_text or text_to_speech; `choice` is
+  // { connection_id, model }, or null to clear it. `plugin` scopes the choice.
+  setModelDefault(kind, choice = null, { plugin = null } = {}) {
+    return this.call('PUT', '/model-defaults', {
+      request_id: newRequestId(),
+      kind,
+      ...(plugin ? { plugin } : {}),
+      choice,
     })
   }
 

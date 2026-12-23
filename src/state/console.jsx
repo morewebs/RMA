@@ -18,6 +18,7 @@ import { descendantsOf } from '../team.js'
 import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
+import { useConnections } from '../models/use-connections.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -121,6 +122,15 @@ export function ConsoleProvider({ children }) {
   const [modelsByHarness, setModelsByHarness] = useState({})
   // Cloud: this computer's account state, and the account's devices.
   const [cloud, setCloud] = useState(null)
+  // This computer has one entry however it is named, by its Cloud id or by
+  // null. The API is read through the ref: these calls are for the daemon in hand.
+  const ownDevice = cloud?.device?.id ?? null
+  const elsewhereId = (deviceId) => deviceId && deviceId !== ownDevice ? deviceId : null
+  const modelConnections = useConnections({
+    clientFor: (deviceId) => apiRef.current.device(elsewhereId(deviceId)),
+    keyFor: (deviceId) => elsewhereId(deviceId) ?? '',
+  })
+  const { clearConnections } = modelConnections
   const [devices, setDevices] = useState([])
   const capabilitiesByDevice = useRef({})
   // The chats on screen: each holds a live stream while it is watched, so
@@ -199,13 +209,14 @@ export function ConsoleProvider({ children }) {
     commandCache.current.clear()
     setModelsByHarness({})
     setEndpointsByHarness({})
+    clearConnections()
     resetDaemonData()
     saveConnection(url, token)
     const next = dial(url, token)
     apiRef.current = next
     setApi(next)
     setConnection({ state: 'connecting', error: null })
-  }, [resetDaemonData])
+  }, [clearConnections, resetDaemonData])
 
   const disconnect = useCallback(() => {
     // The same, on the way out: nothing this daemon answered may be shown
@@ -213,6 +224,7 @@ export function ConsoleProvider({ children }) {
     commandCache.current.clear()
     setModelsByHarness({})
     setEndpointsByHarness({})
+    clearConnections()
     resetDaemonData()
     clearConnection()
     const next = dial(null, null)
@@ -222,7 +234,7 @@ export function ConsoleProvider({ children }) {
     setSessions([])
     setChats({})
     setWatched([])
-  }, [resetDaemonData])
+  }, [clearConnections, resetDaemonData])
 
   // One way in for everything the shell says about the daemon, whether it
   // arrives as an answer to daemon_info or on the shell's own event. A
@@ -1105,8 +1117,8 @@ export function ConsoleProvider({ children }) {
   )
 
   const setChatEndpoint = useCallback(
-    async (chatId, endpointId = null, deviceId = null) => {
-      const session = await api.device(deviceId).setSessionEndpoint(chatId, endpointId)
+    async (chatId, endpointId = null, deviceId = null, model = null) => {
+      const session = await api.device(deviceId).setSessionEndpoint(chatId, endpointId, model)
       ensureChat(session)
       return session
     },
@@ -1794,6 +1806,7 @@ export function ConsoleProvider({ children }) {
       refreshEndpoints,
       endpointModelsFor,
       setChatEndpoint,
+      ...modelConnections,
       cloud,
       devices,
       thisDevice: cloud?.device?.id ?? null,
@@ -1901,6 +1914,7 @@ export function ConsoleProvider({ children }) {
       refreshEndpoints,
       endpointModelsFor,
       setChatEndpoint,
+      modelConnections,
       cloud,
       devices,
       apiFor,

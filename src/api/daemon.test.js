@@ -1110,3 +1110,32 @@ test('a receipt is asked for on a short budget, so a wedged daemon does not doub
   assert.equal(calls[0][1], '/receipts/r%2F1')
   assert.ok(calls[0][3].timeoutMs <= 3000)
 })
+
+// ---- model connections ----
+
+test('the connection calls follow the contract and never drop a choice', async () => {
+  const sent = []
+  const api = new DaemonApi('http://127.0.0.1:1', 'token', '', async (url, init) => {
+    sent.push({ path: url.replace('http://127.0.0.1:1', ''), method: init.method, body: init.body ? JSON.parse(init.body) : null })
+    return { ok: true, status: 200, text: async () => '{}' }
+  })
+  await api.startConnectionCheck({ address: 'localhost:4000', key: 'k', model: 'm' })
+  await api.connectionCheck('a/b')
+  await api.saveConnection({ checkId: 'c1', name: 'My server', useAnyway: true, requestId: 'r1' })
+  await api.updateConnection('id', { enabled: false, apps: { codex: { enabled: true } } })
+  await api.setModelDefault('speech_to_text', null)
+  await api.setSessionEndpoint('chat', 'app', 'opus')
+  await api.removeConnection('id')
+  assert.deepEqual(sent[0], { path: '/connections/checks', method: 'POST', body: { address: 'localhost:4000', key: 'k', model: 'm' } })
+  assert.equal(sent[1].path, '/connections/checks/a%2Fb')
+  assert.deepEqual(sent[2].body, { request_id: 'r1', check_id: 'c1', name: 'My server', use_anyway: true })
+  assert.equal(sent[3].method, 'PATCH')
+  assert.equal(sent[3].body.enabled, false)
+  assert.deepEqual(sent[3].body.apps, { codex: { enabled: true } })
+  // Null is the choice "nothing", so it has to be sent.
+  assert.equal(sent[4].method, 'PUT')
+  assert.equal(sent[4].body.choice, null)
+  assert.equal(sent[5].body.endpoint_id, 'app')
+  assert.equal(sent[5].body.model, 'opus')
+  assert.match(sent[6].path, /^\/connections\/id\?request_id=/)
+})

@@ -27,6 +27,7 @@ import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
 import { startPolling } from './poll.js'
 import { firstMessageDelivery } from '../first-message.js'
+import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
@@ -1024,6 +1025,11 @@ export function WebConsoleProvider({
 
   // ---- models & endpoints ----
 
+  const modelConnections = useConnections({
+    clientFor: apiFor,
+    keyFor: (deviceId) => deviceId ?? machineRef.current ?? '',
+  })
+
   const modelsFor = useCallback(
     async (harnessId, deviceId = null) => {
       const key = `${deviceId ?? machineRef.current}:${harnessId}`
@@ -1099,9 +1105,9 @@ export function WebConsoleProvider({
   )
 
   const setChatEndpoint = useCallback(
-    async (chatId, endpointId = null) => {
+    async (chatId, endpointId = null, _deviceId = null, model = null) => {
       const executor = executorOf(chatId)
-      const session = await apiFor(executor).setSessionEndpoint(chatId, endpointId)
+      const session = await apiFor(executor).setSessionEndpoint(chatId, endpointId, model)
       ensureChat(session)
       return session
     },
@@ -1449,6 +1455,7 @@ export function WebConsoleProvider({
       refreshEndpoints,
       endpointModelsFor,
       setChatEndpoint,
+      ...modelConnections,
       cloud,
       devices,
       thisDevice,
@@ -1564,6 +1571,7 @@ export function WebConsoleProvider({
       refreshEndpoints,
       endpointModelsFor,
       setChatEndpoint,
+      modelConnections,
       cloud,
       devices,
       thisDevice,
