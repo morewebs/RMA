@@ -18,16 +18,23 @@
 //!   is never resent.
 
 pub mod blobs;
+pub mod connections;
 pub mod events;
 pub mod fsx;
 pub mod ids;
 pub mod model;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod protected;
 // The store is the desktop daemon's on-disk memory: paths, files and random
 // ids. A browser peer only converts ids it already has, so this module is not
 // part of the WebAssembly build.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 
+pub use connections::{
+    APP_SOURCE, AppState, AppUse, Connection, ConnectionKind, ConnectionModel, ConnectionView,
+    LastCheck, ModelChoice, ModelDefaults, ModelType, PluginModels, WireFormat, clean_key,
+};
 pub use events::{Event, EventPayload};
 pub use ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 pub use model::{

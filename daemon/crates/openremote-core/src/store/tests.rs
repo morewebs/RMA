@@ -2,7 +2,7 @@ use super::*;
 use crate::model::{DecisionKind, DecisionOption, PluginScope};
 use crate::{EndpointAuthKind, EndpointSecret, ModelEndpoint};
 
-fn tempdir() -> PathBuf {
+pub(super) fn tempdir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("or-core-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -40,7 +40,7 @@ fn an_unfinished_automation_is_not_replayed_after_restart() {
     assert!(reopened.begin_rule_run(&id).is_err());
 }
 
-fn session() -> Session {
+pub(super) fn session() -> Session {
     Session {
         app_account_id: None,
         id: SessionId::new(),
@@ -1511,7 +1511,7 @@ fn a_folder_registers_once_and_removal_leaves_the_chats_alone() {
     assert_eq!(reopened.project(&id).unwrap().folders.len(), 1);
 }
 
-fn endpoint(id: &str, harness: &str, name: &str) -> ModelEndpoint {
+pub(super) fn endpoint(id: &str, harness: &str, name: &str) -> ModelEndpoint {
     ModelEndpoint {
         id: id.into(),
         harness: harness.into(),
@@ -1679,7 +1679,7 @@ fn session_endpoints_point_stopped_chats_and_model_ids_are_shape_checked() {
     store
         .append(s.id, EventPayload::SessionCreated { session: s.clone() })
         .unwrap();
-    // Pointing names the record; clearing returns to the default-or-provider.
+    // Pointing names the record; clearing returns to the App's own provider.
     let updated = store.set_session_endpoint(&s.id, Some("e-1")).unwrap();
     assert_eq!(updated.endpoint_id.as_deref(), Some("e-1"));
     s = updated;

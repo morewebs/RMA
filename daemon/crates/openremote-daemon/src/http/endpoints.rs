@@ -248,10 +248,7 @@ pub(super) async fn model_endpoint_models(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
-    let entry = match crate::supervisor::lock_recovering(&app.store)
-        .model_endpoint(&id)
-        .cloned()
-    {
+    let entry = match crate::supervisor::lock_recovering(&app.store).model_endpoint(&id) {
         Ok(entry) => entry,
         Err(_) => return error(StatusCode::NOT_FOUND, "no such model endpoint"),
     };

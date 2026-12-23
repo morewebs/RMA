@@ -2783,8 +2783,10 @@ impl Supervisor {
             }
             None => None,
         };
-        let codex_home =
-            self.account_home(harness, app_account_id.as_deref(), endpoint_id.as_deref())?;
+        let connection_id = endpoint_id
+            .as_deref()
+            .filter(|id| *id != openremote_core::APP_SOURCE);
+        let codex_home = self.account_home(harness, app_account_id.as_deref(), connection_id)?;
         let permission_mode = if plan.is_some() {
             Some("plan".into())
         } else {
@@ -3944,7 +3946,9 @@ impl Supervisor {
     ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
-        let cleaned = endpoint_id.map(str::trim).filter(|s| !s.is_empty());
+        let cleaned = endpoint_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != openremote_core::APP_SOURCE);
         if self.entry(id).await.is_ok()
             || self
                 .session(id)
@@ -4463,7 +4467,13 @@ impl Supervisor {
         let endpoint = if codex_home.is_some() {
             None
         } else {
-            self.endpoint_binding(&session.harness, session.endpoint_id.as_deref())?
+            // A stored chat that names no source is on the App's own provider,
+            // whatever the App's default is now.
+            let source = session.endpoint_id.as_deref();
+            self.endpoint_binding(
+                &session.harness,
+                Some(source.unwrap_or(openremote_core::APP_SOURCE)),
+            )?
         };
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
         Ok((

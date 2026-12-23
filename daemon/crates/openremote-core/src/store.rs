@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+mod connections;
 mod healing;
 mod trust;
 use healing::SeqLine;
@@ -132,11 +133,16 @@ struct State {
     /// plugin system took that name.
     #[serde(default, alias = "plugins")]
     mcp_servers: BTreeMap<String, McpServerEntry>,
-    /// Custom model endpoints on this machine, by endpoint id. Secrets
-    /// ride inside the owner-only state file and never leave it through
-    /// views, events, receipts, or errors.
+    /// The model endpoints an older RMA kept here, keys included, until
+    /// they have moved to `connections.json` and protected storage. Read
+    /// and emptied by the move; nothing adds to it.
     #[serde(default)]
     model_endpoints: BTreeMap<String, ModelEndpoint>,
+    /// The chats from before a chat named its model source have been fixed
+    /// to what they ran on. An older RMA drops this field, and its chats
+    /// follow the default again, so they are fixed again after it.
+    #[serde(default)]
+    chat_sources_pinned: bool,
     /// The plugins the user installed on this machine, by id
     /// (`name@marketplace`). The first builds keyed them by bare name; open
     /// re-keys those.
@@ -188,6 +194,8 @@ const DELTA_PERSIST_THRESHOLD: usize = 32 * 1024;
 pub struct Store {
     dir: PathBuf,
     state: State,
+    /// Model connections and voice defaults (`connections.json`).
+    connections: connections::ConnectionsFile,
     /// The chats' pictures, beside the store (`<data_dir>/blobs`): shared
     /// out so a picture is read and written without the store's lock.
     blobs: std::sync::Arc<crate::blobs::Blobs>,
@@ -258,9 +266,11 @@ impl Store {
             migrated_schema = true;
         }
         let blobs = std::sync::Arc::new(crate::blobs::Blobs::new(&dir));
+        let connections = connections::ConnectionsFile::load(&dir)?;
         let mut store = Self {
             dir,
             state,
+            connections,
             blobs,
             unsaved_delta_bytes: std::sync::atomic::AtomicUsize::new(0),
         };
@@ -271,6 +281,7 @@ impl Store {
         let pruned = store.prune_receipts();
         let recovered_runs = store.reconcile_rule_runs();
         let reconciled = store.reconcile_crashed()?;
+        let connected = store.migrate_model_endpoints()?;
         let titled = store.backfill_titles();
         let had_this_machine = store.machines().iter().any(|m| m.this_machine);
         let this_id = store.ensure_this_machine();
@@ -284,6 +295,7 @@ impl Store {
             || pruned
             || recovered_runs
             || reconciled
+            || connected
             || titled
             || !had_this_machine
         {
@@ -329,6 +341,7 @@ impl Store {
             .map_err(|e| StoreError::BadState(e.to_string()))?;
         let path = self.dir.join("state.json.bak");
         crate::fsx::write_private(&path, json.as_bytes())?;
+        self.backup_connections()?;
         Ok(path)
     }
 
@@ -904,215 +917,6 @@ impl Store {
         let out = entry.clone();
         self.persist()?;
         Ok(out)
-    }
-
-    // ---- custom model endpoints ----
-
-    pub fn model_endpoints(&self, harness: Option<&str>) -> Vec<&ModelEndpoint> {
-        self.state
-            .model_endpoints
-            .values()
-            .filter(|entry| harness.is_none_or(|harness| entry.harness == harness))
-            .collect()
-    }
-
-    pub fn model_endpoint(&self, id: &str) -> Result<&ModelEndpoint, StoreError> {
-        self.state
-            .model_endpoints
-            .get(id)
-            .ok_or_else(|| StoreError::NotFound(format!("model endpoint {id}")))
-    }
-
-    pub fn default_model_endpoint(&self, harness: &str) -> Option<&ModelEndpoint> {
-        self.state
-            .model_endpoints
-            .values()
-            .find(|entry| entry.harness == harness && entry.enabled && entry.is_default)
-    }
-
-    /// Resolve the endpoint a chat should use: the named endpoint when
-    /// given, else the harness's machine default. A named endpoint must
-    /// belong to the chat's harness and be enabled.
-    pub fn resolve_model_endpoint(
-        &self,
-        harness: &str,
-        endpoint_id: Option<&str>,
-    ) -> Result<Option<ModelEndpoint>, StoreError> {
-        match endpoint_id {
-            Some(id) => {
-                let entry = self.model_endpoint(id)?.clone();
-                if entry.harness != harness {
-                    return Err(StoreError::Conflict(format!(
-                        "endpoint '{}' belongs to {}, not {harness}",
-                        entry.name, entry.harness
-                    )));
-                }
-                if !entry.enabled {
-                    return Err(StoreError::Conflict(format!(
-                        "endpoint '{}' is off",
-                        entry.name
-                    )));
-                }
-                Ok(Some(entry))
-            }
-            None => Ok(self.default_model_endpoint(harness).cloned()),
-        }
-    }
-
-    /// Create or replace a custom endpoint record. Validation lives here
-    /// so every caller gets the same bar; the secret itself is stored in
-    /// the owner-only state file and only ever leaves through resolved
-    /// harness execution.
-    pub fn put_model_endpoint(
-        &mut self,
-        mut entry: ModelEndpoint,
-    ) -> Result<ModelEndpoint, StoreError> {
-        if entry.id.trim().is_empty() {
-            return Err(StoreError::Conflict(
-                "a model endpoint needs an id".to_string(),
-            ));
-        }
-        crate::model::validate_endpoint_harness(&entry.harness).map_err(StoreError::Conflict)?;
-        crate::model::validate_endpoint_name(&entry.name).map_err(StoreError::Conflict)?;
-        entry.base_url = crate::model::normalize_endpoint_base_url(&entry.base_url)
-            .map_err(StoreError::Conflict)?;
-        entry.models_path = entry
-            .models_path
-            .as_deref()
-            .map(crate::model::normalize_endpoint_models_path)
-            .transpose()
-            .map_err(StoreError::Conflict)?;
-        if let Some(model) = entry.default_model.as_deref() {
-            crate::model::validate_model_id(model).map_err(StoreError::Conflict)?;
-            entry.default_model = Some(model.trim().to_string());
-        }
-        entry.name = entry.name.trim().to_string();
-        match entry.auth_kind {
-            crate::model::EndpointAuthKind::None => {
-                if entry.key.as_ref().is_some_and(|key| !key.is_empty()) {
-                    return Err(StoreError::Conflict(format!(
-                        "endpoint '{}' is keyless - remove its key",
-                        entry.name
-                    )));
-                }
-                entry.key = None;
-            }
-            crate::model::EndpointAuthKind::Bearer | crate::model::EndpointAuthKind::ApiKey => {
-                if entry.key.as_ref().is_none_or(|key| key.is_empty()) {
-                    return Err(StoreError::Conflict(format!(
-                        "endpoint '{}' needs a key",
-                        entry.name
-                    )));
-                }
-            }
-        }
-        let duplicate = self.state.model_endpoints.values().any(|other| {
-            other.id != entry.id
-                && other.harness == entry.harness
-                && other.name.eq_ignore_ascii_case(&entry.name)
-        });
-        if duplicate {
-            return Err(StoreError::Conflict(format!(
-                "a {} endpoint named '{}' already exists",
-                entry.harness, entry.name
-            )));
-        }
-        if entry.is_default {
-            for other in self.state.model_endpoints.values_mut() {
-                if other.harness == entry.harness && other.id != entry.id {
-                    other.is_default = false;
-                }
-            }
-        }
-        entry.updated_at = crate::now_ms();
-        self.state
-            .model_endpoints
-            .insert(entry.id.clone(), entry.clone());
-        self.persist()?;
-        Ok(entry)
-    }
-
-    pub fn remove_model_endpoint(&mut self, id: &str) -> Result<(), StoreError> {
-        if self.state.model_endpoints.remove(id).is_none() {
-            return Err(StoreError::NotFound(format!("model endpoint {id}")));
-        }
-        self.persist()
-    }
-
-    pub fn set_model_endpoint_enabled(
-        &mut self,
-        id: &str,
-        enabled: bool,
-    ) -> Result<ModelEndpoint, StoreError> {
-        let mut entry = self.model_endpoint(id)?.clone();
-        entry.enabled = enabled;
-        if !enabled {
-            entry.is_default = false;
-        }
-        self.put_model_endpoint(entry)
-    }
-
-    pub fn set_model_endpoint_default(
-        &mut self,
-        harness: &str,
-        id: Option<&str>,
-    ) -> Result<Option<ModelEndpoint>, StoreError> {
-        crate::model::validate_endpoint_harness(harness).map_err(StoreError::Conflict)?;
-        if let Some(id) = id {
-            let mut entry = self.model_endpoint(id)?.clone();
-            if entry.harness != harness {
-                return Err(StoreError::Conflict(format!(
-                    "endpoint '{}' belongs to {}, not {harness}",
-                    entry.name, entry.harness
-                )));
-            }
-            if !entry.enabled {
-                return Err(StoreError::Conflict(format!(
-                    "endpoint '{}' is off - turn it on before making it the default",
-                    entry.name
-                )));
-            }
-            entry.is_default = true;
-            return self.put_model_endpoint(entry).map(Some);
-        }
-        let mut changed = false;
-        for other in self.state.model_endpoints.values_mut() {
-            if other.harness == harness && other.is_default {
-                other.is_default = false;
-                changed = true;
-            }
-        }
-        if changed {
-            self.persist()?;
-        }
-        Ok(None)
-    }
-
-    /// Point a stopped chat at another endpoint. Live chats keep the
-    /// binding they started with; endpoint switches land on resume.
-    pub fn set_session_endpoint(
-        &mut self,
-        id: &crate::ids::SessionId,
-        endpoint_id: Option<&str>,
-    ) -> Result<Session, StoreError> {
-        let harness = self
-            .state
-            .sessions
-            .get(id)
-            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?
-            .harness
-            .clone();
-        let resolved = self.resolve_model_endpoint(&harness, endpoint_id)?;
-        let session = self
-            .state
-            .sessions
-            .get_mut(id)
-            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
-        session.endpoint_id = resolved.map(|entry| entry.id);
-        session.updated_at = crate::now_ms();
-        let updated = session.clone();
-        self.persist()?;
-        Ok(updated)
     }
 
     /// Point a chat at another folder: a project move (`Some`), or out of
