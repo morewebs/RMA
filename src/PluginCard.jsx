@@ -5,7 +5,7 @@ import PluginIcon from './PluginIcon.jsx'
 import { useConsole } from './state/console.jsx'
 import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
 import Toggle from './Toggle.jsx'
-import { entryState, installedAppId, notSandboxed, pluginTitle } from './plugins.js'
+import { entryState, installedAppId, marketplaceName, notSandboxed, pluginTitle } from './plugins.js'
 
 export function PluginCard({ entry, onInstall, onInspect, enablement, showSource = false }) {
   const id = useId()
@@ -17,7 +17,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
   const displayName = pluginTitle(entry.display_name ?? entry.name ?? '')
   const state = entryState(entry)
   const isNotSandboxed = Boolean(entry.not_sandboxed) || notSandboxed(entry)
-  const source = showSource && (entry.marketplace || entry.from || entry.author)
+  const source = showSource && (marketplaceName(entry.marketplace) || entry.from || entry.author)
   const canToggle = Boolean(entry.id && enablement?.set) && typeof entry.installed?.enabled === 'boolean'
   const toggleError = enablement?.error?.id === entry.id ? enablement.error?.message : null
   const describedBy = [

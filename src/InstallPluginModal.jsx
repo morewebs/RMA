@@ -22,6 +22,7 @@ import {
   defaultScope,
   entrySource,
   installFailedNote,
+  marketplaceName,
   pluginTitle,
   sourceRequest,
 } from './plugins.js'
@@ -212,7 +213,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
                 {(manifest.version || marketplace) && (
                   <p className="pg-install-meta">
                     {manifest.version && <span>Version {manifest.version}</span>}
-                    {marketplace && <span>{marketplace}</span>}
+                    {marketplace && <span>{marketplaceName(marketplace)}</span>}
                   </p>
                 )}
               </div>

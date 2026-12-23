@@ -134,6 +134,29 @@ export function notSandboxed(plugin) {
   )
 }
 
+// The official marketplace's id is an old product name; people read RMA.
+export function marketplaceName(name) {
+  return name === 'openremote' ? 'RMA official' : (name ?? '')
+}
+
+// What stands between an installed plugin's App and using it, from the
+// App's own row in the daemon's capabilities; null when nothing does.
+export function appNote(plugin, harnesses) {
+  if (!plugin?.enabled || !plugin.harness) return null
+  const app = (harnesses ?? []).find((h) => h.id === plugin.harness.id && (!h.plugin || h.plugin === plugin.id))
+  if (!app) return null
+  const name = app.name || pluginTitle(plugin.name)
+  if (app.available === false) {
+    const problem = String(app.problem ?? '').trim()
+    if (!problem) return null
+    // The daemon's words for a driver this kind of computer was not given.
+    if (/is not in the plugin folder/.test(problem)) return `${name} does not run on this kind of computer.`
+    return /[.!?]$/.test(problem) ? problem : `${problem}.`
+  }
+  if (app.signed_in === false) return `${name} is not signed in yet. It signs in through its own setup, in a terminal.`
+  return null
+}
+
 // Where a plugin came from, in a line.
 export function sourceLabel(source) {
   if (!source) return ''
@@ -143,7 +166,9 @@ export function sourceLabel(source) {
   if (source.kind === 'git') return `Git: ${source.url}`
   if (source.kind === 'archive')
     return source.location ? `Archive: ${source.location}` : 'An archive on another of your devices'
-  if (source.kind === 'marketplace') return `${source.marketplace}: ${source.from}`
+  if (source.kind === 'marketplace') {
+    return source.marketplace === 'openremote' ? 'RMA official plugins' : `${source.marketplace}: ${source.from}`
+  }
   return ''
 }
 
@@ -398,14 +423,13 @@ export function sourceRequest(kind, value) {
   return null
 }
 
-// What the review says after an install attempt failed. The daemon takes
-// the staged copy the moment an install starts, so a failed attempt
-// leaves no stage id that could work again: the sentence sends the user
-// back to reading the source, not to pressing Install twice.
+// What the dialog says after an install attempt failed. The review is spent
+// by then, and the dialog's own button reads the source again, so the
+// sentence sends the person nowhere else.
 export function installFailedNote(message) {
   const said = String(message ?? '').trim()
   const why = said || 'The install did not go through.'
-  return `${why} Nothing was installed. To retry, open the plugin again from where you found it.`
+  return `${why} Nothing was installed.`
 }
 
 // ---- the Installed tab's search ----

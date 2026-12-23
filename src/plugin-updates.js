@@ -53,7 +53,7 @@ function plainReason(why) {
 export function plainInstallError(message) {
   return /\bit needs a newer RMA\b/i.test(message)
     ? 'This plugin needs a newer version of RMA. Update RMA, then try again.'
-    : message
+    : message.replace(/^The daemon refused this: /, 'RMA could not do this: ')
 }
 
 /** Why an installed plugin's newer copy is not offered; null when it is, or there is none. */

@@ -118,6 +118,7 @@ test('a reason from the daemon is said without its feature words', () => {
     'This plugin needs a newer version of RMA. Update RMA, then try again.',
   )
   assert.equal(plainInstallError('the folder is in use'), 'the folder is in use')
+  assert.equal(plainInstallError('The daemon refused this: \u201cgit clone failed\u201d.'), 'RMA could not do this: \u201cgit clone failed\u201d.')
   assert.equal(
     unavailableNote({ why_not: "its 'requires' is not a list of feature words" }),
     'Its listing has a mistake.',

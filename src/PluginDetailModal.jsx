@@ -4,7 +4,7 @@ import { ArrowRight, ArrowSquareOut, CaretDown, Shield, Warning, X } from '@phos
 import PluginIcon from './PluginIcon.jsx'
 import { useConsole } from './state/console.jsx'
 import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
-import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, installedAppId, notSandboxed, pluginTitle } from './plugins.js'
+import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, installedAppId, marketplaceName, notSandboxed, pluginTitle } from './plugins.js'
 import { openExternal, webLink } from './platform.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -13,7 +13,7 @@ import './plugins.css'
 
 function TechnicalDetails({ entry, technicalId }) {
   const facts = [
-    ['Marketplace', entry.marketplace],
+    ['Marketplace', marketplaceName(entry.marketplace)],
     ['Source', entry.from || (!entry.marketplace && entry.source_kind)],
     ['Runtime', RUNTIME_LABEL[entry.runtime] ?? entry.runtime],
     ['Includes', entry.claude_parts?.map((part) => CLAUDE_PART_LABEL[part] ?? part).join(', ')],

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { ArrowClockwise, CaretRight, FolderSimple, GithubLogo, GitBranch, Link } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { canPickFolder, pickFolder } from './pick-folder.js'
-import { fetchedLabel } from './plugins.js'
+import { fetchedLabel, marketplaceName } from './plugins.js'
 import { errorCopy } from './error-copy.js'
 import { useDialog } from './dialog-focus.js'
 import { useBack } from './use-back.js'
@@ -123,7 +123,7 @@ export default function PluginMarketplaces({ adding, onClose }) {
                     <summary>
                       <Icon size={22} aria-hidden="true" />
                       <span className="pg-mkt-copy">
-                        <strong>{m.name}</strong>
+                        <strong>{marketplaceName(m.name)}</strong>
                         <span className="pg-mkt-meta">
                           {m.refreshed_at && !m.error && <span>{m.plugin_count} {m.plugin_count === 1 ? 'plugin' : 'plugins'}</span>}
                           <span role="status">{busy === m.name ? 'Updating…' : fetchedLabel(m)}</span>
@@ -140,11 +140,11 @@ export default function PluginMarketplaces({ adding, onClose }) {
                   </details>
                   <div className="pg-mkt-actions">
                     <button className="pg-mkt-refresh" type="button" title="Refresh marketplace"
-                      aria-label={`Refresh ${m.name}`} disabled={busy !== null}
+                      aria-label={`Refresh ${marketplaceName(m.name)}`} disabled={busy !== null}
                       onClick={() => run(m.name, () => refreshMarketplace(m.name))}>
                       <ArrowClockwise size={18} aria-hidden="true" />
                     </button>
-                    <Toggle label={`Show ${m.name} in Discover`} checked={m.enabled}
+                    <Toggle label={`Show ${marketplaceName(m.name)} in Discover`} checked={m.enabled}
                       pending={busy !== null} onChange={() => run(m.name, () => setMarketplaceEnabled(m.name, !m.enabled))} />
                   </div>
                   {(error?.name === m.name || m.error) && (
