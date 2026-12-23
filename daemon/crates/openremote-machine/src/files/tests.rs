@@ -903,27 +903,28 @@ async fn work_ends_when_the_call_is_dropped() {
 #[tokio::test]
 async fn private_folders_stay_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let private = dir.path().join("work").join("private");
-    let tools = FileTools::new(vec![private.clone()], private.join("logs"));
+    // Not named "private": a Mac's own temp folder is under /private.
+    let vault = dir.path().join("work").join("vault");
+    let tools = FileTools::new(vec![vault.clone()], vault.join("logs"));
     let desk = Desk { dir, tools };
     // Made after the tools began, as on a first run.
-    desk.put("work/private/token.json", "secret");
-    desk.put("work/private/logs/1.log", "secret log");
+    desk.put("work/vault/token.json", "secret");
+    desk.put("work/vault/logs/1.log", "secret log");
     desk.put("work/open.txt", "secret plan");
-    assert!(link_dir(&private, &desk.at("work/link")));
+    assert!(link_dir(&vault, &desk.at("work/link")));
 
     let mut ways = vec![
-        "work/private/token.json",
+        "work/vault/token.json",
         "work/link/token.json",
-        "work/open/../private/token.json",
-        "work/private/new.json",
-        "work/private",
+        "work/open/../vault/token.json",
+        "work/vault/new.json",
+        "work/vault",
     ];
     if cfg!(windows) {
         ways.extend([
-            r"WORK\PRIVATE\TOKEN.JSON",
-            "work/private/token.json::$DATA",
-            "work/private./token.json",
+            r"WORK\VAULT\TOKEN.JSON",
+            "work/vault/token.json::$DATA",
+            "work/vault./token.json",
         ]);
     }
     for way in ways {
@@ -942,17 +943,17 @@ async fn private_folders_stay_closed() {
             assert!(!text.contains("secret"), "{tool} {way}: {text}");
         }
     }
-    assert_eq!(desk.bytes("work/private/token.json"), b"secret");
-    assert!(!desk.at("work/private/new.json").exists());
+    assert_eq!(desk.bytes("work/vault/token.json"), b"secret");
+    assert!(!desk.at("work/vault/new.json").exists());
 
     let log = desk
-        .good("Read", json!({ "file_path": "work/private/logs/1.log" }))
+        .good("Read", json!({ "file_path": "work/vault/logs/1.log" }))
         .await;
     assert!(log.contains("secret log"));
     assert!(
         desk.good(
             "Grep",
-            json!({ "pattern": "secret", "path": "work/private/logs" })
+            json!({ "pattern": "secret", "path": "work/vault/logs" })
         )
         .await
         .contains("1.log")
@@ -965,14 +966,12 @@ async fn private_folders_stay_closed() {
     ] {
         let text = desk.good(tool, args).await;
         assert!(
-            text.contains("open.txt") && !text.contains("private"),
+            text.contains("open.txt") && !text.contains("vault"),
             "{tool}: {text}"
         );
     }
-    let hint = desk
-        .bad("Read", json!({ "file_path": "work/privat" }))
-        .await;
-    assert!(!hint.contains("private"), "{hint}");
+    let hint = desk.bad("Read", json!({ "file_path": "work/vaul" })).await;
+    assert!(!hint.contains("vault"), "{hint}");
 }
 
 // Projects
