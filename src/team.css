@@ -62,7 +62,7 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: 268px;
+  width: 280px;
   /* A split pane can be short, so the card is measured against its pane. Its
      rows scroll under a header that stays. */
   max-height: max(132px, min(440px, 100cqh - 120px));
@@ -70,7 +70,7 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: var(--cv-team-surface);
+  background: var(--surface-raised);
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
   animation: cv-team-card-in 0.16s var(--motion-land);
 }
@@ -102,32 +102,21 @@
 .cv-team--card .cv-team-stop-all:hover,
 .cv-team-tool:hover { background: var(--bg-hover); color: var(--text-1); }
 
-/* A question gets a second line, the width of the row, under the name and its
-   button. The row eases to its new height, so the ones below glide. */
-.cv-team--card .cv-team-row { height: 48px; align-content: center; transition: background 0.12s, height var(--motion-view) var(--motion-land); }
-.cv-team--card .cv-team-row.is-asking { grid-template-rows: 22px 32px; height: 68px; }
-.cv-team--card .is-asking .cv-team-app { align-self: start; margin-top: 2px; }
-.cv-team--card .is-asking .cv-team-meta { grid-column: 2 / -1; align-items: flex-end; align-self: start; }
-.cv-team--card .is-asking .cv-team-end { grid-row: 1; }
-.cv-team--card .is-asking .cv-team-state--ask { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; white-space: normal; }
-.cv-team--card .is-asking :is(.cv-team-ask, .cv-team-actions .cv-team-btn) { height: 22px; }
-.cv-team--card .is-asking .cv-team-ask { padding: 0 8px; }
-
-/* A row's actions wait until the row is pointed at or reached by keyboard.
-   They take their width from the name, so no row changes height. */
-.cv-team--card .cv-team-actions .cv-team-btn { width: 26px; height: 26px; justify-content: center; padding: 0; border: 0; border-radius: var(--radius-compact); }
-.cv-team--card .cv-team-btn-label,
-.cv-team-a11y { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
-@media (hover: hover) {
-  .cv-team--card .cv-team-actions { width: 0; overflow: hidden; opacity: 0; }
-  .cv-team--card .cv-team-row:is(:hover, :has(:focus-visible)) .cv-team-actions { width: auto; overflow: visible; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cv-team-spin { animation: cv-team-turn 1.1s linear infinite; }
+  html:not([data-reduce-motion]) .cv-team-mark { animation: cv-team-mark-in 0.18s var(--motion-land); }
+  html:not([data-reduce-motion]) .cv-team :is(.cv-team-btn, .cv-team-tool, .cv-team-ask button):active { scale: 0.96; }
 }
+
+@keyframes cv-team-turn { to { rotate: 360deg; } }
+@keyframes cv-team-mark-in { from { opacity: 0; scale: 0.7; } }
+
+.cv-team-a11y { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* The text gives up only what the margin beside it does not already offer.
    Its left edge stays where it is. */
 .chatview.has-workers .cv-thread {
-  --island: max(0px, 292px - var(--cv-gutter) - max(0px, (100cqw - var(--cv-measure)) / 2 - var(--cv-gutter)));
+  --island: max(0px, 304px - var(--cv-gutter) - max(0px, (100cqw - var(--cv-measure)) / 2 - var(--cv-gutter)));
   max-width: calc(var(--cv-measure) - var(--island));
   padding-right: calc(var(--cv-gutter) + var(--island));
 }
@@ -151,14 +140,11 @@
 /* ---- the team bar ---- */
 
 .cv-team {
-  --cv-team-surface: var(--surface-raised);
   flex: none;
   padding: 8px 32px 8px;
   border-bottom: 1px solid var(--line);
   font: var(--type-ui) var(--font-sans);
 }
-
-.cv-team:not(.cv-team--card) { --cv-team-surface: var(--surface-canvas); }
 
 .cv-team-bar {
   display: flex;
@@ -230,55 +216,28 @@
   margin-top: 6px;
 }
 
-/* Two lines a worker: its name, then what it is doing or asking. A row
-   keeps its height from state to state, except for a question (below). */
+/* One line a worker, on the sidebar's plan: the App, the name, and every state
+   in one column at the edge. The column keeps the room its row's actions need, so
+   they fit over it and the name is never cut again on hover. */
 .cv-team-item { padding-left: calc(var(--cv-team-depth, 0) * 14px); }
 
 .cv-team-row {
-  --row: var(--cv-team-surface);
   position: relative;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  grid-template-rows: 18px 16px;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(calc(var(--cv-team-actions, 0) * 26px - 5px), auto);
   align-items: center;
-  column-gap: 10px;
-  row-gap: 1px;
+  column-gap: 8px;
   box-sizing: border-box;
-  min-height: 48px;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 0 8px;
   border-radius: var(--radius-control);
-  background: var(--row);
   transition: background 0.12s;
 }
 
-.cv-team-row:hover { --row: color-mix(in srgb, rgb(var(--ink-rgb)) 6%, var(--cv-team-surface)); }
+.cv-team-row:hover { background: var(--bg-hover); }
+.cv-team-row:has(.cv-team-name:active) { background: var(--surface-pressed); }
 
-/* The App's mark on a tile, so marks of different weights line up. The state
-   dot sits on its corner, as it does in a pane's header. */
-.cv-team-app {
-  position: relative;
-  display: grid;
-  grid-row: 1 / -1;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control);
-  background: rgb(var(--ink-rgb) / 6%);
-}
-
-.cv-team-app .dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 8px;
-  height: 8px;
-  box-shadow: 0 0 0 2px var(--row);
-}
-
-/* A worker that is down steps back. */
-.cv-team-row[data-state='stopped'] .brand-mark-box { opacity: 0.45; }
-.cv-team-row[data-state='stopped'] .cv-team-name { color: var(--text-2); }
-.cv-team-row[data-state='stopped'] .dot { display: none; }
+.cv-team-app { display: grid; place-items: center; }
 
 .cv-team-name {
   min-width: 0;
@@ -287,7 +246,7 @@
   border: 0;
   background: transparent;
   color: var(--text-1);
-  font: 500 var(--type-ui) var(--font-sans);
+  font: var(--type-ui) var(--font-sans);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -295,80 +254,77 @@
 }
 
 /* The whole row opens the worker. */
-.cv-team-name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.cv-team-name::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-control); }
 .cv-team-name:focus-visible { outline: none; }
-.cv-team-name:focus-visible::after { border-radius: var(--radius-control); outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.cv-team-name:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
-.cv-team-meta {
+.cv-team-state {
   display: flex;
-  grid-column: 2;
+  grid-column: 3;
+  grid-row: 1;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  justify-content: flex-end;
+  gap: 6px;
   color: var(--text-3);
   font: var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
-.cv-team-state { flex: none; font-variant-numeric: tabular-nums; }
+.cv-team-mark { display: grid; color: var(--dot-idle); }
+.cv-team-spin circle { fill: none; stroke: rgb(var(--ink-rgb) / 14%); stroke-width: 1.75; }
+.cv-team-spin circle + circle { stroke: var(--green); stroke-linecap: round; }
+[data-state='waiting'] .cv-team-mark { color: var(--attention); }
+[data-state='failed'] .cv-team-mark { color: var(--red); }
 
-/* What a worker waits for, in the App's own words when it asked something. */
-.cv-team-state--ask {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--attention);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A worker that is down steps back. */
+[data-state='stopped'] > .cv-team-row .brand-mark-box { opacity: 0.5; }
+[data-state='stopped'] > .cv-team-row .cv-team-name { color: var(--text-3); }
 
-.cv-team-more { flex: none; color: var(--attention); }
+.cv-team-actions { position: relative; display: flex; grid-column: 3; grid-row: 1; justify-content: flex-end; margin-right: -5px; opacity: 0; pointer-events: none; }
+.cv-team-row .cv-team-btn { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-compact); color: var(--text-2); }
+.cv-team-row:is(:hover, :has(.cv-team-actions :focus-visible)) .cv-team-actions { opacity: 1; pointer-events: auto; }
+.cv-team-row:is(:hover, :has(.cv-team-actions :focus-visible)):has(.cv-team-actions) .cv-team-state { opacity: 0; }
 
-.cv-team-branch {
+/* Without a pointer the actions are a menu, with their words. */
+.cv-team-menu { position: relative; display: none; grid-column: 4; grid-row: 1; place-items: center; width: 40px; height: 40px; margin-right: -8px; padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-3); cursor: pointer; }
+.cv-team-menu:active { background: var(--surface-pressed); }
+
+/* What a worker asks, whole, in the thread's own colour. The mark above it
+   already says that it waits. */
+.cv-team-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 8px 10px 32px; color: var(--text-3); font: var(--type-caption) var(--font-sans); }
+.cv-team-ask > p { flex: 0 0 100%; margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; color: var(--text-2); font: var(--type-ui) var(--font-sans); overflow-wrap: anywhere; text-wrap: pretty; }
+.cv-team-ask > button {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 auto;
-  gap: 4px;
-  min-width: 0;
-}
-
-.cv-team-branch > svg { flex: none; }
-.cv-team-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.cv-team-end {
-  position: relative;
-  display: flex;
-  grid-area: 1 / 3 / -1 / 4;
-  align-items: center;
-  gap: 4px;
-}
-
-.cv-team-actions { position: relative; display: flex; align-items: center; gap: 2px; }
-
-/* The one filled control on the card: a worker is stopped until this is done. */
-.cv-team-ask {
-  flex: none;
+  gap: 5px;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px 0 10px;
   border: 0;
   border-radius: var(--radius-compact);
-  background: var(--attention-button);
-  color: var(--on-attention-button);
+  background: color-mix(in srgb, var(--attention) 15%, transparent);
+  color: var(--attention);
   font: 500 var(--type-caption) var(--font-sans);
   cursor: pointer;
   transition: background 0.12s;
 }
+.cv-team-ask > button:hover { background: color-mix(in srgb, var(--attention) 24%, transparent); }
 
-.cv-team-ask:hover { background: var(--attention-button-hover); }
+.cv-team :is(.cv-team-btn, .cv-team-tool, .cv-team-menu, .cv-team-ask button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
-.cv-team :is(.cv-team-btn, .cv-team-tool, .cv-team-ask):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-
-/* The phone's bar has no pointer to reveal its actions, and names them. A
-   long name takes a second line instead of being cut. */
-.cv-team:not(.cv-team--card) .cv-team-row { grid-template-rows: auto auto; padding-inline: 0; }
+.cv-team:not(.cv-team--card) .cv-team-stop-all { height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-control); background: rgb(var(--ink-rgb) / 7%); }
+.cv-team:not(.cv-team--card) .cv-team-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; min-height: 44px; padding: 0; }
 .cv-team:not(.cv-team--card) .cv-team-name { overflow-wrap: anywhere; white-space: normal; }
-.cv-team:not(.cv-team--card) :is(.cv-team-btn, .cv-team-ask) { min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-control); font-size: 12px; }
-.cv-team:not(.cv-team--card) .cv-team-btn { background: rgb(var(--ink-rgb) / 7%); }
-.cv-team:not(.cv-team--card) .cv-team-actions { gap: 4px; }
+.cv-team:not(.cv-team--card) .cv-team-actions { display: none; }
+.cv-team:not(.cv-team--card) .cv-team-menu { display: grid; }
+.cv-team:not(.cv-team--card) .cv-team-row .cv-team-state { opacity: 1; }
+.cv-team:not(.cv-team--card) .cv-team-ask { padding-left: 24px; }
+.cv-team:not(.cv-team--card) .cv-team-ask > button { min-height: 36px; padding-inline: 14px; }
+@media (hover: none) {
+  .cv-team--card .cv-team-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; min-height: 40px; }
+  .cv-team--card .cv-team-actions { display: none; }
+  .cv-team--card .cv-team-menu { display: grid; }
+  .cv-team--card .cv-team-row .cv-team-state { opacity: 1; }
+}
 
 @container workspace-pane (max-width: 560px) {
   .cv-team:not(.cv-team--card) { padding-inline: 16px; }
@@ -383,7 +339,7 @@
 /* A row's own outcome (an action on it that failed, a stop that did not
    reach it), under the row's name, in a fold that eases open. */
 .cv-team-note {
-  margin: 0 8px 6px 46px;
+  margin: 0 8px 8px 32px;
   color: var(--red);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -586,8 +542,8 @@
   .chat-fold-caret,
   .cv-team-head,
   .cv-team-btn,
-  .cv-team .cv-team-row,
-  .cv-team-ask,
+  .cv-team-row,
+  .cv-team-ask > button,
   .cv-origin {
     transition: none;
   }
@@ -616,8 +572,8 @@ html[data-reduce-motion] .chat-fold,
 html[data-reduce-motion] .chat-fold-caret,
 html[data-reduce-motion] .cv-team-head,
 html[data-reduce-motion] .cv-team-btn,
-html[data-reduce-motion] .cv-team .cv-team-row,
-html[data-reduce-motion] .cv-team-ask,
+html[data-reduce-motion] .cv-team-row,
+html[data-reduce-motion] .cv-team-ask > button,
 html[data-reduce-motion] .cv-origin {
   transition: none;
 }

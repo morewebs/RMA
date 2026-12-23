@@ -643,7 +643,7 @@ export function createMockBackend() {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })

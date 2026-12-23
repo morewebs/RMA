@@ -590,7 +590,7 @@
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
 :is(.cv-box textarea, .nc-box > textarea),
-:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-app, .nc-compact-run, .ca-attach) {
+:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-run, .ca-attach) {
   transform-origin: left center;
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
@@ -612,7 +612,7 @@
 .cv-foot .cv-send-actions { margin-left: 4px; }
 
 .cv-foot button:disabled { cursor: default; }
-.cv-foot .nc-meta { color: var(--text-2); }
+:is(.cv-foot, .nc-foot) .nc-meta { color: var(--text-2); }
 
 .chatview :is(.cv-foot button, .cv-trace-toggle, .cv-input-panel button, .cv-file-list button):focus-visible {
   outline: 2px solid var(--accent);

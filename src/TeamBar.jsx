@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash, X } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, Pause, Stop, Trash, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
-import { chatStatus } from './state/reducer.js'
-import { HarnessMark } from './brand-marks.jsx'
-import { harnessLabel } from './harness-names.js'
 import { useEscLayer } from './esc-layer.js'
 import { usePrivacyMode } from './privacy.js'
 import MotionFold from './MotionFold.jsx'
+import WorkerRow from './WorkerRow.jsx'
+import { useRosterOrder } from './use-roster-order.js'
 import { descendantsOf, discardCopy, isAlive, nameOf, teamDot, teamSummary, workerLine } from './team.js'
 import { requestBeside } from './team-placement.js'
 import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
@@ -109,6 +108,8 @@ export default function TeamBar({
     return () => document.removeEventListener('pointerdown', away, true)
   }, [passing])
   const members = descendantsOf(sessions, chat.id)
+  const list = useRef(null)
+  const { ordered, release } = useRosterOrder(list, members)
   if (members.length === 0) return null
   // Team actions run on the daemon that runs this chat. A lead on another
   // machine is cleaned there: this computer's copy has no worktree to clean.
@@ -240,9 +241,8 @@ export default function TeamBar({
         )}
       </div>
       {open && (
-        <div className="cv-team-rows" role="list">
-          {members.map(({ session, depth }) => {
-            const branch = session.parent?.worktree_branch
+        <div ref={list} className="cv-team-rows" role="list" onPointerLeave={release} onBlur={release}>
+          {ordered.map(({ session, depth }) => {
             const isWorktree = session.parent?.workspace_mode === 'worktree'
             const isBusy = ['starting', 'working', 'waiting'].includes(session.status)
             const canClean =
@@ -252,101 +252,33 @@ export default function TeamBar({
               !isBusy &&
               !cleaned.has(session.id) &&
               typeof teamApi?.cleanWorkerWorktree === 'function'
-            const note = noteOf(session)
-            const line = workerLine(session)
-            const openIt = () => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })
-            const indent = { '--cv-team-depth': Math.min(depth, 4) - 1 }
+            const actions = [
+              canAct && session.status === 'working' && {
+                label: 'Interrupt',
+                title: 'Interrupt current turn (keeps worker alive)',
+                icon: <Pause size={14} weight="fill" aria-hidden="true" />,
+                run: () => act(session, () => interruptChat(session.id)),
+              },
+              canAct && isAlive(session) && {
+                label: 'Stop',
+                title: 'Stop this worker',
+                icon: <Stop size={14} weight="fill" aria-hidden="true" />,
+                run: () => act(session, () => stopChat(session.id), { whileLive: true }),
+              },
+              canClean && {
+                label: 'Clean',
+                title: `${isAlive(session) ? 'Stop this worker and remove its worktree folder' : 'Remove the worktree folder'} (keeps the git branch${session.parent.worktree_branch ? ` ${session.parent.worktree_branch}` : ''})`,
+                icon: <Trash size={14} aria-hidden="true" />,
+                run: (event) => {
+                  asker.current = event.currentTarget
+                  clean(session, false)
+                },
+              },
+            ].filter(Boolean)
             return (
-              <div key={session.id} className="cv-team-item" role="listitem" style={indent}>
-              <div className={`cv-team-row${line.own ? ' is-asking' : ''}`} data-state={session.status}>
-                <span className="cv-team-app" role="img" aria-label={`App: ${harnessLabel(session.harness)}`} title={harnessLabel(session.harness)}>
-                  <HarnessMark harness={session.harness} size={16} />
-                  <span className={`dot dot--${chatStatus(session.status)}`} />
-                </span>
-                {/* The name's button covers the whole row; the row's other
-                    buttons sit above it. */}
-                <button
-                  type="button"
-                  className="cv-team-name pv"
-                  onClick={openIt}
-                  title={privacy ? 'Open beside this chat' : line.own ? line.text : `Open ${nameOf(session)} beside this chat`}
-                >
-                  {nameOf(session)}
-                </button>
-                <div className="cv-team-meta">
-                  <span className={`cv-team-state${line.action ? ' cv-team-state--ask' : ''}${line.own ? ' pv' : ''}`}>
-                    {line.text}
-                  </span>
-                  {line.more > 0 && <span className="cv-team-more">+{line.more}<span className="cv-team-a11y"> more waiting</span></span>}
-                  {branch && !line.action && (
-                    <span className="cv-team-branch" title={`Isolated worktree branch ${branch}`}>
-                      <GitBranch size={12} aria-hidden="true" />
-                      <span>{branch}</span>
-                    </span>
-                  )}
-                </div>
-                <div className="cv-team-end">
-                  <div className="cv-team-actions">
-                    {canAct && session.status === 'working' && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={() => act(session, () => interruptChat(session.id))}
-                        title="Interrupt current turn (keeps worker alive)"
-                      >
-                        <Pause size={13} weight="fill" />
-                        <span className="cv-team-btn-label">Interrupt</span>
-                      </button>
-                    )}
-                    {canAct && isAlive(session) && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={() => act(session, () => stopChat(session.id), { whileLive: true })}
-                        title="Stop this worker"
-                      >
-                        <Stop size={14} weight="fill" />
-                        <span className="cv-team-btn-label">Stop</span>
-                      </button>
-                    )}
-                    {canClean && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={(event) => {
-                          asker.current = event.currentTarget
-                          clean(session, false)
-                        }}
-                        title={
-                          isAlive(session)
-                            ? 'Stop this worker and remove its worktree folder (keeps the git branch)'
-                            : 'Remove the worktree folder (keeps the git branch)'
-                        }
-                      >
-                        <Trash size={13} />
-                        <span className="cv-team-btn-label">Clean</span>
-                      </button>
-                    )}
-                  </div>
-                  {line.action && (
-                    // Opens the worker beside this chat at what it waits on.
-                    <button type="button" className="cv-team-ask" onClick={openIt}
-                      aria-label={privacy ? line.action : `${line.action} ${nameOf(session)}`}>
-                      {line.action}
-                    </button>
-                  )}
-                </div>
-              </div>
-              {/* The row's own outcome, in a slot under it that eases open,
-                  so the rows below move down smoothly instead of jumping. */}
-              <MotionFold open={Boolean(note)}>
-                {note && (
-                  <p className="cv-team-note" role="status">
-                    {note}
-                  </p>
-                )}
-              </MotionFold>
-              </div>
+              <WorkerRow key={session.id} session={session} depth={depth} line={workerLine(session)}
+                actions={actions} note={noteOf(session)} privacy={privacy}
+                onOpen={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })} />
             )
           })}
         </div>

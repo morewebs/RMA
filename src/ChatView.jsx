@@ -49,6 +49,7 @@ import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
+import PermissionIcon from './PermissionIcon.jsx'
 import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
@@ -1264,7 +1265,10 @@ export default function ChatView({
     setPicker(null)
     setManageModels(true)
   }
-  const runModel = chat.model ? modelDisplayName(models, chat.model, chat.harness) : null
+  // What the next reply runs on: the chat's own pick, else the model the App
+  // says it uses by default.
+  const runModelId = chat.model ?? harness?.default_model ?? null
+  const runModel = runModelId ? modelDisplayName(models, runModelId, chat.harness) : null
   const togglePicker = (kind) => (event) => {
     const isSame = picker != null && picker.kind === kind
     if (isSame) {
@@ -2169,7 +2173,7 @@ export default function ChatView({
               {/* The App changes, not the chat or its composer. */}
               {!compactControls && <button
                 type="button"
-                className="nc-meta"
+                className="nc-meta nc-run-app"
                 onClick={togglePicker('harness')}
                 aria-haspopup="listbox"
                 aria-expanded={picker?.kind === 'harness'}
@@ -2179,7 +2183,6 @@ export default function ChatView({
               >
                 <HarnessMark harness={chat.harness} size={16} />
                 <span className="nc-app-name">{harnessText}</span>
-                <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
@@ -2211,8 +2214,7 @@ export default function ChatView({
                   title={hintModel('Model - applies to the next turn')}
                 >
                   <span className="nc-picker-value">
-                    <span className="nc-control-label">{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
-                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
+                    <span className="nc-control-label">{runModel ?? 'Default model'}</span>
                   </span>
                 </button>
               ) : (
@@ -2264,7 +2266,6 @@ export default function ChatView({
                         <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                       )}
                       <EffortLabel text={effortLabel(chat.effort)} />
-                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                     </span>
                   </button>
                   {(picker?.kind === 'effort' || effortLeaving) && (
@@ -2380,8 +2381,8 @@ export default function ChatView({
                   title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
+                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
                     <span className="nc-control-label">{permissionLabel}</span>
-                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
               )}
