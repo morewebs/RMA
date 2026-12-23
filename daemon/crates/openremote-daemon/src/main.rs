@@ -207,6 +207,9 @@ async fn serve(mode: DaemonMode) -> ExitCode {
         data_dir.join("token").display()
     );
 
+    if let Ok(version) = std::env::var("OPENREMOTE_APP_VERSION") {
+        openremote_daemon::plugins::set_app_version(version);
+    }
     let app = App::new(AppOptions {
         data_dir: data_dir.clone(),
         token: token.clone(),

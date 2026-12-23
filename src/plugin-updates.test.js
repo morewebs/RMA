@@ -69,6 +69,16 @@ test('plugin lists are read again when the daemon changes them by itself', () =>
   assert.match(source('state/console.jsx'), /capabilities\?\.plugins_rev/)
 })
 
+test('an update for a later RMA names the version', () => {
+  const why = 'it needs a newer RMA: version 0.7.0 or later, and this is 0.6.22'
+  const blocked = { installed: { enabled: true }, update: true, installable: false, why_not: why }
+  assert.equal(needsNewerApp(blocked), true)
+  assert.equal(
+    blockedUpdateNote(blocked),
+    'An update is available, but it needs RMA 0.7.0 or later. The installed copy keeps working.',
+  )
+})
+
 test('an entry or update that needs a newer RMA says so', () => {
   const blocked = { installed: { enabled: true }, update: true, installable: false, why_not: newer }
   assert.equal(needsNewerApp(blocked), true)
