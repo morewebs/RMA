@@ -20,7 +20,7 @@ pub mod rpc;
 pub mod teleport;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use openremote_core::DeviceId;
@@ -127,6 +127,9 @@ struct Inner {
     identity: Option<Identity>,
     credentials: Credentials,
     pending: Vec<Pending>,
+    /// Alive while a sign-in that came back from the browser joins the
+    /// account.
+    joining: Weak<()>,
     sign_in_revision: u64,
     phase: Phase,
     error: Option<String>,
@@ -149,6 +152,10 @@ pub struct Cloud {
     data_dir: PathBuf,
     inner: Mutex<Inner>,
     running: Mutex<Option<Running>>,
+    /// Held while the account's tokens are refreshed. A refresh token works
+    /// once, and the server ends the whole sign-in when a spent one comes
+    /// back, so two callers must never send the same one.
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 /// One mesh run. It is alive exactly as long as its relay loop is: the
@@ -215,12 +222,14 @@ impl Cloud {
             registry: Registry::new(http.clone(), &config.api_base),
             data_dir: data_dir.to_path_buf(),
             running: Mutex::new(None),
+            refreshing: tokio::sync::Mutex::new(()),
             config,
             http,
             inner: Mutex::new(Inner {
                 identity: identity.value(),
                 credentials: credentials.value().unwrap_or_default(),
                 pending: pending.into_iter().collect(),
+                joining: Weak::new(),
                 sign_in_revision: 0,
                 phase,
                 error: error.map(str::to_string),
@@ -256,8 +265,14 @@ impl Cloud {
             .identity
             .as_ref()
             .filter(|_| inner.credentials.device_credential.is_some());
+        let sign_in_pending = inner.joining.strong_count() > 0
+            || inner
+                .pending
+                .iter()
+                .any(|p| p.started.elapsed() < SIGN_IN_WINDOW);
         json!({
             "state": inner.phase,
+            "sign_in_pending": sign_in_pending,
             "sign_in_revision": inner.sign_in_revision,
             "error": inner.error,
             "account": inner.credentials.account,
@@ -282,6 +297,23 @@ impl Cloud {
 
     pub fn enrolled(&self) -> bool {
         self.inner().credentials.device_credential.is_some()
+    }
+
+    /// Whether this device holds the account's own sign-in, which changing
+    /// the account's settings takes. A machine that joined with a code does
+    /// not.
+    pub fn can_manage_account(&self) -> bool {
+        self.inner().credentials.refresh_token.is_some()
+    }
+
+    /// The account this device is in, once it has joined one.
+    pub fn account_id(&self) -> Option<String> {
+        let inner = self.inner();
+        inner
+            .credentials
+            .account
+            .as_ref()
+            .map(|account| account.id.clone())
     }
 
     /// Starts or reopens a sign-in: the URL to open in the system browser. The code
@@ -461,6 +493,7 @@ impl Cloud {
     pub fn cancel_signin(&self) {
         let mut inner = self.inner();
         inner.pending.clear();
+        inner.joining = Weak::new();
         ios_signin::clear(&self.config, &self.data_dir);
         if inner.phase == Phase::SigningIn {
             inner.phase = if inner.credentials.device_credential.is_some() {
@@ -474,6 +507,8 @@ impl Cloud {
     /// The browser came back with a code: trade it for the account's
     /// tokens, then join (or re-join) the account as this device.
     pub async fn finish_signin(&self, code: &str, state: &str) -> Result<SignedIn, CloudError> {
+        // Gone with this call, also when nobody waits for it any more.
+        let joining = Arc::new(());
         let pending = {
             let mut inner = self.inner();
             // A state that came back from an older tab is not a reason to
@@ -488,6 +523,7 @@ impl Cloud {
                     {
                         ios_signin::clear(&self.config, &self.data_dir);
                     }
+                    inner.joining = Arc::downgrade(&joining);
                     inner.pending.remove(i)
                 }
                 None => return Err(CloudError::StaleSignIn),
@@ -495,6 +531,8 @@ impl Cloud {
         };
         let result = self.join_with_code(code, &pending).await;
         let mut inner = self.inner();
+        // Under the lock, so the view never lacks both this and the outcome.
+        drop(joining);
         match &result {
             Ok(_) => {
                 // The account is in; every other tab's flow is spent.
@@ -732,20 +770,41 @@ impl Cloud {
 
     /// The account's access token, refreshed when it is about to expire.
     /// Only desktops hold one; a machine acts with its device credential.
-    pub async fn account_token(&self) -> Result<String, CloudError> {
-        let (access, expires, refresh) = {
-            let inner = self.inner();
-            let c = &inner.credentials;
-            (
-                c.access_token.clone(),
-                c.access_expires_at,
-                c.refresh_token.clone(),
-            )
-        };
-        if let Some(access) = access.filter(|_| expires - 60 > now_s()) {
+    ///
+    /// Callers that arrive together share one refresh. It runs as a task of
+    /// its own, so a caller that gives up halfway does not lose the new
+    /// tokens and leave the spent one to be sent again.
+    pub async fn account_token(self: &Arc<Self>) -> Result<String, CloudError> {
+        if let Some(access) = self.live_access_token() {
             return Ok(access);
         }
-        let refresh = refresh.ok_or(CloudError::SignedOut)?;
+        let cloud = Arc::clone(self);
+        tokio::spawn(async move { cloud.refresh_account_token().await })
+            .await
+            .unwrap_or_else(|e| Err(CloudError::Io(std::io::Error::other(e))))
+    }
+
+    /// The access token, while it has more than a minute left.
+    fn live_access_token(&self) -> Option<String> {
+        let inner = self.inner();
+        let c = &inner.credentials;
+        c.access_token
+            .clone()
+            .filter(|_| c.access_expires_at - 60 > now_s())
+    }
+
+    async fn refresh_account_token(&self) -> Result<String, CloudError> {
+        let _one_at_a_time = self.refreshing.lock().await;
+        // Whoever held the lock may have refreshed already.
+        if let Some(access) = self.live_access_token() {
+            return Ok(access);
+        }
+        let refresh = self
+            .inner()
+            .credentials
+            .refresh_token
+            .clone()
+            .ok_or(CloudError::SignedOut)?;
         let tokens = oauth::refresh(
             &self.http,
             &self.config.auth_issuer,
@@ -1136,6 +1195,40 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Callers that find the token spent at the same moment send the refresh
+    /// token once between them, and one that gives up halfway does not lose
+    /// what the refresh brought back.
+    #[tokio::test]
+    async fn callers_that_arrive_together_share_one_refresh() {
+        let (base, arrived, release) = gated_backend().await;
+        let dir = scratch_dir();
+        seed_refresh(&dir);
+        let cloud = Cloud::open(test_config(&base), &dir);
+        let ask = || {
+            let cloud = Arc::clone(&cloud);
+            tokio::spawn(async move { cloud.account_token().await })
+        };
+        let gives_up = ask();
+        arrived.notified().await;
+        gives_up.abort();
+        let _ = gives_up.await;
+        let others: Vec<_> = (0..4).map(|_| ask()).collect();
+        // A second refresh would knock here and find its token spent.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), arrived.notified())
+                .await
+                .is_err(),
+            "the refresh token was sent a second time"
+        );
+        release.notify_one();
+        for other in others {
+            assert_eq!(other.await.unwrap().unwrap(), "at-new");
+        }
+        let saved = Files::new(&dir).credentials();
+        assert_eq!(saved.refresh_token.as_deref(), Some("rt-new"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The same refresh undisturbed still lands: the write-back is gated
     /// on the credentials, not on luck.
     #[tokio::test]
@@ -1492,6 +1585,51 @@ mod tests {
             1,
             "only the flow that came back is spent"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_is_pending_until_it_ends_one_way_or_another() {
+        let dir = scratch_dir();
+        // Takes the code and never answers.
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let cloud = Cloud::open(test_config(&base), &dir);
+        let pending = |cloud: &Cloud| cloud.view()["sign_in_pending"].clone();
+        assert_eq!(pending(&cloud), false);
+
+        cloud.begin_signin(52882);
+        assert_eq!(pending(&cloud), true);
+        cloud.cancel_signin();
+        assert_eq!(pending(&cloud), false);
+
+        // Whatever the phase: signing in again while online.
+        cloud.begin_signin(52882);
+        cloud.inner().phase = Phase::Online;
+        assert_eq!(pending(&cloud), true);
+
+        // Still pending while the code is traded, though it is spent.
+        let state = cloud.inner().pending[0].state.clone();
+        let joining = tokio::spawn({
+            let cloud = Arc::clone(&cloud);
+            async move { cloud.finish_signin("code", &state).await.is_ok() }
+        });
+        let _connection = server.accept().await.unwrap();
+        assert!(cloud.inner().pending.is_empty());
+        assert_eq!(pending(&cloud), true);
+        joining.abort();
+        let _ = joining.await;
+        assert_eq!(pending(&cloud), false);
+
+        // A tab nobody came back from. A computer that just started has no
+        // instant that long ago.
+        cloud.begin_signin(52882);
+        if let Some(long_ago) = Instant::now().checked_sub(SIGN_IN_WINDOW) {
+            cloud.inner().pending[0].started = long_ago;
+            assert_eq!(pending(&cloud), false);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

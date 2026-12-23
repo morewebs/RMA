@@ -29,6 +29,9 @@ pub struct PeerContext {
     pub device_id: DeviceId,
     pub name: String,
     pub kind: String,
+    /// How the device joined the account, in the registry's words: `login`
+    /// or `enrollment`. `None` when the registry did not say.
+    pub created_via: Option<String>,
 }
 
 /// What the daemon does with traffic from the user's other devices.
@@ -364,6 +367,7 @@ impl Mesh {
             device_id: peer,
             name: info.map(|p| p.name.clone()).unwrap_or_default(),
             kind: info.map(|p| p.kind.clone()).unwrap_or_default(),
+            created_via: info.and_then(|p| p.created_via.clone()),
         }
     }
 
@@ -886,6 +890,19 @@ impl Mesh {
                     )
                     .unwrap_or_default();
                     let mut st = mesh.state();
+                    // Only the entry this task was started for is its to
+                    // answer and to remove. A renewed link cleared it, and
+                    // stream numbers start again on a new link: sealing this
+                    // answer there would complete whatever call holds the
+                    // number now. The TTL sweep may also have freed the id,
+                    // and the peer may already have taken it again.
+                    let current = st
+                        .inbound
+                        .get(&(from, stream))
+                        .is_some_and(|e| e.generation == generation);
+                    if !current {
+                        return;
+                    }
                     for frame in rpc::frames(rpc::HEAD, stream, &header, &response.body) {
                         if !mesh.send_sealed(&mut st, from, &frame) {
                             break;
@@ -893,16 +910,8 @@ impl Mesh {
                     }
                     // The answer is out (or its link is gone): give the slot
                     // back. The TTL sweep is the only other way it comes back,
-                    // for a dispatch that never returns at all, and if it took
-                    // this entry the peer may already hold the id again: only
-                    // the entry this task was started for is its to remove.
-                    if st
-                        .inbound
-                        .get(&(from, stream))
-                        .is_some_and(|e| e.generation == generation)
-                    {
-                        st.inbound.remove(&(from, stream));
-                    }
+                    // for a dispatch that never returns at all.
+                    st.inbound.remove(&(from, stream));
                 });
             }
             rpc::HEAD => {
@@ -2337,6 +2346,54 @@ mod tests {
             0,
             "the id comes back when its answer is sealed"
         );
+    }
+
+    /// The hosted bridge numbers its streams from one on every new link, so an
+    /// answer that finishes after a renewal names a stream that may by then be
+    /// somebody else's call. It is dropped, and the new link's own request
+    /// with that number is answered once.
+    #[tokio::test]
+    async fn an_answer_for_an_older_link_never_reaches_the_new_one() {
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let host = Arc::new(Parked {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        });
+        let (mesh, mut out, _dir) = mesh_over(host);
+        let mesh = Arc::new(mesh);
+        let peer = listed_and_online(&mesh);
+        let header = br#"{"method":"POST","path":"/machine-mcp/call"}"#;
+        let renew = || {
+            let link = up_link(&mesh, peer);
+            let mut st = mesh.state();
+            fail_peer(&mut st, peer, "renewed");
+            st.links.insert(peer, link);
+        };
+        renew();
+        mesh.on_rpc(peer, &rpc::frame(rpc::OPEN, 1, header));
+        mesh.on_rpc(peer, &rpc::frame(rpc::END, 1, b""));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        renew();
+        mesh.on_rpc(peer, &rpc::frame(rpc::OPEN, 1, header));
+        release.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            out.try_recv().is_err(),
+            "the old link's answer was sealed onto the new link"
+        );
+
+        mesh.on_rpc(peer, &rpc::frame(rpc::END, 1, b""));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            out.try_recv().is_ok(),
+            "the new link's own request is still answered"
+        );
+        assert!(mesh.state().inbound.is_empty());
     }
 
     /// A dispatch that outlives the TTL sweep must not take the next request's

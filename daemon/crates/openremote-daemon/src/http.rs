@@ -202,6 +202,10 @@ enum Tier {
     /// copying the chat's events, and only a synced chat that runs here -
     /// the device that keeps its pictures.
     Read,
+    /// Tool calls from an agent on this computer's own MCP link: only the
+    /// gateway's device, only while the owner has Machine MCP on here. It
+    /// opens none of the other rows, and this computer need not be a machine.
+    MachineMcp,
 }
 
 /// What another of the user's devices may ask of this one. Cloud, daemon
@@ -217,7 +221,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (199)
+    // Machine tier (202)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -239,6 +243,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/harnesses/{id}/accounts", Tier::Machine),
     ("POST", "/harnesses/{id}/accounts", Tier::Machine),
     ("PATCH", "/harnesses/{id}/accounts/{account}", Tier::Machine),
+    ("POST", "/harnesses/{id}/accounts/order", Tier::Machine),
+    (
+        "POST",
+        "/harnesses/{id}/accounts/{account}/remove",
+        Tier::Machine,
+    ),
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/signin",
@@ -507,6 +517,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // Read tier (1)
     // A synced chat's pictures, for the devices that show it.
     ("GET", "/sessions/{id}/blobs/{sha}", Tier::Read),
+    // Machine MCP tier (3)
+    ("POST", "/machine-mcp/describe", Tier::MachineMcp),
+    ("POST", "/machine-mcp/call", Tier::MachineMcp),
+    ("POST", "/machine-mcp/cancel", Tier::MachineMcp),
 ];
 
 async fn peer_gate(
@@ -525,6 +539,13 @@ async fn peer_gate(
     };
     if *tier == Tier::Sync {
         return next.run(request).await;
+    }
+    if *tier == Tier::MachineMcp {
+        let origin = request.extensions().get::<crate::host::PeerOrigin>();
+        return match crate::features::machine_mcp::peer::refusal(&app, origin) {
+            Some(refusal) => refusal.into_response(),
+            None => next.run(request).await,
+        };
     }
     if *tier == Tier::Read {
         if !synced_here(&app, request.uri().path(), path) {
@@ -626,6 +647,11 @@ fn api_routes() -> Router<Arc<App>> {
         .route(
             "/harnesses/{id}/accounts/{account}",
             axum::routing::patch(update_app_account),
+        )
+        .route("/harnesses/{id}/accounts/order", post(reorder_app_accounts))
+        .route(
+            "/harnesses/{id}/accounts/{account}/remove",
+            post(remove_app_account),
         )
         .route(
             "/harnesses/{id}/accounts/{account}/models",
@@ -1192,7 +1218,13 @@ async fn sign_in_view(
         .sign_in_view(&id)
         .filter(|v| v.visible_to(peer.is_none()))
     {
-        Some(view) => Json(view).into_response(),
+        Some(mut view) => {
+            // This page returns to a server on this machine only.
+            if peer.is_some() {
+                view.page = None;
+            }
+            Json(view).into_response()
+        }
         None => error(StatusCode::NOT_FOUND, "no sign-in has been started"),
     }
 }
@@ -1364,7 +1396,8 @@ async fn list_app_accounts(
             if peer.is_some() {
                 accounts.retain(|account| account.auth_kind.is_none());
             }
-            Json(json!({ "accounts": accounts })).into_response()
+            // What this machine can do with them: a console may be newer.
+            Json(json!({ "accounts": accounts, "actions": ["delete", "reorder"] })).into_response()
         }
         Err(err) => supervisor_error(err),
     }
@@ -1421,6 +1454,50 @@ async fn update_app_account(
     })
 }
 
+#[derive(Deserialize)]
+struct ReorderAppAccountsBody {
+    request_id: String,
+    /// Account IDs, first to last. One that is left out keeps its place.
+    accounts: Vec<String>,
+}
+
+async fn reorder_app_accounts(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<ReorderAppAccountsBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        let mut accounts = app.supervisor.reorder_app_accounts(&id, &body.accounts)?;
+        if peer.is_some() {
+            accounts.retain(|account| account.auth_kind.is_none());
+        }
+        Ok(accounts)
+    })
+}
+
+#[derive(Deserialize)]
+struct RemoveAppAccountBody {
+    request_id: String,
+}
+
+/// Deletes an App account and its sign-in. Its chats stay readable.
+async fn remove_app_account(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<RemoveAppAccountBody>,
+) -> Response {
+    if peer.is_some() && app.supervisor.is_plan_account(&account) {
+        return error(StatusCode::NOT_FOUND, "App account does not exist.");
+    }
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let result = app.supervisor.delete_app_account(&id, &account).await;
+    app_account_mutation(&app, body.request_id, || result)
+}
+
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
@@ -1435,10 +1512,10 @@ async fn app_account_models(
     }
 }
 
-fn app_account_mutation(
+fn app_account_mutation<T: serde::Serialize>(
     app: &App,
     request_id: String,
-    perform: impl FnOnce() -> Result<crate::app_accounts::AppAccountView, SupervisorError>,
+    perform: impl FnOnce() -> Result<T, SupervisorError>,
 ) -> Response {
     let _guard = crate::supervisor::lock_recovering(&app.supervisor.account_mutations);
     if let Some(receipt) = app.supervisor.receipt(&request_id) {

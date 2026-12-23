@@ -1,12 +1,13 @@
 // The account's one row: where the sign-in stands, in the daemon's own
-// state words, and its door - sign in (the browser handoff, the link
-// when no browser opened) or sign out (with its confirm). Account and
+// state words, and its door - sign in (open the page or copy its link)
+// or sign out (with its confirm). Account and
 // Mobile both open with it; the poll settles everything after.
 
 import { useState } from 'react'
 import { useConsole } from './state/console.jsx'
-import CloudSignInLink, { SIGN_IN_LINK_GUIDANCE } from './CloudSignInLink.jsx'
-import { cloudAlert, cloudAnswered, signedIn, daemonReason, signOutNote } from './cloud.js'
+import CloudSignInLink from './CloudSignInLink.jsx'
+import { useCloudSignIn } from './use-cloud-sign-in.js'
+import { cloudAnswered, signedIn, daemonReason, signOutNote } from './cloud.js'
 import { isIOS } from './platform.js'
 import './panels.css'
 import { errorCopy } from './error-copy.js'
@@ -70,40 +71,26 @@ function words(cloud, one) {
 }
 
 export default function CloudStateRow({ one = 'computer' }) {
-  const { cloud, connection, signInCloud, cancelCloudSignIn, signOutCloud } = useConsole()
-  const [link, setLink] = useState(null)
-  const [busy, setBusy] = useState(false)
+  const { signOutCloud } = useConsole()
+  const signIn = useCloudSignIn()
+  const { cloud, busy } = signIn
+  // One started while still connected leaves this row its account and Sign out.
+  const signingIn = cloud?.state === 'signing_in'
   const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState(null)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const inCloud = signedIn(cloud)
-  const signingIn = cloud?.state === 'signing_in'
   const answers = words(cloud, one)
-  const fallbackLink = signingIn && link
   // While the confirm is up or the sign-out is running, the row says what the
   // button is about to do and then what it is doing, instead of continuing to
   // describe a Cloud state that is being left.
   const name = signingOut ? 'Signing out' : confirmSignOut ? 'Sign out?' : answers.name
   const detail = signingOut || confirmSignOut
     ? signOutNote(one, isIOS)
-    : fallbackLink ? SIGN_IN_LINK_GUIDANCE : answers.detail
+    : (signingIn && signIn.guidance) || answers.detail
   // A failed click answers with the daemon's own sentence, which is often
   // the row's detail already: the alert drops it rather than saying it twice.
-  const alert = cloudAlert({ clickError: error, cloud, body: detail, signingIn })
-
-  const start = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const started = await signInCloud()
-      // No browser could be opened from here: hand over the link instead.
-      setLink(started?.opened ? null : started?.authorize_url ?? null)
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const alert = signIn.alertFor(detail, error)
 
   // Signing out is a click that can fail (the daemon may be restarting, the
   // request may be refused) and the row must not keep claiming the account
@@ -122,15 +109,6 @@ export default function CloudStateRow({ one = 'computer' }) {
     }
   }
 
-  const cancel = async () => {
-    setLink(null)
-    try {
-      await cancelCloudSignIn()
-    } catch {
-      /* the poll settles it */
-    }
-  }
-
   return (
     <>
       <div
@@ -144,10 +122,13 @@ export default function CloudStateRow({ one = 'computer' }) {
         </div>
         {signingIn ? (
           <div className="pn-actions">
-            <button type="button" className="pn-btn" onClick={start} disabled={busy}>
-              Open the page again
+            <button type="button" className="pn-btn" onClick={signIn.open} disabled={busy}>
+              Open browser
             </button>
-            <button type="button" className="pn-btn" onClick={cancel}>
+            <button type="button" className="pn-btn" onClick={signIn.copy} disabled={busy}>
+              {signIn.copied ? 'Link copied' : 'Copy link'}
+            </button>
+            <button type="button" className="pn-btn" onClick={signIn.cancel}>
               Cancel
             </button>
           </div>
@@ -179,22 +160,25 @@ export default function CloudStateRow({ one = 'computer' }) {
           <button
             type="button"
             className="pn-btn"
-            onClick={start}
+            onClick={() => {
+              setError(null)
+              signIn.start()
+            }}
             data-cloud-sign-in
-            disabled={busy || connection.state !== 'connected'}
+            disabled={busy || !signIn.ready}
             // A disabled control with no reason reads as a broken app. The daemon
             // is the gate here, and the row's own line says so while it is.
             title={
-              connection.state !== 'connected'
-                ? 'The console is not connected to its daemon yet, so sign-in cannot start'
-                : undefined
+              signIn.ready
+                ? undefined
+                : 'The console is not connected to its daemon yet, so sign-in cannot start'
             }
           >
-            {cloud?.state === 'revoked' || cloud?.state === 'relink' ? 'Sign in again' : 'Sign in'}
+            {signIn.again ? 'Sign in again' : 'Sign in'}
           </button>
         )}
       </div>
-      {fallbackLink && <CloudSignInLink key={link} link={link} inRow />}
+      {signingIn && signIn.link && <CloudSignInLink link={signIn.link} inRow />}
       {alert && (
         <p className="pn-error" role="alert">
           {alert}

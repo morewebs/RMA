@@ -13,6 +13,7 @@ members = [
     "crates/openremote-acp",
     "crates/openremote-daemon",
     "crates/openremote-recap",
+    "crates/openremote-machine",
     "crates/openremote-cli",
     "crates/openremote-cloud",
     "crates/openremote-noise",

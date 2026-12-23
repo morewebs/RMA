@@ -1,6 +1,6 @@
 // The one-time command installs RMA on a Linux computer and joins it to Cloud.
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import { ArrowSquareOut, CaretDown, Check, Copy, Terminal, X } from '@phosphor-icons/react'
+import { ArrowSquareOut, CaretDown, Check, Copy, SignIn, Terminal, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -191,7 +191,7 @@ export default function AddMachineModal({ onClose }) {
               <>
                 <p className="enroll-machine-description" role={error ? 'alert' : 'status'}>
                   {error || (startingSignIn
-                    ? 'Opening Cloud sign-in…'
+                    ? 'Getting the sign-in link…'
                     : signInPage?.opened
                       ? 'Finish signing in in your browser. The install command will appear here automatically.'
                       : 'Open the sign-in page or copy the link. The install command will appear here after you sign in.')}
@@ -200,7 +200,7 @@ export default function AddMachineModal({ onClose }) {
                   {signInPage ? (
                     <>
                       <button type="button" className={signInPage.opened ? 'enroll-machine-reveal' : 'enroll-machine-action'} onClick={openSignInPage}>
-                        <ArrowSquareOut size={14} aria-hidden="true" /> Open page
+                        <ArrowSquareOut size={14} aria-hidden="true" /> Open browser
                       </button>
                       <button type="button" className="enroll-machine-reveal" onClick={copyLink}>
                         <Copy size={14} aria-hidden="true" /> Copy link
@@ -209,7 +209,7 @@ export default function AddMachineModal({ onClose }) {
                     </>
                   ) : (
                     <button type="button" className="enroll-machine-action" onClick={startSignIn} disabled={startingSignIn}>
-                      <ArrowSquareOut size={15} aria-hidden="true" /> Sign in to Cloud
+                      <SignIn size={15} aria-hidden="true" /> Sign in to Cloud
                     </button>
                   )}
                 </div>

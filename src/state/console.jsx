@@ -11,6 +11,7 @@ import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
 import { finishSignInHandoff } from '../cloud-sign-in.js'
+import { loadPrefs } from '../settings.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
@@ -1141,11 +1142,12 @@ export function ConsoleProvider({ children }) {
 
   // The issuer hosts the password form and Google sign-in. On phones the
   // system authentication session opens that same page and handles the return.
-  const signInCloud = useCallback(async () => {
-    const started = await api.cloudSignIn({ open: !isMobile })
-    const handoff = await finishSignInHandoff(started, isMobile ? openExternal : null)
+  // A computer only opens a browser by itself when Settings says so.
+  const signInCloud = useCallback(async ({ open = isMobile || loadPrefs().open_sign_in_pages } = {}) => {
+    const started = await api.cloudSignIn({ open: open && !isMobile })
+    const handoff = await finishSignInHandoff(started, open && isMobile ? openExternal : null)
     await refreshCloud()
-    return handoff
+    return { ...handoff, blocked: open && !handoff?.opened }
   }, [api, refreshCloud])
 
   const cancelCloudSignIn = useCallback(async () => {

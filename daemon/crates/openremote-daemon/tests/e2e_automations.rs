@@ -420,6 +420,7 @@ async fn a_webhook_replay_dedups_and_a_storm_cools_down() {
     const COOLDOWN_MS: i64 = 1000;
     let one = chats(&daemon).await;
     assert_eq!(one.len(), 1, "the storm opened one chat: {one:?}");
+    until_runs_end(&daemon).await;
     wait_until_ms(one[0].1 + COOLDOWN_MS + 250).await;
     let (a, b) = tokio::join!(
         deliver(&daemon, &rule_id, &key, json!({"delivery": 2})),
@@ -442,6 +443,7 @@ async fn a_webhook_replay_dedups_and_a_storm_cools_down() {
     // (minutes of window, not one second). One chat per real delivery,
     // never two for one.
     let newest = pair.iter().map(|(_, at)| *at).max().unwrap_or(0);
+    until_runs_end(&daemon).await;
     wait_until_ms(newest + COOLDOWN_MS + 250).await;
     let (a2, b2) = tokio::join!(
         deliver(&daemon, &rule_id, &key, json!({"delivery": 2})),
@@ -503,6 +505,26 @@ fn assert_cooldown_spacing(chats: &[(String, i64)], cooldown_ms: i64) {
             pair[1] - pair[0] >= cooldown_ms,
             "two fires landed inside one {cooldown_ms}ms window: {times:?}"
         );
+    }
+}
+
+/// Wait until the machine's one rule has no run going. A rule refuses a
+/// delivery while its last run is, however long ago that began, so past the
+/// cooldown alone a slow machine may still say no.
+async fn until_runs_end(daemon: &TestDaemon) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let listed = call(daemon, "GET", "/automations", None).await;
+        let runs = listed.body[0]["runs"].as_array().expect("the rule's runs");
+        if runs.iter().all(|run| run["status"] != "running") {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the run never ended; raw: {}",
+            listed.raw
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 }
 
