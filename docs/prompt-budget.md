@@ -173,8 +173,8 @@ prompt on the command line; the block's own tags are not counted. Longer
 replies are cut. All plugins together have 8 seconds, and a late reply is
 dropped. A `/` command, a message steered into a running turn and the
 Direct integration level get none. `session_start` context counts toward the
-same caps. `tool_end` context is capped at 4,000 characters a plugin for each
-tool call. A plugin can also make a tool's output shorter there; RMA itself
+same caps. The context on one tool result is capped at 4,000 characters for
+all plugins together, `session_start` context that goes there included. A plugin can also make a tool's output shorter there; RMA itself
 never adds to one.
 
 **Plugin tools are capped at install review.** A plugin offering more than

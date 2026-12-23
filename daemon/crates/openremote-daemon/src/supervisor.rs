@@ -370,6 +370,12 @@ pub trait PromptNotes: Send + Sync {
     fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
 }
 
+/// Whether plugins hear of the tool calls in an App's chats. Codex on a
+/// ChatGPT plan runs without RMA's tools, and without this.
+pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
+    !on_plan && matches!(harness, "claude" | "codex" | "grok" | "opencode" | "pi")
+}
+
 /// The plugins that hear of a chat's turns (plugin_runtime/hooks.rs).
 pub trait TurnHooks: Send + Sync {
     /// Whether any plugin wants to be asked before this chat's messages.
@@ -398,6 +404,13 @@ pub trait TurnHooks: Send + Sync {
     /// The App shortened the chat's conversation: what plugins told the agent
     /// at its start may be gone from it.
     fn compacted(&self, id: &SessionId);
+    /// Whether the message that carried what `start` gave reached the App.
+    fn settled(&self, id: &SessionId, delivered: bool);
+    /// The App said its own name for the chat's conversation.
+    fn began(&self, id: &SessionId, conversation: &str);
+    /// The chat goes on in a new conversation of the App's: the agent there
+    /// was told nothing.
+    fn forget(&self, id: &SessionId);
 }
 
 /// A tool call as the chat's App reports it, before it runs or after.
@@ -419,45 +432,78 @@ pub struct ToolMoment {
     pub can_replace: bool,
 }
 
-/// What tools said before a plugin put other words there for the agent.
+/// What tools said before plugins put other words there for the agent, or a
+/// note beside them.
 #[derive(Default)]
-struct Replaced(StdMutex<HashMap<(SessionId, String), (String, String)>>);
+struct Replaced(StdMutex<Vec<((SessionId, String), Kept)>>);
+
+struct Kept {
+    /// The tool's own output and what stands in its place.
+    swap: Option<(String, String)>,
+    note: Option<String>,
+}
 
 impl Replaced {
     /// More than any App has calls open at once: a result that never came.
     const KEPT: usize = 64;
     const BYTES: usize = 256 * 1024;
 
-    fn keep(&self, call: (SessionId, String), mut output: String, new: &str) {
-        if output.len() > Self::BYTES {
-            let end = (0..=Self::BYTES)
-                .rev()
-                .find(|&i| output.is_char_boundary(i))
-                .unwrap_or(0);
-            output.truncate(end);
-            output.push_str("\n...");
+    fn keep(&self, call: (SessionId, String), mut kept: Kept) {
+        if let Some((output, _)) = &mut kept.swap {
+            if output.len() > Self::BYTES {
+                let end = (0..=Self::BYTES)
+                    .rev()
+                    .find(|&i| output.is_char_boundary(i))
+                    .unwrap_or(0);
+                output.truncate(end);
+                output.push_str("\n...");
+            }
         }
-        let mut kept = lock_recovering(&self.0);
-        if kept.len() >= Self::KEPT {
-            kept.clear();
+        let mut all = lock_recovering(&self.0);
+        if all.len() >= Self::KEPT {
+            all.remove(0);
         }
-        kept.insert(call, (output, new.to_string()));
+        all.push((call, kept));
     }
 
-    /// The result with the tool's own words back in it. Some Apps report the
-    /// tool's words anyway, and some report them inside JSON.
+    /// A chat's turn is over: no more results come for its calls.
+    fn forget(&self, id: &SessionId) {
+        lock_recovering(&self.0).retain(|((chat, _), _)| chat != id);
+    }
+
+    /// The result as the tool gave it. An App reports it as text, or as a
+    /// JSON list of the parts the agent was handed.
     fn original(&self, call: (SessionId, String), text: String) -> String {
-        let Some((output, new)) = lock_recovering(&self.0).remove(&call) else {
-            return text;
+        let kept = {
+            let mut all = lock_recovering(&self.0);
+            let Some(at) = all.iter().position(|(key, _)| *key == call) else {
+                return text;
+            };
+            all.remove(at).1
         };
-        if text.contains(&new) {
-            return text.replacen(&new, &output, 1);
+        let is = |part: &Value, words: &str| part["text"].as_str() == Some(words);
+        let parts = serde_json::from_str::<Vec<Value>>(&text).ok();
+        let ours = |part: &Value| {
+            kept.note.as_deref().is_some_and(|note| is(part, note))
+                || kept.swap.as_ref().is_some_and(|(_, new)| is(part, new))
+        };
+        if let Some(mut parts) = parts.filter(|parts| parts.iter().any(ours)) {
+            parts.retain(|part| !kept.note.as_deref().is_some_and(|note| is(part, note)));
+            if let Some((output, new)) = &kept.swap {
+                for part in parts.iter_mut().filter(|part| is(part, new)) {
+                    part["text"] = Value::from(output.as_str());
+                }
+            }
+            return Value::from(parts).to_string();
         }
-        let inside = |s: &str| {
-            let quoted = Value::from(s).to_string();
-            quoted[1..quoted.len() - 1].to_string()
-        };
-        text.replacen(&inside(&new), &inside(&output), 1)
+        if let Some((output, _)) = kept.swap {
+            return output;
+        }
+        let own = kept.note.and_then(|note| {
+            let own = text.strip_suffix(note.as_str())?;
+            Some(own.strip_suffix('\n').unwrap_or(own).to_string())
+        });
+        own.unwrap_or(text)
     }
 }
 
@@ -921,6 +967,7 @@ impl Supervisor {
             for event in events {
                 if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
                     let continued = lock_recovering(&self.continued).remove(&(*id, *turn));
+                    self.replaced.forget(id);
                     hooks.ended(*id, *turn, *coarse, continued);
                 }
             }
@@ -3349,6 +3396,14 @@ impl Supervisor {
         }
     }
 
+    /// The chat goes on in a new conversation of its App's.
+    pub(crate) fn conversation_lost(&self, id: &SessionId) {
+        self.forget_prompt_note(id);
+        if let Some(hooks) = self.turn_hooks.get() {
+            hooks.forget(id);
+        }
+    }
+
     /// Whether the message that carried a note (`noted`) reached the harness.
     fn note_delivered(&self, id: &SessionId, noted: bool, delivered: bool) {
         if !noted {
@@ -3414,8 +3469,18 @@ impl Supervisor {
         };
         let (key, output) = ((*id, call.call.clone()), call.output.clone());
         let reply = hooks.tool(*id, self.current_turn(id), call).await;
-        if let (Some(output), Some(new)) = (output, reply["output"].as_str()) {
-            self.replaced.keep(key, output, new);
+        // Codex and Grok report the tool's own words by themselves. Pi and
+        // OpenCode report a note too, which Claude Code keeps apart.
+        let app = self.session(id).map(|s| s.harness).unwrap_or_default();
+        let words = |key: &str| reply[key].as_str().map(String::from);
+        let kept = Kept {
+            swap: words("output")
+                .filter(|_| matches!(app.as_str(), "claude" | "opencode" | "pi"))
+                .map(|new| (output.unwrap_or_default(), new)),
+            note: words("context").filter(|_| matches!(app.as_str(), "opencode" | "pi")),
+        };
+        if kept.swap.is_some() || kept.note.is_some() {
+            self.replaced.keep(key, kept);
         }
         reply
     }
@@ -3517,6 +3582,7 @@ impl Supervisor {
         if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
             return Ok(());
         }
+        let asked = held.is_some();
         let context = match held {
             None => None,
             Some(cancelled) => match self.hook_context(id, entry, cancelled, text, origin).await {
@@ -3540,6 +3606,9 @@ impl Supervisor {
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         self.note_delivered(id, noted, sent.is_ok());
+        if let Some(hooks) = self.turn_hooks.get().filter(|_| asked) {
+            hooks.settled(id, sent.is_ok());
+        }
         if briefed {
             if let Some(notes) = self.prompt_note.get() {
                 notes.bot_brief_settled(id, sent.is_ok());
@@ -4281,7 +4350,7 @@ impl Supervisor {
         let harness_ref = match session.carry_transcript {
             Some(_) => {
                 // A fresh conversation has been told nothing.
-                self.forget_prompt_note(id);
+                self.conversation_lost(id);
                 None
             }
             // A chat stopped before its first message has nothing to go
@@ -5340,6 +5409,7 @@ impl Supervisor {
                 model,
                 permission_mode,
             } => {
+                let conversation = session_ref.clone();
                 let changed = self.with_store(|s| {
                     let session = s.session(id)?;
                     // This process may have started before the latest choice.
@@ -5351,6 +5421,9 @@ impl Supervisor {
                     };
                     s.note_session(id, Some(session_ref), model, permission_mode)
                 })?;
+                if let Some(hooks) = self.turn_hooks.get() {
+                    hooks.began(id, &conversation);
+                }
                 // A slow-booting harness may deliver init after a prompt
                 // already moved the session to working - init only settles
                 // a session that is still starting.
@@ -6036,7 +6109,7 @@ impl Supervisor {
                     let (rewound_session, removed_events) = self
                         .with_store(|s| s.rewind_session_before_turn(id, turn))
                         .map_err(store_error)?;
-                    self.forget_prompt_note(id);
+                    self.conversation_lost(id);
                     forget_live_settings(id);
                     Ok(crate::snapshots::RevertOutcome::Reverted {
                         report,

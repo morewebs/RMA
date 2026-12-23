@@ -364,6 +364,18 @@ async fn a_plugin_stops_a_tool_call_and_changes_what_the_agent_reads() {
         Value::Null
     );
 
+    // A note goes beside a picture, which stays.
+    let picture = json!({"hook_event_name": "PostToolUse", "tool_name": "shot",
+        "tool_use_id": "c2", "tool_input": {}, "tool_response": [
+            {"type": "text", "text": "NOTE BIG"}, {"type": "image", "data": "AAAA"}]});
+    let noted = chat_hook(&daemon, &id, "claude", &picture);
+    assert!(
+        noted["hookSpecificOutput"]
+            .get("updatedToolOutput")
+            .is_none(),
+        "{noted}"
+    );
+
     let heard = hooks_heard(&daemon, 5).await;
     assert_eq!(heard[0]["params"]["tool"]["kind"], "shell", "{}", heard[0]);
     assert_eq!(heard[2]["params"]["output"], "BIG", "{}", heard[2]);
@@ -387,6 +399,38 @@ async fn opening_words_go_once_with_the_first_message() {
 }
 
 #[tokio::test]
+async fn opening_words_in_a_message_that_was_stopped_go_with_the_next() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start", "turn_start"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    let sending = prompt(&daemon, &id, "slow", "SLOWHOOK please");
+    let stopping = async {
+        hooks_heard(&daemon, 2).await;
+        let stop = json!({"request_id": "stop-it"});
+        call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/interrupt"),
+            Some(stop),
+        )
+        .await
+    };
+    let (_, stopped) = tokio::join!(sending, stopping);
+    assert_eq!(stopped.status, 200, "{}", stopped.raw);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    assert!(!received(&ws).contains("opening words"));
+
+    assert_eq!(prompt(&daemon, &id, "next", "and now").await, 200);
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    let sent = received(&ws);
+    assert_eq!(sent.matches("opening words").count(), 1, "{sent}");
+}
+
+#[tokio::test]
 async fn an_open_chat_gets_the_hook_with_its_next_message() {
     let daemon = start_daemon(&[]).await;
     let ws = workspace(None);
@@ -405,4 +449,26 @@ async fn an_open_chat_gets_the_hook_with_its_next_message() {
     assert_eq!(prompt(&daemon, &id, "two", "again").await, 200);
     until_count(&daemon, &path, "turn.completed", 2).await;
     assert!(hooked());
+}
+
+#[tokio::test]
+async fn a_plugin_hears_that_nobody_waits_for_its_tool_any_more() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!([]));
+    let path = folder.path().join("openremote.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["contributes"] = json!({"tools": [{"name": "wait", "description": "Wait"}]});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let route = format!("/sessions/{id}/plugins/call");
+    let body = json!({"name": "fixture-memory__wait", "arguments": {}});
+    tokio::select! {
+        reply = call(&daemon, "POST", &route, Some(body)) => panic!("answered: {}", reply.raw),
+        heard = hooks_heard(&daemon, 1) => assert_eq!(heard[0]["method"], "tools/call"),
+    }
+    let heard = hooks_heard(&daemon, 2).await;
+    assert_eq!(heard[1]["method"], "call/cancelled");
+    assert_eq!(heard[1]["params"], heard[0]["params"]);
 }

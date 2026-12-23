@@ -287,7 +287,7 @@ only: a WASM or JavaScript plugin that declares one is refused.
 | `turn_end` | Get what was written and what the agent replied once the turn closes. | Gets what was written and what the agent replied after each turn |
 | `session_start` | Add up to 4,000 characters of context as a conversation begins, is cleared or is compacted. | Can add text the chat does not show when a conversation begins or is compacted |
 | `tool_start` | See a tool call before it runs, and stop it with a reason the agent reads. | Sees each tool the agent is about to use, and can stop it |
-| `tool_end` | Read a tool's output, and give the agent other words in its place or beside it. The chat still shows the user the tool's own output. | Reads what each tool gave the agent, and can shorten or add to it |
+| `tool_end` | Read a tool's output, and give the agent other words in its place or beside it. The chat still shows the user the tool's own output. | Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show |
 
 - These are words written in the chat by the user, and also messages other
   agents send it (`origin` says which).

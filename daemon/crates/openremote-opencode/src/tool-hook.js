@@ -9,10 +9,17 @@ const hook = JSON.parse(process.env.OPENREMOTE_TOOL_HOOK ?? "null");
 function ask(input) {
   return new Promise((resolve) => {
     let said = "";
-    const child = spawn(hook.command, hook.args, {
-      stdio: ["pipe", "pipe", "ignore"],
-      windowsHide: true,
-    });
+    let child;
+    try {
+      child = spawn(hook.command, hook.args, {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch {
+      // A program that cannot be run at all is thrown, not told of later.
+      resolve({});
+      return;
+    }
     const timer = setTimeout(() => {
       child.kill();
       resolve({});
@@ -53,14 +60,16 @@ export default {
     await ctx.tool.hook("execute.after", async (event) => {
       const content = event.result?.content;
       if (!Array.isArray(content)) return;
-      const { output } = await ask({
+      const { output, context } = await ask({
         hook_event_name: "PostToolUse",
         ...call(event),
         tool_response: content,
-        can_replace: content.every((part) => part.type === "text"),
       });
-      if (typeof output === "string") {
-        event.result = { ...event.result, content: [{ type: "text", text: output }] };
+      const text = (words) => (typeof words === "string" ? [{ type: "text", text: words }] : []);
+      const replaced = typeof output === "string";
+      if (replaced || context) {
+        const parts = replaced ? text(output) : content;
+        event.result = { ...event.result, content: [...parts, ...text(context)] };
       }
     });
   },

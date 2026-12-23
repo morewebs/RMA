@@ -448,6 +448,9 @@ fn plugin_rpc() {
             if message["method"] == "settings/changed" {
                 settings = message["params"]["settings"].clone();
             }
+            if message["method"] == "call/cancelled" {
+                keep_hook("call/cancelled", &message["params"]);
+            }
             continue;
         };
         let params = &message["params"];
@@ -474,6 +477,11 @@ fn plugin_rpc() {
                     }
                 }
                 json!(format!("asked: {answer}"))
+            }
+            // Never answered: the test stops waiting.
+            "tools/call" if params["name"] == "wait" => {
+                keep_hook("tools/call", &json!({"id": id}));
+                continue;
             }
             "tools/call" if params["name"] == "env" => json!(format!(
                 "{}:{} path:{}",

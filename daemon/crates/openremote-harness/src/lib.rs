@@ -248,15 +248,12 @@ impl ToolHook {
     /// where a quoted program needs the call operator, and `sh` elsewhere.
     pub fn shell_line(&self) -> String {
         self.plain_line().unwrap_or_else(|| {
-            let (call, escaped) = if cfg!(windows) {
-                ("& ", "''")
+            let (call, quoted): (_, fn(&str) -> String) = if cfg!(windows) {
+                ("& ", powershell_quoted)
             } else {
-                ("", r"'\''")
+                ("", |w| w.replace('\'', r"'\''"))
             };
-            let words: Vec<String> = self
-                .words()
-                .map(|w| format!("'{}'", w.replace('\'', escaped)))
-                .collect();
+            let words: Vec<String> = self.words().map(|w| format!("'{}'", quoted(&w))).collect();
             format!("{call}{}", words.join(" "))
         })
     }
@@ -272,6 +269,19 @@ impl ToolHook {
             }
         })
     }
+}
+
+/// A word for inside PowerShell's single quotes. It takes the curly ones for
+/// quotes as well, and any of them twice for one.
+fn powershell_quoted(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    for c in word.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// One MCP server a session should start, from an enabled plugin on the
@@ -376,6 +386,12 @@ pub struct AgentDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_reads_a_quoted_word_back_as_it_was() {
+        assert_eq!(powershell_quoted("C:/plain dir"), "C:/plain dir");
+        assert_eq!(powershell_quoted("a'b\u{2019}c"), "a''b\u{2019}\u{2019}c");
+    }
 
     #[test]
     fn a_descriptor_with_a_detail_and_a_note_round_trips_and_the_old_shape_still_parses() {

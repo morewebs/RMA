@@ -302,12 +302,16 @@ chats in an App's own terminal.
 }}
 ```
 
+- Sent in Claude Code, Codex, Grok, OpenCode and Pi, and not for Codex on a
+  ChatGPT plan: the chats whose agents have plugins' tools.
 - Sent once per conversation, before the message that is the first to go to
-  it. `source` is `startup`, `resume` (the chat had begun before the plugin or
+  it. A message the user stopped does not count: the next one asks again. Nor
+  is a plugin asked about a message it sends itself. `source` is `startup`, `resume` (the chat had begun before the plugin or
   this daemon), `clear` or `compact`.
 - Answer `{"context": "..."}` or `{}`. The context goes with that message under
   the limits of `chat/turn_start`. A conversation compacted in the middle of a
-  turn gets it with the next tool result.
+  turn gets it with the next tool result when a plugin on the chat declares
+  `tool_end`, and else with the next message. A subagent never gets it.
 
 #### `chat/tool_start` (OpenRemote to plugin)
 
@@ -324,20 +328,29 @@ chats in an App's own terminal.
 - `tool.name` is the App's own. `tool.kind` is `shell`, `read`, `search`,
   `fetch`, `edit`, `mcp` or `other` in every App.
 - `tool.input` is what the App sent, with `command`, `path`, `url` and
-  `pattern` under those names whatever the App calls them.
+  `pattern` under those names whatever the App calls them. Each is there only
+  when the App's call has one: `apply_patch` names its files inside its text.
 - `tool.agent` (`{"id", "type"}`) is there for a subagent's call.
 - Answer `{"deny": "why"}` to stop the call, or `{}`. The first plugin to deny
   wins. There is no answer that approves a call.
 
 #### `chat/tool_end` (OpenRemote to plugin)
 
-The params of `chat/tool_start`, with `output` (text), `is_error` and
-`can_replace`. Answer any of:
+The params of `chat/tool_start`, with `output` (text, empty when the App gave
+none), `is_error` and `can_replace`. Answer any of:
 
 - `{"output": "..."}`: what the agent reads in the output's place. Ignored
-  when `can_replace` is false: Claude Code takes none for a failed call. The
-  transcript keeps the tool's own output, up to 256 KB of it.
-- `{"context": "..."}`: up to 4,000 characters the agent reads beside it.
+  when `can_replace` is false: for a result with a picture in it, whose text
+  alone is in `output`, and in Claude Code for a failed call. The transcript
+  keeps the tool's own output, up to 256 KB of it.
+- `{"context": "..."}`: text the agent reads after the result, whatever
+  `can_replace` says. All plugins together have 4,000 characters for one
+  result. The transcript does not show it.
+
+Grok takes pictures off some MCP results without saying so. Such a result looks
+like plain text here, and replacing it drops its pictures. In Pi, a call made
+by the agent's own script sends `chat/tool_start` alone: the script reads the
+whole result.
 
 Plugins are asked one after the other, each given the output the one before it
 left.
@@ -349,6 +362,16 @@ does: `mcp__openremote__<plugin>__<tool>` in Claude Code, the same with `-` as
 `_` in Codex and Pi, `openremote__<plugin>-<tool>` through `use_tool` in Grok
 (which takes no second `__`), and `tools.openremote["<plugin>__<tool>"]` inside
 `execute` in OpenCode.
+
+### `call/cancelled` (OpenRemote to plugin, notification)
+
+```json
+{"jsonrpc": "2.0", "method": "call/cancelled", "params": {"id": 7}}
+```
+
+Nobody waits any more for the `tools/call` with this `id`: the user stopped the
+agent, or its time is up. Stop the work if you can. An answer that still comes
+is ignored.
 
 ### Views: `ui/request` (OpenRemote to plugin)
 

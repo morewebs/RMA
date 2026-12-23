@@ -78,10 +78,17 @@ function tellOfToolCalls(pi, hook) {
   const ask = (input) =>
     new Promise((resolve) => {
       let said = "";
-      const child = spawn(hook.command, hook.args, {
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-      });
+      let child;
+      try {
+        child = spawn(hook.command, hook.args, {
+          stdio: ["pipe", "pipe", "ignore"],
+          windowsHide: true,
+        });
+      } catch {
+        // A program that cannot be run at all is thrown, not told of later.
+        resolve({});
+        return;
+      }
       const timer = setTimeout(() => {
         child.kill();
         resolve({});
@@ -113,14 +120,21 @@ function tellOfToolCalls(pi, hook) {
     if (deny) return { block: true, reason: deny };
   });
   pi.on("tool_result", async (event) => {
+    // The agent's own script reads this one, and needs all of it.
+    if (event.parentToolCallId) return;
     const content = event.content ?? [];
-    const { output } = await ask({
+    const { output, context } = await ask({
       hook_event_name: "PostToolUse",
       ...call(event),
       tool_response: content,
       is_error: event.isError === true,
-      can_replace: content.every((part) => part.type === "text"),
     });
-    if (typeof output === "string") return { content: [{ type: "text", text: output }] };
+    const text = (words) => (typeof words === "string" ? [{ type: "text", text: words }] : []);
+    if (typeof output === "string") return { content: [...text(output), ...text(context)] };
+    if (!context) return;
+    const noted = { content: [...content, ...text(context)] };
+    // Pi drops it from a result that comes back without it.
+    if (event.structuredContent !== undefined) noted.structuredContent = event.structuredContent;
+    return noted;
   });
 }

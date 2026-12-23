@@ -77,7 +77,16 @@ pub fn shared_input(kind: &str, input: &Value) -> Value {
     let mut out: Map<String, Value> = input.as_object().cloned().unwrap_or_default();
     let keys: &[(&str, &[&str])] = match kind {
         "shell" => &[("command", &["command", "cmd"])],
-        "read" | "edit" => &[("path", &["path", "file_path", "filePath", "target_file"])],
+        "read" | "edit" => &[(
+            "path",
+            &[
+                "path",
+                "file_path",
+                "filePath",
+                "target_file",
+                "notebook_path",
+            ],
+        )],
         "search" => &[("pattern", &["pattern", "query"]), ("path", &["path"])],
         "fetch" => &[("url", &["url"])],
         _ => &[],
@@ -112,6 +121,10 @@ fn claude_text(response: &Value) -> (Option<String>, bool) {
         return (Some(words.join("\n")), words.len() == blocks.len());
     }
     if response.get("stdout").is_some() || response.get("stderr").is_some() {
+        // A picture a command printed, as one long line of data.
+        if response.get("isImage") == Some(&json!(true)) {
+            return (None, false);
+        }
         if let Some(whole) = persisted(response) {
             return (Some(whole), true);
         }
@@ -122,7 +135,7 @@ fn claude_text(response: &Value) -> (Option<String>, bool) {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        return (Some(joined), response.get("isImage") != Some(&json!(true)));
+        return (Some(joined), true);
     }
     if response.get("type") == Some(&json!("text")) {
         if let Some(s) = response.pointer("/file/content").and_then(Value::as_str) {
@@ -199,27 +212,37 @@ fn numbered(content: &str, output: &str, first: u64) -> (String, u64) {
     }
 }
 
-/// The text of a result in the Apps that send it plain or as MCP blocks.
-fn plain_text(response: &Value) -> String {
+/// The text of a result in the Apps that send it plain or as MCP blocks, and
+/// whether that is all there is to it: words put in the place of a picture
+/// would lose it.
+fn plain_text(response: &Value) -> (String, bool) {
     if let Some(s) = response.as_str() {
-        return s.to_string();
+        return (s.to_string(), true);
     }
     if let Some(s) = text(
         response,
         &["output_for_prompt", "output", "content", "text"],
     ) {
-        return s.to_string();
+        return (s.to_string(), true);
     }
     let blocks = response
         .as_array()
         .or_else(|| response.get("content").and_then(Value::as_array));
     if let Some(blocks) = blocks {
         let words: Vec<&str> = blocks.iter().filter_map(|b| text(b, &["text"])).collect();
-        if !words.is_empty() {
-            return words.join("\n");
-        }
+        return (words.join("\n"), words.len() == blocks.len());
     }
-    response.to_string()
+    (response.to_string(), false)
+}
+
+/// Whether a file is one an agent looks at instead of reading. Grok gives
+/// the text beside the picture and says nothing of the picture.
+fn is_picture(input: &Value) -> bool {
+    let path = text(input, &["path"]).unwrap_or_default();
+    let ending = path.rsplit('.').next().unwrap_or_default();
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf"]
+        .iter()
+        .any(|e| ending.eq_ignore_ascii_case(e))
 }
 
 /// Read an App's hook input. None for an event or an App this does not know.
@@ -253,6 +276,7 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
         }
     }
     let kind = kind_of(&name);
+    let input = shared_input(kind, &input);
     let response = raw
         .get("tool_response")
         .or_else(|| raw.get("toolResult"))
@@ -265,10 +289,11 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
             app == "grok",
         ),
         Phase::End if app == "claude" => claude_text(response),
-        Phase::End => (
-            Some(plain_text(response)),
-            raw.get("can_replace") != Some(&json!(false)),
-        ),
+        Phase::End => {
+            let (words, whole) = plain_text(response);
+            let shown = app == "grok" && kind == "read" && is_picture(&input);
+            (Some(words), whole && !shown)
+        }
     };
     Some(Call {
         phase,
@@ -276,7 +301,7 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
             .unwrap_or_default()
             .to_string(),
         kind,
-        input: shared_input(kind, &input),
+        input,
         name,
         output,
         is_error: failed || raw.get("is_error") == Some(&json!(true)),
@@ -306,21 +331,23 @@ pub fn answer(app: &str, raw: &Value, call: &Call, reply: &Value) -> Option<Valu
     if output.is_none() && context.is_none() {
         return None;
     }
-    // Apps with no field for a note read it at the end of the result.
-    let joined = |original: &str| {
-        let body = output.unwrap_or(original);
-        match context {
-            Some(note) => format!("{body}\n\n{note}"),
-            None => body.to_string(),
-        }
-    };
     match app {
+        // RMA's own scripts there put the note beside the result.
         "opencode" | "pi" => {
-            Some(json!({"output": joined(call.output.as_deref().unwrap_or_default())}))
+            let mut said = json!({});
+            for (key, words) in [("output", output), ("context", context)] {
+                if let Some(words) = words {
+                    said[key] = json!(words);
+                }
+            }
+            Some(said)
         }
         // Codex has no replace field: a block after the call puts its reason
         // where the output was.
-        "codex" if output.is_some() => Some(json!({"decision": "block", "reason": joined("")})),
+        "codex" if output.is_some() => {
+            let words: Vec<&str> = output.into_iter().chain(context).collect();
+            Some(json!({"decision": "block", "reason": words.join("\n\n")}))
+        }
         _ => {
             let event = text(raw, &["hook_event_name"])?;
             let mut fields = json!({"hookEventName": event});
@@ -540,7 +567,38 @@ mod tests {
         let call = read("pi", &raw).unwrap();
         assert_eq!(
             answer("pi", &raw, &call, &json!({"context": "note"})).unwrap(),
-            json!({"output": "a\n\nnote"})
+            json!({"context": "note"})
         );
+        let both = json!({"output": "N", "context": "note"});
+        assert_eq!(answer("pi", &raw, &call, &both).unwrap(), both);
+    }
+
+    #[test]
+    fn a_picture_is_never_replaced_in_any_app() {
+        let text = json!({"type": "text", "text": "a"});
+        let image = json!({"type": "image", "data": "AAAA", "mimeType": "image/png"});
+        for app in ["claude", "codex", "grok", "opencode", "pi"] {
+            for (blocks, words) in [(json!([text, image]), "a"), (json!([image]), "")] {
+                let results = [blocks.clone(), json!({"content": blocks, "isError": false})];
+                for result in &results[..if app == "claude" { 1 } else { 2 }] {
+                    let call = read(app, &end("mcp__x__shot", result.clone())).unwrap();
+                    assert!(!call.can_replace, "{app}: {result}");
+                    assert_eq!(call.output.as_deref(), Some(words), "{app}: {result}");
+                }
+            }
+        }
+        let printed = json!({"stdout": "data:image/png;base64,AAAA", "stderr": "", "isImage": true,
+                             "persistedOutputPath": "x"});
+        let call = read("claude", &end("Bash", printed)).unwrap();
+        assert_eq!((call.output, call.can_replace), (None, false));
+        for (file, replaceable) in [("a.PNG", false), ("a.pdf", false), ("a.rs", true)] {
+            let raw = json!({"hook_event_name": "PostToolUse", "toolName": "read_file",
+                             "toolInput": {"target_file": file}, "toolResult": "words"});
+            assert_eq!(
+                read("grok", &raw).unwrap().can_replace,
+                replaceable,
+                "{file}"
+            );
+        }
     }
 }

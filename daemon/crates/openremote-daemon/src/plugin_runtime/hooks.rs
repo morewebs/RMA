@@ -21,7 +21,9 @@ use openremote_core::{
 use serde_json::{Value, json};
 
 use super::{Active, PluginRuntime, manifest};
-use crate::supervisor::{Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering};
+use crate::supervisor::{
+    Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering, tells_of_tools,
+};
 
 /// All plugins together have this long before a message goes without them.
 const START_TIME: Duration = Duration::from_secs(8);
@@ -55,24 +57,86 @@ impl PluginRuntime {
 pub struct DaemonTurnHooks {
     runtime: Weak<PluginRuntime>,
     supervisor: Weak<Supervisor>,
-    told: ToldMap,
+    told: Arc<Mutex<HashMap<SessionId, ChatTold>>>,
 }
 
-/// Which conversations each plugin has been asked to open.
-type ToldMap = Arc<Mutex<HashMap<(SessionId, String), Told>>>;
+/// What a chat's agent has been told as its conversation began.
+#[derive(Default)]
+struct ChatTold {
+    /// How often the App has shortened the conversation.
+    compactions: u64,
+    /// The plugins whose opening words the agent has.
+    plugins: HashMap<String, Told>,
+    /// The words in a message that has not reached the App yet.
+    offered: Vec<Offer>,
+    /// A tool's result is being given the words now: its neighbours, which
+    /// end at the same moment, go without.
+    claimed: bool,
+}
 
 /// The conversation a plugin's opening words went into.
 struct Told {
     /// The App's own name for it; None until the App said one.
     conversation: Option<String>,
-    compacted: bool,
+    compactions: u64,
+}
+
+/// A plugin that has answered with its opening words, and how often the
+/// conversation had been shortened when it was asked.
+struct Offer {
+    plugin: String,
+    compactions: u64,
+}
+
+impl ChatTold {
+    /// Why a plugin is to open this conversation, or None when it has.
+    fn source(
+        &self,
+        plugin: &str,
+        conversation: Option<&str>,
+        first: bool,
+    ) -> Option<&'static str> {
+        match self.plugins.get(plugin) {
+            None if first => Some("startup"),
+            None => Some("resume"),
+            Some(told) if told.compactions < self.compactions => Some("compact"),
+            Some(told) => match (told.conversation.as_deref(), conversation) {
+                (Some(old), Some(new)) if old != new => Some("clear"),
+                _ => None,
+            },
+        }
+    }
+
+    /// The words reached the agent.
+    fn settle(&mut self, offers: Vec<Offer>, conversation: Option<&str>) {
+        for offer in offers {
+            self.plugins.insert(
+                offer.plugin,
+                Told {
+                    conversation: conversation.map(String::from),
+                    compactions: offer.compactions,
+                },
+            );
+        }
+    }
+}
+
+/// Holds a chat's opening words for one tool result, however that call ends.
+struct Claim(Arc<Mutex<HashMap<SessionId, ChatTold>>>, SessionId);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(chat) = lock_recovering(&self.0).get_mut(&self.1) {
+            chat.claimed = false;
+        }
+    }
 }
 
 /// A plugin that is to open a chat's conversation, and why.
 struct Opening {
     plugin: Active,
     source: &'static str,
-    conversation: Option<String>,
+    compactions: u64,
 }
 
 impl DaemonTurnHooks {
@@ -80,7 +144,7 @@ impl DaemonTurnHooks {
         Self {
             runtime,
             supervisor,
-            told: ToldMap::default(),
+            told: Arc::default(),
         }
     }
 
@@ -92,32 +156,45 @@ impl DaemonTurnHooks {
         let Some(session) = self.supervisor.upgrade().and_then(|s| s.session(id).ok()) else {
             return Vec::new();
         };
-        let conversation = session.harness_session_ref;
         let mut told = lock_recovering(&self.told);
+        let chat = told.entry(*id).or_default();
+        let conversation = session.harness_session_ref.as_deref();
         active
             .into_iter()
             .filter_map(|plugin| {
-                let source = match told.get_mut(&(*id, plugin.plugin.id())) {
-                    None if session.next_turn <= 1 => "startup",
-                    None => "resume",
-                    Some(t) if t.compacted => "compact",
-                    Some(t) => {
-                        if t.conversation.is_none() {
-                            t.conversation.clone_from(&conversation);
-                        }
-                        if conversation.is_none() || t.conversation == conversation {
-                            return None;
-                        }
-                        "clear"
-                    }
-                };
+                let source =
+                    chat.source(&plugin.plugin.id(), conversation, session.next_turn <= 1)?;
                 Some(Opening {
                     plugin,
                     source,
-                    conversation: conversation.clone(),
+                    compactions: chat.compactions,
                 })
             })
             .collect()
+    }
+
+    /// The opening words that go with a tool's result: a conversation
+    /// shortened in the middle of a turn has no message coming to carry them.
+    /// One result takes them, and none of a subagent's, which is another
+    /// conversation.
+    fn claim(&self, id: &SessionId, call: &ToolMoment) -> Option<(Vec<Opening>, Claim)> {
+        if call.phase == ToolPhase::Start || !call.tool["agent"].is_null() {
+            return None;
+        }
+        let mut due = self.openings(id);
+        due.retain(|o| o.source == "compact");
+        if due.is_empty() {
+            return None;
+        }
+        let mut told = lock_recovering(&self.told);
+        let chat = told.get_mut(id).filter(|chat| !chat.claimed)?;
+        // Another result may have taken them since.
+        due.retain(|o| chat.source(&o.plugin.plugin.id(), None, false) == Some("compact"));
+        if due.is_empty() {
+            return None;
+        }
+        chat.claimed = true;
+        Some((due, Claim(self.told.clone(), *id)))
     }
 
     /// The plugins that ride this chat and declared `hook`, and the chat as
@@ -129,6 +206,14 @@ impl DaemonTurnHooks {
             return None;
         }
         let session = supervisor.session(id).ok()?;
+        // Words about tools are for an agent that has them.
+        let with_tools = matches!(
+            hook,
+            manifest::SESSION_START | manifest::TOOL_START | manifest::TOOL_END
+        );
+        if with_tools && !tells_of_tools(&session.harness, session.app_account_id.is_some()) {
+            return None;
+        }
         let workspace = session.workspace.as_deref().map(std::path::Path::new);
         let active: Vec<Active> = runtime
             .active(workspace)
@@ -137,7 +222,7 @@ impl DaemonTurnHooks {
                 a.plugin.runtime == Runtime::Process
                     && a.plugin.powers.contains(&PluginPower::ReadChats)
                     && a.plugin.contributes.hooks.iter().any(|h| h == hook)
-                    && !(hook == manifest::TURN_START
+                    && !(matches!(hook, manifest::TURN_START | manifest::SESSION_START)
                         && ASKING.try_with(|id| *id == a.plugin.id()).unwrap_or(false))
             })
             .collect();
@@ -190,29 +275,27 @@ fn words(reply: &Value, key: &str) -> Option<String> {
     reply.get(key).and_then(Value::as_str).map(String::from)
 }
 
-/// Ask the plugins to open the conversation; each is asked once for it.
+/// Ask the plugins to open the conversation: their words, and who gave an
+/// answer, which counts only once it has reached the agent.
 async fn open(
     runtime: &Arc<PluginRuntime>,
-    told: &ToldMap,
-    id: SessionId,
     chat: &Value,
     openings: Vec<Opening>,
     limit: Duration,
-) -> Vec<(String, String)> {
+) -> (Vec<(String, String)>, Vec<Offer>) {
     let asked = openings.into_iter().map(|opening| async move {
         let params = json!({"chat": chat, "source": opening.source});
         let method = "chat/session_start";
         let reply = ask(runtime, &opening.plugin, method, params, limit).await?;
-        lock_recovering(told).insert(
-            (id, opening.plugin.plugin.id()),
-            Told {
-                conversation: opening.conversation,
-                compacted: false,
-            },
-        );
-        words(&reply, "context").map(|context| (opening.plugin.plugin.name.clone(), context))
+        let offer = Offer {
+            plugin: opening.plugin.plugin.id(),
+            compactions: opening.compactions,
+        };
+        let said = words(&reply, "context").map(|c| (opening.plugin.plugin.name.clone(), c));
+        Some((said, offer))
     });
-    join_all(asked).await.into_iter().flatten().collect()
+    let (said, offers): (Vec<_>, Vec<_>) = join_all(asked).await.into_iter().flatten().unzip();
+    (said.into_iter().flatten().collect(), offers)
 }
 
 impl TurnHooks for DaemonTurnHooks {
@@ -226,11 +309,37 @@ impl TurnHooks for DaemonTurnHooks {
     }
 
     fn compacted(&self, id: &SessionId) {
-        for ((chat, _), told) in lock_recovering(&self.told).iter_mut() {
-            if chat == id {
-                told.compacted = true;
+        lock_recovering(&self.told)
+            .entry(*id)
+            .or_default()
+            .compactions += 1;
+    }
+
+    fn settled(&self, id: &SessionId, delivered: bool) {
+        let mut told = lock_recovering(&self.told);
+        let Some(chat) = told.get_mut(id) else {
+            return;
+        };
+        let offers = std::mem::take(&mut chat.offered);
+        if delivered {
+            // Under the lock, so a name the App says now is not missed: it is
+            // here already, or `began` brings it.
+            let session = self.supervisor.upgrade().and_then(|s| s.session(id).ok());
+            let conversation = session.and_then(|s| s.harness_session_ref);
+            chat.settle(offers, conversation.as_deref());
+        }
+    }
+
+    fn began(&self, id: &SessionId, conversation: &str) {
+        if let Some(chat) = lock_recovering(&self.told).get_mut(id) {
+            for told in chat.plugins.values_mut() {
+                told.conversation.get_or_insert_with(|| conversation.into());
             }
         }
+    }
+
+    fn forget(&self, id: &SessionId) {
+        lock_recovering(&self.told).remove(id);
     }
 
     fn tool(&self, id: SessionId, turn: u64, call: ToolMoment) -> BoxFuture<'static, Value> {
@@ -242,16 +351,9 @@ impl TurnHooks for DaemonTurnHooks {
         };
         let listening = self.listening(&id, hook);
         let runtime = self.runtime.upgrade();
-        // A conversation shortened in the middle of a turn has no message
-        // coming to carry the opening words: this result does.
-        let openings: Vec<Opening> = if starting {
-            Vec::new()
-        } else {
-            let mut due = self.openings(&id);
-            due.retain(|o| o.source == "compact");
-            due
-        };
+        let claimed = listening.as_ref().and_then(|_| self.claim(&id, &call));
         let told = self.told.clone();
+        let supervisor = self.supervisor.clone();
         async move {
             let (Some((active, chat)), Some(runtime)) = (listening, runtime) else {
                 return json!({});
@@ -277,8 +379,10 @@ impl TurnHooks for DaemonTurnHooks {
             let left = || until.saturating_duration_since(Instant::now());
             params["is_error"] = json!(call.is_error);
             params["can_replace"] = json!(call.can_replace);
-            params["output"] = json!(call.output);
-            let mut notes = open(&runtime, &told, id, &chat, openings, left()).await;
+            params["output"] = json!(call.output.unwrap_or_default());
+            let (openings, _claim) = claimed.unzip();
+            let (mut notes, offers) =
+                open(&runtime, &chat, openings.unwrap_or_default(), left()).await;
             let mut answer = json!({});
             // One after the other: each reads what the one before it left.
             for a in &active {
@@ -296,6 +400,13 @@ impl TurnHooks for DaemonTurnHooks {
             }
             if let Some(context) = blocks(notes.into_iter(), PLUGIN_CONTEXT) {
                 answer["context"] = json!(context);
+            }
+            if !offers.is_empty() {
+                let session = supervisor.upgrade().and_then(|s| s.session(&id).ok());
+                let conversation = session.and_then(|s| s.harness_session_ref);
+                if let Some(chat) = lock_recovering(&told).get_mut(&id) {
+                    chat.settle(offers, conversation.as_deref());
+                }
             }
             answer
         }
@@ -332,10 +443,9 @@ impl TurnHooks for DaemonTurnHooks {
                     words(&reply, "context").map(|context| (a.plugin.name.clone(), context))
                 }
             });
-            let (opened, asked) = tokio::join!(
-                open(&runtime, &told, id, &chat, openings, START_TIME),
-                join_all(asked)
-            );
+            let ((opened, offers), asked) =
+                tokio::join!(open(&runtime, &chat, openings, START_TIME), join_all(asked));
+            lock_recovering(&told).entry(id).or_default().offered = offers;
             let replies = opened.into_iter().chain(asked.into_iter().flatten());
             blocks(replies, budget)
         }
@@ -459,6 +569,29 @@ mod tests {
         .unwrap();
         assert_eq!(out.matches('é').count(), PLUGIN_CONTEXT + 10);
         assert!(!out.contains("late"));
+    }
+
+    #[test]
+    fn a_conversation_is_opened_again_only_when_it_lost_the_words() {
+        let mut chat = ChatTold::default();
+        assert_eq!(chat.source("p", None, true), Some("startup"));
+        assert_eq!(chat.source("p", Some("a"), false), Some("resume"));
+        let offer = |compactions| {
+            vec![Offer {
+                plugin: "p".into(),
+                compactions,
+            }]
+        };
+        chat.settle(offer(0), Some("a"));
+        assert_eq!(chat.source("p", Some("a"), false), None);
+        assert_eq!(chat.source("p", Some("b"), false), Some("clear"));
+        chat.compactions = 1;
+        assert_eq!(chat.source("p", Some("a"), false), Some("compact"));
+        // Shortened again while the plugin was answering.
+        let asked = offer(1);
+        chat.compactions = 2;
+        chat.settle(asked, Some("a"));
+        assert_eq!(chat.source("p", Some("a"), false), Some("compact"));
     }
 
     #[test]

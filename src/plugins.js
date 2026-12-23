@@ -32,7 +32,7 @@ export const HOOK_LABEL = {
   turn_end: 'Gets what was written and what the agent replied after each turn',
   session_start: 'Can add text the chat does not show when a conversation begins or is compacted',
   tool_start: 'Sees each tool the agent is about to use, and can stop it',
-  tool_end: 'Reads what each tool gave the agent, and can shorten or add to it',
+  tool_end: 'Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show',
 }
 
 // Marketplace IDs can double as labels when no display name is supplied.

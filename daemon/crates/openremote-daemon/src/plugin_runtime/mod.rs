@@ -471,8 +471,7 @@ impl PluginRuntime {
                     }
                 };
                 match conn
-                    .call(
-                        "tools/call",
+                    .call_tool(
                         json!({"name": tool.name, "arguments": arguments, "chat": chat_json}),
                         time,
                     )

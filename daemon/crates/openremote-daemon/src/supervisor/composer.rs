@@ -14,7 +14,7 @@ use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId};
 use openremote_harness::CommandCatalog;
 use serde::Serialize;
 
-use super::{Supervisor, SupervisorError, lock_recovering, now_ms, store_error};
+use super::{Supervisor, SupervisorError, lock_recovering, now_ms, store_error, tells_of_tools};
 
 /// Why a plugin's command or agent is shown but can't be picked.
 const NOT_HERE: &str = "needs a harness that runs plugins";
@@ -206,8 +206,7 @@ impl Supervisor {
         harness: &str,
         on_plan: bool,
     ) -> Option<openremote_harness::ToolHook> {
-        const WIRED: [&str; 5] = ["claude", "codex", "grok", "opencode", "pi"];
-        if on_plan || !WIRED.contains(&harness) || !self.turn_hooks.get()?.wants_tools(id) {
+        if !tells_of_tools(harness, on_plan) || !self.turn_hooks.get()?.wants_tools(id) {
             return None;
         }
         let controls = self.controls.get()?;
