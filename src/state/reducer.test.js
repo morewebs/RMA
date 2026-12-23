@@ -24,9 +24,10 @@ test('a session folds into a chat with workspace project and status', () => {
 
 test('a live App switch replaces native settings without replacing conversation history', () => {
   const old = session({ updated_at: 100, model: 'opus', effort: 'high', permission_mode: 'acceptEdits',
-    app_account_id: 'account-a', approved_tools: ['write'], fast: true, harness_session_ref: 'old-ref' })
+    app_account_id: 'account-a', endpoint_id: 'c1', approved_tools: ['write'], fast: true, harness_session_ref: 'old-ref' })
   const next = session({ harness: 'opencode', status: 'stopped', carry_transcript: 3, updated_at: 200 })
   const chat = chatFromSession(old)
+  assert.equal(chat.endpointId, 'c1')
   foldEvents(chat, [
     event(1, { at: 102, type: 'message.added', message: { id: 'first', role: 'user', text: 'keep the history' } }),
     event(2, { at: 103, type: 'context.used', used: 7000 }),
@@ -36,7 +37,7 @@ test('a live App switch replaces native settings without replacing conversation 
     assert.equal(record.harness, 'opencode')
     assert.equal(record.status, 'stopped')
     assert.equal(record.resumable, true)
-    for (const field of ['model', 'effort', 'permissionMode', 'appAccountId', 'context']) assert.equal(record[field], null, field)
+    for (const field of ['model', 'effort', 'permissionMode', 'appAccountId', 'endpointId', 'context']) assert.equal(record[field], null, field)
     assert.deepEqual(record.approvedTools, [])
     assert.equal(record.fast, false)
     assert.equal(record.timeline[0].id, 'first')

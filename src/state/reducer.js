@@ -44,6 +44,8 @@ function appBinding(session) {
   return {
     harness: session.harness,
     appAccountId: session.app_account_id ?? null,
+    // The connection this chat's model comes from; none for the App's own.
+    endpointId: session.endpoint_id ?? null,
     model: session.model ?? null,
     effort: session.effort ?? null,
     permissionMode: session.permission_mode ?? null,
