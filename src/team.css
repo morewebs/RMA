@@ -44,10 +44,10 @@
 .cv-team-chip-count { color: var(--text-1); font-weight: 500; font-variant-numeric: tabular-nums; }
 .cv-team-chip-text { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---- the card it opens ---- */
+/* ---- the workers island ---- */
 
-/* It floats in the corner under the header, over the conversation: opening
-   it moves nothing. */
+/* An island at the chat's right edge. The text keeps clear of it (below), so
+   it covers nothing; only a view too narrow for both has it over the text. */
 .cv-team-corner {
   position: relative;
   z-index: 4;
@@ -60,7 +60,7 @@
   top: 8px;
   right: 12px;
   box-sizing: border-box;
-  width: min(380px, calc(100% - 24px));
+  width: 236px;
   /* A split pane can be short, so the card is measured against its pane. */
   max-height: max(120px, min(420px, 100cqh - 120px));
   overflow-y: auto;
@@ -97,12 +97,38 @@
 .cv-team-tool[aria-pressed='true'] { background: var(--bg-hover); color: var(--text-1); }
 .cv-team-tool:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
-/* The name shares its line with the state and the actions; a worktree's
-   branch goes under it instead of squeezing it. */
-@container workspace-pane (min-width: 561px) {
-  .cv-team--card .cv-team-row { flex-wrap: wrap; row-gap: 3px; }
-  .cv-team--card .cv-team-name { flex: 1 1 100px; }
-  .cv-team--card .cv-team-branch { order: 1; flex: 0 1 auto; max-width: calc(100% - 40px); margin-left: 25px; }
+/* One line a worker: mark, name, state. Its actions take the state's place
+   while the row is pointed at or focused, so no row changes size. A branch
+   goes under the name. */
+.cv-team--card .cv-team-row { position: relative; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 28px; box-sizing: border-box; }
+.cv-team--card .cv-team-name { flex: 1 1 60px; white-space: nowrap; }
+.cv-team--card .cv-team-meta { display: contents; }
+.cv-team--card .cv-team-state { font-size: 11.5px; }
+.cv-team--card .cv-team-state--ask { color: var(--attention); }
+.cv-team--card .cv-team-branch { order: 1; flex: 0 1 auto; max-width: calc(100% - 24px); box-sizing: border-box; margin-left: 24px; padding: 0; border: 0; font-size: 10.5px; }
+.cv-team--card .cv-team-actions { flex-wrap: nowrap; gap: 2px; margin: 0; }
+.cv-team--card .cv-team-actions .cv-team-btn { width: 24px; height: 22px; justify-content: center; padding: 0; border-color: transparent; border-radius: var(--radius-compact); }
+.cv-team--card .cv-team-actions .cv-team-btn:hover { background: var(--surface-pressed); }
+.cv-team--card .cv-team-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (hover: hover) {
+  .cv-team--card .cv-team-actions { position: absolute; top: 3px; right: 4px; opacity: 0; pointer-events: none; }
+  .cv-team--card .cv-team-row:is(:hover, :focus-within) .cv-team-actions { opacity: 1; pointer-events: auto; }
+  .cv-team--card .cv-team-row:is(:hover, :focus-within):has(.cv-team-actions > *) .cv-team-state { opacity: 0; }
+}
+
+/* The text gives up only what the margin beside it does not already offer.
+   Its left edge stays where it is. */
+.chatview.has-workers .cv-thread {
+  --island: max(0px, 260px - var(--cv-gutter) - max(0px, (100cqw - var(--cv-measure)) / 2 - var(--cv-gutter)));
+  max-width: calc(var(--cv-measure) - var(--island));
+  padding-right: calc(var(--cv-gutter) + var(--island));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .chatview:not([data-docking]) .cv-thread {
+    transition: max-width var(--motion-view) var(--motion-land), padding-right var(--motion-view) var(--motion-land);
+  }
 }
 
 /* A narrow view keeps its width for the chat's name; the dot and the amber

@@ -11,6 +11,9 @@ export const COMPACT_COMPOSER_VIEW_WIDTH = 600
 // needs more room than New chat's, where the field has a row of its own.
 export const COMPACT_CHAT_VIEW_WIDTH = 720
 
+// The narrowest chat that can hold the workers island beside its text.
+export const WORKERS_VIEW_WIDTH = 640
+
 /** `viewWidth` is 0 until the view has been measured, which is not narrow. */
 export function composerIsCompact(viewWidth, narrowWindow, limit = COMPACT_COMPOSER_VIEW_WIDTH) {
   return Boolean(narrowWindow) || (viewWidth > 0 && viewWidth < limit)

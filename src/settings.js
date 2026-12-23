@@ -76,8 +76,8 @@ export function loadPrefs() {
     ask_move_chat: raw.ask_move_chat !== false,
     // The interface language; '' follows the system.
     language: isLanguage(raw.language) ? raw.language : '',
-    // The workers card stays open over a chat that has workers.
-    pin_workers: raw.pin_workers === true,
+    // The workers island shows beside a chat that has workers, until closed.
+    show_workers: raw.show_workers !== false,
   }
 }
 

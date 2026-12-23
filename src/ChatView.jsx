@@ -80,12 +80,12 @@ import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttac
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import { ChatImages, chatImageDataUrl } from './chat-images.jsx'
 import { errorCopy } from './error-copy.js'
-import { isTeamTool, teamTool } from './team.js'
+import { isTeamTool, teamTool, workersOf } from './team.js'
 import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
 import TeamChip from './TeamChip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
-import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
+import { COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
@@ -685,13 +685,25 @@ export default function ChatView({
     if (onSideChatOpenChange) onSideChatOpenChange(resolved)
     else setInternalSideChatOpen(resolved)
   }
+  const [canvasOpen, setCanvasOpen] = useState(false)
   const headerBridgeRef = useRef(null)
-  // The workers card: opened by the header's button, or kept open by its pin.
-  const [teamPinned, setTeamPinned] = useState(() => loadPrefs().pin_workers)
-  const [teamOpen, setTeamOpen] = useState(teamPinned)
+  // The workers island is simply there, beside the conversation, while the
+  // view has room for both. The header's button stands in for it only when it
+  // was closed or there is no room; without room it opens over the chat.
+  const noTeamRoom = useCompactComposer(viewRef, WORKERS_VIEW_WIDTH)
+  const [teamWanted, setTeamWanted] = useState(() => loadPrefs().show_workers)
+  const [teamOver, setTeamOver] = useState(false)
+  const teamDocks = !phone && !noTeamRoom && !sideChatOpen && !canvasOpen
+  const teamShown = teamDocks ? teamWanted : teamOver
+  const showTeam = (next) => {
+    if (!teamDocks) return setTeamOver(next)
+    savePrefs({ show_workers: next })
+    setTeamWanted(next)
+  }
+  const teamBeside = teamDocks && teamWanted && workersOf(sessions, chat.id).length > 0
   const teamChipRef = useRef(null)
-  const teamChip = phone ? null : (
-    <TeamChip buttonRef={teamChipRef} sessions={sessions} chatId={chat.id} open={teamOpen} onToggle={() => setTeamOpen((open) => !open)} />
+  const teamChip = phone || (teamDocks && teamWanted) ? null : (
+    <TeamChip buttonRef={teamChipRef} sessions={sessions} chatId={chat.id} open={teamShown} onToggle={() => showTeam(!teamShown)} />
   )
   const [sideAnchor, setSideAnchor] = useState(null)
   const [sideQuestion, setSideQuestion] = useState('')
@@ -710,7 +722,6 @@ export default function ChatView({
   useEffect(() => {
     setActiveBotId(initialBotId)
   }, [chat.id, initialBotId])
-  const [canvasOpen, setCanvasOpen] = useState(false)
   const [botsList, setBotsList] = useState([])
   const [botBarNote, setBotBarNote] = useState(null)
   const [movingBot, setMovingBot] = useState(false)
@@ -1843,7 +1854,7 @@ export default function ChatView({
   }
 
   return (
-    <div ref={viewRef} className="chatview">
+    <div ref={viewRef} className={`chatview${teamBeside ? ' has-workers' : ''}`}>
       <ComponentBoundary key={chat.id + ":header"} label="Chat header">
         <ChatHeader
           chat={chat}
@@ -1879,22 +1890,6 @@ export default function ChatView({
           noticesOnly={popoutHeader}
           actionBridgeRef={popoutHeader ? headerBridgeRef : null}
         />
-      </ComponentBoundary>
-      {/* The workers this chat's agent started: each one's state, a way
-          into it, Stop. Only for a chat that has workers. */}
-      <ComponentBoundary key={chat.id + ":team"} label="Team status">
-        <div className={phone ? undefined : 'cv-team-corner'}>
-        <TeamBar chat={chat} canAct={reachable} floating={!phone} shown={teamOpen} pinned={teamPinned}
-          onPin={() => {
-            savePrefs({ pin_workers: !teamPinned })
-            setTeamPinned(!teamPinned)
-          }}
-          onHide={({ refocus }) => {
-            setTeamOpen(false)
-            if (refocus) teamChipRef.current?.focus({ preventScroll: true })
-          }}
-          onReveal={() => setTeamOpen(true)} />
-        </div>
       </ComponentBoundary>
       {!paired && (activeBotId || canvasOpen || sessionApprovals.length > 0 || carryOnReady) && (
         <div className="bs-chat-bot-bar" role="region" aria-label="Bot chat controls">
@@ -1979,6 +1974,19 @@ export default function ChatView({
       )}
       <div className="cv-body">
         <div className="cv-main">
+          {/* The workers this chat's agent started: each one's state, a way
+              into it, Stop. Only for a chat that has workers. */}
+          <ComponentBoundary key={chat.id + ":team"} label="Team status">
+            <div className={phone ? undefined : 'cv-team-corner'}>
+              <TeamBar chat={chat} canAct={reachable} floating={!phone} shown={teamShown} over={!teamDocks}
+                onHide={({ refocus }) => {
+                  showTeam(false)
+                  // The button is drawn again once the island is gone.
+                  if (refocus) requestAnimationFrame(() => teamChipRef.current?.focus({ preventScroll: true }))
+                }}
+                onReveal={() => (teamDocks ? setTeamWanted(true) : setTeamOver(true))} />
+            </div>
+          </ComponentBoundary>
           <div className="cv-scroll" ref={scrollRef} onScroll={(event) => {
             const el = event.currentTarget
             followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32

@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, GitBranch, Pause, PushPin, Stop, Trash, X } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { chatStatus } from './state/reducer.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
 import { useEscLayer } from './esc-layer.js'
+import { usePrivacyMode } from './privacy.js'
 import MotionFold from './MotionFold.jsx'
 import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
 import { requestBeside } from './team-placement.js'
@@ -43,13 +44,15 @@ function strayLine(strays) {
 /// this one, where the user can steer, stop or take it over.
 ///
 /// On a phone it is a bar in the chat (`floating` false). Everywhere else it is
-/// a card floating in the corner under the header, opened by the header's
-/// workers button; it stays mounted while closed, so an action's answer is not
-/// lost, and `onReveal` opens it again when that answer needs reading.
+/// an island at the chat's right edge, there without being asked for. In a view
+/// with no room beside the text it opens over it instead (`over`), and goes
+/// like a menu. It stays mounted while hidden, so an action's answer is not
+/// lost, and `onReveal` shows it again when that answer needs reading.
 export default function TeamBar({
-  chat, canAct, floating = false, shown = true, pinned = false, onPin = null, onHide = null, onReveal = null,
+  chat, canAct, floating = false, shown = true, over = false, onHide = null, onReveal = null,
 }) {
   const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
+  const privacy = usePrivacyMode()
   const [folded, setFolded] = useState(false)
   const open = floating || !folded
   const card = useRef(null)
@@ -92,9 +95,9 @@ export default function TeamBar({
       return next ?? prev
     })
   }, [sessions, notes])
-  // An unpinned card goes like any menu: Esc, or a press anywhere else. The
+  // Over the text it goes like any menu: Esc, or a press anywhere else. The
   // button that opens it answers its own presses.
-  const passing = floating && shown && !pinned && descendantsOf(sessions, chat.id).length > 0
+  const passing = floating && shown && over && descendantsOf(sessions, chat.id).length > 0
   useEscLayer(passing, () => hide.current?.({ refocus: true }))
   useEffect(() => {
     if (!passing) return undefined
@@ -229,12 +232,7 @@ export default function TeamBar({
         )}
         {floating && (
           <div className="cv-team-card-tools">
-            <button type="button" className="cv-team-tool" aria-pressed={pinned} onClick={onPin}
-              aria-label={pinned ? 'Unpin workers' : 'Keep workers open'}
-              title={pinned ? 'Unpin: close when you click elsewhere' : 'Pin: keep this open'}>
-              <PushPin size={14} weight={pinned ? 'fill' : 'regular'} aria-hidden="true" />
-            </button>
-            <button type="button" className="cv-team-tool" aria-label="Close workers" title="Close"
+            <button type="button" className="cv-team-tool" aria-label="Hide workers" title="Hide workers"
               onClick={() => onHide?.({ refocus: true })}>
               <X size={14} aria-hidden="true" />
             </button>
@@ -267,8 +265,8 @@ export default function TeamBar({
                 <button
                   type="button"
                   className="cv-team-name pv"
-                  onClick={() => requestBeside({ from: chat.id, chat: session.id })}
-                  title="Open beside this chat"
+                  onClick={() => requestBeside({ from: chat.id, chat: session.id, decision: session.status === 'waiting' ? session.attention?.id ?? null : null })}
+                  title={`${privacy ? 'Open' : `Open ${nameOf(session)}`} beside this chat`}
                 >
                   {nameOf(session)}
                 </button>
@@ -291,7 +289,7 @@ export default function TeamBar({
                       title="Open this worker at what it is waiting for"
                     >
                       <span className={`dot dot--${chatStatus(session.status)}`} />
-                      {stateWord(session.status)}
+                      {floating ? 'needs you' : stateWord(session.status)}
                     </button>
                   ) : (
                     <span className="cv-team-state">
@@ -308,7 +306,7 @@ export default function TeamBar({
                         title="Interrupt current turn (keeps worker alive)"
                       >
                         <Pause size={13} weight="fill" />
-                        Interrupt
+                        <span className="cv-team-btn-label">Interrupt</span>
                       </button>
                     )}
                     {canAct && isAlive(session) && (
@@ -319,7 +317,7 @@ export default function TeamBar({
                         title="Stop this worker"
                       >
                         <Stop size={14} weight="fill" />
-                        Stop
+                        <span className="cv-team-btn-label">Stop</span>
                       </button>
                     )}
                     {canClean && (
@@ -337,7 +335,7 @@ export default function TeamBar({
                         }
                       >
                         <Trash size={13} />
-                        Clean
+                        <span className="cv-team-btn-label">Clean</span>
                       </button>
                     )}
                   </div>

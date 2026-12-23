@@ -150,11 +150,14 @@ test('the header button says who works under a chat, and who waits for the user'
   assert.deepEqual(glance.waiting.map((s) => s.id), ['b'])
 })
 
-test('the workers card outlives being closed, and opens again for an answer that needs reading', () => {
+test('the workers island is there by default, outlives being hidden, and opens again for an answer that needs reading', () => {
   const view = source('TeamBar.jsx')
   assert.match(view, /hidden=\{floating && !shown\}/)
   assert.match(view, /setNote\(session, errorCopy\(err\), \{ whileLive \}\)\s+reveal\.current\?\.\(\)/)
-  // Pinned, it stays through Esc and a press elsewhere.
-  assert.match(view, /const passing = floating && shown && !pinned/)
+  // Beside the text it stays through Esc and a press elsewhere.
+  assert.match(view, /const passing = floating && shown && over/)
+  // No click to see it: it shows until somebody hides it.
+  assert.match(source('settings.js'), /show_workers: raw\.show_workers !== false/)
+  assert.match(source('ChatView.jsx'), /const teamShown = teamDocks \? teamWanted : teamOver/)
   assert.match(view, /useEscLayer\(passing,/)
 })
