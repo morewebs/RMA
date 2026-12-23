@@ -188,6 +188,9 @@ result:
 
 - `content` items are MCP's: `text` (`text`) and `image` (`data` in
   base64, `mimeType`). Other MCP content types pass through as they are.
+- Text over 32,000 characters in all is saved whole in the chat's folder; the
+  agent gets the beginning and the file's path. `structuredContent` that long
+  is saved and left out.
 - A plain string `result` is taken as one text item.
 - A tool that failed in a way the agent should read answers a result with
   `"isError": true`. A JSON-RPC `error` reaches the agent as an error

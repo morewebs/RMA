@@ -81,9 +81,6 @@ pub struct App {
     pub github: crate::github::GithubState,
     /// Local-only cross-App `SKILL.md` discovery and toggle state.
     pub skills: crate::skills::SkillsState,
-    /// Wakes staged `mcp-chat` clients when a chat's tool gates open
-    /// (browser shared, `agent_tabs` toggled, etc.) without timer polling.
-    pub gate_notify: Arc<tokio::sync::Notify>,
     /// Broadcast channel for structured `data_changed` invalidations coalesced
     /// at 1 Hz on `GET /stream`.
     data_changed: broadcast::Sender<DataChangedEvent>,
@@ -684,7 +681,6 @@ impl App {
             push,
             github,
             skills,
-            gate_notify: Arc::new(tokio::sync::Notify::new()),
             data_changed,
             bot_scheduler: OnceLock::new(),
             browser,

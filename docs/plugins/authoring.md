@@ -279,7 +279,12 @@ At install review, a plugin may declare at most **16 agent tools**, each
 `description` at most **1,024 characters**, and each `input_schema` at most
 **4,096 bytes**. When a chat's combined plugin tool schemas exceed 8 KiB,
 OpenRemote compacts up to 64 tool definitions behind `plugin_tool_info` (see
-[../prompt-budget.md](../prompt-budget.md)).
+[../prompt-budget.md](../prompt-budget.md)). Tools past the 64th are named only
+when the agent asks for them there.
+
+An answer over 32,000 characters is saved to a file and the agent gets its
+beginning with the file's path, so give a tool that can answer at length a way
+to ask for less.
 
 Tools are listed from the install record, so listing them starts nothing;
 a process plugin starts at its first call. Every chat on the machine gets

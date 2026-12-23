@@ -589,7 +589,6 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/files", get(get_files))
         .route("/sessions/{id}/mentions/{chat}", get(get_mentioned_chat))
         .route("/sessions/{id}/tools/gates", get(get_tool_gates))
-        .route("/sessions/{id}/tools/gates/wait", get(wait_tool_gates))
         .route(
             "/acp/harnesses",
             get(get_acp_harnesses).put(put_acp_harnesses),
@@ -885,14 +884,11 @@ async fn put_integration_mode(
     Json(body): Json<IntegrationModeBody>,
 ) -> Response {
     match app.supervisor.set_integration_level(body.integration_level) {
-        Ok(level) => {
-            app.gate_notify.notify_waiters();
-            Json(json!({
-                "integration_level": level,
-                "chat_app_switch": level.allows_app_switch(),
-            }))
-            .into_response()
-        }
+        Ok(level) => Json(json!({
+            "integration_level": level,
+            "chat_app_switch": level.allows_app_switch(),
+        }))
+        .into_response(),
         Err(err) => supervisor_error(err),
     }
 }
@@ -2590,74 +2586,24 @@ async fn get_mentioned_chat(
     }
 }
 
-/// What a chat's MCP server lists beyond the tools every chat gets (see
-fn tool_gates_snapshot(app: &App, chat: &SessionId) -> (bool, bool, bool) {
-    let (team, sideways) = app.supervisor.team_gates(chat);
-    (app.browser_in_play(chat), team, sideways)
-}
-
-fn tool_gates_json(browser: bool, team: bool, sideways: bool) -> Value {
+/// What gates are open for this chat (read by its staged MCP server,
+/// `mcp_chat`): every browser tool once the chat has the browser in play,
+/// and the tools that manage workers once it has some. Both only ever turn
+/// on. The server reads them after each tool call, so a gate the user opens
+/// reaches a running chat then. Local only, like the tools themselves.
+async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let Some(chat) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let (team, sideways) = app.supervisor.team_gates(&chat);
     let mut gates = json!({
-        "browser": browser,
+        "browser": app.browser_in_play(&chat),
         "team": team,
     });
     if sideways {
         gates["sideways"] = json!(true);
     }
-    gates
-}
-
-/// What gates are open for this chat (read by its staged MCP server,
-/// `mcp_chat`): every browser tool once the chat has the browser in play,
-/// and the tools that manage workers once it has some. Both only ever turn
-/// on. Local only, like the tools themselves.
-async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
-    let Some(chat) = SessionId::parse(&id) else {
-        return error(StatusCode::BAD_REQUEST, "bad session id");
-    };
-    let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-    Json(tool_gates_json(browser, team, sideways)).into_response()
-}
-
-#[derive(Deserialize, Default)]
-struct WaitGatesQuery {
-    #[serde(default)]
-    browser: bool,
-    #[serde(default)]
-    team: bool,
-    #[serde(default)]
-    sideways: bool,
-}
-
-/// Long-poll for staged `mcp-chat`: returns immediately when any gate opened
-/// past the client's last snapshot, otherwise waits on `gate_notify` (bounded
-/// at 25s) so sharing a browser tab or toggling `agent_tabs` reaches a running
-/// chat without timer polling.
-async fn wait_tool_gates(
-    State(app): State<Arc<App>>,
-    AxumPath(id): AxumPath<String>,
-    axum::extract::Query(seen): axum::extract::Query<WaitGatesQuery>,
-) -> Response {
-    let Some(chat) = SessionId::parse(&id) else {
-        return error(StatusCode::BAD_REQUEST, "bad session id");
-    };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
-    loop {
-        let notified = app.gate_notify.notified();
-        let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-        let changed =
-            (browser && !seen.browser) || (team && !seen.team) || (sideways && !seen.sideways);
-        if changed {
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        }
-        let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now()) else {
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        };
-        if tokio::time::timeout(remaining, notified).await.is_err() {
-            let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        }
-    }
+    Json(gates).into_response()
 }
 
 async fn install_harness(
