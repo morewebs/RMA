@@ -37,6 +37,9 @@ gh() {
     'release download')
       local dir=. prev=
       for a in "$@"; do [[ $prev == --dir ]] && dir="$a"; prev="$a"; done
+      if [[ $3 == stable-v0.6.17 ]]; then
+        mkdir -p "$dir"; echo old > "$dir/OpenRemote-universal.dmg"; echo old > "$dir/rma-cli-macos-universal"; return 0
+      fi
       if [[ ! -f mock/files/latest.json ]]; then echo 'no assets match the file pattern' >&2; return 1; fi
       mkdir -p "$dir"; cp mock/files/latest.json "$dir/latest.json"; return 0 ;;
     'release edit')
@@ -58,7 +61,7 @@ const installers = [
 const updates = ['OpenRemote-Setup-x64.exe', 'OpenRemote-x86_64.AppImage', 'OpenRemote-universal.app.tar.gz']
 const mac = ['OpenRemote-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig']
 
-function publish(t, { args = [], tagName = tag, state = 'none', remote = null, without = [], drop = '', latestStays = false } = {}) {
+function publish(t, { args = [], tagName = tag, state = 'none', remote = null, without = [], drop = '', latestStays = false, noMac = false } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'publish-stable-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   mkdirSync(join(cwd, 'scripts'))
@@ -95,6 +98,7 @@ function publish(t, { args = [], tagName = tag, state = 'none', remote = null, w
     env: {
       ...process.env, BASH_ENV: './mock.bash', TAG: tagName, GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: 'output',
       MOCK_DROP: drop, MOCK_LATEST_STAYS: latestStays ? '1' : '',
+      MAC_SKIPPED: noMac ? '1' : '',
     },
   })
   const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split(/\r?\n/).filter(Boolean)
@@ -163,6 +167,22 @@ test('a run that did not build the macOS files creates nothing and names them', 
   assert.match(run.stderr, /macOS: OpenRemote-universal\.app\.tar\.gz\.sig is missing/)
   assert.match(run.stderr, /macOS: latest\.json has no darwin-aarch64 entry/)
   assert.deepEqual(run.writes, [])
+})
+
+test('with no Mac to build on, the rest is published and the last Mac downloads stay up', { skip: !bash }, (t) => {
+  const run = publish(t, { without: mac, noMac: true })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.state, 'published')
+  assert.deepEqual(Object.keys(run.feed.platforms).sort(), ['linux-x86_64', 'windows-x86_64'], 'installed Mac apps are offered nothing')
+  for (const name of ['OpenRemote-universal.dmg', 'RMA-universal.dmg', 'rma-cli-macos-universal']) {
+    assert.ok(run.writes.includes(`release upload ${tag} --clobber assets/${name}`), name)
+  }
+  assert.ok(run.writes.some((c) => c.startsWith('release create') && c.endsWith('notes.md')), 'the notes say so')
+  // Published releases are final: a re-run has nothing left to do.
+  const names = run.writes.filter((c) => c.startsWith('release upload')).map((c) => c.split('/').pop().split(' ').pop())
+  const again = publish(t, { args: ['--preflight'], state: 'published', remote: { names, manifest: run.feed } })
+  assert.equal(again.status, 0, again.stderr)
+  assert.equal(again.output.trim(), 'skip=1')
 })
 
 test('a stable tag built without update signatures creates nothing', { skip: !bash }, (t) => {
@@ -240,9 +260,11 @@ test('the release workflow decides once, before any build, whether the tag can b
   assert.match(gate, /bash scripts\/publish-stable\.sh --preflight/)
   // It runs before the toolchains and the half hour of building.
   assert.ok(release.indexOf('publish-stable.sh --preflight') < release.indexOf('- run: npm ci'))
-  for (const [name, next] of [['android', 'macos'], ['macos', 'publish']]) {
-    const platform = job(name, next)
+  {
+    const name = 'android'
+    const platform = job(name, 'macos')
     assert.match(platform, /if: github\.event_name != 'workflow_dispatch' && needs\.release\.outputs\.skip == '1'/, name)
     assert.doesNotMatch(platform, /gh release view/, `${name} does not decide on its own`)
   }
+  assert.match(job('macos', 'publish'), /if: needs\.release\.outputs\.skip != '1'\n/)
 })

@@ -80,7 +80,7 @@ test('a dropped file reaches a composer only through the shell, and is never sen
 
 test('nothing covers, folds away or types past a waiting card', () => {
   const page = read('src/features/island/overlays/island.jsx')
-  assert.match(page, /setPage\(viewOnOpen\(\{/)
+  assert.match(page, /setPage\(asked \? 'new' : viewOnOpen\(\{/)
   // A closed island keeps no typing view: reopening would take the keyboard.
   assert.match(page, /if \(!open\) setPage\('empty'\)/)
   // A start or a sent mail that lands late leaves what has taken its place.

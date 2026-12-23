@@ -20,7 +20,7 @@ test('the file is taken for 1.3 s, fills for 2.4 s and is ready a second later',
 
 test('up to three App chats are offered, in island order', () => {
   const slot = (id, chat = { id: `${id}-chat` }) => ({ id, chat })
-  const slots = [slot('app:claude'), slot('app:codex', null), slot('bot:a'), slot('app:grok'), slot('app:pi'), slot('app:agy')]
+  const slots = [slot('app:claude'), slot('app:codex', null), slot('app:opencode', { id: 'x', outside: true }), slot('bot:a'), slot('app:grok'), slot('app:pi'), slot('app:agy')]
   assert.deepEqual(dropTargets(slots).map((s) => s.id), ['app:claude', 'app:grok', 'app:pi'])
 })
 

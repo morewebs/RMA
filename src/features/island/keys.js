@@ -16,6 +16,7 @@ export function islandKeyAction(event, { open, view = null, requestWaiting = fal
     // Ctrl with an arrow moves by word in a field.
     return inTextField ? null : { kind: 'cycle', delta: id === 'island-next-slot' ? 1 : -1 }
   }
+  if (id === 'island-changes') return view === 'overview' || view === 'changes' ? { kind: 'changes' } : null
   if (id === 'island-settings') return { kind: 'settings' }
   // Only on the new chat card, where it clears it, and not while one is on its way.
   if (id === 'island-new-chat') return view === 'new' && !sending ? { kind: 'newChat' } : null

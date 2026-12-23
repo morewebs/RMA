@@ -94,6 +94,7 @@ installs and runs those too (its runtime is shown as "Claude plugin").
 | `api` | yes | `1`. |
 | `name` | yes, here or in `.claude-plugin/plugin.json` | Lowercase letters, digits and dashes, up to 64. Not a built-in harness's id. |
 | `version` | no | Shown at install; updates compare it. |
+| `min_version` | no | The oldest RMA it works in, such as `0.6.22` (below). |
 | `requires` | no | Feature words the host must have (below). |
 | `description` | no | One line, shown at install. |
 | `runtime` | yes | `process`, `wasm`, `js` or `content` (below). |
@@ -108,6 +109,19 @@ Everything is checked when the plugin is staged for install. A mistake is
 refused with a message that names it, and a `contributes` kind this
 OpenRemote doesn't know is refused rather than ignored, so the user always
 sees everything a plugin adds before approving it.
+
+### min_version
+
+```json
+"min_version": "0.6.22"
+```
+
+The oldest RMA version the plugin works in, as a plain `X.Y.Z`: the app's
+version, not the daemon's. An older RMA refuses the plugin and names the
+version, and does not list it in Discover (see "newer_plugins" below for
+the catalog's part). A nightly counts as the release it leads to:
+`0.6.22-nightly.…` is taken as 0.6.22, so name what an early nightly may lack in
+`requires` as well. RMA up to 0.6.21 ignores the field.
 
 ### requires
 
@@ -584,6 +598,29 @@ shows what the plugin says, not what the catalog says.
 Mirror the plugin's `requires` as `metadata.openremote.requires`. A host that
 lacks one of the words lists the entry as not installable, with that reason,
 and does not offer an update to it: the installed copy keeps working.
+
+Mirror `min_version` the same way, and put the entry under `newer_plugins`
+instead of `plugins`:
+
+```json
+{
+  "name": "acme",
+  "plugins": [ ... ],
+  "newer_plugins": [
+    {
+      "name": "memory",
+      "source": "./memory",
+      "metadata": {"openremote": {"runtime": "process", "min_version": "0.6.22"}}
+    }
+  ]
+}
+```
+
+RMA up to 0.6.21 reads `plugins` only, so it never shows those. A later RMA
+reads both, and leaves out each entry whose `min_version` it does not reach,
+unless the plugin is installed: then it says which RMA the update needs and
+the installed copy keeps working. A name in both lists is the newer entry where
+it fits and the older one elsewhere.
 
 ### Updates
 

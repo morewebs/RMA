@@ -29,7 +29,7 @@ pub fn spec_json() -> Value {
             "version": env!("CARGO_PKG_VERSION"),
             "summary": "Local loopback HTTP and SSE API for supervising AI coding Apps, machines, bots, and guest pairing.",
             "license": {
-                "name": "Apache License 2.0",
+                "name": "Functional Source License, Version 1.1, ALv2 Future License",
                 "identifier": env!("CARGO_PKG_LICENSE")
             }
         },
@@ -1706,8 +1706,11 @@ mod tests {
     fn spec_is_valid_openapi_3_1_0_with_required_paths_and_resolvable_refs() {
         let doc = spec_json();
         assert_eq!(doc["openapi"], "3.1.0");
-        assert_eq!(doc["info"]["license"]["name"], "Apache License 2.0");
-        assert_eq!(doc["info"]["license"]["identifier"], "Apache-2.0");
+        assert_eq!(
+            doc["info"]["license"]["name"],
+            "Functional Source License, Version 1.1, ALv2 Future License"
+        );
+        assert_eq!(doc["info"]["license"]["identifier"], "FSL-1.1-ALv2");
         assert_eq!(
             doc["components"]["securitySchemes"]["bearerAuth"]["scheme"],
             "bearer"

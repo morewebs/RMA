@@ -1330,6 +1330,8 @@ function Shell() {
   popoutBridgeRef.current = {
     focusChat: (chatId) => {
       setPopup(null)
+      // One that runs outside RMA is only there to read.
+      if (isNativeChatId(chatId)) return openSearchChat(chatId)
       const current = workspaceRef.current
       const session = (current.sessions ?? []).find((s) => s.id === chatId)
       if (session) {
@@ -1661,6 +1663,7 @@ function Shell() {
           (chat ? (
             <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
               onRename={() => openRename(chat.id)}
+              onRetitle={(next) => renameTo(chat.id, next)}
               onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
               searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
               onSearchMessageRevealed={clearSearchMessage} />
@@ -1729,8 +1732,9 @@ function Shell() {
     }
     const paneChat = chats[paneView]
     return paneChat ? (
-      <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope} compact={paneCount(layout) > 1}
+      <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope}
         onRename={() => openRename(paneChat.id)}
+        onRetitle={(next) => renameTo(paneChat.id, next)}
         onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage} />
@@ -1966,6 +1970,7 @@ function Shell() {
                 canSplit={panesCanSplit}
                 onClosePane={closePane}
                 onPopOut={desktopPopout ? popOutChat : null}
+                onRetitle={renameTo}
                 layoutControl={layoutControl}
                 onCloseLayoutControl={closeLayoutControl}
                 onRoomChange={setWorkspaceRoom}

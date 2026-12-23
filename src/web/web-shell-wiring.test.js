@@ -52,7 +52,7 @@ test('narrow browsers reuse the native phone layout without becoming a native ap
   assert.match(shell, /className="app-sheet"/)
   assert.match(shell, /inert=\{phone && sidebarOpen\}/)
   assert.match(read('../NewChat.jsx'), /phone \? ' is-phone'/)
-  assert.match(read('../ChatView.jsx'), /const compactControls = compact \|\| phone/)
+  assert.match(read('../ChatView.jsx'), /const compactControls = phone \|\| narrowComposer/)
   assert.match(read('../phone-layout.js'), /return isMobile \|\| narrowWeb/)
   assert.doesNotMatch(read('../platform.js'), /matchMedia/)
 })

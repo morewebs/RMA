@@ -35,7 +35,7 @@
   <!-- Wordmark + identity -->
   <text x="142" y="69" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.6" fill="#f5f6f8">RMA</text>
   <text x="242" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="18" font-weight="500" fill="#9aa3b2">by moreweb</text>
-  <text x="143" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#9aa3b2">Open-source command center and remote control for your AI coding agents.</text>
+  <text x="143" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#9aa3b2">Source-available command center and remote control for your AI coding agents.</text>
 
   <!-- Right-aligned engineered spec pills (timeless, zero version-rot, zero shields.io clutter) -->
   <g transform="translate(796 42)">
@@ -45,7 +45,7 @@
     <text x="29" y="19.5" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#f5f6f8">Local-First</text>
 
     <rect x="134" y="0" width="106" height="30" rx="8" fill="#161b26" stroke="#262c38"/>
-    <text x="187" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="500" fill="#9aa3b2">Apache-2.0</text>
+    <text x="187" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="500" fill="#9aa3b2">FSL-1.1-ALv2</text>
 
     <rect x="250" y="0" width="124" height="30" rx="8" fill="#0f241d" stroke="#1f533e"/>
     <text x="312" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#4AD295">E2EE Relay</text>

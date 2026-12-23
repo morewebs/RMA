@@ -1,22 +1,41 @@
 .nc-ring-wrap {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  /* Room for three digits, so Send stays put as the number grows. */
+  min-width: 56px;
+  height: 28px;
+  padding: 0 4px;
+  /* Neutral while there is room. Colour means it is running out. */
+  --ring: var(--text-2);
 }
+
+.nc-ring-wrap[data-level='high'] { --ring: var(--attention); }
+.nc-ring-wrap[data-level='full'] { --ring: var(--red); }
+
+.nc-ring { flex: none; }
+
+.nc-ring-count {
+  color: var(--text-3);
+  font: 500 12px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.nc-ring-wrap[data-level] .nc-ring-count { color: var(--ring); }
 
 .nc-ring-track {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.12);
-  stroke-width: 2;
+  stroke: rgb(var(--ink-rgb) / 16%);
+  stroke-width: 2.5;
 }
 
 .nc-ring-fill {
   fill: none;
-  stroke: var(--green);
-  stroke-width: 2;
-  stroke-linecap: round;
+  stroke: var(--ring);
+  stroke-width: 2.5;
   transform: rotate(-90deg);
   transform-origin: center;
 }
@@ -27,12 +46,10 @@
   right: 0;
   width: 224px;
   padding: 12px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid var(--menu-edge);
   border-radius: 12px;
   background: var(--surface-raised);
-  box-shadow:
-    0 4px 10px rgba(0, 0, 0, 0.32),
-    0 16px 44px rgba(0, 0, 0, 0.44);
+  box-shadow: var(--menu-shadow);
   opacity: 0;
   visibility: hidden;
   transform: translateY(4px);
@@ -74,14 +91,14 @@
   margin-bottom: 10px;
   overflow: hidden;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgb(var(--ink-rgb) / 12%);
 }
 
 .nc-ctx-bar span {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: var(--green);
+  background: var(--ring);
 }
 
 .nc-ctx-row {

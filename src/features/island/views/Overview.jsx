@@ -1,8 +1,10 @@
 import { ArrowUpRight } from '@phosphor-icons/react'
-import { t } from '../../../i18n/index.js'
+import { t, tn } from '../../../i18n/index.js'
 import { slotColour } from '../colours.js'
 import { slotName } from '../model.js'
 import { turnDetail } from '../slots.js'
+import { isOutside, outsideDetail } from '../outside.js'
+import { Counts } from './Changes.jsx'
 import Face from './Face.jsx'
 
 const stateWord = (state) => ({
@@ -12,11 +14,13 @@ const stateWord = (state) => ({
   failed: t('Failed'),
 }[state] ?? t('Nothing running'))
 
-function Card({ slot, prefs, bots, turn, onOpen }) {
+function Card({ slot, prefs, bots, turn, changes, onOpen, onChanges }) {
   const app = slotName(slot.id, bots)
   const bot = slot.id.startsWith('bot:')
   const { chat } = slot
-  const detail = chat && turn?.chatId === chat.id ? turnDetail(turn.chat, chat.status) : null
+  const mine = chat && turn?.chatId === chat.id
+  const outside = isOutside(chat)
+  const detail = !mine ? null : outside ? outsideDetail(turn.items, slot.state === 'working') : turnDetail(turn.chat, chat.status)
   // A turn long over is told by its last words.
   const ended = slot.state === 'idle' ? detail?.final : null
   const line = (slot.state === 'working' && detail?.line) || ended || stateWord(slot.state)
@@ -34,12 +38,19 @@ function Card({ slot, prefs, bots, turn, onOpen }) {
       {chat && (
         <div className="isl-sub">
           <span className={bot ? 'pv' : undefined}>{app}</span>
+          {outside && <> - {t('Outside RMA')}</>}
           {chat.machine && <> - <span className="pv">{chat.machine}</span></>}
         </div>
       )}
       <div className={`isl-step is-${slot.state} pv`}>{line}</div>
       <div className="isl-final">
         {detail?.steps > 0 && <span className="isl-count">{t('Step {step} of {steps}', { step: detail.step, steps: detail.steps })}</span>}
+        {changes?.files > 0 && (
+          <button type="button" className="isl-changed" onClick={onChanges}
+            aria-label={t('Show the changes')} title={t('Show the changes')}>
+            {tn('{count} file changed', '{count} files changed', changes.files)}<Counts added={changes.added} removed={changes.removed} />
+          </button>
+        )}
         {detail?.final && !ended && <span className="isl-said pv">{detail.final}</span>}
       </div>
     </section>
@@ -66,10 +77,10 @@ function Others({ others, prefs, bots, onPress }) {
   )
 }
 
-export default function Overview({ slot, others, prefs, bots, turn, onPress, onOpen, card }) {
+export default function Overview({ slot, others, prefs, bots, turn, changes, onPress, onOpen, onChanges, card }) {
   return (
     <div className="isl-overview">
-      {card || (slot && <Card slot={slot} prefs={prefs} bots={bots} turn={turn} onOpen={onOpen} />)}
+      {card || (slot && <Card slot={slot} prefs={prefs} bots={bots} turn={turn} changes={changes} onOpen={onOpen} onChanges={onChanges} />)}
       {others.length > 0 && <Others others={others} prefs={prefs} bots={bots} onPress={onPress} />}
     </div>
   )

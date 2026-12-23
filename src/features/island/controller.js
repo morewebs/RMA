@@ -106,6 +106,12 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
       emit()
       return opening
     },
+    /** Asked for by its own shortcut: open, or stay open, whatever it was doing. */
+    openNow: act(() => {
+      if (fsm.state === 'open') fsm.cancelTimers()
+      else fsm.forceOpen()
+      if (!inside) fsm.pointerLeft()
+    }),
     setPinned: act((on) => {
       // A waiting request is pinned until it is answered.
       if (held) return

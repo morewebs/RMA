@@ -234,3 +234,12 @@ test('folding by hand ends a hold, so the next one is heard', () => {
   i.ctl.holdOpen(true)
   assert.equal(i.ctl.snapshot().state, 'open')
 })
+
+test('the New chat shortcut opens a folded island, and leaves an open one open', () => {
+  const i = island()
+  i.ctl.openNow()
+  assert.equal(i.ctl.snapshot().state, 'open')
+  assert.notEqual(i.ctl.snapshot().autoFoldDueAt, null)
+  i.ctl.openNow()
+  assert.equal(i.ctl.snapshot().state, 'open')
+})

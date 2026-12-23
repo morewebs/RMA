@@ -104,7 +104,9 @@ test('the header wears the sidebar dot and the sidebar harness mark, one line', 
   assert.match(area, /className=\{`dot dot--\$\{head\.status\}`\}/)
   assert.match(area, /<HarnessMark harness=\{head\.harness\} size=\{16\} \/>/)
   // The title truncates while the controls keep their width.
-  assert.match(area, /<span className=\{head\.chat \? 'split-title pv' : 'split-title'\}>\{head\.title\}<\/span>/)
+  assert.match(area, /head\.chat\s+\? <ChatTitle key=\{chatId\} title=\{head\.title\}/)
+  assert.match(area, /: <span className="split-title">\{head\.title\}<\/span>/)
+  assert.match(source('chat-title.css'), /\.ct-text \{[\s\S]{0,140}text-overflow: ellipsis/)
   assert.match(area, /<span className="split-project pv">\{head\.project\}<\/span>/)
   assert.match(css, /\.split-title \{[\s\S]{0,140}text-overflow: ellipsis/)
   assert.match(css, /\.split-project \{[\s\S]{0,200}text-overflow: ellipsis/)
@@ -127,4 +129,19 @@ test('a pane whose stream is between attempts says reconnecting beside the title
   assert.match(area, /className=\{`dot dot--\$\{head\.status\}`\}/, 'the dot still speaks only for the status')
   const css = source('split.css')
   assert.match(css, /\.split-reconnecting \{[\s\S]{0,160}white-space: nowrap;/)
+})
+
+test('a pane has one bar: the chat inside it draws its controls there', () => {
+  assert.match(area, /<div ref=\{setSlot\} className="split-slot" \/>/)
+  // Undefined outside a split, so a chat on its own draws its own header.
+  assert.match(area, /<PaneSlotContext\.Provider value=\{showHeader \? slot : undefined\}>/)
+  const header = source('ChatHeader.jsx')
+  assert.match(header, /const inPane = paneSlot !== undefined/)
+  assert.match(header, /createPortal\(<>\{meta\}\{actionButtons\}<\/>, paneSlot\)/)
+})
+
+test('a press on the name that never became a drag opens the name for editing', () => {
+  assert.match(area, /const pressedTitle = e\.target\.closest\?\.\('\[data-chat-title\]'\)/)
+  assert.match(area, /if \(!started\) pressedTitle\?\.click\(\)/)
+  assert.match(source('ChatTitle.jsx'), /onPointerDown=\{\(event\) => event\.stopPropagation\(\)\}/)
 })

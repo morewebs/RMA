@@ -41,6 +41,8 @@ pub struct Prefs {
     pub usage_compact: bool,
     /// The App the compact gauge and the folded line speak for.
     pub usage_app: String,
+    /// What each App has left, in the tray's menu.
+    pub usage_tray: bool,
     /// The top centre, or a corner such as `bottom-right`.
     pub position: String,
 }
@@ -62,6 +64,7 @@ pub struct Patch {
     pub usage_open: Option<Vec<String>>,
     pub usage_compact: Option<bool>,
     pub usage_app: Option<String>,
+    pub usage_tray: Option<bool>,
     pub position: Option<String>,
 }
 
@@ -82,6 +85,7 @@ impl Default for Prefs {
             usage_open: Vec::new(),
             usage_compact: false,
             usage_app: "claude".into(),
+            usage_tray: false,
             position: TOP.into(),
         }
     }
@@ -105,6 +109,7 @@ impl Prefs {
             usage_open: patch.usage_open.unwrap_or(kept.usage_open),
             usage_compact: patch.usage_compact.unwrap_or(kept.usage_compact),
             usage_app: patch.usage_app.unwrap_or(kept.usage_app),
+            usage_tray: patch.usage_tray.unwrap_or(kept.usage_tray),
             position: patch.position.unwrap_or(kept.position),
         }
         .normalized()
@@ -162,6 +167,7 @@ impl Prefs {
             usage_open: list(&value["usageOpen"]),
             usage_compact: value["usageCompact"].as_bool(),
             usage_app: text("usageApp"),
+            usage_tray: value["usageTray"].as_bool(),
             position: text("position"),
         })
     }
@@ -250,6 +256,7 @@ mod tests {
             usage_open: Some(vec!["codex".into()]),
             usage_compact: Some(true),
             usage_app: Some("codex".into()),
+            usage_tray: Some(true),
             position: Some("bottom-right".into()),
             ..Patch::default()
         });

@@ -1,11 +1,13 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
+import { CaretDown, CaretRight, Pause, Stop, Trash, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
-import { chatStatus } from './state/reducer.js'
-import AgentAvatar from './AgentAvatar.jsx'
+import { useEscLayer } from './esc-layer.js'
+import { usePrivacyMode } from './privacy.js'
 import MotionFold from './MotionFold.jsx'
-import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
+import WorkerRow from './WorkerRow.jsx'
+import { useRosterOrder } from './use-roster-order.js'
+import { descendantsOf, discardCopy, isAlive, nameOf, teamDot, teamSummary, workerLine } from './team.js'
 import { requestBeside } from './team-placement.js'
 import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
 import './team.css'
@@ -39,9 +41,24 @@ function strayLine(strays) {
 /// dot language, a way into each, and Stop. Shows only for a chat that has
 /// workers. A worker is an ordinary chat - clicking its row opens it beside
 /// this one, where the user can steer, stop or take it over.
-export default function TeamBar({ chat, canAct }) {
+///
+/// On a phone it is a bar in the chat (`floating` false). Everywhere else it is
+/// an island at the chat's right edge, there without being asked for. In a view
+/// with no room beside the text it opens over it instead (`over`), and goes
+/// like a menu. It stays mounted while hidden, so an action's answer is not
+/// lost, and `onReveal` shows it again when that answer needs reading.
+export default function TeamBar({
+  chat, canAct, floating = false, shown = true, over = false, onHide = null, onReveal = null,
+}) {
   const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
-  const [open, setOpen] = useState(true)
+  const privacy = usePrivacyMode()
+  const [folded, setFolded] = useState(false)
+  const open = floating || !folded
+  const card = useRef(null)
+  const reveal = useRef(onReveal)
+  reveal.current = onReveal
+  const hide = useRef(onHide)
+  hide.current = onHide
   // A failure no row owns: one the bar's own Stop all met as a whole.
   const [error, setError] = useState(null)
   // Each row's own outcome: an action on it that failed, or a stop that did
@@ -77,7 +94,22 @@ export default function TeamBar({ chat, canAct }) {
       return next ?? prev
     })
   }, [sessions, notes])
+  // Over the text it goes like any menu: Esc, or a press anywhere else. The
+  // button that opens it answers its own presses.
+  const passing = floating && shown && over && descendantsOf(sessions, chat.id).length > 0
+  useEscLayer(passing, () => hide.current?.({ refocus: true }))
+  useEffect(() => {
+    if (!passing) return undefined
+    const away = (event) => {
+      if (card.current?.contains(event.target) || event.target.closest?.('[data-team-chip]')) return
+      hide.current?.({ refocus: false })
+    }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  }, [passing])
   const members = descendantsOf(sessions, chat.id)
+  const list = useRef(null)
+  const { ordered, release } = useRosterOrder(list, members)
   if (members.length === 0) return null
   // Team actions run on the daemon that runs this chat. A lead on another
   // machine is cleaned there: this computer's copy has no worktree to clean.
@@ -113,6 +145,7 @@ export default function TeamBar({ chat, canAct }) {
       await run()
     } catch (err) {
       setNote(session, errorCopy(err), { whileLive })
+      reveal.current?.()
     }
   }
 
@@ -136,8 +169,10 @@ export default function TeamBar({ chat, canAct }) {
       }
       setNotes(next)
       if (strays.length) setError(strayLine(strays))
+      if (strays.length || Object.keys(next).length) reveal.current?.()
     } catch (err) {
       setError(errorCopy(err))
+      reveal.current?.()
     }
   }
 
@@ -151,10 +186,12 @@ export default function TeamBar({ chat, canAct }) {
     } catch (err) {
       if (!force && err?.code === UNCOMMITTED) {
         setDiscard({ session, changes: Number(err.body?.uncommitted) || 0 })
+        reveal.current?.()
         return
       }
       setDiscard(null)
       setNote(session, errorCopy(err))
+      reveal.current?.()
     }
   }
 
@@ -164,35 +201,48 @@ export default function TeamBar({ chat, canAct }) {
   }
 
   return (
-    <section className="cv-team" aria-label="Workers">
+    <section ref={card} className={`cv-team${floating ? ' cv-team--card' : ''}${over ? ' is-over' : ''}`} aria-label="Workers" hidden={floating && !shown}>
       <div className="cv-team-bar">
-        <button
-          type="button"
-          className="cv-team-head"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-        >
-          {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
-          <span className="cv-team-title">Workers ({members.length})</span>
-          {roll && <span className={`dot dot--${roll}`} />}
-          {summary && <span className="cv-team-summary">{summary}</span>}
-        </button>
+        {floating ? (
+          <div className="cv-team-head">
+            <span className="cv-team-title">Workers</span>
+            <span className="cv-team-count">{members.length}</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="cv-team-head"
+            onClick={() => setFolded(open)}
+            aria-expanded={open}
+          >
+            {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
+            <span className="cv-team-title">Workers</span>
+            <span className="cv-team-count">{members.length}</span>
+            {roll && <span className={`dot dot--${roll}`} />}
+            {summary && <span className="cv-team-summary">{summary}</span>}
+          </button>
+        )}
         {canAct && running.length > 0 && (
           <button
             type="button"
-            className="cv-team-btn"
+            className="cv-team-btn cv-team-stop-all"
             onClick={stopAll}
             title="Stop every worker that is still running - this chat stays up"
           >
-            <Stop size={14} weight="fill" />
+            {!floating && <Stop size={14} weight="fill" aria-hidden="true" />}
             Stop all
+          </button>
+        )}
+        {floating && (
+          <button type="button" className="cv-team-tool" aria-label="Hide workers" title="Hide workers"
+            onClick={() => onHide?.({ refocus: true })}>
+            <X size={14} aria-hidden="true" />
           </button>
         )}
       </div>
       {open && (
-        <div className="cv-team-rows">
-          {members.map(({ session, depth }) => {
-            const branch = session.parent?.worktree_branch
+        <div ref={list} className="cv-team-rows" role="list" onPointerLeave={release} onBlur={release}>
+          {ordered.map(({ session, depth }) => {
             const isWorktree = session.parent?.workspace_mode === 'worktree'
             const isBusy = ['starting', 'working', 'waiting'].includes(session.status)
             const canClean =
@@ -202,103 +252,33 @@ export default function TeamBar({ chat, canAct }) {
               !isBusy &&
               !cleaned.has(session.id) &&
               typeof teamApi?.cleanWorkerWorktree === 'function'
-            const note = noteOf(session)
+            const actions = [
+              canAct && session.status === 'working' && {
+                label: 'Interrupt',
+                title: 'Interrupt current turn (keeps worker alive)',
+                icon: <Pause size={14} weight="fill" aria-hidden="true" />,
+                run: () => act(session, () => interruptChat(session.id)),
+              },
+              canAct && isAlive(session) && {
+                label: 'Stop',
+                title: 'Stop this worker',
+                icon: <Stop size={14} weight="fill" aria-hidden="true" />,
+                run: () => act(session, () => stopChat(session.id), { whileLive: true }),
+              },
+              canClean && {
+                label: 'Clean',
+                title: `${isAlive(session) ? 'Stop this worker and remove its worktree folder' : 'Remove the worktree folder'} (keeps the git branch${session.parent.worktree_branch ? ` ${session.parent.worktree_branch}` : ''})`,
+                icon: <Trash size={14} aria-hidden="true" />,
+                run: (event) => {
+                  asker.current = event.currentTarget
+                  clean(session, false)
+                },
+              },
+            ].filter(Boolean)
             return (
-              <Fragment key={session.id}>
-              <div
-                className="cv-team-row"
-                style={depth > 1 ? { paddingLeft: 6 + (depth - 1) * 16 } : undefined}
-              >
-                <AgentAvatar agent={session} size={22} showAppBadge />
-                <button
-                  type="button"
-                  className="cv-team-name pv"
-                  onClick={() => requestBeside({ from: chat.id, chat: session.id })}
-                  title="Open beside this chat"
-                >
-                  {nameOf(session)}
-                </button>
-                {/* The branch, the state and the actions. They sit on the row in
-                    a wide pane and take the line under the name in a narrow one. */}
-                <div className="cv-team-meta">
-                  {branch && (
-                    <span className="cv-team-branch" title={`Isolated worktree branch ${branch}`}>
-                      <GitBranch size={11} />
-                      <span>{branch}</span>
-                    </span>
-                  )}
-                  {session.status === 'waiting' ? (
-                    // Waiting for the user: the state is the way to what it
-                    // waits on, opened beside this chat at that decision.
-                    <button
-                      type="button"
-                      className="cv-team-state cv-team-state--ask"
-                      onClick={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })}
-                      title="Open this worker at what it is waiting for"
-                    >
-                      <span className={`dot dot--${chatStatus(session.status)}`} />
-                      {stateWord(session.status)}
-                    </button>
-                  ) : (
-                    <span className="cv-team-state">
-                      <span className={`dot dot--${chatStatus(session.status)}`} />
-                      {stateWord(session.status)}
-                    </span>
-                  )}
-                  <div className="cv-team-actions">
-                    {canAct && session.status === 'working' && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={() => act(session, () => interruptChat(session.id))}
-                        title="Interrupt current turn (keeps worker alive)"
-                      >
-                        <Pause size={13} weight="fill" />
-                        Interrupt
-                      </button>
-                    )}
-                    {canAct && isAlive(session) && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={() => act(session, () => stopChat(session.id), { whileLive: true })}
-                        title="Stop this worker"
-                      >
-                        <Stop size={14} weight="fill" />
-                        Stop
-                      </button>
-                    )}
-                    {canClean && (
-                      <button
-                        type="button"
-                        className="cv-team-btn"
-                        onClick={(event) => {
-                          asker.current = event.currentTarget
-                          clean(session, false)
-                        }}
-                        title={
-                          isAlive(session)
-                            ? 'Stop this worker and remove its worktree folder (keeps the git branch)'
-                            : 'Remove the worktree folder (keeps the git branch)'
-                        }
-                      >
-                        <Trash size={13} />
-                        Clean
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              {/* The row's own outcome, in a slot under it that eases open,
-                  so the rows below move down smoothly instead of jumping. */}
-              <MotionFold open={Boolean(note)}>
-                {note && (
-                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 37 + (depth - 1) * 16 } : undefined}>
-                    {note}
-                  </p>
-                )}
-              </MotionFold>
-              </Fragment>
+              <WorkerRow key={session.id} session={session} depth={depth} line={workerLine(session)}
+                actions={actions} note={noteOf(session)} privacy={privacy}
+                onOpen={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })} />
             )
           })}
         </div>
@@ -312,7 +292,10 @@ export default function TeamBar({ chat, canAct }) {
             role="alertdialog"
             aria-label="Discard uncommitted work"
             onKeyDown={(event) => {
-              if (event.key === 'Escape') keep()
+              if (event.key !== 'Escape') return
+              // This Esc answers the question; the card around it stays.
+              event.preventDefault()
+              keep()
             }}
           >
             <DiscardQuestion discard={discard} />

@@ -1,6 +1,6 @@
 // The App's spelling is also the display label, including short names such as xhigh.
 export function effortLabel(tier) {
-  return tier || 'Effort'
+  return tier || 'Default effort'
 }
 
 /**

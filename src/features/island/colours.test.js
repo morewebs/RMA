@@ -25,14 +25,15 @@ test('only changes are stored: the default colour or nothing clears the entry', 
 
 test('ten colours, each at least 3:1 on the island and on the canvas', () => {
   assert.equal(new Set(ISLAND_PALETTE).size, 10)
-  const base = readFileSync(new URL('../../base.css', import.meta.url), 'utf8')
+  // The island is dark in every appearance, so its colours answer to the dark roles.
+  const [dark] = readFileSync(new URL('../../palette.css', import.meta.url), 'utf8').split(':root[data-theme="light"]')
   const light = (hex) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
       .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
   }
   for (const surface of ['rail', 'canvas']) {
-    const back = base.match(new RegExp(`--surface-${surface}: (#[0-9a-fA-F]{6})`))[1]
+    const back = dark.match(new RegExp(`--surface-${surface}: (#[0-9a-fA-F]{6})`))[1]
     for (const colour of ISLAND_PALETTE) assert.ok((light(colour) + 0.05) / (light(back) + 0.05) >= 3, `${colour} on ${surface}`)
   }
 })

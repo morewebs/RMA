@@ -30,8 +30,12 @@ import {
   cycleSlot, islandSlots, openingView, otherSlots, pressSlot, requestFocus, restoreFocus,
   slotByNumber, slotIdOf,
 } from '../slots.js'
-import { appUsage, usageCadence } from '../usage.js'
+import { usageView } from '../../../app-usage.js'
+import { turnChanges } from '../changes.js'
+import { isOutside } from '../outside.js'
+import { appUsage, trayLines, usageCadence } from '../usage.js'
 import { Gauge, UsageCard, UsagePills } from '../views/Usage.jsx'
+import Changes from '../views/Changes.jsx'
 import Compact from '../views/Compact.jsx'
 import Folded from '../views/Folded.jsx'
 import Overview, { Empty } from '../views/Overview.jsx'
@@ -135,6 +139,8 @@ function useIsland() {
   const feed = useRef(null)
   const pointer = useRef(null)
   const shape = useRef(shapeRect('folded'))
+  // The New chat shortcut, heard here and answered by the page.
+  const newChat = useRef(null)
 
   useEffect(() => {
     const next = createIslandFeed({
@@ -164,6 +170,7 @@ function useIsland() {
         listen('island:folded-hover', () => island.wake()),
         listen('island:prefs', (value) => setPrefs(value)),
         listen('island:toggle', () => shell.focus(island.toggle()).catch(() => {})),
+        listen('island:new-chat', () => newChat.current?.()),
         listen('island:screen-changed', () => shell.fitZoom(window.devicePixelRatio).catch(() => {})),
       ])
         // Listening first, so nothing said while the window shows is lost.
@@ -199,7 +206,7 @@ function useIsland() {
   useEffect(() => { if (prefs) island.setPrefs(prefs) }, [island, prefs])
   useEffect(() => { feed.current?.setOpen(view.state === 'open') }, [view.state])
 
-  return { island, view, prefs, setPrefs, chats, bots, accounts, turn, feed, shape }
+  return { island, view, prefs, setPrefs, chats, bots, accounts, turn, feed, shape, newChat }
 }
 
 // The state the page draws. It lags the machine in one direction: the window
@@ -427,7 +434,7 @@ export default function Island() {
   useFontsLanded()
   useMainWindowPrefs()
   useFixedZoom()
-  const { island, view, prefs: stored, setPrefs, chats, bots, accounts, turn, feed, shape } = useIsland()
+  const { island, view, prefs: stored, setPrefs, chats, bots, accounts, turn, feed, shape, newChat } = useIsland()
   const prefs = stored ?? DEFAULT_PREFS
   const [front, setFront] = useState(null)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
@@ -448,19 +455,28 @@ export default function Island() {
   const open = view.state === 'open'
   const busy = slots.some((slot) => slot.state !== 'idle')
   // A card that has gone, or an empty page with work on it, moves on by itself.
-  const shownPage = page === 'request' && !request ? openingView({ request: null, slots })
+  const shownPage = page === 'changes' && !focused?.chat ? 'overview' : page === 'request' && !request ? openingView({ request: null, slots })
     : page === 'empty' && busy ? 'overview' : page
 
   // What the island opens on is decided as it opens.
   const opening = useRef(null)
   opening.current = openingView({ request, slots })
   const dropping = useRef(null)
+  const wantsNew = useRef(false)
+  newChat.current = () => {
+    // Already open, there is no opening to decide it.
+    if (open) setPage('new')
+    else wantsNew.current = true
+    island.openNow()
+  }
   useLayoutEffect(() => {
     // A closed island keeps no page: one left on a typing view would take the
     // keyboard for a moment each time the island opened again.
     if (!open) setPage('empty')
     else {
-      setPage(viewOnOpen({
+      const asked = wantsNew.current
+      wantsNew.current = false
+      setPage(asked ? 'new' : viewOnOpen({
         opening: opening.current, dragging: dropping.current?.isDragging(), holding: dropping.current?.holding(),
       }))
     }
@@ -495,7 +511,12 @@ export default function Island() {
   const wanted = useRef(null)
   const cadence = usageCadence({ ...prefs, foldedStyle: style }, view.state, Boolean(usageCard))
   useEffect(() => { feed.current?.setUsage(cadence) }, [cadence, feed])
-  const watching = open && shownPage === 'overview' ? focused?.chat?.id ?? null : null
+  const tray = prefs.usageTray ? trayLines(usageView(accounts, null)) : []
+  const trayText = tray.join('\n')
+  useEffect(() => {
+    if (hasTauri && stored) shell.trayUsage(trayText ? trayText.split('\n') : []).catch(() => {})
+  }, [trayText, Boolean(stored)])
+  const watching = open && (shownPage === 'overview' || shownPage === 'changes') ? focused?.chat?.id ?? null : null
   useEffect(() => { feed.current?.watchChat(watching) }, [watching, feed])
 
   useEffect(() => {
@@ -512,6 +533,7 @@ export default function Island() {
   const leaveDrop = useCallback(() => {
     setPage((now) => (now === 'drop' ? opening.current : now))
   }, [])
+  const changes = turn && turn.chatId === focused?.chat?.id ? turnChanges(turn.chat) : null
   const drop = useDrop({ island, hushed: quietNow, show: setPage, leave: leaveDrop })
   dropping.current = drop
   // What a start or a sent mail that lands late may still move.
@@ -588,7 +610,7 @@ export default function Island() {
   }, [typingView])
 
   const openChat = useCallback((chatId, popout) => {
-    if (hasTauri) shell.openChat(chatId, Boolean(popout)).catch((error) => console.error('RMA: the chat could not open', error))
+    if (hasTauri) shell.openChat(chatId, Boolean(popout) && !isOutside({ id: chatId })).catch((error) => console.error('RMA: the chat could not open', error))
   }, [])
 
   const blip = () => { if (!quietNow()) playCue('blip')?.catch?.(() => {}) }
@@ -654,6 +676,8 @@ export default function Island() {
         show(slot)
         setPage('overview')
       }
+    } else if (action.kind === 'changes') {
+      setPage(shownPage === 'changes' ? 'overview' : 'changes')
     } else if (action.kind === 'newChat') {
       setDraft(EMPTY_DRAFT)
     } else if (action.kind === 'settings') {
@@ -755,13 +779,16 @@ export default function Island() {
               ) : shownPage === 'quick' ? (
                 <QuickSettings autoFoldSeconds={prefs.autoFoldSeconds} connected={chats.connected}
                   readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />
+              ) : shownPage === 'changes' && chats.connected ? (
+                <Changes changes={changes ?? turnChanges(null)} onBack={() => setPage('overview')} />
               ) : !chats.connected ? (
                 <div className="isl-empty"><span>{headline(chats)}</span></div>
               ) : shownPage === 'empty' && !usageCard && !corner ? (
                 <Empty slots={slots} {...faces} text={headline(chats)} onPress={press}
                   onNewChat={() => setPage('new')} />
               ) : (
-                <Overview slot={focused} others={corner ? [] : others} {...faces} turn={turn} onPress={press} onOpen={openChat}
+                <Overview slot={focused} others={corner ? [] : others} {...faces} turn={turn} changes={changes}
+                  onPress={press} onOpen={openChat} onChanges={() => setPage('changes')}
                   card={usageCard && (
                     <UsageCard app={usageCard} accounts={accounts} slot={focused} {...faces}
                       onClose={() => setUsageCard(null)} />
