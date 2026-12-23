@@ -19,6 +19,7 @@ import {
   X,
   ArrowBendUpLeft,
   ImageSquare,
+  Lightning,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
@@ -49,7 +50,8 @@ import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
-import { EffortSlider, effortLabel } from './EffortPicker.jsx'
+import PermissionIcon from './PermissionIcon.jsx'
+import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
 import { EndpointManagerModal } from './EndpointManager.jsx'
@@ -85,7 +87,7 @@ import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
 import TeamChip from './TeamChip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
-import { WORKERS_VIEW_WIDTH } from './compact-composer.js'
+import { COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
@@ -599,6 +601,8 @@ export default function ChatView({
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
+  const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
+  const compactControls = phone || narrowComposer
   const {
     capabilities,
     capabilitiesFor,
@@ -1653,6 +1657,9 @@ export default function ChatView({
   // send (one process per prompt), or simply send when nothing runs.
   const steerButton = turnOpen ? (INTERRUPT_STEER.has(chat.harness) ? 'Interrupt + send' : 'Steer') : 'Send now'
   const hintSteer = useHint('steer')
+  const hintModel = useHint('pick-model')
+  const hintEffort = useHint('pick-effort')
+  const hintPermission = useHint('pick-permission')
 
   const renderRailItem = (item) => (
     <ComponentBoundary key={item.id} label="Transcript item">
@@ -2109,7 +2116,7 @@ export default function ChatView({
             </div>
           )}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
-          <div className={`cv-foot is-compact-composer${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
+          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
             {attachInput.button}
             <textarea
               ref={inputRef}
@@ -2158,8 +2165,21 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {/* What the options button opens. Each menu draws itself over the page. */}
+            {/* A chat on its own has the room to name each choice. Folded, this
+                still holds the menus, which draw themselves over the page. */}
             <div className="nc-pickers">
+              {!compactControls && <button
+                type="button"
+                className="nc-meta nc-run-app"
+                onClick={togglePicker('harness')}
+                aria-haspopup="listbox"
+                aria-expanded={picker?.kind === 'harness'}
+                data-picker="harness"
+                aria-label={`App: ${harnessText}`}
+                title="Switch App in this chat"
+              >
+                <HarnessMark harness={chat.harness} size={16} />
+              </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
                 groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
@@ -2176,6 +2196,28 @@ export default function ChatView({
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
+              {canChange.model ? (
+                <button
+                  type="button"
+                  className="nc-meta nc-meta--picker"
+                  onClick={togglePicker('model')}
+                  aria-haspopup="listbox"
+                  aria-expanded={picker?.kind === 'model'}
+                  data-picker="model"
+                  data-unset={!chat.model || undefined}
+                  title={hintModel('Model - applies to the next turn')}
+                >
+                  <span className="nc-picker-value">
+                    <span className="nc-control-label">{runModel ?? 'Default model'}</span>
+                  </span>
+                </button>
+              ) : (
+                chat.model && (
+                  <span className="nc-meta nc-static" title={chat.model}>
+                    {modelDisplayName(models, chat.model, chat.harness)}
+                  </span>
+                )
+              )}
               {picker?.kind === 'model' && (
                 <PickerMenu
                   label="Model"
@@ -2202,6 +2244,24 @@ export default function ChatView({
                   }
                 />
               )}
+              {canChange.effort && efforts.length > 0 && (
+                <button
+                  type="button"
+                  className="nc-meta nc-meta--picker"
+                  onClick={toggleEffort}
+                  aria-haspopup="dialog"
+                  aria-expanded={picker?.kind === 'effort'}
+                  data-picker="effort"
+                  title={hintEffort("The app's own effort")}
+                >
+                  <span className="nc-picker-value">
+                    {chat.fast && harness?.fast_supported === true && (
+                      <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
+                    )}
+                    <EffortLabel text={effortLabel(chat.effort)} />
+                  </span>
+                </button>
+              )}
               {canChange.effort && efforts.length > 0 && (picker?.kind === 'effort' || effortLeaving) && (
                 <EffortSlider
                   tiers={efforts}
@@ -2216,6 +2276,27 @@ export default function ChatView({
                   onPickModel={canChange.model ? () => togglePicker('model')() : null}
                   onClose={leaveEffort}
                 />
+              )}
+              {customEndpoints && (chat.endpoint_id || endpoints.length > 0) && (
+                canSwitchEndpoint ? (
+                  <button
+                    type="button"
+                    className="nc-meta"
+                    onClick={togglePicker('endpoint')}
+                    aria-haspopup="listbox"
+                    aria-expanded={picker?.kind === 'endpoint'}
+                    data-picker="endpoint"
+                    title="Which model server this chat runs through - lands when the chat next starts"
+                  >
+                    {chatEndpointName ?? (defaultEndpoint ? `Default (${defaultEndpoint.name})` : 'App provider')}
+                  </button>
+                ) : (
+                  chatEndpointName && (
+                    <span className="nc-meta nc-static" title="The model server this chat runs through">
+                      {chatEndpointName}
+                    </span>
+                  )
+                )
               )}
               {picker?.kind === 'endpoint' && canSwitchEndpoint && (
                 <PickerMenu
@@ -2246,10 +2327,29 @@ export default function ChatView({
                   }
                 />
               )}
+              {permissionItems.length > 0 && (
+                <button
+                  type="button"
+                  className="nc-meta nc-meta--picker"
+                  data-unset={!chat.permissionMode || undefined}
+                  disabled={!canPickPermission}
+                  onClick={togglePicker('permission')}
+                  aria-haspopup="listbox"
+                  aria-expanded={picker?.kind === 'permission'}
+                  aria-label={`${permissionTitle}: ${permissionLabel}`}
+                  data-picker="permission"
+                  title={hintPermission(`${permissionTitle} for the next prompt`)}
+                >
+                  <span className="nc-picker-value">
+                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
+                    <span className="nc-control-label">{permissionLabel}</span>
+                  </span>
+                </button>
+              )}
             </div>
-            {/* One button at every width says what will run: the App's mark and
-                the model. App, model, effort and permission are its menu. */}
-            <ComposerOptions className="nc-compact-run"
+            {/* A split or narrow chat folds them into one button that still says
+                what will run: the App's mark and the model. */}
+            {compactControls && <ComposerOptions className="nc-compact-run"
               label={`Chat options: ${[harnessText, runModel].filter(Boolean).join(', ')}`} title="App, model, effort and permission"
               items={[
                 { label: 'App', hint: harnessText, onSelect: togglePicker('harness') },
@@ -2263,7 +2363,7 @@ export default function ChatView({
               <HarnessMark harness={chat.harness} size={16} />
               <span className="nc-control-label">{runModel ?? harnessText}</span>
               <CaretDown className="nc-picker-caret" size={12} aria-hidden="true" />
-            </ComposerOptions>
+            </ComposerOptions>}
             <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A
