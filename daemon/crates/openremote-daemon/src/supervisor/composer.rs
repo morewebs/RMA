@@ -15,15 +15,15 @@ use openremote_harness::CommandCatalog;
 use serde::Serialize;
 
 use super::{
-    Supervisor, SupervisorError, ToolMoment, ToolPhase, lock_recovering, now_ms, store_error,
-    tells_of_tools,
+    ReadPage, Supervisor, SupervisorError, ToolMoment, ToolPhase, lock_recovering, now_ms,
+    store_error, tells_of_tools,
 };
 
 /// Why a plugin's command or agent is shown but can't be picked.
 const NOT_HERE: &str = "needs a harness that runs plugins";
 
 /// A read-a-chat answer is cut to this many characters, keeping its end.
-const READ_LIMIT: usize = 40_000;
+pub(super) const READ_LIMIT: usize = 40_000;
 
 /// One harness's command list for one workspace, as last asked.
 pub struct CachedCommands {
@@ -550,11 +550,12 @@ impl Supervisor {
     }
 
     /// The read-a-chat tool's answer: a chat this one was pointed at,
-    /// named by its id (or the start of it), condensed to its messages.
+    /// named by its id (or the start of it), a page of its messages.
     pub fn read_mentioned(
         &self,
         reader: &SessionId,
         wanted: &str,
+        page: ReadPage,
     ) -> Result<String, SupervisorError> {
         let session = self.session(reader)?;
         let wanted = wanted.trim().trim_start_matches("chat:");
@@ -571,17 +572,21 @@ impl Supervisor {
                     "this chat was not pointed at {wanted}; the user points a chat at another with @"
                 ))
             })?;
-        self.condensed_chat(&target)
+        let chat = self.session(&target)?;
+        let events = self
+            .with_store(|s| s.events_after(&target, None))
+            .map_err(store_error)?;
+        Ok(super::reading::page(&chat, &events, page, false))
     }
 
-    /// A chat condensed to its messages, as an agent or a plugin with the
-    /// power to read chats is handed it.
+    /// A chat condensed to its messages, as a plugin with the power to read
+    /// chats is handed it.
     pub fn condensed_chat(&self, id: &SessionId) -> Result<String, SupervisorError> {
         let chat = self.session(id)?;
         let events = self
             .with_store(|s| s.events_after(id, None))
             .map_err(store_error)?;
-        Ok(condensed(&chat, &events, None))
+        Ok(condensed(&chat, &events))
     }
 }
 
@@ -896,15 +901,17 @@ fn apply_builtins(view: &mut CommandsView, custom: &BTreeSet<String>) {
     }
 }
 
-/// A chat as the read-a-chat tool hands it to an agent: its name and
-/// harness, then its messages in order, each tool call a one-line note.
-/// A message another agent sent says so. With `tail`, only the last that
-/// many messages (the tool notes between them ride along). Past the limit
-/// the oldest part is cut - the end of a chat is the part an agent
-/// pointed at it most likely needs.
-pub(super) fn condensed(chat: &Session, events: &[Event], tail: Option<usize>) -> String {
+/// A chat as a plugin is handed it: its name and harness, then its messages
+/// in order, each tool call a one-line note. A message another agent sent
+/// says so. Past the limit the oldest part is cut.
+fn condensed(chat: &Session, events: &[Event]) -> String {
+    format!("{}\n{}", chat_line(chat), transcript(events, READ_LIMIT))
+}
+
+/// The line a chat handed to a reader opens with.
+pub(super) fn chat_line(chat: &Session) -> String {
     format!(
-        "Chat \"{}\" ({}{}), id {}\n{}",
+        "Chat \"{}\" ({}{}), id {}",
         chat.title.as_deref().unwrap_or("untitled"),
         chat.harness,
         chat.model
@@ -912,24 +919,18 @@ pub(super) fn condensed(chat: &Session, events: &[Event], tail: Option<usize>) -
             .map(|m| format!(", {m}"))
             .unwrap_or_default(),
         chat.id,
-        transcript(events, tail, READ_LIMIT)
     )
 }
 
 /// A chat's messages in order, each tool call a one-line note, a message
-/// another agent sent saying so. With `tail`, only the last that many
-/// messages. Past `limit` bytes the oldest part is cut - the end of a chat
-/// is the part a reader most likely needs. Empty when there are none.
-pub(super) fn transcript(events: &[Event], tail: Option<usize>, limit: usize) -> String {
-    let mut parts: Vec<String> = transcript_parts(events)
+/// another agent sent saying so. Past `limit` bytes the oldest part is cut -
+/// the end of a chat is the part a reader most likely needs. Empty when there
+/// are none.
+fn transcript(events: &[Event], limit: usize) -> String {
+    let mut body: String = transcript_parts(events)
         .iter()
         .map(TranscriptPart::render)
         .collect();
-    if let Some(tail) = tail.filter(|t| *t > 0) {
-        let from = parts.len().saturating_sub(tail);
-        parts.drain(..from);
-    }
-    let mut body = parts.concat();
     if body.len() > limit {
         let mut cut = body.len() - limit;
         while !body.is_char_boundary(cut) {
@@ -966,6 +967,15 @@ impl TranscriptPart {
 
 /// A chat's messages in order, each with the tool calls that followed it.
 pub(crate) fn transcript_parts(events: &[Event]) -> Vec<TranscriptPart> {
+    parts_by(events, |name, _, _| name.to_string())
+}
+
+/// The same, each call in the words `said` gives it for its name, its input
+/// and its id.
+pub(super) fn parts_by(
+    events: &[Event],
+    said: impl Fn(&str, &serde_json::Value, Option<&str>) -> String,
+) -> Vec<TranscriptPart> {
     let mut parts: Vec<TranscriptPart> = Vec::new();
     for event in events {
         match &event.payload {
@@ -981,15 +991,23 @@ pub(crate) fn transcript_parts(events: &[Event]) -> Vec<TranscriptPart> {
                 text: message.text.trim().to_string(),
                 tools: Vec::new(),
             }),
-            EventPayload::ToolStarted { name, .. } => match parts.last_mut() {
-                Some(last) => last.tools.push(name.clone()),
-                None => parts.push(TranscriptPart {
-                    role: None,
-                    label: String::new(),
-                    text: String::new(),
-                    tools: vec![name.clone()],
-                }),
-            },
+            EventPayload::ToolStarted {
+                name,
+                input,
+                call_id,
+                ..
+            } => {
+                let line = said(name, input, call_id.as_deref());
+                match parts.last_mut() {
+                    Some(last) => last.tools.push(line),
+                    None => parts.push(TranscriptPart {
+                        role: None,
+                        label: String::new(),
+                        text: String::new(),
+                        tools: vec![line],
+                    }),
+                }
+            }
             _ => {}
         }
     }

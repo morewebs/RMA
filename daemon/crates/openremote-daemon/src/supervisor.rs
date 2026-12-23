@@ -38,14 +38,16 @@ mod attention;
 mod carry;
 mod composer;
 mod guards;
+mod reading;
 mod switch_harness;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
+pub use reading::ReadPage;
 mod team;
-pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
+pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -3088,7 +3090,7 @@ impl Supervisor {
             .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
-        match verdict {
+        let sent = match verdict {
             slash::Verdict::Driver { action, args } => {
                 self.run_command_turn(id, entry, action, &args).await
             }
@@ -3096,7 +3098,11 @@ impl Supervisor {
                 self.send_prompt_text(id, entry, text, origin, pictures, held)
                     .await
             }
+        };
+        if steering && sent.is_ok() {
+            self.end_waits_of(id);
         }
+        sent
     }
 
     /// How a message that starts with one of its App's own commands runs
@@ -4971,6 +4977,7 @@ impl Supervisor {
             });
             self.emit_queue(id, queue, session.queue_paused)?;
         }
+        self.wake_waits_of(id);
         self.drain_queue(id).await?;
         self.session(id)
     }
@@ -5261,10 +5268,9 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(
-                queue.drain(..reports).collect(),
-                self.team_settings().compact_tools,
-            )
+            team::one_turn_of(queue.drain(..reports).collect(), &|worker| {
+                self.whole_report(worker)
+            })
         } else {
             queue.remove(0)
         };

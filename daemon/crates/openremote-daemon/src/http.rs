@@ -2553,11 +2553,21 @@ async fn post_title(
     .await
 }
 
+/// Which messages a read of a chat is for; all that fit when it says nothing.
+#[derive(Deserialize, Default)]
+struct MentionQuery {
+    #[serde(default)]
+    tail: Option<usize>,
+    #[serde(default)]
+    before: Option<usize>,
+}
+
 /// The read-a-chat tool's call: a chat this one was pointed at, condensed.
 /// Local only - the MCP server runs on this machine.
 async fn get_mentioned_chat(
     State(app): State<Arc<App>>,
     AxumPath((id, chat)): AxumPath<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<MentionQuery>,
 ) -> Response {
     let Some(reader) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
@@ -2568,7 +2578,11 @@ async fn get_mentioned_chat(
             "Reading other chats is disabled in Direct mode.",
         );
     }
-    match app.supervisor.read_mentioned(&reader, &chat) {
+    let page = crate::supervisor::ReadPage {
+        tail: query.tail,
+        before: query.before,
+    };
+    match app.supervisor.read_mentioned(&reader, &chat, page) {
         Ok(text) => Json(json!({"text": text})).into_response(),
         Err(err) => supervisor_error(err),
     }

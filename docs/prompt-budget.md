@@ -165,7 +165,7 @@ read/write annotations with compact stubs, and `rma_tool_schema` returns any
 full schema on demand. For the team pair it also gives what their listing
 leaves out, at no cost per request (`GET /sessions/{id}/agents/tools?detail=true`):
 what each argument means (`start_id` is the retry key, a wait's `timeout_s`
-runs 1 to 40), what each action does, and the classic tool of each action,
+has its limit), what each action does, and the classic tool of each action,
 asked for by its own name (`agents_spawn`). Refusals, reports and worker briefs name the tools the
 chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
 classic mode. A message's `mode` is `queue` (the default), `steer`, or
@@ -198,10 +198,40 @@ their worker permissions without fetching model catalogs. Pass a single
 `harness` for that App's model and effort catalog. A worker's first brief
 includes only the shared-workspace constraint and applicable team guidance.
 A final report pushed to the lead is at most 4,000 characters, keeping the
-sender and conclusion. Wait divides a 12,000-character excerpt budget
-among the reports it returns. Use `agents_read` for a condensed transcript
-or the worker's chat for the original. Progress notes accept up to 4,000
+sender and conclusion, and one cut short ends with the exact call that gives
+the whole message (`before` and `tail:1`). Wait divides a 12,000-character
+excerpt budget among the reports it returns. Progress notes accept up to 4,000
 characters; explicit `agents_message` handoffs retain their separate limit.
+
+**Waiting for workers costs one line.** A spawn answers that the report arrives
+as a message, so the lead can end its turn. A wait that comes back empty names
+only the workers whose state changed since the lead was last told, failed, or
+wait for the user, then counts the team in one line; `list` has everyone. It
+lasts up to 240 seconds on Claude Code and Codex (Codex is given 670 seconds
+for RMA's server) and 40 on other Apps, by default as long as it may. A
+message queued for the lead or steered into its turn ends it, each message one
+wait only. The server says how long it keeps the request open (`holds_s`); a
+chat still running an older server gets the 40 seconds that one can take.
+
+**Reading a chat starts at its newest message.** `agents_query` `read` (and
+`agents_read`) gives the newest message, with the ones before it only while
+all fit in 2,000 bytes, and at most 8,000 bytes. `tail` asks for a number of
+messages in full, up to 40,000 bytes. `read_chat` gives up to 40,000 bytes as
+before. Both cut between messages, say which ones they gave, and name the
+`before` that gives earlier ones. A tool call is one line: its name with the
+file, the agent's own description of a command or else its program and
+subcommand, the host of an address, and whether it failed. Repeated calls are
+one line, and past ten different ones the earlier are counted. Arguments are
+never given whole, since they can hold secrets. Carried history and plugins
+that read chats get tool names only, as before.
+
+**A worker's diff starts with an overview.** One that fits 12,000 characters is
+given whole. A longer one opens with every changed file and its counts, then
+whole files that fit; `page` gives the next ones and `path` one file or folder
+inside the worker's. Lock files and minified files are only counted unless
+named. For a worker in a shared folder the answer says that it shows everything
+uncommitted there, whoever changed it, and which files the worker's own edit
+tools named.
 
 `browser_snapshot` delivers at most 8,000 UTF-8 bytes of page content
 at once, plus a tab header and untrusted-content wrapper. Pass its returned
@@ -280,16 +310,16 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 642 | 1,433 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,266 | 2,242 | 1,433 |
-| Team lead (has workers, no browser) | 3,725 | 1,190 | 642 | 1,433 |
-| Worker (reports up, no browser) | - | 428 | 366 | - |
-| Worker with sibling messaging | - | 603 | 712 | - |
-| Bot session (interactive) | - | - | 1,271 | - |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 681 | 677 | 1,468 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,281 | 2,277 | 1,468 |
+| Team lead (has workers, no browser) | 3,725 | 1,236 | 677 | 1,468 |
+| Worker (reports up, no browser) | - | 443 | 381 | - |
+| Worker with sibling messaging | - | 618 | 747 | - |
+| Bot session (interactive) | - | - | 1,306 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
-On Pi 1.0.0 and later a plain chat that can start workers is shown 1,341
-tokens (its five entry tools, in full) out of the 2,941 its RMA server lists;
+On Pi 1.0.0 and later a plain chat that can start workers is shown 1,426
+tokens (its five entry tools, in full) out of the 3,026 its RMA server lists;
 Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on

@@ -210,6 +210,56 @@ async fn a_wait_takes_the_report_and_nothing_is_queued_for_it() {
     assert!(after["queue"].is_null(), "{after}");
 }
 
+/// The user's queued message is not kept behind a lead's long wait.
+#[tokio::test]
+async fn a_message_queued_for_the_lead_ends_its_wait() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-lead-busy", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (error, text) = tool(
+        &daemon,
+        &lead,
+        "agents_spawn",
+        json!({"harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!error, "{text}");
+    assert!(text.contains("End your turn"), "{text}");
+    until_status(&daemon, &spawned(&text), &["working"]).await;
+
+    let started = std::time::Instant::now();
+    let queue = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let queued = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/queue"),
+            Some(json!({"request_id": "t-lead-queue", "text": "one more thing"})),
+        )
+        .await;
+        assert_eq!(queued.status, 200, "raw: {}", queued.raw);
+    };
+    let ((error, answer), ()) = tokio::join!(
+        tool(&daemon, &lead, "agents_wait", json!({"timeout_s": 40})),
+        queue
+    );
+    assert!(!error, "{answer}");
+    assert!(answer.contains("a message is queued for you"), "{answer}");
+    assert!(answer.contains("1 working"), "{answer}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+}
+
 #[tokio::test]
 async fn the_users_limits_and_the_team_boundary_hold() {
     let daemon = start_daemon(&[]).await;
@@ -501,7 +551,8 @@ async fn discovery_and_unsolicited_reports_are_compact_but_details_remain_availa
         report.chars().count()
     );
     assert!(
-        report.contains("final conclusion") && report.contains("agents_query(action:\"read\")"),
+        report.contains("final conclusion")
+            && report.contains("agents_query(action:\"read\", agent:"),
         "{report}"
     );
     assert!(!report.contains("EARLY DATA"));
@@ -509,9 +560,10 @@ async fn discovery_and_unsolicited_reports_are_compact_but_details_remain_availa
         &daemon,
         &lead,
         "agents_read",
-        json!({"agent": worker, "tail": 1}),
+        json!({"agent": worker, "before": 3, "tail": 1}),
     )
     .await;
+    assert!(report.contains("before:3, tail:1"), "{report}");
     assert!(!error && detail.contains("EARLY DATA") && detail.contains("final conclusion"));
 }
 
@@ -3478,7 +3530,7 @@ async fn the_schema_lookup_gives_the_details_the_compact_team_tools_leave_out() 
     assert!(act.contains("agents_spawn"), "{act}");
     let (err, query) = lookup(3, "agents_query").await;
     assert!(!err, "{query}");
-    assert!(query.contains("1 to 40"), "{query}");
+    assert!(query.contains("240 on Claude Code and Codex"), "{query}");
     let (err, spawn) = lookup(4, "agents_spawn").await;
     assert!(!err, "{spawn}");
     assert!(spawn.contains("Retry key"), "{spawn}");

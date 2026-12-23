@@ -604,11 +604,13 @@ fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
 fn tool() -> Value {
     json!({
         "name": "read_chat",
-        "description": "Read an OpenRemote chat the user @-mentioned in this chat (shown as @chat, its title and id): its messages, oldest first.",
+        "description": "Read an OpenRemote chat the user @-mentioned in this chat (shown as @chat, its title and id): its messages, newest page first.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "chat": {"type": "string", "description": "Chat id, or its first 6+ characters."}
+                "chat": {"type": "string", "description": "Chat id, or its first 6+ characters."},
+                "tail": {"type": "integer"},
+                "before": {"type": "integer"}
             },
             "required": ["chat"],
         },
@@ -699,8 +701,14 @@ async fn agents_call(config: &Config, token: &str, params: &Value) -> Value {
 async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -> Value {
     // Longer than the daemon's own wait on the browser, so the daemon's
     // answer (even "the browser didn't answer in time") is what arrives;
-    // a plugin tool may take up to ten minutes.
-    let wait = if kind == "plugins" { 660 } else { 75 };
+    // a plugin tool may take up to ten minutes, and a wait for a worker four.
+    let wait = if kind == "plugins" {
+        660
+    } else if waits_for_workers(params) {
+        275
+    } else {
+        75
+    };
     call_daemon_within(
         config,
         token,
@@ -709,6 +717,19 @@ async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -
         std::time::Duration::from_secs(wait),
     )
     .await
+}
+
+/// Whether a call is a wait for workers, which the daemon answers only once
+/// there is something to say or its own limit for the chat's App is up.
+fn waits_for_workers(params: &Value) -> bool {
+    match params.get("name").and_then(Value::as_str) {
+        Some("agents_wait") => true,
+        Some("agents_query") => params
+            .pointer("/arguments/action")
+            .and_then(Value::as_str)
+            .is_some_and(|action| action.trim() == "wait"),
+        _ => false,
+    }
 }
 
 async fn call_daemon_within(
@@ -724,10 +745,13 @@ async fn call_daemon_within(
         encode(&config.session)
     );
     let bearer = format!("Bearer {token}");
-    let body = json!({
+    let mut body = json!({
         "name": params.get("name").cloned().unwrap_or(Value::Null),
         "arguments": params.get("arguments").cloned().unwrap_or_else(|| json!({})),
     });
+    if waits_for_workers(params) {
+        body["holds_s"] = json!(limit.as_secs());
+    }
     let body = serde_json::to_vec(&body).expect("a call serializes");
     let http = &config.http;
     match http
@@ -791,11 +815,22 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let Some(chat) = params.pointer("/arguments/chat").and_then(Value::as_str) else {
         return failure("read_chat needs the chat's id");
     };
+    let asked: Vec<String> = ["tail", "before"]
+        .iter()
+        .filter_map(|key| {
+            let value = params.pointer(&format!("/arguments/{key}"))?;
+            let number = value
+                .as_u64()
+                .or_else(|| value.as_str()?.trim().parse().ok())?;
+            Some(format!("{key}={number}"))
+        })
+        .collect();
     let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/mentions/{}",
+        "http://127.0.0.1:{}/sessions/{}/mentions/{}?{}",
         config.port(),
         encode(&config.session),
-        encode(chat)
+        encode(chat),
+        asked.join("&")
     );
     let bearer = format!("Bearer {token}");
     let http = &config.http;
@@ -1189,7 +1224,7 @@ mod tests {
         assert!(browsing <= 2_500, "{browsing}");
         assert!(lead <= 800, "{lead}");
         assert!(worker <= 500, "{worker}");
-        assert!(worker_sideways <= 750, "{worker_sideways}");
+        assert!(worker_sideways <= 775, "{worker_sideways}");
         assert!(bot_session <= 1_400, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
         assert!(on_demand <= 2_000, "{on_demand}");
@@ -1405,6 +1440,22 @@ mod tests {
             "/sessions/s1/plugins/tools?full=true",
         ] {
             assert!(asked.iter().any(|p| p == path), "{path} in {asked:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_wait_for_workers_is_held_past_the_usual_limit() {
+        let call =
+            |name: &str, action: &str| json!({"name": name, "arguments": {"action": action}});
+        assert!(waits_for_workers(&call("agents_query", "wait")));
+        assert!(waits_for_workers(&json!({"name": "agents_wait"})));
+        for other in [
+            call("agents_query", "list"),
+            call("agents_act", "spawn"),
+            call("browser_wait", "wait"),
+            json!({"name": "agents_query"}),
+        ] {
+            assert!(!waits_for_workers(&other), "{other}");
         }
     }
 

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::supervisor::{Offer, SpawnRequest, Supervisor};
+use crate::supervisor::{DiffAsk, Offer, ReadPage, SpawnRequest, Supervisor};
 
 /// Which chats a tool is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,14 +115,15 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_read",
-        description: "What one of your workers did: its messages in order, each tool call as one line (long ones keep their end). tail 1 is its latest message, its report.",
+        description: "What one of your workers did: its newest message, and the number to pass as before for earlier ones. Each tool call is one line.",
         reads: true,
         group: Group::Manage,
         schema: || {
             object(
                 json!({
                     "agent": agent_prop(),
-                    "tail": {"type": "integer", "description": "Only its last this-many messages."},
+                    "tail": {"type": "integer", "description": "This many messages, whole; 0 for all that fit."},
+                    "before": {"type": "integer", "description": "The messages before this number."},
                 }),
                 &["agent"],
             )
@@ -130,13 +131,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_wait",
-        description: "Wait for a worker to finish or send a note (answers with its report), or for timeout_s seconds, then says where each stands. Reports also reach you by themselves, so wait only when you have nothing else to do.",
+        description: "Wait for a worker to finish or send a note (answers with its report), or for timeout_s seconds, then says what changed. A message for you ends it too. Reports also reach you by themselves, so ending your turn is as good.",
         reads: true,
         group: Group::Manage,
         schema: || {
             object(
                 json!({
-                    "timeout_s": {"type": "integer", "description": "1 to 40; default 30."},
+                    "timeout_s": {"type": "integer", "description": "Default and most: 240 on Claude Code and Codex, 40 on other Apps."},
                     "agent": {"type": "string", "description": "Only this worker's id."},
                     "wait_mode": {"type": "string", "enum": ["any", "all"]},
                 }),
@@ -217,7 +218,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     (
         "agents_query",
         "diff",
-        "A worker's git status and diff, against its worktree's base when it has one; stat gives the summary only.",
+        "A worker's changes against its worktree's base, or everything uncommitted in a folder it shares. A long diff starts with the list of files; page gives the next part, path one file or folder, stat the list only.",
     ),
     (
         "agents_query",
@@ -279,6 +280,15 @@ pub(crate) fn how_to(compact: bool, action: &str) -> Option<String> {
     Some(classic.into())
 }
 
+/// The same call with more arguments, in the words of the pair.
+pub(crate) fn how_to_with(compact: bool, action: &str, arguments: &str) -> Option<String> {
+    let call = how_to(compact, action)?;
+    Some(match call.strip_suffix(')') {
+        Some(open) => format!("{open}, {arguments})"),
+        None => format!("{call}({arguments})"),
+    })
+}
+
 pub const COMPACT_TOOLS: &[Tool] = &[
     Tool {
         name: "agents_query",
@@ -292,9 +302,12 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "harness": {"type": "string"},
                     "agent": {"type": "string"},
                     "tail": {"type": "integer"},
+                    "before": {"type": "integer"},
                     "timeout_s": {"type": "integer"},
                     "wait_mode": {"type": "string", "enum": ["any", "all"]},
                     "stat": {"type": "boolean"},
+                    "path": {"type": "string"},
+                    "page": {"type": "integer"},
                 }),
                 &["action"],
             )
@@ -501,6 +514,22 @@ fn error_result(text: &str) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": true})
 }
 
+/// A whole number, also one an App sent as text.
+fn number_arg(args: &Value, key: &str) -> Option<usize> {
+    let value = args.get(key)?;
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .map(|n| n as usize)
+}
+
+fn page_arg(args: &Value) -> ReadPage {
+    ReadPage {
+        tail: number_arg(args, "tail"),
+        before: number_arg(args, "before"),
+    }
+}
+
 fn text_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::to_string)
 }
@@ -509,13 +538,15 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 /// refusal is an error result the agent reads, never a failed request.
 ///
 /// `outside_turn` is for a call that is not the agent's own: one a script
-/// or a person at a terminal makes for the chat (`rma-cli team`).
+/// or a person at a terminal makes for the chat (`rma-cli team`). `holds_s` is
+/// how long the one asking keeps its request open, when it says.
 pub async fn call(
     supervisor: &Arc<Supervisor>,
     caller: &SessionId,
     name: &str,
     args: &Value,
     outside_turn: bool,
+    holds_s: Option<u64>,
 ) -> Value {
     if !supervisor.team_settings().tools {
         return error_result("Team tools are turned off in Settings > Agents.");
@@ -534,11 +565,7 @@ pub async fn call(
                 }
                 "list" => supervisor.team_list(caller),
                 "read" => match need("agent") {
-                    Ok(agent) => supervisor.team_read(
-                        caller,
-                        &agent,
-                        args.get("tail").and_then(Value::as_u64).map(|t| t as usize),
-                    ),
+                    Ok(agent) => supervisor.team_read(caller, &agent, page_arg(args)),
                     Err(e) => Err(e),
                 },
                 "wait" => {
@@ -547,7 +574,11 @@ pub async fn call(
                     supervisor
                         .team_wait(
                             caller,
-                            args.get("timeout_s").and_then(Value::as_u64),
+                            Some(supervisor.wait_seconds(
+                                caller,
+                                args.get("timeout_s").and_then(Value::as_u64),
+                                holds_s,
+                            )),
                             agent.as_deref(),
                             wait_mode.as_deref(),
                             outside_turn,
@@ -556,8 +587,12 @@ pub async fn call(
                 }
                 "diff" => match need("agent") {
                     Ok(agent) => {
-                        let stat = args.get("stat").and_then(Value::as_bool).unwrap_or(false);
-                        supervisor.team_diff(caller, &agent, stat).await
+                        let ask = DiffAsk {
+                            stat: args.get("stat").and_then(Value::as_bool).unwrap_or(false),
+                            path: text_arg(args, "path"),
+                            page: number_arg(args, "page"),
+                        };
+                        supervisor.team_diff(caller, &agent, ask).await
                     }
                     Err(e) => Err(e),
                 },
@@ -647,11 +682,7 @@ pub async fn call(
         }
         "agents_list" => supervisor.team_list(caller),
         "agents_read" => match need("agent") {
-            Ok(agent) => supervisor.team_read(
-                caller,
-                &agent,
-                args.get("tail").and_then(Value::as_u64).map(|t| t as usize),
-            ),
+            Ok(agent) => supervisor.team_read(caller, &agent, page_arg(args)),
             Err(e) => Err(e),
         },
         "agents_wait" => {
@@ -660,7 +691,11 @@ pub async fn call(
             supervisor
                 .team_wait(
                     caller,
-                    args.get("timeout_s").and_then(Value::as_u64),
+                    Some(supervisor.wait_seconds(
+                        caller,
+                        args.get("timeout_s").and_then(Value::as_u64),
+                        holds_s,
+                    )),
                     agent.as_deref(),
                     wait_mode.as_deref(),
                     outside_turn,
@@ -771,6 +806,10 @@ struct CallBody {
     /// a terminal or a script).
     #[serde(default)]
     outside_turn: bool,
+    /// How long, in seconds, the caller keeps this request open: a wait may
+    /// then take longer than one an older client would give up on.
+    #[serde(default)]
+    holds_s: Option<u64>,
 }
 
 /// One of a chat's team tools (OpenRemote's MCP server calls this for the
@@ -797,6 +836,7 @@ async fn call_tool(
             &body.name,
             &body.arguments,
             body.outside_turn,
+            body.holds_s,
         )
         .await,
     )
@@ -862,6 +902,10 @@ async fn stop_team(
 struct DiffQuery {
     #[serde(default)]
     stat: bool,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    page: Option<usize>,
 }
 
 async fn diff_worker(
@@ -872,7 +916,12 @@ async fn diff_worker(
     let (Some(lead), Some(worker)) = (SessionId::parse(&id), SessionId::parse(&worker_id)) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    match app.supervisor.worker_diff(&lead, &worker, query.stat).await {
+    let ask = DiffAsk {
+        stat: query.stat,
+        path: query.path,
+        page: query.page,
+    };
+    match app.supervisor.worker_diff(&lead, &worker, ask).await {
         Ok(value) => Json(value).into_response(),
         Err(err) => bad(StatusCode::CONFLICT, &err.to_string()),
     }

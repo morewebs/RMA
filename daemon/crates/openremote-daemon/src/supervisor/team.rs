@@ -16,17 +16,20 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use openremote_core::{
-    EventPayload, Harness, MessageRole, Origin, ParentLink, QueuedMessage, Session, SessionId,
-    SessionStatus, TurnOutcome, now_ms, title_from,
+    Harness, Origin, ParentLink, QueuedMessage, Session, SessionId, SessionStatus, TurnOutcome,
+    now_ms, title_from,
 };
 use openremote_harness::{DriverEvent, ModelDescriptor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 
-use super::{Supervisor, SupervisorError, lock_recovering};
+use super::{ReadPage, Supervisor, SupervisorError, lock_recovering};
 
+mod diff;
 mod worktrees;
+
+pub use diff::DiffAsk;
 
 /// A final report pushed into the lead's conversation. The original
 /// message stays in the worker transcript.
@@ -42,18 +45,19 @@ const QUEUED_PER_SENDER: usize = 3;
 const BRIEF_LIMIT: usize = 30_000;
 /// Mid-way notes closer than this are refused: each one can wake an idle lead.
 const NOTE_GAP: Duration = Duration::from_secs(15);
-/// A wait answers within this, by default and at most (pi and codex time an
-/// MCP call out at 60 seconds).
-const WAIT_DEFAULT: u64 = 30;
-const WAIT_MAX: u64 = 40;
+/// The longest one wait may take, in seconds: `WAIT_LONG` where the App is
+/// known to hold a tool call that long, else `WAIT_SHORT`, since some Apps
+/// give a call up after 60.
+const WAIT_LONG: u64 = 240;
+const WAIT_SHORT: u64 = 40;
+/// What a caller's own limit on a request leaves for the answer to arrive.
+const WAIT_MARGIN: u64 = 15;
 /// How long a harness's model list is trusted.
 const MODELS_FRESH: Duration = Duration::from_secs(600);
 const MODELS_PATIENCE: Duration = Duration::from_secs(8);
 
 /// Reports buffered per lead during a short coalescing burst.
 const COALESCE_WINDOW: Duration = Duration::from_millis(120);
-/// Maximum characters returned by `team_diff`.
-const DIFF_LIMIT: usize = 12_000;
 /// Maximum characters of changed-files summary appended to a completion report.
 const REPORT_DIFF_LIMIT: usize = 1_000;
 /// Maximum length of an idempotency `start_id`.
@@ -299,7 +303,11 @@ pub(super) fn joins_a_batch(message: &QueuedMessage) -> bool {
 /// Reports queued one after another, sent to the lead as one message: one
 /// turn reads them all. Each keeps its own line saying whose it is, cut to
 /// its share of what a wait would hand over.
-pub(super) fn one_turn_of(reports: Vec<QueuedMessage>, compact: bool) -> QueuedMessage {
+/// `whole` gives the line that ends one cut short, for the worker it is from.
+pub(super) fn one_turn_of(
+    reports: Vec<QueuedMessage>,
+    whole: &dyn Fn(&SessionId) -> String,
+) -> QueuedMessage {
     let count = reports.len();
     let mut workers: Vec<(SessionId, String)> = Vec::new();
     for origin in reports.iter().filter_map(|m| m.origin.as_ref()) {
@@ -320,7 +328,14 @@ pub(super) fn one_turn_of(reports: Vec<QueuedMessage>, compact: bool) -> QueuedM
     };
     let body = reports
         .iter()
-        .map(|m| excerpt(&m.text, per_report, compact))
+        .map(|m| {
+            excerpt(&m.text, per_report, || {
+                m.origin
+                    .as_ref()
+                    .map(|o| whole(&o.chat))
+                    .unwrap_or_default()
+            })
+        })
         .collect::<Vec<_>>()
         .join("\n\n---\n\n");
     let first = reports.first();
@@ -362,6 +377,12 @@ struct Book {
     reports_due: HashMap<SessionId, u32>,
     /// The last turn of each worker whose end its App reported.
     closed: HashMap<SessionId, u64>,
+    /// The state each worker had when its lead was last told of it, by lead.
+    told: HashMap<SessionId, HashMap<SessionId, &'static str>>,
+    /// The messages in a lead's queue that a wait has already ended for.
+    noticed: HashMap<SessionId, HashSet<String>>,
+    /// Messages put into the running turn of a lead with a wait in flight.
+    steered: HashMap<SessionId, u64>,
 }
 
 /// What a harness said about its models, and when.
@@ -718,31 +739,38 @@ pub fn state_word(status: SessionStatus) -> &'static str {
 /// The line a shortened note ends with.
 const NOTE_HINT: &str = "\n[Shortened; ask the worker for the omitted details.]";
 
-/// The line a shortened report ends with, naming the read the lead is
-/// listed (`compact`: `agents_query`, else `agents_read`).
-fn read_hint(compact: bool) -> String {
-    let read = crate::team::how_to(compact, "read").unwrap_or_default();
-    format!("\n[Shortened; use {read} for the worker transcript.]")
+/// How every line that ends a shortened text begins.
+const SHORTENED: &str = "\n[Shortened; ";
+
+/// The line a shortened report ends with: the exact read that gives the
+/// message it was cut from, by the tool the lead is listed (`compact`:
+/// `agents_query`, else `agents_read`).
+fn read_hint(compact: bool, worker: &SessionId, message: Option<usize>) -> String {
+    let at = message
+        .map(|number| format!(", before:{}, tail:1", number + 1))
+        .unwrap_or_default();
+    let read = crate::team::how_to_with(compact, "read", &format!("agent:\"{worker}\"{at}"))
+        .unwrap_or_default();
+    format!("{SHORTENED}{read} has it whole.]")
 }
 
 /// Keep the sender and the end, where a conclusion is. A wait can shorten
-/// a report already excerpted for delivery, without repeating the read hint.
-fn excerpt(text: &str, limit: usize, compact: bool) -> String {
+/// a report already excerpted for delivery: it keeps the line that one ended
+/// with, which names the message it came from.
+fn excerpt(text: &str, limit: usize, whole: impl FnOnce() -> String) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }
     let (head, body) = text.split_once('\n').unwrap_or(("", text));
-    let hint = if head.starts_with("Note from ") {
-        NOTE_HINT.to_string()
-    } else {
-        read_hint(compact)
-    };
     let body = body.trim_start();
-    // A hint from an earlier cut, in either mode, is not said twice.
-    let body = [NOTE_HINT.to_string(), read_hint(true), read_hint(false)]
-        .iter()
-        .find_map(|earlier| body.strip_suffix(earlier.as_str()))
-        .unwrap_or(body);
+    let earlier = body
+        .rfind(SHORTENED)
+        .filter(|at| body.ends_with(']') && !body[at + 1..].contains('\n'));
+    let (body, hint) = match earlier {
+        Some(at) => (&body[..at], body[at..].to_string()),
+        None if head.starts_with("Note from ") => (body, NOTE_HINT.to_string()),
+        None => (body, whole()),
+    };
     let keep = limit.saturating_sub(head.chars().count() + hint.chars().count() + 1);
     let start = body
         .char_indices()
@@ -751,13 +779,6 @@ fn excerpt(text: &str, limit: usize, compact: bool) -> String {
         .map_or(0, |(i, _)| i);
     let tail = if keep == 0 { "" } else { &body[start..] };
     format!("{head}\n{tail}{hint}")
-}
-
-fn wait_excerpts(reports: &[Pending], compact: bool) -> impl Iterator<Item = String> + '_ {
-    let per_report = (WAIT_EXCERPTS / reports.len().max(1)).min(REPORT_EXCERPT);
-    reports
-        .iter()
-        .map(move |pending| excerpt(&pending.text, per_report, compact))
 }
 
 /// One short line, for a title or a status.
@@ -1081,6 +1102,16 @@ impl Supervisor {
         }
     }
 
+    /// What a spawn answer says of the report to come, so that a lead with
+    /// nothing else to do ends its turn rather than polls.
+    fn report_ahead(&self, lead: &SessionId) -> &'static str {
+        if self.session(lead).is_ok_and(|s| s.queue_paused) {
+            "Your own queue is held, so its report stays there until the user releases it. Wait for the worker if you need the report now."
+        } else {
+            "Its report reaches you as a message when it finishes. End your turn if you have nothing else to do."
+        }
+    }
+
     /// The answer for a start asked for again whose worker already exists.
     fn replay_answer(&self, existing: &Session) -> String {
         let mode = existing
@@ -1118,7 +1149,13 @@ impl Supervisor {
                 name_of(existing),
                 state_word(existing.status)
             ));
-        } else if !existing.status.is_alive() {
+        } else if existing.status.is_alive() {
+            if existing.status != SessionStatus::Idle {
+                if let Some(parent) = existing.parent.as_ref() {
+                    answer["next"] = json!(self.report_ahead(&parent.chat));
+                }
+            }
+        } else {
             let resume = resume
                 .map(|resume| format!("Resume it with {resume}, or use"))
                 .unwrap_or_else(|| "Use".into());
@@ -1187,6 +1224,7 @@ impl Supervisor {
         if !notes.is_empty() {
             answer["note"] = json!(notes.join(" "));
         }
+        answer["next"] = json!(self.report_ahead(caller));
         let mut starting = answer.clone();
         starting["status"] = json!("starting");
         starting["note"] = json!(
@@ -1579,19 +1617,21 @@ impl Supervisor {
             out.push("You have no workers.".into());
         } else {
             out.push("Your workers:".into());
-            for member in team {
+            for member in &team {
                 out.push(self.member_line(member, &tree, depth));
             }
         }
+        self.states_told(caller, &team);
         Ok(out.join("\n"))
     }
 
-    /// `agents_read`: what one of the caller's workers did.
+    /// `agents_read`: what one of the caller's workers did, a page at a time
+    /// from its newest message back.
     pub fn team_read(
         &self,
         caller: &SessionId,
         agent: &str,
-        tail: Option<usize>,
+        page: ReadPage,
     ) -> Result<String, String> {
         self.live_caller(caller)?;
         let settings = self.team_settings();
@@ -1600,18 +1640,38 @@ impl Supervisor {
         let events = self
             .with_store(|s| s.events_after(&member.id, None))
             .map_err(|e| e.to_string())?;
-        // The same condensed chat the read-a-chat tool gives, with the
-        // worker's state ahead of it.
+        // The same pages the read-a-chat tool gives, shorter when no number
+        // of messages is named, with the worker's state ahead of them.
         Ok(format!(
             "{} - {}
 {}",
             self.harness_name(&member.harness),
             state_word(member.status),
-            super::composer::condensed(member, &events, tail)
+            super::reading::page(member, &events, page, true)
         ))
     }
 
-    /// `agents_wait`: until targeted worker(s) report or the time is up.
+    /// How long a wait for `caller` takes: what was asked, within what its App
+    /// holds a tool call for and what the one asking holds its request for
+    /// (`holds_s`; one that does not say is an older client, which gives up
+    /// sooner). By default as long as it may, since a report or a message for
+    /// the lead ends it at once.
+    pub fn wait_seconds(
+        &self,
+        caller: &SessionId,
+        asked: Option<u64>,
+        holds_s: Option<u64>,
+    ) -> u64 {
+        let app = self
+            .session(caller)
+            .map_or(WAIT_SHORT, |lead| longest_wait(&lead.harness));
+        let held = holds_s.map_or(WAIT_SHORT, |held| held.saturating_sub(WAIT_MARGIN));
+        let most = app.min(held).max(1);
+        asked.unwrap_or(most).clamp(1, most)
+    }
+
+    /// `agents_wait`: until targeted worker(s) report, a message comes for the
+    /// lead, or the time is up. `timeout_s` is what `wait_seconds` answered.
     pub async fn team_wait(
         self: &Arc<Self>,
         caller: &SessionId,
@@ -1657,7 +1717,7 @@ impl Supervisor {
                 return Err("wait_mode must be \"any\" or \"all\".".into());
             }
         }
-        let timeout = Duration::from_secs(timeout_s.unwrap_or(WAIT_DEFAULT).clamp(1, WAIT_MAX));
+        let timeout = Duration::from_secs(timeout_s.unwrap_or(WAIT_SHORT).clamp(1, WAIT_LONG));
         // A targeted worker is still at it, or its turn has ended and its
         // report is being put together (it reads the worker's worktree
         // first, which on a big repository takes a while).
@@ -1685,6 +1745,7 @@ impl Supervisor {
         // From here on a report for this lead comes to this wait, and what
         // the wait takes goes back to the lead if no answer carries it.
         let mut guard = WaitGuard::new(self, *caller);
+        let steered = self.steered_into(caller);
         // What already waits: reports queued behind this very turn, and
         // failures nobody queued.
         guard.hold(self.take_queued_reports(caller, &team).await);
@@ -1755,6 +1816,21 @@ impl Supervisor {
                     .then(|| "None of your targeted workers has a turn running any more.".into());
                 return Ok(self.wait_answer(caller, guard.hand_over(), note));
             }
+            // A message for the lead is not kept waiting behind its own wait.
+            if in_a_turn {
+                let note = if self.steered_into(caller) != steered {
+                    Some("This wait ended early: a new message for you follows this answer.")
+                } else if self.new_in_queue(caller) {
+                    Some(
+                        "This wait ended early: a message is queued for you and reaches you when your turn ends.",
+                    )
+                } else {
+                    None
+                };
+                if let Some(note) = note {
+                    return Ok(self.wait_answer(caller, guard.hand_over(), Some(note.into())));
+                }
+            }
             let now = Instant::now();
             if now >= deadline {
                 let note = if guard.held.is_empty() {
@@ -1778,7 +1854,7 @@ impl Supervisor {
                         )
                     } else {
                         format!(
-                            "Nothing new in {} seconds{due}. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
+                            "Nothing new in {} seconds{due}. Wait again, or end your turn: reports reach you as messages.",
                             timeout.as_secs()
                         )
                     })
@@ -2194,12 +2270,13 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Inspect git status and diff for a worker (against its worktree base when isolated).
+    /// What a worker changed: against its worktree's base when it has one,
+    /// else everything uncommitted in the folder it shares.
     pub async fn team_diff(
         &self,
         caller: &SessionId,
         agent: &str,
-        stat_only: bool,
+        ask: DiffAsk,
     ) -> Result<String, String> {
         self.known_caller(caller)?;
         let settings = self.team_settings();
@@ -2209,10 +2286,33 @@ impl Supervisor {
         let Some(ws) = worker_tree(&data_dir, &target) else {
             return Err(format!("\"{}\" has no workspace folder.", name_of(&target)));
         };
-        let parent = target.parent.as_ref();
-        let branch = parent.and_then(|p| p.worktree_branch.as_deref());
-        let base = parent.and_then(|p| p.worktree_base.as_deref());
-        render_worker_diff(&name_of(&target), &ws, branch, base, stat_only).await
+        self.diff_of(&target, &ws, &ask).await
+    }
+
+    async fn diff_of(&self, worker: &Session, ws: &Path, ask: &DiffAsk) -> Result<String, String> {
+        let parent = worker.parent.as_ref();
+        // In a shared folder git cannot say whose a change is; the worker's
+        // own edit calls say some of it.
+        let shared = parent.is_none_or(|p| p.workspace_mode.as_deref() != Some("worktree"));
+        let edited = if shared {
+            let events = self
+                .with_store(|s| s.events_after(&worker.id, None))
+                .map_err(|e| e.to_string())?;
+            Some(super::reading::edited_files(worker, &events))
+        } else {
+            None
+        };
+        diff::render(
+            &diff::Changes {
+                title: &name_of(worker),
+                ws,
+                branch: parent.and_then(|p| p.worktree_branch.as_deref()),
+                base: parent.and_then(|p| p.worktree_base.as_deref()),
+                edited,
+            },
+            ask,
+        )
+        .await
     }
 
     /// Remove a finished worker's isolated git worktree after verifying ownership and path bounds.
@@ -2433,7 +2533,7 @@ impl Supervisor {
         &self,
         lead: &SessionId,
         worker: &SessionId,
-        stat_only: bool,
+        ask: DiffAsk,
     ) -> Result<Value, SupervisorError> {
         let tree = Tree::new(self.sessions());
         let settings = self.team_settings();
@@ -2445,10 +2545,12 @@ impl Supervisor {
         let ws = worker_tree(&data_dir, &member).ok_or_else(|| {
             SupervisorError::Conflict("This worker has no workspace folder.".into())
         })?;
-        let parent = member.parent.as_ref();
-        let branch = parent.and_then(|p| p.worktree_branch.as_deref());
-        let base = parent.and_then(|p| p.worktree_base.as_deref());
-        let text = render_worker_diff(&name_of(&member), &ws, branch, base, stat_only)
+        let branch = member
+            .parent
+            .as_ref()
+            .and_then(|p| p.worktree_branch.as_deref());
+        let text = self
+            .diff_of(&member, &ws, &ask)
             .await
             .map_err(SupervisorError::Conflict)?;
         Ok(json!({
@@ -2875,7 +2977,8 @@ impl Supervisor {
             End::Died { reason, .. } => ("failed".to_string(), Some(reason.clone()), true),
             End::Stopped { .. } => ("was stopped before it finished".to_string(), None, false),
         };
-        let last = self.last_assistant_text(id, turn);
+        let compact = self.team_settings().compact_tools;
+        let last = self.last_reply(id, Some(turn));
         let mut head = format!(
             "Report from your worker \"{}\" ({}, id {}): {word}",
             name_of(&worker),
@@ -2892,8 +2995,8 @@ impl Supervisor {
             head.push_str(" Investigate the failure or ask the user rather than blindly retrying.");
         }
         let body = last
-            .as_deref()
-            .map(str::trim)
+            .as_ref()
+            .map(|(_, text)| text.trim())
             .unwrap_or("(it left no final message)");
         let mut full_body = body.to_string();
         if parent.workspace_mode.as_deref() == Some("worktree") {
@@ -2903,7 +3006,10 @@ impl Supervisor {
                 let data_dir = self.with_store(|s| s.dir().to_path_buf());
                 let ws = &worktree_top(&data_dir, ws);
                 let branch_label = parent.worktree_branch.as_deref().unwrap_or("worktree");
-                match git_worktree_summary(ws, base).await {
+                let more = crate::team::how_to_with(compact, "diff", &format!("agent:\"{id}\""))
+                    .map(|diff| format!("\n[Cut here; {diff} has the rest.]"))
+                    .unwrap_or_else(|| "\n[Cut here.]".into());
+                match git_worktree_summary(ws, base, &more).await {
                     Ok(Some(summary)) => full_body.push_str(&format!(
                         "\n\nWorktree changes ({branch_label}):\n{summary}"
                     )),
@@ -2924,11 +3030,9 @@ impl Supervisor {
             Pending {
                 from: *id,
                 title: name_of(&worker),
-                text: excerpt(
-                    &format!("{head}\n\n{full_body}"),
-                    REPORT_EXCERPT,
-                    self.team_settings().compact_tools,
-                ),
+                text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT, || {
+                    read_hint(compact, id, last.as_ref().map(|(number, _)| *number))
+                }),
                 queueable: true,
                 note: false,
             },
@@ -2936,22 +3040,75 @@ impl Supervisor {
         .await;
     }
 
-    /// The last thing a chat's agent said in a turn.
-    fn last_assistant_text(&self, id: &SessionId, turn: u64) -> Option<String> {
+    /// The last thing a chat's agent said, in a turn when one is named, with
+    /// the number a read gives that message.
+    fn last_reply(&self, id: &SessionId, turn: Option<u64>) -> Option<(usize, String)> {
         let events = self.with_store(|s| s.events_after(id, None)).ok()?;
-        events
+        super::reading::last_reply(&events, turn)
+    }
+
+    /// The line that ends a worker's report cut short after it was delivered.
+    pub(super) fn whole_report(&self, worker: &SessionId) -> String {
+        let message = self.last_reply(worker, None).map(|(number, _)| number);
+        read_hint(self.team_settings().compact_tools, worker, message)
+    }
+
+    /// Look again, now, at what the waits of a lead wait for.
+    pub(super) fn wake_waits_of(&self, lead: &SessionId) {
+        if let Some(notify) = lock_recovering(&self.team.book).notifiers.get(lead) {
+            notify.notify_waiters();
+        }
+    }
+
+    /// A message went into a lead's running turn: its waits end, so that the
+    /// lead reads it now and not once they run out.
+    pub(super) fn end_waits_of(&self, lead: &SessionId) {
+        {
+            let mut book = lock_recovering(&self.team.book);
+            if !book.waiting.contains_key(lead) {
+                return;
+            }
+            *book.steered.entry(*lead).or_insert(0) += 1;
+        }
+        self.wake_waits_of(lead);
+    }
+
+    fn steered_into(&self, lead: &SessionId) -> u64 {
+        lock_recovering(&self.team.book)
+            .steered
+            .get(lead)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether a message waits in a lead's queue that no wait has ended for
+    /// yet. Its own workers' reports are what a wait is for, and a held queue
+    /// sends nothing on when the turn ends. Each message ends one wait only,
+    /// so a lead can still wait for its workers with one queued behind it.
+    fn new_in_queue(&self, lead: &SessionId) -> bool {
+        let Ok(session) = self.session(lead) else {
+            return false;
+        };
+        if session.queue_paused || session.queue.is_empty() {
+            return false;
+        }
+        let tree = Tree::new(self.sessions());
+        let team: HashSet<SessionId> = tree.descendants(lead).iter().map(|s| s.id).collect();
+        let waiting: HashSet<String> = session
+            .queue
             .into_iter()
-            .rev()
-            .find_map(|event| match event.payload {
-                EventPayload::MessageAdded { message }
-                    if message.role == MessageRole::Assistant
-                        && message.turn == turn
-                        && !message.text.trim().is_empty() =>
-                {
-                    Some(message.text)
-                }
-                _ => None,
+            .filter(|m| {
+                !m.origin
+                    .as_ref()
+                    .is_some_and(|o| o.report && team.contains(&o.chat))
             })
+            .map(|m| m.id)
+            .collect();
+        let mut book = lock_recovering(&self.team.book);
+        let seen = book.noticed.entry(*lead).or_default();
+        let new = waiting.iter().any(|id| !seen.contains(id));
+        *seen = waiting;
+        new
     }
 
     /// Hand a report to a lead: to the wait it has running, else queued
@@ -3088,6 +3245,11 @@ impl Supervisor {
         book.coalesce_queue.remove(id);
         book.reports_due.remove(id);
         book.closed.remove(id);
+        book.told.remove(id);
+        book.noticed.remove(id);
+        for states in book.told.values_mut() {
+            states.remove(id);
+        }
         if !book.waiting.contains_key(id) {
             book.notifiers.remove(id);
         }
@@ -3192,26 +3354,76 @@ impl Supervisor {
         self.queue_reports(lead, queueable).await;
     }
 
-    /// What a wait answers: the reports it holds (cut short), then where
-    /// the team stands.
+    /// The lead has just been told where these workers stand.
+    fn states_told(&self, lead: &SessionId, team: &[&Session]) {
+        let states = team
+            .iter()
+            .map(|member| (member.id, state_word(member.status)))
+            .collect();
+        lock_recovering(&self.team.book).told.insert(*lead, states);
+    }
+
+    /// What a wait answers: the reports it holds (cut short), the workers
+    /// whose state the lead does not know or has to see to, and one line that
+    /// counts the rest. `agents_list` has the whole team.
     fn wait_answer(&self, caller: &SessionId, got: Vec<Pending>, note: Option<String>) -> String {
         let tree = Tree::new(self.sessions());
         let depth = tree.depth(caller);
         let mut out = Vec::new();
-        if got.is_empty() {
-            if let Some(note) = note {
-                out.push(note);
-            }
-        } else {
+        if !got.is_empty() {
+            let per_report = (WAIT_EXCERPTS / got.len()).min(REPORT_EXCERPT);
             out.push(format!("{} report(s):", got.len()));
-            out.extend(wait_excerpts(&got, self.team_settings().compact_tools));
+            out.extend(got.iter().map(|pending| {
+                excerpt(&pending.text, per_report, || {
+                    self.whole_report(&pending.from)
+                })
+            }));
         }
         let team = tree.descendants(caller);
-        if !team.is_empty() {
-            out.push("Your workers now:".into());
-            for member in team {
-                out.push(self.member_line(member, &tree, depth));
+        let told = lock_recovering(&self.team.book)
+            .told
+            .get(caller)
+            .cloned()
+            .unwrap_or_default();
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        let mut news = Vec::new();
+        for member in &team {
+            let word = state_word(member.status);
+            match counts.iter_mut().find(|(counted, _)| *counted == word) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((word, 1)),
             }
+            // A worker not spoken of since it was started is at work, as its
+            // spawn answer said.
+            let changed = told.get(&member.id).copied().unwrap_or("working") != word;
+            let needs_someone = matches!(
+                member.status,
+                SessionStatus::Failed | SessionStatus::Waiting
+            );
+            let reported = got.iter().any(|p| p.from == member.id && !p.note);
+            if needs_someone || (changed && !reported) {
+                news.push(self.member_line(member, &tree, depth));
+            }
+        }
+        self.states_told(caller, &team);
+        let mut last = note.unwrap_or_default();
+        if !counts.is_empty() {
+            let counted: Vec<String> = counts
+                .iter()
+                .map(|(word, n)| format!("{n} {word}"))
+                .collect();
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(&format!("Your workers: {}.", counted.join(", ")));
+        }
+        if !news.is_empty() {
+            out.push(news.join("\n"));
+        }
+        if !last.is_empty() {
+            // The reason a wait came back empty is read first.
+            let at = if got.is_empty() { 0 } else { out.len() };
+            out.insert(at, last);
         }
         out.join("\n\n")
     }
@@ -3539,6 +3751,7 @@ impl Drop for WaitGuard {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     book.waiting.remove(&self.lead);
+                    book.steered.remove(&self.lead);
                 }
             }
             if !held.is_empty() {
@@ -3568,6 +3781,15 @@ fn ago(ms: i64) -> String {
         0..=59 => format!("{seconds} s ago"),
         60..=3599 => format!("{} min ago", seconds / 60),
         _ => format!("{} h ago", seconds / 3600),
+    }
+}
+
+/// How long one wait may take on an App. Claude Code sets no short limit on a
+/// tool call, and Codex is given 670 seconds for RMA's own server.
+fn longest_wait(harness: &str) -> u64 {
+    match harness {
+        "claude" | "codex" => WAIT_LONG,
+        _ => WAIT_SHORT,
     }
 }
 
@@ -4439,13 +4661,20 @@ async fn scratch_index(ws: &Path) -> Option<ScratchIndex> {
     Some(scratch)
 }
 
-/// `git diff` of a folder against `base`, new files included.
-async fn diff_against(ws: &Path, base: &str, stat_only: bool) -> Result<String, String> {
-    let mut args = vec!["diff"];
-    if stat_only {
-        args.push("--stat");
-    }
+/// `git diff` of a folder against `base`, new files included, with the
+/// options given and only for `paths` when there are any.
+async fn diff_against(
+    ws: &Path,
+    base: &str,
+    options: &[&str],
+    paths: &[String],
+) -> Result<String, String> {
+    // Names as they are, not in git's quoted octal.
+    let mut args = vec!["-c", "core.quotePath=false", "diff"];
+    args.extend(options);
     args.push(base);
+    args.push("--");
+    args.extend(paths.iter().map(String::as_str));
     if let Some(scratch) = scratch_index(ws).await {
         let os_args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
         let shown = run_git_with(ws, &os_args, &[("GIT_INDEX_FILE", scratch.0.as_os_str())]).await;
@@ -4458,13 +4687,18 @@ async fn diff_against(ws: &Path, base: &str, stat_only: bool) -> Result<String, 
 
 /// What a worker changed in its worktree, for its report: `None` when
 /// nothing did, and an error when git could not say.
-async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Result<Option<String>, String> {
+/// `more` ends one that was cut.
+async fn git_worktree_summary(
+    wt_path: &Path,
+    base_sha: &str,
+    more: &str,
+) -> Result<Option<String>, String> {
     if !wt_path.is_dir() {
         return Ok(None);
     }
     let status =
         run_git_in_worktree(wt_path, &["status", "--short", "--untracked-files=normal"]).await?;
-    let diff_stat = diff_against(wt_path, base_sha, true).await?;
+    let diff_stat = diff_against(wt_path, base_sha, &["--stat"], &[]).await?;
     let commits =
         run_git_in_worktree(wt_path, &["log", "--oneline", &format!("{base_sha}..HEAD")]).await?;
     let mut parts = Vec::new();
@@ -4481,71 +4715,13 @@ async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Result<Option<S
     if parts.is_empty() {
         return Ok(None);
     }
-    Ok(Some(cap_chars(
-        &parts.join("\n"),
-        REPORT_DIFF_LIMIT,
-        "\n[Truncated; use agents_query(action:\"diff\") for more.]",
-    )))
-}
-
-async fn render_worker_diff(
-    title: &str,
-    ws: &Path,
-    branch: Option<&str>,
-    base_sha: Option<&str>,
-    stat_only: bool,
-) -> Result<String, String> {
-    if !ws.is_dir() {
-        return Err(format!(
-            "Workspace {} for \"{title}\" no longer exists on disk.",
-            ws.display()
-        ));
-    }
-    if crate::git_place::place(ws).is_none() {
-        return Err(format!(
-            "Workspace {} for \"{title}\" is not a git repository.",
-            ws.display()
-        ));
-    }
-    let status = run_git_str(ws, &["status", "--short"]).await?;
-    let mut sections = Vec::new();
-    if let Some(b) = branch {
-        sections.push(format!(
-            "Worker \"{title}\" on branch {b} ({}):",
-            ws.display()
-        ));
-    } else {
-        sections.push(format!("Worker \"{title}\" ({}):", ws.display()));
-    }
-    if !status.trim().is_empty() {
-        sections.push(format!("Status:\n{}", status.trim_end()));
-    }
-    let base = base_sha.unwrap_or("HEAD");
-    if let Some(b_sha) = base_sha {
-        if let Ok(commits) = run_git_str(ws, &["log", "--oneline", &format!("{b_sha}..HEAD")]).await
-        {
-            if !commits.trim().is_empty() {
-                sections.push(format!("Commits:\n{}", commits.trim_end()));
-            }
-        }
-    }
-    let diff = diff_against(ws, base, stat_only).await?;
-    if !diff.trim().is_empty() {
-        sections.push(format!("Diff:\n{}", diff.trim_end()));
-    }
-    if status.trim().is_empty() && diff.trim().is_empty() && sections.len() == 1 {
-        sections.push("No uncommitted or committed changes against base.".into());
-    }
-    Ok(cap_chars(
-        &sections.join("\n\n"),
-        DIFF_LIMIT,
-        "\n\n[Diff truncated at 12,000 characters.]",
-    ))
+    Ok(Some(cap_chars(&parts.join("\n"), REPORT_DIFF_LIMIT, more)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openremote_core::EventPayload;
 
     #[test]
     fn a_workers_brief_has_no_runs_of_spaces() {
@@ -4619,7 +4795,7 @@ Do the thing."
             let refusals = [
                 children_limit(4, &settings),
                 team_limit(8, &settings),
-                read_hint(compact),
+                read_hint(compact, &SessionId::new(), Some(3)),
             ];
             for (text, offer) in
                 std::iter::once((&brief, worker)).chain(refusals.iter().map(|r| (r, lead)))
@@ -4796,7 +4972,7 @@ Do the thing."
         git_sync(&repo, &["config", "status.showUntrackedFiles", "no"]);
         std::fs::write(top.join("new.txt"), "work\n").unwrap();
         assert_eq!(unsaved_work(&top).await.unwrap().uncommitted, 1);
-        let summary = git_worktree_summary(&top, "HEAD").await.unwrap();
+        let summary = git_worktree_summary(&top, "HEAD", "").await.unwrap();
         assert!(summary.is_some_and(|s| s.contains("new.txt")));
     }
 
@@ -4854,7 +5030,11 @@ Do the thing."
         // A folder git cannot read may hold anything: not known, never empty.
         let top = a_worktree(data.path(), "w-count001");
         assert!(unsaved_work(&top).await.is_err());
-        assert!(git_worktree_summary(&top, &"0".repeat(40)).await.is_err());
+        assert!(
+            git_worktree_summary(&top, &"0".repeat(40), "")
+                .await
+                .is_err()
+        );
     }
 
     /// The names of the worktrees git keeps a record of in `repo`.
@@ -5435,7 +5615,7 @@ Do the thing."
                 item(alpha, "Alpha", "the first finding"),
                 item(beta, "Beta", "the second finding"),
             ],
-            true,
+            &|_| String::new(),
         );
         assert!(
             both.text.starts_with("Reports from 2 workers:"),
@@ -5452,7 +5632,7 @@ Do the thing."
                 item(alpha, "Alpha", "first"),
                 item(alpha, "Alpha", "second"),
             ],
-            true,
+            &|_| String::new(),
         );
         assert!(
             twice
@@ -5499,21 +5679,28 @@ Do the thing."
     fn a_report_keeps_its_first_line_and_the_end_of_its_body() {
         let body = format!("{}\nthe conclusion", "x".repeat(200));
         let text = format!("Report from your worker \"w\":\n\n{body}");
-        let cut = excerpt(&text, 120, false);
-        assert!(cut.chars().count() <= 120);
+        let worker = SessionId::new();
+        let hint = |compact, message| move || read_hint(compact, &worker, message);
+        let cut = excerpt(&text, 230, hint(false, Some(4)));
+        assert!(cut.chars().count() <= 230);
         assert!(cut.starts_with("Report from your worker"));
         assert!(cut.contains("the conclusion"));
-        assert!(cut.contains("agents_read"));
-        assert_eq!(excerpt(&cut, 110, false).matches("agents_read").count(), 1);
-        assert_eq!(excerpt("short", 40, false), "short");
-        // The hint names the read the lead is listed, and a later cut in
-        // the other mode does not add a second one.
-        let compact = excerpt(&text, 120, true);
+        // The hint is the call that gives the very message, by the tool the
+        // lead is listed.
+        let read = format!("agents_read(agent:\"{worker}\", before:5, tail:1)");
+        assert!(cut.contains(&read), "{cut}");
+        assert_eq!(excerpt("short", 40, hint(false, None)), "short");
+        let compact = excerpt(&text, 240, hint(true, None));
         assert!(
-            compact.ends_with("use agents_query(action:\"read\") for the worker transcript.]"),
+            compact.ends_with(&format!(
+                "agents_query(action:\"read\", agent:\"{worker}\") has it whole.]"
+            )),
             "{compact}"
         );
-        assert_eq!(excerpt(&cut, 110, true).matches("[Shortened").count(), 1);
+        // A later cut keeps the line of the first: it knew the message.
+        let again = excerpt(&cut, 200, hint(true, None));
+        assert_eq!(again.matches("[Shortened").count(), 1);
+        assert!(again.contains(&read), "{again}");
     }
 
     #[test]
@@ -5559,6 +5746,174 @@ Do the thing."
             "{answer}"
         );
         assert!(answer.contains("held"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_wait_is_one_short_line_that_names_only_what_changed() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        let alpha = a_chat(&supervisor, "Alpha", "working", Some(lead));
+        a_chat(&supervisor, "Beta", "working", Some(lead));
+        let wait = || async {
+            supervisor
+                .team_wait(&lead, Some(1), None, None, false)
+                .await
+                .expect("a wait")
+        };
+        let said = wait().await;
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.starts_with("Nothing new in 1 seconds"), "{said}");
+        assert!(said.ends_with("Your workers: 2 working."), "{said}");
+        assert!(!said.contains("Alpha"), "{said}");
+        // One the user stopped sends no report here: it is named once.
+        set_status(&supervisor, &alpha, SessionStatus::Stopped);
+        let said = wait().await;
+        assert!(said.contains("Alpha") && !said.contains("Beta"), "{said}");
+        assert!(said.contains("1 working"), "{said}");
+        assert!(!wait().await.contains("Alpha"));
+        // One that needs someone is named every time.
+        set_status(&supervisor, &alpha, SessionStatus::Failed);
+        assert!(wait().await.contains("Alpha"));
+        assert!(wait().await.contains("Alpha"));
+        // The list still has everyone.
+        let list = supervisor.team_list(&lead).expect("a list");
+        assert!(list.contains("Alpha") && list.contains("Beta"), "{list}");
+    }
+
+    fn queue(supervisor: &Supervisor, chat: &SessionId, ids: &[&str], paused: bool) {
+        let queue = ids
+            .iter()
+            .map(|id| QueuedMessage {
+                id: id.to_string(),
+                text: "from the user".into(),
+                at: 1,
+                origin: None,
+                images: Vec::new(),
+            })
+            .collect();
+        supervisor.emit_queue(chat, queue, paused).expect("a queue");
+    }
+
+    #[tokio::test]
+    async fn a_message_for_the_lead_ends_its_wait_once() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Busy", "working", Some(lead));
+        let wait = a_wait(&supervisor, lead, 200, false).await;
+        queue(&supervisor, &lead, &["one"], false);
+        supervisor.wake_waits_of(&lead);
+        let said = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("the wait ended early")
+            .expect("the wait ran")
+            .expect("an answer");
+        assert!(said.contains("a message is queued for you"), "{said}");
+        // The same message does not end the next one.
+        let said = supervisor
+            .team_wait(&lead, Some(1), None, None, false)
+            .await
+            .expect("a wait");
+        assert!(said.starts_with("Nothing new"), "{said}");
+        // One put into the running turn does.
+        let wait = a_wait(&supervisor, lead, 200, false).await;
+        supervisor.end_waits_of(&lead);
+        let said = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("the wait ended early")
+            .expect("the wait ran")
+            .expect("an answer");
+        assert!(said.contains("follows this answer"), "{said}");
+        assert!(lock_recovering(&supervisor.team.book).steered.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_held_queue_and_a_terminals_wait_are_not_cut_short() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Busy", "working", Some(lead));
+        queue(&supervisor, &lead, &["one"], true);
+        for outside in [false, true] {
+            let said = supervisor
+                .team_wait(&lead, Some(1), None, None, outside)
+                .await
+                .expect("a wait");
+            assert!(said.starts_with("Nothing new"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_wait_is_as_long_as_the_app_and_the_caller_hold_it() {
+        let supervisor = a_supervisor();
+        let claude = a_chat(&supervisor, "Lead", "idle", None);
+        let long = |asked, holds| supervisor.wait_seconds(&claude, asked, holds);
+        assert_eq!(long(None, Some(275)), 240);
+        assert_eq!(long(Some(900), Some(275)), 240);
+        assert_eq!(long(Some(5), Some(275)), 5);
+        assert_eq!(long(Some(0), Some(275)), 1);
+        // An older client does not say, and gives up sooner.
+        assert_eq!(long(None, None), 40);
+        assert_eq!(long(Some(240), None), 40);
+        assert_eq!(longest_wait("codex"), 240);
+        for other in ["pi", "opencode", "grok", "agy", "someone-elses"] {
+            assert_eq!(longest_wait(other), 40, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_spawn_answer_says_how_the_report_arrives() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        let ahead = supervisor.report_ahead(&lead);
+        assert!(ahead.contains("reaches you as a message"), "{ahead}");
+        assert!(ahead.contains("End your turn"), "{ahead}");
+        queue(&supervisor, &lead, &["one"], true);
+        let held = supervisor.report_ahead(&lead);
+        assert!(
+            held.contains("held") && !held.contains("End your turn"),
+            "{held}"
+        );
+    }
+
+    #[test]
+    fn a_shortened_report_names_the_read_that_gives_it_whole() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "idle", Some(lead));
+        let message = |role: &str, text: &str| {
+            serde_json::from_value::<EventPayload>(json!({
+                "type": "message.added",
+                "message": {
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "role": role,
+                    "text": text,
+                    "turn": 1,
+                },
+            }))
+            .expect("a message")
+        };
+        let report = format!("OPENING {} CONCLUSION", "x".repeat(9_000));
+        supervisor
+            .emit_all(
+                &worker,
+                vec![
+                    message("user", "the brief"),
+                    message("assistant", &report),
+                    message("user", "and one more thing"),
+                ],
+            )
+            .expect("messages");
+        let hint = supervisor.whole_report(&worker);
+        assert!(hint.contains("before:3, tail:1"), "{hint}");
+        let page = ReadPage {
+            tail: Some(1),
+            before: Some(3),
+        };
+        let whole = supervisor
+            .team_read(&lead, &worker.to_string(), page)
+            .expect("a read");
+        assert!(whole.contains(&report));
+        assert!(!whole.contains("the brief") && !whole.contains("one more thing"));
+        assert!(whole.contains("For earlier ones, read again with before:2."));
     }
 
     /// A chat that may change nothing - plan mode, or a scheduled Look

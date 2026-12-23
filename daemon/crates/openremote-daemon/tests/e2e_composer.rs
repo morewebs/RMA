@@ -363,6 +363,19 @@ async fn a_chat_reads_only_the_chats_it_was_pointed_at() {
         read.raw
     );
 
+    // A page of it: its first message only.
+    let page = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{reader}/mentions/{first}?tail=1&before=2"),
+        None,
+    )
+    .await;
+    assert_eq!(page.status, 200, "{}", page.raw);
+    let text = page.body["text"].as_str().unwrap();
+    assert!(text.contains("[Message 1 of "), "{text}");
+    assert!(text.contains("remember the word kumquat"), "{text}");
+
     // The chat's harness was handed the read-a-chat server.
     let argv = std::fs::read_to_string(ws.path().join("fixture-claude-argv")).unwrap();
     assert!(argv.contains("mcp-chat"), "{argv}");
