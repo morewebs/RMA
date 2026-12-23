@@ -196,10 +196,10 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
     format!("{kept}…")
 }
 
-/// Serialize a JSON value to pretty text capped at `max_bytes`, preserving valid
+/// Serialize a JSON value to compact text capped at `max_bytes`, preserving valid
 /// UTF-8 and appending a clear truncation notice when bounded.
 pub fn format_bounded_json(value: &Value, max_bytes: usize) -> String {
-    let raw = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
+    let raw = value.to_string();
     if raw.len() <= max_bytes {
         return raw;
     }

@@ -1875,6 +1875,66 @@ async fn mcp_a_retried_prompt_reads_the_turn_the_first_call_started() {
     assert_eq!(answer["wait"]["settled"], true, "{text}");
     assert_eq!(answer["wait"]["timed_out"], false, "{text}");
     assert_eq!(answer["wait"]["outcome"], "success", "{text}");
+    assert_eq!(answer["wait"]["reply"], "Done the thing.", "{text}");
+}
+
+/// A list names chats without their whole records, and a read opens with the
+/// chat's own few fields; both give everything when asked.
+#[tokio::test]
+async fn mcp_lists_and_reads_are_compact_and_full_on_request() {
+    let (port, _) = start_mock_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+    let calls = [
+        json!({"name": "rma_list_chats", "arguments": {"limit": 1}}),
+        json!({"name": "rma_read_chat", "arguments": {"chat_id": CHAT_1}}),
+        json!({"name": "rma_read_chat", "arguments": {"chat_id": CHAT_1, "raw": true}}),
+    ];
+    let input: String = calls
+        .iter()
+        .enumerate()
+        .map(|(id, call)| {
+            let request =
+                json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": call});
+            format!("{request}\n")
+        })
+        .collect();
+    let mut output = Vec::new();
+    serve_streams(
+        BufReader::new(input.as_bytes()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    let answers: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let reply: Value = serde_json::from_str(line).unwrap();
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(!text.contains('\n'), "compact JSON: {text}");
+            serde_json::from_str(text).unwrap()
+        })
+        .collect();
+    assert_eq!(answers[0]["count"], 1);
+    assert!(answers[0]["total"].as_u64().unwrap() > 1, "{}", answers[0]);
+    let row = answers[0]["chats"][0].as_object().unwrap();
+    assert!(row.contains_key("id") && row.contains_key("status"));
+    assert_eq!(answers[1]["session"]["id"], CHAT_1);
+    assert_eq!(answers[1]["messages"][1]["text"], "hello world");
+    assert_eq!(answers[1]["pending_decisions"][0]["id"], DECISION_1);
+    assert_eq!(answers[2]["events"].as_array().unwrap().len(), 7);
 }
 
 #[tokio::test]

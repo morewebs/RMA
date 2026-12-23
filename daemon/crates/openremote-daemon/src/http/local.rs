@@ -81,57 +81,6 @@ pub(super) async fn post_daemon_shutdown(
         .into_response()
 }
 
-// ---- Local bounded chat history read (works for both private and synced chats) ----
-
-const LOCAL_HISTORY_BYTES: usize = 4 * 1024 * 1024;
-
-#[derive(Deserialize, Default)]
-pub(super) struct HistoryQuery {
-    #[serde(default)]
-    from: u64,
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-pub(super) async fn get_session_history(
-    State(app): State<Arc<App>>,
-    AxumPath(id): AxumPath<String>,
-    axum::extract::Query(query): axum::extract::Query<HistoryQuery>,
-) -> Response {
-    let Some(session_id) = SessionId::parse(&id) else {
-        return error(StatusCode::BAD_REQUEST, "bad session id");
-    };
-    let session = match app.supervisor.session(&session_id) {
-        Ok(session) => session,
-        Err(err) => return supervisor_error(err),
-    };
-    let (lines, head) = {
-        let store = crate::supervisor::lock_recovering(&app.store);
-        store
-            .raw_range(&session_id, query.from, LOCAL_HISTORY_BYTES)
-            .unwrap_or_default()
-    };
-    let mut events: Vec<Value> = lines
-        .iter()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
-    if let Some(limit) = query.limit {
-        let capped = limit.clamp(1, 2000);
-        if events.len() > capped {
-            let drain_end = events.len() - capped;
-            events.drain(..drain_end);
-        }
-    }
-    let decisions = app.supervisor.decisions(&session_id);
-    Json(json!({
-        "session": session,
-        "head": head,
-        "events": events,
-        "decisions": decisions,
-    }))
-    .into_response()
-}
-
 // ---- Local redacted diagnostics & state backup (local only) ----
 
 pub(super) async fn get_diagnostics(State(app): State<Arc<App>>) -> Response {

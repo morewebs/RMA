@@ -23,6 +23,7 @@ use crate::supervisor::SupervisorError;
 
 mod automations;
 mod endpoints;
+mod history;
 mod local;
 mod mcp_servers;
 mod native_chats;
@@ -30,6 +31,7 @@ mod projects;
 
 use automations::*;
 use endpoints::*;
+use history::*;
 use local::*;
 use mcp_servers::*;
 use projects::*;

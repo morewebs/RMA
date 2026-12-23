@@ -2165,6 +2165,37 @@ impl Store {
         Ok((out, head))
     }
 
+    /// The newest raw log lines, about `max_bytes` of them (always at least
+    /// one when there is one), oldest first, and the head: what a reader who
+    /// names no place to start is given.
+    pub fn raw_tail(
+        &self,
+        session_id: &SessionId,
+        max_bytes: usize,
+    ) -> Result<(Vec<String>, u64), StoreError> {
+        self.session(session_id)?;
+        let head = self.state.next_seq.get(session_id).copied().unwrap_or(0);
+        let raw = match fs::read_to_string(self.event_log(session_id)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), head)),
+            Err(e) => return Err(e.into()),
+        };
+        let mut out = Vec::new();
+        let mut size = 0;
+        for line in raw.lines().rev() {
+            if serde_json::from_str::<SeqLine>(line).is_err() {
+                continue;
+            }
+            if !out.is_empty() && size + line.len() > max_bytes {
+                break;
+            }
+            size += line.len();
+            out.push(line.to_string());
+        }
+        out.reverse();
+        Ok((out, head))
+    }
+
     /// Where every synced chat stands, and which ones were deleted.
     pub fn summaries(&self) -> (Vec<SessionSummary>, Vec<(SessionId, Tombstone)>) {
         let sessions = self

@@ -379,7 +379,31 @@ impl DaemonClient {
         from_seq: Option<u64>,
         limit: Option<usize>,
     ) -> Result<Value, ClientError> {
+        self.read_history(chat_id, from_seq, limit, false).await
+    }
+
+    /// The same read as a transcript needs it: each message once, `limit`
+    /// counting messages and steps. An older daemon counts every event.
+    pub async fn read_chat_transcript(
+        &self,
+        chat_id: &str,
+        from_seq: Option<u64>,
+        limit: Option<usize>,
+    ) -> Result<Value, ClientError> {
+        self.read_history(chat_id, from_seq, limit, true).await
+    }
+
+    async fn read_history(
+        &self,
+        chat_id: &str,
+        from_seq: Option<u64>,
+        limit: Option<usize>,
+        readable: bool,
+    ) -> Result<Value, ClientError> {
         let mut params = Vec::new();
+        if readable {
+            params.push(("readable", "true".to_string()));
+        }
         if let Some(from) = from_seq {
             params.push(("from", from.to_string()));
         }
