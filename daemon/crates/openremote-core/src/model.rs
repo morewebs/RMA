@@ -388,45 +388,11 @@ pub fn validate_model_id(model: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Normalize a user-entered endpoint base URL: absolute HTTP(S), no
-/// credentials, query, or fragment, with one canonical trailing-slash
-/// rule. Local loopback and LAN hosts are allowed: custom endpoints are
-/// often a model server on this machine or network.
+/// Clean a user-entered server address (see [`crate::address`]). Local loopback
+/// and LAN hosts are allowed: custom endpoints are often a model server on this
+/// machine or network.
 pub fn normalize_endpoint_base_url(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("name a custom base URL".to_string());
-    }
-    if trimmed.chars().count() > 2083 {
-        return Err("keep the base URL to 2083 characters".to_string());
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err("the base URL must not contain control characters".to_string());
-    }
-    let (scheme, rest) = trimmed
-        .split_once("://")
-        .ok_or_else(|| "use an absolute http:// or https:// base URL".to_string())?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err("use an absolute http:// or https:// base URL".to_string());
-    }
-    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    if authority.is_empty() || authority.chars().any(|c| c.is_whitespace()) {
-        return Err("the base URL needs a host".to_string());
-    }
-    if authority.contains('@') {
-        return Err("put no credentials in the base URL - save the key separately".to_string());
-    }
-    if path.contains('?') || path.contains('#') {
-        return Err("put no query or fragment in the base URL".to_string());
-    }
-    let path = path.trim_matches('/');
-    let host = authority.to_ascii_lowercase();
-    if path.is_empty() {
-        Ok(format!("{scheme}://{host}"))
-    } else {
-        Ok(format!("{scheme}://{host}/{path}"))
-    }
+    crate::address::clean(raw).map_err(|error| error.to_string())
 }
 
 /// Normalize an optional model-list path override: an absolute HTTP(S)
@@ -444,7 +410,7 @@ pub fn normalize_endpoint_models_path(raw: &str) -> Result<String, String> {
         return Err("the model-list override must not contain whitespace".to_string());
     }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return normalize_endpoint_base_url(trimmed);
+        return crate::address::listing_address(trimmed).map_err(|error| error.to_string());
     }
     if trimmed.split('/').any(|segment| segment == "..") {
         return Err("the model-list override must not escape its base URL".to_string());
@@ -452,23 +418,10 @@ pub fn normalize_endpoint_models_path(raw: &str) -> Result<String, String> {
     Ok(trimmed.trim_matches('/').to_string())
 }
 
-/// The model-list URL for an endpoint: an explicit override when the
-/// gateway uses one, else `{base}/v1/models`, or `{base}/models` when the
-/// base already ends in `/v1`.
+/// The model-list URL for an endpoint: an explicit override when the gateway
+/// uses one, else the usual place.
 pub fn endpoint_models_url(base_url: &str, models_path: Option<&str>) -> Result<String, String> {
-    let base = normalize_endpoint_base_url(base_url)?;
-    if let Some(path) = models_path.map(str::trim).filter(|p| !p.is_empty()) {
-        if path.starts_with("http://") || path.starts_with("https://") {
-            return normalize_endpoint_base_url(path);
-        }
-        let path = path.trim_matches('/');
-        return Ok(format!("{base}/{path}"));
-    }
-    if base.ends_with("/v1") {
-        Ok(format!("{base}/models"))
-    } else {
-        Ok(format!("{base}/v1/models"))
-    }
+    crate::address::models_url(base_url, models_path).map_err(|error| error.to_string())
 }
 
 impl ModelEndpoint {

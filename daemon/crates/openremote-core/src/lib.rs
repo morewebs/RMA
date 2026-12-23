@@ -17,6 +17,7 @@
 //!   `accepted` and a terminal state is surfaced as `unknown`; uncertain work
 //!   is never resent.
 
+pub mod address;
 pub mod blobs;
 pub mod connections;
 pub mod events;

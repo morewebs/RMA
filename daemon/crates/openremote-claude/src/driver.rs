@@ -47,10 +47,10 @@ fn endpoint_env(
 ) -> Result<Vec<(&'static str, Option<String>)>, DriverError> {
     use openremote_core::EndpointAuthKind;
 
-    // Claude Code appends /v1/messages itself, so an address that already
-    // ends in /v1 would ask for /v1/v1/messages.
-    let base = endpoint.base_url.trim_end_matches('/');
-    let base = base.strip_suffix("/v1").unwrap_or(base);
+    // Claude Code appends /v1/messages itself.
+    let base = openremote_core::address::ApiRoot::saved(&endpoint.base_url)
+        .map_err(|error| DriverError::Harness(error.to_string()))?
+        .without_v1();
     let key = || {
         endpoint
             .secret
@@ -65,7 +65,7 @@ fn endpoint_env(
         EndpointAuthKind::None => (Some(NO_KEY_PLACEHOLDER.to_string()), None),
     };
     Ok(vec![
-        ("ANTHROPIC_BASE_URL", Some(base.to_string())),
+        ("ANTHROPIC_BASE_URL", Some(base)),
         ("ANTHROPIC_AUTH_TOKEN", token),
         ("ANTHROPIC_API_KEY", api_key),
     ])

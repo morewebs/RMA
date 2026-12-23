@@ -104,6 +104,17 @@ fn key_file_name(id: &str) -> String {
     name
 }
 
+/// The address as it is stored. A slash at the end is kept: a check found the
+/// server without `/v1` (see [`crate::address::ApiRoot::to_saved`]).
+fn saved_address(base: &str) -> Result<String, StoreError> {
+    let clean = normalize_endpoint_base_url(base).map_err(StoreError::Conflict)?;
+    Ok(if base.ends_with('/') {
+        format!("{clean}/")
+    } else {
+        clean
+    })
+}
+
 /// The formats an endpoint saved for one App must speak to have worked there.
 fn endpoint_formats(app: &str) -> Vec<WireFormat> {
     if app == "claude" {
@@ -276,8 +287,7 @@ impl Store {
         match connection.kind {
             ConnectionKind::Server => {
                 let base = connection.base_url.as_deref().unwrap_or_default();
-                connection.base_url =
-                    Some(normalize_endpoint_base_url(base).map_err(StoreError::Conflict)?);
+                connection.base_url = Some(saved_address(base)?);
             }
             ConnectionKind::Chatgpt => {
                 connection.base_url = None;
@@ -629,8 +639,12 @@ impl Store {
         validate_endpoint_harness(&entry.harness).map_err(StoreError::Conflict)?;
         validate_endpoint_name(&entry.name).map_err(StoreError::Conflict)?;
         entry.name = entry.name.trim().to_string();
-        entry.base_url =
-            normalize_endpoint_base_url(&entry.base_url).map_err(StoreError::Conflict)?;
+        // Sent back as it was listed, the address is the one RMA found to work.
+        let listed = self.connections.connections.get(&entry.id);
+        if listed.and_then(|old| old.base_url.as_deref()) != Some(entry.base_url.as_str()) {
+            entry.base_url =
+                normalize_endpoint_base_url(&entry.base_url).map_err(StoreError::Conflict)?;
+        }
         if let Some(model) = entry.default_model.as_deref() {
             validate_model_id(model).map_err(StoreError::Conflict)?;
             entry.default_model = Some(model.trim().to_string());

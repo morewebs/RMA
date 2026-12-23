@@ -498,3 +498,22 @@ fn key_files_never_collide_or_leave_their_folder() {
     assert_ne!(key_file_name("_41"), key_file_name("A"));
     assert_eq!(key_file_name("../x"), "_2e_2e_2fx.key");
 }
+
+#[test]
+fn an_address_found_without_v1_survives_an_older_client() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut connection = server("c-1", "One", &["claude"]);
+    connection.base_url = Some("http://localhost:4000/".into());
+    store.put_connection(connection, None).unwrap();
+
+    // The older editor sends back what it was shown.
+    let mut entry = store.model_endpoint("c-1").unwrap();
+    entry.name = "Renamed".into();
+    let saved = store.put_model_endpoint(entry.clone()).unwrap();
+    assert_eq!(saved.base_url, "http://localhost:4000/");
+
+    // An address someone typed is cleaned, slash and all.
+    entry.base_url = "localhost:5000/v1/".into();
+    let saved = store.put_model_endpoint(entry).unwrap();
+    assert_eq!(saved.base_url, "http://localhost:5000/v1");
+}

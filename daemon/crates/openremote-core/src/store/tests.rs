@@ -1543,11 +1543,9 @@ fn endpoint_records_validate_normalize_and_redact() {
     let mut withkey = endpoint("e-withkey", "claude", "Local");
     withkey.auth_kind = EndpointAuthKind::None;
     assert!(store.put_model_endpoint(withkey).is_err());
-    // A base URL with credentials, a query, or no scheme is refused.
+    // An address with credentials or another protocol is refused.
     for base in [
-        "localhost:4000/v1",
         "http://user:pass@localhost:4000/v1",
-        "http://localhost:4000/v1?x=1",
         "ftp://localhost:4000/v1",
     ] {
         let mut entry = endpoint("e-url", "claude", "Office");
@@ -1737,7 +1735,10 @@ fn endpoint_url_helpers_follow_the_v1_convention() {
     assert!(validate_model_id("gpt-4.1-mini").is_ok());
     assert!(validate_model_id("").is_err());
     assert!(validate_model_id("bad\nmodel").is_err());
-    assert!(normalize_endpoint_base_url("http://localhost:4000/v1?x=1").is_err());
+    assert_eq!(
+        normalize_endpoint_base_url("localhost:4000/v1?x=1").unwrap(),
+        "http://localhost:4000/v1"
+    );
 }
 
 fn normalize_endpoint_models_path_override(raw: &str) -> String {
