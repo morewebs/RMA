@@ -564,8 +564,9 @@ impl MemoryStore {
     ) -> Result<MemorySnapshot, BotError> {
         let mut records = self.recall(actor_id, bot_id, granted_app_ids, "", None, 200)?;
         // Recall is newest first. The file, like an appended one, ends with the
-        // newest, which is the part a long file keeps in a brief.
-        records.reverse();
+        // newest, which is the part a long file keeps in a brief. Facts saved at
+        // the same moment, as by an import, stay in the order they came.
+        records.sort_by_key(|r| r.updated_at_ms);
         let mut md = String::from("# Memory\n");
         let personal: Vec<&MemoryRecord> = records
             .iter()

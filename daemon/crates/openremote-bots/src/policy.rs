@@ -825,6 +825,9 @@ pub struct PendingApproval {
     /// When an allowed approval lapses if its call has not come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<i64>,
+    /// The answer that was given. Approvals settled by older versions have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<ApprovalDecisionKind>,
 }
 
 impl PendingApproval {
@@ -1287,6 +1290,7 @@ impl PolicyStore {
             arguments_sha256: None,
             once_only: handoff_only,
             expires_at_ms: None,
+            decision: None,
         };
         state.pending_approvals.push(item.clone());
         self.save(&state)?;
@@ -1381,6 +1385,7 @@ impl PolicyStore {
                     arguments_sha256: Some(arguments_sha256),
                     once_only: handoff_only || result.once_only,
                     expires_at_ms: None,
+                    decision: None,
                 };
                 state.pending_approvals.push(approval.clone());
                 self.save(&state)?;
@@ -1399,7 +1404,8 @@ impl PolicyStore {
     /// for through once. A yes for the conversation or for always also covers
     /// later calls, unless the approval is once-only. An approval that is
     /// already settled is returned as it stands, except that a yes not yet
-    /// used can still be turned into a no.
+    /// used can still be turned into a no, which also ends the standing
+    /// permission that yes gave.
     pub fn decide_approval(
         &self,
         approval_id: &str,
@@ -1418,6 +1424,18 @@ impl PolicyStore {
             if a.status != "pending" && !taking_back {
                 return Ok(a.clone());
             }
+            if taking_back && a.decision != Some(ApprovalDecisionKind::AllowOnce) {
+                let a = a.clone();
+                state.conversation_grants.retain(|g| {
+                    g.session_id != a.session_id
+                        || g.bot_id != a.bot_id
+                        || !same_tool(&g.tool_name, &a.tool_name)
+                        || g.action_kind != a.action_kind
+                });
+                state.always_allow_kinds.retain(|(bot, tool, kind)| {
+                    *bot != a.bot_id || !same_tool(tool, &a.tool_name) || *kind != a.action_kind
+                });
+            }
         }
         let (session_id, bot_id, tool_name, action_kind, once_only) = {
             let a = &mut state.pending_approvals[idx];
@@ -1428,6 +1446,7 @@ impl PolicyStore {
                 ApprovalDecisionKind::Deny => "denied".to_string(),
                 ApprovalDecisionKind::DidItMyself => "did_it_myself".to_string(),
             };
+            a.decision = Some(decision);
             a.expires_at_ms = (a.status == "allowed").then(|| now_ms() + APPROVAL_TTL_MS);
             (
                 a.session_id.clone(),
@@ -1730,7 +1749,7 @@ fn evaluate(
                     }
                 }
                 BoundaryEffect::Permit => {
-                    if matched_permit.is_none() {
+                    if !rule.dry_run && matched_permit.is_none() {
                         matched_permit = Some(rule);
                     }
                 }

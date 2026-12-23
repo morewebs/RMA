@@ -170,6 +170,78 @@ fn a_yes_for_the_conversation_holds_for_extra_vigilant_until_revoked() {
 }
 
 #[test]
+fn taking_a_yes_back_also_ends_the_standing_permission_it_gave() {
+    // An Extra Vigilant ask, and one with an action kind of its own.
+    for (tool, vigilant_on) in [("create_routine", true), ("delete_file", false)] {
+        for decision in [
+            ApprovalDecisionKind::AllowConversation,
+            ApprovalDecisionKind::AlwaysAllow,
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let policy = if vigilant_on {
+                vigilant(&tmp)
+            } else {
+                PolicyStore::in_data_dir(tmp.path())
+            };
+            let (ctx, args) = (call(tool), json!({"name": "a"}));
+            let approval = ask(&policy, &ctx, &args);
+            policy.decide_approval(&approval.id, decision).unwrap();
+            assert!(allowed(&policy, &ctx, &args));
+            policy
+                .decide_approval(&approval.id, ApprovalDecisionKind::Deny)
+                .unwrap();
+            assert!(policy.list_conversation_grants(None).unwrap().is_empty());
+            ask(&policy, &ctx, &args);
+        }
+    }
+}
+
+#[test]
+fn taking_back_a_single_yes_leaves_a_permission_given_elsewhere() {
+    let tmp = TempDir::new().unwrap();
+    let policy = vigilant(&tmp);
+    let ctx = call("create_routine");
+    let once = ask(&policy, &ctx, &json!({"name": "a"}));
+    let chat = ask(&policy, &ctx, &json!({"name": "b"}));
+    policy
+        .decide_approval(&once.id, ApprovalDecisionKind::AllowOnce)
+        .unwrap();
+    policy
+        .decide_approval(&chat.id, ApprovalDecisionKind::AllowConversation)
+        .unwrap();
+    policy
+        .decide_approval(&once.id, ApprovalDecisionKind::Deny)
+        .unwrap();
+    assert!(allowed(&policy, &ctx, &json!({"name": "c"})));
+}
+
+#[test]
+fn a_dry_run_permit_boundary_permits_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let policy = PolicyStore::in_data_dir(tmp.path());
+    let permit = |id: &str, tool: &str, dry_run: bool| BoundaryRule {
+        id: id.into(),
+        tool_pattern: Some(tool.into()),
+        dry_run,
+        ..translate_boundary("allow everything").unwrap()
+    };
+    policy
+        .save_boundaries(vec![
+            permit("real", "artifact_*", false),
+            permit("trial", "create_routine", true),
+        ])
+        .unwrap();
+    assert!(allowed(&policy, &call("artifact_list"), &json!({})));
+    assert!(matches!(
+        policy
+            .authorize_call(&call("create_routine"), &json!({}), &[])
+            .unwrap()
+            .verdict,
+        PolicyVerdict::Deny { .. }
+    ));
+}
+
+#[test]
 fn a_high_risk_call_is_only_ever_allowed_once() {
     let tmp = TempDir::new().unwrap();
     let policy = PolicyStore::in_data_dir(tmp.path());
@@ -357,6 +429,9 @@ fn upkeep_saves_a_current_reply_once_and_rests_until_memory_changes() {
         "- a\n- a\n"
     );
 
+    // The owner undid the tidying, so it is not done again to the same file.
+    assert!(!store.memory_upkeep_due("b1").unwrap());
+
     store.append_memory("b1", "- b").unwrap();
     assert!(store.memory_upkeep_due("b1").unwrap());
     let before = store.list_memory_history("b1").unwrap().len();
@@ -431,5 +506,69 @@ fn webhook_bodies_are_saved_in_the_workspace_and_old_ones_go() {
             .unwrap()
             .count(),
         50
+    );
+}
+
+#[test]
+fn a_webhook_body_is_not_written_through_a_link_out_of_the_workspace() {
+    let tmp = TempDir::new().unwrap();
+    let store = bot(&tmp, "");
+    let outside = TempDir::new().unwrap();
+    let link = store.workspace_dir("b1").unwrap().join("webhooks");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path())
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(store.save_webhook_body("b1", "d", "body").is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn exported_facts_keep_their_order_when_saved_at_the_same_moment() {
+    let tmp = TempDir::new().unwrap();
+    let store = bot(&tmp, "");
+    let memory = MemoryStore::in_data_dir(tmp.path());
+    for fact in ["first", "second", "third"] {
+        memory
+            .add_memory(
+                "local",
+                MemoryScope::Personal,
+                None,
+                MemorySourceKind::UserDirect,
+                None,
+                None,
+                MemoryReviewState::Confirmed,
+                fact,
+                None,
+            )
+            .unwrap();
+    }
+    let file = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.is_file() && std::fs::read_to_string(p).is_ok_and(|text| text.contains("\"second\""))
+        })
+        .unwrap();
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for record in saved["memories"].as_array_mut().unwrap() {
+        record["updated_at_ms"] = json!(5);
+    }
+    std::fs::write(&file, saved.to_string()).unwrap();
+    memory
+        .project_to_memory_md(&store, "local", "b1", &[])
+        .unwrap();
+    assert_eq!(
+        store.read_memory("b1").unwrap(),
+        "# Memory\n\n## Personal\n- first\n- second\n- third\n"
     );
 }

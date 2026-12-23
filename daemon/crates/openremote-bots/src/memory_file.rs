@@ -170,10 +170,11 @@ impl MemoryView {
     }
 }
 
-/// Whether a chat may replace all of `memory_md`. A file that fits a brief
-/// always may; a longer one only by a chat that has seen the whole of it.
+/// Whether a chat may replace all of `memory_md`: only when it has seen the
+/// whole file as it is now. With no record of what it saw, a file that fits a
+/// brief may be replaced, since any brief showed all of it.
 pub fn may_replace_memory(memory_md: &str, view: Option<&MemoryView>) -> bool {
-    memory_fits_brief(memory_md) || view.is_some_and(|v| v.is_whole(memory_md))
+    view.map_or_else(|| memory_fits_brief(memory_md), |v| v.is_whole(memory_md))
 }
 
 /// Why a Memory Upkeep reply was not saved.
@@ -323,6 +324,10 @@ mod tests {
             Some(&MemoryView::of_whole(&grown))
         ));
         assert!(may_replace_memory("- small\n", None));
+        // A short file that changed after the chat saw it is not the one it knows.
+        let seen = MemoryView::of_brief("- small\n");
+        assert!(may_replace_memory("- small\n", Some(&seen)));
+        assert!(!may_replace_memory("- small\n- new\n", Some(&seen)));
     }
 
     #[test]

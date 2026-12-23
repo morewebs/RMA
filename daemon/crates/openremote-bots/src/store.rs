@@ -61,6 +61,10 @@ struct UpkeepState {
     /// Fingerprint of `MEMORY.md` as the last upkeep left it.
     #[serde(default)]
     memory_sha256: String,
+    /// Fingerprint of the file that upkeep was made from. After an Undo it is
+    /// back, and tidying it again would only override the owner.
+    #[serde(default)]
+    read_sha256: String,
 }
 
 /// What came of a Memory Upkeep reply that was accepted.
@@ -424,7 +428,7 @@ impl BotStore {
     }
 
     /// Whether a Memory Upkeep turn has anything to do: RMA keeps the memory,
-    /// there is some, and it changed since the last upkeep.
+    /// there is some, and the last upkeep neither read nor wrote this version.
     pub fn memory_upkeep_due(&self, bot_id: &str) -> Result<bool, BotError> {
         if self.get_bot(bot_id)?.memory_mode != MemoryMode::Openremote {
             return Ok(false);
@@ -436,7 +440,8 @@ impl BotStore {
         // A missing or damaged record only costs one more upkeep.
         let last: UpkeepState =
             read_json(&self.bot_dir(bot_id)?.join(UPKEEP_JSON)).unwrap_or_default();
-        Ok(last.memory_sha256 != memory_fingerprint(&memory))
+        let now = memory_fingerprint(&memory);
+        Ok(last.memory_sha256 != now && last.read_sha256 != now)
     }
 
     /// Saves the new `MEMORY.md` from a Memory Upkeep reply, if the reply is
@@ -452,18 +457,22 @@ impl BotStore {
         let _guard = lock_memory();
         let current = self.read_memory(bot_id)?;
         let next = parse_upkeep_reply(reply, &current)?;
+        let read_sha256 = memory_fingerprint(&current);
         let (outcome, kept) = if next.trim() == current.trim() {
             (UpkeepOutcome::Unchanged, current)
         } else {
             let snapshot = self.write_memory_locked(bot_id, &next)?;
             (UpkeepOutcome::Saved(snapshot), next)
         };
-        write_json_atomic(
+        // The memory is saved by now. Without this record the next upkeep runs
+        // once more, which is no reason to report a failure.
+        let _ = write_json_atomic(
             &self.bot_dir(bot_id)?.join(UPKEEP_JSON),
             &UpkeepState {
                 memory_sha256: memory_fingerprint(&kept),
+                read_sha256,
             },
-        )?;
+        );
         Ok(outcome)
     }
 
@@ -479,6 +488,15 @@ impl BotStore {
             .existing_bot_dir(bot_id)?
             .join(WORKSPACE_DIR)
             .join(WEBHOOKS_DIR);
+        // The bot's App can write here, and must not be able to point the
+        // daemon's own writes and clean-up somewhere else.
+        if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the bot's webhooks folder is a link",
+            )
+            .into());
+        }
         // The sender picks the delivery id, so only its hash goes in the name.
         let path = dir.join(format!(
             "webhook-{:013}-{}.json",
