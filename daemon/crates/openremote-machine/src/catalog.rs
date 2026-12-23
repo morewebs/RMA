@@ -148,7 +148,8 @@ fn shell_hint(shell: &ShellProgram) -> &'static str {
     match shell.kind {
         Kind::GitBash => {
             "\n- This is bash on Windows: write paths as C:/folder/file, in quotes if they have \
-             spaces, and send unwanted output to /dev/null."
+             spaces, and send unwanted output to /dev/null.\
+             \n- sed -i rewrites Windows line endings (CRLF) as LF. Add -b to keep them: sed -b -i."
         }
         Kind::Pwsh => "",
         Kind::WindowsPowerShell => {

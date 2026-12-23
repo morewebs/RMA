@@ -465,23 +465,23 @@ impl FileTools {
         };
 
         let decoded = text::decode(&before);
-        let verb = if kind == Kind::Write {
-            "replacing"
-        } else {
-            "editing"
-        };
-        match state.seen(agent, &key(place), &hash(&before)) {
-            Seen::Current => {}
-            Seen::Never if before.is_empty() => {}
-            Seen::Never => {
-                return Err(format!(
-                    "Read {shown} before {verb} it, so nothing in it is lost by accident."
-                ));
-            }
-            Seen::Changed => {
-                return Err(format!(
-                    "{shown} has changed since you last read it. Read it again, then make the change."
-                ));
+        let seen = state.seen(agent, &key(place), &hash(&before));
+        // An edit names the text it replaces, wherever the agent saw it. Only
+        // replacing a whole file can lose what the agent never saw.
+        if kind == Kind::Write {
+            match seen {
+                Seen::Current => {}
+                Seen::Never if before.is_empty() => {}
+                Seen::Never => {
+                    return Err(format!(
+                        "Read {shown} before replacing it, so nothing in it is lost by accident."
+                    ));
+                }
+                Seen::Changed => {
+                    return Err(format!(
+                        "{shown} has changed since you last read it. Read it again, then make the change."
+                    ));
+                }
             }
         }
         let (old, encoding) = match (decoded, kind) {
@@ -505,13 +505,21 @@ impl FileTools {
             return Err("The call was stopped before the file was written.".into());
         }
         disk::write(place, &after).map_err(|error| disk::explain(path, &error))?;
-        state.saw(agent, &key(place), hash(&after));
+        // An edit shows only the lines around it, so a file the agent had not
+        // seen whole still needs a Read before Write may replace it.
+        if kind == Kind::Write || matches!(seen, Seen::Current) {
+            state.saw(agent, &key(place), hash(&after));
+        }
+        let note = match seen {
+            Seen::Changed => " Something else had changed this file since you last read it.",
+            _ => "",
+        };
         let changes = text::changes(&old, &new);
         let (added, removed) = (changes.added, changes.removed);
         let outcome = match kind {
             Kind::Write => Outcome::text(format!("Replaced {shown} (+{added} -{removed} lines).")),
             Kind::Edit { .. } => Outcome::text(format!(
-                "Edited {shown} (+{added} -{removed} lines). It now reads:\n{}",
+                "Edited {shown} (+{added} -{removed} lines).{note} It now reads:\n{}",
                 text::snippet(&new, &changes.places)
             )),
         };
@@ -665,7 +673,7 @@ fn listings(start: &str, access: Access) -> Vec<Value> {
         tools.push(tool(
             "Edit",
             "Edit file",
-            format!("Replaces exact text in a file on the user's computer. Read the file first. old_string must match the file exactly, indentation included and without line numbers, and be there only once unless replace_all is set. For several changes to one file give edits instead: they are made in order, all or none. Relative paths begin at {start}."),
+            format!("Replaces exact text in a file on the user's computer. old_string must match the file exactly, indentation included and without line numbers, and be there only once unless replace_all is set. For several changes to one file give edits instead: they are made in order, all or none. Relative paths begin at {start}."),
             json!({
                 "file_path": text(&format!("The file. {path_note}")),
                 "old_string": text("The text to replace."),

@@ -437,14 +437,7 @@ async fn encoding_and_line_ends_survive_changes() {
 async fn edit_shows_the_change_and_allows_the_next_one() {
     let desk = Desk::new();
     desk.put("a.rs", "a\nb\nc\nd\ne\nf\ng\nh\ni\n");
-    let blind = desk
-        .bad(
-            "Edit",
-            json!({ "file_path": "a.rs", "old_string": "e", "new_string": "E" }),
-        )
-        .await;
-    assert!(blind.contains("before editing it"), "{blind}");
-    desk.good("Read", json!({ "file_path": "a.rs" })).await;
+    // The text may have come from Grep, so no Read is asked for.
     let done = desk
         .call(
             "a",
@@ -465,6 +458,35 @@ async fn edit_shows_the_change_and_allows_the_next_one() {
     )
     .await;
     assert_eq!(desk.bytes("a.rs"), b"a\nb\nc\nd\nE\nf\ng\nh\ni\n");
+}
+
+#[tokio::test]
+async fn an_edit_is_not_a_read() {
+    let desk = Desk::new();
+    let write = json!({ "file_path": "a.txt", "content": "all new\n" });
+    let edit = |old: &str, new: &str| json!({ "file_path": "a.txt", "old_string": old, "new_string": new });
+    desk.put("a.txt", "one\ntwo\nthree\n");
+
+    // Never read: the edit goes through, replacing the whole file does not.
+    desk.good("Edit", edit("two", "2")).await;
+    let blind = desk.bad("Write", write.clone()).await;
+    assert!(blind.contains("before replacing it"), "{blind}");
+
+    // Changed since: the edit goes through and says so.
+    desk.good("Read", json!({ "file_path": "a.txt" })).await;
+    desk.put("a.txt", "one\n2\nthree\nby hand\n");
+    let told = desk.good("Edit", edit("three", "3")).await;
+    assert!(told.contains("Something else had changed"), "{told}");
+    assert_eq!(desk.bytes("a.txt"), b"one\n2\n3\nby hand\n");
+    let stale = desk.bad("Write", write.clone()).await;
+    assert!(stale.contains("has changed since"), "{stale}");
+
+    // Read whole, then edited: the agent knows all of it.
+    desk.good("Read", json!({ "file_path": "a.txt" })).await;
+    let quiet = desk.good("Edit", edit("3", "three")).await;
+    assert!(!quiet.contains("Something else"), "{quiet}");
+    desk.good("Write", write).await;
+    assert_eq!(desk.bytes("a.txt"), b"all new\n");
 }
 
 #[tokio::test]

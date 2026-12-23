@@ -130,7 +130,7 @@ async function runOne(task, round) {
 		turns: answer.num_turns,
 		calls: calls.length,
 		failed: failed.length,
-		characters: calls.reduce((sum, call) => sum + (call.result_chars ?? 0), 0),
+		characters: calls.reduce((sum, call) => sum + (call.characters ?? 0), 0),
 		tools: calls.map((call) => call.tool).join(" "),
 		cost: answer.total_cost_usd,
 		reply: answer.result?.slice(0, 600),
