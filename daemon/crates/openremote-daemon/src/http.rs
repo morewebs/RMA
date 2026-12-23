@@ -2233,7 +2233,11 @@ async fn add_marketplace(
             crate::marketplace::check_name(&name, &source).map_err(plugin_failure)?;
             {
                 let store = crate::supervisor::lock_recovering(&app.store);
-                if store.marketplace(&name).is_ok() {
+                if store
+                    .marketplaces()
+                    .iter()
+                    .any(|m| crate::marketplace::same_name(&m.name, &name))
+                {
                     return Err((
                         StatusCode::CONFLICT,
                         format!("a marketplace named {name} is already added"),
@@ -2325,6 +2329,9 @@ async fn refresh_marketplace(
         let app = Arc::clone(&app);
         async move {
             let record = refresh_record(&app, &name).await?;
+            // What it offers now is looked at without waiting for the next
+            // round.
+            app.plugin_updates.wake();
             Ok(serde_json::to_value(&record).unwrap_or(Value::Null))
         }
     };
@@ -2346,6 +2353,7 @@ async fn set_marketplace_enabled(
             store
                 .put_marketplace(record.clone())
                 .map_err(store_failure)?;
+            app.plugin_updates.wake();
             Ok(serde_json::to_value(&record).unwrap_or(Value::Null))
         }
     };

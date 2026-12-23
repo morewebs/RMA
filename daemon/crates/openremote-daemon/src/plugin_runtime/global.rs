@@ -65,6 +65,24 @@ pub struct Packed {
 /// plugin: the record is kept here and sent to every device online now.
 /// `resolved` is the installed folder's content hash.
 pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String, removed: bool) {
+    tell(app, plugin, resolved, removed, false).await;
+}
+
+/// `publish` for a copy this device took by itself. Nobody here decided
+/// anything, so the record is dated just after the one it replaces, not
+/// now: whatever a person did on another device since, a removal above all,
+/// stays the newer word, and a removal already known is left standing.
+pub(crate) async fn publish_update(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String) {
+    tell(app, plugin, resolved, false, true).await;
+}
+
+async fn tell(
+    app: &Arc<App>,
+    plugin: &InstalledPlugin,
+    resolved: String,
+    removed: bool,
+    by_itself: bool,
+) {
     // The archive every device packs of these bytes, so a copy is checked
     // before a byte of it is unpacked.
     let archive = if removed {
@@ -93,7 +111,15 @@ pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String,
     };
     let record = {
         let mut store = lock_recovering(&app.store);
-        let held = store.global_plugin(&plugin.id()).map(|r| r.at);
+        let held = store.global_plugin(&plugin.id()).map(|r| (r.at, r.removed));
+        if by_itself && held.is_some_and(|(_, removed)| removed) {
+            return;
+        }
+        let at = match held {
+            Some((at, _)) if by_itself => at.saturating_add(1),
+            None if by_itself => plugin.updated_at,
+            held => local_at(openremote_core::now_ms(), held.map(|(at, _)| at)),
+        };
         let record = GlobalPluginRecord {
             name: plugin.name.clone(),
             marketplace: plugin.marketplace.clone(),
@@ -105,7 +131,7 @@ pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String,
             source: super::scope::shareable_source(&plugin.source),
             resolved,
             archive,
-            at: local_at(openremote_core::now_ms(), held),
+            at,
             by: store.this_device(),
             removed,
         };
@@ -167,7 +193,10 @@ pub async fn sync_with(app: &Arc<App>, peer: DeviceId) {
         for raw in theirs["plugins"].as_array().into_iter().flatten() {
             if let Ok(mut record) = serde_json::from_value::<GlobalPluginRecord>(raw.clone()) {
                 record.at = clamp_at(record.at, openremote_core::now_ms());
-                let _ = lock_recovering(&app.store).merge_global_plugin(record);
+                let kept = lock_recovering(&app.store).merge_global_plugin(record.clone());
+                if matches!(kept, Ok(true)) {
+                    super::updates::heard(app, &record);
+                }
             }
         }
     }
@@ -185,14 +214,17 @@ pub async fn sync_with(app: &Arc<App>, peer: DeviceId) {
 }
 
 /// Keep one record from a peer; a kept removal is carried out here.
-async fn take(app: &Arc<App>, record: GlobalPluginRecord) {
-    let removal = {
+pub(super) async fn take(app: &Arc<App>, record: GlobalPluginRecord) {
+    let (kept, removal) = {
         let mut store = lock_recovering(&app.store);
         match store.merge_global_plugin(record.clone()) {
-            Ok(true) => removal_here(&store, &record),
-            _ => None,
+            Ok(true) => (true, removal_here(&store, &record)),
+            _ => (false, None),
         }
     };
+    if kept {
+        super::updates::heard(app, &record);
+    }
     if let Some(id) = removal {
         follow_removal(app, &id).await;
     }

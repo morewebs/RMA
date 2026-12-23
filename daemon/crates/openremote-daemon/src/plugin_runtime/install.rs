@@ -97,17 +97,26 @@ pub async fn install(
     project: Option<ProjectId>,
 ) -> Result<InstalledPlugin, Failure> {
     let _placing = app.plugin_updates.placing.lock().await;
-    place(app, staged, scope, project, true).await
+    place(app, staged, scope, project, Word::Users).await
 }
 
-/// `install` with `placing` already held. `announce`: tell the account of a
-/// Global plugin's new copy.
+/// Whose word an install is.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Word {
+    /// The user approved it here.
+    Users,
+    /// The daemon took an update by itself. `announce`: the account has not
+    /// heard of this version from another device yet.
+    Automatic { announce: bool },
+}
+
+/// `install` with `placing` already held.
 pub(super) async fn place(
     app: &Arc<App>,
     staged: Staged,
     scope: PluginScope,
     project: Option<ProjectId>,
-    announce: bool,
+    word: Word,
 ) -> Result<InstalledPlugin, Failure> {
     let refuse = |staged: Staged, failure: Failure| {
         app.plugins.discard(staged);
@@ -268,7 +277,13 @@ pub(super) async fn place(
                 .or(before.as_ref())
                 .is_none_or(|p| p.enabled),
             installed_at: before.as_ref().map_or(now, |p| p.installed_at),
-            updated_at: now,
+            // An update taken by itself is no newer word than the install
+            // it replaces: a removal made elsewhere since that one still
+            // applies. It still moves, so open pages of the plugin reload.
+            updated_at: match (word, &before) {
+                (Word::Automatic { .. }, Some(before)) => before.updated_at.saturating_add(1),
+                _ => now,
+            },
         };
         store
             .put_installed_plugin(plugin.clone())
@@ -296,7 +311,14 @@ pub(super) async fn place(
         }
     }
     match scope {
-        PluginScope::Global if announce => super::global::publish(app, &plugin, hash, false).await,
+        PluginScope::Global => match word {
+            Word::Users => super::global::publish(app, &plugin, hash, false).await,
+            Word::Automatic { announce: true } => {
+                super::global::publish_update(app, &plugin, hash).await
+            }
+            // Another device told the account of this version already.
+            Word::Automatic { announce: false } => {}
+        },
         // Moved from every device to this machine alone: the other devices
         // let their copies go.
         _ if before

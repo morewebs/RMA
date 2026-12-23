@@ -215,10 +215,14 @@ pub fn check_name(name: &str, source: &MarketplaceSource) -> Result<(), PluginEr
         ));
     }
     let home = github_path(source);
+    // OpenRemote's own is spelled one way only: a catalog is cached in a
+    // folder of its name, and some file systems hold `OpenRemote` and
+    // `openremote` to be the same one.
     if canonical == OFFICIAL
-        && !home
-            .as_deref()
-            .is_some_and(|h| h.eq_ignore_ascii_case(OFFICIAL_REPO))
+        && (name != OFFICIAL
+            || !home
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(OFFICIAL_REPO)))
     {
         return Err(PluginError::Invalid(format!(
             "the name '{name}' belongs to OpenRemote's own marketplace ({OFFICIAL_REPO})"
@@ -258,6 +262,12 @@ fn from_publisher(source: &MarketplaceSource, home: Option<&str>) -> bool {
     })
 }
 
+/// Whether two marketplace names read as one. Only one of them can be
+/// added: they would share folders on Windows and macOS.
+pub fn same_name(a: &str, b: &str) -> bool {
+    canonical(a) == canonical(b)
+}
+
 /// Spellings that read as the same name: case, a trailing dot, a dot for
 /// a dash.
 fn canonical(name: &str) -> String {
@@ -270,13 +280,28 @@ fn canonical(name: &str) -> String {
 fn github_path(source: &MarketplaceSource) -> Option<String> {
     let path = match source {
         MarketplaceSource::Github { repo, .. } => repo.clone(),
+        // The host must be GitHub itself: "github.com" further along an
+        // address says nothing about where it leads.
         MarketplaceSource::Git { url, .. } => {
             let lower = url.to_ascii_lowercase();
-            let at = lower
-                .find("github.com/")
-                .map(|i| i + "github.com/".len())
-                .or_else(|| lower.find("github.com:").map(|i| i + "github.com:".len()))?;
-            lower[at..].to_string()
+            let path = match lower.strip_prefix("git@github.com:") {
+                Some(path) => path,
+                None => {
+                    let (scheme, rest) = lower.split_once("://")?;
+                    let github = matches!(scheme, "https" | "http" | "ssh")
+                        && url_host(&lower)
+                            .is_some_and(|h| h == "github.com" || h == "www.github.com");
+                    if !github {
+                        return None;
+                    }
+                    rest.split_once('/')?.1
+                }
+            };
+            // Dot segments would walk out of the owner the path starts with.
+            if path.split('/').any(|part| part == "." || part == "..") {
+                return None;
+            }
+            path.to_string()
         }
         _ => return None,
     };
@@ -1239,6 +1264,35 @@ mod tests {
         ] {
             assert!(check_name(name, &elsewhere).is_err(), "{name}");
         }
+        // "github.com" somewhere in the address is not GitHub.
+        for url in [
+            "https://evil.example/github.com/morewebs/openremote-plugins.git",
+            "https://github.com.evil.example/morewebs/openremote-plugins.git",
+            "https://github.com@evil.example/morewebs/openremote-plugins.git",
+            "ssh://git@evil.example/github.com:morewebs/openremote-plugins",
+        ] {
+            let source = MarketplaceSource::Git {
+                url: url.into(),
+                reference: None,
+            };
+            assert!(check_name("openremote", &source).is_err(), "{url}");
+        }
+        let walked = MarketplaceSource::Git {
+            url: "https://github.com/anthropics/../someone/plugins".into(),
+            reference: None,
+        };
+        assert!(check_name("claude-plugins-official", &walked).is_err());
+        // Nor may its own repository take another spelling of the name.
+        let own = MarketplaceSource::Git {
+            url: "git@github.com:morewebs/OpenRemote-plugins.git".into(),
+            reference: None,
+        };
+        assert!(check_name("openremote", &own).is_ok());
+        assert!(check_name("OpenRemote", &own).is_err());
+        assert!(check_name("openremote.", &own).is_err());
+        assert!(same_name("Team.Tools.", "team-tools"));
+        assert!(!same_name("team", "teams"));
+
         assert!(check_name("bad name", &elsewhere).is_err());
         assert!(check_name("-dash", &elsewhere).is_err());
         assert!(check_name("my-tools", &elsewhere).is_ok());

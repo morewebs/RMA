@@ -40,11 +40,21 @@ own update of a plugin from OpenRemote's marketplace, for this machine or for
 every device (`plugin_runtime/updates.rs`). It runs only the version that
 catalog offers, only when the fetched copy asks for nothing beyond the install
 record the user approved, and no peer route starts it or chooses what it
-fetches. A Global plugin updated this way is told to the account like any other
-install, unless the account already has that version. What a peer can reach is
-unchanged: a record is still only news, and a plugin another device removed is
-not updated here. The rules are under Updates in
-[plugins/authoring.md](plugins/authoring.md).
+fetches. Anything more waits for the user: among other things a new power, hook,
+program in `bin/`, output style or tool grant, or a setting that would take up a
+value the user saved earlier, secrets included.
+
+The catalog is trusted only from OpenRemote's own repository on github.com. No
+other marketplace can be added under any spelling of its name, and while one
+added earlier is still there, nothing updates by itself.
+
+A Global plugin updated this way is told to the account like any other install,
+unless the account already has that version. The record is dated just after the
+one it replaces, not now, so a removal made on any device since then stays the
+newer word, and a removal this computer has already heard of is never written
+over. A peer's record of a newer copy can make this computer read the official
+catalog again; what it fetches still comes from there. The rules are under
+Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 

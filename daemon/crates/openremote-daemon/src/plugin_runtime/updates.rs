@@ -8,18 +8,19 @@
 //! project copies are never touched, and nothing is replaced while it is in
 //! use.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::Duration;
 
 use openremote_core::{
-    InstalledPlugin, MarketplaceRecord, MarketplaceSource, PluginScope, PluginSource,
-    SessionStatus, SettingField, SettingKind,
+    GlobalPluginRecord, InstalledPlugin, MarketplaceRecord, MarketplaceSource, PluginScope,
+    PluginSource, SessionStatus, SettingField, SettingKind,
 };
 use serde_json::{Map, Value};
 
 use super::global::Pending;
+use super::install::Word;
 use super::manifest::check_value;
 use crate::app::App;
 use crate::marketplace::{EntryView, OFFICIAL, OFFICIAL_REPO};
@@ -57,6 +58,10 @@ impl Default for Config {
     }
 }
 
+/// Failed fetches of one offered version before it is offered to the user
+/// too, and tried again no sooner than the next full check.
+const TRIES: u32 = 3;
+
 /// What the last look at one offered version found, when it was not
 /// installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +72,10 @@ enum Outcome {
     Newer(String),
     /// The fetched copy is the installed one.
     Same,
+    /// It asks for nothing new and goes in once the plugin is at rest.
+    Waiting,
+    /// It could not be fetched, read or put in place.
+    Broken,
 }
 
 #[derive(Clone, Debug)]
@@ -74,11 +83,32 @@ struct Verdict {
     /// What was looked at: the catalog entry, what it points at and the
     /// installed copy. A change to any of them is looked at afresh.
     key: String,
-    /// The offered version and the installed record it was judged against,
-    /// which is all a catalog listing knows.
+    /// The offered version and the installed copy it was judged against,
+    /// which is all a catalog listing knows. Turning the plugin off or on
+    /// changes neither, so the answer holds.
     version: Option<String>,
-    updated_at: i64,
+    installed: (Option<String>, Option<String>),
     outcome: Outcome,
+    /// For `Broken`: how often in a row, and when to fetch it again.
+    tries: u32,
+    again: Option<tokio::time::Instant>,
+}
+
+impl Verdict {
+    /// Whether it says anything of this installed copy and offered version.
+    fn is_about(&self, plugin: &InstalledPlugin, version: Option<&str>) -> bool {
+        self.version.as_deref() == version
+            && self.installed == (plugin.version.clone(), plugin.resolved.clone())
+    }
+
+    /// Whether the user is offered this update, to review or to try.
+    fn needs_user(&self) -> bool {
+        match self.outcome {
+            Outcome::Review | Outcome::Newer(_) => true,
+            Outcome::Broken => self.tries >= TRIES,
+            Outcome::Same | Outcome::Waiting => false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -89,6 +119,11 @@ pub struct AutoUpdates {
     /// the user's own install or removal never cross.
     pub(crate) placing: tokio::sync::Mutex<()>,
     checking: tokio::sync::Mutex<()>,
+    /// Plugins another device just said it has a newer copy of: the catalog
+    /// is read again for them before anything is said to the user.
+    owed: StdMutex<HashSet<String>>,
+    /// Ends the loop's wait early.
+    woken: Arc<tokio::sync::Notify>,
 }
 
 impl AutoUpdates {
@@ -101,6 +136,15 @@ impl AutoUpdates {
 
     pub fn set_config(&self, config: Config) {
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+    }
+
+    /// Look again now rather than at the next round.
+    pub fn wake(&self) {
+        self.woken.notify_one();
+    }
+
+    fn owed(&self) -> HashSet<String> {
+        lock_recovering(&self.owed).clone()
     }
 
     fn verdict(&self, id: &str) -> Option<Verdict> {
@@ -129,6 +173,7 @@ pub struct Round {
 pub fn start(app: &Arc<App>) {
     let weak = Arc::downgrade(app);
     let first = app.plugin_updates.config().first;
+    let woken = Arc::clone(&app.plugin_updates.woken);
     tokio::spawn(async move {
         tokio::time::sleep(first).await;
         let mut refreshed: Option<tokio::time::Instant> = None;
@@ -138,24 +183,60 @@ pub fn start(app: &Arc<App>) {
             };
             let config = app.plugin_updates.config();
             let mut retry = false;
-            if refreshed.is_none_or(|at| at.elapsed() >= config.every) {
+            let owed = app.plugin_updates.owed();
+            if !owed.is_empty() || refreshed.is_none_or(|at| at.elapsed() >= config.every) {
                 if refresh(&app).await {
                     refreshed = Some(tokio::time::Instant::now());
                 } else {
                     retry = true;
                 }
+                // Read or not, what there is to say about them is said now.
+                if !owed.is_empty() {
+                    lock_recovering(&app.plugin_updates.owed).retain(|id| !owed.contains(id));
+                    app.supervisor.plugins_changed();
+                }
             }
             retry |= check(&app).await.retry;
             drop(app);
-            tokio::time::sleep(if retry { config.retry } else { config.every }).await;
+            tokio::select! {
+                _ = tokio::time::sleep(if retry { config.retry } else { config.every }) => {}
+                _ = woken.notified() => {}
+            }
         }
     });
+}
+
+/// The account heard of a Global plugin from another device. A newer copy
+/// of one that updates itself here is fetched from the marketplace now, not
+/// at the next round.
+pub(super) fn heard(app: &App, record: &GlobalPluginRecord) {
+    let id = record.id();
+    let newer = !record.removed
+        && official(app).is_some()
+        && candidates(app)
+            .iter()
+            .any(|p| p.id() == id && p.version != record.version);
+    if newer {
+        lock_recovering(&app.plugin_updates.owed).insert(id);
+        app.plugin_updates.wake();
+    }
 }
 
 /// OpenRemote's marketplace, when it is on and comes from where it should.
 fn official(app: &App) -> Option<MarketplaceRecord> {
     let source = app.plugin_updates.config().official;
-    lock_recovering(&app.store)
+    let store = lock_recovering(&app.store);
+    // A marketplace added under another spelling of the name, before that
+    // was refused, shares its cached catalog's folder: nothing in there is
+    // taken on trust while it is here.
+    if store
+        .marketplaces()
+        .iter()
+        .any(|m| m.name != OFFICIAL && crate::marketplace::same_name(&m.name, OFFICIAL))
+    {
+        return None;
+    }
+    store
         .marketplace(OFFICIAL)
         .ok()
         .filter(|record| record.enabled && record.source == source)
@@ -248,24 +329,37 @@ pub async fn check(app: &Arc<App>) -> Round {
             _ => None,
         };
         let key = format!(
-            "{entry}|{:?}|{}|{folder:?}",
+            "{entry}|{:?}|{:?}|{:?}|{folder:?}",
             market.heads.get(&plugin.name),
-            plugin.updated_at
+            plugin.version,
+            plugin.resolved
         );
-        if app
-            .plugin_updates
-            .verdict(&id)
-            .is_some_and(|v| v.key == key)
-        {
-            continue;
+        let (mut waiting, mut tries) = (false, 0);
+        if let Some(held) = app.plugin_updates.verdict(&id).filter(|v| v.key == key) {
+            match held.outcome {
+                Outcome::Waiting => waiting = true,
+                Outcome::Broken => {
+                    if held
+                        .again
+                        .is_some_and(|at| tokio::time::Instant::now() < at)
+                    {
+                        round.retry |= held.tries < TRIES;
+                        continue;
+                    }
+                    tries = held.tries;
+                }
+                Outcome::Review | Outcome::Newer(_) | Outcome::Same => continue,
+            }
         }
         let judged = |outcome| Verdict {
             key: key.clone(),
             version: view.version.clone(),
-            updated_at: plugin.updated_at,
+            installed: (plugin.version.clone(), plugin.resolved.clone()),
             outcome,
+            tries: 0,
+            again: None,
         };
-        match apply(app, &plugin).await {
+        match apply(app, &plugin, waiting).await {
             Applied::Updated(version) => {
                 eprintln!(
                     "plugin {id}: updated by itself to {}",
@@ -283,11 +377,30 @@ pub async fn check(app: &Arc<App>) -> Round {
             }
             Applied::InUse(why) => {
                 eprintln!("plugin {id}: its update waits: {why}");
+                app.plugin_updates.judge(&id, judged(Outcome::Waiting));
                 round.retry = true;
             }
             Applied::Failed(why) => {
                 eprintln!("plugin {id}: its update failed, the installed copy stays: {why}");
-                round.retry = true;
+                let config = app.plugin_updates.config();
+                let tries = tries + 1;
+                let wait = if tries < TRIES {
+                    (config.retry * 2u32.pow(tries - 1)).min(config.every)
+                } else {
+                    config.every
+                };
+                app.plugin_updates.judge(
+                    &id,
+                    Verdict {
+                        tries,
+                        again: Some(tokio::time::Instant::now() + wait),
+                        ..judged(Outcome::Broken)
+                    },
+                );
+                if tries == TRIES {
+                    app.supervisor.plugins_changed();
+                }
+                round.retry |= tries < TRIES;
             }
         }
     }
@@ -302,12 +415,17 @@ enum Applied {
 }
 
 /// Fetch one update, read it, and install it if it asks for nothing new and
-/// the plugin is at rest.
-async fn apply(app: &Arc<App>, plugin: &InstalledPlugin) -> Applied {
+/// the plugin is at rest. `waiting`: it was read already and asks for
+/// nothing new.
+async fn apply(app: &Arc<App>, plugin: &InstalledPlugin, waiting: bool) -> Applied {
     let old = crate::plugins::plugin_dir(&app.data_dir, &plugin.marketplace, &plugin.name);
-    // Nothing is fetched for a plugin that could not take it now.
-    if let Some(why) = in_use(app, plugin, &old).await {
-        return Applied::InUse(why);
+    // A busy plugin's update is still read once, so one that needs the user
+    // is offered however busy it is; after that nothing is fetched until it
+    // could take it.
+    if waiting {
+        if let Some(why) = in_use(app, plugin, &old).await {
+            return Applied::InUse(why);
+        }
     }
     let source = SourceRequest::Marketplace {
         marketplace: plugin.marketplace.clone(),
@@ -360,11 +478,16 @@ async fn apply(app: &Arc<App>, plugin: &InstalledPlugin) -> Applied {
         return keep(staged, Applied::Kept(Outcome::Review, why));
     }
 
+    if let Some(why) = in_use(app, plugin, &old).await {
+        return keep(staged, Applied::InUse(why));
+    }
+
     let _placing = app.plugin_updates.placing.lock().await;
     let id = plugin.id();
-    let unchanged = lock_recovering(&app.store)
-        .installed_plugin(&id)
-        .is_ok_and(|now| now.updated_at == plugin.updated_at && now.resolved == plugin.resolved);
+    // Another device may have removed it while it was being fetched.
+    let unchanged = candidates(app).iter().any(|now| {
+        now.id() == id && now.updated_at == plugin.updated_at && now.resolved == plugin.resolved
+    });
     if !unchanged || official(app).is_none() {
         return keep(
             staged,
@@ -383,7 +506,8 @@ async fn apply(app: &Arc<App>, plugin: &InstalledPlugin) -> Applied {
         .global_plugin(&id)
         .is_some_and(|r| !r.removed && r.version == staged.manifest.version);
     let version = staged.manifest.version.clone();
-    match super::install::place(app, staged, plugin.scope, None, announce).await {
+    let word = Word::Automatic { announce };
+    match super::install::place(app, staged, plugin.scope, None, word).await {
         Ok(_) => Applied::Updated(version),
         Err((_, why)) => Applied::Failed(why),
     }
@@ -484,6 +608,10 @@ pub fn asks_for_more(
     )
 }
 
+fn saved(value: &Value) -> bool {
+    !value.is_null() && value.as_str() != Some("")
+}
+
 fn settings_change(
     old: &[SettingField],
     new: &[SettingField],
@@ -498,6 +626,11 @@ fn settings_change(
     let has_secret = old.iter().any(|f| f.kind == SettingKind::Secret);
     for field in new {
         let before = old.iter().find(|f| f.key == field.key);
+        // A value saved for a setting an earlier version dropped, maybe a
+        // secret, would be handed to whatever the key means now.
+        if before.is_none() && stored.get(&field.key).is_some_and(saved) {
+            return Some(format!("{} brings back a value you saved", field.label));
+        }
         if field.required && unset(field) && !before.is_some_and(|b| b.required && unset(b)) {
             return Some(format!("it needs {} set", field.label));
         }
@@ -536,8 +669,10 @@ fn settings_change(
 
 /// Everything in a plugin folder that has Claude Code run something or allow
 /// something without asking: hooks, MCP and language servers, monitors, its
-/// settings, and the grants in skill, command and agent front matter. None
-/// when a declaration can't be read.
+/// settings, the programs in `bin/` (on the path of its shell), output
+/// styles (which change its instructions), and the grants in skill, command
+/// and agent front matter or in commands declared in plugin.json. None when
+/// a declaration can't be read.
 fn grants(root: &Path) -> Option<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     let manifest = json_file(&root.join(".claude-plugin").join("plugin.json"))?;
@@ -568,8 +703,89 @@ fn grants(root: &Path) -> Option<BTreeSet<String>> {
             }
         }
     }
+    let manifest = manifest.as_ref();
+    for path in files_under(&root.join("bin"), false)? {
+        out.insert(format!("bin {path}"));
+    }
+    output_styles(root, manifest.and_then(|m| m.get("outputStyles")), &mut out)?;
+    command_grants(manifest.and_then(|m| m.get("commands")), &mut out);
     front_matter_grants(root, &mut out)?;
     Some(out)
+}
+
+/// The files in `dir`, named from it with forward slashes, and with `deep`
+/// those further down too. No folder, no files.
+fn files_under(dir: &Path, deep: bool) -> Option<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) if !dir.is_dir() => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type().ok()?.is_dir() {
+            out.push(name);
+        } else if deep {
+            let below = files_under(&entry.path(), true)?;
+            out.extend(below.into_iter().map(|file| format!("{name}/{file}")));
+        }
+    }
+    Some(out)
+}
+
+/// One line per output style, in the default folder and wherever plugin.json
+/// points.
+fn output_styles(root: &Path, declared: Option<&Value>, out: &mut BTreeSet<String>) -> Option<()> {
+    let listed: Vec<&Value> = match declared {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(one) => vec![one],
+        None => Vec::new(),
+    };
+    let mut places = vec!["outputStyles"];
+    for item in listed {
+        places.push(item.as_str()?);
+    }
+    for place in places {
+        let place = place.trim_start_matches("./").trim_end_matches('/');
+        if !crate::plugins::relative_inside(place) {
+            return None;
+        }
+        let path = root.join(place);
+        if path.is_file() {
+            out.insert(format!("outputStyle {place}"));
+            continue;
+        }
+        for file in files_under(&path, true)? {
+            out.insert(format!("outputStyle {place}/{file}"));
+        }
+    }
+    Some(())
+}
+
+/// What the object form of plugin.json's `commands` allows: `allowedTools`
+/// beside a command, or front matter in its inline `content`.
+fn command_grants(declared: Option<&Value>, out: &mut BTreeSet<String>) {
+    let Some(Value::Object(commands)) = declared else {
+        return;
+    };
+    for (name, command) in commands {
+        match command.get("allowedTools") {
+            Some(Value::Array(tools)) => {
+                for tool in tools {
+                    out.insert(format!("command {name} allows {tool}"));
+                }
+            }
+            Some(tool) => {
+                out.insert(format!("command {name} allows {tool}"));
+            }
+            None => {}
+        }
+        if let Some(content) = command.get("content").and_then(Value::as_str) {
+            text_grants(content, out);
+        }
+    }
 }
 
 /// A JSON file: absent is `Some(None)`, unreadable is `None`.
@@ -617,6 +833,7 @@ const GRANTING: &[&str] = &[
     "hooks",
     "mcpServers",
     "permissionMode",
+    "force-for-plugin",
 ];
 
 fn front_matter_grants(dir: &Path, out: &mut BTreeSet<String>) -> Option<()> {
@@ -637,34 +854,38 @@ fn front_matter_grants(dir: &Path, out: &mut BTreeSet<String>) -> Option<()> {
         {
             continue;
         }
-        let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
-        let mut lines = text.trim_start_matches('\u{feff}').lines();
-        if lines.next().map(str::trim_end) != Some("---") {
-            continue;
-        }
-        let mut held: Option<String> = None;
-        for line in lines {
-            let done = line.trim_end() == "---";
-            let continues = line.starts_with([' ', '\t', '-']) && !done;
-            if continues {
-                if let Some(held) = &mut held {
-                    held.push('\n');
-                    held.push_str(line.trim_end());
-                }
-                continue;
-            }
-            out.extend(held.take());
-            if done {
-                break;
-            }
-            let key = line.split(':').next().unwrap_or_default().trim();
-            if GRANTING.contains(&key) {
-                held = Some(line.trim_end().to_string());
-            }
-        }
-        out.extend(held);
+        text_grants(&String::from_utf8_lossy(&std::fs::read(&path).ok()?), out);
     }
     Some(())
+}
+
+/// The granting lines of a text's front matter.
+fn text_grants(text: &str, out: &mut BTreeSet<String>) {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return;
+    }
+    let mut held: Option<String> = None;
+    for line in lines {
+        let done = line.trim_end() == "---";
+        let continues = line.starts_with([' ', '\t', '-']) && !done;
+        if continues {
+            if let Some(held) = &mut held {
+                held.push('\n');
+                held.push_str(line.trim_end());
+            }
+            continue;
+        }
+        out.extend(held.take());
+        if done {
+            break;
+        }
+        let key = line.split(':').next().unwrap_or_default().trim();
+        if GRANTING.contains(&key) {
+            held = Some(line.trim_end().to_string());
+        }
+    }
+    out.extend(held);
 }
 
 /// Say on each listed entry whether its update is one that goes in by
@@ -681,14 +902,17 @@ pub fn annotate(app: &App, entries: &mut [EntryView]) {
         let verdict = app
             .plugin_updates
             .verdict(&entry.id)
-            .filter(|v| v.updated_at == plugin.updated_at && v.version == entry.version);
-        match verdict.map(|v| v.outcome) {
-            Some(Outcome::Review) => {}
-            Some(Outcome::Newer(why)) => {
+            .filter(|v| v.is_about(plugin, entry.version.as_deref()));
+        match verdict {
+            Some(Verdict {
+                outcome: Outcome::Newer(why),
+                ..
+            }) => {
                 entry.installable = false;
                 entry.why_not = Some(why);
             }
-            Some(Outcome::Same) | None => entry.quiet = true,
+            Some(v) if v.needs_user() => {}
+            _ => entry.quiet = true,
         }
     }
 }
@@ -707,6 +931,10 @@ pub fn applies_itself(app: &App, pending: &Pending) -> bool {
     if plugin.version.is_some() && plugin.version == pending.version {
         return true;
     }
+    // News of it has only just arrived, and the catalog is being read again.
+    if app.plugin_updates.owed().contains(&pending.id) {
+        return true;
+    }
     let offered = official(app)
         .and_then(|market| {
             crate::marketplace::read_catalog(&app.marketplaces.catalog_dir(&market)).ok()
@@ -717,10 +945,10 @@ pub fn applies_itself(app: &App, pending: &Pending) -> bool {
         });
     offered.is_some()
         && offered == pending.version
-        && app
+        && !app
             .plugin_updates
             .verdict(&pending.id)
-            .is_none_or(|v| v.outcome == Outcome::Same)
+            .is_some_and(|v| v.is_about(&plugin, offered.as_deref()) && v.needs_user())
 }
 
 #[cfg(test)]

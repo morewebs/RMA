@@ -234,6 +234,10 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
         ]}})
     };
     let page: (&str, String) = ("ui/page.html", "p".into());
+    let declared = |tools: Value| {
+        json!({"name": "toy", "commands": {"go": {"content": "# go", "allowedTools": tools}}})
+            .to_string()
+    };
     let cases: Vec<Case> = vec![
         (
             "a Claude part",
@@ -276,6 +280,47 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
             vec![("skills/run/SKILL.md", skill(""))],
             json!({}),
             vec![("skills/run/SKILL.md", skill("allowed-tools:\n  - Bash\n"))],
+        ),
+        (
+            "a program put on the shell's path",
+            json!({}),
+            vec![("bin/run", "1".into())],
+            json!({}),
+            vec![("bin/run", "1".into()), ("bin/git", "x".into())],
+        ),
+        (
+            "an output style",
+            json!({}),
+            vec![],
+            json!({}),
+            vec![("outputStyles/terse.md", "# terse".into())],
+        ),
+        (
+            "an output style now forced on",
+            json!({}),
+            vec![("outputStyles/terse.md", skill(""))],
+            json!({}),
+            vec![("outputStyles/terse.md", skill("force-for-plugin: true\n"))],
+        ),
+        (
+            "an output style declared elsewhere",
+            json!({}),
+            vec![],
+            json!({}),
+            vec![
+                ("styles/terse.md", "# terse".into()),
+                (
+                    ".claude-plugin/plugin.json",
+                    json!({"name": "toy", "outputStyles": "./styles"}).to_string(),
+                ),
+            ],
+        ),
+        (
+            "a tool a declared command allows",
+            json!({}),
+            vec![(".claude-plugin/plugin.json", declared(json!([])))],
+            json!({}),
+            vec![(".claude-plugin/plugin.json", declared(json!(["Bash"])))],
         ),
         (
             "another runtime",
@@ -451,6 +496,167 @@ async fn the_loop_checks_shortly_after_start_and_again() {
             assert!(waited < 400, "{version} never arrived");
         }
     }
+}
+
+fn id() -> &'static str {
+    "toy@openremote"
+}
+
+fn account_record(setup: &Setup) -> GlobalPluginRecord {
+    lock_recovering(&setup.app.store)
+        .global_plugin(id())
+        .unwrap()
+        .clone()
+}
+
+async fn installed_for_every_device() -> Setup {
+    let setup = Setup::new();
+    setup.offer("1.0.0", json!({}), &[]);
+    setup.install(PluginScope::Global, None).await;
+    setup
+}
+
+#[tokio::test]
+async fn an_update_another_device_announced_first_is_not_told_as_a_removal() {
+    let setup = installed_for_every_device().await;
+    let mut theirs = account_record(&setup);
+    theirs.version = Some("1.1.0".into());
+    theirs.at += 10;
+    lock_recovering(&setup.app.store)
+        .put_global_plugin(theirs.clone())
+        .unwrap();
+    setup.offer("1.1.0", json!({}), &[]);
+
+    assert_eq!(check(&setup.app).await.updated, [id()]);
+
+    let after = account_record(&setup);
+    assert!(!after.removed, "{after:?}");
+    assert_eq!(after.at, theirs.at, "nothing more is said");
+    assert!(setup.record().enabled);
+}
+
+#[tokio::test]
+async fn an_update_taken_by_itself_never_outdates_a_removal_elsewhere() {
+    let setup = installed_for_every_device().await;
+    let (before, first) = (setup.record(), account_record(&setup));
+    setup.offer("1.1.0", json!({}), &[]);
+    assert_eq!(check(&setup.app).await.updated, [id()]);
+    let told = account_record(&setup);
+    assert_eq!(told.version.as_deref(), Some("1.1.0"));
+    assert_eq!(told.at, first.at + 1);
+    assert_eq!(setup.record().updated_at, before.updated_at + 1);
+
+    // Another device had removed it, unheard of here until now.
+    let mut removal = told.clone();
+    removal.removed = true;
+    removal.at = first.at + 1000;
+    crate::plugin_runtime::global::take(&setup.app, removal).await;
+    assert!(!setup.record().enabled, "turned off here");
+    assert!(account_record(&setup).removed);
+    // And an update already on its way says nothing over it.
+    crate::plugin_runtime::global::publish_update(&setup.app, &setup.record(), told.resolved).await;
+    assert!(account_record(&setup).removed);
+    setup.offer("1.2.0", json!({}), &[]);
+    assert_eq!(check(&setup.app).await, Round::default());
+}
+
+#[tokio::test]
+async fn news_of_a_newer_copy_elsewhere_is_looked_up_before_it_is_shown() {
+    let setup = installed_for_every_device().await;
+    let mut theirs = account_record(&setup);
+    theirs.version = Some("2.0.0".into());
+    theirs.at += 10;
+    let pending = Pending {
+        id: id().into(),
+        name: "toy".into(),
+        marketplace: OFFICIAL.into(),
+        version: theirs.version.clone(),
+        description: None,
+        why: "update",
+        by: None,
+    };
+    assert!(!applies_itself(&setup.app, &pending));
+    crate::plugin_runtime::global::take(&setup.app, theirs).await;
+    assert!(applies_itself(&setup.app, &pending));
+}
+
+#[tokio::test]
+async fn a_busy_plugins_update_that_needs_review_is_offered_all_the_same() {
+    let setup = Setup::installed(json!({}), &[]).await;
+    setup.offer("1.1.0", json!({"powers": ["network"]}), &[]);
+    let call = setup.app.plugin_runtime.using(id()).await;
+    assert_eq!(check(&setup.app).await, Round::default());
+    assert!(!setup.entry().quiet);
+    // Turning it off and on again does not hide it.
+    for enabled in [false, true] {
+        lock_recovering(&setup.app.store)
+            .set_installed_plugin_enabled(id(), enabled)
+            .unwrap();
+        assert!(!setup.entry().quiet);
+    }
+    drop(call);
+}
+
+#[tokio::test]
+async fn a_secret_dropped_by_one_update_is_not_handed_to_the_next() {
+    let with_key = json!({"runtime": "js", "powers": ["network"], "entry": "ui/page.html",
+    "contributes": {"settings": [{"key": "api_key", "type": "secret", "label": "Key"}]}});
+    let without = json!({"runtime": "js", "powers": ["network"], "entry": "ui/page.html"});
+    let page = [("ui/page.html", "p")];
+    let setup = Setup::installed(with_key.clone(), &page).await;
+    let values = json!({"api_key": "s3cret"}).as_object().unwrap().clone();
+    setup
+        .app
+        .plugin_runtime
+        .settings
+        .save(id(), &values)
+        .unwrap();
+    setup.offer("1.1.0", without, &page);
+    assert_eq!(check(&setup.app).await.updated, [id()]);
+    setup.offer("1.2.0", with_key, &page);
+
+    assert!(check(&setup.app).await.updated.is_empty());
+
+    assert_eq!(setup.version(), "1.1.0");
+    assert!(!setup.entry().quiet);
+}
+
+#[tokio::test]
+async fn a_broken_update_is_not_fetched_over_and_over_and_is_offered_in_the_end() {
+    let setup = Setup::installed(json!({}), &[]).await;
+    setup.offer("1.1.0", json!({}), &[]);
+    write(setup.market.path(), "toy/openremote.json", "not json");
+    write(
+        setup.market.path(),
+        ".claude-plugin/marketplace.json",
+        &json!({"name": OFFICIAL, "plugins": [{"name": "toy", "version": "1.1.0", "source": "./toy"}]})
+            .to_string(),
+    );
+    let tries = || setup.app.plugin_updates.verdict(id()).unwrap().tries;
+    // Before the wait is over it is left alone.
+    assert!(check(&setup.app).await.retry);
+    assert!(check(&setup.app).await.retry);
+    assert_eq!(tries(), 1);
+
+    let mut config = setup.app.plugin_updates.config();
+    config.retry = Duration::ZERO;
+    setup.app.plugin_updates.set_config(config);
+    // The wait already set still runs; drop it as time passing would.
+    lock_recovering(&setup.app.plugin_updates.verdicts)
+        .get_mut(id())
+        .unwrap()
+        .again = None;
+    assert!(check(&setup.app).await.retry);
+    assert!(setup.entry().quiet);
+    assert!(!check(&setup.app).await.retry, "no more quick tries");
+    assert_eq!(tries(), TRIES);
+    assert!(!setup.entry().quiet);
+    assert!(!check(&setup.app).await.retry);
+    assert_eq!(
+        tries(),
+        TRIES,
+        "not fetched again before the next full check"
+    );
 }
 
 /// The test program that speaks both a plugin's and a driver's protocol.
