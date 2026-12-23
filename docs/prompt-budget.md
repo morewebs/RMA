@@ -156,9 +156,9 @@ whose version cannot be read, or one with tool search turned off shows every
 tool from the start.
 
 OpenRemote does not set `ENABLE_TOOL_SEARCH`. Claude Code already loads
-tool definitions on demand on Anthropic's own API by default; setting the
-variable would only change chats on a custom endpoint, Bedrock or Vertex,
-where it can break them.
+tool definitions on demand by default, on Bedrock and Google Cloud too, and
+since 2.1.304 behind a gateway. Setting the variable would only change chats
+behind a gateway on an older version, where it can break them.
 
 **Consolidated team tools and compressed unstaged browser schemas.** Team
 orchestration defaults (`compact_tools: true`) consolidate the 8 `agents_*`
@@ -331,12 +331,18 @@ the caps keeps working; the daemon notes on stderr that it is over.
 definitions together exceed 8 KiB of serialized JSON, RMA lists up to 64
 original tools by name with a 48-byte description prefix and a generic argument
 object. A chat whose Claude Code loads tool definitions on demand is listed the
-tools past the 64th too, with the name and the description prefix alone. That is
-its default on Anthropic's own API; `ENABLE_TOOL_SEARCH` decides where the user
-set it (`openremote-claude/src/config.rs`, `loads_tools_on_demand`). Other Apps,
-and Claude Code on a custom endpoint, Bedrock, Vertex or Foundry, send every
-listed tool with every request and some models take at most 128 of them, so they
-stop at 64: there the description of `plugin_tool_info` says how many
+tools past the 64th too, with the name and the description prefix alone. RMA
+decides this from the version it found installed, the model and the settings
+(`openremote-claude/src/config.rs`, `loads_tools_on_demand`), after
+[Claude Code's own rules](https://code.claude.com/docs/en/mcp#configure-tool-search):
+2.1.221 or later, or 2.1.304 behind a gateway where `ENABLE_TOOL_SEARCH` is not
+`true`; a Claude model of generation 4 or later, or 4.5 on Google Cloud; and not
+on Microsoft Foundry, where some deployments refuse it, nor with
+`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` on, `ENABLE_TOOL_SEARCH` at `false` or
+`auto`, or `ToolSearch` denied. Anything RMA cannot tell counts as no. Other
+Apps, and Claude Code in those cases, can send every listed tool with every
+request and some models take at most 128 of them, so they stop at 64: there the
+description of `plugin_tool_info` says how many
 are missing, and called without a name it lists those and says that turning off
 plugins makes room. It names no other way to run them: a call through a shell
 would pass by the rules the user set for the tool. `plugin_tool_info` reads the

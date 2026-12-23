@@ -405,19 +405,30 @@ impl PluginRuntime {
     }
 
     /// Whether a chat's App loads tool definitions only when it needs them.
-    /// Claude Code does on Anthropic's own API; through another endpoint it
-    /// sends every one with every request, as the other Apps do.
+    /// Claude Code does, depending on its version, model and endpoint; where
+    /// that is not known, and in the other Apps, every one goes with every
+    /// request.
     pub fn loads_tools_on_demand(&self, session: &Session) -> bool {
         if session.harness != "claude" {
             return false;
         }
+        let version = self
+            .supervisor
+            .upgrade()
+            .and_then(|s| s.harness_version(&session.harness));
         // The endpoint a start of this chat gets, the machine's default
-        // included. One that cannot be read is not known to be Anthropic's.
+        // included. Nothing is known of one that cannot be read.
         let endpoint = lock_recovering(&self.store)
             .resolve_model_endpoint(&session.harness, session.endpoint_id.as_deref());
         endpoint.is_ok_and(|endpoint| {
+            let endpoint = endpoint.as_ref();
             openremote_claude::config::loads_tools_on_demand(
-                endpoint.as_ref().map(|e| e.base_url.as_str()),
+                version.as_deref(),
+                session
+                    .model
+                    .as_deref()
+                    .or_else(|| endpoint?.default_model.as_deref()),
+                endpoint.map(|e| e.base_url.as_str()),
             )
         })
     }
@@ -946,18 +957,15 @@ mod tests {
         assert!(runtime.tool_listing(None, "claude", true).is_empty());
     }
 
-    #[test]
-    fn a_claude_chat_on_another_endpoint_loads_no_tools_on_demand() {
-        let (_data, runtime, _) = installed(
-            vec![PluginPower::RunPrograms],
-            PluginScope::Machine,
-            program(),
-        );
-        let endpoint = |id: &str, is_default: bool| ModelEndpoint {
+    /// What Claude Code itself decides is tested beside
+    /// `loads_tools_on_demand` in its crate: this is what it is asked about.
+    #[tokio::test]
+    async fn on_demand_follows_the_version_found_and_the_chats_endpoint() {
+        let endpoint = |id: &str, base_url: &str, is_default: bool| ModelEndpoint {
             id: id.into(),
             harness: "claude".into(),
             name: id.into(),
-            base_url: "https://models.example.com".into(),
+            base_url: base_url.into(),
             models_path: None,
             default_model: None,
             auth_kind: EndpointAuthKind::None,
@@ -970,22 +978,42 @@ mod tests {
         let chat = |harness: &str, endpoint_id: Option<&str>| -> Session {
             serde_json::from_value(json!({
                 "id": SessionId::new(), "harness": harness, "status": "idle",
+                "model": "claude-sonnet-5",
                 "endpoint_id": endpoint_id, "created_at": 1, "updated_at": 1,
             }))
             .unwrap()
         };
-        lock_recovering(&runtime.store)
-            .put_model_endpoint(endpoint("mine", false))
-            .unwrap();
-        assert!(!runtime.loads_tools_on_demand(&chat("codex", None)));
-        assert!(!runtime.loads_tools_on_demand(&chat("claude", Some("mine"))));
-        // One that is gone is not known to be Anthropic's.
-        assert!(!runtime.loads_tools_on_demand(&chat("claude", Some("gone"))));
-        // A chat that names none runs on the machine's default.
-        lock_recovering(&runtime.store)
-            .put_model_endpoint(endpoint("default", true))
-            .unwrap();
-        assert!(!runtime.loads_tools_on_demand(&chat("claude", None)));
+        // (version found, on Anthropic's own endpoint, on another)
+        for (version, own, other) in [
+            (None, false, false),
+            (Some("2.1.303"), true, false),
+            (Some("2.1.304"), true, true),
+        ] {
+            let data = tempfile::tempdir().unwrap();
+            let mut store = Store::open(data.path().to_path_buf()).unwrap();
+            for entry in [
+                endpoint("own", "https://api.anthropic.com", false),
+                endpoint("other", "https://models.example.com", true),
+            ] {
+                store.put_model_endpoint(entry).unwrap();
+            }
+            let store = Arc::new(StdMutex::new(store));
+            let supervisor = Supervisor::new(
+                Arc::clone(&store),
+                crate::registry::HarnessRegistry::found("claude", version),
+            );
+            let runtime = PluginRuntime::new(data.path(), store, Arc::downgrade(&supervisor));
+            let on_demand = |harness: &str, endpoint: Option<&str>| {
+                runtime.loads_tools_on_demand(&chat(harness, endpoint))
+            };
+            assert_eq!(on_demand("claude", Some("own")), own, "{version:?}");
+            assert_eq!(on_demand("claude", Some("other")), other, "{version:?}");
+            // A chat that names none runs on the machine's default.
+            assert_eq!(on_demand("claude", None), other, "{version:?}");
+            // Nothing is known of one that is gone.
+            assert!(!on_demand("claude", Some("gone")));
+            assert!(!on_demand("codex", None));
+        }
     }
 
     fn placing<'a>(

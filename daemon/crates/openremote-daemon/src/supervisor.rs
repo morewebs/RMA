@@ -762,6 +762,17 @@ impl Supervisor {
             .cloned()
     }
 
+    /// The version the last probe of this harness found; starts nothing.
+    pub(crate) fn harness_version(&self, id: &str) -> Option<String> {
+        self.registry
+            .read()
+            .expect("registry lock")
+            .harnesses()
+            .into_iter()
+            .find(|h| h.id == id)?
+            .version
+    }
+
     /// Whether the harness slot is fixture-backed (e2e injection) - its
     /// config reads stay with the machine's real harnesses.
     fn is_fixture(&self, id: &str) -> bool {
