@@ -9,6 +9,10 @@
 # scripts/release-check.mjs, and only then published and marked as the latest.
 # A tag whose release is already published is either complete (nothing to do)
 # or can never be completed: the run fails and the version has to move on.
+#
+# MAC_SKIPPED=1 means GitHub had no Mac for this run (scripts/mac-gate.mjs). The
+# release then goes out without a Mac update, and carries the last release's Mac
+# downloads so that the links to them keep working.
 set -euo pipefail
 
 # GitHub's upload endpoint can return a 502 and leave a starter asset behind.
@@ -57,7 +61,14 @@ fetch_release() {
 }
 
 check_fetched() {
-  local args=("$TAG" "$GITHUB_REPOSITORY" "$work/remote-names")
+  local args=()
+  # A published release without the Mac update was made without a Mac, and is
+  # as complete as it will ever be.
+  if [ "${MAC_SKIPPED:-}" = 1 ] || { [ "$state" = published ] && grep -q . "$work/remote-names" \
+    && ! grep -qxF OpenRemote-universal.app.tar.gz "$work/remote-names"; }; then
+    args+=(--without-mac)
+  fi
+  args+=("$TAG" "$GITHUB_REPOSITORY" "$work/remote-names")
   if [ -f "$work/remote/latest.json" ]; then
     args+=("$work/remote/latest.json")
   fi
@@ -88,6 +99,22 @@ if [ "$state" = published ]; then
   check_fetched || closed
   echo "publish: ${TAG} is already published with every platform; nothing to publish"
   exit 0
+fi
+
+# The files a Mac user downloads by a version-free name. The update archive is
+# not among them: an installed app must not be offered the version it has.
+notes="release-notes/${TAG}.md"
+if [ "${MAC_SKIPPED:-}" = 1 ]; then
+  echo "::warning::GitHub had no Mac for ${TAG}, so it has no new Mac version"
+  if [ "$stable" = 1 ]; then
+    rm -rf "$work/mac"
+    last="$(retry gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+    retry gh release download "$last" --dir "$work/mac" --clobber \
+      --pattern OpenRemote-universal.dmg --pattern '*-macos-universal'
+    cp "$work/mac"/* assets/
+  fi
+  { cat "$notes"; printf '\n**Mac:** this release has no new Mac version. The Mac downloads here are the previous one, and installed Mac apps stay on it until the next release.\n'; } > "$work/notes.md"
+  notes="$work/notes.md"
 fi
 
 # The RMA- names are the public download links: the same bytes as the
@@ -148,7 +175,11 @@ fi
 
 # What this run built must already be a complete release: a gap found here
 # costs nothing, because nothing has been created yet.
-local_check=("$TAG" "$GITHUB_REPOSITORY" "$work/local-names")
+local_check=()
+if [ "${MAC_SKIPPED:-}" = 1 ]; then
+  local_check+=(--without-mac)
+fi
+local_check+=("$TAG" "$GITHUB_REPOSITORY" "$work/local-names")
 printf '%s\n' "${assets[@]##*/}" > "$work/local-names"
 if [ -f latest.json ]; then
   local_check+=(latest.json)
@@ -176,7 +207,7 @@ create_draft() {
   if [ "$now" = none ]; then
     gh release create "$TAG" --draft --verify-tag \
       --title "RMA ${TAG#v}" \
-      --notes-file "release-notes/${TAG}.md" || return
+      --notes-file "$notes" || return
   fi
 }
 retry create_draft
