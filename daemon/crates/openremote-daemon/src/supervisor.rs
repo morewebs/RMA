@@ -1508,17 +1508,31 @@ impl Supervisor {
             // stop that lands before the reaper reaches its wait still
             // takes effect.
             let stop = reaper_run.stopped();
+            // Codex's server outlives the sign-in it runs, so its answer
+            // settles this one, not its exit.
+            let in_browser = method == Some(crate::signin::CodexSignInMethod::BrowserOauth);
             let timeout = if method.is_some() {
                 crate::signin::codex_timeout()
             } else {
                 crate::signin::timeout()
             };
             tokio::select! {
+                signed_in = reaper_run.codex_finished(), if in_browser => {
+                    openremote_harness::kill_tree(&mut child).await;
+                    if signed_in {
+                        supervisor.swap_in_fresh_registry().await;
+                    }
+                    reaper_run.finish_managed(if signed_in {
+                        Ok(())
+                    } else {
+                        Err(crate::signin::CodexSignInMethod::BrowserOauth.failure())
+                    });
+                }
                 _ = reaper_run.device_fallback(), if method == Some(crate::signin::CodexSignInMethod::DeviceCode) => {
                     let _ = child.kill().await;
                     reaper_run.finish_managed(Err(crate::signin::CodexSignInMethod::DeviceCode.failure()));
                 }
-                status = child.wait() => {
+                status = child.wait(), if !in_browser => {
                     if let Some(method) = method {
                         let result = if status.is_ok_and(|status| status.success()) {
                             supervisor.swap_in_fresh_registry().await;
@@ -1538,7 +1552,7 @@ impl Supervisor {
                     }
                 }
                 _ = stop => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     if method.is_some() {
                         reaper_run.finish_managed(Err("Sign-in cancelled.".into()));
                     } else {

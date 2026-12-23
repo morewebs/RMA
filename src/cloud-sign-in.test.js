@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { finishSignInHandoff, copySignInLink } from './cloud-sign-in.js'
+import { finishSignInHandoff, copySignInLink, signInGuidance } from './cloud-sign-in.js'
 
 const authorize_url = 'https://account.example.test/authorize'
 
@@ -24,6 +24,15 @@ test('a successful phone handoff passes the link to the sign-in browser', async 
 test('the desktop keeps the daemon handoff result unchanged', async () => {
   const started = { authorize_url, opened: true }
   assert.equal(await finishSignInHandoff(started), started)
+})
+
+test('a sign-in says what to do with its page until a browser has it', () => {
+  assert.equal(signInGuidance('opened'), null)
+  assert.match(signInGuidance('ready'), /Open the sign-in page.*copy the link/)
+  assert.match(signInGuidance('blocked'), /did not open/)
+  // A phone opens its page with the press that starts the sign-in.
+  assert.equal(signInGuidance('ready', true), null)
+  assert.match(signInGuidance('blocked', true), /did not open/)
 })
 
 test('clipboard denial or unavailability is a recoverable copy failure', async () => {

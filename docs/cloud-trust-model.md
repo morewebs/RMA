@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-246 rows: 5 Sync, 202 Machine, 35 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+248 rows: 5 Sync, 204 Machine, 35 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (202)
+### Machine tier (204)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -96,6 +96,8 @@ sessions.
 | `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
 | `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename or disconnect a managed account | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
+| `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |
+| `POST /harnesses/{id}/accounts/{account}/remove` | Machine | delete a managed account and erase its saved sign-in on this machine, stopping the chats running on it | delete its chats or transcripts, a ChatGPT plan account, or the App's own sign-in |
 | `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization in a separate configuration | start a local browser or ChatGPT plan sign-in, complete provider approval, or reconnect to a different provider identity |
 | `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching device run's provider verification link, one-time code and result | view a local browser sign-in, read the CLI's raw diagnostics, or read saved credentials |
 | `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching device sign-in run | stop a local browser sign-in or a different or newer run |
@@ -462,7 +464,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 246 method and path pairs are peer rows), not from driving a
+of which these 248 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode

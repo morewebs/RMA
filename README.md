@@ -120,7 +120,7 @@ When a worker needs permission, it asks you, not the lead. The request shows up 
 | **The moreweb relay** | Forwards ciphertext and stores no chats. Like any relay, it sees connection metadata. |
 | **Push notifications** | No plaintext prompt or code. |
 
-Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (246 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
+Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (248 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
 
 ### E2EE by default, opt-in Cloud MCP
 
@@ -216,7 +216,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 | **8** | Built-in Apps, plus any ACP agent or plugin App | [The App list in the console source](src/harness-names.js) |
 | **4** | Panes side by side on desktop | [src/split.js](src/split.js) (`MAX_PANES`) |
 | **623 tokens** | What RMA's tools add to each request of a Claude Code chat that doesn't use the browser, team leads included. 2,223 once the chat browses. Down from 3,725 before the redesign. An estimate (characters / 4). | [docs/prompt-budget.md](docs/prompt-budget.md#measured-cost-per-model-request), printed by the test `what_a_chat_pays_per_request` |
-| **246** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
+| **248** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
 | **16 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
 | **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.sh/pricing) |
 

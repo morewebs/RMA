@@ -42,14 +42,16 @@ function Confirmed({ id, subject, label, sure, pending, busy, disabled = false, 
 }
 
 function Connection({ notice, signIn, busy, onAllow, onCreate }) {
-  const alert = notice.need === 'sign-in' ? signIn.alertFor(notice.text) : null
+  const text = (notice.need === 'sign-in' && signIn.guidance) || notice.text
+  const alert = notice.need === 'sign-in' ? signIn.alertFor(text) : null
   return (
     <div className="mm-connection">
-      <p>{notice.text}</p>
+      <p>{text}</p>
       {notice.need === 'sign-in' && (signIn.signingIn
         ? (
           <div className="pn-actions">
-            <button type="button" className="pn-btn" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>Open the page again</button>
+            <button type="button" className="pn-btn" onClick={signIn.open} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>Open browser</button>
+            <button type="button" className="pn-btn" onClick={signIn.copy} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
             <button type="button" className="pn-btn" onClick={signIn.cancel}>Cancel sign-in</button>
           </div>
         )
@@ -57,7 +59,7 @@ function Connection({ notice, signIn, busy, onAllow, onCreate }) {
       {notice.need === 'allow' && <button type="button" className="pn-btn mm-primary" onClick={onAllow}>Review and allow</button>}
       {notice.need === 'link' && <button type="button" className="pn-btn mm-primary" onClick={onCreate} aria-disabled={busy || undefined}>{notice.action}</button>}
       {alert && <p className="mm-note" data-bad="" role="alert">{alert}</p>}
-      {signIn.link && <div className="mm-sign-in"><CloudSignInLink key={signIn.link} link={signIn.link} inRow /></div>}
+      {signIn.link && <div className="mm-sign-in"><CloudSignInLink link={signIn.link} inRow /></div>}
     </div>
   )
 }

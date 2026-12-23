@@ -161,7 +161,7 @@ export function createMachineMcpMock() {
     if (mode === 'expired' || signIns) {
       if (at === 'POST /cloud/signin') {
         signingInSince = Date.now()
-        return { status: 200, body: { authorize_url: 'https://moreweb.space/sign-in', opened: true, sign_in_revision: signIns } }
+        return { status: 200, body: { authorize_url: 'https://moreweb.space/sign-in', opened: body?.open === true, sign_in_revision: signIns } }
       }
       if (at === 'POST /cloud/signin/cancel') {
         signingInSince = null

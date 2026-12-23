@@ -20,6 +20,25 @@ export async function createNamedAppAccount(api, appId, label) {
   return created
 }
 
+/** The list with one account moved before the row now at `index`. */
+export function moveAccount(ids, id, index) {
+  const from = ids.indexOf(id)
+  if (from < 0) return ids
+  const next = ids.filter((other) => other !== id)
+  next.splice(index > from ? index - 1 : index, 0, id)
+  return next
+}
+
+/** Accounts in a chosen order. One the order does not know goes last. */
+export function arrangeAccounts(accounts, ids) {
+  if (!ids) return accounts
+  const place = (account) => {
+    const at = ids.indexOf(account.id)
+    return at < 0 ? ids.length : at
+  }
+  return [...accounts].sort((a, b) => place(a) - place(b))
+}
+
 export function accountScope(deviceId, appId) {
   return JSON.stringify([deviceId ?? null, appId])
 }

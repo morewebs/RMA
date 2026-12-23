@@ -31,10 +31,7 @@
 
 .si-modal--codex {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: 364px;
-}
-
-.si-modal--three-methods {
+  /* One height for every step, so choosing a method resizes nothing. */
   height: 424px;
 }
 
@@ -194,6 +191,8 @@
 }
 
 .si-browser-status {
+  /* Two lines stay reserved, so a longer or shorter status moves nothing. */
+  min-height: 2.9em;
   margin-top: 2px;
   color: #bbb5c6;
   font-size: 12px;
@@ -204,10 +203,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-
-.si-actions--single {
-  grid-template-columns: 1fr;
 }
 
 .si-button {
