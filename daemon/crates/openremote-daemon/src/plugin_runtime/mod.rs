@@ -26,6 +26,7 @@ pub mod install;
 pub mod js;
 pub mod manifest;
 pub mod process;
+pub mod results;
 pub mod routes;
 pub mod scope;
 pub mod settings;
@@ -424,8 +425,14 @@ impl PluginRuntime {
     }
 
     pub fn describe_tool(&self, chat: &ChatInfo, arguments: &Value) -> Value {
-        let Some(name) = arguments.get("name").and_then(Value::as_str) else {
-            return error_result("plugin_tool_info needs the full plugin tool name.");
+        let all = self.full_tool_listing(chat.workspace.as_deref(), &chat.harness);
+        let left_out = catalog::left_out(&all);
+        let named = arguments.get("name").and_then(Value::as_str);
+        let Some(name) = named.filter(|name| !name.trim().is_empty()) else {
+            if left_out.is_empty() {
+                return error_result("plugin_tool_info needs the full plugin tool name.");
+            }
+            return catalog::names(left_out, &chat.id.to_string());
         };
         let cursor = match arguments.get("cursor") {
             None => None,
@@ -435,7 +442,14 @@ impl PluginRuntime {
         match self.visible_tool(chat, name) {
             Ok((active, tool)) => {
                 let definition = tool_definition(&chat.harness, &active.plugin.name, &tool);
-                catalog::details(&definition, cursor)
+                let mut details = catalog::details(&definition, cursor);
+                if left_out.iter().any(|tool| tool["name"] == name) {
+                    if let Some(content) = details["content"].as_array_mut() {
+                        let how = catalog::how_to_run(&chat.id.to_string());
+                        content.push(json!({"type": "text", "text": how}));
+                    }
+                }
+                details
             }
             Err(error) => error_result(&error),
         }
@@ -444,6 +458,11 @@ impl PluginRuntime {
     /// Run one of a chat's plugin tools. Always answers an MCP tool
     /// result: a refusal is an error the agent reads.
     pub async fn call_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
+        let result = self.run_tool(chat, name, arguments).await;
+        results::bounded(result, &results::folder(&self.data_dir, &chat.id), name)
+    }
+
+    async fn run_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
         let active = match self.visible_tool(chat, name) {
             Ok((active, _)) => active,
             Err(error) => return error_result(&error),

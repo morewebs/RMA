@@ -24,8 +24,8 @@ fn utf8_prefix(text: &str, bytes: usize) -> &str {
     &text[..end]
 }
 
-fn info_definition() -> Value {
-    json!({
+fn info_definition(left_out: usize) -> Value {
+    let mut definition = json!({
         "name": INFO_TOOL,
         "description": "Read one installed plugin tool's argument schema. Does not run it. Call the named tool directly after inspection.",
         "inputSchema": {
@@ -37,16 +37,64 @@ fn info_definition() -> Value {
             "required": ["name"]
         },
         "annotations": {"readOnlyHint": true}
+    });
+    if left_out > 0 {
+        definition["description"] = json!(format!(
+            "Read one installed plugin tool's argument schema. Does not run it. Call the named tool directly after inspection. {left_out} more plugin tools are not on this list: call this without a name to see them and how to run them."
+        ));
+        definition["inputSchema"]["required"] = json!([]);
+    }
+    definition
+}
+
+/// Whether these fit a request with their full definitions.
+fn is_rich(tools: &[Value]) -> bool {
+    let mut bytes = 2_usize; // Brackets around the tool array.
+    tools.iter().all(|tool| {
+        bytes = bytes.saturating_add(tool.to_string().len() + 1);
+        bytes <= RICH_BYTES
     })
 }
 
+/// The tools of `tools` a compact listing has no place for.
+pub(super) fn left_out(tools: &[Value]) -> &[Value] {
+    if tools.len() <= MAX_COMPACT_TOOLS || is_rich(tools) {
+        return &[];
+    }
+    &tools[MAX_COMPACT_TOOLS..]
+}
+
+/// The way to a tool the App was not listed, and so does not call.
+pub(super) fn how_to_run(chat: &str) -> String {
+    format!(
+        "Your tool list has no place for this one. Run it with: rma-cli api POST /sessions/{chat}/plugins/call --body '{{\"name\": \"<tool>\", \"arguments\": {{...}}}}'. The user can bring it onto the list by turning off plugins this chat does not need."
+    )
+}
+
+/// The tools left off the list, by name, and how to run one.
+pub(super) fn names(tools: &[Value], chat: &str) -> Value {
+    let mut out = String::from(
+        "Plugin tools not on your list (plugin_tool_info has the arguments of each):\n",
+    );
+    for (at, tool) in tools.iter().enumerate() {
+        let name = tool["name"].as_str().unwrap_or("");
+        let about = tool["description"].as_str().unwrap_or("").trim();
+        let line = format!(
+            "- {name}: {}\n",
+            utf8_prefix(about, DESCRIPTION_BYTES).trim_end()
+        );
+        if out.len() + line.len() > DETAIL_BYTES {
+            out.push_str(&format!("and {} more.\n", tools.len() - at));
+            break;
+        }
+        out.push_str(&line);
+    }
+    out.push_str(&how_to_run(chat));
+    tool_result(json!(out))
+}
+
 pub(crate) fn listing(tools: Vec<Value>) -> Vec<Value> {
-    let mut bytes = 2_usize; // Brackets around the tool array.
-    let rich = tools.iter().all(|tool| {
-        bytes = bytes.saturating_add(tool.to_string().len() + 1);
-        bytes <= RICH_BYTES
-    });
-    if rich {
+    if is_rich(&tools) {
         return tools;
     }
     let total = tools.len();
@@ -72,7 +120,7 @@ pub(crate) fn listing(tools: Vec<Value>) -> Vec<Value> {
             "annotations": {"readOnlyHint": tool["annotations"]["readOnlyHint"]},
         }));
     }
-    compact.push(info_definition());
+    compact.push(info_definition(total - shown));
     compact
 }
 
@@ -161,8 +209,27 @@ mod tests {
                 })
             })
             .collect();
-        let listed = listing(tools);
+        let missing = left_out(&tools);
+        assert_eq!(missing.len(), 26);
+        let named = names(missing, "c1").to_string();
+        assert!(named.contains("p6__t64") && named.contains("p8__t89"));
+        assert!(named.contains("/sessions/c1/plugins/call"), "{named}");
+        assert!(left_out(&tools[..64]).is_empty());
+        let listed = listing(tools.clone());
         assert_eq!(listed.len(), MAX_COMPACT_TOOLS + 1);
-        assert_eq!(listed.last().unwrap()["name"], INFO_TOOL);
+        let info = listed.last().unwrap();
+        assert_eq!(info["name"], INFO_TOOL);
+        // The agent is told what its list leaves out, and only then.
+        let about = info["description"].as_str().unwrap();
+        assert!(about.contains("26 more plugin tools"), "{about}");
+        let all_listed = listing(tools[..64].to_vec());
+        let info = all_listed.last().unwrap();
+        assert!(
+            !info["description"]
+                .as_str()
+                .unwrap()
+                .contains("more plugin")
+        );
+        assert_eq!(info["inputSchema"]["required"], json!(["name"]));
     }
 }

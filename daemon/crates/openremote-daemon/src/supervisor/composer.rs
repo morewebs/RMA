@@ -133,6 +133,21 @@ pub(super) fn allowed_for(harness: &str, names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// A Claude Code rule that allows reading what is in `folder`: an absolute
+/// path starts with two slashes, and a drive is its letter. None for a path
+/// the list of rules could not carry.
+fn read_rule(folder: &Path) -> Option<String> {
+    let path = folder.to_str()?.replace('\\', "/");
+    if path.contains([',', '(', ')', '*']) {
+        return None;
+    }
+    let path = match path.split_once(":/") {
+        Some((drive, rest)) => format!("{}/{rest}", drive.to_lowercase()),
+        None => path.trim_start_matches('/').to_string(),
+    };
+    Some(format!("Read(//{path}/**)"))
+}
+
 /// Whether a harness's MCP client re-lists tools on
 /// `notifications/tools/list_changed`, checked against each App's client:
 /// Claude Code does, for a server that declares `tools.listChanged`.
@@ -251,10 +266,21 @@ impl Supervisor {
                 let reading = hooks.reading_tools(id);
                 names.extend(reading.iter().map(|n| format!("mcp__openremote__{n}")));
             }
-            allowed_for(harness, names)
+            let mut names = allowed_for(harness, names);
+            if harness == "claude" {
+                names.extend(self.reads_its_results(id));
+            }
+            names
         } else {
             Vec::new()
         }
+    }
+
+    /// Claude Code's rule for reading the plugin answers RMA saved for a
+    /// chat, which are outside the chat's own folder.
+    fn reads_its_results(&self, id: &SessionId) -> Option<String> {
+        let data_dir = lock_recovering(&self.store).dir().to_path_buf();
+        read_rule(&crate::plugin_runtime::results::folder(&data_dir, id))
     }
 
     /// Whether Grok would end the turn at this call. In these modes it asks
@@ -1042,6 +1068,20 @@ mod tests {
         assert!(codex.contains(&"mcp__openremote__agents_wait".to_string()));
         assert!(codex.contains(&"mcp__openremote__read_chat".to_string()));
         assert!(codex.contains(&"mcp__openremote__plugin_tool_info".to_string()));
+    }
+
+    #[test]
+    fn the_rule_for_saved_answers_names_an_absolute_folder() {
+        let rule = |path: &str| read_rule(Path::new(path));
+        assert_eq!(
+            rule(r"C:\Users\a b\.openremote\sessions\1\tool-results").as_deref(),
+            Some("Read(//c/Users/a b/.openremote/sessions/1/tool-results/**)")
+        );
+        assert_eq!(
+            rule("/home/a/.openremote/sessions/1/tool-results").as_deref(),
+            Some("Read(//home/a/.openremote/sessions/1/tool-results/**)")
+        );
+        assert_eq!(rule("/home/a, b/x"), None);
     }
 
     #[test]
