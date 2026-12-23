@@ -28,6 +28,9 @@ import SignInSurface from './web/SignInSurface.jsx'
 import PairedEntry from './web/PairedEntry.jsx'
 import { pairingRoute } from './web/paired-link.js'
 import RootBoundary from './RootBoundary.jsx'
+import { bootLanguage } from './i18n/boot.js'
+import { LanguageProvider } from './i18n/react.jsx'
+import { installSoundUnlock } from './features/sounds/sounds.js'
 import { dashboardContext, relayPopupCallback } from './web/dashboard-embed.js'
 import { configureIdentityScope } from './peer/identity.js'
 import { registerServiceWorker } from './web/pwa.js'
@@ -39,6 +42,8 @@ import { afterBackLayers } from './use-back.js'
 restoreBootPrefs(document, window.location)
 watchAppearance(document)
 openLinksOutside(document)
+// Sound cues may only start after a gesture.
+installSoundUnlock()
 function WebRoot({ embeddedAccount, dashboard }) {
   const [route, setRoute] = useState(() => {
     const query = new URLSearchParams(location.search)
@@ -185,6 +190,8 @@ function WebRoot({ embeddedAccount, dashboard }) {
 
 async function boot() {
   if (relayPopupCallback()) return
+  // A language that will not load must not keep the page blank.
+  await bootLanguage().catch(() => {})
   const root = createRoot(document.getElementById('root'))
   try {
     const dashboard = await dashboardContext()
@@ -197,7 +204,9 @@ async function boot() {
     }
     root.render(
       <RootBoundary>
-        {pairing ? <PairedEntry pairing={pairing} /> : <WebRoot embeddedAccount={embeddedAccount} dashboard={dashboard} />}
+        <LanguageProvider>
+          {() => (pairing ? <PairedEntry pairing={pairing} /> : <WebRoot embeddedAccount={embeddedAccount} dashboard={dashboard} />)}
+        </LanguageProvider>
       </RootBoundary>,
     )
   } catch {

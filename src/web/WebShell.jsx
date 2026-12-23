@@ -94,6 +94,7 @@ import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
+import NotifyWatcher from '../features/notify/NotifyWatcher.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
 import 'katex/dist/katex.min.css'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from '../features/index.jsx'
@@ -1293,6 +1294,7 @@ function Shell({
               workspaceLayoutOpen={Boolean(layoutControl)}
             />
             <FeatureShortcuts onOpen={goView} enabled={full} web />
+            <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openSession(id) }} />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>

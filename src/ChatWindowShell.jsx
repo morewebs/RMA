@@ -48,6 +48,7 @@ import { usePrivacyMode } from './privacy.js'
 import { overlayStale, shownTitle } from './rename-chat.js'
 import { chatTitle } from './shape.js'
 import { useConsole } from './state/console.jsx'
+import { useLookingPresence } from './features/notify/NotifyWatcher.jsx'
 import { displayWord } from './status-words.js'
 import { onBesideRequest } from './team-placement.js'
 import { textFieldOf, textMenuItems } from './text-menu.js'
@@ -87,6 +88,8 @@ export default function ChatWindowShell({ initialChatId }) {
   } = useConsole()
   const privacy = usePrivacyMode()
   const [activeChatId, setActiveChatId] = useState(initialChatId)
+  // The main window stays quiet about a chat this one has in front of the person.
+  useLookingPresence(activeChatId ?? '')
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [sideChatOpen, setSideChatOpen] = useState(false)

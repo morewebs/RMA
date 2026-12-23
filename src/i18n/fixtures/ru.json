@@ -1,0 +1,7 @@
+{
+  "language": "ru",
+  "strings": {
+    "{count} chats": { "one": "{count} чат", "few": "{count} чата", "many": "{count} чатов", "other": "{count} чата" }
+  },
+  "reviewed": []
+}

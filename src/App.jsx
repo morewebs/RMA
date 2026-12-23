@@ -98,6 +98,8 @@ import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView, 
 import LeadWorkersModal from './LeadWorkersModal.jsx'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
 import ChatWindowShell from './ChatWindowShell.jsx'
+import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
+import IslandBridge from './features/island/Bridge.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1328,6 +1330,8 @@ function Shell() {
   popoutBridgeRef.current = {
     focusChat: (chatId) => {
       setPopup(null)
+      // One that runs outside RMA is only there to read.
+      if (isNativeChatId(chatId)) return openSearchChat(chatId)
       const current = workspaceRef.current
       const session = (current.sessions ?? []).find((s) => s.id === chatId)
       if (session) {
@@ -1891,6 +1895,9 @@ function Shell() {
         workspaceLayoutOpen={Boolean(layoutControl)}
       />
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
+      {/* A view over the app covers the chats, so none counts as looked at. */}
+      <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
+      <IslandBridge onOpenSettings={() => showPopup('settings', { section: 'island' })} />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding

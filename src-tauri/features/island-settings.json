@@ -1,0 +1,4 @@
+{
+  "commands": ["island_prefs", "island_set_prefs", "island_list_displays", "island_toggle", "island_new_chat"],
+  "platform": "desktop"
+}

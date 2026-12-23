@@ -35,7 +35,7 @@ pub mod selftest;
 mod win;
 
 /// The console's webview: the only one that hears the browser's events.
-const CONSOLE: &str = "main";
+pub(crate) const CONSOLE: &str = "main";
 
 /// Every tab's downloads in one ledger: ids are unique across the app, and a
 /// finish from one tab can never close the row another tab opened.

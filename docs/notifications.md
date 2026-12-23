@@ -1,0 +1,90 @@
+# Notifications
+
+One path for everything the console tells a person: `notify(kind, payload)`.
+It decides quiet hours, pause and "already looking" once, then fans out to the
+cards in the corner, the sound cue and whichever channels are registered.
+Settings > Notifications holds the switches, and Settings > Quiet hours the
+hours (not on a phone, which plays no console cues).
+
+## Sending
+
+```js
+import { notify, settle } from './features/notify/notify.js'
+
+notify('service', { key: 'ci:123', title: 'CI failed', body: 'owner/repo#12', tone: 'failure', sticky: true })
+settle('ci:123') // answered or gone: take back the card and tell the channels
+```
+
+It answers `{ delivered, reason, id, cue }`; `reason` is `unknown`,
+`duplicate` or `looking`.
+
+Kinds (`kinds.js`): `approval` and `question` (requests), `finished`,
+`failed`, `limited`, `bot_done`, `service`, `update`, `whats-new`, `focus`,
+`recap`. A feature that starts sending one sets `listed` on it, which adds its
+switches to Settings.
+
+| Payload field | Meaning |
+|---|---|
+| `key` | Identity of the event. A key already heard is dropped, so it must be new for each occurrence. |
+| `chatId`, `harness` | The chat it is about: used by "already looking", the App name and the card's Open chat. |
+| `title`, `body` (or `line`) | Words on the card, already through `t()`. Never a command, a path or file content. |
+| `actions` | `[{ label, run }]` buttons on the card. |
+| `render` | A component `({ toast, dismiss })` that draws the whole card. |
+| `sticky`, `duration` | Requests stay until settled; other cards leave after 8 s. |
+| `tone` | `service` only: `failure`, `review` or `success`. |
+| `cue` | A cue name instead of the kind's own, or null. |
+| `sound`, `toast` | `false` to leave that out. |
+| `quiet` | Names to skip: `toast`, `sound`, `os`, `island`, `push`. |
+| `quietWhenLooking` | `false` to tell even when the chat is on screen. |
+| `looking` | `true` when the sender already found the person looking, for an answer it had to wait for. |
+| `phase` | `focus` only: `work` or `rest`. |
+| `practice` | Never pushed. |
+
+## What is decided
+
+- **Already looking:** the chat is on screen in the focused window, main or
+  pop-out. A finish, failure or Bot result then does nothing. A request still
+  sounds, and reaches the island, but gets no card and no system notification.
+  A focused window refreshes its record every 5 s, and a record older than
+  15 s is ignored, so a window that closed cannot keep a chat quiet.
+- **Quiet hours** (off by default, 22:00 to 08:00, half hour steps, may cross
+  midnight): only requests sound and reach the island. Cards still arrive, and
+  the system notification channel is asked to be silent.
+- **Hold** (pause): no sound and no island. Cards still arrive.
+- **One noise per event:** windows of one browser profile claim a key before
+  playing it. A window whose audio is still locked claims nothing.
+- **One noise per burst:** the same cue rings once in 400 ms, however many
+  chats ended together.
+
+## Hooks
+
+| Call | For |
+|---|---|
+| `registerChannel('os' \| 'island' \| 'push', { deliver(said), retract?(key) })` | A surface. None is registered yet. `os` is only asked while the window is not focused. `push` is off by default. |
+| `registerLooking(fn(kind, payload))` | Another way of already looking, such as a watched session's own terminal in front. |
+| `registerHold(fn(kind, payload))` | Pause. |
+| `onNotify(fn(said))` | Hear everything, including what was too quiet to show. |
+| `isLooking(kind, payload)`, `isQuietHours()` | The same decisions for surfaces that draw their own state. |
+| `notifyStore` | `read()` gives `{ cards, kinds, quiet }`. |
+
+`said` is `{ kind, key, payload, title, body, urgent, silent, quietHours,
+looking, focused }`.
+
+## What the console sends on its own
+
+`NotifyWatcher` reads the chat list in each main window: a new approval or
+question (`key` is `request:<decision id>`, settled when it leaves), a turn
+that finished, and a failure. A chat's live stream counts only once it has
+caught up with the list, so a transcript replaying old turns says nothing.
+Nothing from the first list after connecting,
+nothing older than ten minutes, no finishes from workers (their lead reports),
+none for a turn the person stopped. Push to phones and the web stays the
+daemon's own and is separate from the `push` channel here.
+
+## The stack
+
+`src/toasts.js` is the queue (four on screen, twenty waiting, requests first),
+`src/Toasts.jsx` draws it. Switching cards off removes the bus's cards only,
+not a note a feature pushed into the queue itself. A plugin's `ui.toast` goes into the same stack, at
+most three at once, and is not affected by the card switches. The stack is
+drawn by `PluginProvider`, so every console window has it.

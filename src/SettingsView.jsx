@@ -84,7 +84,7 @@ import './panels.css'
 import './settings.css'
 import './keyboard.css'
 import { useKeyboard, isMac } from './keyboard.jsx'
-import { BROWSER_ACTIONS, CATALOG, GROUPS, captureRefusal, comboFromEvent, comboLabel, isOverridden, shownActions } from './shortcuts.js'
+import { BROWSER_ACTIONS, CATALOG, GROUPS, ISLAND_ACTIONS, captureRefusal, comboFromEvent, comboLabel, isOverridden, shownActions } from './shortcuts.js'
 
 const distribution = import.meta.env.VITE_ANDROID_DISTRIBUTION
 const playUpdates = distribution === 'play' && playAndroidUpdates({
@@ -263,19 +263,19 @@ export default function SettingsView({
   // The model row only renders where the default harness advertises -
   // the same rule the composer holds.
   useEffect(() => {
-    let cancelled = false
+    let active = true
     if (!defaultHarness) {
       setModels([])
       return
     }
-    modelsFor(defaultHarness.id).then((list) => {
-      if (cancelled) return
-      const rows = list ?? []
-      setModels(rows)
-      const current = loadDefaults()
-      const selected = selectCatalogModel(rows, current.model)
-      if (selected != null && selected !== current.model) {
-        saveDefaults({ model: selected })
+    modelsFor(defaultHarness.id).then((catalog) => {
+      if (!active) return
+      const availableModels = Array.isArray(catalog) ? catalog : []
+      setModels(availableModels)
+      const stored = loadDefaults()
+      const picked = selectCatalogModel(availableModels, stored.model)
+      if (picked != null && picked !== stored.model) {
+        saveDefaults({ model: picked })
         setDefaults(loadDefaults())
       }
     }).catch(() => {
@@ -283,7 +283,7 @@ export default function SettingsView({
       // default untouched; the next connection change asks again.
     })
     return () => {
-      cancelled = true
+      active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultHarness?.id, connection.state])
@@ -789,7 +789,7 @@ export default function SettingsView({
       keys.add('browser-adblock-sites')
     }
     // The Browser key group is listed only where there is a browser.
-    if (!BROWSER_KEYS) for (const a of BROWSER_ACTIONS) keys.add(`keyboard-${a.id}`)
+    if (!BROWSER_KEYS) for (const a of [...BROWSER_ACTIONS, ...ISLAND_ACTIONS]) keys.add(`keyboard-${a.id}`)
     if (isMobile || !hasTauri) {
       keys.add('install-updates')
       keys.add('install-updates-auto')
@@ -1445,6 +1445,11 @@ export default function SettingsView({
                     <div className="pn-detail kb-group-note">
                       These act while the browser has focus. Everywhere else the same keys keep their meaning above.
                       From a page, a key reaches the browser only if it is one the browser listens for.
+                    </div>
+                  )}
+                  {group.id === 'island' && (
+                    <div className="pn-detail kb-group-note">
+                      These act while the open island has the keyboard: after its shortcut, or while you answer there.
                     </div>
                   )}
                   {group.actions.map((a) => (

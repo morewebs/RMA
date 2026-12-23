@@ -3,6 +3,7 @@
 // without a DOM. The reducer-shaped key set is open: a new pref is a
 // field here plus an apply line in restoreBootPrefs.
 
+import { isLanguage } from './i18n/languages.js'
 import { sidebarShortcuts } from './sidebar-tools.js'
 
 const PREFS_KEY = 'openremote-prefs'
@@ -27,7 +28,9 @@ export const APPEARANCES = ['system', 'light', 'dark']
 const systemLight = '(prefers-color-scheme: light)'
 
 export function applyAppearance(doc, value, light = doc.defaultView?.matchMedia?.(systemLight).matches) {
-  const theme = value === 'light' || (value === 'system' && light) ? 'light' : 'dark'
+  // The island stays dark: its chat colours and faces are drawn for a dark shape.
+  const island = doc.documentElement.dataset?.overlay === 'island'
+  const theme = !island && (value === 'light' || (value === 'system' && light)) ? 'light' : 'dark'
   if (doc.documentElement.getAttribute?.('data-theme') !== theme) {
     doc.documentElement.setAttribute('data-theme', theme)
   }
@@ -71,6 +74,8 @@ export function loadPrefs() {
     // Moving a chat to another project is asked first until the dialog's
     // "Don't show this again" turns it off; Settings turns it back on.
     ask_move_chat: raw.ask_move_chat !== false,
+    // The interface language; '' follows the system.
+    language: isLanguage(raw.language) ? raw.language : '',
   }
 }
 

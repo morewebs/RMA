@@ -1,0 +1,45 @@
+// The console's one notification path. Features import from here:
+// notify('service', { title, body }), and docs/notifications.md has the rest.
+
+import { toastStore } from '../../toasts.js'
+import { playCue, soundsPrimed } from '../sounds/sounds.js'
+import { createNotifyBus } from './bus.js'
+import { createPresence } from './looking.js'
+import { createNotifyStore } from './prefs.js'
+
+const win = typeof window === 'undefined' ? null : window
+const doc = typeof document === 'undefined' ? null : document
+
+const storage = (() => {
+  try {
+    return win?.localStorage ?? null
+  } catch {
+    return null
+  }
+})()
+
+const isFocused = () => Boolean(doc && !doc.hidden && doc.hasFocus())
+
+export const notifyStore = createNotifyStore({ storage, events: win })
+
+export const presence = createPresence({
+  storage,
+  owner: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  isFocused,
+})
+
+const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, canPlay: soundsPrimed, storage, isFocused })
+bus.registerLooking((_kind, payload) => Boolean(payload.chatId) && presence.sees(payload.chatId))
+
+export const {
+  notify, settle, isLooking, isQuietHours, registerLooking, registerHold, registerChannel, hasChannel, onNotify,
+} = bus
+
+// The shell on screen says how a card opens its chat.
+let opener = null
+export const setChatOpener = (fn) => {
+  opener = fn
+  return () => { if (opener === fn) opener = null }
+}
+export const canOpenChat = () => Boolean(opener)
+export const openChat = (chatId) => opener?.(chatId)

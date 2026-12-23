@@ -15,13 +15,20 @@ import { openLinksOutside } from './platform.js'
 import { startUpdateChecks } from './updates.js'
 import { isPopoutChatWindow } from './chat-windows.js'
 import { findOverlay, overlayKind } from './overlay-entry.js'
+import { bootLanguage } from './i18n/boot.js'
+import { LanguageProvider } from './i18n/react.jsx'
+import { installSoundUnlock } from './features/sounds/sounds.js'
 
 // An overlay window shows one feature component in place of the app. Each is
 // its own chunk, loaded only in the window that names it.
 const overlay = overlayKind(window.location.search)
 const load = findOverlay(import.meta.glob('./features/*/overlays/*.jsx'), overlay)
 const Overlay = load ? lazy(load) : null
-if (overlay) document.documentElement.dataset.overlay = overlay
+if (overlay) {
+  document.documentElement.dataset.overlay = overlay
+  // The console's startup screen has no place in a transparent window.
+  document.getElementById('ui-recovery')?.remove()
+}
 
 // Before first paint: the persisted reduce-motion, density and privacy
 // mode, so the app never flashes animated, mis-spaced or readable on a
@@ -29,14 +36,21 @@ if (overlay) document.documentElement.dataset.overlay = overlay
 restoreBootPrefs(document, window.location)
 watchAppearance(document)
 openLinksOutside(document)
+// Sound cues may only start after a gesture.
+installSoundUnlock()
 // The once-a-day look for a newer signed release (desktop main window only;
 // pop-out conversation and overlay windows skip duplicate update timers).
 if (!overlay && !isPopoutChatWindow()) startUpdateChecks()
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <RootBoundary>
-      {overlay ? <Suspense>{Overlay && <Overlay />}</Suspense> : <App />}
-    </RootBoundary>
-  </StrictMode>,
-)
+// The language is settled first, so no other one flashes by.
+bootLanguage({ windowKind: overlay }).finally(() => {
+  createRoot(document.getElementById('root')).render(
+    <StrictMode>
+      <RootBoundary>
+        <LanguageProvider>
+          {() => (overlay ? <Suspense>{Overlay && <Overlay />}</Suspense> : <App />)}
+        </LanguageProvider>
+      </RootBoundary>
+    </StrictMode>,
+  )
+})

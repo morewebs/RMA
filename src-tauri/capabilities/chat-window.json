@@ -21,6 +21,7 @@
     "core:window:allow-set-title",
     "core:window:allow-set-focus",
     "allow-daemon-info",
+    "allow-island-chat-files",
     "allow-daemon-restart",
     "allow-reveal-in-folder",
     "allow-browser-open-external",

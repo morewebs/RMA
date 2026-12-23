@@ -391,6 +391,16 @@ pub async fn chat_window_open(
     })
 }
 
+/// The window of its own this chat is shown in, when it has one.
+pub(crate) fn window_for(app: &AppHandle, chat_id: &str) -> Option<String> {
+    let state = app.state::<ChatWindowsState>();
+    let entries = state.entries.lock().expect("chat windows lock");
+    entries
+        .iter()
+        .find(|(label, entry)| entry.chat_id == chat_id && app.get_webview_window(label).is_some())
+        .map(|(label, _)| label.clone())
+}
+
 /// Toggle always-on-top for the calling pop-out window independently of other
 /// windows and of the main window's preference.
 #[tauri::command]

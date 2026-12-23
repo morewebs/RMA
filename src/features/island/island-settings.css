@@ -1,0 +1,145 @@
+.isl-number {
+  inline-size: 84px;
+  block-size: var(--control-standard);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text-primary);
+  font: 400 var(--type-ui) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.isl-number:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.isl-number:disabled {
+  opacity: 0.4;
+}
+
+.isl-settings-note {
+  min-block-size: 18px;
+  margin-block-start: var(--space-2);
+}
+
+.isl-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-inline-size: 260px;
+}
+
+.isl-pick span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-hotkey {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.isl-hotkey-buttons {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.isl-used {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pn-row.isl-slot-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.isl-slot-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.isl-slot-mark .bt-face,
+.isl-slot-mark svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.isl-swatch {
+  position: relative;
+  display: inline-flex;
+}
+
+.isl-swatch-dot {
+  inline-size: 18px;
+  block-size: 18px;
+  padding: 0;
+  border: 1px solid var(--line-control);
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+}
+
+.isl-swatch-dot[aria-selected='true'] {
+  box-shadow: 0 0 0 2px var(--surface-menu), 0 0 0 3px var(--text-primary);
+}
+
+.isl-swatch-dot:focus-visible,
+.isl-palette-default:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.isl-swatch-dot:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.isl-palette {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-start: 0;
+  display: grid;
+  grid-template-columns: repeat(5, 18px);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-menu);
+}
+
+.isl-palette-default {
+  grid-column: 1 / -1;
+  min-block-size: var(--control-compact);
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-secondary);
+  font: 400 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.isl-palette-default:hover { background: var(--surface-hover); }
+
+.isl-usage-apps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.isl-usage-apps span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}

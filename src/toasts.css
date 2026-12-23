@@ -1,0 +1,142 @@
+/* The corner stack, below the title bar and pane headers and clear of the
+   composer. A new card joins underneath, so it never moves one already being
+   read; the stack floats over the page and takes no room in it. */
+
+.tst-stack {
+  position: fixed;
+  top: calc(84px + env(safe-area-inset-top, 0px));
+  right: 18px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 36px));
+  pointer-events: none;
+}
+
+.tst-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.tst-slot.is-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.tst-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tst-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface-menu);
+  color: var(--text-primary);
+  font: 400 var(--type-ui) var(--font-sans);
+  pointer-events: auto;
+}
+
+.tst-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tst-from {
+  color: var(--text-secondary);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.tst-title {
+  font-weight: 600;
+}
+
+.tst-title,
+.tst-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tst-body {
+  color: var(--text-secondary);
+}
+
+.tst-card[data-tone='attention'] .tst-title { color: var(--attention); }
+.tst-card[data-tone='red'] .tst-title { color: var(--red); }
+.tst-card[data-tone='green'] .tst-title { color: var(--green); }
+
+.tst-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.tst-action,
+.tst-close {
+  border: 0;
+  border-radius: var(--radius-compact);
+  cursor: pointer;
+}
+
+.tst-action {
+  min-height: var(--control-compact);
+  padding: 0 var(--space-3);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.tst-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.tst-action:hover,
+.tst-close:hover {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+@media (max-width: 639px) {
+  .tst-stack {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .tst-slot {
+    transition:
+      grid-template-rows var(--motion-retract) var(--motion-land),
+      opacity var(--motion-retract) var(--motion-land);
+  }
+
+  html:not([data-reduce-motion]) .tst-card {
+    animation: tst-arrive var(--motion-dialog) var(--motion-land);
+  }
+}
+
+@keyframes tst-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}

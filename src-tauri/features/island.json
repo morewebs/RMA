@@ -1,0 +1,4 @@
+{
+  "commands": ["island_hello", "island_set_folded", "island_set_rect", "island_fit_zoom", "island_focus", "island_open_chat", "island_open_settings", "island_set_auto_fold", "island_pick_file", "island_take_file", "island_read_file", "island_file_to_chat", "island_mail", "island_run_in_terminal", "island_tray_usage"],
+  "platform": "desktop"
+}

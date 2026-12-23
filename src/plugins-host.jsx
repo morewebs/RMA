@@ -13,7 +13,6 @@
 // request itself and hands back only the answer.
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { isMac, useKeyboard } from './keyboard.jsx'
 import { CATALOG, actionForCombo, comboFromEvent } from './shortcuts.js'
@@ -38,6 +37,8 @@ import {
   withDefaults,
 } from './plugin-runtime.js'
 import { answerCall, composerGrants, dropGrants, forgetComposer, grantClick, makeCalls, settingsView } from './plugin-calls.js'
+import Toasts from './Toasts.jsx'
+import { toastStore } from './toasts.js'
 import './plugin-ui.css'
 
 const PluginContext = createContext(null)
@@ -83,11 +84,12 @@ const IN_USE_MS = 1000
 export function PluginProvider({ children }) {
   const { api, plugins } = useConsole()
   const keyboard = useKeyboard()
+  // A phone nests a second host for another Machine; the outer one draws the cards.
+  const outer = useContext(PluginContext)
   const [inputStates, setInputStates] = useState({})
   // Plugins whose hidden frame is up: each one whose composer button was
   // clicked once. A plugin costs nothing until then.
   const [awake, setAwake] = useState(() => new Set())
-  const [toasts, setToasts] = useState([])
   // The project each plugin view was opened in this session (null: none),
   // by view key. A project's plugin's view shows only where it was opened
   // from its project - never from a stale hash or history entry alone.
@@ -106,7 +108,6 @@ export function PluginProvider({ children }) {
   const grantsRef = useRef(composerGrants())
   const clicksRef = useRef([])
   const navRef = useRef({ openView: null, openSettings: null })
-  const toastSeq = useRef(0)
   const heldRef = useRef(new Map())
 
   // Every frame boots from the same small page (the policy and the bridge);
@@ -194,9 +195,7 @@ export function PluginProvider({ children }) {
   // ---- notes in the app ----
 
   const toast = useCallback((pluginName, text) => {
-    const id = ++toastSeq.current
-    setToasts((current) => [...current, { id, pluginName, text }].slice(-MAX_TOASTS))
-    setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), TOAST_MS)
+    toastStore.push({ kind: 'plugin', group: 'plugin', groupLimit: MAX_TOASTS, from: pluginName, title: text, duration: TOAST_MS })
   }, [])
 
   // ---- frames ----
@@ -525,25 +524,7 @@ export function PluginProvider({ children }) {
           />
         ))}
       </div>
-      {toasts.length > 0 && (
-        <div className="plg-toasts" role="status" aria-live="polite">
-          {toasts.map((t) => (
-            <div className="plg-toast" key={t.id}>
-              <span className="plg-toast-from">{t.pluginName}</span>
-              <span className="plg-toast-text">{t.text}</span>
-              <button
-                type="button"
-                className="plg-toast-close"
-                title="Dismiss"
-                aria-label="Dismiss"
-                onClick={() => setToasts((current) => current.filter((x) => x.id !== t.id))}
-              >
-                <X size={12} weight="bold" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {!outer && <Toasts />}
     </PluginContext.Provider>
   )
 }

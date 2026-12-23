@@ -48,6 +48,18 @@ test('prefs round-trip through the single key', () => {
   assert.equal(p.startup_view, 'last')
 })
 
+test('the island stays dark in every appearance, and other overlays follow it', () => {
+  const doc = stubDoc()
+  doc.documentElement.dataset = { overlay: 'island' }
+  applyAppearance(doc, 'light')
+  assert.equal(doc.attrs.get('data-theme'), 'dark')
+  applyAppearance(doc, 'system', true)
+  assert.equal(doc.attrs.get('data-theme'), 'dark')
+  doc.documentElement.dataset.overlay = 'needs'
+  applyAppearance(doc, 'light')
+  assert.equal(doc.attrs.get('data-theme'), 'light')
+})
+
 test('appearance keeps the existing default and restores explicit or system choices', () => {
   localStorage.clear()
   assert.equal(loadPrefs().appearance, 'dark')

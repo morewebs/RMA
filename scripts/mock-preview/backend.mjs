@@ -143,6 +143,18 @@ export function createMockBackend() {
       }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual OpenRemote UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
+    // Two Apps at work, for the island's faces and step line.
+    if (next === 'island') {
+      for (const [chat, command] of [[sessions[1], 'npm test'], [sessions[2], 'npm run build']]) {
+        addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: 'Carry on' } })
+        status(chat, 'working')
+        addEvent(chat, { type: 'tool.started', name: 'Read', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx' } })
+        addEvent(chat, { type: 'tool.result', name: 'Read', turn: 2, output: 'ok', is_error: false })
+        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx', old_string: 'const ready = false\nreturn ready', new_string: 'const ready = true\nconst since = Date.now()\nreturn ready' } })
+        addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 2, output: 'Updated successfully', is_error: false })
+        addEvent(chat, { type: 'tool.started', name: 'Bash', turn: 2, input: { command } })
+      }
+    }
     if (next === 'showcase') {
       const say = (chat, role, text) => addEvent(chat, {
         type: 'message.added', message: { id: randomUUID(), role, text },
@@ -266,7 +278,7 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'showcase'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
         reset(body.scenario, body.machine_mcp)
         return reply(res, { ok: true, scenario })
@@ -274,6 +286,20 @@ export function createMockBackend() {
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
       if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses, chat_app_switch: true })
+      // One more at work in a terminal, for the island.
+      if (scenario === 'island' && path === '/native-chats') return reply(res, {
+        epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
+        rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/openremote', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
+      })
+      if (scenario === 'island' && path === '/native-chats/stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        res.write('data: {"epoch":"preview","rev":1}\n\n')
+        return undefined
+      }
+      if (scenario === 'island' && /^\/native-chats\/[a-f0-9]{32}\/history$/.test(path)) return reply(res, {
+        items: [{ id: 1, role: 'user', text: 'Tidy the release script', limited: false }, { id: 2, role: 'assistant', text: 'Reading the script, then I will split the upload step out.', limited: false }],
+        before: null, next: 'a:2:0', more: false, gaps: 0,
+      })
       if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses })
       if (path === '/acp/harnesses' && (method === 'GET' || method === 'PUT')) {
         if (method === 'PUT') acpApps = body.harnesses
@@ -306,6 +332,14 @@ export function createMockBackend() {
         ] },
         { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
       ] })
+      // The workspace's revision stream: opened and left open; nothing changes on its own.
+      if (path === '/stream') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+        res.write(': preview\n\n')
+        streams.set('workspace', (streams.get('workspace') ?? new Set()).add(res))
+        res.on('close', () => streams.get('workspace')?.delete(res))
+        return
+      }
       if (scenario === 'showcase' && path === '/bots' && method === 'GET') return reply(res, { bots })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {

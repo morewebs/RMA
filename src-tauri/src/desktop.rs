@@ -260,6 +260,7 @@ pub fn run() {
         .manage(browser::Browser::default())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
+            crate::features::island::island_chat_files,
             daemon_restart,
             reveal_in_folder,
             tray::tray_prefs,
@@ -324,6 +325,26 @@ pub fn run() {
             crate::features::focus::focus_resume,
             crate::features::focus::focus_stop,
             crate::features::focus::focus_set,
+            crate::features::island::island_hello,
+            crate::features::island::island_set_folded,
+            crate::features::island::island_set_rect,
+            crate::features::island::island_fit_zoom,
+            crate::features::island::island_focus,
+            crate::features::island::island_open_chat,
+            crate::features::island::island_open_settings,
+            crate::features::island::island_set_auto_fold,
+            crate::features::island::island_pick_file,
+            crate::features::island::island_take_file,
+            crate::features::island::island_read_file,
+            crate::features::island::island_file_to_chat,
+            crate::features::island::island_mail,
+            crate::features::island::island_run_in_terminal,
+            crate::features::island::island_tray_usage,
+            crate::features::island_settings::island_prefs,
+            crate::features::island_settings::island_set_prefs,
+            crate::features::island_settings::island_list_displays,
+            crate::features::island_settings::island_toggle,
+            crate::features::island_settings::island_new_chat,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -338,6 +359,7 @@ pub fn run() {
             window_prefs::load(app.handle());
             window_prefs::apply(app.handle());
             crate::features::focus::install(app.handle());
+            crate::features::island::install(app.handle());
             // The console's webview gets no engine context menu: every action
             // on the console is a control the app draws (browser/mod.rs has
             // the longer reason). Tab pages keep theirs on purpose.
@@ -374,6 +396,9 @@ pub fn run() {
                 {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    // The island is no reason to stay running.
+                    crate::features::island::close(window.app_handle());
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => {

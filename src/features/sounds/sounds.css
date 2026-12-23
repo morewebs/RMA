@@ -1,0 +1,74 @@
+.snd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.snd-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.snd-cues {
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.snd-volume,
+.snd-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.snd-volume input {
+  inline-size: clamp(96px, 24vw, 200px);
+  accent-color: var(--accent);
+}
+
+/* Muted, the slider still works: the level is kept for later. */
+.snd-muted {
+  opacity: 0.4;
+}
+
+.snd-percent {
+  min-inline-size: 4ch;
+  color: var(--text-secondary);
+  font: 400 var(--type-caption) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.snd-play {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--control-compact);
+  block-size: var(--control-compact);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.snd-play:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.snd-play:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.snd-play:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Reserved, so a message never moves what is above it. */
+.snd-status {
+  min-block-size: 1lh;
+}

@@ -5,7 +5,7 @@
     "iOS": {
       "frameworks": ["AuthenticationServices"],
       "minimumSystemVersion": "15.0",
-      "bundleVersion": "34"
+      "bundleVersion": "35"
     }
   },
   "plugins": {

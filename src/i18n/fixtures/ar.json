@@ -1,0 +1,8 @@
+{
+  "language": "ar",
+  "strings": {
+    "Hello {name}": "مرحبا {name}",
+    "{count} chats": { "zero": "z {count}", "one": "o", "two": "w", "few": "f {count}", "many": "m {count}", "other": "x {count}" }
+  },
+  "reviewed": []
+}

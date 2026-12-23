@@ -9,6 +9,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 
 const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+const card = readFileSync(new URL('./DecisionCard.jsx', import.meta.url), 'utf8')
 const css = readFileSync(new URL('./chatview.css', import.meta.url), 'utf8')
 const cluster = /function WorkStepRow\([\s\S]*?\n\}\r?\n/.exec(view)?.[0] ?? ''
 
@@ -39,9 +40,9 @@ test('the dead full tool card is gone; approvals keep the browser facts', () => 
   assert.doesNotMatch(view, /if \(item\.kind === 'tool'\) \{/)
   assert.doesNotMatch(view, /isThePendingAsk/)
   assert.match(view, /if \(question\) return <QuestionCard/)
-  assert.match(view, /const browser = isBrowserTool\(item\.toolName\) \? browserTool\(item\.toolName, item\.input\) : null/)
-  assert.match(view, /if \(!item\.pending\) return null[\s\S]*?\{browser && <BrowserFacts facts=\{browser\} \/>\}/)
-  assert.match(view, /!command && !team && !browser && \(/)
+  assert.match(card, /const browser = isBrowserTool\(item\.toolName\) \? browserTool\(item\.toolName, item\.input\) : null/)
+  assert.match(card, /if \(!item\.pending\) return null[\s\S]*?\{browser && <BrowserFacts facts=\{browser\} \/>\}/)
+  assert.match(card, /!command && !team && !browser && \(/)
   assert.match(view, /isBrowserTool\(item\.toolName\)\s*\? browserTool\(item\.toolName, item\.input\)\.label/)
 })
 
