@@ -1,18 +1,43 @@
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer } from 'vite'
 import { createMockBackend } from './mock-preview/backend.mjs'
 
 // Separate origin/storage and opt-in process; normal dev and production are untouched.
-const backend = createMockBackend()
+const backend = createMockBackend({ scenario: process.env.OPENREMOTE_MOCK_SCENARIO || 'default' })
 const port = Number(process.env.OPENREMOTE_MOCK_PORT ?? 5176)
 // The island's window is transparent: in a browser it sits on a stand-in desktop.
 const backdrop = (url = '') => (url.includes('window=island')
   ? [{ tag: 'style', injectTo: 'head', children: 'html { background: #3d4a5c !important }' }]
   : [])
 
+// Signing in on this computer belongs to the desktop app, and its button opens
+// the provider's own page. The preview offers it in a browser, and every App
+// sign-in opens the stand-in page instead: nothing here may reach a provider.
+const DESKTOP_ONLY = /\bhasTauri && (?=!isMobile && !(?:props\.)?web\b)/g
+const OPEN_PAGE = 'export async function openAppSignInPage(address) {'
+function previewSignIn(code, id) {
+  const file = id.split('?')[0].replaceAll('\\', '/')
+  if (file.endsWith('/src/app-signin.js')) {
+    if (!code.includes(OPEN_PAGE)) throw new Error('The mock preview can no longer replace openAppSignInPage. Update scripts/mock-preview.mjs.')
+    return code.replace(OPEN_PAGE, `${OPEN_PAGE}\n  address = location.origin + '/__mock/__preview/signin'`)
+  }
+  const changed = /\/src\/.+\.jsx?$/.test(file) ? code.replace(DESKTOP_ONLY, '') : code
+  return changed === code ? null : changed
+}
+
+// Worktrees can share one node_modules, where Vite keeps its cache: a second
+// preview would rewrite the files the first one is serving.
+const cacheKey = createHash('sha256').update(`${process.cwd()}:${port}`).digest('hex').slice(0, 12)
+
 const server = await createServer({
+  cacheDir: join(tmpdir(), `rma-mock-preview-${cacheKey}`),
   server: { host: '127.0.0.1', port, strictPort: true },
   plugins: [{
     name: 'openremote-mock-preview',
+    enforce: 'pre',
+    transform: previewSignIn,
     transformIndexHtml: { order: 'pre', handler: (_html, { originalUrl }) => [...backdrop(originalUrl), {
       tag: 'script', injectTo: 'head-prepend', children: `
         localStorage.setItem('openremote-daemon-url', location.origin + '/__mock');

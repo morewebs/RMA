@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
+import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
+import { readCodexSignIn } from '../src/signin-words.js'
 
-async function fixture(t) {
-  const backend = createMockBackend()
+async function fixture(t, options) {
+  const backend = createMockBackend(options)
   const server = createServer(backend.handle)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { backend.close(); server.closeAllConnections(); server.close() })
@@ -131,4 +133,187 @@ test('the showcase has one workflow across chats and the bot workspace', async t
   const { bots } = await api.call('GET', '/bots?include=full')
   assert.equal(bots[0].threads[0].status, 'needs_you')
   assert.equal(bots[0].automations[0].schedule_or_event, 'pull_request.opened')
+})
+
+// ---- the `models` scenario ----
+
+const MODELS = { scenario: 'models', checkMs: 50, signInMs: 60_000 }
+
+async function until(read, done) {
+  const end = Date.now() + 3000
+  for (;;) {
+    const value = await read()
+    if (done(value)) return value
+    assert.ok(Date.now() < end, 'the preview never got there')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+async function check(api, options) {
+  const { check_id: id } = await api.startConnectionCheck(options)
+  const answer = await until(() => api.connectionCheck(id), ({ done }) => done)
+  return { id, ...answer, states: answer.steps.map(({ state }) => state) }
+}
+
+test('the models scenario shows a source in every state', async t => {
+  const { api } = await fixture(t, MODELS)
+  const apps = (await api.capabilities()).harnesses
+  assert.deepEqual(apps.map(({ id }) => id), ['claude', 'codex', 'opencode', 'kilo', 'pi', 'freehand'])
+  const { connections, chatgpt_sharing: sharing } = await api.connections()
+  assert.deepEqual(connections.map(({ kind }) => kind), ['chatgpt', 'server', 'server', 'server'])
+  assert.equal(sharing.on, true)
+  const states = new Set(connections.flatMap(({ apps }) => Object.values(apps).map(({ state }) => state)))
+  assert.deepEqual([...states].sort(), ['failed', 'ready', 'translated', 'unsupported', 'untested'])
+  const [plan] = connections
+  assert.deepEqual(Object.keys(plan.apps).filter((id) => plan.apps[id].enabled), ['codex'])
+  assert.deepEqual((await api.detectConnections()).servers.map(({ name }) => name), ['Ollama'])
+  assert.deepEqual((await api.modelDefaults()).speech_to_text, { connection_id: 'whisper', model: 'whisper-1' })
+})
+
+test('a check advances step by step and names the step that failed', async t => {
+  const { api } = await fixture(t, { ...MODELS, checkMs: 500 })
+  const { check_id: id } = await api.startConnectionCheck({ address: 'localhost:11434' })
+  const first = await api.connectionCheck(id)
+  assert.deepEqual([first.done, first.draft, first.steps[0].state], [false, null, 'running'])
+  await assert.rejects(api.saveConnection({ checkId: id, name: 'Too soon' }), (error) => error.status === 409)
+  const seen = []
+  await until(() => api.connectionCheck(id), ({ steps, done }) => {
+    seen.push(steps.filter(({ state }) => state === 'ok').length)
+    return done
+  })
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b))
+  assert.ok(new Set(seen).size > 2)
+
+  const failed = async (address) => (await check(api, { address })).steps.find(({ state }) => state === 'failed')?.id
+  assert.equal(await failed('http://offline:4000'), 'reach')
+  assert.equal(await failed('http://badkey:4000'), 'key')
+  assert.equal(await failed('http://nomodels:4000'), 'models')
+  assert.equal(await failed('http://noreply:4000'), 'reply')
+  assert.equal(await failed('http://notools:4000'), 'tools')
+  const voice = await check(api, { address: 'http://whisper:9000' })
+  assert.deepEqual(voice.states, ['ok', 'ok', 'ok', 'skipped', 'skipped'])
+  assert.equal((await check(api, { address: 'http://manymodels:4000' })).draft.models.length, 300)
+})
+
+test('a checked server is saved once, never with its key, and can be changed and removed', async t => {
+  const { api } = await fixture(t, MODELS)
+  const { id, draft } = await check(api, { address: ' http://localhost:11434/v1/chat/completions ', key: 'Bearer sample-secret\n' })
+  assert.equal(draft.base_url, 'http://localhost:11434/v1')
+  assert.equal(draft.has_key, true)
+  assert.equal(draft.id, undefined)
+  const saved = await api.saveConnection({ checkId: id, name: 'Ollama', requestId: 'one' })
+  assert.equal((await api.saveConnection({ checkId: id, name: 'Ollama', requestId: 'one' })).id, saved.id)
+  assert.ok(!JSON.stringify([draft, saved, await api.connections()]).includes('sample-secret'))
+  assert.deepEqual((await api.detectConnections()).servers, [])
+
+  assert.equal((await api.updateConnection(saved.id, { name: 'Mine', apps: { opencode: { is_default: true } } })).apps.opencode.is_default, true)
+  assert.equal((await api.createSession({ harness: 'opencode', workspace: '/preview/rma' })).endpoint_id, saved.id)
+  assert.equal((await api.updateConnection(saved.id, { apps: { opencode: { enabled: false } } })).apps.opencode.is_default, false)
+  await assert.rejects(api.updateConnection('chatgpt-personal', { apps: { codex: { is_default: true } } }), (error) => error.status === 409)
+  await api.removeConnection(saved.id)
+  assert.ok(!(await api.connections()).connections.some((c) => c.id === saved.id))
+})
+
+test('a failed server is kept but not usable, unless the person uses it anyway', async t => {
+  const { api } = await fixture(t, MODELS)
+  const kept = await check(api, { address: 'http://notools:8000' })
+  const saved = await api.saveConnection({ checkId: kept.id, name: 'Small' })
+  assert.equal(saved.apps.claude.state, 'failed')
+  await assert.rejects(api.createSession({ harness: 'claude', workspace: '/preview/rma', endpointId: saved.id }), /can't edit files/)
+  const again = await check(api, { address: 'http://notools:8000' })
+  const used = await api.saveConnection({ checkId: again.id, name: 'Small too', useAnyway: true })
+  assert.equal(used.apps.claude.state, 'untested')
+  assert.equal((await api.createSession({ harness: 'claude', workspace: '/preview/rma', endpointId: used.id })).endpoint_id, used.id)
+
+  const refused = await check(api, { address: 'http://badkey:8000' })
+  const locked = await api.saveConnection({ checkId: refused.id, name: 'Locked' })
+  await api.setConnectionKey(locked.id, 'another-key')
+  assert.equal((await check(api, { connectionId: locked.id })).steps.at(-1).state, 'ok')
+  assert.equal((await api.connections()).connections.find((c) => c.id === locked.id).last_check.ok, true)
+})
+
+test('a chat keeps its source and model together, and says when the source is gone', async t => {
+  const { api } = await fixture(t, MODELS)
+  const chat = await api.createSession({ harness: 'pi', workspace: '/preview/rma' })
+  assert.equal(chat.endpoint_id, 'my-server', "Pi's default is used")
+  const own = await api.createSession({ harness: 'pi', workspace: '/preview/rma', endpointId: 'app', model: 'openai/gpt-5.5' })
+  assert.deepEqual([own.endpoint_id, own.model], [undefined, 'openai/gpt-5.5'])
+
+  const moved = await api.setSessionEndpoint(own.id, 'my-server', 'qwen3-32b')
+  assert.deepEqual([moved.endpoint_id, moved.model], ['my-server', 'qwen3-32b'])
+  await api.prompt(own.id, 'Hello')
+  const answered = await until(() => api.session(own.id), ({ status }) => status === 'idle')
+  assert.match(answered.events.findLast((e) => e.type === 'message.added').message.text, /Qwen3 32B through My server/)
+  assert.equal((await api.connections()).connections.find((c) => c.id === 'my-server').models.find((m) => m.id === 'qwen3-32b').tested, true)
+
+  await api.updateConnection('my-server', { enabled: false })
+  await assert.rejects(api.prompt(own.id, 'Hello again'), /My server is turned off/)
+  await assert.rejects(api.prompt('offline-chat', 'Hello'), /GPU box isn't answering/)
+  await assert.rejects(api.prompt('removed-chat', 'Hello'), /Old laptop was removed/)
+  const back = await api.setSessionEndpoint(own.id, 'app', 'openai/gpt-5.5')
+  assert.deepEqual([back.endpoint_id, back.model], [undefined, 'openai/gpt-5.5'])
+})
+
+test('the older endpoint routes read and change the same connections', async t => {
+  const { api } = await fixture(t, MODELS)
+  assert.deepEqual((await api.modelEndpoints({ harness: 'claude' })).map(({ id }) => id), ['my-server', 'gpu-box'])
+  assert.equal((await api.endpointModels('my-server')).length, 12)
+  await assert.rejects(api.endpointModels('gpu-box'), (error) => error.status === 502)
+  const added = await api.saveEndpoint({ harness: 'claude', name: 'Gateway', baseUrl: 'http://localhost:5000', authKind: 'bearer', key: 'sample-secret' })
+  assert.equal(added.has_key, true)
+  assert.ok(!JSON.stringify(added).includes('sample-secret'))
+  const entry = (await api.connections()).connections.find((c) => c.id === added.id)
+  assert.deepEqual(Object.keys(entry.apps).filter((id) => entry.apps[id].enabled), ['claude'])
+  await api.setDefaultEndpoint('claude', added.id)
+  assert.equal((await api.connections()).connections.find((c) => c.id === added.id).apps.claude.is_default, true)
+  await api.setDefaultEndpoint('claude')
+  assert.ok((await api.modelEndpoints({ harness: 'claude' })).every((e) => !e.is_default))
+  await api.removeEndpoint(added.id)
+  assert.ok(!(await api.connections()).connections.some((c) => c.id === added.id))
+})
+
+test('voice defaults change, a plugin choice beats them, and none is a named refusal', async t => {
+  const { api } = await fixture(t, MODELS)
+  const transcribe = () => api.call('POST', '/plugins/dictation/transcribe', { audio: 'AAAA', mime: 'audio/webm' })
+  assert.equal((await transcribe()).model, 'whisper-1')
+  const large = { connection_id: 'whisper', model: 'whisper-large-v3' }
+  assert.deepEqual((await api.setModelDefault('speech_to_text', large, { plugin: 'dictation' })).plugins, { dictation: { speech_to_text: large } })
+  assert.equal((await transcribe()).model, 'whisper-large-v3')
+  await api.setModelDefault('speech_to_text', null, { plugin: 'dictation' })
+  await api.setModelDefault('speech_to_text', null)
+  await assert.rejects(transcribe(), (error) => error.status === 409 && error.code === 'no_model')
+  await assert.rejects(api.setModelDefault('text_to_speech', large), (error) => error.status === 400)
+  await api.setModelDefault('text_to_speech', { connection_id: 'whisper', model: 'kokoro' })
+  const spoken = await api.call('POST', '/plugins/dictation/speak', { text: 'Hello' })
+  assert.equal(spoken.mime, 'audio/wav')
+  assert.equal(Buffer.from(spoken.audio, 'base64').toString('latin1', 0, 4), 'RIFF')
+})
+
+test('a ChatGPT plan sign-in gives the real relay its page and adds one connection', async t => {
+  const { api, origin } = await fixture(t, { ...MODELS, scenario: 'default' })
+  const codex = (await api.capabilities()).harnesses.find(({ id }) => id === 'codex')
+  assert.ok(codexSignInChoices(codex.sign_in_methods, { browserHere: true, allowNamedAccounts: true }).includes(CHATGPT_PLAN))
+  const account = await createNamedAppAccount(api, 'codex', 'Personal')
+  let allowed = false
+  const beats = []
+  const relay = relayAppAccountSignIn(api, 'codex', account.id, (view) => {
+    beats.push(view)
+    if (allowed || !readCodexSignIn(view.lines, CHATGPT_PLAN).address) return
+    allowed = true
+    void fetch(`${origin}/__preview/signin`, { method: 'POST', body: JSON.stringify({ allow: true }) })
+  }, { method: CHATGPT_PLAN })
+  assert.equal((await relay.promise).done.ok, true)
+  assert.ok(allowed && beats.length > 1)
+  const { connections } = await api.connections()
+  assert.deepEqual(connections.map(({ id, kind, account_label: label }) => [id, kind, label]), [[account.id, 'chatgpt', 'Personal']])
+  assert.ok((await api.appAccountModels('codex', account.id)).length > 0)
+  await api.updateAppAccount('codex', account.id, { disconnect: true })
+  assert.deepEqual((await api.connections()).connections, [])
+})
+
+test('ChatGPT sharing can be shown turned off', async t => {
+  const { api, origin } = await fixture(t, MODELS)
+  await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'models', chatgpt_sharing: false }) })
+  const { connections: [plan], chatgpt_sharing: sharing } = await api.connections()
+  assert.equal(sharing.on, false)
+  assert.deepEqual([plan.apps.codex.state, plan.apps.opencode.state], ['ready', 'unsupported'])
 })

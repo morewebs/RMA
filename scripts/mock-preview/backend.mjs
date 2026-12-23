@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { CHAT_APPS, Refusal, createMockModels } from './models.mjs'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 
@@ -29,27 +31,79 @@ function previewTeam(id, name, self, myRole, people, extra = {}) {
   return { id, name, domain: null, join_role: 'member', members, invites: [], apps: [], ...extra }
 }
 
+// Plainly a stand-in: it copies nothing of a provider's page and asks for nothing.
+const SIGN_IN_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Mock sign-in</title>
+<style>body{font:16px/1.5 system-ui;max-width:26rem;margin:15vh auto;padding:0 1.5rem;color:#ddd;background:#181818}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style>
+<h1>Mock sign-in</h1><p>This page belongs to the RMA preview. No account is used and nothing is sent to a provider.</p>
+<p id="say"><button data-allow="true">Allow</button><button data-allow="false">Cancel</button></p>
+<script>for (const b of document.querySelectorAll('button')) b.onclick = async () => {
+  await fetch(location.pathname, { method: 'POST', body: JSON.stringify({ allow: b.dataset.allow === 'true' }) })
+  document.getElementById('say').textContent = 'Return to RMA. You can close this tab.'
+  window.close()
+}</script>`
+
 // API fixtures only. Rendering always belongs to the actual src/ components.
-export const harnesses = [
-  ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok'],
-  ['pi', 'Pi'], ['opencode', 'OpenCode'], ['agy', 'Antigravity'],
-].map(([id, name]) => ({
+const previewApp = ([id, name]) => ({
   id, name, available: true, enabled: true, signed_in: true, version: 'preview',
   app_accounts_supported: id === 'codex',
-  custom_endpoint_supported: id === 'claude',
+  ...(id === 'codex' ? { sign_in_methods: ['device_code', 'browser_oauth', 'chatgpt_plan'] } : {}),
+  custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
   honors: { attachments: true, effort: true, model: true },
   permission_modes: [{ w: 'default', l: 'Default' }, { w: 'plan', l: 'Plan' }],
   default_permission: 'default',
-}))
+})
+export const harnesses = [
+  ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok'],
+  ['pi', 'Pi'], ['opencode', 'OpenCode'], ['agy', 'Antigravity'],
+].map(previewApp)
 
-export function createMockBackend() {
+// The `models` scenario: the Apps a connection reaches, each in its own state.
+const APP_STATE = {
+  claude: { version: '2.1.357' },
+  codex: { version: '0.144.0' },
+  opencode: { version: '1.9.2', update_available: true, latest_version: '1.9.4' },
+  kilo: { version: '7.4.1', signed_in: null },
+  pi: { version: '0.72.0' },
+  freehand: { version: '0.9.0', signed_in: false, using_api_key: true },
+}
+const modelApps = CHAT_APPS.map(previewApp).map((app) => ({ ...app, ...APP_STATE[app.id] }))
+const sampleModels = {
+  claude: [['opus', 'Opus 5.6', { resolved_model: 'claude-opus-5-6' }], ['sonnet', 'Sonnet 5.6', { resolved_model: 'claude-sonnet-5-6' }], ['haiku', 'Haiku 4.5', { resolved_model: 'claude-haiku-4-5' }]],
+  codex: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-codex', 'GPT-5.5 Codex'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
+  opencode: [['opencode/big-pickle', 'Big Pickle'], ['anthropic/claude-sonnet-5-6', 'Claude Sonnet 5.6'], ['openai/gpt-5.5', 'GPT-5.5']],
+  kilo: [['kilo/auto', 'Kilo Auto'], ['kilo/x-ai/grok-code', 'Grok Code']],
+  pi: [['anthropic/claude-opus-5-6', 'Claude Opus 5.6'], ['openai/gpt-5.5', 'GPT-5.5']],
+  freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
+}
+
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models']
+
+// Dictation as it is in this checkout, so its real page runs in the preview.
+const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
+const DICTATION_FILES = ['openremote.json', 'dictation.js']
+async function dictationPlugin(enabled) {
+  const manifest = JSON.parse(await readFile(new URL('openremote.json', DICTATION), 'utf8'))
+  return {
+    id: 'dictation', name: manifest.name, version: manifest.version, description: manifest.description,
+    runtime: manifest.runtime, entry: manifest.entry, powers: manifest.powers, contributes: manifest.contributes,
+    scope: 'machine', enabled, source: { kind: 'marketplace', marketplace: 'openremote' },
+  }
+}
+
+/** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
+export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
-  let recap, bots
+  let recap, bots, apps, dictation
+  const models = createMockModels(timing)
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
-  function reset(next = 'default') {
+  function reset(next = 'default', options = {}) {
     scenario = next
+    apps = next === 'models' ? modelApps : harnesses
+    dictation = { enabled: true, values: {} }
+    models.reset(next, options)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
@@ -135,11 +189,24 @@ export function createMockBackend() {
         worker('team-4', 'Review keyboard access', 'claude', 'stopped'),
       ]
     }
+    // One chat per way a source can stand: a server, a plan, the App's own,
+    // one that stopped answering and one that was removed.
+    if (next === 'models') {
+      const chat = (id, title, harness, extra) => ({ ...session(id, title, harness, '/preview/rma'), ...extra })
+      sessions = [
+        chat('server-chat', 'Fix the login redirect', 'claude', { endpoint_id: 'my-server', model: 'qwen3-coder-30b' }),
+        chat('plan-chat', 'Write the import tests', 'codex', { endpoint_id: 'chatgpt-personal', model: 'gpt-5.5' }),
+        chat('own-chat', 'Tidy the settings page', 'opencode', { model: 'opencode/big-pickle' }),
+        chat('offline-chat', 'Summarize the error logs', 'kilo', { endpoint_id: 'gpu-box', model: 'qwen3-coder-30b' }),
+        chat('removed-chat', 'Draft the release notes', 'pi', { endpoint_id: 'old-laptop', model: 'llama-3.3-70b' }),
+      ]
+    }
     automations = []
     acpApps = []
     appSettings = {
       opencode: { primary_path: 'opencode.json', settings: { model: 'openai/gpt-5', default_agent: 'build' } },
       pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
+      freehand: { primary_path: 'config.toml', settings: { connections: {} } },
     }
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
     for (const chat of sessions) {
@@ -306,13 +373,13 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
-        reset(body.scenario)
+        if (!SCENARIOS.includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false })
         return reply(res, { ok: true, scenario })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
-      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses, chat_app_switch: true })
+      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true })
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
@@ -327,12 +394,12 @@ export function createMockBackend() {
         items: [{ id: 1, role: 'user', text: 'Tidy the release script', limited: false }, { id: 2, role: 'assistant', text: 'Reading the script, then I will split the upload step out.', limited: false }],
         before: null, next: 'a:2:0', more: false, gaps: 0,
       })
-      if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses })
+      if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses: apps })
       if (path === '/acp/harnesses' && (method === 'GET' || method === 'PUT')) {
         if (method === 'PUT') acpApps = body.harnesses
         return reply(res, { harnesses: acpApps })
       }
-      const settingsId = path.match(/^\/harnesses\/(opencode|pi)\/settings$/)?.[1]
+      const settingsId = path.match(/^\/harnesses\/(opencode|pi|freehand)\/settings$/)?.[1]
       if (settingsId && (method === 'GET' || method === 'PUT')) {
         const view = appSettings[settingsId]
         if (method === 'PUT') {
@@ -341,9 +408,42 @@ export function createMockBackend() {
         }
         return reply(res, view)
       }
-      if (path === '/harnesses/codex/accounts' && method === 'GET') return reply(res, {
-        accounts: [{ id: 'work', label: 'Work', status: 'ready' }],
-      })
+      // The page a sign-in button opens here, in place of the provider's own.
+      if (path === '/__preview/signin' && method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+        return res.end(SIGN_IN_PAGE)
+      }
+      if (path === '/__preview/signin' && method === 'POST') return reply(res, { ok: models.answerSignIn(body.allow === true) })
+      const answered = models.route(method, path, url.searchParams, body)
+      if (answered !== undefined) return reply(res, answered)
+      const pluginRoute = scenario === 'models' && path.match(/^\/plugins\/dictation\/(files\/(.+)|settings|enabled)$/)
+      if (pluginRoute) {
+        const [, action, file] = pluginRoute
+        if (file && method === 'GET') {
+          if (!DICTATION_FILES.includes(file)) return reply(res, { error: 'No such file in this plugin.' }, 404)
+          const bytes = await readFile(new URL(file, DICTATION))
+          res.writeHead(200, { 'Content-Type': file.endsWith('.js') ? 'text/javascript' : 'application/json', 'Cache-Control': 'no-store' })
+          return res.end(bytes)
+        }
+        if (action === 'enabled' && method === 'POST') {
+          dictation.enabled = body.enabled === true
+          return reply(res, await dictationPlugin(dictation.enabled))
+        }
+        if (action === 'settings') {
+          // Null puts a value back to its default. No secret is kept or shown.
+          const declared = (await dictationPlugin(true)).contributes.settings ?? []
+          const secrets = new Set(declared.filter((s) => s.type === 'secret').map((s) => s.key))
+          if (method === 'POST') for (const [key, value] of Object.entries(body.values ?? {})) {
+            if (value === null) delete dictation.values[key]
+            else dictation.values[key] = secrets.has(key) ? true : value
+          }
+          const kept = Object.entries(dictation.values)
+          return reply(res, {
+            values: Object.fromEntries(kept.filter(([key]) => !secrets.has(key))),
+            secrets: Object.fromEntries([...secrets].map((key) => [key, dictation.values[key] === true])),
+          })
+        }
+      }
       if (path === '/app-usage') return reply(res, { accounts: [
         { app: 'codex', plan: 'Plus', credits: 0, windows: [
           { label: '5-hour limit', left: 92, reset: Date.now() + 7200000 },
@@ -369,9 +469,14 @@ export function createMockBackend() {
       }
       if (scenario === 'showcase' && path === '/bots' && method === 'GET') return reply(res, { bots })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
-      if (path === '/sessions' && method === 'POST') {
+      if (['/sessions', '/sessions/with-app-account'].includes(path) && method === 'POST') {
+        // No source takes the App's default; "app" is always the App's own.
+        const source = body.app_account_id ? { endpoint_id: null, model: body.model }
+          : models.bind(body.harness, body.endpoint_id, body.model, { useDefault: true })
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/rma')
-        Object.assign(chat, { model: body.model, effort: body.effort, permission_mode: body.permission_mode ?? 'default' })
+        Object.assign(chat, { effort: body.effort, permission_mode: body.permission_mode ?? 'default', fast: body.fast === true, model: source.model })
+        if (source.endpoint_id) chat.endpoint_id = source.endpoint_id
+        if (body.app_account_id) chat.app_account_id = body.app_account_id
         sessions.unshift(chat)
         return reply(res, chat)
       }
@@ -408,7 +513,7 @@ export function createMockBackend() {
       }
       if (path === '/machines') return reply(res, [{
         machine: { id: 'preview-desktop', name: 'Preview desktop', platform: 'windows', status: 'online', this_machine: true },
-        harnesses, sessions: [], presence: [], installable: [],
+        harnesses: apps, sessions: [], presence: [], installable: [],
       }])
       if (path === '/cloud') return reply(res, scenario === 'cloud'
         ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
@@ -583,8 +688,8 @@ export function createMockBackend() {
         { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.14', online: true },
         { id: 'preview-phone', name: 'Xiaomi M2102J20SG', kind: 'phone', platform: 'android', app_version: '0.4.0', online: false },
       ] : [] })
-      if (path === '/plugins') return reply(res, { builtin: harnesses, installed: [], found: [], global_pending: [] })
-      if (['/marketplaces', '/mcp-servers', '/model-endpoints'].includes(path)) return reply(res, [])
+      if (path === '/plugins') return reply(res, { builtin: apps, installed: scenario === 'models' ? [await dictationPlugin(dictation.enabled)] : [], found: [], global_pending: [] })
+      if (['/marketplaces', '/mcp-servers'].includes(path)) return reply(res, [])
       if (path === '/marketplaces/catalog') return reply(res, { entries: [], errors: [] })
       if (path === '/automations' && method === 'GET') return reply(res, automations)
       if (path === '/automations' && method === 'POST') {
@@ -594,7 +699,10 @@ export function createMockBackend() {
       }
       if (/^\/harnesses\/[^/]+\/models$/.test(path)) {
         const id = path.split('/')[2]
-        const name = harnesses.find(h => h.id === id)?.name ?? id
+        if (scenario === 'models' && sampleModels[id]) return reply(res, sampleModels[id].map(([model, display_name, more], i) => ({
+          model, display_name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'], ...more,
+        })))
+        const name = apps.find(h => h.id === id)?.name ?? id
         return reply(res, [
           { model: `${id}-sample`, display_name: `${name} sample model`, is_default: true, reasoning_efforts: ['low', 'medium', 'high'] },
           { model: `${id}-alternate`, display_name: `${name} alternate model` },
@@ -676,9 +784,10 @@ export function createMockBackend() {
           if (chat.harness !== body.expected_harness || ['working', 'waiting'].includes(chat.status)) {
             return reply(res, { error: 'The chat is not ready to switch Apps.' }, 409)
           }
-          const app = harnesses.find(row => row.id === body.harness)
+          const app = apps.find(row => row.id === body.harness)
           if (!app) return reply(res, { error: 'That App is not available.' }, 409)
-          const from = harnesses.find(row => row.id === chat.harness)?.name ?? chat.harness
+          const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
+          delete chat.endpoint_id
           Object.assign(chat, { harness: app.id, status: 'stopped', model: null, effort: null,
             fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1,
             queue_paused: Boolean(chat.queue.length) })
@@ -686,6 +795,19 @@ export function createMockBackend() {
           addEvent(chat, { type: 'session.updated', session })
           addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
           return reply(res, { status: 'completed', result: { ...session, updated_at: chat.updated_at } })
+        }
+        // Source and model move together. A chat at work waits or is stopped first.
+        if (action === 'endpoint' && method === 'POST') {
+          if (['running', 'working', 'waiting'].includes(chat.status)) {
+            return reply(res, { error: 'Wait for this reply to finish, or stop it, before changing the model source.' }, 409)
+          }
+          const source = models.bind(chat.harness, body.endpoint_id, body.model)
+          if (source.endpoint_id) chat.endpoint_id = source.endpoint_id
+          else delete chat.endpoint_id
+          chat.model = source.model
+          const { events: _history, ...session } = chat
+          addEvent(chat, { type: 'session.updated', session })
+          return reply(res, { ...session, updated_at: chat.updated_at })
         }
         if (action === 'decisions') return reply(res, chat.status === 'waiting'
           ? pendingDecisions(chat) : [])
@@ -702,6 +824,12 @@ export function createMockBackend() {
         if (!dismissQuestions && chat.status === 'waiting' && ['prompts', 'steer'].includes(action)) {
           return reply(res, { error: 'The App is waiting for an answer. Queue your message to send it after the current reply.' }, 409)
         }
+        // A source that is off, failing or gone stops the turn and says so; the
+        // chat is never moved to the App's own models by itself.
+        if (['prompts', 'steer', 'queue'].includes(action) && method === 'POST') {
+          const why = models.blocked(chat)
+          if (why) return reply(res, { error: why }, 409)
+        }
         if (action === 'queue' && method === 'POST') {
           chat.queue.push({ id: randomUUID(), text: body.text, at: Date.now() })
           addEvent(chat, { type: 'queue.changed', queue: chat.queue, paused: false })
@@ -715,7 +843,7 @@ export function createMockBackend() {
           return reply(res, chat)
         }
         if (action === 'title') chat.title = body.title
-        else if (action === 'settings') Object.assign(chat, { model: body.model ?? chat.model, effort: body.effort ?? chat.effort, permission_mode: body.permission_mode ?? chat.permission_mode })
+        else if (action === 'settings') Object.assign(chat, { model: body.model ?? chat.model, effort: body.effort ?? chat.effort, permission_mode: body.permission_mode ?? chat.permission_mode, fast: body.fast ?? chat.fast })
         else if (['stop', 'interrupt'].includes(action)) status(chat, action === 'stop' ? 'stopped' : 'idle')
         else if (action === 'resume') status(chat, 'idle')
         else if (action === 'prompts' || action === 'steer') {
@@ -763,7 +891,9 @@ export function createMockBackend() {
           const timer = setTimeout(() => {
             timers.delete(timer)
             if (!sessions.includes(chat) || chat.status !== 'running') return
-            addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'Sample response: your message reached the mock backend. This preview uses the real chat components, menus and styles. Changes to the app update here automatically.', turn: chat.events.length } })
+            const used = models.replied(chat)
+            const from = used ? `Sample reply from ${used.model} through ${used.source}. ` : ''
+            addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: from + 'Sample response: your message reached the mock backend. This preview uses the real chat components, menus and styles. Changes to the app update here automatically.', turn: chat.events.length } })
             status(chat, 'idle')
           }, 600)
           timers.add(timer)
@@ -773,10 +903,11 @@ export function createMockBackend() {
       }
       return reply(res, { error: `Mock route not implemented: ${method} ${path}` }, 501)
     } catch (error) {
-      if (!res.headersSent) reply(res, { error: error.message }, 400)
+      if (!res.headersSent) reply(res, error instanceof Refusal ? error.body : { error: error.message }, error instanceof Refusal ? error.status : 400)
       else res.end()
     }
   }
-  reset()
+  if (!SCENARIOS.includes(first)) throw new Error(`Unknown preview scenario: ${first}`)
+  reset(first)
   return { handle, close: () => reset('empty') }
 }
