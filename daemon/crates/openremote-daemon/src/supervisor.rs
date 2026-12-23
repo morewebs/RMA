@@ -1049,7 +1049,9 @@ impl Supervisor {
         if self.session(id)?.status.is_alive()
             && self.with_store(|store| {
                 store.decisions(id).iter().any(|decision| {
+                    // A subagent's question holds up only the subagent.
                     decision.blocks_turn()
+                        && !decision.from_subagent()
                         && decision.kind == openremote_core::DecisionKind::Question
                 })
             })
@@ -3112,10 +3114,7 @@ impl Supervisor {
         let steering = {
             let driver = entry.driver.lock().await;
             driver.steers_mid_turn()
-        } && matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        } && self.turn_running(id)?;
         let verdict = match origin {
             Some(_) => slash::Verdict::Send,
             None => self.slash_verdict(id, text, steering)?,
@@ -3209,7 +3208,7 @@ impl Supervisor {
             .unwrap_or(false)
         {
             payloads.push(EventPayload::SessionStatusChanged {
-                status: SessionStatus::Idle,
+                status: self.resting_status(id),
                 reason: None,
             });
         }
@@ -3316,10 +3315,7 @@ impl Supervisor {
             let driver = entry.driver.lock().await;
             (driver.per_prompt_process(), driver.steers_mid_turn())
         };
-        let turn_open = matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let turn_open = self.turn_running(id)?;
         if per_prompt_process && turn_open {
             return Err(SupervisorError::Conflict(
                 "a turn is still running on this chat - this harness takes \
@@ -3556,7 +3552,7 @@ impl Supervisor {
         let ended = self.current_turn(id);
         let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
         payloads.push(EventPayload::SessionStatusChanged {
-            status: SessionStatus::Idle,
+            status: self.resting_status(id),
             reason: None,
         });
         self.capture_post_turn_for_payloads(id, &payloads).await;
@@ -3995,6 +3991,8 @@ impl Supervisor {
         if let Some(pending) = lock_recovering(&entry.process).pending_steers.take() {
             lock_recovering(&self.steer_next).insert(*id, pending);
         }
+        drop(order);
+        self.refuse_subagent_requests(id).await;
         Ok(())
     }
 
@@ -4238,13 +4236,29 @@ impl Supervisor {
     }
 
     fn open_turn_boundary_with(&self, id: &SessionId, coarse: TurnOutcome) -> Vec<EventPayload> {
-        let boundary = self.with_store(|s| {
-            let Ok(session) = s.session(id) else {
-                return None;
-            };
+        if self.current_turn_open(id) != Some(true) {
+            return Vec::new();
+        }
+        vec![EventPayload::TurnCompleted {
+            turn: self.current_turn(id),
+            outcome: if coarse == TurnOutcome::Interrupted {
+                "interrupted"
+            } else {
+                "failed"
+            }
+            .into(),
+            coarse,
+        }]
+    }
+
+    /// Whether the chat's current turn is still open, by the transcript.
+    /// `None` when it never says so.
+    fn current_turn_open(&self, id: &SessionId) -> Option<bool> {
+        self.with_store(|s| {
+            let session = s.session(id).ok()?;
             let current = session.next_turn.saturating_sub(1);
             if session.next_turn == 0 {
-                return None; // no turn was ever started
+                return Some(false); // no turn was ever started
             }
             let events = s.events_after(id, None).ok()?;
             // Scan back over everything to the last word on the current
@@ -4259,25 +4273,61 @@ impl Supervisor {
                         if *turn == current
                 )
             });
-            let open = match decided {
-                // Its own start, with no boundary after, leaves it open.
-                Some(event) => matches!(&event.payload, EventPayload::TurnStarted { .. }),
-                // No word on the current turn at all (a heal, a torn
-                // write): no boundary - never a guess from silence.
-                None => return None,
+            // Its own start, with no boundary after, leaves it open. No word
+            // on the current turn at all (a heal, a torn write) is no answer:
+            // never a guess from silence.
+            decided.map(|event| matches!(&event.payload, EventPayload::TurnStarted { .. }))
+        })
+    }
+
+    /// Whether a turn is running. A chat can also wait for a person with no
+    /// turn open: a subagent goes on after the turn that started it, and asks.
+    fn turn_running(&self, id: &SessionId) -> Result<bool, SupervisorError> {
+        Ok(match self.session(id)?.status {
+            SessionStatus::Working => true,
+            SessionStatus::Waiting => self.current_turn_open(id) != Some(false),
+            _ => false,
+        })
+    }
+
+    /// Where a chat rests once its turn is over: idle, unless a subagent it
+    /// left working still waits for an answer.
+    fn resting_status(&self, id: &SessionId) -> SessionStatus {
+        if self
+            .decisions(id)
+            .iter()
+            .any(|d| d.from_subagent() && d.blocks_turn())
+        {
+            SessionStatus::Waiting
+        } else {
+            SessionStatus::Idle
+        }
+    }
+
+    /// The status a chat goes back to when the last request it waited on is
+    /// settled.
+    fn settled_status(&self, id: &SessionId) -> SessionStatus {
+        if self.current_turn_open(id) == Some(false) {
+            SessionStatus::Idle
+        } else {
+            SessionStatus::Working
+        }
+    }
+
+    /// Say no to what the chat's subagents still ask, so none of them waits
+    /// for an answer the user no longer means to give.
+    async fn refuse_subagent_requests(&self, id: &SessionId) {
+        for decision in self.decisions(id) {
+            if !decision.from_subagent() || decision.state != DecisionState::Pending {
+                continue;
+            }
+            let Some(no) = guards::refusal(&decision) else {
+                continue;
             };
-            open.then(|| EventPayload::TurnCompleted {
-                turn: current,
-                outcome: if coarse == TurnOutcome::Interrupted {
-                    "interrupted"
-                } else {
-                    "failed"
-                }
-                .into(),
-                coarse,
-            })
-        });
-        boundary.into_iter().collect()
+            if let Err(err) = self.answer_decision(&decision.id, no).await {
+                eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            }
+        }
     }
 
     /// Lazy eviction's gate: only a spawn whose io
@@ -4509,10 +4559,7 @@ impl Supervisor {
                 "the chat is no longer running".into(),
             ));
         }
-        let busy = matches!(
-            session.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let busy = self.turn_running(id)?;
         // Never interrupt an in-flight turn to rotate credentials. Before
         // the next turn, refresh once per account and resume at the saved
         // thread if the running app-server holds an older access token.
@@ -4553,10 +4600,7 @@ impl Supervisor {
             return Ok(());
         }
         let mut driver = entry.driver.lock().await;
-        if matches!(
-            session.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        ) {
+        if busy {
             // Steering belongs to the current turn. Opening any other
             // turn on this process would use the previous permission.
             if driver.steers_mid_turn() {
@@ -4615,7 +4659,37 @@ impl Supervisor {
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
+        self.forget_replaced_process(id)?;
         supervisor.spawn_pump(*id, generation, rx);
+        Ok(())
+    }
+
+    /// What the process just replaced held went with it: its open requests can
+    /// no longer be answered, and Claude Code's grants for the chat are gone.
+    fn forget_replaced_process(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        let mut payloads: Vec<EventPayload> = self
+            .decisions(id)
+            .iter()
+            .filter(|d| d.state == DecisionState::Pending)
+            .map(|d| EventPayload::DecisionRetired { decision_id: d.id })
+            .collect();
+        let had_grants = !self.session(id)?.approved_tools.is_empty();
+        self.with_store(|s| s.retire_pending(id))?;
+        let session = self.session(id)?;
+        if had_grants && session.approved_tools.is_empty() {
+            payloads.push(EventPayload::SessionUpdated {
+                session: session.clone(),
+            });
+        }
+        if session.status == SessionStatus::Waiting {
+            payloads.push(EventPayload::SessionStatusChanged {
+                status: SessionStatus::Idle,
+                reason: None,
+            });
+        }
+        if !payloads.is_empty() {
+            self.emit_all(id, payloads)?;
+        }
         Ok(())
     }
 
@@ -4820,13 +4894,14 @@ impl Supervisor {
             }
             // Choices that continue the turn move the session back to
             // working; interrupting choices let the boundary event settle it.
-            if !outcome.interrupts_turn
+            // A subagent's choice interrupts only the subagent's own turn.
+            if (!outcome.interrupts_turn || decision.from_subagent())
                 && decision.blocks_turn()
                 && !other_blocking
                 && self.session(&session_id)?.status == SessionStatus::Waiting
             {
                 payloads.push(EventPayload::SessionStatusChanged {
-                    status: SessionStatus::Working,
+                    status: self.settled_status(&session_id),
                     reason: None,
                 });
             }
@@ -5063,10 +5138,7 @@ impl Supervisor {
         if per_prompt || !steers_mid_turn {
             self.drop_held(id, &entry).await?;
         }
-        let turn_open = matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let turn_open = self.turn_running(id)?;
         let dismiss = if dismiss_questions && turn_open {
             let decisions = self.decisions(id);
             let question = decisions.iter().any(|d| {
@@ -5247,10 +5319,8 @@ impl Supervisor {
             || entry.stopping.load(AtomicOrdering::SeqCst)
             || lock_recovering(&self.steer_next).contains_key(id)
             || session.queue.is_empty()
-            || !matches!(
-                session.status,
-                SessionStatus::Idle | SessionStatus::Starting
-            )
+            || !session.status.is_alive()
+            || self.turn_running(id)?
         {
             return Ok(());
         }
@@ -5343,7 +5413,8 @@ impl Supervisor {
         pending: Steered,
     ) -> Result<(), SupervisorError> {
         if entry.stopping.load(AtomicOrdering::SeqCst)
-            || self.session(id)?.status != SessionStatus::Idle
+            || !self.session(id)?.status.is_alive()
+            || self.turn_running(id)?
             || self.current_turn(id) != pending.turn
         {
             return Ok(());
@@ -5668,7 +5739,7 @@ impl Supervisor {
                         && self.session(id)?.status == SessionStatus::Waiting
                     {
                         events.push(EventPayload::SessionStatusChanged {
-                            status: SessionStatus::Working,
+                            status: self.settled_status(id),
                             reason: None,
                         });
                     }
@@ -5701,7 +5772,7 @@ impl Supervisor {
                         coarse,
                     },
                     EventPayload::SessionStatusChanged {
-                        status: SessionStatus::Idle,
+                        status: self.resting_status(id),
                         reason: None,
                     },
                 ];

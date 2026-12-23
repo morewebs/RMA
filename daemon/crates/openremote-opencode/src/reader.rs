@@ -111,13 +111,17 @@ impl EventReader {
         };
         map_events(event, session)
             .into_iter()
-            .filter(|ev| match ev {
+            .filter_map(|mut ev| match &mut ev {
                 DriverEvent::ApprovalRequested { approval } => {
                     open.insert(approval.harness_ref.clone());
-                    true
+                    // It can still be waiting when the chat's own turn ends.
+                    approval.request["openremote_from_subagent"] = Value::Bool(true);
+                    Some(ev)
                 }
-                DriverEvent::DecisionClosed { harness_ref } => open.remove(harness_ref),
-                _ => false,
+                DriverEvent::DecisionClosed { harness_ref } => {
+                    open.remove(harness_ref).then_some(ev)
+                }
+                _ => None,
             })
             .collect()
     }
@@ -437,7 +441,11 @@ mod tests {
             }
         });
         let mut reader = reader(Wire::V2, port);
-        assert_eq!(reader.read(asked("per_1", "ses_5")).await.len(), 1);
+        let found = reader.read(asked("per_1", "ses_5")).await;
+        assert!(
+            matches!(&found[..], [DriverEvent::ApprovalRequested { approval }]
+            if approval.request["openremote_from_subagent"] == true)
+        );
         assert_eq!(reader.read(asked("per_2", "ses_4")).await.len(), 1);
         assert_eq!(asked_for.lock().unwrap().len(), 2, "each is asked for once");
         assert!(reader.read(asked("per_3", "ses_7")).await.is_empty());

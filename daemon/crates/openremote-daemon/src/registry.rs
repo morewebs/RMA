@@ -182,10 +182,8 @@ impl SessionDriver {
         match self {
             SessionDriver::Claude(driver) => {
                 driver.answer(harness_ref, choice, request).await?;
-                // Claude's control protocol offers allow/deny per request
-                // only - its own session-scoped grants live in its TUI, not
-                // on this wire.
-                Ok(AnswerOutcome::default())
+                // A chat-wide yes is noted as the rules Claude Code was given.
+                Ok(openremote_claude::answer_outcome(choice, request))
             }
             SessionDriver::Codex(driver) => {
                 driver.answer(harness_ref, choice, request).await?;

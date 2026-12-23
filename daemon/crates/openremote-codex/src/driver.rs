@@ -1309,7 +1309,7 @@ async fn read_stdout(
             } else {
                 server_request(&method, &params, &request_id)
             };
-            match request {
+            match from_subagent(&shared.chat, &params, request) {
                 Incoming::Ask(event) => {
                     if tx.send(event).await.is_err() {
                         return;
@@ -1672,6 +1672,17 @@ fn ask(id: &Value, spec: DecisionSpec, request: Value) -> Incoming {
             request,
         },
     })
+}
+
+/// Marks a request another thread than the chat's own made. A subagent can
+/// outlive the turn that started it, and its request with it.
+fn from_subagent(chat: &ChatState, params: &Value, mut incoming: Incoming) -> Incoming {
+    if let Incoming::Ask(DriverEvent::ApprovalRequested { approval }) = &mut incoming {
+        if chat.threads.lock().unwrap().other(params).is_some() {
+            approval.request["openremote_from_subagent"] = json!(true);
+        }
+    }
+    incoming
 }
 
 /// The request as the decision keeps it: Codex's params as they came, plus
@@ -2371,6 +2382,22 @@ mod tests {
             tell(&chat, "serverRequest/resolved", json!({"threadId": "child", "requestId": 4})),
             Some(DriverEvent::DecisionClosed { harness_ref }) if harness_ref == "4"
         ));
+    }
+
+    #[test]
+    fn a_request_says_when_a_subagent_made_it() {
+        let chat = running_chat();
+        for (thread, marked) in [("child", true), ("main", false)] {
+            let params = json!({"threadId": thread, "command": "npm test"});
+            let request =
+                server_request("item/commandExecution/requestApproval", &params, &json!(4));
+            let request = asked(from_subagent(&chat, &params, request)).request;
+            assert_eq!(
+                request["openremote_from_subagent"] == true,
+                marked,
+                "{thread}"
+            );
+        }
     }
 
     /// The name, call id and parent of a tool event.

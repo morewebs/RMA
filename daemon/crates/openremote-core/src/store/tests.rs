@@ -2044,6 +2044,120 @@ fn rewind_before_turn_truncates_local_log_and_refuses_synced_chat() {
     ));
 }
 
+/// A subagent goes on after the turn that started it, so what it asked does
+/// too. The end of the App's process ends both.
+#[test]
+fn a_subagents_request_outlives_the_turn_but_not_the_process() {
+    let dir = std::env::temp_dir().join(format!("or-subagent-{}", uuid::Uuid::new_v4()));
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    let sid = s.id;
+    let own = decision(&s);
+    let mut childs = decision(&s);
+    childs.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+    let (own_id, childs_id) = (own.id, childs.id);
+    let ended = EventPayload::TurnCompleted {
+        turn: 1,
+        outcome: "success".into(),
+        coarse: TurnOutcome::Completed,
+    };
+    store
+        .append_batch(
+            sid,
+            vec![
+                EventPayload::SessionCreated { session: s },
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Waiting,
+                    reason: None,
+                },
+                EventPayload::DecisionRequested { decision: own },
+                EventPayload::DecisionRequested { decision: childs },
+                ended,
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        store.decision(&own_id).unwrap().state,
+        DecisionState::Retired
+    );
+    assert_eq!(
+        store.decision(&childs_id).unwrap().state,
+        DecisionState::Pending
+    );
+    store
+        .append(
+            sid,
+            EventPayload::SessionStatusChanged {
+                status: SessionStatus::Stopped,
+                reason: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.decision(&childs_id).unwrap().state,
+        DecisionState::Retired
+    );
+
+    // The daemon died with one still open.
+    let mut again = decision(store.session(&sid).unwrap());
+    again.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+    let again_id = again.id;
+    store
+        .append_batch(
+            sid,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Waiting,
+                    reason: None,
+                },
+                EventPayload::DecisionRequested { decision: again },
+            ],
+        )
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(dir).unwrap();
+    assert_eq!(
+        reopened.decision(&again_id).unwrap().state,
+        DecisionState::Retired
+    );
+}
+
+/// Claude Code keeps "allow for this chat" in its own process. Codex's word
+/// stays on the chat as before.
+#[test]
+fn claudes_grants_for_a_chat_end_with_its_process() {
+    for (harness, left) in [("claude", 0), ("codex", 1)] {
+        for restart in [false, true] {
+            let dir = std::env::temp_dir().join(format!("or-grants-{}", uuid::Uuid::new_v4()));
+            let mut store = Store::open(dir.clone()).unwrap();
+            let mut s = session();
+            s.harness = harness.into();
+            s.status = SessionStatus::Idle;
+            let sid = s.id;
+            store
+                .append(sid, EventPayload::SessionCreated { session: s })
+                .unwrap();
+            store.note_approved_tool(&sid, "Bash(ls *)").unwrap();
+            if restart {
+                drop(store);
+                store = Store::open(dir).unwrap();
+            } else {
+                store
+                    .append(
+                        sid,
+                        EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Stopped,
+                            reason: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            let kept = store.session(&sid).unwrap().approved_tools.len();
+            assert_eq!(kept, left, "{harness}, restart: {restart}");
+        }
+    }
+}
+
 #[test]
 fn state_schema_version_backs_up_unversioned_files_and_refuses_future_versions() {
     let dir = std::env::temp_dir().join(format!("or-schema-{}", uuid::Uuid::new_v4()));

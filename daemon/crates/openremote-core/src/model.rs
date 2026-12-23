@@ -1463,6 +1463,13 @@ impl Decision {
         self.state == DecisionState::Pending
             && self.harness_request["openremote_nonblocking_question"] != true
     }
+
+    /// Whether a subagent asked. It can go on working after the turn that
+    /// started it, so its request stays open past that turn's end, until the
+    /// App settles it or its process ends. The driver marks these.
+    pub fn from_subagent(&self) -> bool {
+        self.harness_request["openremote_from_subagent"] == true
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]

@@ -1478,3 +1478,142 @@ fn a_replaced_result_is_shown_in_the_tools_own_words() {
     replaced.forget(&chat);
     assert_eq!(shown("cut"), "cut");
 }
+
+/// A chat whose turn is open, with one request from a subagent waiting.
+async fn chat_with_a_subagents_request() -> (Arc<Supervisor>, SessionId, DecisionId) {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+            ],
+        )
+        .expect("open turn");
+    supervisor
+        .pump_one(&id, subagent_asks("cr-1"))
+        .await
+        .expect("asked");
+    let decision = supervisor.decisions(&id)[0].id;
+    (supervisor, id, decision)
+}
+
+fn subagent_asks(harness_ref: &str) -> DriverEvent {
+    DriverEvent::ApprovalRequested {
+        approval: openremote_harness::events::ApprovalRequest {
+            harness_ref: harness_ref.into(),
+            request: serde_json::json!({"openremote_from_subagent": true}),
+            spec: openremote_harness::events::DecisionSpec {
+                kind: openremote_core::DecisionKind::Approval,
+                options: Vec::new(),
+                tool_name: Some("Bash".into()),
+                summary: None,
+                interrupts_turn: Vec::new(),
+            },
+        },
+    }
+}
+
+fn turn_ends() -> DriverEvent {
+    DriverEvent::TurnCompleted {
+        subtype: "success".into(),
+        coarse: TurnOutcome::Completed,
+        is_error: false,
+        error_message: None,
+    }
+}
+
+fn closed(harness_ref: &str) -> DriverEvent {
+    DriverEvent::DecisionClosed {
+        harness_ref: harness_ref.into(),
+    }
+}
+
+/// A subagent can outlive the turn that started it. What it asked stays
+/// answerable, the chat says it waits, and settling it leaves the chat idle.
+#[tokio::test]
+async fn a_subagents_request_outlives_the_turn_and_leaves_the_chat_idle() {
+    let (supervisor, id, decision) = chat_with_a_subagents_request().await;
+    let status = || supervisor.session(&id).expect("session").status;
+    assert_eq!(status(), SessionStatus::Waiting);
+    supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+    assert_eq!(status(), SessionStatus::Waiting, "someone still waits");
+    assert_eq!(
+        supervisor.decision(&decision).expect("decision").state,
+        DecisionState::Pending
+    );
+    assert!(!supervisor.turn_running(&id).expect("alive"));
+    supervisor
+        .pump_one(&id, closed("cr-1"))
+        .await
+        .expect("closed");
+    assert_eq!(status(), SessionStatus::Idle);
+
+    // One that asks with no turn open goes the same way.
+    supervisor
+        .pump_one(&id, subagent_asks("cr-2"))
+        .await
+        .expect("asked late");
+    assert_eq!(status(), SessionStatus::Waiting);
+    supervisor
+        .pump_one(&id, closed("cr-2"))
+        .await
+        .expect("closed");
+    assert_eq!(status(), SessionStatus::Idle, "no turn to go back to");
+}
+
+#[tokio::test]
+async fn a_subagents_request_settled_inside_the_turn_goes_back_to_work() {
+    let (supervisor, id, _) = chat_with_a_subagents_request().await;
+    supervisor
+        .pump_one(&id, closed("cr-1"))
+        .await
+        .expect("closed");
+    assert_eq!(
+        supervisor.session(&id).expect("session").status,
+        SessionStatus::Working
+    );
+}
+
+#[tokio::test]
+async fn a_stop_closes_what_a_subagent_still_asks() {
+    for forced in [false, true] {
+        let (supervisor, id, decision) = chat_with_a_subagents_request().await;
+        supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+        let stopped = if forced {
+            supervisor.force_stop_only(&id).await
+        } else {
+            supervisor.stop(&id).await
+        };
+        assert_eq!(stopped.expect("stops").status, SessionStatus::Stopped);
+        assert_eq!(
+            supervisor.decision(&decision).expect("decision").state,
+            DecisionState::Retired,
+            "forced: {forced}"
+        );
+    }
+}
+
+/// A process replaced between turns takes its requests and Claude Code's
+/// grants with it.
+#[tokio::test]
+async fn a_replaced_process_leaves_nothing_waiting_and_nothing_granted() {
+    let (supervisor, id, decision) = chat_with_a_subagents_request().await;
+    supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+    supervisor
+        .with_store(|s| s.note_approved_tool(&id, "Bash(ls *)"))
+        .expect("granted");
+    supervisor.forget_replaced_process(&id).expect("settled");
+    let session = supervisor.session(&id).expect("session");
+    assert_eq!(session.status, SessionStatus::Idle);
+    assert!(session.approved_tools.is_empty());
+    assert_eq!(
+        supervisor.decision(&decision).expect("decision").state,
+        DecisionState::Retired
+    );
+}

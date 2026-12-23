@@ -406,13 +406,29 @@ impl Store {
                 session.last_error = reason;
                 session.updated_at = crate::now_ms();
             }
-            for decision in self.state.decisions.values_mut() {
-                if decision.session_id == *id && decision.state == DecisionState::Pending {
-                    decision.state = DecisionState::Retired;
-                }
-            }
+            self.forget_process(id);
         }
         Ok(!crashed.is_empty())
+    }
+
+    /// A chat's App process is gone, and with it everything it held: nothing
+    /// can take an answer to what it asked, and what Claude Code was allowed
+    /// "for this chat" it kept only in that process. Returns how many
+    /// requests this closed.
+    fn forget_process(&mut self, id: &SessionId) -> usize {
+        if let Some(session) = self.state.sessions.get_mut(id) {
+            if session.harness == "claude" {
+                session.approved_tools.clear();
+            }
+        }
+        let mut retired = 0;
+        for decision in self.state.decisions.values_mut() {
+            if decision.session_id == *id && decision.state == DecisionState::Pending {
+                decision.state = DecisionState::Retired;
+                retired += 1;
+            }
+        }
+        retired
     }
 
     /// Chats from before titles were stored take theirs from the first
@@ -1507,14 +1523,13 @@ impl Store {
 
     /// Mark all pending decisions of a session retired - silently, by contract.
     pub fn retire_pending(&mut self, session_id: &SessionId) -> Result<usize, StoreError> {
-        let mut retired = 0;
-        for decision in self.state.decisions.values_mut() {
-            if decision.session_id == *session_id && decision.state == DecisionState::Pending {
-                decision.state = DecisionState::Retired;
-                retired += 1;
-            }
-        }
-        if retired > 0 {
+        let had_grants = self
+            .state
+            .sessions
+            .get(session_id)
+            .is_some_and(|s| !s.approved_tools.is_empty());
+        let retired = self.forget_process(session_id);
+        if retired > 0 || had_grants {
             self.persist()?;
         }
         Ok(retired)
@@ -2412,6 +2427,9 @@ impl Store {
                 session.status = *status;
                 session.last_error = reason.clone();
                 session.updated_at = now;
+                if !status.is_alive() {
+                    self.forget_process(&event.session_id);
+                }
             }
             EventPayload::DecisionRequested { decision } => {
                 self.state.decisions.insert(decision.id, decision.clone());
@@ -2454,6 +2472,7 @@ impl Store {
                     if decision.session_id == event.session_id
                         && decision.turn == *turn
                         && decision.state == DecisionState::Pending
+                        && !decision.from_subagent()
                     {
                         decision.state = DecisionState::Retired;
                     }
