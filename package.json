@@ -1,8 +1,8 @@
 {
   "name": "rma-ui-desktop",
   "private": true,
-  "version": "0.6.20",
-  "license": "Apache-2.0",
+  "version": "0.6.21",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "imports": {
     "#feature-manifests": {

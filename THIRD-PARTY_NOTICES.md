@@ -5,13 +5,22 @@ RMA's artifacts, and carries their license texts at the end.
 
 ## RMA license notice
 
-Copyright (C) 2026 moreweb
+Copyright 2026 moreweb
 
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: FSL-1.1-ALv2
 
-The [Apache 2.0 license text](LICENSE) is in LICENSE beside this file.
+The [Functional Source License, Version 1.1, ALv2 Future License](LICENSE)
+is in LICENSE beside this file. Each version converts to Apache-2.0 two years
+after it is made available. Releases from v0.6.17 through v0.6.21 were
+Apache-2.0; releases up to v0.6.16 were AGPL-3.0-only.
 
-Boratech (boratech.uk) is granted permission to commercially release this app.
+The SDK package (`packages/sdk`) and npm launcher packages (`npm/`) remain
+under Apache-2.0 (see their own `LICENSE` files).
+
+Additional commercial permission: moreweb grants BORATECH SOLUTIONS LTD
+(boratech.uk, UK company number 16384649) a worldwide, royalty-free permission
+to commercially publish, distribute, and operate RMA, including on Google Play
+and other app stores or commercial channels.
 
 ## What ships where
 

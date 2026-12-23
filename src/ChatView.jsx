@@ -1242,14 +1242,15 @@ export default function ChatView({
     setManageModels(true)
   }
   const togglePicker = (kind) => (event) => {
-    if (picker?.kind === kind) {
+    const isSame = picker != null && picker.kind === kind
+    if (isSame) {
       dismiss(kind)
       return true
     }
-    const opener = composerOpener(composerBoxRef.current, kind, event?.currentTarget)
-    if (!opener) return false
+    const anchor = composerOpener(composerBoxRef.current, kind, event?.currentTarget)
+    if (!anchor) return false
     cancelExit()
-    setPicker({ kind, opener })
+    setPicker({ kind, opener: anchor })
     return true
   }
   const toggleEffort = togglePicker('effort')
