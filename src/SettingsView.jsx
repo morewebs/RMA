@@ -263,19 +263,19 @@ export default function SettingsView({
   // The model row only renders where the default harness advertises -
   // the same rule the composer holds.
   useEffect(() => {
-    let cancelled = false
+    let active = true
     if (!defaultHarness) {
       setModels([])
       return
     }
-    modelsFor(defaultHarness.id).then((list) => {
-      if (cancelled) return
-      const rows = list ?? []
-      setModels(rows)
-      const current = loadDefaults()
-      const selected = selectCatalogModel(rows, current.model)
-      if (selected != null && selected !== current.model) {
-        saveDefaults({ model: selected })
+    modelsFor(defaultHarness.id).then((catalog) => {
+      if (!active) return
+      const availableModels = Array.isArray(catalog) ? catalog : []
+      setModels(availableModels)
+      const stored = loadDefaults()
+      const picked = selectCatalogModel(availableModels, stored.model)
+      if (picked != null && picked !== stored.model) {
+        saveDefaults({ model: picked })
         setDefaults(loadDefaults())
       }
     }).catch(() => {
@@ -283,7 +283,7 @@ export default function SettingsView({
       // default untouched; the next connection change asks again.
     })
     return () => {
-      cancelled = true
+      active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultHarness?.id, connection.state])
