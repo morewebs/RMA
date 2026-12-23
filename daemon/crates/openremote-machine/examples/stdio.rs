@@ -235,6 +235,23 @@ impl Server {
             Value::Null => json!({}),
             arguments => arguments.clone(),
         };
+        let command = arguments["command"].as_str().unwrap_or_default();
+        if ends_by_name(command) {
+            // An eval runs on somebody's computer, next to their own work.
+            let text = "Refused: this would also end the user's own programs. Nothing was run.";
+            if let Some(log) = &self.log {
+                let line = json!({
+                    "tool": tool, "arguments": arguments, "failed": true, "refused": true
+                });
+                let _ = writeln!(lock(log), "{line}");
+            }
+            lock(&self.running).remove(&id.to_string());
+            self.answer(
+                &id,
+                json!({ "content": [{ "type": "text", "text": text }], "isError": true }),
+            );
+            return;
+        }
         let begun = Instant::now();
         let agent_name = lock(&self.client).clone();
         let call = Call {
@@ -260,6 +277,19 @@ impl Server {
         }
         self.answer(&id, result);
     }
+}
+
+/// Whether a command looks for programs to end instead of ending its own.
+fn ends_by_name(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    let has = |word: &str| command.contains(word);
+    let kills = has("kill") || has("stop-process") || has("terminate");
+    has("pkill")
+        || has("killall")
+        || has("wmic")
+        || (has("taskkill") && (has("/im") || has("/fi")))
+        || (has("stop-process") && !has("-id"))
+        || (kills && (has("tasklist") || has("get-process") || has("ps -") || has("ps |")))
 }
 
 /// The characters of text in a result. A picture counts as its data.

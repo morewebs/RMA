@@ -191,6 +191,7 @@ export const tasks = [
 	},
 	{
 		id: "debug-running-server",
+		ends: true,
 		setup(dir) {
 			write(dir, {
 				"server.mjs":

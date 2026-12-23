@@ -143,8 +143,14 @@ async function runOne(task, round) {
 }
 
 const wanted = options.task?.split(",");
+// A model that ends a server may end the wrong program. The stdio example
+// refuses the commands known for that, but it cannot know them all, so run
+// such a task by name and only where nothing else is running.
+const left = wanted ? [] : tasks.filter((task) => task.ends);
+if (left.length)
+	console.log(`Not run unless named: ${left.map((task) => task.id).join(", ")}`);
 const queue = tasks
-	.filter((task) => !wanted || wanted.includes(task.id))
+	.filter((task) => (wanted ? wanted.includes(task.id) : !task.ends))
 	.flatMap((task) =>
 		Array.from({ length: Number(options.repeat) }, (_, round) => [task, round]),
 	);

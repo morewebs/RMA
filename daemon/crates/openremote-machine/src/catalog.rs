@@ -101,7 +101,10 @@ fn shell_tool(start_in: &Path, shell: &ShellProgram) -> Value {
              System: {}. Shell: {}. Home: {}. Start folder: {}.\n\n\
              - Every call is a new shell in the start folder. Set cwd to work somewhere else; a cd \
              or a variable does not last until the next call.\n\
-             - {slower} Set run_in_background for servers and watchers.\n\
+             - {slower}\n\
+             - Start servers and watchers with run_in_background and end them with {TASK_STOP}, \
+             which ends everything they started. Never end programs by name (taskkill /IM, \
+             pkill, killall, Stop-Process -Name): the user's own run under the same names.\n\
              - Nothing can be typed into a command, so pass flags like --yes.\n\
              - For files, prefer Read, Edit, Write, Glob and Grep to commands.{hint}",
             system_line(),
