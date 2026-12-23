@@ -473,6 +473,18 @@ async fn apply(app: &Arc<App>, plugin: &InstalledPlugin, waiting: bool) -> Appli
             Applied::Kept(Outcome::Same, "it is the installed copy".into()),
         );
     }
+    // A copy from another device may be ahead of this device's catalog.
+    let version = |v: &Option<String>| v.as_deref().and_then(|v| semver::Version::parse(v).ok());
+    if let (Some(offered), Some(have)) =
+        (version(&staged.manifest.version), version(&plugin.version))
+    {
+        if offered < have {
+            return keep(
+                staged,
+                Applied::Kept(Outcome::Same, "the installed copy is newer".into()),
+            );
+        }
+    }
     let stored = app.plugin_runtime.settings.load(&plugin.id());
     if let Some(why) = asks_for_more(plugin, &old, &staged.manifest, staged.root(), &stored) {
         return keep(staged, Applied::Kept(Outcome::Review, why));
@@ -495,14 +507,14 @@ async fn apply(app: &Arc<App>, plugin: &InstalledPlugin, waiting: bool) -> Appli
         );
     }
     // Calls into it are held off from here until the new copy is in place.
-    let Some(_claim) = app.plugin_runtime.claim(&id) else {
+    let Some(claim) = app.plugin_runtime.claim(&id) else {
         return keep(staged, Applied::InUse("a call to it is running".into()));
     };
     if let Some(why) = in_use(app, plugin, &old).await {
         return keep(staged, Applied::InUse(why));
     }
     let version = staged.manifest.version.clone();
-    match super::install::place(app, staged, plugin.scope, None, Word::Automatic).await {
+    match super::install::place(app, staged, plugin.scope, None, Word::Automatic(claim)).await {
         Ok(_) => Applied::Updated(version),
         Err((_, why)) => Applied::Failed(why),
     }
@@ -562,6 +574,27 @@ pub fn asks_for_more(
         .any(|h| !record.contributes.hooks.contains(h))
     {
         return Some("it hears about more of your chats".into());
+    }
+    // A tool that says it only reads runs without a question in some Apps.
+    if new.contributes.tools.iter().any(|tool| {
+        tool.read_only
+            && !record
+                .contributes
+                .tools
+                .iter()
+                .any(|old| old.read_only && old.name == tool.name)
+    }) {
+        return Some("it runs more tools without asking".into());
+    }
+    // A composer button's page may put text and files into a message.
+    if new.contributes.composer_inputs.iter().any(|input| {
+        !record
+            .contributes
+            .composer_inputs
+            .iter()
+            .any(|old| old.id == input.id)
+    }) {
+        return Some("it adds a button to your message box".into());
     }
     let Ok(old) = crate::plugins::read_manifest(installed_dir, &[]) else {
         return Some("the installed copy can't be read to compare".into());

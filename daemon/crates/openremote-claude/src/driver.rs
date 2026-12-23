@@ -825,12 +825,21 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
     if let Some(effort) = &opts.effort {
         push_word(&mut argv, "--effort", effort)?;
     }
+    let mut settings = serde_json::Map::new();
     if opts.fast {
         // Claude's own headless fast-mode form: `--settings '{"fastMode":
         // true}'` (v2.1.205+). Not a model switch - the CLI keeps Opus and
         // only swaps the speed configuration.
+        settings.insert("fastMode".into(), json!(true));
+    }
+    if let Some(hook) = &opts.tool_hook {
+        // Added to the hooks of the user's own settings files, never in
+        // their place.
+        settings.insert("hooks".into(), tool_hooks(hook));
+    }
+    if !settings.is_empty() {
         argv.push("--settings".into());
-        argv.push(r#"{"fastMode":true}"#.into());
+        argv.push(Value::Object(settings).to_string().into());
     }
     if !opts.mcp_servers.is_empty() {
         // Claude's own wire: `--mcp-config` takes a JSON string, wrapper
@@ -880,6 +889,23 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
         argv.push("--include-partial-messages".into());
     }
     Ok(argv)
+}
+
+/// The chat's tool hook in Claude Code's own settings shape. A command that
+/// needs quoting goes as a program with its arguments: the shell Claude Code
+/// picks differs between machines, and so does its quoting.
+fn tool_hooks(hook: &openremote_harness::ToolHook) -> Value {
+    let mut run = match hook.plain_line() {
+        Some(line) => json!({"type": "command", "command": line}),
+        None => json!({"type": "command", "command": hook.command, "args": hook.args}),
+    };
+    run["timeout"] = json!(openremote_harness::ToolHook::TIMEOUT_SECS);
+    let every_tool = json!([{"matcher": "*", "hooks": [run]}]);
+    json!({
+        "PreToolUse": every_tool,
+        "PostToolUse": every_tool,
+        "PostToolUseFailure": every_tool,
+    })
 }
 
 /// Translate OpenRemote's canonical permission mode ids into Claude Code's
@@ -1329,6 +1355,7 @@ mod tests {
             codex_home: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
+            tool_hook: None,
         };
         let argv = build_argv(&opts).expect("argv builds");
         let joined = argv

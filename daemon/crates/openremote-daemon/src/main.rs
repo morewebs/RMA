@@ -89,6 +89,13 @@ fn main() -> ExitCode {
         .build()
         .expect("tokio runtime");
     match args.first().map(String::as_str) {
+        // A Claude Code that does not know a hook's `args` runs the program
+        // alone, once per tool call. That is no request for a daemon.
+        None if std::env::var_os("CLAUDE_PROJECT_DIR").is_some()
+            && std::env::var_os("RMA_CHAT_ID").is_some() =>
+        {
+            ExitCode::SUCCESS
+        }
         None => runtime.block_on(serve(DaemonMode::Desktop)),
         Some("serve") => match no_arguments(&args, "serve") {
             Some(refused) => refused,
@@ -105,6 +112,8 @@ fn main() -> ExitCode {
         // A chat's read-a-chat MCP server (OpenRemote Controls), started by
         // the chat's harness over stdio.
         Some("mcp-chat") => runtime.block_on(openremote_daemon::mcp_chat::run(&args[1..])),
+        // What a chat's harness runs around each tool call, for plugins.
+        Some("chat-hook") => runtime.block_on(openremote_daemon::chat_hook::run(&args[1..])),
         Some("mcp-bridge") => runtime.block_on(openremote_daemon::mcp_bridge::run(&args[1..])),
         Some("status") => match no_arguments(&args, "status") {
             Some(refused) => refused,

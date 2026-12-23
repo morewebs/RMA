@@ -20,13 +20,18 @@ these ways, and each is kept small because it is paid again and again:
 4. **Plugin turn-hook context** appended to a message that opens a turn
    (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
    It stays in the conversation, so it is paid for the rest of the chat and
-   grows with every turn a plugin adds to.
+   grows with every turn a plugin adds to. `session_start` context goes the
+   same way, once per conversation, and `tool_end` context beside a tool's
+   result.
 
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
-tabs note. Antigravity, Grok and older Pi get neither. A Pi with MCP turned off
+tabs note. Antigravity and older Pi get neither, and nor does Grok unless a
+plugin with tool hooks is on: its chats then start from an agent file that names
+RMA's MCP server, unless the user's own default agent
+[cannot be added to](plugins/authoring.md#hooks). A Pi with MCP turned off
 or taken over by another extension gets neither too. Bot briefs and hook
-context do not depend on either. A Pi team worker is briefed with
+context do not depend on either. A Pi or Grok team worker is briefed with
 `rma-cli team` rather than the team tools.
 
 When a chat switches Apps, it keeps its RMA history but starts a fresh native
@@ -168,7 +173,10 @@ characters and all plugins together 8,000, or 4,000 for Apps that take the
 prompt on the command line; the block's own tags are not counted. Longer
 replies are cut. All plugins together have 8 seconds, and a late reply is
 dropped. A `/` command, a message steered into a running turn and the
-Direct integration level get none.
+Direct integration level get none. `session_start` context counts toward the
+same caps. The context on one tool result is capped at 4,000 characters for
+all plugins together, `session_start` context that goes there included. A plugin can also make a tool's output shorter there; RMA itself
+never adds to one.
 
 **Plugin tools are capped at install review.** A plugin offering more than
 16 agent tools, a description over 1,024 characters or an input schema over
@@ -187,11 +195,12 @@ servers are not compressed by RMA.
 
 **Read-only tools run without asking.** The read-only RMA tools (browser reads,
 team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
-`--allowedTools` and Codex as
+`--allowedTools`, Grok through `--allow` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
 On Pi, RMA's extension does the asking: the same list, and any tool its server
-marks read only, runs without a question.
+marks read only, runs without a question. Grok cannot ask, so plugins' tools
+marked read only are in its `--allow` list too.
 
 ## Measured cost per model request
 

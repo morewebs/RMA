@@ -50,7 +50,10 @@ const CONTRIBUTION_KINDS: &[&str] = &["tools", "composer_inputs", "views", "sett
 /// The moments of a turn a plugin may ask to hear of.
 pub const TURN_START: &str = "turn_start";
 pub const TURN_END: &str = "turn_end";
-const HOOKS: [&str; 2] = [TURN_START, TURN_END];
+pub const SESSION_START: &str = "session_start";
+pub const TOOL_START: &str = "tool_start";
+pub const TOOL_END: &str = "tool_end";
+const HOOKS: [&str; 5] = [TURN_START, TURN_END, SESSION_START, TOOL_START, TOOL_END];
 
 /// What a plugin runs: a file in its folder, or a program in its folder
 /// with arguments.
@@ -213,6 +216,16 @@ fn inside_file(dir: &Path, path: &str, what: &str) -> Result<(), PluginError> {
 /// The full name a chat's agent calls a plugin tool by.
 pub fn agent_tool_name(plugin: &str, tool: &str) -> String {
     format!("{plugin}__{tool}")
+}
+
+/// The name in a chat of `harness`. Grok joins server and tool with `__` and
+/// drops a tool that has one of its own; no built-in tool has a `-`.
+pub fn tool_name_for(harness: &str, plugin: &str, tool: &str) -> String {
+    if harness == "grok" {
+        format!("{plugin}-{tool}")
+    } else {
+        agent_tool_name(plugin, tool)
+    }
 }
 
 /// Read and check `entry` and `contributes` from openremote.json. `name` is

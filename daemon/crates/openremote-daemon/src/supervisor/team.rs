@@ -1232,9 +1232,9 @@ impl Supervisor {
             start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
             return (Some(worker_id), Err(why));
         }
-        // Pi asks before `agents_act`, and nobody watches a worker: it is
-        // briefed with `rma-cli team`, which its shell runs without asking.
-        let rides_mcp = worker.harness != "pi"
+        // Pi and Grok ask before `agents_act`, and nobody watches a worker: it
+        // is briefed with `rma-cli team`.
+        let rides_mcp = !asks_before_team_tools(&worker.harness)
             && match self.entry(&worker.id).await {
                 Ok(entry) => entry.driver.lock().await.rides_mcp(),
                 Err(_) => false,
@@ -3581,6 +3581,11 @@ fn ago(ms: i64) -> String {
     }
 }
 
+/// Apps that ask before a team tool that acts, even in a worker.
+fn asks_before_team_tools(harness: &str) -> bool {
+    matches!(harness, "pi" | "grok")
+}
+
 /// What a worker is told it can do with the team tools - only what is so.
 struct BriefTools {
     /// It can send its lead a note while it works.
@@ -4576,6 +4581,12 @@ Do the thing."
             ),
             "{text:?}"
         );
+    }
+
+    #[test]
+    fn a_worker_whose_app_asks_first_is_briefed_with_the_command_line() {
+        assert!(asks_before_team_tools("grok") && asks_before_team_tools("pi"));
+        assert!(!asks_before_team_tools("claude"));
     }
 
     /// A tool an App was not listed is a call it refuses: what a worker is

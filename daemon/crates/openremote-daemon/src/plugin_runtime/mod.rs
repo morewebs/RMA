@@ -356,7 +356,7 @@ impl PluginRuntime {
     /// those of the enabled plugins it gets that the user approved to give
     /// agents tools. Two of one name would give two tools one name: the
     /// first (by id) keeps it, and the clash is noted on stderr.
-    pub fn tool_listing(&self, workspace: Option<&Path>) -> Vec<Value> {
+    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::new();
         for active in self.active(workspace) {
@@ -375,7 +375,7 @@ impl PluginRuntime {
                 );
             }
             for tool in &plugin.contributes.tools {
-                let name = manifest::agent_tool_name(&plugin.name, &tool.name);
+                let name = manifest::tool_name_for(harness, &plugin.name, &tool.name);
                 if !seen.insert(name.clone()) {
                     eprintln!(
                         "plugin {}: its tool {name} is hidden behind another plugin's of the same name",
@@ -383,7 +383,7 @@ impl PluginRuntime {
                     );
                     continue;
                 }
-                out.push(tool_definition(&plugin.name, tool));
+                out.push(tool_definition(harness, &plugin.name, tool));
             }
         }
         catalog::listing(out)
@@ -395,13 +395,9 @@ impl PluginRuntime {
         chat: &ChatInfo,
         name: &str,
     ) -> Result<(Active, ToolContribution), String> {
-        let Some((plugin_name, tool_name)) = name.split_once("__") else {
-            return Err(format!("there is no plugin tool named {name}"));
-        };
         for active in self.active(chat.workspace.as_deref()) {
             let plugin = &active.plugin;
-            if plugin.name != plugin_name
-                || !plugin.powers.contains(&PluginPower::AgentTools)
+            if !plugin.powers.contains(&PluginPower::AgentTools)
                 || !matches!(plugin.runtime, Runtime::Process | Runtime::Wasm)
             {
                 continue;
@@ -410,7 +406,7 @@ impl PluginRuntime {
                 .contributes
                 .tools
                 .iter()
-                .find(|t| t.name == tool_name)
+                .find(|t| manifest::tool_name_for(&chat.harness, &plugin.name, &t.name) == name)
             {
                 let tool = tool.clone();
                 return Ok((active, tool));
@@ -432,7 +428,8 @@ impl PluginRuntime {
         };
         match self.visible_tool(chat, name) {
             Ok((active, tool)) => {
-                catalog::details(&tool_definition(&active.plugin.name, &tool), cursor)
+                let definition = tool_definition(&chat.harness, &active.plugin.name, &tool);
+                catalog::details(&definition, cursor)
             }
             Err(error) => error_result(&error),
         }
@@ -474,8 +471,7 @@ impl PluginRuntime {
                     }
                 };
                 match conn
-                    .call(
-                        "tools/call",
+                    .call_tool(
                         json!({"name": tool.name, "arguments": arguments, "chat": chat_json}),
                         time,
                     )
@@ -745,9 +741,9 @@ impl PluginRuntime {
     }
 }
 
-fn tool_definition(plugin: &str, tool: &ToolContribution) -> Value {
+fn tool_definition(harness: &str, plugin: &str, tool: &ToolContribution) -> Value {
     json!({
-        "name": manifest::agent_tool_name(plugin, &tool.name),
+        "name": manifest::tool_name_for(harness, plugin, &tool.name),
         "description": tool.description,
         "inputSchema": tool.input_schema,
         "annotations": {
@@ -885,15 +881,17 @@ mod tests {
             PluginScope::Machine,
             program(),
         );
-        let listed = runtime.tool_listing(None);
+        let listed = runtime.tool_listing(None, "claude");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["name"], "tools__t");
+        let grok = runtime.tool_listing(None, "grok");
+        assert_eq!(grok[0]["name"], "tools-t");
         let (_data, runtime, _) = installed(
             vec![PluginPower::RunPrograms],
             PluginScope::Machine,
             program(),
         );
-        assert!(runtime.tool_listing(None).is_empty());
+        assert!(runtime.tool_listing(None, "claude").is_empty());
     }
 
     fn placing<'a>(

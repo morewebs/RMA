@@ -234,6 +234,14 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
         ]}})
     };
     let page: (&str, String) = ("ui/page.html", "p".into());
+    let program: (&str, String) = ("program/run", "1".into());
+    let tools = |read_only: bool| {
+        json!({"runtime": "process", "powers": ["agent_tools"],
+            "entry": {"command": "${OPENREMOTE_PLUGIN_ROOT}/program/run"},
+        "contributes": {"tools": [
+            {"name": "remove", "description": "Removes one", "read_only": read_only},
+        ]}})
+    };
     let declared = |tools: Value| {
         json!({"name": "toy", "commands": {"go": {"content": "# go", "allowedTools": tools}}})
             .to_string()
@@ -368,6 +376,22 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
             vec![page.clone()],
         ),
         (
+            "a tool that no longer asks",
+            tools(false),
+            vec![program.clone()],
+            tools(true),
+            vec![program.clone()],
+        ),
+        (
+            "a button in the message box",
+            json!({"runtime": "js", "entry": "ui/page.html"}),
+            vec![page.clone()],
+            json!({"runtime": "js", "entry": "ui/page.html", "contributes": {"composer_inputs": [
+                {"id": "say", "label": "Say"},
+            ]}}),
+            vec![page.clone()],
+        ),
+        (
             "a setting it now needs",
             json!({}),
             vec![],
@@ -421,6 +445,17 @@ async fn an_update_that_keeps_or_tightens_its_limits_installs_itself() {
     let after = agent("tools: Read\ndisallowedTools: [Bash, Write]\npermissionMode: plan\n");
     setup.offer("1.1.0", json!({}), &[("agents/a.md", after.as_str())]);
     assert_eq!(check(&setup.app).await.updated, [id()]);
+}
+
+#[tokio::test]
+async fn an_older_copy_in_the_catalog_never_replaces_a_newer_one() {
+    let setup = Setup::new();
+    setup.offer("1.1.0", json!({}), &[]);
+    setup.install(PluginScope::Machine, None).await;
+    setup.offer("1.0.0", json!({}), &[]);
+    assert_eq!(check(&setup.app).await, Round::default());
+    assert_eq!(setup.version(), "1.1.0");
+    assert!(setup.nothing_staged());
 }
 
 #[tokio::test]

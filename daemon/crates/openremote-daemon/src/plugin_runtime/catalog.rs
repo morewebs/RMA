@@ -31,7 +31,7 @@ fn info_definition() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Full plugin__tool name from the tool list."},
+                "name": {"type": "string", "description": "Full plugin tool name from the tool list."},
                 "cursor": {"type": "string", "description": "Continue metadata using a returned cursor."}
             },
             "required": ["name"]

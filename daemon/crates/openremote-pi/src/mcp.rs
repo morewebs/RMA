@@ -1,6 +1,7 @@
 //! The chat's MCP servers, handed to Pi through an extension of RMA's own:
 //! Pi takes per-run servers only from one, and it asks before no tool call,
-//! so the extension does the asking too.
+//! so the extension does the asking too. It carries the chat's tool hook as
+//! well.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,27 +15,41 @@ const EXTENSION: &str = include_str!("mcp-extension.js");
 pub(crate) const SERVERS_ENV: &str = "OPENREMOTE_PI_MCP";
 
 /// The extension file to load and what it reads from [`SERVERS_ENV`]. None
-/// without servers, or without a data folder to write the file into.
+/// with neither servers nor a tool hook, or without a data folder to write
+/// the file into.
 pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, DriverError> {
     let Some(dir) = opts.state_dir.as_deref() else {
         return Ok(None);
     };
-    if opts.mcp_servers.is_empty() {
+    if opts.mcp_servers.is_empty() && opts.tool_hook.is_none() {
         return Ok(None);
     }
     let path = dir.join("rma-mcp.js");
-    write_extension(dir, &path).map_err(|e| {
-        DriverError::Spawn(format!(
+    if let Err(e) = write_extension(dir, &path) {
+        let why = format!(
             "pi's MCP extension could not be written at {}: {e}",
             path.display()
-        ))
-    })?;
+        );
+        if opts.mcp_servers.is_empty() {
+            // The chat matters more than the plugins that watch it.
+            eprintln!("{why}");
+            return Ok(None);
+        }
+        return Err(DriverError::Spawn(why));
+    }
     let servers: Vec<Value> = opts
         .mcp_servers
         .iter()
         .map(|s| json!({"id": s.id, "command": s.command, "args": s.args}))
         .collect();
-    let setup = json!({"servers": servers, "allowed": opts.allowed_tools});
+    let mut setup = json!({"servers": servers, "allowed": opts.allowed_tools});
+    if let Some(hook) = &opts.tool_hook {
+        setup["hook"] = json!({
+            "command": hook.command,
+            "args": hook.args,
+            "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+        });
+    }
     Ok(Some((path, setup.to_string())))
 }
 
@@ -118,6 +133,28 @@ mod tests {
             })
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_chat_starts_without_the_tool_hook_when_it_cannot_be_written() {
+        let file = tempfile_dir("rma-pi-not-a-folder");
+        std::fs::write(&file, "").unwrap();
+        let mut opts = SpawnOptions {
+            state_dir: Some(file.clone()),
+            tool_hook: Some(openremote_harness::ToolHook {
+                command: "rma".into(),
+                args: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        assert!(prepare(&opts).unwrap().is_none());
+        opts.mcp_servers = vec![McpServer {
+            id: "openremote".into(),
+            command: "rma".into(),
+            args: Vec::new(),
+        }];
+        assert!(prepare(&opts).is_err(), "the chat's tools are missed");
+        let _ = std::fs::remove_file(file);
     }
 
     fn tempfile_dir(name: &str) -> PathBuf {

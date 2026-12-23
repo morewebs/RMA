@@ -40,6 +40,8 @@ const STABLE: Duration = Duration::from_secs(60);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// A plugin's log line is cut here on the daemon's stderr.
 const LOG_LINE: usize = 2000;
+/// The error code of a call the plugin did not answer in time.
+const TIMED_OUT: i64 = -32001;
 
 /// A JSON-RPC error: its code and its words.
 #[derive(Debug, Clone)]
@@ -149,10 +151,43 @@ impl Conn {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.call_as(id, method, params, timeout).await
+    }
+
+    /// Run one of the plugin's tools. When nobody waits for it any more (the
+    /// user stopped the agent, or the time is up) the plugin is told, so its
+    /// work can stop too.
+    pub async fn call_tool(
+        self: &Arc<Self>,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let mut unanswered = Unanswered(Some(Arc::clone(self)), id);
+        // A task of its own: a line is always written whole.
+        let conn = Arc::clone(self);
+        let call =
+            tokio::spawn(async move { conn.call_as(id, "tools/call", params, timeout).await });
+        let answer = call
+            .await
+            .unwrap_or_else(|_| Err(RpcError::new(-32000, "the call failed")));
+        if !matches!(&answer, Err(e) if e.code == TIMED_OUT) {
+            unanswered.0 = None;
+        }
+        answer
+    }
+
+    async fn call_as(
+        &self,
+        id: u64,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
         if !self.is_alive() {
             return Err(RpcError::new(-32000, "the plugin stopped"));
         }
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -169,7 +204,7 @@ impl Conn {
             Err(_) => {
                 self.abandon(id);
                 Err(RpcError::new(
-                    -32001,
+                    TIMED_OUT,
                     format!(
                         "the plugin didn't answer {method} within {}s",
                         timeout.as_secs()
@@ -197,6 +232,21 @@ impl Conn {
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    }
+}
+
+/// A tool call whose answer has not come. Dropped, it says so to the plugin.
+struct Unanswered(Option<Arc<Conn>>, u64);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let (Some(conn), Ok(tokio)) = (self.0.take(), tokio::runtime::Handle::try_current()) else {
+            return;
+        };
+        let id = self.1;
+        tokio.spawn(async move {
+            let _ = conn.notify("call/cancelled", json!({"id": id})).await;
+        });
     }
 }
 
