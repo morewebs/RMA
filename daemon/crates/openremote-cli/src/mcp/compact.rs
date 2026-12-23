@@ -29,7 +29,7 @@ fn pick(row: &Value, keys: &[&str]) -> Value {
     Value::Object(out)
 }
 
-/// A chat as a list shows it.
+/// A chat as a list shows it. `executor` is the device a synced chat runs on.
 pub fn chat_row(chat: &Value) -> Value {
     pick(
         chat,
@@ -38,6 +38,7 @@ pub fn chat_row(chat: &Value) -> Value {
             "title",
             "harness",
             "status",
+            "executor",
             "workspace",
             "model",
             "updated_at",
@@ -353,10 +354,14 @@ mod tests {
             "id": "a", "title": "T", "harness": "codex", "status": "idle",
             "model": null, "updated_at": 5, "queue": [], "approved_tools": ["x"],
         });
-        assert_eq!(
-            chat_row(&chat),
-            json!({"id": "a", "title": "T", "harness": "codex", "status": "idle", "updated_at": 5})
-        );
+        let mut row =
+            json!({"id": "a", "title": "T", "harness": "codex", "status": "idle", "updated_at": 5});
+        assert_eq!(chat_row(&chat), row);
+        // Two synced chats of one name are told apart by their device.
+        let mut synced = chat.clone();
+        synced["executor"] = json!("d1");
+        row["executor"] = json!("d1");
+        assert_eq!(chat_row(&synced), row);
         let mut issues = json!({"issues": [{"number": 1, "body": "long"}]});
         without_bodies(&mut issues);
         assert_eq!(issues, json!({"issues": [{"number": 1}]}));

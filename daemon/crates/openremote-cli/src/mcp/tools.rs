@@ -29,6 +29,11 @@ use super::policy::{McpPolicy, Toolset};
 /// one they may make again. A longer turn is waited for with another call.
 const MAX_WAIT_SECONDS: u64 = 45;
 
+/// How long a wait for workers keeps its request open here. The daemon
+/// answers 15 seconds before that, so within `MAX_WAIT_SECONDS`: an answer
+/// that comes after the App gave up takes a worker's report with it.
+const TEAM_WAIT_HOLD: std::time::Duration = std::time::Duration::from_secs(MAX_WAIT_SECONDS + 15);
+
 /// Build the MCP `tools/list` array respecting active toolsets and policy.
 pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
     let mut tools = Vec::new();
@@ -1105,7 +1110,9 @@ async fn run_in_process_cli(
     policy.check_command(&meta, resolved_chat.as_deref())?;
 
     let dev_sel = device_override.or(parsed.globals.device.as_deref());
-    let scoped = scoped_client(client, policy, dev_sel).await?;
+    let scoped = scoped_client(client, policy, dev_sel)
+        .await?
+        .holding_team_waits(TEAM_WAIT_HOLD);
 
     let ctx = ExecContext {
         client: scoped,

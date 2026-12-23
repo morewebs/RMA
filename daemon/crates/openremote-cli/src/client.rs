@@ -226,6 +226,8 @@ struct Timeouts {
     /// Reading on after a turn's end for the error that explains a failure,
     /// or for the turn that takes over from an interrupted one.
     error_grace: Duration,
+    /// A wait for a chat's workers. The daemon is told, and answers sooner.
+    team_wait: Duration,
 }
 
 impl Default for Timeouts {
@@ -234,6 +236,7 @@ impl Default for Timeouts {
             request: REQUEST_TIMEOUT,
             chat_start: CHAT_START_TIMEOUT,
             error_grace: ERROR_GRACE,
+            team_wait: TEAM_WAIT_TIMEOUT,
         }
     }
 }
@@ -264,6 +267,13 @@ impl DaemonClient {
             device_id,
             timeouts: self.timeouts,
         }
+    }
+
+    /// The same client, keeping a wait for workers open for `held` only: for
+    /// a caller that is itself given up on sooner than a terminal is.
+    pub fn holding_team_waits(mut self, held: Duration) -> Self {
+        self.timeouts.team_wait = held;
+        self
     }
 
     pub fn device_id(&self) -> Option<&str> {
@@ -765,9 +775,10 @@ impl DaemonClient {
         let waits = name == "agents_wait"
             || (name == "agents_query" && body["arguments"]["action"] == "wait");
         if waits {
-            body["holds_s"] = json!(TEAM_WAIT_TIMEOUT.as_secs());
+            let held = self.timeouts.team_wait;
+            body["holds_s"] = json!(held.as_secs());
             return self
-                .request_json(Method::POST, &path, Some(body), true, TEAM_WAIT_TIMEOUT)
+                .request_json(Method::POST, &path, Some(body), true, held)
                 .await;
         }
         self.post(&path, body).await

@@ -31,6 +31,8 @@ struct MockState {
     answered: Mutex<Vec<(String, Value)>>,
     prompts: Mutex<Vec<(String, Value)>>,
     created: Mutex<Vec<Value>>,
+    /// What each team wait asked for and how long its caller holds it.
+    team_waits: Mutex<Vec<(Value, Value)>>,
 }
 
 fn check_auth(headers: &HeaderMap) -> bool {
@@ -170,6 +172,12 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                 let tool_name = body["name"].as_str().unwrap_or("");
                 let action = body["arguments"]["action"].as_str().unwrap_or("");
                 st.calls.lock().unwrap().push(format!("POST /sessions/{id}/agents/call {tool_name}:{action}"));
+                if action == "wait" {
+                    st.team_waits.lock().unwrap().push((
+                        body["arguments"]["timeout_s"].clone(),
+                        body["holds_s"].clone(),
+                    ));
+                }
                 let text = match (tool_name, action) {
                     ("agents_act", "spawn") => json!({
                         "agent": CHAT_2,
@@ -1081,6 +1089,68 @@ async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
         calls.iter().any(|c| c.contains("agents_act:stop_all")),
         "{calls:?}"
     );
+}
+
+/// An outside agent's App can give a tool call up after a minute, and the
+/// daemon answers a wait 15 seconds before its caller stops holding it.
+#[tokio::test]
+async fn a_team_wait_through_rma_mcp_is_held_for_less_than_one_in_a_terminal() {
+    let (port, state) = start_mock_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+    let wait = ["team", "wait", "--timeout", "240", "--chat", CHAT_1];
+    let spawn = [
+        "team",
+        "spawn",
+        "--harness",
+        "codex",
+        "--brief",
+        "hi",
+        "--wait",
+        "240",
+        "--chat",
+        CHAT_1,
+    ];
+    let input: String = [&wait[..], &spawn[..]]
+        .iter()
+        .enumerate()
+        .map(|(id, argv)| {
+            let call = json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "rma_cli_exec", "arguments": {"args": argv}},
+            });
+            format!("{call}\n")
+        })
+        .collect();
+    let mut output = Vec::new();
+    serve_streams(
+        BufReader::new(input.as_bytes()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    let said = String::from_utf8(output).unwrap();
+    assert_eq!(
+        *state.team_waits.lock().unwrap(),
+        vec![(json!(240), json!(60)); 2],
+        "{said}"
+    );
+
+    let (code, _, stderr) = cli(port, &env, &wait).await;
+    assert_eq!(code, 0, "{stderr}");
+    let last = state.team_waits.lock().unwrap().last().cloned();
+    assert_eq!(last, Some((json!(240), json!(275))));
 }
 
 /// Run one `rma-cli` invocation against the mock at `port` and return its
