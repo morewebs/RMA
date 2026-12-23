@@ -20,6 +20,7 @@ members = [
     "crates/openremote-browser",
     "crates/openremote-bots",
     "crates/openremote-relay",
+    "crates/openremote-gateway",
     "crates/fake-cloud",
     "crates/fixture-agent",
     "crates/fixture-driver",
