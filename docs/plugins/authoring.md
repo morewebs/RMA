@@ -273,7 +273,7 @@ tools to the same chats: the second install is refused.
 
 #### hooks
 
-Moments of a chat's turn the plugin's program is told of. Process plugins
+Moments of a chat the plugin's program is told of. Process plugins
 only: a WASM or JavaScript plugin that declares one is refused.
 
 ```json
@@ -284,6 +284,9 @@ only: a WASM or JavaScript plugin that declares one is refused.
 |---|---|---|
 | `turn_start` | Read a message before the App gets it, and add up to 4,000 characters of context to it. The chat's transcript does not show what was added. | Reads each message before the App gets it, and can add text to it that the chat does not show |
 | `turn_end` | Get what was written and what the agent replied once the turn closes. | Gets what was written and what the agent replied after each turn |
+| `session_start` | Add up to 4,000 characters of context as a conversation begins, is cleared or is compacted. | Can add text the chat does not show when a conversation begins or is compacted |
+| `tool_start` | See a tool call before it runs, and stop it with a reason the agent reads. | Sees each tool the agent is about to use, and can stop it |
+| `tool_end` | Read a tool's output, and give the agent other words in its place or beside it. The chat still shows the user the tool's own output. | Reads what each tool gave the agent, and can shorten or add to it |
 
 - These are words written in the chat by the user, and also messages other
   agents send it (`origin` says which).
@@ -296,9 +299,16 @@ only: a WASM or JavaScript plugin that declares one is refused.
 - Do not count on context arriving: all plugins together have 8 seconds
   at `turn_start`, and a late reply is dropped.
 
-`turn_start` and `turn_end` are not Claude Code hooks, which go in the
-plugin's `hooks/` folder and reach Claude chats only.
-[protocol.md](protocol.md#turn-hooks) has the requests and their limits.
+The last three (the tool hooks) work in Claude Code, Codex, OpenCode, Pi
+(0.99.0 and later) and Grok. Antigravity does not give its hooks a tool's
+output and Codex on a ChatGPT plan takes none, so a plugin hears of no tool
+calls there. No hook can approve a call: one a plugin says nothing about asks
+the user whatever it would have asked. A chat that is already open gets the
+hooks with its next message.
+
+None of these are Claude Code hooks, which go in the plugin's `hooks/` folder
+and reach Claude chats only. [protocol.md](protocol.md#turn-hooks) has the
+requests and their limits.
 
 An OpenRemote that does not know `contributes.hooks` refuses the plugin at
 review.

@@ -847,11 +847,14 @@ fn is_bot_tool(name: &str) -> bool {
         )
 }
 
-/// Plugin tools use `<plugin>__<tool>`; their built-in metadata reader
-/// takes the same route. A plugin named `agents`, `browser` or `bot` can't
+/// Plugin tools use `<plugin>__<tool>`, in Grok `<plugin>-<tool>`; their
+/// built-in metadata reader takes the same route. A plugin named `agents`, `browser` or `bot` can't
 /// reach built-in families.
 fn route(name: &str) -> Route {
-    if name.contains("__") || name == crate::plugin_runtime::catalog::INFO_TOOL {
+    if name.contains("__")
+        || name.contains('-')
+        || name == crate::plugin_runtime::catalog::INFO_TOOL
+    {
         Route::Plugin
     } else if name == SCHEMA_TOOL {
         Route::Schema
@@ -1135,6 +1138,7 @@ mod tests {
     fn a_plugins_tools_are_routed_before_openremotes_own() {
         assert_eq!(route("agents__spawn"), Route::Plugin);
         assert_eq!(route("browser__click"), Route::Plugin);
+        assert_eq!(route("browser-click"), Route::Plugin);
         assert_eq!(route("plugin_tool_info"), Route::Plugin);
         assert_eq!(route("agents_spawn"), Route::Agents);
         assert_eq!(route("browser_click"), Route::Browser);
@@ -1174,7 +1178,7 @@ mod tests {
                     .map(|t| t.name.to_string()),
             );
         for name in builtin {
-            assert!(!name.contains("__"), "{name}");
+            assert!(!name.contains("__") && !name.contains('-'), "{name}");
             assert_ne!(route(&name), Route::Plugin, "{name}");
             assert_ne!(route(&name), Route::Unknown, "{name}");
         }

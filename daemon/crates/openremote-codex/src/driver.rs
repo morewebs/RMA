@@ -185,6 +185,18 @@ impl Driver {
                 "custom endpoints are not available for this harness yet".to_string(),
             ));
         }
+        // A chat on the ChatGPT plan runs without tools.
+        if let Some(hook) = opts
+            .tool_hook
+            .as_ref()
+            .filter(|_| opts.codex_plan_token.is_none())
+        {
+            argv.extend(
+                crate::tool_hook::overrides(hook)
+                    .into_iter()
+                    .map(Into::into),
+            );
+        }
         argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
 
         let plan_token = opts.codex_plan_token.as_ref();

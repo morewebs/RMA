@@ -1,5 +1,8 @@
 // Written by RMA and loaded with `-e` for one chat. Adds the chat's MCP servers
-// and asks before their tools, because Pi itself never asks.
+// and asks before their tools, because Pi itself never asks. Tells RMA of each
+// tool call too when a plugin wants to know.
+
+import { spawn } from "node:child_process";
 
 // Outlives a /reload, which runs this file again.
 const SETUP = Symbol.for("rma.mcp.setup");
@@ -9,14 +12,16 @@ export default function (pi) {
   // server it starts: the servers' arguments can hold keys.
   globalThis[SETUP] ??= process.env.OPENREMOTE_PI_MCP;
   delete process.env.OPENREMOTE_PI_MCP;
-  // Pi before 0.99.0 has no MCP: start as usual.
-  if (typeof pi.registerMcpServer !== "function") return;
   let setup;
   try {
     setup = JSON.parse(globalThis[SETUP] ?? "");
   } catch {
     return;
   }
+  // Pi before 0.99.0 has no MCP: start as usual. Plugins hear of no tool calls
+  // either, since one could send the agent to a plugin tool it does not have.
+  if (typeof pi.registerMcpServer !== "function") return;
+  if (setup.hook) tellOfToolCalls(pi, setup.hook);
   const allowed = new Set(setup.allowed);
   // The namespace Pi files a server's tools under.
   const namespaces = new Set();
@@ -65,5 +70,57 @@ export default function (pi) {
       ctx.hasUI &&
       (await ctx.ui.confirm(`Allow ${event.toolName}?\n${input}`, "", { signal: ctx.signal }));
     if (!yes) return { block: true, reason: "The user did not allow this tool call." };
+  });
+}
+
+// Any failure lets the call go on as it was.
+function tellOfToolCalls(pi, hook) {
+  const ask = (input) =>
+    new Promise((resolve) => {
+      let said = "";
+      const child = spawn(hook.command, hook.args, {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve({});
+      }, hook.timeout * 1000);
+      child.on("error", () => {
+        clearTimeout(timer);
+        resolve({});
+      });
+      child.on("close", () => {
+        clearTimeout(timer);
+        try {
+          resolve(JSON.parse(said));
+        } catch {
+          resolve({});
+        }
+      });
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => (said += chunk));
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(input));
+    });
+  const call = (event) => ({
+    tool_name: event.toolName,
+    tool_use_id: event.toolCallId,
+    tool_input: event.input,
+  });
+  pi.on("tool_call", async (event) => {
+    const { deny } = await ask({ hook_event_name: "PreToolUse", ...call(event) });
+    if (deny) return { block: true, reason: deny };
+  });
+  pi.on("tool_result", async (event) => {
+    const content = event.content ?? [];
+    const { output } = await ask({
+      hook_event_name: "PostToolUse",
+      ...call(event),
+      tool_response: content,
+      is_error: event.isError === true,
+      can_replace: content.every((part) => part.type === "text"),
+    });
+    if (typeof output === "string") return { content: [{ type: "text", text: output }] };
   });
 }

@@ -284,6 +284,72 @@ A turn closed.
 Neither is sent at the Direct integration level, for chats driven in an
 App's own terminal, or for replies to an agent's questions.
 
+### Tool hooks
+
+Three more names for `contributes.hooks`, all JSON-RPC requests with the same
+`chat` object. The App waits for each answer, so they are short: all plugins
+together have 6 seconds for a tool call. A late or failed reply is dropped and
+the call goes on as it was. Not sent at the Direct integration level or for
+chats in an App's own terminal.
+
+#### `chat/session_start` (OpenRemote to plugin)
+
+```json
+{"jsonrpc": "2.0", "id": 11, "method": "chat/session_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "codex", "model": null},
+  "source": "startup"
+}}
+```
+
+- Sent once per conversation, before the message that is the first to go to
+  it. `source` is `startup`, `resume` (the chat had begun before the plugin or
+  this daemon), `clear` or `compact`.
+- Answer `{"context": "..."}` or `{}`. The context goes with that message under
+  the limits of `chat/turn_start`. A conversation compacted in the middle of a
+  turn gets it with the next tool result.
+
+#### `chat/tool_start` (OpenRemote to plugin)
+
+```json
+{"jsonrpc": "2.0", "id": 12, "method": "chat/tool_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "codex", "model": null},
+  "turn": 3,
+  "call": "call_1",
+  "tool": {"name": "exec_command", "kind": "shell", "input": {"command": "npm test"}}
+}}
+```
+
+- `tool.name` is the App's own. `tool.kind` is `shell`, `read`, `search`,
+  `fetch`, `edit`, `mcp` or `other` in every App.
+- `tool.input` is what the App sent, with `command`, `path`, `url` and
+  `pattern` under those names whatever the App calls them.
+- `tool.agent` (`{"id", "type"}`) is there for a subagent's call.
+- Answer `{"deny": "why"}` to stop the call, or `{}`. The first plugin to deny
+  wins. There is no answer that approves a call.
+
+#### `chat/tool_end` (OpenRemote to plugin)
+
+The params of `chat/tool_start`, with `output` (text), `is_error` and
+`can_replace`. Answer any of:
+
+- `{"output": "..."}`: what the agent reads in the output's place. Ignored
+  when `can_replace` is false: Claude Code takes none for a failed call. The
+  transcript keeps the tool's own output, up to 256 KB of it.
+- `{"context": "..."}`: up to 4,000 characters the agent reads beside it.
+
+Plugins are asked one after the other, each given the output the one before it
+left.
+
+#### A plugin's tools in each App
+
+Text that tells the agent to call a plugin's tool should name it as that App
+does: `mcp__openremote__<plugin>__<tool>` in Claude Code, the same with `-` as
+`_` in Codex and Pi, `openremote__<plugin>-<tool>` through `use_tool` in Grok
+(which takes no second `__`), and `tools.openremote["<plugin>__<tool>"]` inside
+`execute` in OpenCode.
+
 ### Views: `ui/request` (OpenRemote to plugin)
 
 A view's page asked the plugin's program something, through the daemon's

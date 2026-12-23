@@ -214,6 +214,64 @@ pub struct SpawnOptions {
     /// (e.g. `RMA_CHAT_ID`, `RMA_DATA_DIR`, `RMA_TEAM_DEPTH`), applied before
     /// driver-owned overrides and never carrying bearer tokens.
     pub extra_env: Vec<(String, String)>,
+    /// What the harness runs before and after each of the chat's tool calls,
+    /// wired per process so the user's own hooks and settings are untouched.
+    /// None when no plugin asks; a harness with no such wire ignores it.
+    pub tool_hook: Option<ToolHook>,
+}
+
+/// A program a harness hands its own hook JSON on stdin, and whose answer it
+/// reads from stdout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolHook {
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+impl ToolHook {
+    /// The longest a harness waits for it, in seconds.
+    pub const TIMEOUT_SECS: u32 = 10;
+
+    /// The command line, when it needs no quoting: the same in every shell.
+    pub fn plain_line(&self) -> Option<String> {
+        let plain = |word: &str| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/:._-".contains(c))
+        };
+        let words: Vec<String> = self.words().collect();
+        words.iter().all(|w| plain(w)).then(|| words.join(" "))
+    }
+
+    /// The command line for the system's own shell: PowerShell on Windows,
+    /// where a quoted program needs the call operator, and `sh` elsewhere.
+    pub fn shell_line(&self) -> String {
+        self.plain_line().unwrap_or_else(|| {
+            let (call, escaped) = if cfg!(windows) {
+                ("& ", "''")
+            } else {
+                ("", r"'\''")
+            };
+            let words: Vec<String> = self
+                .words()
+                .map(|w| format!("'{}'", w.replace('\'', escaped)))
+                .collect();
+            format!("{call}{}", words.join(" "))
+        })
+    }
+
+    /// The program and its arguments. Forward slashes on Windows: a POSIX
+    /// shell there takes a backslash for an escape.
+    fn words(&self) -> impl Iterator<Item = String> + '_ {
+        std::iter::once(&self.command).chain(&self.args).map(|w| {
+            if cfg!(windows) {
+                w.replace('\\', "/")
+            } else {
+                w.clone()
+            }
+        })
+    }
 }
 
 /// One MCP server a session should start, from an enabled plugin on the

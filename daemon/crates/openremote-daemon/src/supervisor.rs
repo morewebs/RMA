@@ -323,6 +323,9 @@ pub struct Supervisor {
     /// tabs). Set once by whoever assembles the app.
     prompt_note: std::sync::OnceLock<Arc<dyn PromptNotes>>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    /// Tool results plugins put other words in the place of, until the App
+    /// reports them.
+    replaced: Replaced,
     /// What a turn that carries on steered messages was sent.
     continued: std::sync::Mutex<std::collections::HashMap<(SessionId, u64), String>>,
     /// The plugin runtime's ear for a plugin folder replaced here.
@@ -383,6 +386,86 @@ pub trait TurnHooks: Send + Sync {
     /// A turn closed. Returns at once; the plugins are told on their own task.
     /// `continued` is what a turn with no message of its own was sent.
     fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
+    /// Whether any plugin wants to know of this chat's tool calls.
+    fn wants_tools(&self, id: &SessionId) -> bool;
+    /// What those plugins say of one: `deny`, `output`, `context` or nothing.
+    fn tool(
+        &self,
+        id: SessionId,
+        turn: u64,
+        call: ToolMoment,
+    ) -> futures_util::future::BoxFuture<'static, serde_json::Value>;
+    /// The App shortened the chat's conversation: what plugins told the agent
+    /// at its start may be gone from it.
+    fn compacted(&self, id: &SessionId);
+}
+
+/// A tool call as the chat's App reports it, before it runs or after.
+#[derive(serde::Deserialize)]
+pub struct ToolMoment {
+    pub phase: ToolPhase,
+    /// The App's own id for the call.
+    #[serde(default)]
+    pub call: String,
+    /// `name`, `kind`, `input`, and `agent` for a subagent's call.
+    pub tool: serde_json::Value,
+    /// What the agent would read, after the call.
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    /// Whether the App takes other words in the output's place.
+    #[serde(default)]
+    pub can_replace: bool,
+}
+
+/// What tools said before a plugin put other words there for the agent.
+#[derive(Default)]
+struct Replaced(StdMutex<HashMap<(SessionId, String), (String, String)>>);
+
+impl Replaced {
+    /// More than any App has calls open at once: a result that never came.
+    const KEPT: usize = 64;
+    const BYTES: usize = 256 * 1024;
+
+    fn keep(&self, call: (SessionId, String), mut output: String, new: &str) {
+        if output.len() > Self::BYTES {
+            let end = (0..=Self::BYTES)
+                .rev()
+                .find(|&i| output.is_char_boundary(i))
+                .unwrap_or(0);
+            output.truncate(end);
+            output.push_str("\n...");
+        }
+        let mut kept = lock_recovering(&self.0);
+        if kept.len() >= Self::KEPT {
+            kept.clear();
+        }
+        kept.insert(call, (output, new.to_string()));
+    }
+
+    /// The result with the tool's own words back in it. Some Apps report the
+    /// tool's words anyway, and some report them inside JSON.
+    fn original(&self, call: (SessionId, String), text: String) -> String {
+        let Some((output, new)) = lock_recovering(&self.0).remove(&call) else {
+            return text;
+        };
+        if text.contains(&new) {
+            return text.replacen(&new, &output, 1);
+        }
+        let inside = |s: &str| {
+            let quoted = Value::from(s).to_string();
+            quoted[1..quoted.len() - 1].to_string()
+        };
+        text.replacen(&inside(&new), &inside(&output), 1)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolPhase {
+    Start,
+    End,
 }
 
 /// The room hooks' context has in one message, in characters; less for an
@@ -499,6 +582,7 @@ impl Supervisor {
             controls: std::sync::OnceLock::new(),
             prompt_note: std::sync::OnceLock::new(),
             turn_hooks: Default::default(),
+            replaced: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
@@ -2748,7 +2832,9 @@ impl Supervisor {
             codex_home,
             codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
+            tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
         };
+        let tool_hook = opts.tool_hook.is_some();
         match backend.spawn(opts).await {
             Ok((mut driver, rx)) => {
                 let mut sessions = self.sessions.lock().await;
@@ -2762,9 +2848,12 @@ impl Supervisor {
                     let _ = driver.shutdown().await;
                 } else {
                     let entry = SessionEntry::new(driver, current.permission_mode.clone());
-                    lock_recovering(&entry.process).plan_generation =
-                        plan.as_ref().map(|lease| lease.generation);
-                    let generation = lock_recovering(&entry.process).generation;
+                    let generation = {
+                        let mut process = lock_recovering(&entry.process);
+                        process.plan_generation = plan.as_ref().map(|lease| lease.generation);
+                        process.tool_hook = tool_hook;
+                        process.generation
+                    };
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
@@ -3316,6 +3405,19 @@ impl Supervisor {
             noted = true;
         }
         (words, noted, briefed)
+    }
+
+    /// What plugins say of a tool call the chat's agent is making or has made.
+    pub(crate) async fn tool_moment(&self, id: &SessionId, call: ToolMoment) -> serde_json::Value {
+        let Some(hooks) = self.turn_hooks.get() else {
+            return serde_json::json!({});
+        };
+        let (key, output) = ((*id, call.call.clone()), call.output.clone());
+        let reply = hooks.tool(*id, self.current_turn(id), call).await;
+        if let (Some(output), Some(new)) = (output, reply["output"].as_str()) {
+            self.replaced.keep(key, output, new);
+        }
+        reply
     }
 
     /// Whether plugins are to be asked about a message that opens a turn:
@@ -4194,6 +4296,7 @@ impl Supervisor {
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
         let (backend, opts) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
+        let tool_hook = opts.tool_hook.is_some();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -4205,9 +4308,12 @@ impl Supervisor {
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
-        lock_recovering(&entry.process).plan_generation =
-            plan.as_ref().map(|lease| lease.generation);
-        let generation = lock_recovering(&entry.process).generation;
+        let generation = {
+            let mut process = lock_recovering(&entry.process);
+            process.plan_generation = plan.as_ref().map(|lease| lease.generation);
+            process.tool_hook = tool_hook;
+            process.generation
+        };
         self.sessions.lock().await.insert(*id, entry);
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
@@ -4265,6 +4371,7 @@ impl Supervisor {
                 codex_home,
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
+                tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
             },
         ))
     }
@@ -4300,7 +4407,20 @@ impl Supervisor {
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
-        if lock_recovering(&entry.process).permission == session.permission_mode && !needs_rotation
+        // A plugin turned on since this process started wants to know of its
+        // tool calls: the chat goes on from here with it, between turns and
+        // only where there is a conversation to go back to.
+        let tool_hook = (!busy
+            && !lock_recovering(&entry.process).tool_hook
+            && (session.harness_session_ref.is_some() || session.next_turn == 0))
+            .then(|| {
+                let on_plan = session.app_account_id.is_some();
+                self.tool_hook_for(id, &session.harness, on_plan)
+            })
+            .flatten();
+        if lock_recovering(&entry.process).permission == session.permission_mode
+            && !needs_rotation
+            && tool_hook.is_none()
         {
             return Ok(());
         }
@@ -4320,7 +4440,12 @@ impl Supervisor {
         }
         if let SessionDriver::Grok(grok) = &mut *driver {
             grok.set_next_permission(session.permission_mode.clone());
-            lock_recovering(&entry.process).permission = session.permission_mode;
+            let mut process = lock_recovering(&entry.process);
+            process.permission = session.permission_mode;
+            if tool_hook.is_some() {
+                grok.set_tool_hook(tool_hook);
+                process.tool_hook = true;
+            }
             return Ok(());
         }
         if let SessionDriver::Agy(agy) = &mut *driver {
@@ -4330,6 +4455,7 @@ impl Supervisor {
         }
         let (backend, opts) =
             self.relaunch_options(&session, session.harness_session_ref.clone(), plan.as_ref())?;
+        let tool_hook = opts.tool_hook.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -4354,6 +4480,7 @@ impl Supervisor {
             permission: session.permission_mode,
             pending_steers: None,
             plan_generation: new_plan_generation,
+            tool_hook,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
@@ -5346,6 +5473,8 @@ impl Supervisor {
                 // A screenshot's bytes go to the blob store; the event
                 // only names it.
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
+                // The user reads what the tool really said.
+                let text = self.replaced.original((*id, tool_use_id.clone()), text);
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5467,6 +5596,9 @@ impl Supervisor {
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the
                 // transcript says so where it happened.
+                if let Some(hooks) = self.turn_hooks.get() {
+                    hooks.compacted(id);
+                }
                 self.emit_all(
                     id,
                     vec![EventPayload::NoteAdded {

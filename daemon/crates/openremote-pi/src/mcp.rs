@@ -1,6 +1,7 @@
 //! The chat's MCP servers, handed to Pi through an extension of RMA's own:
 //! Pi takes per-run servers only from one, and it asks before no tool call,
-//! so the extension does the asking too.
+//! so the extension does the asking too. It carries the chat's tool hook as
+//! well.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,12 +15,13 @@ const EXTENSION: &str = include_str!("mcp-extension.js");
 pub(crate) const SERVERS_ENV: &str = "OPENREMOTE_PI_MCP";
 
 /// The extension file to load and what it reads from [`SERVERS_ENV`]. None
-/// without servers, or without a data folder to write the file into.
+/// with neither servers nor a tool hook, or without a data folder to write
+/// the file into.
 pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, DriverError> {
     let Some(dir) = opts.state_dir.as_deref() else {
         return Ok(None);
     };
-    if opts.mcp_servers.is_empty() {
+    if opts.mcp_servers.is_empty() && opts.tool_hook.is_none() {
         return Ok(None);
     }
     let path = dir.join("rma-mcp.js");
@@ -34,7 +36,14 @@ pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, 
         .iter()
         .map(|s| json!({"id": s.id, "command": s.command, "args": s.args}))
         .collect();
-    let setup = json!({"servers": servers, "allowed": opts.allowed_tools});
+    let mut setup = json!({"servers": servers, "allowed": opts.allowed_tools});
+    if let Some(hook) = &opts.tool_hook {
+        setup["hook"] = json!({
+            "command": hook.command,
+            "args": hook.args,
+            "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+        });
+    }
     Ok(Some((path, setup.to_string())))
 }
 

@@ -504,6 +504,23 @@ fn plugin_rpc() {
                     json!({})
                 }
             }
+            // Tool hooks: FORBID in a command stops it, BIG in an output is
+            // made small, and NOTE is answered with a note.
+            method @ ("chat/session_start" | "chat/tool_start" | "chat/tool_end") => {
+                keep_hook(method, params);
+                let output = params["output"].as_str().unwrap_or_default();
+                match method {
+                    "chat/session_start" => {
+                        json!({"context": format!("opening words, {}", params["source"].as_str().unwrap_or_default())})
+                    }
+                    "chat/tool_start" if params["tool"]["input"].to_string().contains("FORBID") => {
+                        json!({"deny": "not that one"})
+                    }
+                    "chat/tool_end" if output.contains("BIG") => json!({"output": "small"}),
+                    "chat/tool_end" if output.contains("NOTE") => json!({"context": "noted"}),
+                    _ => json!({}),
+                }
+            }
             other => {
                 emit(
                     &mut stdout,

@@ -1412,3 +1412,29 @@ async fn recap_counts_the_local_publish_path_not_replicated_events() {
     assert_eq!(off["turns"], view["turns"]);
     assert_eq!(off["prefs"]["enabled"], false);
 }
+
+/// A plugin's shorter words are for the agent; the user reads the tool's own,
+/// plain or inside an App's JSON.
+#[test]
+fn a_replaced_result_is_shown_in_the_tools_own_words() {
+    let replaced = Replaced::default();
+    let call = (SessionId::new(), "c1".to_string());
+    let long = "a \"line\"\nand more";
+    replaced.keep(call.clone(), long.into(), "cut \"short\"");
+    assert_eq!(
+        replaced.original(call.clone(), "cut \"short\"".into()),
+        long
+    );
+    // Told once, and a call no plugin changed is left as it is.
+    assert_eq!(replaced.original(call.clone(), "same".into()), "same");
+
+    replaced.keep(call.clone(), long.into(), "cut \"short\"");
+    let inside = serde_json::json!([{"type": "text", "text": "cut \"short\""}]);
+    let shown = replaced.original(call.clone(), inside.to_string());
+    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown[0]["text"], long);
+
+    // An App that reports the tool's own words anyway.
+    replaced.keep(call.clone(), long.into(), "cut");
+    assert_eq!(replaced.original(call, long.into()), long);
+}

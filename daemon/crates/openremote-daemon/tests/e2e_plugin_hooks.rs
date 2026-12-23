@@ -289,3 +289,120 @@ async fn a_follow_up_waits_behind_a_held_message_and_stop_drops_both() {
         dump(&events)
     );
 }
+
+/// Run the program an App runs around a tool call, with the App's own JSON.
+fn chat_hook(daemon: &TestDaemon, chat: &str, app: &str, said: &Value) -> Value {
+    use std::io::Write;
+    // The suite's daemon runs in this process, which keeps no token file.
+    std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
+    let mut child = std::process::Command::new(daemon_binary())
+        .args(["chat-hook", "--app", app, "--session", chat, "--port"])
+        .arg(daemon.addr.port().to_string())
+        .arg("--data-dir")
+        .arg(daemon.data_dir())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn chat-hook");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(said.to_string().as_bytes()).unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "a hook never fails a call");
+    serde_json::from_slice(&out.stdout).unwrap_or(Value::Null)
+}
+
+fn before(command: &str) -> Value {
+    json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "c1",
+           "tool_input": {"command": command}})
+}
+
+fn after(stdout: &str) -> Value {
+    json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": "c1",
+           "tool_input": {"command": "x"},
+           "tool_response": {"stdout": stdout, "stderr": "", "interrupted": false}})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_stops_a_tool_call_and_changes_what_the_agent_reads() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    // Nobody asks yet: every call goes on, and nothing is said.
+    assert_eq!(
+        chat_hook(&daemon, &id, "claude", &before("FORBID")),
+        Value::Null
+    );
+
+    let folder = hook_plugin(json!(["tool_start", "tool_end"]));
+    install(&daemon, folder.path()).await;
+    let stopped = chat_hook(&daemon, &id, "claude", &before("FORBID"));
+    let said = &stopped["hookSpecificOutput"];
+    assert_eq!(said["permissionDecision"], "deny", "{stopped}");
+    assert_eq!(said["permissionDecisionReason"], "not that one");
+    // A call a plugin has nothing against is never approved for the user.
+    assert_eq!(
+        chat_hook(&daemon, &id, "claude", &before("ls")),
+        Value::Null
+    );
+
+    let replaced = chat_hook(&daemon, &id, "claude", &after("BIG"));
+    assert_eq!(
+        replaced["hookSpecificOutput"]["updatedToolOutput"]["stdout"], "small",
+        "{replaced}"
+    );
+    let noted = chat_hook(&daemon, &id, "claude", &after("NOTE"));
+    let note = noted["hookSpecificOutput"]["additionalContext"].as_str();
+    assert!(note.unwrap_or_default().contains("noted"), "{noted}");
+    assert!(
+        noted["hookSpecificOutput"]
+            .get("updatedToolOutput")
+            .is_none()
+    );
+    assert_eq!(
+        chat_hook(&daemon, &id, "claude", &after("fine")),
+        Value::Null
+    );
+
+    let heard = hooks_heard(&daemon, 5).await;
+    assert_eq!(heard[0]["params"]["tool"]["kind"], "shell", "{}", heard[0]);
+    assert_eq!(heard[2]["params"]["output"], "BIG", "{}", heard[2]);
+}
+
+#[tokio::test]
+async fn opening_words_go_once_with_the_first_message() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    assert_eq!(prompt(&daemon, &id, "two", "again").await, 200);
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    let sent = received(&ws);
+    assert_eq!(sent.matches("opening words, startup").count(), 1, "{sent}");
+    assert_eq!(sent.matches("opening words").count(), 1, "{sent}");
+}
+
+#[tokio::test]
+async fn an_open_chat_gets_the_hook_with_its_next_message() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    let hooked = || {
+        std::fs::read_to_string(ws.path().join("fixture-claude-argv"))
+            .unwrap_or_default()
+            .contains("chat-hook")
+    };
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    assert!(!hooked());
+    let folder = hook_plugin(json!(["tool_end"]));
+    install(&daemon, folder.path()).await;
+    assert_eq!(prompt(&daemon, &id, "two", "again").await, 200);
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    assert!(hooked());
+}

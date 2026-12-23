@@ -61,6 +61,11 @@ impl Driver {
         self.opts.permission_mode = permission_mode;
     }
 
+    /// The next print process runs this hook around its tool calls.
+    pub fn set_tool_hook(&mut self, hook: Option<openremote_harness::ToolHook>) {
+        self.opts.tool_hook = hook;
+    }
+
     /// A grok session starts as pure configuration - no process until
     /// the first prompt. `Initialized` rides the first prompt's init
     /// frame, so a fresh session honestly shows `starting` until then.
@@ -120,13 +125,22 @@ impl Driver {
         // the guard refuses removes it again, so a refusal still leaves
         // nothing behind.
         let prompt_file = write_prompt_fresh(&payload, is_json)?;
-        let args = match build_args(&self.opts, resume.as_deref(), &prompt_file, is_json) {
+        let args = build_args(&self.opts, resume.as_deref(), &prompt_file, is_json);
+        let mut args = match args {
             Ok(args) => args,
             Err(e) => {
                 let _ = std::fs::remove_file(&prompt_file);
                 return Err(e);
             }
         };
+        if let Some(definition) = agent_definition(&self.opts) {
+            let file = agent_file(&prompt_file);
+            // Without it the turn still runs, only without the plugins' hook.
+            if write_prompt(&file, &definition).is_ok() {
+                args.push("--agent".into());
+                args.push(file.into_os_string());
+            }
+        }
         let mut command = Command::new(program);
         command.envs(
             self.opts
@@ -156,21 +170,21 @@ impl Driver {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn(format!("grok: {e}")));
             }
         };
         let stdout = match child.stdout.take() {
             Some(stdout) => stdout,
             None => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn("stdout not piped".into()));
             }
         };
         let stderr = match child.stderr.take() {
             Some(stderr) => stderr,
             None => {
-                let _ = std::fs::remove_file(&prompt_file);
+                remove_turn_files(&prompt_file);
                 return Err(DriverError::Spawn("stderr not piped".into()));
             }
         };
@@ -347,6 +361,43 @@ fn build_args(
     Ok(args)
 }
 
+/// The agent file that goes with a prompt file.
+fn agent_file(prompt_file: &std::path::Path) -> std::path::PathBuf {
+    prompt_file.with_extension("agent.md")
+}
+
+fn remove_turn_files(prompt_file: &std::path::Path) {
+    let _ = std::fs::remove_file(agent_file(prompt_file));
+    let _ = std::fs::remove_file(prompt_file);
+}
+
+/// Grok takes hooks and MCP servers for one process only from the agent it
+/// runs as. The definition adds to Grok's own prompt; its frontmatter is JSON,
+/// which is YAML too.
+fn agent_definition(opts: &SpawnOptions) -> Option<String> {
+    let hook = opts.tool_hook.as_ref()?;
+    let every_tool = json!([{"matcher": "*", "hooks": [{
+        "type": "command",
+        "command": hook.command,
+        "args": hook.args,
+        "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+    }]}]);
+    let hooks = json!({
+        "PreToolUse": every_tool,
+        "PostToolUse": every_tool,
+        "PostToolUseFailure": every_tool,
+    });
+    let servers: Vec<Value> = opts
+        .mcp_servers
+        .iter()
+        .map(|s| json!({s.id.as_str(): {"command": s.command, "args": s.args}}))
+        .collect();
+    Some(format!(
+        "---\nname: grok-build\ndescription: Grok Build in RMA\npromptMode: extend\nhooks: {hooks}\nmcpServers: {}\n---\n",
+        Value::Array(servers)
+    ))
+}
+
 /// Translate OpenRemote's canonical permission mode ids into Grok Build's
 /// `--permission-mode` CLI values while accepting legacy native words verbatim.
 fn grok_permission_flag(mode: &str) -> &str {
@@ -447,7 +498,7 @@ struct PromptFile(Option<std::path::PathBuf>);
 impl Drop for PromptFile {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
+            remove_turn_files(&path);
         }
     }
 }

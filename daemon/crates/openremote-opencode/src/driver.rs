@@ -427,6 +427,19 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
         }
         sections.push(format!(r#""mcp":{}"#, Value::Object(mcp)));
     }
+    command.env_remove(TOOL_HOOK_ENV);
+    if let (Some(hook), Some(state)) = (&opts.tool_hook, &opts.state_dir) {
+        let folder = write_tool_hook(state).map_err(|e| {
+            DriverError::Spawn(format!("opencode's tool hook could not be written: {e}"))
+        })?;
+        sections.push(format!(r#""plugins":{}"#, json!([folder])));
+        let setup = json!({
+            "command": hook.command,
+            "args": hook.args,
+            "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+        });
+        command.env(TOOL_HOOK_ENV, setup.to_string());
+    }
     if sections.is_empty() {
         command.env_remove("OPENCODE_CONFIG_CONTENT");
         return Ok(());
@@ -436,6 +449,33 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
         format!("{{{}}}", sections.join(",")),
     );
     Ok(())
+}
+
+/// Tells the plugin of [`write_tool_hook`] what to run.
+const TOOL_HOOK_ENV: &str = "OPENREMOTE_TOOL_HOOK";
+
+/// The OpenCode plugin that carries the chat's tool hook. OpenCode loads a
+/// folder with a package in it, not a file.
+fn write_tool_hook(state: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    const PACKAGE: &str = r#"{"name":"rma-tool-hook","version":"1.0.0","type":"module","main":"index.js","exports":{".":"./index.js","./server":"./index.js"}}"#;
+    let folder = state.join("tool-hook");
+    openremote_core::fsx::create_private_dir(&folder)?;
+    for (name, text) in [
+        ("package.json", PACKAGE),
+        ("index.js", include_str!("tool-hook.js")),
+    ] {
+        let path = folder.join(name);
+        let current = || std::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+        if current() {
+            continue;
+        }
+        match openremote_core::fsx::write_private(&path, text.as_bytes()) {
+            // Another chat starting at the same moment may have written it.
+            Err(_) if current() => {}
+            result => result?,
+        }
+    }
+    Ok(folder)
 }
 
 fn validate_mcp_server(server: &openremote_harness::McpServer) -> Result<(), DriverError> {

@@ -8,7 +8,7 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,7 +19,10 @@ use serde_json::{Map, Value, json};
 
 use super::{ChatInfo, settings};
 use crate::app::App;
-use crate::supervisor::lock_recovering;
+use crate::supervisor::{ToolMoment, lock_recovering};
+
+/// Beyond this a tool's output reaches the agent without the plugins seeing it.
+const TOOL_OUTPUT_LIMIT: usize = 12 * 1024 * 1024;
 
 /// The console's and the chats' routes.
 pub fn routes() -> Router<Arc<App>> {
@@ -32,6 +35,11 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/plugins/{id}/request", post(view_request))
         .route("/sessions/{id}/plugins/tools", get(chat_tools))
         .route("/sessions/{id}/plugins/call", post(call_tool))
+        .route(
+            "/sessions/{id}/plugins/tool-hook",
+            // A tool's whole output, which can be long.
+            post(tool_hook).layer(DefaultBodyLimit::max(TOOL_OUTPUT_LIMIT)),
+        )
         // A JavaScript plugin's frame, through the console that hosts it.
         .merge(super::js::routes())
 }
@@ -238,8 +246,10 @@ async fn chat_tools(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>)
         return Json(json!({"tools": []})).into_response();
     }
     // Only the plugins this chat gets: a project's own ride its chats alone.
-    Json(json!({"tools": app.plugin_runtime.tool_listing(chat.workspace.as_deref())}))
-        .into_response()
+    Json(
+        json!({"tools": app.plugin_runtime.tool_listing(chat.workspace.as_deref(), &chat.harness)}),
+    )
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -247,6 +257,19 @@ struct CallBody {
     name: String,
     #[serde(default)]
     arguments: Value,
+}
+
+/// What plugins say of a tool call a chat's agent is making or has made:
+/// `{"deny"}`, `{"output"}`, `{"context"}` or nothing.
+async fn tool_hook(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(call): Json<ToolMoment>,
+) -> Response {
+    match chat(&app, &id) {
+        Ok(chat) => Json(app.supervisor.tool_moment(&chat.id, call).await).into_response(),
+        Err(r) => *r,
+    }
 }
 
 /// Run a plugin tool for a chat's agent. Always an MCP tool result.

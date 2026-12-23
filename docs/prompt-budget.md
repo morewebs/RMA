@@ -20,11 +20,15 @@ these ways, and each is kept small because it is paid again and again:
 4. **Plugin turn-hook context** appended to a message that opens a turn
    (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
    It stays in the conversation, so it is paid for the rest of the chat and
-   grows with every turn a plugin adds to.
+   grows with every turn a plugin adds to. `session_start` context goes the
+   same way, once per conversation, and `tool_end` context beside a tool's
+   result.
 
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
-tabs note. Antigravity, Grok and older Pi get neither. A Pi with MCP turned off
+tabs note. Antigravity and older Pi get neither, and nor does Grok unless a plugin with
+tool hooks is on: its chats then start from an agent file that names RMA's MCP
+server. A Pi with MCP turned off
 or taken over by another extension gets neither too. Bot briefs and hook
 context do not depend on either. A Pi team worker is briefed with
 `rma-cli team` rather than the team tools.
@@ -168,7 +172,10 @@ characters and all plugins together 8,000, or 4,000 for Apps that take the
 prompt on the command line; the block's own tags are not counted. Longer
 replies are cut. All plugins together have 8 seconds, and a late reply is
 dropped. A `/` command, a message steered into a running turn and the
-Direct integration level get none.
+Direct integration level get none. `session_start` context counts toward the
+same caps. `tool_end` context is capped at 4,000 characters a plugin for each
+tool call. A plugin can also make a tool's output shorter there; RMA itself
+never adds to one.
 
 **Plugin tools are capped at install review.** A plugin offering more than
 16 agent tools, a description over 1,024 characters or an input schema over

@@ -197,6 +197,37 @@ impl Supervisor {
         servers
     }
 
+    /// What the chat's App runs around each tool call, while a plugin that
+    /// rides the chat wants to know of them. None for an App with no wire for
+    /// it, and for Codex on a ChatGPT plan, which runs without tools.
+    pub(super) fn tool_hook_for(
+        &self,
+        id: &SessionId,
+        harness: &str,
+        on_plan: bool,
+    ) -> Option<openremote_harness::ToolHook> {
+        const WIRED: [&str; 5] = ["claude", "codex", "grok", "opencode", "pi"];
+        if on_plan || !WIRED.contains(&harness) || !self.turn_hooks.get()?.wants_tools(id) {
+            return None;
+        }
+        let controls = self.controls.get()?;
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        Some(openremote_harness::ToolHook {
+            command: controls.exe.to_string_lossy().into_owned(),
+            args: vec![
+                "chat-hook".into(),
+                "--app".into(),
+                harness.into(),
+                "--session".into(),
+                id.to_string(),
+                "--port".into(),
+                controls.port.to_string(),
+                "--data-dir".into(),
+                data_dir.to_string_lossy().into_owned(),
+            ],
+        })
+    }
+
     /// The tools a chat runs without asking: OpenRemote's read-only browser,
     /// team, mention, and plugin-schema inspection tools, named as its MCP
     /// server's tools.
