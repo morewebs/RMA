@@ -9,6 +9,8 @@
 //! Tier 2 (`--toolsets bots,automations,plugins,browser,github,ops` or `all`)
 //! optionally promotes additional domain tools directly into `tools/list`.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::client::{DaemonClient, SendMode, TurnWaitResult};
@@ -29,10 +31,12 @@ use super::policy::{McpPolicy, Toolset};
 /// one they may make again. A longer turn is waited for with another call.
 const MAX_WAIT_SECONDS: u64 = 45;
 
-/// How long a wait for workers keeps its request open here. The daemon
-/// answers 15 seconds before that, so within `MAX_WAIT_SECONDS`: an answer
-/// that comes after the App gave up takes a worker's report with it.
-const TEAM_WAIT_HOLD: std::time::Duration = std::time::Duration::from_secs(MAX_WAIT_SECONDS + 15);
+/// How long after a tool call began a wait for workers in it keeps its
+/// request open, whatever the call did before (`team spawn --wait` starts the
+/// worker first). The daemon answers 15 seconds before that, so within
+/// `MAX_WAIT_SECONDS` of the call: an answer that comes after the App gave up
+/// takes a worker's report with it.
+const TEAM_WAIT_HOLD: Duration = Duration::from_secs(MAX_WAIT_SECONDS + 15);
 
 /// Build the MCP `tools/list` array respecting active toolsets and policy.
 pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
@@ -1044,6 +1048,7 @@ async fn run_in_process_cli(
     argv: &[String],
     device_override: Option<&str>,
 ) -> Result<Value, String> {
+    let started = Instant::now();
     let parsed = match parse_cli_args("rma-cli", argv) {
         Ok(cli) => cli,
         Err(err) => {
@@ -1112,7 +1117,7 @@ async fn run_in_process_cli(
     let dev_sel = device_override.or(parsed.globals.device.as_deref());
     let scoped = scoped_client(client, policy, dev_sel)
         .await?
-        .holding_team_waits(TEAM_WAIT_HOLD);
+        .holding_team_waits_until(started + TEAM_WAIT_HOLD);
 
     let ctx = ExecContext {
         client: scoped,

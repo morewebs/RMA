@@ -3,7 +3,7 @@
 //! device routing (`/devices/{id}/...`), and race-free prompt+wait streaming.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use http_body_util::{BodyExt, Full};
@@ -34,6 +34,9 @@ const ERROR_GRACE: Duration = Duration::from_secs(2);
 const SETTLED_TAIL_EVENTS: u64 = 200;
 /// A wait for workers: longer than the daemon lets one take.
 const TEAM_WAIT_TIMEOUT: Duration = Duration::from_secs(275);
+/// The shortest one worth starting: the daemon answers 15 seconds before its
+/// caller stops holding it.
+const TEAM_WAIT_LEAST: Duration = Duration::from_secs(20);
 const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -228,6 +231,8 @@ struct Timeouts {
     error_grace: Duration,
     /// A wait for a chat's workers. The daemon is told, and answers sooner.
     team_wait: Duration,
+    /// When a wait for workers has to be given up at the latest.
+    team_wait_until: Option<Instant>,
 }
 
 impl Default for Timeouts {
@@ -237,6 +242,7 @@ impl Default for Timeouts {
             chat_start: CHAT_START_TIMEOUT,
             error_grace: ERROR_GRACE,
             team_wait: TEAM_WAIT_TIMEOUT,
+            team_wait_until: None,
         }
     }
 }
@@ -269,11 +275,27 @@ impl DaemonClient {
         }
     }
 
-    /// The same client, keeping a wait for workers open for `held` only: for
-    /// a caller that is itself given up on sooner than a terminal is.
-    pub fn holding_team_waits(mut self, held: Duration) -> Self {
-        self.timeouts.team_wait = held;
+    /// The same client, keeping a wait for workers open until `until` only:
+    /// for a caller that is itself given up on sooner than a terminal is.
+    /// What it asks before the wait takes from the same time.
+    pub fn holding_team_waits_until(mut self, until: Instant) -> Self {
+        self.timeouts.team_wait_until = Some(until);
         self
+    }
+
+    /// How long a wait for workers that starts now is kept open.
+    fn team_wait_held(&self) -> Duration {
+        let most = self.timeouts.team_wait;
+        self.timeouts.team_wait_until.map_or(most, |until| {
+            most.min(until.saturating_duration_since(Instant::now()))
+        })
+    }
+
+    /// Whether a wait for workers that starts now has time to be of use. The
+    /// daemon answers one well before its caller stops holding it, and a
+    /// report it takes for a caller that is gone reaches nobody.
+    pub fn has_time_for_a_team_wait(&self) -> bool {
+        self.team_wait_held() >= TEAM_WAIT_LEAST
     }
 
     pub fn device_id(&self) -> Option<&str> {
@@ -775,8 +797,8 @@ impl DaemonClient {
         let waits = name == "agents_wait"
             || (name == "agents_query" && body["arguments"]["action"] == "wait");
         if waits {
-            let held = self.timeouts.team_wait;
-            body["holds_s"] = json!(held.as_secs());
+            let held = self.team_wait_held();
+            body["holds_s"] = json!(held.as_millis().div_ceil(1000) as u64);
             return self
                 .request_json(Method::POST, &path, Some(body), true, held)
                 .await;

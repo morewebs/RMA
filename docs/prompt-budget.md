@@ -228,7 +228,9 @@ before the wait counts until the agent has it, which is when every tool call of
 its step has ended, so several waits in one step all end. The
 server says how long it keeps the request open (`holds_s`); a chat still running
 an older server gets the 40 seconds that one can take. A wait made through
-`rma-mcp` lasts at most 45, since its clients can give a call up after a minute.
+`rma-mcp` ends within 45 of the start of its tool call, since its clients can
+give a call up after a minute: `team spawn --wait` waits for what the start of
+the worker left, and says so when that is too little to wait at all.
 
 **Reading a chat starts at its newest message.** `agents_query` `read` (and
 `agents_read`) gives the newest message, with the ones before it only while

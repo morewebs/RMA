@@ -4,6 +4,7 @@
 //! and self-approval recursion protection).
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -14,9 +15,10 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 
+use openremote_cli::commands::{execute_command, parse_cli_args};
 use openremote_cli::config::{ENV_DATA_DIR, ENV_RMA_CHAT_ID, PORT_FILE, TOKEN_FILE};
 use openremote_cli::mcp::{McpArgs, serve_streams};
-use openremote_cli::{EnvLookup, run_cli};
+use openremote_cli::{CliConfig, DaemonClient, EnvLookup, ExecContext, OutputFormat, run_cli};
 
 const TEST_TOKEN: &str = "test-secret-token";
 const CHAT_1: &str = "1111aaaa-0000-0000-0000-000000000001";
@@ -33,6 +35,8 @@ struct MockState {
     created: Mutex<Vec<Value>>,
     /// What each team wait asked for and how long its caller holds it.
     team_waits: Mutex<Vec<(Value, Value)>>,
+    /// How long starting a worker takes.
+    spawn_takes: Mutex<Duration>,
 }
 
 fn check_auth(headers: &HeaderMap) -> bool {
@@ -177,6 +181,10 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                         body["arguments"]["timeout_s"].clone(),
                         body["holds_s"].clone(),
                     ));
+                }
+                if action == "spawn" {
+                    let takes = *st.spawn_takes.lock().unwrap();
+                    tokio::time::sleep(takes).await;
                 }
                 let text = match (tool_name, action) {
                     ("agents_act", "spawn") => json!({
@@ -1141,16 +1149,77 @@ async fn a_team_wait_through_rma_mcp_is_held_for_less_than_one_in_a_terminal() {
     .await
     .unwrap();
     let said = String::from_utf8(output).unwrap();
-    assert_eq!(
-        *state.team_waits.lock().unwrap(),
-        vec![(json!(240), json!(60)); 2],
-        "{said}"
-    );
+    let waits = state.team_waits.lock().unwrap().clone();
+    assert_eq!(waits.len(), 2, "{said}");
+    for (asked, held) in waits {
+        assert_eq!(asked, 240);
+        // A minute from the start of the call, less what the call did first.
+        assert!((46..=60).contains(&held.as_u64().unwrap()), "{held}");
+    }
 
     let (code, _, stderr) = cli(port, &env, &wait).await;
     assert_eq!(code, 0, "{stderr}");
     let last = state.team_waits.lock().unwrap().last().cloned();
     assert_eq!(last, Some((json!(240), json!(275))));
+}
+
+/// Starting the worker and waiting for it are one tool call to the App, so
+/// the wait gets the time the start left.
+#[tokio::test]
+async fn a_wait_after_a_slow_spawn_gets_only_the_time_that_is_left() {
+    let (port, state) = start_mock_daemon().await;
+    *state.spawn_takes.lock().unwrap() = Duration::from_millis(1_500);
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let config = CliConfig::resolve(
+        Some(&url),
+        Some(TEST_TOKEN),
+        Some(dir.path()),
+        &no_env(),
+        true,
+    )
+    .unwrap();
+    // Each call ends this many seconds from now.
+    let spawn = async |seconds: u64| {
+        let argv = s(&[
+            "team",
+            "spawn",
+            "--harness",
+            "codex",
+            "--brief",
+            "hi",
+            "--wait",
+            "240",
+            "--chat",
+            CHAT_1,
+        ]);
+        let until = Instant::now() + Duration::from_secs(seconds);
+        let ctx = ExecContext {
+            client: DaemonClient::new(config.clone()).holding_team_waits_until(until),
+            env: no_env(),
+            is_tty: false,
+            request_id: None,
+            output_format: OutputFormat::Json,
+        };
+        let command = parse_cli_args("rma-cli", &argv).unwrap().command;
+        let mut out = Vec::new();
+        Box::pin(execute_command(command, &ctx, &mut out))
+            .await
+            .unwrap()
+            .expect("an answer")
+            .data
+    };
+    spawn(60).await;
+    let held = state.team_waits.lock().unwrap().pop().expect("a wait").1;
+    let held = held.as_u64().expect("whole seconds");
+    assert!((21..=59).contains(&held), "{held}");
+    // With too little left the worker is started and not waited for: a
+    // report taken for a call the App gave up on would be lost.
+    let said = spawn(21).await;
+    assert_eq!(said["agent"], CHAT_2, "{said}");
+    let why = said["wait_output"].as_str().expect("a reason");
+    assert!(why.contains("team wait"), "{why}");
+    assert!(state.team_waits.lock().unwrap().is_empty());
 }
 
 /// Run one `rma-cli` invocation against the mock at `port` and return its

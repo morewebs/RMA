@@ -294,6 +294,9 @@ fn inside_chat(ctx: &ExecContext, chat_id: &str) -> bool {
             .is_some_and(|own| own.trim().eq_ignore_ascii_case(chat_id))
 }
 
+/// What a spawn that was to wait says when starting the worker left no time.
+const NO_TIME_TO_WAIT: &str = "Not waited for: starting the worker took the time this call has. Run `team wait` to wait for its report; otherwise the report reaches the chat as a message.";
+
 async fn run_agent_call(
     ctx: &ExecContext,
     chat_id: &str,
@@ -619,17 +622,22 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .ok_or_else(|| ExecError::Usage("spawn returned no agent id".into()))?;
-                let (_, wait_text) = run_agent_call(
-                    ctx,
-                    &id,
-                    "agents_query",
-                    json!({
-                        "action": "wait",
-                        "agent": worker_id,
-                        "timeout_s": timeout_s,
-                    }),
-                )
-                .await?;
+                let wait_text = if ctx.client.has_time_for_a_team_wait() {
+                    run_agent_call(
+                        ctx,
+                        &id,
+                        "agents_query",
+                        json!({
+                            "action": "wait",
+                            "agent": worker_id,
+                            "timeout_s": timeout_s,
+                        }),
+                    )
+                    .await?
+                    .1
+                } else {
+                    NO_TIME_TO_WAIT.to_string()
+                };
                 val["wait_output"] = Value::String(wait_text.clone());
                 human = format!("{human}\n\n{wait_text}");
             }
