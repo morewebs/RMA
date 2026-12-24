@@ -358,6 +358,17 @@ pub fn interrupt_envelope(request_id: &str) -> String {
     serde_json::to_string(&envelope).expect("envelope serializes")
 }
 
+/// What fills the context now, as `/context` shows it. `summary` counts
+/// locally, so asking costs nothing and takes no turn.
+pub fn context_usage_envelope(request_id: &str) -> String {
+    let envelope = serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "get_context_usage", "detail": "summary"}
+    });
+    serde_json::to_string(&envelope).expect("envelope serializes")
+}
+
 /// The `initialize` control request (host → CLI) - the SDK's own startup
 /// handshake. Its response carries the session's model catalog: the same
 /// list the CLI's `/model` picker serves, pick words and effort levels.

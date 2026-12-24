@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-259 rows: 5 Sync, 215 Machine, 35 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+261 rows: 5 Sync, 215 Machine, 37 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -304,7 +304,7 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (35)
+### Chat tier (37)
 
 All 34 require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
@@ -341,6 +341,8 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `GET /sessions/{id}/recovery` | Chat | run recovery preflight on a synced chat's native session file | inspect a private chat (404) |
 | `GET /sessions/{id}/history` | Chat | read bounded transcript history (the newest events, or the first ones after a place; `readable=true` gives each message once) and pending decisions for a synced chat running here | read a private chat (404) |
 | `GET /sessions/{id}/added-context` | Chat | read how many characters RMA has added to a synced chat running here, by part and plugin id, and the size of its tool list and results | read any of the text, report a size (the `POST` is local-only), or read a private chat (404) |
+| `GET /sessions/{id}/context` | Chat | read what fills the context of a synced chat running here, in its App's own numbers: sizes, and the names of its skills, MCP servers and memory files (file and folder only) | read any of the text, start a stopped chat's App, or read a private chat (404) |
+| `POST /sessions/{id}/context` | Chat | choose the size at which the App of an idle synced chat summarizes on its own (100,000 to 1,000,000 tokens, or the App's choice). Claude Code keeps it in this computer's Claude settings, as it does for `/autocompact` sent as a message | change any other setting, reach a running reply (409), or touch a private chat (404) |
 | `PATCH /sessions/{id}/bot` | Chat | move an idle 1:1 synced chat to another active bot, migrating only chat-bound routines and auditing `conversation.bot_changed` | move a private chat (404), a streaming chat (409), a multi-bot group chat (409), or migrate goals/check-ins off the original bot |
 | `POST /sessions/{id}/carry-on` | Chat | resume or continue a synced chat after an approval or app connection finishes | touch a private chat (404) |
 | `POST /sessions/{id}/members` | Chat | add an active non-deleted participant bot to a synced group conversation | touch a private chat (404) or add a deleted bot (409) |
@@ -475,7 +477,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 259 method and path pairs are peer rows), not from driving a
+of which these 261 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode

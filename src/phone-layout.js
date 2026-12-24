@@ -30,9 +30,11 @@ function watchComposerWidth(onChange) {
 }
 /**
  * Whether the composer folds its pickers: in a narrow window, or when the
- * view holding it (`viewRef`) is narrower than the full row of pickers.
+ * view holding it (`viewRef`) is narrower than the full row of pickers. With
+ * `foldInSplit`, also whenever that view shares the window with another: going
+ * into or out of a split resizes it, so the same observer notices.
  */
-export function useCompactComposer(viewRef, limit) {
+export function useCompactComposer(viewRef, limit, foldInSplit = false) {
   const narrowWindow = useSyncExternalStore(watchComposerWidth, () => window.matchMedia(COMPACT_COMPOSER_QUERY).matches, () => false)
   // A boolean, so only crossing the line re-renders: the width itself
   // changes on every frame of a pane resize.
@@ -40,11 +42,11 @@ export function useCompactComposer(viewRef, limit) {
   useLayoutEffect(() => {
     const view = viewRef?.current
     if (!view || typeof ResizeObserver === 'undefined') return undefined
-    const measure = () => setNarrowView(composerIsCompact(view.getBoundingClientRect().width, false, limit))
+    const measure = () => setNarrowView(composerIsCompact(view.getBoundingClientRect().width, foldInSplit && Boolean(view.closest('.split-area.is-split')), limit))
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(view)
     return () => watch.disconnect()
-  }, [viewRef, limit])
+  }, [viewRef, limit, foldInSplit])
   return narrowWindow || narrowView
 }

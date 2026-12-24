@@ -6,6 +6,7 @@
 //! approvals enabled through `--permission-prompt-tool stdio`. Stdout
 //! lines accept both `\r\n` and `\n` - the ICRNL lesson.
 
+use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,12 +19,16 @@ use openremote_harness::{
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::context::{ContextMeter, Reading};
 use crate::frames::{self, Frame};
 use crate::grant;
+use openremote_harness::context::ContextUsage;
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
+
+/// Who waits for which `get_context_usage` answer, by request id.
+type ContextAsks = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ContextUsage>>>>;
 
 pub struct Driver {
     stdin: tokio::process::ChildStdin,
@@ -35,6 +40,7 @@ pub struct Driver {
     /// Settings commands written and not yet answered: the reader takes
     /// one off for each answer, which ends no turn.
     commands: Arc<AtomicU64>,
+    context_asks: ContextAsks,
 }
 
 impl Driver {
@@ -95,11 +101,13 @@ impl Driver {
         let child = Arc::new(Mutex::new(child));
         let written = Arc::new(AtomicU64::new(0));
         let commands = Arc::new(AtomicU64::new(0));
+        let context_asks = ContextAsks::default();
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
             tx.clone(),
             Arc::clone(&written),
             Arc::clone(&commands),
+            Arc::clone(&context_asks),
         ));
         tokio::spawn(read_stderr(
             openremote_harness::LineReader::new(BufReader::new(stderr)),
@@ -112,6 +120,7 @@ impl Driver {
                 next_request_id: 0,
                 written,
                 commands,
+                context_asks,
             },
             rx,
         ))
@@ -164,6 +173,31 @@ impl Driver {
             }
         }
         Ok(())
+    }
+
+    /// Set the size the CLI summarizes at, or let it pick. Its own command
+    /// keeps the choice in the user's Claude settings, for every chat.
+    pub async fn set_auto_compact(&mut self, size: Option<u64>) -> Result<(), DriverError> {
+        let word = size.map_or_else(|| "auto".to_string(), |size| size.to_string());
+        self.send_text(&format!("/autocompact {word}")).await
+    }
+
+    /// Ask what fills the context. The CLI answers beside whatever it is
+    /// doing; the reader hands the answer to the returned receiver, which
+    /// closes unanswered when the CLI knows no such request.
+    pub async fn ask_context(&mut self) -> Result<oneshot::Receiver<ContextUsage>, DriverError> {
+        let request_id = format!("or-{}", self.next_request_id);
+        self.next_request_id += 1;
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut asks = lock_asks(&self.context_asks);
+            // An ask nobody waits for any more was never answered.
+            asks.retain(|_, ask| !ask.is_closed());
+            asks.insert(request_id.clone(), tx);
+        }
+        self.write_line(frames::context_usage_envelope(&request_id))
+            .await?;
+        Ok(rx)
     }
 
     /// Ask the CLI to cancel the running turn.
@@ -246,6 +280,26 @@ impl Driver {
         self.stdin.write_all(b"\n").await?;
         self.stdin.flush().await?;
         Ok(())
+    }
+}
+
+fn lock_asks(
+    asks: &ContextAsks,
+) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<ContextUsage>>> {
+    asks.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// Hand a control response to the ask it answers, if it answers one. An
+/// error or an unreadable body drops the sender, which ends the wait.
+fn answer_context_ask(asks: &ContextAsks, response: &Value) {
+    let ask = response
+        .get("request_id")
+        .and_then(Value::as_str)
+        .and_then(|id| lock_asks(asks).remove(id));
+    if let (Some(ask), Some(body)) = (ask, response.get("response")) {
+        if let Some(usage) = crate::context_usage::read(body) {
+            let _ = ask.send(usage);
+        }
     }
 }
 
@@ -1040,6 +1094,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
     tx: mpsc::Sender<DriverEvent>,
     written: Arc<AtomicU64>,
     commands: Arc<AtomicU64>,
+    context_asks: ContextAsks,
 ) {
     // The last assistant frame was the CLI's own answer to a command.
     let mut command_answer = false;
@@ -1302,7 +1357,12 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                     None
                 }
             }
-            Frame::ControlResponse { .. } => None, // responses to our interrupts; the result frame is the truth
+            // An answer about the context, or the response to an interrupt,
+            // where the result frame is the truth.
+            Frame::ControlResponse { response } => {
+                answer_context_ask(&context_asks, &response);
+                None
+            }
             Frame::Other { kind, raw } => {
                 // The echo of a message the CLI has just taken up.
                 if kind == "user" && raw.get("isReplay").and_then(Value::as_bool) == Some(true) {
@@ -1533,6 +1593,7 @@ mod tests {
             tx,
             Arc::default(),
             Arc::default(),
+            ContextAsks::default(),
         )
         .await;
         let mut events = Vec::new();

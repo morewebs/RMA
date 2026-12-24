@@ -83,6 +83,13 @@ export function refusalFor(text, commands = []) {
   return `/${row.name} ${row.why ?? 'only works in the App\'s own terminal window'}`
 }
 
+// Whether the App itself runs a command here: listed, and not one that only
+// works in its terminal.
+export function canRunCommand(name, commands = []) {
+  const row = byName(commands, name)
+  return Boolean(row) && row.route !== 'refuse' && row.available !== false
+}
+
 const SOURCE_WORDS = {
   builtin: 'Built in',
   custom: 'Your commands',

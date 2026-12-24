@@ -437,3 +437,52 @@ async fn a_settings_change_on_an_idle_chat_ends_no_turn() {
         dump(&events)
     );
 }
+
+#[tokio::test]
+async fn claude_says_what_fills_its_context_and_takes_a_new_auto_compact_size() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("plain"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "u-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    until_status(&daemon, &id, &["idle"]).await;
+    let route = format!("/sessions/{id}/context");
+
+    let read = call(&daemon, "GET", &route, None).await;
+    assert_eq!(read.status, 200, "{}", read.raw);
+    assert_eq!(read.body["used"], json!(12_000));
+    assert_eq!(read.body["parts"][0]["items"][0]["name"], "Tool results");
+    assert_eq!(read.body["auto_compact"]["chosen"], json!(null));
+
+    let small = call(&daemon, "POST", &route, Some(json!({"auto_compact": 5}))).await;
+    assert_eq!(small.status, 400, "{}", small.raw);
+    let set = call(
+        &daemon,
+        "POST",
+        &route,
+        Some(json!({"auto_compact": 400_000})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "{}", set.raw);
+    assert_eq!(set.body["window"], json!(400_000));
+    assert_eq!(set.body["auto_compact"]["chosen"], json!(400_000));
+    let auto = call(&daemon, "POST", &route, Some(json!({"auto_compact": null}))).await;
+    assert_eq!(
+        auto.body["auto_compact"]["chosen"],
+        json!(null),
+        "{}",
+        auto.raw
+    );
+
+    // A stopped chat has no App to ask, and asking does not start one.
+    let stop = json!({"request_id": "u-stop"});
+    call(&daemon, "POST", &format!("/sessions/{id}/stop"), Some(stop)).await;
+    until_status(&daemon, &id, &["stopped"]).await;
+    let read = call(&daemon, "GET", &route, None).await;
+    assert_eq!((read.status, read.body), (200, json!(null)));
+}

@@ -41,7 +41,8 @@ import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
-import { addedTokens, useAddedContext } from './added-context.js'
+import { useAddedContext } from './added-context.js'
+import { useContextUsage } from './context-usage.js'
 import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
@@ -70,7 +71,7 @@ import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
-import { ACTION_TARGETS, lastAnswer, refusalFor } from './slash-actions.js'
+import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-actions.js'
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
@@ -608,7 +609,7 @@ export default function ChatView({
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
-  const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH)
+  const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
   const compactControls = phone || narrowComposer
   const {
     capabilities,
@@ -679,7 +680,6 @@ export default function ChatView({
   const pickerLeaving = exiting != null && exiting !== 'effort'
   const effortLeaving = exiting === 'effort'
   const [models, setModels] = useState([])
-  const [modelsPending, setModelsPending] = useState(true)
   // The Models window: null, or { known, at }: the connections there were when
   // it opened, and the one to open it on (none goes straight to connecting).
   const [connecting, setConnecting] = useState(null)
@@ -928,6 +928,7 @@ export default function ChatView({
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
   const added = useAddedContext(chatApi, chat.id, turnOpen)
+  const { usage, setAutoCompact } = useContextUsage(chatApi, chat.id, turnOpen, `${chat.status}|${chat.model ?? ''}`)
   const queue = chat.queue ?? []
   // What rides the next message besides its words: pictures, and elements
   // picked in the browser (attachments.js keeps them per composer).
@@ -1193,14 +1194,11 @@ export default function ChatView({
     let cancelled = false
     setModels([])
     if (waitingForBoundAccount) {
-      setModelsPending(accountState.loading)
       return
     }
     if (!canChange.model && !canChange.effort) {
-      setModelsPending(false)
       return
     }
-    setModelsPending(true)
     // A failed read is asked again until it answers (catalog-read.js); until
     // then the picker is empty rather than waiting on a read that is not
     // coming.
@@ -1212,12 +1210,10 @@ export default function ChatView({
         onList: (list) => {
           if (cancelled) return
           setModels(list)
-          setModelsPending(false)
         },
         onFail: () => {
           if (cancelled) return
           setModels([])
-          setModelsPending(false)
         },
       },
     )
@@ -1427,6 +1423,17 @@ export default function ChatView({
     onSearchMessageRevealed?.()
   }, [focused, searchMessage, rail, onSearchMessageRevealed])
 
+  const resumeForSend = async () => {
+    if (!alive && chat.resumable) {
+      try {
+        await resumeChat(chat.id)
+      } catch (err) {
+        // Another device may have resumed the chat just before this send.
+        if (!/already running/i.test(err?.message ?? '')) throw err
+      }
+    }
+  }
+
   const send = async () => {
     if (!canSend) return
     const btw = !paired ? parseBtwCommand(text) : null
@@ -1447,14 +1454,7 @@ export default function ChatView({
       const { message, pointed, attachments, sent } = await prepare()
       if (message || attachments.length) {
         followLatest.current = true
-        if (!alive && chat.resumable) {
-          try {
-            await resumeChat(chat.id)
-          } catch (err) {
-            // Another device may have resumed the chat just before this send.
-            if (!/already running/i.test(err?.message ?? '')) throw err
-          }
-        }
+        await resumeForSend()
         if (delivery.send === 'queue') await queueMessage(chat.id, message, pointed, attachments)
         else if (delivery.send === 'dismiss') await steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: true })
         else await sendPrompt(chat.id, message, pointed, attachments)
@@ -1469,6 +1469,18 @@ export default function ChatView({
       setBusy(false)
     }
   }
+
+  // The context card's Compact: the App's own /compact, sent beside the
+  // draft, which stays as it is. Only for an App that runs it here.
+  const canSummarize = canCompose && canRunCommand('compact', menus.commands)
+  const summarizeWait = !reachable ? 'Available when this chat is connected.'
+    : turnOpen || pendingQuestion ? `Available when ${harnessText ?? 'the App'} finishes this reply.`
+      : busy ? 'Available in a moment.' : null
+  const summarizeChat = () => control(async () => {
+    followLatest.current = true
+    await resumeForSend()
+    await sendPrompt(chat.id, '/compact', [], [])
+  })
 
   // A draft is never routed as a reply by Enter. This explicit action
   // targets the decision ID, not whatever turn happens to be active.
@@ -2155,7 +2167,7 @@ export default function ChatView({
             </div>
           )}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
-          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
+          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
             {attachInput.button}
             <textarea
               ref={inputRef}
@@ -2204,8 +2216,9 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
+            {/* A chat on its own names each choice under the message. Folded, this
+                still holds the menus, which draw themselves over the page. */}
             <div className="nc-pickers">
-              {/* The App changes, not the chat or its composer. */}
               {!compactControls && <button
                 type="button"
                 className="nc-meta nc-run-app"
@@ -2235,9 +2248,7 @@ export default function ChatView({
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
-              {modelsPending && !chat.model ? (
-                <span className="nc-skeleton" aria-hidden="true" />
-              ) : canChange.model ? (
+              {canChange.model ? (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2278,49 +2289,66 @@ export default function ChatView({
                 />
               )}
               {canChange.effort && efforts.length > 0 && (
-                <div className="nc-effort-wrap">
-                  <button
-                    type="button"
-                    className="nc-meta nc-meta--picker"
-                    onClick={toggleEffort}
-                    aria-haspopup="dialog"
-                    aria-expanded={picker?.kind === 'effort'}
-                    data-picker="effort"
-                    title={hintEffort("The app's own effort")}
-                  >
-                    <span className="nc-picker-value">
-                      {chat.fast && harness?.fast_supported === true && (
-                        <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
-                      )}
-                      <EffortLabel text={effortLabel(chat.effort)} />
-                    </span>
-                  </button>
-                  {(picker?.kind === 'effort' || effortLeaving) && (
-                    <EffortSlider
-                      tiers={efforts}
-                      value={chat.effort}
-                      modelLabel={chat.model ? modelName(chat.model) : null}
-                      leaving={effortLeaving}
-                      opener={picker?.opener}
-                      fast={Boolean(chat.fast)}
-                      fastSupported={canChange.fast && harness?.fast_supported === true}
-                      onEffort={(tier) => saveChatOptions({ effort: tier })}
-                      onFast={() => saveChatOptions({ fast: !chat.fast })}
-                      onPickModel={canChange.model ? () => openModelPicker()() : null}
-                      onClose={leaveEffort}
-                    />
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className="nc-meta nc-meta--picker"
+                  onClick={toggleEffort}
+                  aria-haspopup="dialog"
+                  aria-expanded={picker?.kind === 'effort'}
+                  data-picker="effort"
+                  title={hintEffort("The app's own effort")}
+                >
+                  <span className="nc-picker-value">
+                    {chat.fast && harness?.fast_supported === true && (
+                      <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
+                    )}
+                    <EffortLabel text={effortLabel(chat.effort)} />
+                  </span>
+                </button>
+              )}
+              {canChange.effort && efforts.length > 0 && (picker?.kind === 'effort' || effortLeaving) && (
+                <EffortSlider
+                  tiers={efforts}
+                  value={chat.effort}
+                  modelLabel={chat.model ? modelName(chat.model) : null}
+                  leaving={effortLeaving}
+                  opener={picker?.opener}
+                  fast={Boolean(chat.fast)}
+                  fastSupported={canChange.fast && harness?.fast_supported === true}
+                  onEffort={(tier) => saveChatOptions({ effort: tier })}
+                  onFast={() => saveChatOptions({ fast: !chat.fast })}
+                  onPickModel={canChange.model ? () => openModelPicker()() : null}
+                  onClose={leaveEffort}
+                />
+              )}
+              {permissionItems.length > 0 && (
+                <button
+                  type="button"
+                  className="nc-meta nc-meta--picker"
+                  data-unset={!chat.permissionMode || undefined}
+                  disabled={!canPickPermission}
+                  onClick={togglePicker('permission')}
+                  aria-haspopup="listbox"
+                  aria-expanded={picker?.kind === 'permission'}
+                  aria-label={`${permissionTitle}: ${permissionLabel}`}
+                  data-picker="permission"
+                  title={hintPermission(`${permissionTitle} for the next prompt`)}
+                >
+                  <span className="nc-picker-value">
+                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
+                    <span className="nc-control-label">{permissionLabel}</span>
+                  </span>
+                </button>
               )}
             </div>
-            {/* A narrow chat folds its pickers into one button that still says
+            {/* A split or narrow chat folds them into one button that still says
                 what will run: the App's mark and the model. */}
             {compactControls && <ComposerOptions className="nc-compact-run"
-              label={`Chat options: ${[harnessText, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
+              label={`Chat options: ${[harnessText, runModel].filter(Boolean).join(', ')}`} title="App, model, effort and permission"
               items={[
                 { label: 'App', hint: harnessText, onSelect: togglePicker('harness') },
                 { label: 'Model', hint: runModel ?? 'App default', disabled: !canChange.model, onSelect: openModelPicker() },
-                ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: chat.effort ? effortLabel(chat.effort) : 'App default', onSelect: toggleEffort }] : []),
+                ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
                 ...(permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
               ]}>
               <HarnessMark harness={chat.harness} size={16} />
@@ -2342,25 +2370,6 @@ export default function ChatView({
                     disabled={!canCompose || !reachable}
                   />
                 </ComponentBoundary>
-              )}
-              {permissionItems.length > 0 && (
-                <button
-                  type="button"
-                  className="nc-meta nc-meta--picker"
-                  data-unset={!chat.permissionMode || undefined}
-                  disabled={!canPickPermission}
-                  onClick={togglePicker('permission')}
-                  aria-haspopup="listbox"
-                  aria-expanded={picker?.kind === 'permission'}
-                  aria-label={`${permissionTitle}: ${permissionLabel}`}
-                  data-picker="permission"
-                  title={hintPermission(`${permissionTitle} for the next prompt`)}
-                >
-                  <span className="nc-picker-value">
-                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
-                    <span className="nc-control-label">{permissionLabel}</span>
-                  </span>
-                </button>
               )}
               {picker?.kind === 'permission' && (
                 <PickerMenu
@@ -2387,14 +2396,6 @@ export default function ChatView({
                   }
                 />
               )}
-              {/* Only what the App reported: a limit it never named is not
-                  guessed. Claude Code reports on every turn, so its ring holds
-                  its place from the start. */}
-              {(chat.context?.used != null || chat.harness === 'claude') && (
-                <ComponentBoundary label="Context usage" fallback={null}>
-                  <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={addedTokens(added)} />
-                </ComponentBoundary>
-              )}
               <ChatSendActions
                 runAction={runAction}
                 showSend={showSend}
@@ -2407,6 +2408,18 @@ export default function ChatView({
               />
             </div>
           </div>
+        </div>
+        {/* Only what the App reported: a limit it never named is not guessed.
+            The line keeps its height without it, so the box never moves. */}
+        <div className="cv-under">
+          {(usage || chat.context != null || chat.harness === 'claude') && (
+            <ComponentBoundary label="Context usage" fallback={null}>
+              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
+                app={harnessText} summarized={chat.context?.summarized === true}
+                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait}
+                usage={usage} onAutoCompact={setAutoCompact} />
+            </ComponentBoundary>
+          )}
         </div>
         {bound && <p className="nc-bound" role="status">{bound}</p>}
         {(error || connection.state === 'error') && (
