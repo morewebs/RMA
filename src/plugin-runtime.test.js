@@ -111,6 +111,10 @@ test('the calls are a closed list, each gated by the power the record holds', ()
     ['chats.steer', 'agent_tools'],
     ['chats.stop', 'agent_tools'],
     ['fetch', 'network'],
+    ['models.transcribe', 'speech_to_text'],
+    ['models.speak', 'text_to_speech'],
+    ['models.chosen', 'speech_to_text'],
+    ['ui.connectModels', 'text_to_speech'],
   ]) {
     assert.match(refusal(call, none), /not approved/, call)
     assert.equal(refusal(call, { ...none, powers: [power] }), null, call)
@@ -124,19 +128,19 @@ test('the calls are a closed list, each gated by the power the record holds', ()
   }
   // The chat calls reach exactly the daemon's five methods.
   assert.deepEqual(Object.values(CHAT_CALLS).sort(), ['chats/list', 'chats/prompt', 'chats/read', 'chats/start', 'chats/stop'])
-  assert.equal(ALL_CALLS.size, 15)
+  assert.equal(ALL_CALLS.size, 19)
 })
 
 test("a process plugin's pages ask its program, and reach chats and the network only through it", () => {
-  const proc = { name: 'Worktrunk', powers: ['agent_tools', 'run_programs', 'network', 'read_chats'], inputs: [{ id: 'w' }], runtime: 'process' }
+  const proc = { name: 'Worktrunk', powers: ['agent_tools', 'run_programs', 'network', 'read_chats', 'speech_to_text'], inputs: [{ id: 'w' }], runtime: 'process' }
   assert.equal(refusal('program.request', proc), null)
   // A JavaScript plugin has no program to ask.
   assert.match(refusal('program.request', { ...proc, runtime: 'js' }), /no program/)
   assert.match(refusal('program.request', { name: 'X', powers: [], inputs: [] }), /no program/)
   // Its powers are its program's, gated by the daemon there; the frame's
   // own chat and network routes stay a JavaScript plugin's.
-  for (const call of ['chats.list', 'chats.start', 'fetch']) assert.match(refusal(call, proc), /through its own program/, call)
-  for (const call of ['settings.get', 'files.read', 'ui.openView', 'composer.insert']) assert.equal(refusal(call, proc), null, call)
+  for (const call of ['chats.list', 'chats.start', 'fetch', 'models.transcribe', 'models.chosen']) assert.match(refusal(call, proc), /through its own program/, call)
+  for (const call of ['settings.get', 'files.read', 'ui.openView', 'ui.connectModels', 'composer.insert']) assert.equal(refusal(call, proc), null, call)
   assert.ok(PAGE_RUNTIMES.has('js') && PAGE_RUNTIMES.has('process') && !PAGE_RUNTIMES.has('wasm'))
 })
 

@@ -328,6 +328,23 @@
       stop: (id) => call('chats.stop', { id }),
     },
     fetch: pluginFetch,
+    // The user's voice models. RMA picks the model and holds its key.
+    models: {
+      chosen: (kind) => call('models.chosen', { kind }),
+      async transcribe({ audio, mime, language, prompt } = {}) {
+        const blob = audio instanceof Blob ? audio : new Blob(audio ? [audio] : [])
+        const bytes = await blob.arrayBuffer()
+        return call(
+          'models.transcribe',
+          { audio: bytes, mime: mime ?? blob.type, language: language ?? null, prompt: prompt ?? null },
+          [bytes],
+        )
+      },
+      async speak({ text, voice } = {}) {
+        const reply = await call('models.speak', { text: String(text ?? ''), voice: voice ?? null })
+        return { audio: new Blob([reply.audio], { type: reply.mime }), mime: reply.mime, model: reply.model }
+      },
+    },
     // A process plugin's page asking its own program (its ui/request).
     program: {
       request: (name, params = {}) => call('program.request', { name: String(name ?? ''), params: params ?? {} }),
@@ -343,6 +360,7 @@
       toast: (text) => call('ui.toast', { text: String(text ?? '') }),
       openView: (view) => call('ui.openView', { view: view ?? null }),
       openSettings: () => call('ui.openSettings'),
+      connectModels: (kind) => call('ui.connectModels', { kind }),
     },
     files: {
       async read(path, options = {}) {
@@ -366,7 +384,11 @@
       const waiting = pending.get(message.id)
       if (!waiting) return
       pending.delete(message.id)
-      if (message.error != null) waiting.reject(new Error(message.error))
+      if (message.error != null) {
+        const refused = new Error(message.error)
+        if (typeof message.code === 'string') refused.code = message.code
+        waiting.reject(refused)
+      }
       else waiting.resolve(message.result)
     } else if (message.kind === 'boot' && !booted) {
       booted = true

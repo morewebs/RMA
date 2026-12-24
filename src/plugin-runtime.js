@@ -70,7 +70,14 @@ export const CALL_POWER = {
   'chats.steer': 'agent_tools',
   'chats.stop': 'agent_tools',
   fetch: 'network',
+  'models.transcribe': 'speech_to_text',
+  'models.speak': 'text_to_speech',
 }
+// The kinds of voice model, each the word of the power that uses it.
+export const VOICE_KINDS = ['speech_to_text', 'text_to_speech']
+// Calls about one kind, named in the call: which model is chosen, and the
+// screen to choose or connect one. plugin-calls.js checks that kind's power.
+export const VOICE_CALLS = new Set(['models.chosen', 'ui.connectModels'])
 // Calls that need nothing beyond being the plugin's own: its settings (the
 // secrets only as set or unset), its files, its notes and its own views.
 export const OWN_CALLS = new Set(['settings.get', 'files.read', 'ui.toast', 'ui.openView', 'ui.openSettings'])
@@ -82,7 +89,7 @@ export const COMPOSER_CALLS = new Set(['composer.insert', 'composer.attach', 'co
 // user, approved at install, so asking it needs no power of its own.
 export const PROGRAM_CALLS = new Set(['program.request'])
 
-export const ALL_CALLS = new Set([...Object.keys(CALL_POWER), ...OWN_CALLS, ...COMPOSER_CALLS, ...PROGRAM_CALLS])
+export const ALL_CALLS = new Set([...Object.keys(CALL_POWER), ...OWN_CALLS, ...COMPOSER_CALLS, ...PROGRAM_CALLS, ...VOICE_CALLS])
 
 // The runtimes whose pages (views, composer buttons) run in the console: a
 // JavaScript plugin's, and a process plugin's, whose pages then reach its
@@ -95,6 +102,8 @@ const POWER_WORDS = {
   agent_tools: 'start, steer and stop chats',
   network: 'reach the internet',
   microphone: 'use the microphone',
+  speech_to_text: 'turn speech into text',
+  text_to_speech: 'read text aloud',
 }
 
 // The kinds of message a frame's bridge sends.
@@ -230,11 +239,14 @@ export function refusal(call, { name = 'This plugin', powers = [], inputs = [], 
   if (PROGRAM_CALLS.has(call)) {
     return runtime === 'process' ? null : `${name} has no program of its own to ask.`
   }
+  if (VOICE_CALLS.has(call) && !VOICE_KINDS.some((kind) => powers.includes(kind))) {
+    return `${name} may not use your voice models: that power was not approved when it was installed.`
+  }
   const power = CALL_POWER[call]
   // A process plugin's pages reach the chats and the network through its
   // program, which the daemon gates; the frame's own routes are a
   // JavaScript plugin's.
-  if (power && runtime === 'process') return `${name}'s pages reach that through its own program (openremote.program.request).`
+  if ((power || call === 'models.chosen') && runtime === 'process') return `${name}'s pages reach that through its own program (openremote.program.request).`
   if (power) {
     return powers.includes(power)
       ? null
@@ -410,6 +422,13 @@ export function frameCsp(consoleOrigin) {
 }
 
 const attr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+// Why a plugin may not use one kind of voice model, or null.
+export function voiceRefusal(kind, { name = 'This plugin', powers = [] } = {}) {
+  if (!VOICE_KINDS.includes(kind)) return 'Name speech_to_text or text_to_speech.'
+  if (powers.includes(kind)) return null
+  return `${name} may not ${POWER_WORDS[kind]}: that power was not approved when it was installed.`
+}
 
 // The page a plugin frame boots from: the policy above, then the bridge,
 // which asks the console for the plugin's own page and builds it. It names

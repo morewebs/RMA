@@ -24,6 +24,7 @@ import MachinesView from '../MachinesView.jsx'
 import AccountView from '../AccountView.jsx'
 import MetricsView from '../MetricsView.jsx'
 import HarnessManagerModal, { AppsManager } from '../HarnessManagerModal.jsx'
+import { voiceWindow } from '../models/voice.js'
 import CloudNotices from '../CloudNotices.jsx'
 import SplitArea from '../SplitArea.jsx'
 import ContextMenu from '../ContextMenu.jsx'
@@ -207,6 +208,7 @@ function Shell({
     refreshCloud,
     chatLoads,
     cloud,
+    refreshConnections,
   } = useConsole()
 
   usePluginUpdateChecks()
@@ -864,6 +866,7 @@ function Shell({
       openSettings: (pluginId) => {
         showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
       },
+      openModels: paired ? null : (need) => setAccountManager(need),
     })
   })
 
@@ -1398,7 +1401,11 @@ function Shell({
             <ChangesModal chat={chats[focusedChatId] ?? chat} />
           )}
           {accountManager && !paired && (
-            <HarnessManagerModal web onClose={() => setAccountManager(false)} />
+            <HarnessManagerModal
+              web
+              {...voiceWindow(accountManager, { api, refreshConnections })}
+              onClose={() => setAccountManager(false)}
+            />
           )}
           {popup && !paired && (
             <ViewPopup

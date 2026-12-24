@@ -65,6 +65,18 @@ function fakeApi() {
       asked.push(['fetch', id, request])
       return { status: 200, headers: [['content-type', 'text/plain']], body: btoa('ok') }
     },
+    async pluginVoiceModel(id, kind) {
+      asked.push(['voice', id, kind])
+      return { model: 'whisper-1' }
+    },
+    async pluginTranscribe(id, request) {
+      asked.push(['transcribe', id, request])
+      return { text: 'hello', model: 'whisper-1', address: this.url }
+    },
+    async pluginSpeak(id, request) {
+      asked.push(['speak', id, request])
+      return { audio: btoa('ID3'), mime: 'audio/mpeg', model: 'kokoro' }
+    },
   }
   return { api, asked }
 }
@@ -80,6 +92,7 @@ function setup() {
     toast: (name, text) => toasts.push([name, text]),
     openView: () => {},
     openSettings: () => {},
+    connectModels: async (kind) => asked.push(['connect', kind]),
     setInputState: (key, state) => {
       states[key] = state
     },
@@ -275,4 +288,41 @@ test("a plugin's picture is held to the composer's own 5 MB, as the daemon holds
   const { readFileSync } = await import('node:fs')
   const doc = readFileSync(new URL('../docs/plugins/js-api.md', import.meta.url), 'utf8')
   assert.match(doc, /`composer\.attach\(file, \{ composer, name \}\)` \| Adds a picture \(PNG, JPEG, GIF or WebP, up to 5 MB;/)
+})
+
+test('speech needs the power for that very kind, and answers only words, audio and a model', async () => {
+  const { asked, calls } = setup()
+  const listener = record(['speech_to_text'])
+  const audio = new TextEncoder().encode('opus').buffer
+  const heard = await answerCall(listener, call('models.transcribe', { audio, mime: 'audio/webm', language: 'de', prompt: '' }), calls)
+  assert.deepEqual(heard.result, { text: 'hello', model: 'whisper-1' })
+  assert.deepEqual(asked.pop(), ['transcribe', 'board@local', { audio: btoa('opus'), mime: 'audio/webm', language: 'de' }])
+  assert.deepEqual((await answerCall(listener, call('models.chosen', { kind: 'speech_to_text' }), calls)).result, { model: 'whisper-1' })
+  assert.equal((await answerCall(listener, call('ui.connectModels', { kind: 'speech_to_text' }), calls)).error, undefined)
+  assert.deepEqual(asked.splice(0), [['voice', 'board@local', 'speech_to_text'], ['connect', 'speech_to_text']])
+
+  for (const [method, params] of [
+    ['models.speak', { text: 'hi' }],
+    ['models.chosen', { kind: 'text_to_speech' }],
+    ['ui.connectModels', { kind: 'text_to_speech' }],
+  ]) {
+    assert.match((await answerCall(listener, call(method, params), calls)).error, /not approved/, method)
+  }
+  assert.match((await answerCall(listener, call('models.chosen', { kind: 'chat' }), calls)).error, /speech_to_text or text_to_speech/)
+  assert.match((await answerCall(listener, call('models.transcribe', {}), calls)).error, /no audio/)
+  assert.deepEqual(asked, [])
+
+  const spoken = await answerCall(record(['text_to_speech']), call('models.speak', { text: 'hi' }), calls)
+  assert.equal(new TextDecoder().decode(spoken.result.audio), 'ID3')
+  assert.equal(spoken.transfer[0], spoken.result.audio)
+})
+
+test('a refusal a plugin can act on keeps its code', async () => {
+  const { api, calls } = setup()
+  api.pluginTranscribe = async () => {
+    throw Object.assign(new Error('No speech to text model is set.'), { code: 'no_model', body: { secret: TOKEN } })
+  }
+  const audio = new ArrayBuffer(4)
+  const reply = await answerCall(record(['speech_to_text']), call('models.transcribe', { audio }), calls)
+  assert.deepEqual(reply, { error: 'No speech to text model is set.', code: 'no_model' })
 })

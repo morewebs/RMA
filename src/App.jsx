@@ -28,6 +28,7 @@ import FeedView from './FeedView.jsx'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
 import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
+import { voiceWindow } from './models/voice.js'
 import TeamsView, { useTeams } from './TeamsView.jsx'
 import MobileView from './MobileView.jsx'
 import MetricsView from './MetricsView.jsx'
@@ -213,6 +214,7 @@ function Shell() {
     capabilitiesFor,
     projects,
     thisDevice,
+    refreshConnections,
   } = useConsole()
   const nativeCatalog = useNativeCatalog(isMobile ? null : api)
   const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
@@ -1044,6 +1046,7 @@ function Shell() {
       openSettings: (pluginId) => {
         showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
       },
+      openModels: (need) => setAccountManager(need),
     })
   })
 
@@ -2094,7 +2097,12 @@ function Shell() {
               two, and the palette's "Changes in this chat" then reviewed a
               transcript the person was not looking at. */}
           {(chats[focusedChatId] ?? chat) && <ChangesModal chat={chats[focusedChatId] ?? chat} />}
-          {accountManager && <HarnessManagerModal onClose={() => setAccountManager(false)} />}
+          {accountManager && (
+            <HarnessManagerModal
+              {...voiceWindow(accountManager, { api, refreshConnections })}
+              onClose={() => setAccountManager(false)}
+            />
+          )}
           {!isMobile && searchDialog}
           {popup && (
             <ViewPopup

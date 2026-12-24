@@ -386,11 +386,11 @@ export class DaemonApi {
       unreadable = true
     }
     if (!response.ok) {
-      // A body the daemon refused arrives with nothing to read, so name the
+      // A body the daemon refused unread arrives with nothing to read, so name the
       // limit instead of the code: "HTTP 413" tells a person nothing about
       // what to cut.
       if (response.status === 413) {
-        const tooLong = new Error(TOO_LONG_SENTENCE)
+        const tooLong = new Error(typeof json?.error === 'string' ? json.error : TOO_LONG_SENTENCE)
         tooLong.status = 413
         throw tooLong
       }
@@ -1071,6 +1071,21 @@ export class DaemonApi {
     return this.call('POST', `/plugins/${seg(id)}/fetch`, request, { timeoutMs: 330_000 })
   }
 
+  // The user's voice models, for a plugin given them. The daemon picks the
+  // model, checks the power, and never answers with an address or a key. With
+  // nothing chosen each fails with code `no_model`.
+  pluginVoiceModel(id, kind) {
+    return this.call('GET', `/plugins/${seg(id)}/voice/${seg(kind)}`)
+  }
+
+  pluginTranscribe(id, request) {
+    return this.call('POST', `/plugins/${seg(id)}/transcribe`, request, { timeoutMs: 330_000 })
+  }
+
+  pluginSpeak(id, request) {
+    return this.call('POST', `/plugins/${seg(id)}/speak`, request, { timeoutMs: 330_000 })
+  }
+
   // One of the bridge's chat calls (chats/list, chats/read, chats/start,
   // chats/prompt, chats/stop). The daemon checks the power from the install
   // record, and keeps a project's plugin inside its project.
@@ -1472,6 +1487,17 @@ export class DaemonApi {
       ...(plugin ? { plugin } : {}),
       choice,
     })
+  }
+
+  // Voice servers still in a plugin's own old settings: { offers: [{ plugin,
+  // address, model, has_key }] }. Answered on this computer only.
+  voiceMoves({ signal = null } = {}) {
+    return this.call('GET', '/model-defaults/moves', null, { signal })
+  }
+
+  // Makes a connection of it and chooses it for that plugin: { connection, defaults }.
+  moveVoiceServer(plugin, { requestId = newRequestId() } = {}) {
+    return this.call('POST', '/model-defaults/moves', { request_id: requestId, plugin })
   }
 
   // ---- harness sign-in ----

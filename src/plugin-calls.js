@@ -21,12 +21,15 @@ import {
   refusal,
   toBase64,
   viewKey,
+  voiceRefusal,
   withDefaults,
 } from './plugin-runtime.js'
 
 export const MAX_INSERT = 100_000
 // The composer's own limit, which the daemon holds every picture to.
 export const MAX_ATTACH_BYTES = MAX_IMAGE_BYTES
+// The daemon's own limit for a recording.
+export const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 export const INPUT_STATES = new Set(['idle', 'active', 'busy'])
 
 // A grant ends five minutes after the click that made it, at the latest.
@@ -113,12 +116,20 @@ export const settingsView = (reply) => {
 // The calls a frame may make. Each takes the plugin's record (`{ plugin,
 // ui, name }`) and the call's params, and answers [result, transfer?].
 // `deps` is what the console lends: its api, a note in the app, opening a
-// view or Settings, a composer button's state, an attachment, and the
+// view, Settings or Models, a composer button's state, an attachment, and the
 // composer grants.
 export function makeCalls(deps) {
   const chat = (method) => async ({ plugin }, params) => {
     const answer = await deps.api().pluginCall(plugin.id, CHAT_CALLS[method], chatParams(method, params))
     return [answer?.result ?? null]
+  }
+  const wholeBuffer = (encoded) => {
+    const bytes = fromBase64(encoded ?? '')
+    return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer
+  }
+  const mayUse = (kind, { plugin, name }) => {
+    const refused = voiceRefusal(kind, { name, powers: plugin.powers ?? [] })
+    if (refused) throw new Error(refused)
   }
   return {
     'settings.get': async ({ plugin, ui }) => [
@@ -148,6 +159,39 @@ export function makeCalls(deps) {
       if (!ui.settings.length) throw new Error('This plugin has no settings.')
       deps.openSettings(plugin.id)
       return [null]
+    },
+
+    'ui.connectModels': async (record, { kind }) => {
+      mayUse(kind, record)
+      await deps.connectModels(kind)
+      return [null]
+    },
+
+    'models.chosen': async (record, { kind }) => {
+      mayUse(kind, record)
+      const reply = await deps.api().pluginVoiceModel(record.plugin.id, kind)
+      return [{ model: reply?.model ?? null }]
+    },
+
+    'models.transcribe': async ({ plugin }, { audio, mime, language, prompt }) => {
+      if (!(audio instanceof ArrayBuffer) || !audio.byteLength) throw new Error('There is no audio to write down.')
+      if (audio.byteLength > MAX_AUDIO_BYTES) throw new Error('The recording is over 25 MB. Try a shorter one.')
+      const reply = await deps.api().pluginTranscribe(plugin.id, {
+        audio: toBase64(audio),
+        mime: String(mime ?? ''),
+        ...(language ? { language: String(language) } : {}),
+        ...(prompt ? { prompt: String(prompt) } : {}),
+      })
+      return [{ text: String(reply?.text ?? ''), model: reply?.model ?? null }]
+    },
+
+    'models.speak': async ({ plugin }, { text, voice }) => {
+      const reply = await deps.api().pluginSpeak(plugin.id, {
+        text: String(text ?? ''),
+        ...(voice ? { voice: String(voice) } : {}),
+      })
+      const audio = wholeBuffer(reply?.audio)
+      return [{ audio, mime: reply?.mime ?? 'audio/mpeg', model: reply?.model ?? null }, [audio]]
     },
 
     'composer.setState': async ({ plugin, ui }, { input, state, label, title, composer }) => {
@@ -213,9 +257,7 @@ export function makeCalls(deps) {
         body: body instanceof ArrayBuffer && body.byteLength ? toBase64(body) : null,
         ...(Number.isFinite(timeoutMs) ? { timeout_ms: timeoutMs } : {}),
       })
-      const bytes = fromBase64(reply?.body ?? '')
-      const answer =
-        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer
+      const answer = wholeBuffer(reply?.body)
       return [{ status: reply?.status ?? 502, headers: reply?.headers ?? [], body: answer }, [answer]]
     },
   }
@@ -262,6 +304,7 @@ export async function answerCall(record, message, calls) {
     const [result, transfer] = await handler(record, params)
     return { result: result ?? null, transfer }
   } catch (err) {
-    return { error: String(err?.message ?? err) }
+    // `code` names a refusal a plugin can act on, such as no_model.
+    return { error: String(err?.message ?? err), ...(typeof err?.code === 'string' ? { code: err.code } : {}) }
   }
 }

@@ -60,7 +60,7 @@ test('a plugin that runs programs itself is labelled not sandboxed', () => {
 })
 
 test('every power and runtime the daemon names has words', () => {
-  for (const p of ['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone']) {
+  for (const p of ['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone', 'speech_to_text', 'text_to_speech']) {
     assert.ok(POWER_LABEL[p], p)
   }
   for (const r of ['process', 'js', 'wasm', 'content']) assert.ok(RUNTIME_LABEL[r], r)

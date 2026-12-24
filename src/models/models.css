@@ -357,6 +357,12 @@
   flex: none;
 }
 
+.mdl-notice-acts {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
 .mdl-line-error {
   margin: 0;
   color: var(--red);
@@ -747,6 +753,10 @@
 
   .mdl-notice .dv-act {
     justify-content: center;
+  }
+
+  .mdl-notice-acts .dv-act {
+    flex: 1;
   }
 
   .mdl-default {

@@ -37,6 +37,7 @@ import {
   withDefaults,
 } from './plugin-runtime.js'
 import { answerCall, composerGrants, dropGrants, forgetComposer, grantClick, makeCalls, settingsView } from './plugin-calls.js'
+import { needsVoiceServer } from './models/voice.js'
 import Toasts from './Toasts.jsx'
 import { toastStore } from './toasts.js'
 import './plugin-ui.css'
@@ -82,7 +83,7 @@ const SETTLE_MS = 10_000
 const IN_USE_MS = 1000
 
 export function PluginProvider({ children }) {
-  const { api, plugins } = useConsole()
+  const { api, plugins, connectionsFor } = useConsole()
   const keyboard = useKeyboard()
   // A phone nests a second host for another Machine; the outer one draws the cards.
   const outer = useContext(PluginContext)
@@ -107,7 +108,7 @@ export function PluginProvider({ children }) {
   const frameCacheRef = useRef(new WeakMap())
   const grantsRef = useRef(composerGrants())
   const clicksRef = useRef([])
-  const navRef = useRef({ openView: null, openSettings: null })
+  const navRef = useRef({ openView: null, openSettings: null, openModels: null })
   const heldRef = useRef(new Map())
 
   // Every frame boots from the same small page (the policy and the bridge);
@@ -257,7 +258,7 @@ export function PluginProvider({ children }) {
 
   // The newest console state, for answers that arrive after a render.
   const live = useRef({})
-  live.current = { api, records, toast, bindings: keyboard?.bindings ?? {} }
+  live.current = { api, records, toast, connectionsFor, bindings: keyboard?.bindings ?? {} }
 
   const callsRef = useRef(null)
   if (!callsRef.current) {
@@ -272,6 +273,11 @@ export function PluginProvider({ children }) {
         navRef.current.openView?.(key)
       },
       openSettings: (pluginId) => navRef.current.openSettings?.(pluginId),
+      connectModels: async (kind) => {
+        const { openModels } = navRef.current
+        if (!openModels) throw new Error('Open Models in RMA to choose a voice model.')
+        openModels({ kind, connect: await needsVoiceServer(live.current.api, kind, live.current.connectionsFor) })
+      },
       setInputState: (key, state) => setInputStates((current) => ({ ...current, [key]: state })),
       attach: (item, key) => addAttachment(item, key),
       grants: grantsRef.current,

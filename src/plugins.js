@@ -16,6 +16,8 @@ export const POWER_LABEL = {
   agent_tools: 'Give agents tools, and start, steer and stop chats',
   network: 'Reach the internet',
   microphone: 'Use the microphone',
+  speech_to_text: 'Turn speech into text with your voice models',
+  text_to_speech: 'Read text aloud with your voice models',
 }
 
 export const POWER_SHORT = {
@@ -24,6 +26,8 @@ export const POWER_SHORT = {
   agent_tools: 'Agent tools and chats',
   network: 'Network',
   microphone: 'Microphone',
+  speech_to_text: 'Speech to text',
+  text_to_speech: 'Text to speech',
 }
 
 // Each hook as what it lets the plugin do (contributes.hooks).

@@ -342,6 +342,8 @@ export default function ModelsManager({
             plugins={plugins}
             onConnect={here ? openConnect : null}
             onStart={setStart}
+            canMove={here}
+            onMoved={reload}
           />
         )}
       </div>

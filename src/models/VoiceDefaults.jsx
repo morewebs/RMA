@@ -1,13 +1,16 @@
 // What RMA uses when nobody picks: a voice model for each job, and, folded
 // away, where new chats of each App start.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CaretDown, CaretRight, Warning } from '@phosphor-icons/react'
 import { HarnessMark } from '../brand-marks.jsx'
 import PickerMenu from '../PickerMenu.jsx'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
 import { errorCopy } from '../error-copy.js'
+import { newRequestId } from '../api/daemon.js'
+import { displayName } from '../plugin-runtime.js'
 import { appRows, readChoiceId, startChoices, voiceChoices } from './connections.js'
+import { moveWords } from './voice.js'
 
 const KINDS = [
   { id: 'speech_to_text', name: 'Speech to text' },
@@ -15,7 +18,11 @@ const KINDS = [
 ]
 const NOT_SET = 'not-set'
 
-export default function VoiceDefaults({ api, connections, apps, plugins = null, onConnect = null, onStart }) {
+/**
+ * `canMove` is true on the computer the servers belong to: only there can a
+ * voice server leave a plugin's own settings. `onMoved` runs after one did.
+ */
+export default function VoiceDefaults({ api, connections, apps, plugins = null, onConnect = null, onStart, canMove = false, onMoved = null }) {
   const menus = useAnchoredPicker('model-default')
   const [defaults, setDefaults] = useState(null)
   const [error, setError] = useState(null)
@@ -105,8 +112,6 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
         {KINDS.map((kind) => voiceRow(kind))}
         {pluginRows}
       </div>
-      {/* A one-time offer about a voice default ("Move your Dictation server to
-          Models") belongs here, as a .mdl-notice under the rows it changes. */}
       {error && (
         <div className="mdl-notice" data-tone="warn" role="alert">
           <p>{error}</p>
@@ -149,7 +154,80 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
           </div>
         </details>
       )}
+      {/* Last, so arriving late moves nothing already on screen. */}
+      {canMove && <VoiceMoves api={api} plugins={plugins} onMoved={onMoved} />}
     </section>
+  )
+}
+
+/** The offer to move the server Dictation kept for itself. Nothing moves without the click. */
+function VoiceMoves({ api, plugins, onMoved }) {
+  const [offers, setOffers] = useState([])
+  const [moving, setMoving] = useState(null)
+  const [moved, setMoved] = useState(null)
+  const [error, setError] = useState(null)
+  const doneRef = useRef(null)
+  // One move, one id: pressing again after a lost answer adds no second server.
+  const request = useRef(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    // An RMA without this offer has nothing to say about it.
+    api.voiceMoves({ signal: controller.signal }).then((answer) => {
+      if (!controller.signal.aborted) setOffers(answer?.offers ?? [])
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [api])
+
+  // The pressed button is gone, so the result takes the keyboard.
+  useEffect(() => {
+    if (moved) doneRef.current?.focus({ preventScroll: true })
+  }, [moved])
+
+  const words = (offer) => {
+    const plugin = plugins?.installed?.find((entry) => entry.id === offer.plugin)
+    return moveWords(offer, displayName(plugin ?? { name: offer.plugin.split('@')[0] }))
+  }
+  const drop = (offer) => setOffers((list) => list.filter((entry) => entry !== offer))
+
+  const move = async (offer) => {
+    if (moving) return
+    setMoving(offer.plugin)
+    setError(null)
+    if (request.current?.plugin !== offer.plugin) request.current = { plugin: offer.plugin, id: newRequestId() }
+    try {
+      await api.moveVoiceServer(offer.plugin, { requestId: request.current.id })
+      setMoved(words(offer).done)
+      drop(offer)
+      onMoved?.()
+    } catch (err) {
+      setError({ plugin: offer.plugin, text: errorCopy(err) })
+    } finally {
+      setMoving(null)
+    }
+  }
+
+  return (
+    <>
+      {moved && <p className="mdl-notice" role="status" tabIndex={-1} ref={doneRef}>{moved}</p>}
+      {offers.map((offer) => {
+        const { title, detail } = words(offer)
+        const failed = error?.plugin === offer.plugin ? error.text : null
+        return (
+          <div key={offer.plugin} className="mdl-notice" role="group" aria-label={title}>
+            <p>
+              <strong>{title}</strong>
+              <span className="pv">{detail}</span>
+              {failed && <span className="mdl-line-error" role="alert">{failed}</span>}
+            </p>
+            <div className="mdl-notice-acts">
+              <button type="button" className="dv-act" disabled={moving !== null} onClick={() => drop(offer)}>Not now</button>
+              <button type="button" className="dv-act dv-apps-primary" aria-busy={moving === offer.plugin || undefined} disabled={moving !== null} onClick={() => move(offer)}>Move</button>
+            </div>
+          </div>
+        )
+      })}
+    </>
   )
 }
 
