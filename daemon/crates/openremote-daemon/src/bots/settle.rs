@@ -257,6 +257,7 @@ impl App {
             title: format!("@{handle}"),
             report: false,
             note: false,
+            message: None,
         };
         let told = self.tell(wait, &text, Some(&origin), Wake::News).await;
         let summary = match told {

@@ -120,12 +120,13 @@ When a worker needs permission, it asks you, not the lead. The request shows up 
 | **The moreweb relay** | Forwards ciphertext and stores no chats. Like any relay, it sees connection metadata. |
 | **Push notifications** | No plaintext prompt or code. |
 
-Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (236 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
+Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (248 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
 
 ### E2EE by default, opt-in Cloud MCP
 
-- **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [236-row trust model](docs/cloud-trust-model.md).
+- **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [248-row trust model](docs/cloud-trust-model.md).
 - **Cloud MCP is opt-in.** To drive your agents from the Claude app or another remote MCP client through one endpoint, turn on Cloud features in your account. moreweb's server then joins your account as one of your devices, so while this is on it can technically read and act on your synced chats and machines, not only what an MCP call asks for. Cloud MCP is not end-to-end encrypted from moreweb. It stays off until you choose it, and turning it off disables every endpoint.
+- **Machine MCP is opt-in, on each computer.** One link lets an assistant you already use, such as Claude's free chat, read files, edit them and run commands on that computer. You turn it on in Settings on the computer itself. It uses the same Cloud features setting, so requests pass through moreweb's server, which can read them in transit and does not store them. There is no sandbox: with commands allowed, an assistant can do whatever your own account there can ([what it can do and its limits](docs/machine-mcp.md)).
 - **Phone pairing without an account.** Scan a QR code to chat with your computer's agents. The invite secret stays in the URL `#` fragment and never reaches the relay. Pair only a phone you trust ([guest pairing](docs/guest-pairing.md)).
 
 ## Away from your desk
@@ -215,7 +216,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 | **8** | Built-in Apps, plus any ACP agent or plugin App | [The App list in the console source](src/harness-names.js) |
 | **4** | Panes side by side on desktop | [src/split.js](src/split.js) (`MAX_PANES`) |
 | **623 tokens** | What RMA's tools add to each request of a Claude Code chat that doesn't use the browser, team leads included. 2,223 once the chat browses. Down from 3,725 before the redesign. An estimate (characters / 4). | [docs/prompt-budget.md](docs/prompt-budget.md#measured-cost-per-model-request), printed by the test `what_a_chat_pays_per_request` |
-| **236** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
+| **248** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
 | **16 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
 | **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.sh/pricing) |
 

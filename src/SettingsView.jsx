@@ -1311,6 +1311,19 @@ export default function SettingsView({
                   />
                 )}
               </div>
+              <div className="pn-row" data-stg="startup-sign-in-pages">
+                <div>
+                  <div className="pn-name">Open sign-in pages automatically</div>
+                  <div className="pn-detail">
+                    Adding an account opens your default browser. Off, you choose to open the page or copy its link.
+                  </div>
+                </div>
+                <Toggle
+                  checked={prefs.open_sign_in_pages}
+                  onChange={() => setPref({ open_sign_in_pages: !prefs.open_sign_in_pages })}
+                  label="Open sign-in pages automatically"
+                />
+              </div>
               {autoStart != null && (
                 <div className="pn-row" data-stg="startup-launch">
                   <div>

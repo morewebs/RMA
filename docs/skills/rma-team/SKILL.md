@@ -13,14 +13,14 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team harnesses [harness]`
 2. Spawn parallel workers in isolated git worktrees (non-blocking, returns worker ID + branch):
    `rma-cli team spawn --harness codex --workspace worktree --start-id task-1 --brief "Implement auth tests"`
-   Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 40` to run and wait in one call.
+   Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 40` to run and wait in one call. The report also reaches your chat as a message, so you can end your turn instead of waiting.
    A worktree starts from your last commit in the same subfolder you work in; commit first if the worker needs your uncommitted changes (the spawn answer's `note` says when you have some).
-3. Wait for workers without polling (each wait is at most 40 seconds; wait again to keep waiting):
+3. Wait for workers without polling (each wait is at most 240 seconds for a chat on Codex, 110 on Claude Code and 40 on other Apps, ends as soon as there is a report or a message for you, and names only workers that changed; `team list` has them all):
    `rma-cli team wait --mode all --timeout 40` (or `--agent <id> --mode any`)
 4. Inspect diffs, transcripts, or steer active workers:
    `rma-cli team list`
-   `rma-cli team diff <id> [--stat]`
-   `rma-cli team read <id> [--tail 5]`
+   `rma-cli team diff <id> [--stat] [--path src/a.rs] [--page 2]` (a long diff opens with the list of files)
+   `rma-cli team read <id> [--tail 5] [--before 12]` (its newest message by default; the answer gives the number for earlier ones)
    `rma-cli team message <id> "Focus on edge cases" [--steer]`
    An interrupt, a stop or a failed turn holds the worker's queue: nothing queued runs until it is released. `--release` queues your message and releases the queue; `--steer` sends yours now and leaves the held ones waiting. At most 3 of your messages wait in one worker's queue at a time; wait for it to read them, or use `--steer`.
 5. Lifecycle & cleanup:

@@ -83,14 +83,13 @@ pub struct App {
     pub github: crate::github::GithubState,
     /// Local-only cross-App `SKILL.md` discovery and toggle state.
     pub skills: crate::skills::SkillsState,
-    /// Wakes staged `mcp-chat` clients when a chat's tool gates open
-    /// (browser shared, `agent_tabs` toggled, etc.) without timer polling.
-    pub gate_notify: Arc<tokio::sync::Notify>,
     /// Broadcast channel for structured `data_changed` invalidations coalesced
     /// at 1 Hz on `GET /stream`.
     data_changed: broadcast::Sender<DataChangedEvent>,
     /// Abort handle for the background Bot routine/cron/webhook scheduler task.
     bot_scheduler: OnceLock<tokio::task::AbortHandle>,
+    /// Machine MCP: the switch, the tools and what agents did with them.
+    pub(crate) machine_mcp: crate::features::machine_mcp::MachineMcp,
     /// The feature modules (`features/`): their routes, loops and context.
     pub features: crate::features::Features,
 }
@@ -805,7 +804,7 @@ impl App {
         let skills = crate::skills::SkillsState::new(&options.data_dir, home_dir);
         let (shutdown_tx, _) = tokio::sync::watch::channel(None);
         let (data_changed, _) = broadcast::channel(64);
-        let features = crate::features::Features::new(crate::features::HubParts {
+        let parts = crate::features::HubParts {
             data_dir: options.data_dir.clone(),
             secrets: Arc::clone(&bots.secrets),
             redactor: Arc::clone(&bots.redactor),
@@ -814,9 +813,15 @@ impl App {
                 let supervisor = Arc::clone(&supervisor);
                 Arc::new(move |kind, id| emit_data_changed(&sender, &supervisor, kind, id))
             },
-        });
+        };
+        let machine_mcp = crate::features::machine_mcp::MachineMcp::new(
+            crate::features::FeatureContext::new(crate::features::machine_mcp::ID, &parts),
+            &options.data_dir,
+        );
+        let features = crate::features::Features::new(parts);
         let app = Arc::new(Self {
             features,
+            machine_mcp,
             plugin_runtime,
             plugin_updates: Default::default(),
             bots,
@@ -824,7 +829,6 @@ impl App {
             push,
             github,
             skills,
-            gate_notify: Arc::new(tokio::sync::Notify::new()),
             data_changed,
             bot_scheduler: OnceLock::new(),
             browser,

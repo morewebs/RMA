@@ -277,7 +277,7 @@ async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
         json!({ "accounts": [
             {"id": personal, "label": "Personal", "status": "ready"},
             {"id": work, "label": "Work", "status": "ready"}
-        ] })
+        ], "actions": ["delete", "reorder"] })
     );
 
     let mut sessions = Vec::new();
@@ -328,6 +328,67 @@ async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
     }
     assert!(!default_home.join("fixture-managed-calls").exists());
     assert!(!default_home.join("auth.json").exists());
+}
+
+#[tokio::test]
+async fn deleting_an_account_stops_its_chat_and_keeps_it_readable() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let personal = add_account(&daemon, &root, "Personal", false).await;
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let order = json!({ "request_id": "order", "accounts": [work, personal] });
+    request(&daemon, "POST", &format!("{ACCOUNTS}/order"), Some(order)).await;
+    let listed = request(&daemon, "GET", ACCOUNTS, None).await;
+    assert_eq!(listed["accounts"][0]["label"], "Work");
+
+    let started = request(
+        &daemon,
+        "POST",
+        "/sessions/with-app-account",
+        Some(json!({
+            "request_id": "start",
+            "harness": "codex",
+            "workspace": workspace.path(),
+            "app_account_id": work,
+        })),
+    )
+    .await;
+    let chat = started["id"].as_str().unwrap().to_owned();
+    until_status(&daemon, &chat, &["idle"]).await;
+    let say = json!({ "request_id": "say", "text": "hello" });
+    let prompts = format!("/sessions/{chat}/prompts");
+    request(&daemon, "POST", &prompts, Some(say)).await;
+    until_status(&daemon, &chat, &["idle"]).await;
+
+    let remove = format!("{ACCOUNTS}/{work}/remove");
+    for _ in 0..2 {
+        // The same request again answers the same, not "already deleted".
+        let body = json!({ "request_id": "remove" });
+        let gone = request(&daemon, "POST", &remove, Some(body)).await;
+        assert_eq!(gone["result"]["status"], "deleted");
+    }
+    let listed = request(&daemon, "GET", ACCOUNTS, None).await;
+    assert_eq!(listed["accounts"].as_array().unwrap().len(), 1);
+    until_status(&daemon, &chat, &["stopped"]).await;
+    let home = root.join("homes").join(&work);
+    assert!(home.join("fixture-managed-calls").exists());
+    assert!(!home.join("auth.json").exists());
+    let resume = json!({ "request_id": "resume" });
+    let refused = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{chat}/resume"),
+        Some(resume),
+    )
+    .await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert!(
+        refused.raw.contains("Its chats stay readable"),
+        "{}",
+        refused.raw
+    );
+    request(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
 }
 
 fn profile_calls(home: PathBuf) -> Vec<String> {

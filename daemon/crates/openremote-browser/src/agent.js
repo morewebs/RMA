@@ -32,6 +32,10 @@
   // Named by content only when they hold nothing actionable of their own;
   // a cell full of links shows the links instead.
   const CONTAINERS = new Set(['cell', 'columnheader', 'rowheader', 'treeitem', 'tab', 'menuitem', 'option', 'clickable'])
+  // The parts a page is made of: each gets a ref, so one can be read alone.
+  const PARTS = new Set([
+    'main', 'navigation', 'complementary', 'region', 'form', 'article', 'table', 'grid', 'dialog', 'alertdialog', 'tabpanel',
+  ])
   // Roles that can be acted on, so they always get a ref.
   const ACTIONABLE = new Set([
     'button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'slider',
@@ -317,7 +321,8 @@
     return out
   }
 
-  function snapshot() {
+  // The whole page, or with a ref only that element and what it holds.
+  function snapshot(ref) {
     const lines = []
     let size = 0
     let cut = false
@@ -414,7 +419,7 @@
         const parts = [role]
         if (name) parts.push(quote(name))
         for (const s of states(el, role)) parts.push(`[${s}]`)
-        if (actionable) parts.push(`[ref=${refOf(el)}]`)
+        if (actionable || PARTS.has(role)) parts.push(`[ref=${refOf(el)}]`)
         let head = parts.join(' ')
         const value = valueOf(el, role)
         if (el.localName === 'select') {
@@ -443,7 +448,7 @@
         }
         const inner = inner0 || walk(el, depth + 1)
         // Spacers and empty boxes: nothing to say, nothing to press.
-        if (!inner.length && !name && !actionable && parts.length === 1) continue
+        if (!inner.length && !name && !actionable && (parts.length === 1 || PARTS.has(role))) continue
         if (inner.length && inner.every((i) => i.text != null)) {
           emit(depth, `${head}: ${clean(inner.map((i) => i.text).join(' '), 400)}`)
         } else {
@@ -453,9 +458,14 @@
       }
     }
 
-    const body = document.body || document.documentElement
-    render(walk(body, 0), 0)
-    if (cut) lines.push(`- text: (the page goes on; scroll and take another snapshot, or look for text with wait)`)
+    if (ref == null) {
+      render(walk(document.body || document.documentElement, 0), 0)
+    } else {
+      const el = byRef(ref)
+      const role = roleOf(el)
+      render(role ? [{ el, role }] : walk(el, 0), 0)
+    }
+    if (cut) lines.push(`- text: (${ref == null ? 'the page' : 'this part'} goes on; read one part with its ref, scroll and take another snapshot, or look for text with browser_wait)`)
     if (!lines.length) lines.push('- text: (the page shows nothing readable yet)')
     return lines.join('\n')
   }

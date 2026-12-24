@@ -636,6 +636,10 @@ pub struct Origin {
     /// A report that is a mid-way note, not the end of a turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// The message of the worker's a report was made from, as a read of its
+    /// chat numbers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<usize>,
 }
 
 /// One message in a chat's queue: sent on its own when the turn before it

@@ -39,11 +39,11 @@ pub enum Frame {
         parent_tool_use_id: Option<String>,
     },
     /// `stream_event` with a text delta (only with
-    /// `--include-partial-messages`).
-    TextDelta { text: String },
+    /// `--include-partial-messages`). `subagent` when it names a parent call.
+    TextDelta { text: String, subagent: bool },
     /// `stream_event` with a thinking delta (same flag) - the model's own
     /// reasoning streaming, `delta.type: "thinking_delta"`.
-    ThinkingDelta { text: String },
+    ThinkingDelta { text: String, subagent: bool },
     /// `result` - the turn boundary. Never guess turn state before it.
     /// `usage` rides verbatim (the SDK's own fields: input_tokens,
     /// cache_read_input_tokens, cache_creation_input_tokens, …). Claude
@@ -265,6 +265,10 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
         }
         "stream_event" => {
             let delta_type = raw.pointer("/event/delta/type").and_then(|t| t.as_str());
+            let subagent = raw
+                .get("parent_tool_use_id")
+                .and_then(|p| p.as_str())
+                .is_some_and(|p| !p.trim().is_empty());
             if delta_type == Some("text_delta") {
                 Some(Frame::TextDelta {
                     text: raw
@@ -272,6 +276,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                         .and_then(|t| t.as_str())
                         .unwrap_or_default()
                         .to_string(),
+                    subagent,
                 })
             } else if delta_type == Some("thinking_delta") {
                 Some(Frame::ThinkingDelta {
@@ -280,6 +285,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                         .and_then(|t| t.as_str())
                         .unwrap_or_default()
                         .to_string(),
+                    subagent,
                 })
             } else {
                 Some(Frame::Other { kind, raw })
@@ -528,7 +534,24 @@ mod tests {
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}"#,
         )
         .unwrap();
-        assert_eq!(delta, Frame::TextDelta { text: "Hel".into() });
+        assert_eq!(
+            delta,
+            Frame::TextDelta {
+                text: "Hel".into(),
+                subagent: false,
+            }
+        );
+        let delta = parse_frame(
+            r#"{"type":"stream_event","parent_tool_use_id":"task-42","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            delta,
+            Frame::ThinkingDelta {
+                text: "Hm".into(),
+                subagent: true,
+            }
+        );
     }
 
     #[test]

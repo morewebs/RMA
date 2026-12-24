@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+pub mod mcp;
 pub mod relay;
 
 pub const CLIENT_ID: &str = "openremote-desktop";
@@ -54,6 +55,8 @@ struct Enrollment {
     account: String,
     spent: bool,
     expires: Option<Instant>,
+    /// Joins as the gateway's own device instead of a machine.
+    bridge: bool,
 }
 
 impl Enrollment {
@@ -81,6 +84,14 @@ struct World {
     /// suite's other enrollments never notice the knob.
     enrollment_ttl: Option<Duration>,
     no_auto_update: std::collections::HashSet<String>,
+    /// Accounts that chose Cloud features over end-to-end only.
+    cloud_features: std::collections::HashSet<String>,
+    endpoints: Vec<mcp::McpEndpoint>,
+    old_gateway: Option<mcp::OldGateway>,
+    mcp_down: bool,
+    /// Tokens minted from now on are already spent, so each use refreshes.
+    short_tokens: bool,
+    auth_down: bool,
 }
 
 #[derive(Clone)]
@@ -142,6 +153,23 @@ impl FakeCloud {
         self.world().current_user = email.to_string();
     }
 
+    /// While on, tokens are minted spent: whoever holds one has to refresh
+    /// it before each use.
+    pub fn set_short_tokens(&self, short: bool) {
+        self.world().short_tokens = short;
+    }
+
+    /// While on, the token endpoint answers 503.
+    pub fn set_auth_down(&self, down: bool) {
+        self.world().auth_down = down;
+    }
+
+    /// Ends every sign-in: no refresh token is good any more. Devices keep
+    /// their own credentials.
+    pub fn end_sign_ins(&self) {
+        self.world().refresh.clear();
+    }
+
     /// Codes minted from now on stop working after `after`, as the real
     /// backend's install codes do. None (the default) leaves them open.
     pub fn set_enrollment_expiry(&self, after: Option<Duration>) {
@@ -163,6 +191,18 @@ impl FakeCloud {
 
     /// An install code for `email`'s account, as the Machines tab mints one.
     pub fn enrollment_code(&self, email: &str) -> String {
+        self.mint_code(email, false)
+    }
+
+    /// A code that joins as the gateway's own device, the one hosted MCP
+    /// calls arrive from: kind `web`, created by `enrollment`, a pair the
+    /// real backend gives to nothing else. Redeem it with `Cloud::enroll`
+    /// and requests over that mesh are the gateway's.
+    pub fn bridge_code(&self, email: &str) -> String {
+        self.mint_code(email, true)
+    }
+
+    fn mint_code(&self, email: &str, bridge: bool) -> String {
         let account = self.account_id(email);
         let code = token("mwe_");
         let mut world = self.world();
@@ -173,6 +213,7 @@ impl FakeCloud {
                 account,
                 spent: false,
                 expires,
+                bridge,
             },
         );
         code
@@ -186,7 +227,11 @@ impl FakeCloud {
                 return;
             };
             device.revoked = true;
-            device.account.clone()
+            let account = device.account.clone();
+            world
+                .endpoints
+                .retain(|e| e.device_id.as_deref() != Some(id));
+            account
         };
         self.hub.revoke(&account, id);
         self.hub.devices_changed(&account);
@@ -301,6 +346,7 @@ fn router(cloud: FakeCloud) -> Router {
         .route("/v1/openremote/enrollments/redeem", post(redeem))
         .route("/v1/openremote/prefs", get(get_prefs).put(put_prefs))
         .route("/v1/openremote/relay", get(relay::relay_ws))
+        .merge(mcp::router())
         .layer(axum::middleware::from_fn(cors))
         .with_state(cloud)
 }
@@ -413,11 +459,15 @@ fn tokens(cloud: &FakeCloud, account: String) -> Response {
     let mut world = cloud.world();
     world.access.insert(access.clone(), account.clone());
     world.refresh.insert(refresh.clone(), account);
-    Json(json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600}))
+    let expires_in = if world.short_tokens { 0 } else { 3600 };
+    Json(json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": expires_in}))
         .into_response()
 }
 
 async fn token_endpoint(State(cloud): State<FakeCloud>, Form(f): Form<TokenForm>) -> Response {
+    if cloud.world().auth_down {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable");
+    }
     if f.client_id.as_deref() != Some(CLIENT_ID) {
         return error(StatusCode::BAD_REQUEST, "invalid_grant");
     }
@@ -648,6 +698,7 @@ async fn create_enrollment(State(cloud): State<FakeCloud>, headers: HeaderMap) -
                 account: account.clone(),
                 spent: false,
                 expires: ttl.map(|ttl| Instant::now() + ttl),
+                bridge: false,
             },
         );
         // The mint says when the code dies, the way the real backend's
@@ -676,8 +727,10 @@ async fn redeem(State(cloud): State<FakeCloud>, Json(b): Json<RedeemBody>) -> Re
     let credential = token("mwd_");
     let account = {
         let mut world = cloud.world();
-        let account = match world.enrollments.get(&b.code) {
-            Some(enrollment) if enrollment.redeemable() => enrollment.account.clone(),
+        let (account, bridge) = match world.enrollments.get(&b.code) {
+            Some(enrollment) if enrollment.redeemable() => {
+                (enrollment.account.clone(), enrollment.bridge)
+            }
             _ => return error(StatusCode::BAD_REQUEST, "invalid_code"),
         };
         if world
@@ -695,9 +748,17 @@ async fn redeem(State(cloud): State<FakeCloud>, Json(b): Json<RedeemBody>) -> Re
             Device {
                 id: b.device.id.clone(),
                 account: account.clone(),
-                name: b.device.name.clone(),
-                platform: b.device.platform.clone(),
-                kind: "machine".into(),
+                name: if bridge {
+                    "OpenRemote Cloud MCP".into()
+                } else {
+                    b.device.name.clone()
+                },
+                platform: if bridge {
+                    "web".into()
+                } else {
+                    b.device.platform.clone()
+                },
+                kind: if bridge { "web" } else { "machine" }.into(),
                 pubkey: b.device.noise_pubkey.clone(),
                 credential: credential.clone(),
                 app_version: b.device.app_version.clone(),
@@ -722,18 +783,25 @@ async fn redeem(State(cloud): State<FakeCloud>, Json(b): Json<RedeemBody>) -> Re
 }
 
 async fn get_prefs(State(cloud): State<FakeCloud>, headers: HeaderMap) -> Response {
+    if cloud.world().mcp_down {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    }
     match caller(&cloud, &headers) {
-        Ok((account, _)) => {
-            let on = !cloud.world().no_auto_update.contains(&account);
-            Json(json!({"auto_update": on})).into_response()
-        }
+        Ok((account, _)) => Json(prefs_json(&cloud, &account)).into_response(),
         Err((status, code)) => error(status, code),
     }
 }
 
+fn prefs_json(cloud: &FakeCloud, account: &str) -> Value {
+    let mode = cloud.privacy_mode(account);
+    let on = !cloud.world().no_auto_update.contains(account);
+    json!({"auto_update": on, "privacy_mode": mode})
+}
+
 #[derive(Deserialize)]
 struct Prefs {
-    auto_update: bool,
+    auto_update: Option<bool>,
+    privacy_mode: Option<String>,
 }
 
 async fn put_prefs(
@@ -741,17 +809,30 @@ async fn put_prefs(
     headers: HeaderMap,
     Json(p): Json<Prefs>,
 ) -> Response {
+    if cloud.world().mcp_down {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+    }
     let Some(account) = cloud.account_of_token(&headers) else {
         return error(StatusCode::FORBIDDEN, "account_token_required");
     };
+    let known = |mode: &str| matches!(mode, "e2ee" | "cloud_features");
+    if (p.auto_update.is_none() && p.privacy_mode.is_none())
+        || p.privacy_mode.as_deref().is_some_and(|mode| !known(mode))
     {
-        let mut world = cloud.world();
-        if p.auto_update {
-            world.no_auto_update.remove(&account);
-        } else {
-            world.no_auto_update.insert(account.clone());
+        return error(StatusCode::BAD_REQUEST, "bad_request");
+    }
+    match p.auto_update {
+        Some(true) => {
+            cloud.world().no_auto_update.remove(&account);
         }
+        Some(false) => {
+            cloud.world().no_auto_update.insert(account.clone());
+        }
+        None => {}
+    }
+    if let Some(mode) = &p.privacy_mode {
+        cloud.set_privacy_mode(&account, mode);
     }
     cloud.hub.devices_changed(&account);
-    Json(json!({"auto_update": p.auto_update})).into_response()
+    Json(prefs_json(&cloud, &account)).into_response()
 }

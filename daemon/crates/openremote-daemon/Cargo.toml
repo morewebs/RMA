@@ -28,6 +28,7 @@ openremote-acp = { path = "../openremote-acp" }
 openremote-cloud = { path = "../openremote-cloud" }
 openremote-browser = { path = "../openremote-browser" }
 openremote-bots = { path = "../openremote-bots" }
+openremote-machine = { path = "../openremote-machine" }
 # local wall-clock time - the schedule engine fires at the machine's HH:MM
 chrono = "0.4"
 serde = { workspace = true }
@@ -55,6 +56,8 @@ base64 = "0.22"
 ring = "0.17"
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 semver = "1"
+# the diffs in Machine MCP's activity list
+similar = "2"
 # WASM plugins' agent tools run inside the daemon on a small pure-Rust
 # interpreter, with fuel and memory limits so a plugin can't hang it, and
 # no WASI: a module sees only the host functions its approved powers give.

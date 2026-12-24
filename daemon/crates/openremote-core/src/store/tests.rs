@@ -702,6 +702,30 @@ fn log_values(store: &Store, id: &SessionId) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// A reader who names no place to start is given the end of a long log, not
+/// the beginning of it.
+#[test]
+fn the_tail_of_a_log_is_its_newest_lines_in_order() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let s = session();
+    let mut payloads = vec![EventPayload::SessionCreated { session: s.clone() }];
+    payloads.extend((1..20).map(|turn| user_message(turn, "a message")));
+    store.append_batch(s.id, payloads).unwrap();
+    let seqs = |lines: Vec<String>| -> Vec<u64> {
+        lines
+            .iter()
+            .map(|l| serde_json::from_str::<SeqLine>(l).unwrap().seq)
+            .collect()
+    };
+    let (all, head) = store.raw_tail(&s.id, usize::MAX).unwrap();
+    let line = all.last().unwrap().len();
+    assert_eq!((seqs(all), head), ((0..20).collect(), 20));
+    let (newest, head) = store.raw_tail(&s.id, line * 2).unwrap();
+    assert_eq!((seqs(newest), head), (vec![18, 19], 20));
+    let (one, _) = store.raw_tail(&s.id, 1).unwrap();
+    assert_eq!(seqs(one), [19]);
+}
+
 #[test]
 fn a_batch_is_one_contiguous_dated_append_and_names_the_chat() {
     let mut store = Store::open(tempdir()).unwrap();
@@ -748,6 +772,7 @@ fn a_workers_report_does_not_name_its_leads_chat() {
         title: "calc".into(),
         report: true,
         note: false,
+        message: None,
     });
     store
         .append_batch(

@@ -680,6 +680,18 @@ impl HarnessRegistry {
         }
     }
 
+    /// One harness, as if a probe had found it at `version`.
+    #[cfg(test)]
+    pub(crate) fn found(id: &str, version: Option<&str>) -> Self {
+        Self {
+            entries: vec![RegistryEntry {
+                harness: harness_from(id, id, &Resolution::Unavailable, version),
+                backend: None,
+            }],
+            ..Self::none()
+        }
+    }
+
     /// Probe every supported harness. `overrides` maps harness ids to
     /// binaries (e2e points them at fixture agents) and is authoritative
     /// where given. `plugins` are the harnesses installed plugins declare.

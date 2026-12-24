@@ -14,6 +14,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use crate::app::App;
+use crate::features::machine_mcp::MachineMcp;
 
 /// Marks a request as coming from another of the user's devices.
 #[derive(Clone, Debug)]
@@ -157,6 +158,7 @@ impl CloudHost for DaemonHost {
                     "openremote-daemon: this computer was removed from the account, but its copies of the account's chats could not be removed: {e}"
                 );
             }
+            MachineMcp::left_account(&app);
         }
     }
 }

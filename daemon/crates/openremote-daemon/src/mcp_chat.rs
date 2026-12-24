@@ -34,9 +34,25 @@ use tokio::task::JoinHandle;
 /// The MCP revision this server speaks when the client names none.
 const PROTOCOL: &str = "2025-06-18";
 
-/// What a staged server tells the agent it holds, including the tools not
-/// yet listed. Sent with every request, so it stays one short line.
-const INSTRUCTIONS: &str = "Using browser_* or starting a worker can make more tools available.";
+/// What the server holds, for every App: one that keeps tools from the model
+/// until it searches for them has only this to go by. Sent with every
+/// request, so it stays one short line.
+const INSTRUCTIONS: &str = "RMA's tools: the user's shared browser (browser_*), chats they @-mention (read_chat), worker agents (agents_*), plugins.";
+/// What a staged server adds to it: more tools than it lists now.
+const STAGED_INSTRUCTIONS: &str =
+    " Using browser_* or starting a worker can make more tools available.";
+
+/// The tools an App that loads tools on demand shows the model from the
+/// start (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js): the ones a
+/// request pays for.
+const ON_DEMAND_ENTRY: &[&str] = &[
+    "read_chat",
+    "browser_tabs",
+    "browser_tab_open",
+    "agents_query",
+    "agents_act",
+    "agents_report",
+];
 
 /// Read-only on-demand schema lookup tool for compressed browser/team tools.
 pub const SCHEMA_TOOL: &str = "rma_tool_schema";
@@ -63,6 +79,11 @@ struct Config {
 }
 
 impl Config {
+    fn instructions(&self) -> String {
+        let more = if self.staged { STAGED_INSTRUCTIONS } else { "" };
+        format!("{INSTRUCTIONS}{more}")
+    }
+
     /// What to ask of a listing the daemon can shorten.
     fn how_full(&self) -> &'static str {
         if self.on_demand && !self.staged {
@@ -237,7 +258,9 @@ pub async fn run(args: &[String]) -> ExitCode {
                 let server = Arc::clone(&server);
                 requests.start(&id.clone(), true, move |_| async move {
                     let tools = server.list().await;
+                    let size = listed_size(&server.config, &tools);
                     server.answer(id, Ok(tools));
+                    report_size(&server, "tool_list", size).await;
                 });
             }
             "tools/call" => {
@@ -250,12 +273,15 @@ pub async fn run(args: &[String]) -> ExitCode {
                     // browser tool, its first worker): the note that says so
                     // follows the answer, before the agent's next request.
                     let note = server.regate().await;
+                    let mut size = 0;
                     if !cancelled.load(Ordering::SeqCst) {
+                        size = result_size(&result);
                         server.answer(id, Ok(result));
                     }
                     if let Some(note) = note {
                         server.send(note);
                     }
+                    report_size(&server, "tool_result", size).await;
                 });
             }
             other => server.answer(
@@ -313,10 +339,10 @@ impl Server {
                 .unwrap_or(PROTOCOL),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": self.config.instructions(),
         });
         if self.config.staged {
             answer["capabilities"]["tools"]["listChanged"] = json!(true);
-            answer["instructions"] = json!(INSTRUCTIONS);
         }
         answer
     }
@@ -538,7 +564,7 @@ fn parse_gates(body: &Value) -> Gates {
 fn schema_tool() -> Value {
     json!({
         "name": SCHEMA_TOOL,
-        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it.",
+        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it. Browser tools that act on a page also take tab.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -552,10 +578,17 @@ fn schema_tool() -> Value {
 
 fn short_prefix(raw: &str, max_bytes: usize) -> String {
     let line = raw.trim().lines().next().unwrap_or("").trim();
-    let sentence = line
-        .split_once(". ")
-        .map_or(line, |(first, _)| first)
-        .trim_end_matches('.');
+    // A full stop inside "e.g. this" ends no sentence.
+    let end = line
+        .match_indices(". ")
+        .map(|(at, _)| at)
+        .find(|&at| {
+            !["e.g", "i.e", "etc", "vs"]
+                .iter()
+                .any(|short| line[..at].ends_with(short))
+        })
+        .unwrap_or(line.len());
+    let sentence = line[..end].trim_end_matches('.');
     if sentence.len() <= max_bytes {
         return sentence.to_string();
     }
@@ -564,6 +597,34 @@ fn short_prefix(raw: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     format!("{}...", sentence[..end].trim_end())
+}
+
+/// A tool's arguments by name, the needed ones first and the others marked
+/// with `?`: ` (ref, button?, double?)`. `tab` rides nearly every browser
+/// tool, so it is left to the schema lookup.
+fn argument_names(schema: &Value) -> String {
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let optional = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| *name != "tab" && !required.contains(name))
+        .map(|name| format!("{name}?"));
+    let names: Vec<String> = required
+        .iter()
+        .map(|name| name.to_string())
+        .chain(optional)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(" ({})", names.join(", "))
 }
 
 /// Keep entry browser tools (`browser_tabs`, `browser_tab_open`) in full and
@@ -584,9 +645,10 @@ fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
                 .and_then(Value::as_str)
                 .map(|d| short_prefix(d, 44))
                 .unwrap_or_default();
+            let takes = argument_names(&tool["inputSchema"]);
             let mut compact = json!({
                 "name": name,
-                "description": desc,
+                "description": format!("{desc}{takes}"),
                 "inputSchema": {"type": "object", "additionalProperties": true},
             });
             if let Some(annotations) = tool.get("annotations") {
@@ -604,15 +666,69 @@ fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
 fn tool() -> Value {
     json!({
         "name": "read_chat",
-        "description": "Read an OpenRemote chat the user @-mentioned in this chat (shown as @chat, its title and id): its messages, oldest first.",
+        "description": "Read an OpenRemote chat the user @-mentioned in this chat (shown as @chat, its title and id): its messages, newest page first.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "chat": {"type": "string", "description": "Chat id, or its first 6+ characters."}
+                "chat": {"type": "string", "description": "Chat id, or its first 6+ characters."},
+                "tail": {"type": "integer"},
+                "before": {"type": "integer"}
             },
             "required": ["chat"],
         },
     })
+}
+
+/// The characters of a tool list the App pays for with every request.
+fn listed_size(config: &Config, listed: &Value) -> usize {
+    let tools = listed["tools"].as_array().map_or(&[][..], Vec::as_slice);
+    let deferred = config.on_demand && !config.staged;
+    tools
+        .iter()
+        .filter(|tool| !deferred || ON_DEMAND_ENTRY.contains(&tool["name"].as_str().unwrap_or("")))
+        .map(|tool| tool.to_string().chars().count())
+        .sum()
+}
+
+/// The characters of text in a tool's answer; pictures are not text.
+fn result_size(result: &Value) -> usize {
+    result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .map(|text| text.chars().count())
+        .sum()
+}
+
+/// How long the daemon may take to note a size. The App has its answer by
+/// then; this only keeps a server that is ending from lingering.
+const REPORT_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Tell the chat's record how much this added to the conversation. Sent
+/// after the answer, and nobody waits for it or hears if it fails.
+async fn report_size(server: &Server, what: &str, chars: usize) {
+    if chars == 0 {
+        return;
+    }
+    let config = &server.config;
+    let url = format!(
+        "http://127.0.0.1:{}/sessions/{}/added-context",
+        config.port(),
+        encode(&config.session)
+    );
+    let bearer = format!("Bearer {}", server.token);
+    let body = serde_json::to_vec(&json!({what: chars})).expect("a size serializes");
+    let _ = config
+        .http
+        .request_within(
+            REPORT_LIMIT,
+            "POST",
+            &url,
+            &[("authorization", bearer.as_str())],
+            Some(("application/json", body)),
+        )
+        .await;
 }
 
 /// The browser's tools, as the daemon offers them: none where no app hosts
@@ -699,8 +815,14 @@ async fn agents_call(config: &Config, token: &str, params: &Value) -> Value {
 async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -> Value {
     // Longer than the daemon's own wait on the browser, so the daemon's
     // answer (even "the browser didn't answer in time") is what arrives;
-    // a plugin tool may take up to ten minutes.
-    let wait = if kind == "plugins" { 660 } else { 75 };
+    // a plugin tool may take up to ten minutes, and a wait for a worker four.
+    let wait = if kind == "plugins" {
+        660
+    } else if waits_for_workers(params) {
+        275
+    } else {
+        75
+    };
     call_daemon_within(
         config,
         token,
@@ -709,6 +831,19 @@ async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -
         std::time::Duration::from_secs(wait),
     )
     .await
+}
+
+/// Whether a call is a wait for workers, which the daemon answers only once
+/// there is something to say or its own limit for the chat's App is up.
+fn waits_for_workers(params: &Value) -> bool {
+    match params.get("name").and_then(Value::as_str) {
+        Some("agents_wait") => true,
+        Some("agents_query") => params
+            .pointer("/arguments/action")
+            .and_then(Value::as_str)
+            .is_some_and(|action| action.trim() == "wait"),
+        _ => false,
+    }
 }
 
 async fn call_daemon_within(
@@ -724,10 +859,13 @@ async fn call_daemon_within(
         encode(&config.session)
     );
     let bearer = format!("Bearer {token}");
-    let body = json!({
+    let mut body = json!({
         "name": params.get("name").cloned().unwrap_or(Value::Null),
         "arguments": params.get("arguments").cloned().unwrap_or_else(|| json!({})),
     });
+    if waits_for_workers(params) {
+        body["holds_s"] = json!(limit.as_secs());
+    }
     let body = serde_json::to_vec(&body).expect("a call serializes");
     let http = &config.http;
     match http
@@ -791,11 +929,19 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let Some(chat) = params.pointer("/arguments/chat").and_then(Value::as_str) else {
         return failure("read_chat needs the chat's id");
     };
+    let asked: Vec<String> = ["tail", "before"]
+        .iter()
+        .filter_map(|key| {
+            let number = crate::team::number_arg(params.get("arguments")?, key)?;
+            Some(format!("{key}={number}"))
+        })
+        .collect();
     let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/mentions/{}",
+        "http://127.0.0.1:{}/sessions/{}/mentions/{}?{}",
         config.port(),
         encode(&config.session),
-        encode(chat)
+        encode(chat),
+        asked.join("&")
     );
     let bearer = format!("Bearer {token}");
     let http = &config.http;
@@ -1067,15 +1213,21 @@ mod tests {
     /// keep them from creeping back up.
     #[test]
     fn what_a_chat_pays_per_request() {
-        let cost = |tools: Vec<Value>, instructions: bool| {
+        // `staged`: None for tools counted on top of a list.
+        let cost = |tools: Vec<Value>, staged: Option<bool>| {
             let listed = serde_json::to_string(&json!({"tools": tools}))
                 .unwrap()
                 .len();
-            (listed + if instructions { INSTRUCTIONS.len() } else { 0 }) / 4
+            let instructions = match staged {
+                None => 0,
+                Some(false) => INSTRUCTIONS.len(),
+                Some(true) => INSTRUCTIONS.len() + STAGED_INSTRUCTIONS.len(),
+            };
+            (listed + instructions) / 4
         };
         let all = compact_everything();
-        let unstaged = cost(unstaged_compact(all.clone()), false);
-        let plain = cost(staged(all.clone(), Gates::default()), true);
+        let unstaged = cost(unstaged_compact(all.clone()), Some(false));
+        let plain = cost(staged(all.clone(), Gates::default()), Some(true));
         let browsing = cost(
             staged(
                 all.clone(),
@@ -1084,7 +1236,7 @@ mod tests {
                     ..Gates::default()
                 },
             ),
-            true,
+            Some(true),
         );
         let lead = cost(
             staged(
@@ -1094,7 +1246,7 @@ mod tests {
                     ..Gates::default()
                 },
             ),
-            true,
+            Some(true),
         );
         let mut worker_all = vec![tool()];
         worker_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
@@ -1108,7 +1260,7 @@ mod tests {
             },
             true,
         ));
-        let worker = cost(staged(worker_all, Gates::default()), true);
+        let worker = cost(staged(worker_all, Gates::default()), Some(true));
         let mut sideways_all = vec![tool()];
         sideways_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         sideways_all.extend(crate::team::listing_for(
@@ -1129,7 +1281,7 @@ mod tests {
                     ..Gates::default()
                 },
             ),
-            true,
+            Some(true),
         );
         let fixture_plugins: Vec<Value> = (0..32)
             .map(|i| {
@@ -1142,8 +1294,8 @@ mod tests {
             })
             .collect();
         let compact_plugins_32 = cost(
-            crate::plugin_runtime::catalog::listing(fixture_plugins),
-            false,
+            crate::plugin_runtime::catalog::listing(fixture_plugins, false),
+            None,
         );
         let mut bot_all = staged(all.clone(), Gates::default());
         // What a bot's chat really lists, with a bot it may hand work to.
@@ -1159,7 +1311,7 @@ mod tests {
                 enable_memory_v2: true,
             },
         ));
-        let bot_session = cost(bot_all, true);
+        let bot_session = cost(bot_all, Some(true));
         // Pi lists everything in full and shows the model only the entry
         // tools (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js).
         let mut in_full = vec![tool()];
@@ -1174,19 +1326,10 @@ mod tests {
             },
             true,
         ));
-        let on_demand_all = cost(in_full.clone(), false);
-        in_full.retain(|t| {
-            [
-                "read_chat",
-                "browser_tabs",
-                "browser_tab_open",
-                "agents_query",
-                "agents_act",
-            ]
-            .contains(&t["name"].as_str().unwrap())
-        });
+        let on_demand_all = cost(in_full.clone(), Some(false));
+        in_full.retain(|t| ON_DEMAND_ENTRY.contains(&t["name"].as_str().unwrap()));
         assert_eq!(in_full.len(), 5);
-        let on_demand = cost(in_full, false);
+        let on_demand = cost(in_full, Some(false));
         println!(
             "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
@@ -1196,8 +1339,8 @@ mod tests {
         assert!(browsing <= 2_500, "{browsing}");
         assert!(lead <= 800, "{lead}");
         assert!(worker <= 500, "{worker}");
-        assert!(worker_sideways <= 750, "{worker_sideways}");
-        assert!(bot_session <= 2_250, "{bot_session}");
+        assert!(worker_sideways <= 800, "{worker_sideways}");
+        assert!(bot_session <= 2_350, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
         assert!(on_demand <= 2_000, "{on_demand}");
     }
@@ -1416,6 +1559,119 @@ mod tests {
     }
 
     #[test]
+    fn a_short_description_is_the_first_sentence_whole() {
+        assert_eq!(
+            short_prefix("Read it, e.g. a page. Then act.", 44),
+            "Read it, e.g. a page"
+        );
+        assert_eq!(short_prefix("Close a tab.", 44), "Close a tab");
+        let cut = short_prefix("Move the pointer over an élément to show its menu", 28);
+        assert!(cut.ends_with("...") && cut.len() <= 28, "{cut}");
+    }
+
+    fn server_at(port: u16, staged: bool, on_demand: bool) -> (Server, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _) = mpsc::unbounded_channel();
+        let server = Server {
+            config: Config {
+                session: "s1".into(),
+                port,
+                data_dir: dir.path().to_path_buf(),
+                staged,
+                on_demand,
+                http: openremote_cloud::https::Http::new(),
+            },
+            token: "t".into(),
+            seen: Mutex::new(Seen {
+                open: Gates::default(),
+                listed: None,
+            }),
+            out,
+        };
+        (server, dir)
+    }
+
+    #[test]
+    fn every_app_is_told_what_the_server_holds() {
+        for (staged, on_demand) in [(false, false), (false, true), (true, false)] {
+            let (server, _dir) = server_at(1, staged, on_demand);
+            let hello = server.hello(&Value::Null);
+            let said = hello["instructions"].as_str().unwrap();
+            for part in ["browser_*", "read_chat", "agents_*"] {
+                assert!(said.contains(part), "{part} in {said}");
+            }
+            assert_eq!(said.contains("more tools available"), staged, "{said}");
+        }
+    }
+
+    #[test]
+    fn sizes_count_what_the_model_reads() {
+        let listed = json!({"tools": [{"name": "read_chat"}, {"name": "browser_click"}]});
+        let (all, _dir) = server_at(1, false, false);
+        let (deferred, _dir) = server_at(1, false, true);
+        assert_eq!(listed_size(&deferred.config, &listed), 20);
+        assert_eq!(listed_size(&all.config, &listed), 44);
+        let result = json!({"content": [
+            {"type": "text", "text": "héllo"},
+            {"type": "image", "data": "x".repeat(500)},
+            {"type": "text", "text": "!"}
+        ]});
+        assert_eq!(result_size(&result), 6);
+    }
+
+    /// A size goes to the chat's own record, and one that cannot is dropped
+    /// without a word.
+    #[tokio::test]
+    async fn sizes_are_reported_to_the_daemon_and_a_failure_is_ignored() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heard = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut asked = String::new();
+            let mut buf = [0u8; 1024];
+            while !asked.ends_with('}') {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0, "the request ended early");
+                asked.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            asked
+        });
+        let (server, _dir) = server_at(port, false, false);
+        report_size(&server, "tool_result", 0).await;
+        report_size(&server, "tool_result", 12).await;
+        let asked = heard.await.unwrap();
+        assert!(
+            asked.starts_with("POST /sessions/s1/added-context "),
+            "{asked}"
+        );
+        assert!(asked.ends_with(r#"{"tool_result":12}"#), "{asked}");
+        report_size(&server, "tool_list", 5).await;
+    }
+
+    #[test]
+    fn only_a_wait_for_workers_is_held_past_the_usual_limit() {
+        let call =
+            |name: &str, action: &str| json!({"name": name, "arguments": {"action": action}});
+        assert!(waits_for_workers(&call("agents_query", "wait")));
+        assert!(waits_for_workers(&json!({"name": "agents_wait"})));
+        for other in [
+            call("agents_query", "list"),
+            call("agents_act", "spawn"),
+            call("browser_wait", "wait"),
+            json!({"name": "agents_query"}),
+        ] {
+            assert!(!waits_for_workers(&other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_change_to_the_team_runs_to_its_end_and_the_rest_is_dropped() {
         for name in [
             "agents_act",
@@ -1460,6 +1716,9 @@ mod tests {
             .expect("browser_click kept");
         assert_eq!(click["annotations"]["readOnlyHint"], false);
         assert_eq!(click["inputSchema"]["additionalProperties"], true);
+        // The arguments are named where the schema that lists them is not.
+        let about = click["description"].as_str().unwrap();
+        assert!(about.ends_with(" (ref, button?, double?)"), "{about}");
         let snap = compact
             .iter()
             .find(|t| t["name"] == "browser_snapshot")

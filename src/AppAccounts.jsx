@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowSquareOut, ArrowsClockwise, CaretLeft, Desktop, DotsThree, PencilSimple, Plus, SignIn, SignOut, User, X } from '@phosphor-icons/react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowSquareOut, ArrowUp, ArrowsClockwise, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { ManagerUsage, UsagePlan } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
@@ -8,11 +8,35 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, createNamedAppAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
 import { hasTauri, openExternal } from './platform.js'
+import { animateMotion, motionAllowed } from './workspace-motion.js'
+
+const EASE = 'cubic-bezier(.26,.55,.16,1)'
+
+// Rows glide to a new place instead of jumping there. Measured with
+// offsetTop, which a scroll or a glide still under way does not change.
+function useRowGlide(listRef, order) {
+  const last = useRef({ order, tops: new Map() })
+  useLayoutEffect(() => {
+    const tops = new Map()
+    for (const row of listRef.current?.children ?? []) {
+      const id = row.dataset.account
+      if (!id) continue
+      tops.set(id, row.offsetTop)
+      const from = last.current.tops.get(id)
+      if (last.current.order === order || from == null || from === row.offsetTop || !motionAllowed()) continue
+      animateMotion(row, [
+        { transform: `translateY(${from - row.offsetTop}px)` },
+        { transform: 'none' },
+      ], { duration: 200, easing: EASE })
+    }
+    last.current = { order, tops }
+  })
+}
 
 export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false }) {
-  const { accounts, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
+  const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
   })
@@ -22,6 +46,86 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   const menuTrigger = useRef(null)
   const closeMenu = useCallback(() => setMenuId(null), [])
   const mounted = useRef(false)
+  // The order a person just chose, until the machine's own list says it.
+  const [chosen, setChosen] = useState(null)
+  const [dragId, setDragId] = useState(null)
+  const [dropAt, setDropAt] = useState(null)
+  const [moved, setMoved] = useState('')
+  const saving = useRef({ last: Promise.resolve(), count: 0 })
+  const refocus = useRef(null)
+  const listRef = useRef(null)
+  const addRef = useRef(null)
+  const phone = usePhoneLayout()
+  const accounts = arrangeAccounts(saved, chosen)
+  const ids = accounts.map((account) => account.id)
+  const canMove = actions.includes('reorder') && accounts.length > 1
+  const canDrag = canMove && !phone
+  useRowGlide(listRef, ids.join())
+
+  useEffect(() => {
+    if (!saving.current.count) setChosen(null)
+  }, [saved])
+
+  // Moving a row in the page can drop the keyboard's place in it.
+  useLayoutEffect(() => {
+    const wanted = refocus.current
+    // A closing dialog hands focus back to the row it deletes, so wait for that row to go.
+    if (!wanted || ids.includes(wanted.after)) return
+    refocus.current = null
+    const next = wanted.id && listRef.current?.querySelector(`[data-account="${CSS.escape(wanted.id)}"] [data-picker]`)
+    ;(next || addRef.current)?.focus()
+  })
+
+  const arrange = (account, index) => {
+    const next = moveAccount(ids, account.id, index)
+    if (next.join() === ids.join()) return
+    setChosen(next)
+    setAccountWarning(null)
+    setMoved(`${account.label} moved to ${next.indexOf(account.id) + 1} of ${next.length}`)
+    const queue = saving.current
+    queue.count += 1
+    // One at a time, so quick moves land in the order they were made.
+    queue.last = queue.last.then(() => apiFor(deviceId).reorderAppAccounts(row.id, next)).then(() => null, errorCopy).then((failed) => {
+      queue.count -= 1
+      if (!mounted.current) return
+      if (failed) {
+        setChosen(null)
+        setAccountWarning(`The order was not saved. ${failed}`)
+      }
+      if (!queue.count) refresh()
+    })
+  }
+
+  const drag = (account, index) => canDrag ? {
+    draggable: true,
+    onDragStart: (event) => {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', account.label)
+      closeMenu()
+      setDragId(account.id)
+    },
+    onDragEnd: () => {
+      setDragId(null)
+      setDropAt(null)
+    },
+    onDragOver: (event) => {
+      if (!dragId) return
+      event.preventDefault()
+      const box = event.currentTarget.getBoundingClientRect()
+      setDropAt(event.clientY > box.top + box.height / 2 ? index + 1 : index)
+    },
+    onDrop: (event) => {
+      if (!dragId) return
+      event.preventDefault()
+      const dragged = accounts.find((other) => other.id === dragId)
+      if (dragged && dropAt != null) arrange(dragged, dropAt)
+      setDragId(null)
+      setDropAt(null)
+    },
+  } : {}
+  // A line on either side of the dragged row would promise a move that isn't one.
+  const dragFrom = ids.indexOf(dragId)
+  const dropLine = dragFrom < 0 || dropAt === dragFrom || dropAt === dragFrom + 1 ? null : dropAt
 
   useEffect(() => {
     mounted.current = true
@@ -34,6 +138,12 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
     let warning
     if (editor.kind === 'add') {
       created = await createNamedAppAccount(api, row.id, label)
+    } else if (editor.kind === 'delete') {
+      const answer = await api.removeAppAccount(row.id, editor.account.id)
+      warning = (answer?.result ?? answer)?.warning
+      // The button that opened this goes with the row.
+      const at = ids.indexOf(editor.account.id)
+      refocus.current = { id: ids[at + 1] ?? ids[at - 1], after: editor.account.id }
     } else {
       const options = editor.kind === 'rename' ? { label } : { disconnect: true }
       const answer = await api.updateAppAccount(row.id, editor.account.id, options)
@@ -54,6 +164,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           disabled={usage.busy} onClick={usage.refresh}><ArrowsClockwise size={16} /></button>}
         <button
           type="button"
+          ref={addRef}
           className="dv-act dv-apps-primary"
           onClick={() => setEditor({ kind: 'add' })}
           disabled={loading || Boolean(loadError)}
@@ -62,16 +173,18 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
         </button>
       </div>
       {helpFirst && <p className="dv-apps-account-help">These sign-ins are for {row.name} on the selected computer. They’re separate from your RMA login.</p>}
-      <ul className="dv-apps-account-list">
+      <ul className="dv-apps-account-list" ref={listRef}>
         <AccountRow label="Existing sign-in" status={row.defaultSignin} ready={row.ready} existing
           usage={!row.usingApiKey && usage} app={row.id}>
           {row.canSignIn && <button type="button" className="dv-act" onClick={() => onSignIn(null)}>Sign in</button>}
         </AccountRow>
-        {accounts.map((account) => {
+        {accounts.map((account, index) => {
           const ready = account.status === 'ready'
           return (
             <AccountRow key={account.id} label={account.label} status={ready ? 'Ready' : 'Needs sign-in'} ready={ready}
-              usage={usage} app={row.id} accountId={account.id} authKind={account.auth_kind}>
+              usage={usage} app={row.id} accountId={account.id} authKind={account.auth_kind}
+              drag={drag(account, index)} movable={canDrag} dragging={dragId === account.id}
+              drop={dropLine === index ? 'before' : dropLine === accounts.length && index === accounts.length - 1 ? 'after' : undefined}>
               {!ready && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>Reconnect</button>}
               <button
                 type="button"
@@ -95,16 +208,25 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
                   hideSearch
                   items={[
                     { id: 'rename', name: 'Rename', icon: PencilSimple },
+                    ...(canMove ? [
+                      { id: 'up', name: 'Move up', icon: ArrowUp, disabled: index === 0 },
+                      { id: 'down', name: 'Move down', icon: ArrowDown, disabled: index === accounts.length - 1 },
+                    ] : []),
                     ...(ready ? [
                       { id: 'reconnect', name: 'Reconnect', icon: SignIn },
                       { id: 'disconnect', name: 'Disconnect…', icon: SignOut },
                     ] : []),
+                    ...(actions.includes('delete') ? [{ id: 'delete', name: 'Delete…', icon: Trash, tone: 'danger' }] : []),
                   ]}
                   renderIcon={({ icon: Icon }) => <Icon size={16} />}
                   onChoose={(kind) => {
                     menuTrigger.current?.focus()
                     closeMenu()
                     if (kind === 'reconnect') onSignIn(account)
+                    else if (kind === 'up' || kind === 'down') {
+                      refocus.current = { id: account.id }
+                      arrange(account, kind === 'up' ? index - 1 : index + 2)
+                    }
                     else setEditor({ kind, account })
                   }}
                   onClose={closeMenu}
@@ -114,6 +236,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           )
         })}
       </ul>
+      <p className="dv-apps-account-moved" role="status">{moved}</p>
       {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
@@ -128,12 +251,16 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   )
 }
 
-function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind }) {
+function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind, drag, movable, dragging, drop }) {
   const isPlan = authKind === CHATGPT_PLAN
   const showUsage = ready && usage && !isPlan
   return (
-    <li className="dv-apps-account-row">
-      <span className="dv-apps-account-icon" aria-hidden="true">{existing ? <Desktop size={17} /> : <User size={17} />}</span>
+    <li className="dv-apps-account-row" data-account={accountId} data-movable={movable || undefined}
+      data-dragging={dragging || undefined} data-drop={drop} {...drag}>
+      <span className="dv-apps-account-icon" aria-hidden="true">
+        {existing ? <Desktop size={17} /> : <User size={17} />}
+        {movable && <DotsSixVertical className="dv-apps-account-grip" size={17} weight="bold" />}
+      </span>
       <div className="dv-apps-account-name">
         <span className={existing ? undefined : 'pv'}>{label}</span>
         <div className="dv-apps-account-meta">
@@ -144,7 +271,6 @@ function AccountRow({ label, status, ready, existing, children, usage, app, acco
       </div>
       <div className="dv-apps-account-controls">{children}</div>
       {showUsage && <ManagerUsage usage={usage} app={app} accountId={accountId} />}
-      {isPlan && <div className="manager-usage"><ChatGPTUsageLink /></div>}
     </li>
   )
 }
@@ -161,8 +287,9 @@ export function ChatGPTUsageLink({ className }) {
 
 export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
   const { kind, account } = editor
-  const disconnecting = kind === 'disconnect'
-  const screen = usePhoneLayout() && !disconnecting
+  const deleting = kind === 'delete'
+  const confirming = deleting || kind === 'disconnect'
+  const screen = usePhoneLayout() && !confirming
   const [label, setLabel] = useState(account?.label ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -172,12 +299,12 @@ export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
   useBack(true, close)
   useDialog(panelRef, close)
   useEffect(() => initialFocus.current?.focus(), [])
-  const title = plan ? 'Add a ChatGPT plan account' : kind === 'add' ? `Add ${appName} account` : kind === 'rename' ? 'Rename account' : 'Disconnect account'
-  const action = kind === 'add' ? 'Continue to sign-in' : kind === 'rename' ? 'Save name' : 'Disconnect'
+  const title = plan ? 'Add a ChatGPT plan account' : kind === 'add' ? `Add ${appName} account` : kind === 'rename' ? 'Rename account' : deleting ? 'Delete account' : 'Disconnect account'
+  const action = kind === 'add' ? 'Continue to sign-in' : kind === 'rename' ? 'Save name' : deleting ? 'Delete account' : 'Disconnect'
 
   const submit = async (event) => {
     event.preventDefault()
-    if (busy || (!disconnecting && !label.trim())) return
+    if (busy || (!confirming && !label.trim())) return
     setBusy(true)
     setError(null)
     try {
@@ -192,14 +319,19 @@ export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
     <div className="dv-modal-backdrop dv-hm-stack dv-apps-editor-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget) close()
     }}>
-      <form className="dv-modal dv-apps-editor" data-confirm={disconnecting || undefined} role="dialog" aria-modal="true" aria-label={title} ref={panelRef} tabIndex={-1} onSubmit={submit}>
+      <form className="dv-modal dv-apps-editor" data-confirm={confirming || undefined} role="dialog" aria-modal="true" aria-label={title} ref={panelRef} tabIndex={-1} onSubmit={submit}>
         <div className="dv-modal-head">
           {screen && <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={close} disabled={busy}><CaretLeft /></button>}
           <h2 className="dv-modal-title">{title}</h2>
           {!screen && <button type="button" className="dv-modal-close" aria-label="Close" onClick={close} disabled={busy}><X size={14} /></button>}
         </div>
         {plan && <p className="dv-modal-hint">Name this Codex account so you can recognize it in RMA. Your existing sign-in stays separate.</p>}
-        {disconnecting ? (
+        {deleting ? (
+          <p className="dv-modal-hint">
+            Delete <b className="pv">{account.label}</b> and its sign-in from this machine? Its chats stay in RMA for you to read, but any still running stop and they can’t be continued.
+            {account.auth_kind === CHATGPT_PLAN && ' RMA’s access to its ChatGPT plan is revoked too.'}
+          </p>
+        ) : confirming ? (
           <p className="dv-modal-hint">
             Disconnect <b className="pv">{account.label}</b> from this machine? Its chats will need this account reconnected before they can resume.
           </p>
@@ -211,9 +343,9 @@ export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
         )}
         {error && <p className="dv-error" role="alert">{error}</p>}
         <div className="dv-actions">
-          {!screen && <button type="button" className="dv-act" ref={disconnecting ? initialFocus : null} onClick={close} disabled={busy}>Cancel</button>}
-          <button type="submit" className={`dv-act ${disconnecting ? 'dv-apps-danger' : 'dv-apps-primary'}`} disabled={busy || (!disconnecting && !label.trim())}>
-            {busy ? 'Saving…' : action}
+          {!screen && <button type="button" className="dv-act" ref={confirming ? initialFocus : null} onClick={close} disabled={busy}>Cancel</button>}
+          <button type="submit" className={`dv-act ${confirming ? 'dv-apps-danger' : 'dv-apps-primary'}`} disabled={busy || (!confirming && !label.trim())}>
+            {busy ? (deleting ? 'Deleting…' : 'Saving…') : action}
           </button>
         </div>
       </form>

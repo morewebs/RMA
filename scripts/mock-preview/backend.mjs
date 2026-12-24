@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
+import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -36,6 +37,7 @@ export const harnesses = [
 ].map(([id, name]) => ({
   id, name, available: true, enabled: true, signed_in: true, version: 'preview',
   app_accounts_supported: id === 'codex',
+  ...(id === 'codex' && { sign_in_methods: ['device_code', 'browser_oauth'] }),
   custom_endpoint_supported: id === 'claude',
   honors: { attachments: true, effort: true, model: true },
   permission_modes: [{ w: 'default', l: 'Default' }, { w: 'plan', l: 'Plan' }],
@@ -44,12 +46,17 @@ export const harnesses = [
 
 export function createMockBackend() {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
+  let appAccounts
+  let accountSignIn
+  let cloudSigningIn
   let recap, bots
+  const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
-  function reset(next = 'default') {
+  function reset(next = 'default', machine = undefined) {
     scenario = next
+    machineMcp.reset(machine)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
@@ -137,6 +144,13 @@ export function createMockBackend() {
     }
     automations = []
     acpApps = []
+    accountSignIn = null
+    cloudSigningIn = false
+    appAccounts = [
+      { id: 'work', label: 'Work', status: 'ready' },
+      { id: 'personal', label: 'Personal', status: 'ready', auth_kind: 'chatgpt_plan' },
+      { id: 'client', label: 'Client project', status: 'disconnected' },
+    ]
     appSettings = {
       opencode: { primary_path: 'opencode.json', settings: { model: 'openai/gpt-5', default_agent: 'build' } },
       pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
@@ -307,7 +321,8 @@ export function createMockBackend() {
       }
       if (path === '/__preview/reset' && method === 'POST') {
         if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
-        reset(body.scenario)
+        if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
+        reset(body.scenario, body.machine_mcp)
         return reply(res, { ok: true, scenario })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
@@ -341,9 +356,39 @@ export function createMockBackend() {
         }
         return reply(res, view)
       }
-      if (path === '/harnesses/codex/accounts' && method === 'GET') return reply(res, {
-        accounts: [{ id: 'work', label: 'Work', status: 'ready' }],
-      })
+      if (path === '/harnesses/codex/accounts' && method === 'GET') {
+        return reply(res, { accounts: appAccounts, actions: ['delete', 'reorder'] })
+      }
+      if (path === '/harnesses/codex/accounts' && method === 'POST') {
+        const account = { id: `account-${appAccounts.length + 1}-${Date.now()}`, label: body.label, status: 'disconnected' }
+        appAccounts = [...appAccounts, account]
+        return reply(res, { result: account })
+      }
+      if (path === '/harnesses/codex/accounts/order' && method === 'POST') {
+        appAccounts = body.accounts.map(id => appAccounts.find(account => account.id === id)).filter(Boolean)
+        return reply(res, { result: appAccounts })
+      }
+      const accountPath = path.match(/^\/harnesses\/codex\/accounts\/([^/]+)(\/.+)?$/)
+      if (accountPath) {
+        const [, id, action] = accountPath
+        const account = appAccounts.find(row => row.id === id)
+        const signIn = { run_id: 'preview-sign-in', running: true, method: body?.method ?? 'device_code',
+          lines: body?.method === 'browser_oauth'
+            ? ['https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=preview']
+            : ['https://auth.openai.com/codex/device', 'PREV-IEW1'] }
+        if (method === 'PATCH') {
+          if (body.label) account.label = body.label
+          if (body.disconnect) account.status = 'disconnected'
+          return reply(res, { result: account })
+        }
+        if (action === '/remove') {
+          appAccounts = appAccounts.filter(row => row.id !== id)
+          return reply(res, { result: { ...account, status: 'deleted' } })
+        }
+        if (action === '/signin') return reply(res, { result: (accountSignIn = signIn) })
+        if (action?.endsWith('/stop')) accountSignIn = { ...accountSignIn, running: false, lines: [], done: { ok: false, text: 'Sign-in cancelled.' } }
+        return reply(res, accountSignIn)
+      }
       if (path === '/app-usage') return reply(res, { accounts: [
         { app: 'codex', plan: 'Plus', credits: 0, windows: [
           { label: '5-hour limit', left: 92, reset: Date.now() + 7200000 },
@@ -396,6 +441,8 @@ export function createMockBackend() {
         res.writeHead(204)
         return res.end()
       }
+      const machineAnswer = machineMcp.handle(method, path, url.searchParams, body)
+      if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }
@@ -411,8 +458,16 @@ export function createMockBackend() {
         harnesses, sessions: [], presence: [], installable: [],
       }])
       if (path === '/cloud') return reply(res, scenario === 'cloud'
-        ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
-        : { state: 'signed-out' })
+        ? { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
+        : { state: cloudSigningIn ? 'signing_in' : 'signed_out' })
+      if (path === '/cloud/signin' && method === 'POST') {
+        cloudSigningIn = true
+        return reply(res, { authorize_url: 'https://auth.example.test/authorize?state=preview', opened: false })
+      }
+      if (path === '/cloud/signin/cancel' && method === 'POST') {
+        cloudSigningIn = false
+        return reply(res, { ok: true })
+      }
       if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
         const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)
         const now = Date.now() / 1000

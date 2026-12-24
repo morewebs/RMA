@@ -67,17 +67,25 @@ class Frame(
 /** Lines a page wrote (its console, its requests), kept until an agent reads them. */
 class Ring(private val max: Int) {
   private val lines = ArrayDeque<String>()
+  private var lost = 0L
+
+  /** Lines handed over once, and how many older ones had made room for them. */
+  class Taken(val lines: List<String>, val lost: Long)
 
   @Synchronized
   fun add(line: String) {
-    if (lines.size >= max) lines.removeFirst()
+    if (lines.size >= max) {
+      lines.removeFirst()
+      lost++
+    }
     lines.addLast(if (line.length > 2000) line.take(1999) + "…" else line)
   }
 
   @Synchronized
-  fun drain(): List<String> {
-    val out = lines.toList()
+  fun drain(): Taken {
+    val out = Taken(lines.toList(), lost)
     lines.clear()
+    lost = 0
     return out
   }
 }

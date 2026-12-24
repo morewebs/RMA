@@ -23,6 +23,7 @@ use crate::supervisor::SupervisorError;
 
 mod automations;
 mod endpoints;
+mod history;
 mod local;
 mod mcp_servers;
 mod native_chats;
@@ -30,6 +31,7 @@ mod projects;
 
 use automations::*;
 use endpoints::*;
+use history::*;
 use local::*;
 use mcp_servers::*;
 use projects::*;
@@ -200,6 +202,10 @@ enum Tier {
     /// copying the chat's events, and only a synced chat that runs here -
     /// the device that keeps its pictures.
     Read,
+    /// Tool calls from an agent on this computer's own MCP link: only the
+    /// gateway's device, only while the owner has Machine MCP on here. It
+    /// opens none of the other rows, and this computer need not be a machine.
+    MachineMcp,
 }
 
 /// What another of the user's devices may ask of this one. Cloud, daemon
@@ -215,7 +221,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (199)
+    // Machine tier (202)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -237,6 +243,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/harnesses/{id}/accounts", Tier::Machine),
     ("POST", "/harnesses/{id}/accounts", Tier::Machine),
     ("PATCH", "/harnesses/{id}/accounts/{account}", Tier::Machine),
+    ("POST", "/harnesses/{id}/accounts/order", Tier::Machine),
+    (
+        "POST",
+        "/harnesses/{id}/accounts/{account}/remove",
+        Tier::Machine,
+    ),
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/signin",
@@ -505,6 +517,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // Read tier (1)
     // A synced chat's pictures, for the devices that show it.
     ("GET", "/sessions/{id}/blobs/{sha}", Tier::Read),
+    // Machine MCP tier (3)
+    ("POST", "/machine-mcp/describe", Tier::MachineMcp),
+    ("POST", "/machine-mcp/call", Tier::MachineMcp),
+    ("POST", "/machine-mcp/cancel", Tier::MachineMcp),
 ];
 
 async fn peer_gate(
@@ -523,6 +539,13 @@ async fn peer_gate(
     };
     if *tier == Tier::Sync {
         return next.run(request).await;
+    }
+    if *tier == Tier::MachineMcp {
+        let origin = request.extensions().get::<crate::host::PeerOrigin>();
+        return match crate::features::machine_mcp::peer::refusal(&app, origin) {
+            Some(refusal) => refusal.into_response(),
+            None => next.run(request).await,
+        };
     }
     if *tier == Tier::Read {
         if !synced_here(&app, request.uri().path(), path) {
@@ -636,7 +659,6 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/files", get(get_files))
         .route("/sessions/{id}/mentions/{chat}", get(get_mentioned_chat))
         .route("/sessions/{id}/tools/gates", get(get_tool_gates))
-        .route("/sessions/{id}/tools/gates/wait", get(wait_tool_gates))
         .route(
             "/acp/harnesses",
             get(get_acp_harnesses).put(put_acp_harnesses),
@@ -674,6 +696,11 @@ fn api_routes() -> Router<Arc<App>> {
         .route(
             "/harnesses/{id}/accounts/{account}",
             axum::routing::patch(update_app_account),
+        )
+        .route("/harnesses/{id}/accounts/order", post(reorder_app_accounts))
+        .route(
+            "/harnesses/{id}/accounts/{account}/remove",
+            post(remove_app_account),
         )
         .route(
             "/harnesses/{id}/accounts/{account}/models",
@@ -932,14 +959,11 @@ async fn put_integration_mode(
     Json(body): Json<IntegrationModeBody>,
 ) -> Response {
     match app.supervisor.set_integration_level(body.integration_level) {
-        Ok(level) => {
-            app.gate_notify.notify_waiters();
-            Json(json!({
-                "integration_level": level,
-                "chat_app_switch": level.allows_app_switch(),
-            }))
-            .into_response()
-        }
+        Ok(level) => Json(json!({
+            "integration_level": level,
+            "chat_app_switch": level.allows_app_switch(),
+        }))
+        .into_response(),
         Err(err) => supervisor_error(err),
     }
 }
@@ -1243,7 +1267,13 @@ async fn sign_in_view(
         .sign_in_view(&id)
         .filter(|v| v.visible_to(peer.is_none()))
     {
-        Some(view) => Json(view).into_response(),
+        Some(mut view) => {
+            // This page returns to a server on this machine only.
+            if peer.is_some() {
+                view.page = None;
+            }
+            Json(view).into_response()
+        }
         None => error(StatusCode::NOT_FOUND, "no sign-in has been started"),
     }
 }
@@ -1415,7 +1445,8 @@ async fn list_app_accounts(
             if peer.is_some() {
                 accounts.retain(|account| account.auth_kind.is_none());
             }
-            Json(json!({ "accounts": accounts })).into_response()
+            // What this machine can do with them: a console may be newer.
+            Json(json!({ "accounts": accounts, "actions": ["delete", "reorder"] })).into_response()
         }
         Err(err) => supervisor_error(err),
     }
@@ -1472,6 +1503,50 @@ async fn update_app_account(
     })
 }
 
+#[derive(Deserialize)]
+struct ReorderAppAccountsBody {
+    request_id: String,
+    /// Account IDs, first to last. One that is left out keeps its place.
+    accounts: Vec<String>,
+}
+
+async fn reorder_app_accounts(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<ReorderAppAccountsBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        let mut accounts = app.supervisor.reorder_app_accounts(&id, &body.accounts)?;
+        if peer.is_some() {
+            accounts.retain(|account| account.auth_kind.is_none());
+        }
+        Ok(accounts)
+    })
+}
+
+#[derive(Deserialize)]
+struct RemoveAppAccountBody {
+    request_id: String,
+}
+
+/// Deletes an App account and its sign-in. Its chats stay readable.
+async fn remove_app_account(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<RemoveAppAccountBody>,
+) -> Response {
+    if peer.is_some() && app.supervisor.is_plan_account(&account) {
+        return error(StatusCode::NOT_FOUND, "App account does not exist.");
+    }
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let result = app.supervisor.delete_app_account(&id, &account).await;
+    app_account_mutation(&app, body.request_id, || result)
+}
+
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
@@ -1486,10 +1561,10 @@ async fn app_account_models(
     }
 }
 
-fn app_account_mutation(
+fn app_account_mutation<T: serde::Serialize>(
     app: &App,
     request_id: String,
-    perform: impl FnOnce() -> Result<crate::app_accounts::AppAccountView, SupervisorError>,
+    perform: impl FnOnce() -> Result<T, SupervisorError>,
 ) -> Response {
     let _guard = crate::supervisor::lock_recovering(&app.supervisor.account_mutations);
     if let Some(receipt) = app.supervisor.receipt(&request_id) {
@@ -2602,11 +2677,21 @@ async fn post_title(
     .await
 }
 
+/// Which messages a read of a chat is for; all that fit when it says nothing.
+#[derive(Deserialize, Default)]
+struct MentionQuery {
+    #[serde(default)]
+    tail: Option<usize>,
+    #[serde(default)]
+    before: Option<usize>,
+}
+
 /// The read-a-chat tool's call: a chat this one was pointed at, condensed.
 /// Local only - the MCP server runs on this machine.
 async fn get_mentioned_chat(
     State(app): State<Arc<App>>,
     AxumPath((id, chat)): AxumPath<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<MentionQuery>,
 ) -> Response {
     let Some(reader) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
@@ -2617,80 +2702,34 @@ async fn get_mentioned_chat(
             "Reading other chats is disabled in Direct mode.",
         );
     }
-    match app.supervisor.read_mentioned(&reader, &chat) {
+    let page = crate::supervisor::ReadPage {
+        tail: query.tail,
+        before: query.before,
+    };
+    match app.supervisor.read_mentioned(&reader, &chat, page) {
         Ok(text) => Json(json!({"text": text})).into_response(),
         Err(err) => supervisor_error(err),
     }
 }
 
-/// What a chat's MCP server lists beyond the tools every chat gets (see
-fn tool_gates_snapshot(app: &App, chat: &SessionId) -> (bool, bool, bool) {
-    let (team, sideways) = app.supervisor.team_gates(chat);
-    (app.browser_in_play(chat), team, sideways)
-}
-
-fn tool_gates_json(browser: bool, team: bool, sideways: bool) -> Value {
+/// What gates are open for this chat (read by its staged MCP server,
+/// `mcp_chat`): every browser tool once the chat has the browser in play,
+/// and the tools that manage workers once it has some. Both only ever turn
+/// on. The server reads them after each tool call, so a gate the user opens
+/// reaches a running chat then. Local only, like the tools themselves.
+async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let Some(chat) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let (team, sideways) = app.supervisor.team_gates(&chat);
     let mut gates = json!({
-        "browser": browser,
+        "browser": app.browser_in_play(&chat),
         "team": team,
     });
     if sideways {
         gates["sideways"] = json!(true);
     }
-    gates
-}
-
-/// What gates are open for this chat (read by its staged MCP server,
-/// `mcp_chat`): every browser tool once the chat has the browser in play,
-/// and the tools that manage workers once it has some. Both only ever turn
-/// on. Local only, like the tools themselves.
-async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
-    let Some(chat) = SessionId::parse(&id) else {
-        return error(StatusCode::BAD_REQUEST, "bad session id");
-    };
-    let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-    Json(tool_gates_json(browser, team, sideways)).into_response()
-}
-
-#[derive(Deserialize, Default)]
-struct WaitGatesQuery {
-    #[serde(default)]
-    browser: bool,
-    #[serde(default)]
-    team: bool,
-    #[serde(default)]
-    sideways: bool,
-}
-
-/// Long-poll for staged `mcp-chat`: returns immediately when any gate opened
-/// past the client's last snapshot, otherwise waits on `gate_notify` (bounded
-/// at 25s) so sharing a browser tab or toggling `agent_tabs` reaches a running
-/// chat without timer polling.
-async fn wait_tool_gates(
-    State(app): State<Arc<App>>,
-    AxumPath(id): AxumPath<String>,
-    axum::extract::Query(seen): axum::extract::Query<WaitGatesQuery>,
-) -> Response {
-    let Some(chat) = SessionId::parse(&id) else {
-        return error(StatusCode::BAD_REQUEST, "bad session id");
-    };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
-    loop {
-        let notified = app.gate_notify.notified();
-        let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-        let changed =
-            (browser && !seen.browser) || (team && !seen.team) || (sideways && !seen.sideways);
-        if changed {
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        }
-        let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now()) else {
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        };
-        if tokio::time::timeout(remaining, notified).await.is_err() {
-            let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
-            return Json(tool_gates_json(browser, team, sideways)).into_response();
-        }
-    }
+    Json(gates).into_response()
 }
 
 async fn install_harness(

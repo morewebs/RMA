@@ -14,6 +14,7 @@
 pub mod adblock;
 pub mod devices;
 pub mod import;
+mod reading;
 pub mod routes;
 pub mod store;
 pub mod sync;
@@ -50,6 +51,10 @@ const PAUSE_IDLE: Duration = Duration::from_secs(15 * 60);
 /// A title arriving this long after a visit was recorded still names it.
 const TITLE_WINDOW: Duration = Duration::from_secs(60);
 
+/// How long the browser has to answer.
+const ANSWER_WAIT: Duration = Duration::from_secs(45);
+const STALE_CURSOR: &str = "That snapshot is no longer kept: the tab shows another page, or it was taken too long ago. Call browser_snapshot without a cursor.";
+
 struct Link {
     send: Sender,
     engine: String,
@@ -84,6 +89,8 @@ pub struct BrowserService {
     current: Mutex<HashMap<String, String>>,
     downloads: Mutex<Vec<DownloadInfo>>,
     recorded: Mutex<HashMap<String, Recorded>>,
+    /// What agents have still to read of the pages they opened.
+    reading: Mutex<reading::Reading>,
     pub store: Mutex<store::BrowserStore>,
     /// The tabs open on the user's other devices, as they last said.
     pub devices: Mutex<devices::Devices>,
@@ -113,6 +120,7 @@ impl BrowserService {
             current: Mutex::new(HashMap::new()),
             downloads: Mutex::new(Vec::new()),
             recorded: Mutex::new(HashMap::new()),
+            reading: Mutex::default(),
             store: Mutex::new(store::BrowserStore::open(data_dir)),
             devices: Mutex::new(devices::Devices::open(&data_dir.join("browser"))),
             adblock: adblock::Keeper::new(data_dir),
@@ -155,6 +163,7 @@ impl BrowserService {
         *lock(&self.link) = None;
         lock(&self.tabs).clear();
         lock(&self.leases).clear();
+        lock(&self.reading).clear();
         for (_, waiting) in lock(&self.pending).drain() {
             let _ = waiting.send(Err("the browser closed".into()));
         }
@@ -174,6 +183,7 @@ impl BrowserService {
                 }
                 lock(&self.tabs).clear();
                 lock(&self.leases).clear();
+                lock(&self.reading).clear();
                 *lock(&self.link) = Some(Link { send, engine, caps });
                 // A new browser knows nothing of ad blocking yet.
                 self.adblock.hello();
@@ -188,6 +198,7 @@ impl BrowserService {
             }
             FromHost::Tab { tab } => {
                 self.remember_visit(&tab);
+                lock(&self.reading).moved(&tab.id, &tab.url);
                 let mut tabs = lock(&self.tabs);
                 match tabs.iter_mut().find(|t| t.id == tab.id) {
                     Some(known) => *known = tab,
@@ -198,6 +209,7 @@ impl BrowserService {
                 lock(&self.tabs).retain(|t| t.id != tab);
                 lock(&self.leases).remove(&tab);
                 lock(&self.recorded).remove(&tab);
+                lock(&self.reading).closed(&tab);
                 lock(&self.current).retain(|_, t| *t != tab);
             }
             FromHost::Download { download } => {
@@ -434,8 +446,8 @@ impl BrowserService {
     async fn run(&self, chat: &Chat, name: &str, args: &Value) -> Result<Value, String> {
         let asked = name;
         let (name, args) = tools::current_name(name, args);
-        let args = &args;
         let tool = tools::find(name).ok_or_else(|| format!("no browser tool named {asked}"))?;
+        let args = &tools::checked(name, &args, name != asked)?;
         if !self.connected() {
             return Err(NO_BROWSER.into());
         }
@@ -500,10 +512,6 @@ impl BrowserService {
             }
             _ => {}
         }
-        let cursor = match args.get("cursor").filter(|_| name == "browser_snapshot") {
-            None => None,
-            Some(value) => Some(value.as_str().ok_or("'cursor' must be a string")?),
-        };
         let tab = self.resolve_tab(&chat.id, args.get("tab").and_then(Value::as_str))?;
         lock(&self.current).insert(chat.id.clone(), tab.clone());
         if !tool.reads {
@@ -513,26 +521,151 @@ impl BrowserService {
                 lease.last = Instant::now();
             }
         }
+        match name {
+            "browser_snapshot" => return self.snapshot(chat, &tab, args).await,
+            "browser_logs" => return self.logs(chat, &tab, args).await,
+            _ => {}
+        }
         let mut call = tools::to_call(name, args, tab.clone())?;
         if let Call::Upload { paths, .. } = &mut call {
             *paths = inside_workspace(chat.workspace.as_deref(), paths)?;
         }
         let wait = match &call {
             Call::Wait { ms, .. } => Duration::from_millis(ms.unwrap_or(30_000) + 5_000),
-            _ => Duration::from_secs(45),
+            _ => ANSWER_WAIT,
         };
         let answer = self.call(call, wait).await?;
-        self.result(name, &tab, &answer, cursor)
+        self.result(name, &tab, &answer)
     }
 
-    /// The browser's answer as the agent reads it.
-    fn result(
-        &self,
-        name: &str,
-        tab: &str,
-        answer: &Value,
-        cursor: Option<&str>,
-    ) -> Result<Value, String> {
+    /// A page, one part of it, or the lines of it with some text, 8,000
+    /// bytes at a time. A long one is kept as it was, so a page that keeps
+    /// changing can still be read to its end; the answer says when it did.
+    async fn snapshot(&self, chat: &Chat, tab: &str, args: &Value) -> Result<Value, String> {
+        let cursor = args
+            .get("cursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.trim().is_empty());
+        let kept = cursor.and_then(|c| lock(&self.reading).snapshot(&chat.id, tab, c));
+        let mut call = tools::to_call("browser_snapshot", args, tab.to_string())?;
+        if let (Some(kept), Call::Snapshot { target, .. }) = (&kept, &mut call) {
+            target.clone_from(&kept.target);
+        }
+        let of = match &call {
+            Call::Snapshot { target, .. } => target.clone(),
+            _ => None,
+        };
+        let live = self.call(call, ANSWER_WAIT).await;
+        let field = |answer: &Value, key: &str| {
+            let text = answer.get(key).and_then(Value::as_str);
+            text.unwrap_or("").to_string()
+        };
+        if let (Some(kept), Some(cursor)) = (kept, cursor) {
+            let mut note = None;
+            let header = match &live {
+                Ok(answer) => {
+                    if !kept.is_of(&field(answer, "url")) {
+                        return Err(STALE_CURSOR.into());
+                    }
+                    if reading::digest(&[&field(answer, "text")]) != kept.raw {
+                        note = Some(
+                            "The page has changed since this snapshot was taken. This is the rest of it as it was; take a new one before acting on a ref.",
+                        );
+                    }
+                    self.answer_header(tab, answer)
+                }
+                Err(_) => {
+                    note = Some(
+                        "The page could not be read again. This is the rest of the snapshot as it was.",
+                    );
+                    self.header_for(tab)
+                }
+            };
+            let page = kept.page(Some(cursor)).ok_or(STALE_CURSOR)?;
+            return Ok(snapshot_answer(&header, note, page));
+        }
+        let answer = live?;
+        let raw = field(&answer, "text");
+        let find = args
+            .get("find")
+            .and_then(Value::as_str)
+            .filter(|f| !f.trim().is_empty());
+        let (text, note) = match find {
+            None => (raw.clone(), None),
+            Some(find) => {
+                let (lines, found) = reading::find(&raw, find);
+                let what = json!(find.trim());
+                if found == 0 {
+                    return Ok(tools::text_result(format!(
+                        "{}\nNo line of the page has {what}. It may be in a part that is not loaded or shown yet.",
+                        self.answer_header(tab, &answer)
+                    )));
+                }
+                let lines_word = if found == 1 { "line has" } else { "lines have" };
+                (
+                    lines,
+                    Some(format!(
+                        "{found} {lines_word} {what}, each under what it sits in:"
+                    )),
+                )
+            }
+        };
+        let kept = reading::Kept::new(&chat.id, tab, &field(&answer, "url"), of, &raw, text);
+        // A cursor that is no longer kept still goes on where nothing changed.
+        let page = kept.page(cursor).ok_or(STALE_CURSOR)?;
+        let result = snapshot_answer(&self.answer_header(tab, &answer), note.as_deref(), page);
+        if kept.page(cursor).is_some_and(|(_, next)| next.is_some()) {
+            lock(&self.reading).keep_snapshot(kept);
+        }
+        Ok(result)
+    }
+
+    /// What the page wrote to its console or asked of the network since the
+    /// chat last read it, problems first. Lines that do not fit wait here.
+    async fn logs(&self, chat: &Chat, tab: &str, args: &Value) -> Result<Value, String> {
+        let kind = args.get("kind").and_then(Value::as_str).unwrap_or("");
+        let filter = match args.get("filter").and_then(Value::as_str) {
+            Some("errors") => reading::Filter::Errors,
+            Some("all") => reading::Filter::All,
+            _ => reading::Filter::Sorted,
+        };
+        let call = tools::to_call("browser_logs", args, tab.to_string())?;
+        let answer = self.call(call, ANSWER_WAIT).await?;
+        let lines: Vec<&str> = answer
+            .get("lines")
+            .and_then(Value::as_array)
+            .map(|lines| lines.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let lost = answer.get("lost").and_then(Value::as_u64).unwrap_or(0);
+        let key = reading::LogKey {
+            chat: chat.id.clone(),
+            tab: tab.to_string(),
+            kind: kind.to_string(),
+        };
+        let page = {
+            let mut reading = lock(&self.reading);
+            reading.take_in(&key, &lines, lost);
+            reading.read_logs(&key, filter, MAX_TOOL_OUTPUT_BYTES)
+        };
+        let mut out = self.answer_header(tab, &answer);
+        for note in page.notes(filter) {
+            out.push('\n');
+            out.push_str(&note);
+        }
+        out.push('\n');
+        if !page.text.is_empty() {
+            out.push_str(&tools::untrusted(&page.text));
+        } else if filter == reading::Filter::Errors {
+            out.push_str("No new problems since the last read.");
+        } else {
+            out.push_str("Nothing new since the last read.");
+        }
+        Ok(tools::text_result(out))
+    }
+
+    /// An answer's first lines: which tab, where it is, and what the browser
+    /// has to say about it.
+    fn answer_header(&self, tab: &str, answer: &Value) -> String {
         let mut header = match (
             answer.get("url").and_then(Value::as_str),
             answer.get("title").and_then(Value::as_str),
@@ -544,39 +677,18 @@ impl BrowserService {
             header.push('\n');
             header.push_str(note);
         }
+        header
+    }
+
+    /// The browser's answer as the agent reads it.
+    fn result(&self, name: &str, tab: &str, answer: &Value) -> Result<Value, String> {
+        let header = self.answer_header(tab, answer);
         let field = |k: &str| answer.get(k).and_then(Value::as_str).unwrap_or("");
         Ok(match name {
-            "browser_snapshot" => {
-                let (text, next) = tools::snapshot_page(tab, field("url"), field("text"), cursor)?;
-                let mut result = format!("{header}\n{}", tools::untrusted(text));
-                if let Some(next) = next {
-                    result.push_str(&format!("\nNext snapshot cursor: {next}"));
-                }
-                tools::text_result(result)
-            }
             "browser_screenshot" => json!({"content": [
                 {"type": "text", "text": header},
                 {"type": "image", "data": field("data"), "mimeType": answer.get("mime").and_then(Value::as_str).unwrap_or("image/jpeg")},
             ]}),
-            "browser_logs" => {
-                let lines = answer
-                    .get("lines")
-                    .and_then(Value::as_array)
-                    .map(|l| {
-                        l.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default();
-                let body = if lines.is_empty() {
-                    "Nothing new since the last read.".to_string()
-                } else {
-                    let bounded = cap_tool_output(&lines, MAX_TOOL_OUTPUT_BYTES, "browser_logs");
-                    tools::untrusted(&bounded)
-                };
-                tools::text_result(format!("{header}\n{body}"))
-            }
             "browser_evaluate" => {
                 let shown = match answer.get("result") {
                     Some(Value::String(s)) => s.clone(),
@@ -840,6 +952,24 @@ pub fn start_sweeper(app: &Arc<crate::app::App>) {
             app.browser.sweep();
         }
     });
+}
+
+fn snapshot_answer(
+    header: &str,
+    note: Option<&str>,
+    (text, next): (&str, Option<String>),
+) -> Value {
+    let mut out = header.to_string();
+    if let Some(note) = note {
+        out.push('\n');
+        out.push_str(note);
+    }
+    out.push('\n');
+    out.push_str(&tools::untrusted(text));
+    if let Some(next) = next {
+        out.push_str(&format!("\nNext snapshot cursor: {next}"));
+    }
+    tools::text_result(out)
 }
 
 /// Maximum UTF-8 bytes returned by `browser_logs` or `browser_evaluate`
@@ -1130,23 +1260,172 @@ mod tests {
         assert_eq!(tabs_note_text(None, &[]), None);
     }
 
+    /// A browser that answers every call with what `page` says, and one chat.
+    fn answering(
+        page: impl Fn(&Call) -> Result<Value, String> + Send + Sync + 'static,
+    ) -> (tempfile::TempDir, Arc<BrowserService>, Chat) {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Arc::new(BrowserService::new(dir.path()));
+        let weak = Arc::downgrade(&service);
+        service.connect(Arc::new(move |m: ToHost| {
+            let (ok, error) = match page(&m.call) {
+                Ok(answer) => (Some(answer), None),
+                Err(error) => (None, Some(error)),
+            };
+            if let Some(service) = weak.upgrade() {
+                service.receive(FromHost::Reply {
+                    id: m.id,
+                    ok,
+                    error,
+                });
+            }
+        }));
+        service.receive(FromHost::Hello {
+            engine: "test".into(),
+            caps: Caps::default(),
+        });
+        service.receive(tab("1", "https://a.test/", "One", false));
+        let chat = Chat {
+            id: "c1".into(),
+            title: "A chat".into(),
+            workspace: None,
+        };
+        (dir, service, chat)
+    }
+
+    fn said(result: &Value) -> String {
+        result["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_changing_is_read_to_its_end_and_says_so() {
+        let reads = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&reads);
+        let (_dir, service, chat) = answering(move |_| {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            let lines: String = (0..900).map(|l| format!("- text: line {l:03}\n")).collect();
+            Ok(
+                json!({"url": "https://a.test/", "title": "One", "text": format!("{lines}- text: clock {n}")}),
+            )
+        });
+        let mut cursor: Option<String> = None;
+        let mut read = String::new();
+        for page in 0.. {
+            assert!(page < 10, "it never ends");
+            let args = cursor
+                .as_ref()
+                .map_or(json!({}), |cursor| json!({"cursor": cursor}));
+            let text = said(&service.run_tool(&chat, "browser_snapshot", &args).await);
+            assert_eq!(text.contains("has changed since"), page > 0, "{text}");
+            read.push_str(&text);
+            cursor = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Next snapshot cursor: "))
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        for line in 0..900 {
+            assert!(read.contains(&format!("line {line:03}\n")), "{line}");
+        }
+        assert!(read.contains("clock 0"), "one snapshot all the way");
+        // Another address ends it.
+        let text = said(
+            &service
+                .run_tool(&chat, "browser_snapshot", &json!({}))
+                .await,
+        );
+        let cursor = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Next snapshot cursor: "))
+            .unwrap();
+        service.receive(tab("1", "https://a.test/next", "Two", false));
+        let gone = service
+            .run_tool(&chat, "browser_snapshot", &json!({"cursor": cursor}))
+            .await;
+        assert_eq!(gone["isError"], true, "{gone}");
+        assert!(said(&gone).contains("without a cursor"), "{gone}");
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_reads_one_element_or_finds_text() {
+        let (_dir, service, chat) = answering(|call| {
+            let Call::Snapshot { target, .. } = call else {
+                return Err("only snapshots".into());
+            };
+            let text = match target.as_deref() {
+                Some("e4") => "- table [ref=e4]\n  - row",
+                Some(_) => return Err("e9 is not on the page any more; take a new snapshot".into()),
+                None => {
+                    "- main [ref=e1]\n  - button \"Save\" [ref=e2]\n  - button \"Close\" [ref=e3]"
+                }
+            };
+            Ok(json!({"url": "https://a.test/", "title": "One", "text": text}))
+        });
+        let run = |args: Value| {
+            let (service, chat) = (Arc::clone(&service), &chat);
+            async move { service.run_tool(chat, "browser_snapshot", &args).await }
+        };
+        assert!(said(&run(json!({"ref": "e4"})).await).contains("table [ref=e4]"));
+        assert_eq!(run(json!({"ref": "e9"})).await["isError"], true);
+        let found = said(&run(json!({"find": "save"})).await);
+        assert!(found.contains("1 line has \"save\""), "{found}");
+        assert!(found.contains("- main [ref=e1]\n  - button \"Save\" [ref=e2]"));
+        assert!(!found.contains("Close"), "{found}");
+        assert!(said(&run(json!({"find": "print"})).await).contains("No line"));
+    }
+
+    #[tokio::test]
+    async fn logs_past_one_answer_wait_for_the_next() {
+        let given = AtomicBool::new(false);
+        let (_dir, service, chat) = answering(move |_| {
+            let lines: Vec<String> = if given.swap(true, Ordering::SeqCst) {
+                Vec::new()
+            } else {
+                (0..300)
+                    .map(|n| format!("[log] {n:03} {}", "🍀".repeat(40)))
+                    .chain(["[error] the last one".to_string()])
+                    .collect()
+            };
+            Ok(json!({"lines": lines, "lost": 2}))
+        });
+        let args = json!({"kind": "console"});
+        let first = said(&service.run_tool(&chat, "browser_logs", &args).await);
+        assert!(
+            first.len() <= MAX_TOOL_OUTPUT_BYTES + 600,
+            "{}",
+            first.len()
+        );
+        assert!(first.contains("<page>\n[error] the last one\n"), "{first}");
+        assert!(first.contains("2 older lines were lost"), "{first}");
+        assert!(first.contains("lines remain"), "{first}");
+        let mut all = first;
+        while all.contains("lines remain") {
+            all = all.replace("lines remain", "");
+            all.push_str(&said(&service.run_tool(&chat, "browser_logs", &args).await));
+        }
+        for n in 0..300 {
+            assert!(all.contains(&format!("[log] {n:03} ")), "{n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guessed_argument_never_reaches_the_browser() {
+        let (_dir, service, chat) = answering(|call| Err(format!("reached: {call:?}")));
+        let result = service
+            .run_tool(&chat, "browser_scroll", &json!({"direction": "down"}))
+            .await;
+        assert_eq!(result["isError"], true);
+        assert!(said(&result).contains("browser_scroll takes"), "{result}");
+    }
+
     #[test]
-    fn browser_logs_and_evaluate_outputs_are_bounded_utf8() {
+    fn evaluate_output_is_bounded_utf8() {
         let (_dir, service, _) = service();
         let big = "line 🍀\n".repeat(4_000);
-        let logs = service
-            .result("browser_logs", "1", &json!({"lines": [big.clone()]}), None)
-            .unwrap();
-        let logs_text = logs["content"][0]["text"].as_str().unwrap();
-        assert!(
-            logs_text.len() <= MAX_TOOL_OUTPUT_BYTES + 512,
-            "{}",
-            logs_text.len()
-        );
-        assert!(logs_text.contains("browser_logs output truncated"));
-
         let eval = service
-            .result("browser_evaluate", "1", &json!({"result": big}), None)
+            .result("browser_evaluate", "1", &json!({"result": big}))
             .unwrap();
         let eval_text = eval["content"][0]["text"].as_str().unwrap();
         assert!(

@@ -38,15 +38,17 @@ mod attention;
 mod carry;
 mod composer;
 mod guards;
+mod reading;
 mod switch_harness;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
+pub use reading::ReadPage;
 mod team;
 mod tell;
-pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
+pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
 pub(crate) use tell::{Message, Told, Wake};
 
 /// Store conflicts surface as their own shape, not a generic store error.
@@ -772,6 +774,17 @@ impl Supervisor {
             .expect("registry lock")
             .backend(id)
             .cloned()
+    }
+
+    /// The version the last probe of this harness found; starts nothing.
+    pub(crate) fn harness_version(&self, id: &str) -> Option<String> {
+        self.registry
+            .read()
+            .expect("registry lock")
+            .harnesses()
+            .into_iter()
+            .find(|h| h.id == id)?
+            .version
     }
 
     /// Whether the harness slot is fixture-backed (e2e injection) - its
@@ -1529,17 +1542,31 @@ impl Supervisor {
             // stop that lands before the reaper reaches its wait still
             // takes effect.
             let stop = reaper_run.stopped();
+            // Codex's server outlives the sign-in it runs, so its answer
+            // settles this one, not its exit.
+            let in_browser = method == Some(crate::signin::CodexSignInMethod::BrowserOauth);
             let timeout = if method.is_some() {
                 crate::signin::codex_timeout()
             } else {
                 crate::signin::timeout()
             };
             tokio::select! {
+                signed_in = reaper_run.codex_finished(), if in_browser => {
+                    openremote_harness::kill_tree(&mut child).await;
+                    if signed_in {
+                        supervisor.swap_in_fresh_registry().await;
+                    }
+                    reaper_run.finish_managed(if signed_in {
+                        Ok(())
+                    } else {
+                        Err(crate::signin::CodexSignInMethod::BrowserOauth.failure())
+                    });
+                }
                 _ = reaper_run.device_fallback(), if method == Some(crate::signin::CodexSignInMethod::DeviceCode) => {
                     let _ = child.kill().await;
                     reaper_run.finish_managed(Err(crate::signin::CodexSignInMethod::DeviceCode.failure()));
                 }
-                status = child.wait() => {
+                status = child.wait(), if !in_browser => {
                     if let Some(method) = method {
                         let result = if status.is_ok_and(|status| status.success()) {
                             supervisor.swap_in_fresh_registry().await;
@@ -1559,7 +1586,7 @@ impl Supervisor {
                     }
                 }
                 _ = stop => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     if method.is_some() {
                         reaper_run.finish_managed(Err("Sign-in cancelled.".into()));
                     } else {
@@ -3109,7 +3136,7 @@ impl Supervisor {
             .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
-        match verdict {
+        let sent = match verdict {
             slash::Verdict::Driver { action, args } => {
                 self.run_command_turn(id, entry, action, &args).await
             }
@@ -3117,7 +3144,11 @@ impl Supervisor {
                 self.send_prompt_text(id, entry, text, origin, pictures, held)
                     .await
             }
+        };
+        if steering && sent.is_ok() {
+            self.end_waits_of(id);
         }
+        sent
     }
 
     /// How a message that starts with one of its App's own commands runs
@@ -5008,6 +5039,7 @@ impl Supervisor {
             });
             self.emit_queue(id, queue, session.queue_paused)?;
         }
+        self.wake_waits_of(id);
         self.drain_queue(id).await?;
         self.session(id)
     }
@@ -5317,10 +5349,9 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(
-                queue.drain(..reports).collect(),
-                self.team_settings().compact_tools,
-            )
+            team::one_turn_of(queue.drain(..reports).collect(), &|origin| {
+                self.whole_report(&origin.chat, origin.message)
+            })
         } else {
             queue.remove(0)
         };
@@ -5539,7 +5570,20 @@ impl Supervisor {
         id: &SessionId,
         event: DriverEvent,
     ) -> Result<(), SupervisorError> {
+        // A subagent's words show in the chat like its own agent's, and say
+        // nothing about what that agent has read.
+        let event = match event {
+            DriverEvent::OfSubagent(event) => *event,
+            event => {
+                if event.is_words() {
+                    self.own_words(id);
+                }
+                event
+            }
+        };
         match event {
+            // Unwrapped above, and never one in another.
+            DriverEvent::OfSubagent(_) => {}
             DriverEvent::Initialized {
                 session_ref,
                 model,
@@ -5682,6 +5726,7 @@ impl Supervisor {
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
+                let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5694,6 +5739,9 @@ impl Supervisor {
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
+                if own {
+                    self.own_call_ended(id);
+                }
             }
             DriverEvent::ApprovalRequested { approval } => {
                 // The driver built the spec with the harness's own words.
@@ -5773,6 +5821,7 @@ impl Supervisor {
                     payloads.extend(self.hold_payload(id));
                 }
                 self.emit_all(id, payloads)?;
+                self.steers_over(id);
                 self.spawn_post_turn_snapshot(*id, turn);
             }
             DriverEvent::ContextUsed { used, window } => {

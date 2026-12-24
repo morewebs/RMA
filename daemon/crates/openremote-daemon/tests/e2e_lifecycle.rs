@@ -289,8 +289,9 @@ async fn the_daemons_exit_sweep_takes_the_serve_child_with_it() {
     )
     .await;
 
-    let before = fixture_agent_pids().await;
-    assert!(!before.is_empty(), "the opencode serve child is running");
+    // This daemon's own children: another test's run beside it.
+    let children = harness_children(child.id());
+    assert!(!children.is_empty(), "the opencode serve child is running");
 
     // The shell's death: close the daemon's stdin. The watchdog fires,
     // the sweep runs, the daemon exits 0 - and the serve child goes with
@@ -305,13 +306,19 @@ async fn the_daemons_exit_sweep_takes_the_serve_child_with_it() {
     // The sweep is bounded but real; give it the window and then some.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let after = fixture_agent_pids().await;
-        if after.is_empty() || tokio::time::Instant::now() >= deadline {
-            assert!(
-                after.is_empty(),
-                "the serve child outlived the daemon - the orphan F3 names; still running: {after:?}"
-            );
+        let left: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&pid| pid_alive(pid))
+            .collect();
+        if left.is_empty() {
             break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            left.iter().for_each(|&pid| stop_pid(pid));
+            panic!(
+                "the serve child outlived the daemon - the orphan F3 names; still running: {left:?}"
+            );
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
@@ -486,47 +493,6 @@ fn stop_pid(pid: u32) {
             .args(["-9", &pid.to_string()])
             .output()
     };
-}
-
-/// The fixture-agent processes running right now, as PIDs. Windows
-/// tasklist speaks CSV; elsewhere pgrep lists them (exit 1 when none
-/// match, which output() still returns) - the CI runners carry both.
-async fn fixture_agent_pids() -> Vec<String> {
-    let name = if cfg!(windows) {
-        "fixture-agent.exe"
-    } else {
-        "fixture-agent"
-    };
-    let output = if cfg!(windows) {
-        std::process::Command::new("tasklist")
-            .args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"])
-            .output()
-            .expect("tasklist runs")
-    } else {
-        std::process::Command::new("pgrep")
-            .arg("-f")
-            .arg(name)
-            .output()
-            .expect("pgrep runs")
-    };
-    let text = String::from_utf8_lossy(&output.stdout).to_string();
-    if cfg!(windows) {
-        text.lines()
-            .filter(|line| line.contains(&format!("\"{name}\"")))
-            .filter_map(|line| {
-                // CSV: "name","pid",...
-                line.split(',')
-                    .nth(1)
-                    .map(|pid| pid.trim_matches('"').to_string())
-            })
-            .collect()
-    } else {
-        // One PID per line, nothing to parse out.
-        text.lines()
-            .map(|line| line.trim().to_string())
-            .filter(|pid| !pid.is_empty())
-            .collect()
-    }
 }
 
 /// A chat stopped before its first message has no conversation to go back

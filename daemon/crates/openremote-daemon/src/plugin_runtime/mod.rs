@@ -26,6 +26,7 @@ pub mod install;
 pub mod js;
 pub mod manifest;
 pub mod process;
+pub mod results;
 pub mod routes;
 pub mod scope;
 pub mod settings;
@@ -37,8 +38,8 @@ use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use openremote_core::{
-    InstalledPlugin, PluginPower, PluginRuntime as Runtime, PluginScope, ProjectId, SessionId,
-    Store, ToolContribution,
+    InstalledPlugin, PluginPower, PluginRuntime as Runtime, PluginScope, ProjectId, Session,
+    SessionId, Store, ToolContribution,
 };
 use serde_json::{Map, Value, json};
 
@@ -60,6 +61,8 @@ pub struct ChatInfo {
     /// worktree's, say) can start it like the asking one.
     pub harness: String,
     pub model: Option<String>,
+    /// Whether its App loads a tool's definition only when it needs it.
+    pub tools_on_demand: bool,
 }
 
 /// An installed plugin at work, and its folder.
@@ -390,9 +393,44 @@ impl PluginRuntime {
     }
 
     /// The same tools as an App that sends every listed tool with every
-    /// request is shown them: in short once they are many.
-    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
-        catalog::listing(self.full_tool_listing(workspace, harness))
+    /// request is shown them: in short once they are many, and only the first
+    /// of very many unless the App loads them `on_demand`.
+    pub fn tool_listing(
+        &self,
+        workspace: Option<&Path>,
+        harness: &str,
+        on_demand: bool,
+    ) -> Vec<Value> {
+        catalog::listing(self.full_tool_listing(workspace, harness), on_demand)
+    }
+
+    /// Whether a chat's App loads tool definitions only when it needs them.
+    /// Claude Code does, depending on its version, model and endpoint; where
+    /// that is not known, and in the other Apps, every one goes with every
+    /// request.
+    pub fn loads_tools_on_demand(&self, session: &Session) -> bool {
+        if session.harness != "claude" {
+            return false;
+        }
+        let version = self
+            .supervisor
+            .upgrade()
+            .and_then(|s| s.harness_version(&session.harness));
+        // The endpoint a start of this chat gets, the machine's default
+        // included. Nothing is known of one that cannot be read.
+        let endpoint = lock_recovering(&self.store)
+            .resolve_model_endpoint(&session.harness, session.endpoint_id.as_deref());
+        endpoint.is_ok_and(|endpoint| {
+            let endpoint = endpoint.as_ref();
+            openremote_claude::config::loads_tools_on_demand(
+                version.as_deref(),
+                session
+                    .model
+                    .as_deref()
+                    .or_else(|| endpoint?.default_model.as_deref()),
+                endpoint.map(|e| e.base_url.as_str()),
+            )
+        })
     }
 
     /// Both metadata and execution use the same enabled, scoped tool.
@@ -424,8 +462,14 @@ impl PluginRuntime {
     }
 
     pub fn describe_tool(&self, chat: &ChatInfo, arguments: &Value) -> Value {
-        let Some(name) = arguments.get("name").and_then(Value::as_str) else {
-            return error_result("plugin_tool_info needs the full plugin tool name.");
+        let all = self.full_tool_listing(chat.workspace.as_deref(), &chat.harness);
+        let left_out = catalog::left_out(&all, chat.tools_on_demand);
+        let named = arguments.get("name").and_then(Value::as_str);
+        let Some(name) = named.filter(|name| !name.trim().is_empty()) else {
+            if left_out.is_empty() {
+                return error_result("plugin_tool_info needs the full plugin tool name.");
+            }
+            return catalog::names(left_out);
         };
         let cursor = match arguments.get("cursor") {
             None => None,
@@ -435,7 +479,13 @@ impl PluginRuntime {
         match self.visible_tool(chat, name) {
             Ok((active, tool)) => {
                 let definition = tool_definition(&chat.harness, &active.plugin.name, &tool);
-                catalog::details(&definition, cursor)
+                let mut details = catalog::details(&definition, cursor);
+                if left_out.iter().any(|tool| tool["name"] == name) {
+                    if let Some(content) = details["content"].as_array_mut() {
+                        content.push(json!({"type": "text", "text": catalog::NOT_LISTED}));
+                    }
+                }
+                details
             }
             Err(error) => error_result(&error),
         }
@@ -444,6 +494,11 @@ impl PluginRuntime {
     /// Run one of a chat's plugin tools. Always answers an MCP tool
     /// result: a refusal is an error the agent reads.
     pub async fn call_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
+        let result = self.run_tool(chat, name, arguments).await;
+        results::bounded(result, &results::folder(&self.data_dir, &chat.id), name)
+    }
+
+    async fn run_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
         let active = match self.visible_tool(chat, name) {
             Ok((active, _)) => active,
             Err(error) => return error_result(&error),
@@ -776,7 +831,9 @@ pub fn error_result(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openremote_core::{PluginContributions, PluginSource, ToolContribution};
+    use openremote_core::{
+        EndpointAuthKind, ModelEndpoint, PluginContributions, PluginSource, ToolContribution,
+    };
 
     /// A data dir whose store holds one installed process plugin, its folder
     /// with `openremote.json` and a program file.
@@ -887,17 +944,76 @@ mod tests {
             PluginScope::Machine,
             program(),
         );
-        let listed = runtime.tool_listing(None, "claude");
+        let listed = runtime.tool_listing(None, "claude", true);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["name"], "tools__t");
-        let grok = runtime.tool_listing(None, "grok");
+        let grok = runtime.tool_listing(None, "grok", false);
         assert_eq!(grok[0]["name"], "tools-t");
         let (_data, runtime, _) = installed(
             vec![PluginPower::RunPrograms],
             PluginScope::Machine,
             program(),
         );
-        assert!(runtime.tool_listing(None, "claude").is_empty());
+        assert!(runtime.tool_listing(None, "claude", true).is_empty());
+    }
+
+    /// What Claude Code itself decides is tested beside
+    /// `loads_tools_on_demand` in its crate: this is what it is asked about.
+    #[tokio::test]
+    async fn on_demand_follows_the_version_found_and_the_chats_endpoint() {
+        let endpoint = |id: &str, base_url: &str, is_default: bool| ModelEndpoint {
+            id: id.into(),
+            harness: "claude".into(),
+            name: id.into(),
+            base_url: base_url.into(),
+            models_path: None,
+            default_model: None,
+            auth_kind: EndpointAuthKind::None,
+            key: None,
+            enabled: true,
+            is_default,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let chat = |harness: &str, endpoint_id: Option<&str>| -> Session {
+            serde_json::from_value(json!({
+                "id": SessionId::new(), "harness": harness, "status": "idle",
+                "model": "claude-sonnet-5",
+                "endpoint_id": endpoint_id, "created_at": 1, "updated_at": 1,
+            }))
+            .unwrap()
+        };
+        // (version found, on Anthropic's own endpoint, on another)
+        for (version, own, other) in [
+            (None, false, false),
+            (Some("2.1.303"), true, false),
+            (Some("2.1.304"), true, true),
+        ] {
+            let data = tempfile::tempdir().unwrap();
+            let mut store = Store::open(data.path().to_path_buf()).unwrap();
+            for entry in [
+                endpoint("own", "https://api.anthropic.com", false),
+                endpoint("other", "https://models.example.com", true),
+            ] {
+                store.put_model_endpoint(entry).unwrap();
+            }
+            let store = Arc::new(StdMutex::new(store));
+            let supervisor = Supervisor::new(
+                Arc::clone(&store),
+                crate::registry::HarnessRegistry::found("claude", version),
+            );
+            let runtime = PluginRuntime::new(data.path(), store, Arc::downgrade(&supervisor));
+            let on_demand = |harness: &str, endpoint: Option<&str>| {
+                runtime.loads_tools_on_demand(&chat(harness, endpoint))
+            };
+            assert_eq!(on_demand("claude", Some("own")), own, "{version:?}");
+            assert_eq!(on_demand("claude", Some("other")), other, "{version:?}");
+            // A chat that names none runs on the machine's default.
+            assert_eq!(on_demand("claude", None), other, "{version:?}");
+            // Nothing is known of one that is gone.
+            assert!(!on_demand("claude", Some("gone")));
+            assert!(!on_demand("codex", None));
+        }
     }
 
     fn placing<'a>(

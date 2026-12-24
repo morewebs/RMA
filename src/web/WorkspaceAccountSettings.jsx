@@ -5,6 +5,7 @@ import { useBack } from '../use-back.js'
 import { useConsole } from '../state/console.jsx'
 import { accountFetch } from './account-session.js'
 import { machinesOf } from './devices.js'
+import { endpointUrl, endpointView } from './workspace-settings.js'
 
 const permissions = [
   ['machines:read', 'See devices'], ['chats:read', 'Read chats'], ['chats:prompt', 'Send messages'],
@@ -183,7 +184,7 @@ export function WorkspacePrivacy({ settings, openMcp }) {
       </div></div>
     </section>
     {confirm && <Confirm title={confirm.enable ? 'Enable Cloud features?' : 'Turn off Cloud features?'}
-      detail={confirm.enable ? 'Live requests to hosted endpoints will pass through Moreweb. You choose which machines and actions each endpoint can access.' : 'All your hosted endpoints will be paused.'}
+      detail={confirm.enable ? 'Live requests to hosted endpoints will pass through Moreweb. You choose which machines and actions each endpoint can access. Machine MCP is turned on separately, on each computer.' : 'All your hosted endpoints will be paused.'}
       label={confirm.enable ? 'Enable Cloud features' : 'Turn off Cloud features'} busy={busy} onCancel={() => setConfirm(null)}
       onConfirm={() => write('/prefs', 'PUT', { privacy_mode: confirm.enable ? 'cloud_features' : 'e2ee' }, 'Connection mode saved.', () => setConfirm(null))} />}
   </>
@@ -200,7 +201,7 @@ export function WorkspaceMcp({ settings, gateway, openPrivacy }) {
     if (error) report(error, true)
   }
   return <>
-    <div className="wst-section-bar"><div><h3>Endpoints</h3><p>Connect an MCP client to your machines with only the permissions you choose.</p></div>
+    <div className="wst-section-bar"><div><h3>Endpoints</h3><p>Connect an MCP client to your machines with only the permissions you choose. Links from Machine MCP are listed here too.</p></div>
       {enabled && <button type="button" className="wst-button wst-primary" disabled={busy} aria-haspopup="dialog" onClick={() => setEditor({ endpoint: null })}><Plus size={16} aria-hidden="true" /> New endpoint</button>}
     </div>
     <ReadError message={prefsError} retry={reloadPrefs} />
@@ -213,18 +214,20 @@ export function WorkspaceMcp({ settings, gateway, openPrivacy }) {
       <div><strong>No endpoints yet</strong><p>Create an endpoint to give an MCP client access to your RMA machines.</p></div></div>}
     {endpoints?.length > 0 && <div className="wst-list">{endpoints.map(endpoint => {
       const path = '/mcp/endpoints/' + encodeURIComponent(endpoint.id)
+      const view = endpointView(endpoint, devices)
+      const noun = view.machine ? 'Link' : 'Endpoint'
       return <div className="wst-row wst-endpoint-row" key={endpoint.id}>
-        <div><h4 className="pv">{endpoint.name}</h4><p>{endpoint.enabled ? 'Enabled' : 'Paused'} · {endpoint.machine_scope === 'all' ? 'All machines' : 'Selected machines'}</p></div>
+        <div><h4 className="pv">{view.name}</h4><p>{view.detail}</p></div>
         <div className="wst-actions">
           <button type="button" className="wst-button" onClick={async () => {
-            try { await navigator.clipboard.writeText(gateway.api + '/mcp/' + encodeURIComponent(endpoint.slug)); report('Endpoint URL copied.') }
-            catch { report('Could not copy the endpoint URL.', true) }
-          }}>Copy URL</button>
+            try { await navigator.clipboard.writeText(endpointUrl(gateway.api, endpoint)); report(view.machine ? 'Link copied.' : 'Endpoint URL copied.') }
+            catch { report(view.machine ? 'Could not copy the link.' : 'Could not copy the endpoint URL.', true) }
+          }}>{view.machine ? 'Copy link' : 'Copy URL'}</button>
           {enabled && <>
-            <button type="button" className="wst-button" disabled={busy} onClick={() => setEditor({ endpoint })}>Edit</button>
-            <button type="button" className="wst-button" disabled={busy} onClick={() => void changeEndpoint(path, { enabled: !endpoint.enabled }, endpoint.enabled ? 'Endpoint paused.' : 'Endpoint enabled.')}>{endpoint.enabled ? 'Pause' : 'Enable'}</button>
+            {!view.machine && <button type="button" className="wst-button" disabled={busy} onClick={() => setEditor({ endpoint })}>Edit</button>}
+            <button type="button" className="wst-button" disabled={busy} onClick={() => void changeEndpoint(path, { enabled: !endpoint.enabled }, `${noun} ${endpoint.enabled ? 'paused' : 'enabled'}.`)}>{endpoint.enabled ? 'Pause' : 'Enable'}</button>
           </>}
-          <button type="button" className="wst-button wst-danger-text" disabled={busy} onClick={() => setDeleting({ path, name: endpoint.name })}>Delete</button>
+          <button type="button" className="wst-button wst-danger-text" disabled={busy} onClick={() => setDeleting({ path, name: view.name, machine: view.machine })}>Delete</button>
         </div>
       </div>
     })}</div>}
@@ -232,8 +235,11 @@ export function WorkspaceMcp({ settings, gateway, openPrivacy }) {
       const id = editor.endpoint?.id
       return write(id ? '/mcp/endpoints/' + encodeURIComponent(id) : '/mcp/endpoints', id ? 'PATCH' : 'POST', body, 'Endpoint saved.', () => setEditor(null))
     }} />}
-    {deleting && <Confirm title="Delete endpoint?" detail={<>Clients using <strong className="pv">{deleting.name}</strong> will no longer be able to connect.</>}
-      label="Delete endpoint" danger busy={busy} onCancel={() => setDeleting(null)}
-      onConfirm={() => write(deleting.path, 'DELETE', null, 'Endpoint deleted.', () => setDeleting(null))} />}
+    {deleting && <Confirm title={deleting.machine ? 'Delete this link?' : 'Delete endpoint?'}
+      detail={deleting.machine
+        ? <>Assistants will no longer be able to work on <strong className="pv">{deleting.name}</strong>. You can make a new link there, in Settings, Machine MCP.</>
+        : <>Clients using <strong className="pv">{deleting.name}</strong> will no longer be able to connect.</>}
+      label={deleting.machine ? 'Delete link' : 'Delete endpoint'} danger busy={busy} onCancel={() => setDeleting(null)}
+      onConfirm={() => write(deleting.path, 'DELETE', null, deleting.machine ? 'Link deleted.' : 'Endpoint deleted.', () => setDeleting(null))} />}
   </>
 }

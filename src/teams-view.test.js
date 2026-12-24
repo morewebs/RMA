@@ -34,9 +34,10 @@ test('signed out, Teams starts the Cloud sign-in itself instead of sending the p
   assert.doesNotMatch(html, /Open Account/)
 })
 
-test('while the browser sign-in is open, Teams offers to open the page again or cancel', () => {
+test('while the browser sign-in is open, Teams offers to open the page, copy its link or cancel', () => {
   const html = signedOut({ state: 'signing_in' })
-  assert.match(html, />Open the page again</)
+  assert.match(html, />Open browser</)
+  assert.match(html, />Copy link</)
   assert.match(html, />Cancel</)
   assert.doesNotMatch(html, /<button[^>]*>Sign in<\/button>/)
 })

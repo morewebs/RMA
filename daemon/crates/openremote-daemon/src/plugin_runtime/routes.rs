@@ -223,15 +223,16 @@ async fn view_request(
 fn chat(app: &App, raw: &str) -> Result<ChatInfo, Box<Response>> {
     let id = SessionId::parse(raw)
         .ok_or_else(|| Box::new(bad(StatusCode::BAD_REQUEST, "bad session id")))?;
-    let store = lock_recovering(&app.store);
-    let session = store
+    let session = lock_recovering(&app.store)
         .session(&id)
+        .cloned()
         .map_err(|_| Box::new(bad(StatusCode::NOT_FOUND, "no such chat")))?;
     Ok(ChatInfo {
         id,
-        workspace: session.workspace.clone(),
-        harness: session.harness.clone(),
-        model: session.model.clone(),
+        tools_on_demand: app.plugin_runtime.loads_tools_on_demand(&session),
+        workspace: session.workspace,
+        harness: session.harness,
+        model: session.model,
     })
 }
 
@@ -254,7 +255,8 @@ async fn chat_tools(
     let tools = if asked.full {
         app.plugin_runtime.full_tool_listing(folder, &chat.harness)
     } else {
-        app.plugin_runtime.tool_listing(folder, &chat.harness)
+        app.plugin_runtime
+            .tool_listing(folder, &chat.harness, chat.tools_on_demand)
     };
     Json(json!({"tools": tools})).into_response()
 }

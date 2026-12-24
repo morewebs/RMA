@@ -147,11 +147,7 @@ impl Supervisor {
             .disconnect_plan(id, label)
             .await
             .map_err(SupervisorError::Conflict)?;
-        for session in self.sessions().into_iter().filter(|session| {
-            session.status.is_alive() && session.app_account_id.as_deref() == Some(id)
-        }) {
-            let _ = self.stop_only(&session.id).await;
-        }
+        self.stop_account_chats(id).await;
         if let Some((registration, refresh_token)) = revoke {
             let revoked = crate::siwc::revoke(&registration, &refresh_token)
                 .await
@@ -197,6 +193,67 @@ impl Supervisor {
         self.app_accounts
             .update(id, label, disconnect)
             .map_err(SupervisorError::Conflict)
+    }
+
+    pub(crate) fn reorder_app_accounts(
+        &self,
+        harness: &str,
+        ids: &[String],
+    ) -> Result<Vec<AppAccountView>, SupervisorError> {
+        self.require_accounts(harness)?;
+        self.app_accounts
+            .reorder(ids)
+            .map_err(SupervisorError::Conflict)
+    }
+
+    /// Deletes an account and its sign-in. Its chats stay: the ones running
+    /// on it stop, and every transcript remains readable.
+    pub(crate) async fn delete_app_account(
+        &self,
+        harness: &str,
+        id: &str,
+    ) -> Result<AppAccountView, SupervisorError> {
+        self.require_accounts(harness)?;
+        let mut view = {
+            // Off the list first, so no chat or login can start on it.
+            let _mutation = lock_recovering(&self.account_mutations);
+            let view = self
+                .app_accounts
+                .delete(id)
+                .map_err(SupervisorError::Conflict)?;
+            if let Some(login) = lock_recovering(&self.app_signins).get(id) {
+                login.run.stop();
+            }
+            view
+        };
+        self.stop_account_chats(id).await;
+        match self.app_accounts.erase_sign_in(id).await {
+            Ok(Some((registration, refresh_token))) => {
+                if crate::siwc::revoke(&registration, &refresh_token)
+                    .await
+                    .is_err()
+                {
+                    view.warning = Some(
+                        "Deleted here. Revoke the app connection in ChatGPT Settings to finish signing out.",
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                view.warning = Some(
+                    "Deleted, but its saved sign-in could not be erased yet. RMA tries again the next time it starts.",
+                );
+            }
+        }
+        Ok(view)
+    }
+
+    async fn stop_account_chats(&self, id: &str) {
+        for session in self.sessions().into_iter().filter(|session| {
+            session.status.is_alive() && session.app_account_id.as_deref() == Some(id)
+        }) {
+            let _ = self.stop_only(&session.id).await;
+        }
     }
 
     pub(crate) fn start_app_account_sign_in(
@@ -309,18 +366,22 @@ impl Supervisor {
             let result = tokio::select! {
                 biased;
                 _ = run.stopped() => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     Err("Sign-in cancelled.".into())
                 }
                 _ = run.device_fallback(), if method == CodexSignInMethod::DeviceCode => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     Err(method.failure())
                 }
                 _ = tokio::time::sleep(crate::signin::codex_timeout()) => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     Err("Codex sign-in timed out. Try again.".into())
                 }
-                status = child.wait() => match status {
+                signed_in = run.codex_finished(), if method == CodexSignInMethod::BrowserOauth => {
+                    openremote_harness::kill_tree(&mut child).await;
+                    if signed_in { Ok(()) } else { Err(method.failure()) }
+                }
+                status = child.wait(), if method != CodexSignInMethod::BrowserOauth => match status {
                     Ok(status) if status.success() => Ok(()),
                     _ => Err(method.failure()),
                 }

@@ -43,10 +43,11 @@ pub enum ChatCommand {
     Read {
         /// Chat UUID, prefix, or title.
         chat_id: Option<String>,
-        /// Read incrementally starting from this 0-based event sequence number.
+        /// Read on from this 0-based event sequence number (the `next_seq` of
+        /// an earlier read). Without it, the newest messages are read.
         #[arg(long)]
         from_seq: Option<u64>,
-        /// Maximum trailing events to return (default 50).
+        /// Most messages and steps to return, or events with --raw (default 50).
         #[arg(long, default_value_t = 50)]
         limit: usize,
         /// Include raw event objects instead of summarized messages only.
@@ -550,10 +551,14 @@ pub async fn run_chat(
         } => {
             let sel = chat_selector_or_env(chat_id, ctx)?;
             let id = resolve_chat_id(&ctx.client, &sel).await?;
-            let hist = ctx
-                .client
-                .read_chat_history(&id, from_seq, Some(limit.clamp(1, 2000)))
-                .await?;
+            let limit = Some(limit.clamp(1, 2000));
+            let hist = if raw {
+                ctx.client.read_chat_history(&id, from_seq, limit).await?
+            } else {
+                ctx.client
+                    .read_chat_transcript(&id, from_seq, limit)
+                    .await?
+            };
             let events = hist
                 .get("events")
                 .and_then(Value::as_array)
@@ -583,6 +588,7 @@ pub async fn run_chat(
                 json!({
                     "session": hist.get("session").cloned().unwrap_or(Value::Null),
                     "head": hist.get("head").cloned().unwrap_or(json!(0)),
+                    "next_seq": hist.get("next_seq").cloned().unwrap_or(Value::Null),
                     "messages": transcript
                         .into_iter()
                         .map(|entry| entry.data)

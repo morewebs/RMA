@@ -11,7 +11,7 @@ import {
 } from './cloud-teams.js'
 import { useTeamDetail } from './use-team.js'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
-import CloudSignInLink, { SIGN_IN_LINK_GUIDANCE } from './CloudSignInLink.jsx'
+import CloudSignInLink from './CloudSignInLink.jsx'
 import { isMobile } from './platform.js'
 import { followSelection } from './surface-motion.js'
 import './cloud-teams.css'
@@ -368,7 +368,7 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
 // person to Account to press the same button there.
 function TeamsSignIn({ headingId }) {
   const signIn = useCloudSignIn()
-  const body = signIn.link ? SIGN_IN_LINK_GUIDANCE
+  const body = signIn.guidance ? signIn.guidance
     : signIn.signingIn ? (isMobile
       ? "The sign-in page is open. Authorize RMA and you'll come straight back here."
       : "moreweb's sign-in page is open in your browser. Come back once it says you're signed in.")
@@ -380,11 +380,12 @@ function TeamsSignIn({ headingId }) {
       <h2 id={headingId}>Sign in to use Teams</h2>
       <p>{body}</p>
       {alert && <p className="teams-blank-alert is-problem" role="alert">{alert}</p>}
-      {signIn.link && <div className="teams-blank-link"><CloudSignInLink key={signIn.link} link={signIn.link} inRow /></div>}
+      {signIn.link && <div className="teams-blank-link"><CloudSignInLink link={signIn.link} inRow /></div>}
       <div className="teams-blank-actions">
         {signIn.signingIn ? (
           <>
-            <button type="button" className="teams-btn is-primary" onClick={signIn.start} disabled={signIn.busy}>Open the page again</button>
+            <button type="button" className="teams-btn is-primary" onClick={signIn.open} disabled={signIn.busy}>Open browser</button>
+            <button type="button" className="teams-btn" onClick={signIn.copy} disabled={signIn.busy}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
             <button type="button" className="teams-btn is-quiet" onClick={signIn.cancel}>Cancel</button>
           </>
         ) : (

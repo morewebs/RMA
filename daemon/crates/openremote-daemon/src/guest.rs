@@ -772,6 +772,8 @@ mod tests {
             ("/sessions", 200),
             ("/cloud/devices", 403),
             ("/fs/dirs", 403),
+            ("/machine-mcp", 403),
+            ("/features/machine-mcp/v1/describe", 403),
         ] {
             let request = packet(
                 &id,
