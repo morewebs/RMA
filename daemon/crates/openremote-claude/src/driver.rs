@@ -50,6 +50,7 @@ impl Driver {
         resolution: &Resolution,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        opts.refuse_account()?;
         let (program, mut argv): (std::path::PathBuf, Vec<std::ffi::OsString>) = match resolution {
             Resolution::Executable(path) => (path.clone(), Vec::new()),
             Resolution::NodeScript { node, script } => {
@@ -1425,7 +1426,7 @@ mod tests {
             // none. This test is about the argv shape, not the grants.
             allowed_tools: Vec::new(),
             state_dir: None,
-            codex_home: None,
+            account: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
             tool_hook: None,

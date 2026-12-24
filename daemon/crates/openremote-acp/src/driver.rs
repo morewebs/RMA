@@ -172,6 +172,7 @@ impl Driver {
         config
             .validate()
             .map_err(|e| DriverError::Spawn(e.to_string()))?;
+        opts.refuse_account()?;
         let connection = opts
             .endpoint
             .take()
@@ -679,6 +680,7 @@ impl Driver {
 }
 
 fn validate_spawn_options(label: &str, opts: &SpawnOptions) -> Result<(), DriverError> {
+    opts.refuse_account()?;
     // Whoever starts the process has applied and taken it by now.
     if opts.endpoint.is_some() {
         return Err(DriverError::Harness(

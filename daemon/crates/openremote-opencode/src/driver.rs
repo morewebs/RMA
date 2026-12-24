@@ -60,6 +60,7 @@ impl Driver {
         resolution: &Resolution,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        opts.refuse_account()?;
         let program = match resolution {
             Resolution::Executable(path) => path.clone(),
             Resolution::NodeScript { node, script } => {

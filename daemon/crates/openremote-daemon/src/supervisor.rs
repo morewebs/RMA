@@ -242,7 +242,7 @@ pub(crate) struct NewChat {
     pub(crate) id: SessionId,
     backend: Backend,
     binding: Option<crate::models::binding::Bound>,
-    codex_home: Option<std::path::PathBuf>,
+    account: Option<openremote_harness::AccountLaunch>,
     plan: Option<crate::app_accounts::PlanLease>,
     mark: StartMark,
 }
@@ -2791,7 +2791,7 @@ impl Supervisor {
         let connection_id = endpoint_id
             .as_deref()
             .filter(|id| *id != openremote_core::APP_SOURCE);
-        let codex_home = self.account_home(harness, app_account_id.as_deref(), connection_id)?;
+        let account = self.account_launch(harness, app_account_id.as_deref(), connection_id)?;
         let permission_mode = if plan.is_some() {
             Some("plan".into())
         } else {
@@ -2803,7 +2803,7 @@ impl Supervisor {
                 "harness '{harness}' is not available"
             )));
         };
-        let connection = if codex_home.is_some() {
+        let connection = if account.is_some() {
             None
         } else {
             self.new_chat_connection(harness, endpoint_id.as_deref())?
@@ -2825,9 +2825,7 @@ impl Supervisor {
         // when given, the harness's own pairing otherwise.
         let (model, effort) = match (model, effort) {
             (Some(picked), user_effort) => (Some(picked), user_effort),
-            (None, user_effort)
-                if apps_own && codex_home.is_none() && !self.is_fixture(harness) =>
-            {
+            (None, user_effort) if apps_own && account.is_none() && !self.is_fixture(harness) => {
                 // The harness's own default pairing - a real backend's
                 // default_model() names its model, a fixture's absence
                 // leaves both unpicked.
@@ -2882,7 +2880,7 @@ impl Supervisor {
             id,
             backend,
             binding,
-            codex_home,
+            account,
             plan,
             mark,
         })
@@ -2898,7 +2896,7 @@ impl Supervisor {
             id,
             backend,
             binding,
-            codex_home,
+            account,
             plan,
             mark,
         } = new;
@@ -2930,7 +2928,7 @@ impl Supervisor {
             plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
             allowed_tools: self.allowed_tools(&id, &current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
-            codex_home,
+            account,
             codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
             tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
@@ -4491,12 +4489,12 @@ impl Supervisor {
         let backend = self.backend(&session.harness).ok_or_else(|| {
             SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
         })?;
-        let codex_home = self.account_home(
+        let account = self.account_launch(
             &session.harness,
             session.app_account_id.as_deref(),
             session.endpoint_id.as_deref(),
         )?;
-        let connection = if codex_home.is_some() {
+        let connection = if account.is_some() {
             None
         } else {
             self.chat_connection(session)?
@@ -4525,7 +4523,7 @@ impl Supervisor {
                 plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
                 allowed_tools: self.allowed_tools(&session.id, &session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
-                codex_home,
+                account,
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),

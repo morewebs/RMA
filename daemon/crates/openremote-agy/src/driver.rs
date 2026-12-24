@@ -54,6 +54,7 @@ impl Driver {
         resolution: &Resolution,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        opts.refuse_account()?;
         if !resolution.is_available() {
             return Err(DriverError::Spawn("agy CLI not found".to_string()));
         }

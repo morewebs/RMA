@@ -552,6 +552,7 @@ impl PluginDriver {
         spec: &HarnessSpec,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        opts.refuse_account()?;
         if let Some(problem) = &spec.problem {
             return Err(DriverError::Spawn(problem.clone()));
         }
@@ -1296,7 +1297,7 @@ mod tests {
                 "mcp__github__list_issues".into(),
             ],
             state_dir: None,
-            codex_home: None,
+            account: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
             tool_hook: None,

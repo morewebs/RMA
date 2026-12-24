@@ -129,6 +129,7 @@ impl Driver {
         resolution: &Resolution,
         mut opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        opts.refuse_account()?;
         let connection = opts
             .endpoint
             .as_ref()

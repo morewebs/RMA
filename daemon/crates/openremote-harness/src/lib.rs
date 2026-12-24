@@ -216,11 +216,11 @@ pub struct SpawnOptions {
     /// transcripts). Each harness gets its own. None keeps a driver's older
     /// place, which is how a caller with no data folder still runs.
     pub state_dir: Option<PathBuf>,
-    /// The executor's private Codex home for an explicitly selected account.
-    /// None keeps the user's existing Codex configuration.
-    pub codex_home: Option<PathBuf>,
+    /// The added account the chat runs on. None keeps the App's existing
+    /// sign-in. A driver that cannot apply one refuses before spawning.
+    pub account: Option<AccountLaunch>,
     /// Sign in with ChatGPT access token for a direct Codex Responses
-    /// provider. Requires a separate private Codex home for thread state.
+    /// provider. Requires an account, whose home keeps the thread state.
     pub codex_plan_token: Option<openremote_core::EndpointSecret>,
     /// Additional environment variables injected into the harness process
     /// (e.g. `RMA_CHAT_ID`, `RMA_DATA_DIR`, `RMA_TEAM_DEPTH`), applied before
@@ -230,6 +230,53 @@ pub struct SpawnOptions {
     /// wired per process so the user's own hooks and settings are untouched.
     /// None when no plugin asks; a harness with no such wire ignores it.
     pub tool_hook: Option<ToolHook>,
+}
+
+impl SpawnOptions {
+    /// The home of the added account the chat runs on.
+    pub fn account_home(&self) -> Option<&std::path::Path> {
+        self.account.as_ref().map(|account| account.home.as_path())
+    }
+
+    /// For a driver that has no wire for added accounts: the chat stops here
+    /// instead of running on the App's existing sign-in.
+    pub fn refuse_account(&self) -> Result<(), DriverError> {
+        if self.account.is_some() {
+            return Err(DriverError::Harness(
+                "This App can't use added accounts yet.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// How an App is started on one added account and on nothing else.
+#[derive(Clone, Debug, Default)]
+pub struct AccountLaunch {
+    /// The account's own folder.
+    pub home: PathBuf,
+    /// Arguments that go before the App's own. The driver places them:
+    /// [`Self::apply`] only sees a command whose arguments may be there.
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// The variable a key travels in, and the key.
+    pub secret: Option<(String, openremote_core::EndpointSecret)>,
+    /// Variables that would point the App at another credential or provider.
+    pub remove_env: Vec<String>,
+}
+
+impl AccountLaunch {
+    /// Call last, after `extra_env` and anything the driver sets: removes,
+    /// then sets.
+    pub fn apply(&self, command: &mut tokio::process::Command) {
+        for name in &self.remove_env {
+            command.env_remove(name);
+        }
+        command.envs(self.env.iter().map(|(name, value)| (name, value)));
+        if let Some((name, value)) = &self.secret {
+            command.env(name, value.expose_secret());
+        }
+    }
 }
 
 /// A program a harness hands its own hook JSON on stdin, and whose answer it
@@ -398,6 +445,41 @@ pub struct AgentDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_has_the_last_word_on_the_environment_and_hides_its_key() {
+        let launch = AccountLaunch {
+            home: PathBuf::from("/accounts/one"),
+            env: vec![("APP_HOME".into(), "/accounts/one".into())],
+            secret: Some((
+                "APP_KEY".into(),
+                openremote_core::EndpointSecret::new("made-up-key".into()),
+            )),
+            remove_env: vec!["OTHER_KEY".into(), "APP_KEY".into()],
+            ..Default::default()
+        };
+        let mut command = tokio::process::Command::new("app");
+        // What `extra_env` or a driver put there first.
+        command.env("OTHER_KEY", "ambient").env("APP_HOME", "/home");
+        launch.apply(&mut command);
+        let set: std::collections::HashMap<_, _> = command
+            .as_std()
+            .get_envs()
+            .map(|(name, value)| (name.to_str().unwrap(), value.and_then(|v| v.to_str())))
+            .collect();
+        assert_eq!(set["OTHER_KEY"], None);
+        assert_eq!(set["APP_HOME"], Some("/accounts/one"));
+        assert_eq!(set["APP_KEY"], Some("made-up-key"));
+
+        let opts = SpawnOptions {
+            account: Some(launch),
+            ..Default::default()
+        };
+        assert!(!format!("{opts:?}").contains("made-up-key"));
+        let refusal = opts.refuse_account().unwrap_err().to_string();
+        assert!(refusal.contains("This App can't use added accounts yet."));
+        assert!(SpawnOptions::default().refuse_account().is_ok());
+    }
 
     #[test]
     fn powershell_reads_a_quoted_word_back_as_it_was() {

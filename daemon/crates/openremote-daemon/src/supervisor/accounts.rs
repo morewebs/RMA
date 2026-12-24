@@ -2,7 +2,6 @@ use super::{Supervisor, SupervisorError, backend_resolution, lock_recovering};
 use crate::app_accounts::AppAccountView;
 use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
 use serde::Serialize;
-use std::path::PathBuf;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -50,12 +49,12 @@ impl Supervisor {
         ))
     }
 
-    pub(super) fn account_home(
+    pub(super) fn account_launch(
         &self,
         harness: &str,
         id: Option<&str>,
         endpoint: Option<&str>,
-    ) -> Result<Option<PathBuf>, SupervisorError> {
+    ) -> Result<Option<openremote_harness::AccountLaunch>, SupervisorError> {
         let Some(id) = id else {
             return Ok(None);
         };
@@ -67,7 +66,12 @@ impl Supervisor {
         }
         self.app_accounts
             .resolve(id)
-            .map(Some)
+            .map(|home| {
+                Some(openremote_harness::AccountLaunch {
+                    home,
+                    ..Default::default()
+                })
+            })
             .map_err(SupervisorError::Conflict)
     }
 

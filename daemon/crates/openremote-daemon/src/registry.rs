@@ -1657,4 +1657,35 @@ mod tests {
         assert!(!dup.available);
         assert!(dup.problem.is_some());
     }
+
+    /// Until an App has its own account support, a chat on an added account
+    /// stops before any program starts.
+    #[tokio::test]
+    async fn a_driver_without_account_support_refuses_one_before_it_starts() {
+        let gone = Resolution::Unavailable;
+        let acp = AcpBackend {
+            config: crate::kilo::config(),
+            resolution: gone.clone(),
+        };
+        for backend in [
+            Backend::Claude(gone.clone()),
+            Backend::Grok(gone.clone()),
+            Backend::Pi(gone.clone()),
+            Backend::Opencode(gone.clone()),
+            Backend::Agy(gone.clone()),
+            Backend::Acp(Box::new(acp)),
+        ] {
+            let opts = SpawnOptions {
+                account: Some(openremote_harness::AccountLaunch::default()),
+                ..Default::default()
+            };
+            let Err(refusal) = backend.spawn(opts).await else {
+                panic!("an account was ignored");
+            };
+            assert!(
+                refusal.to_string().contains("can't use added accounts yet"),
+                "{refusal}"
+            );
+        }
+    }
 }
