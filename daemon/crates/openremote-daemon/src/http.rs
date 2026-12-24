@@ -578,52 +578,101 @@ async fn peer_gate(
     if *tier == Tier::Chat && !synced_here(&app, request.uri().path(), path) {
         return error(StatusCode::NOT_FOUND, "no such chat here");
     }
-    let names_chats = ["/bots", "/approvals", "/conversation-grants"];
-    if names_chats.iter().any(|root| path.starts_with(root)) {
-        return without_private_chats(&app, next.run(request).await).await;
+    // What a plugin answers is its own, in its own words.
+    if *tier == Tier::Machine && !path.starts_with("/plugins") {
+        let in_words = NAME_CHATS_IN_WORDS.contains(&path);
+        return without_private_chats(&app, in_words, next.run(request).await).await;
     }
     next.run(request).await
 }
 
-/// What a peer reads of the bots, without the ids of chats it may not know of.
-/// A bot's question or an approval names the chat it is from, private or not.
-async fn without_private_chats(app: &App, response: Response) -> Response {
-    let is_json = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|kind| kind.to_str().ok())
-        .is_some_and(|kind| kind.starts_with("application/json"));
-    if !is_json {
+/// The routes that read RMA's own logs, whose lines name chats in words too.
+const NAME_CHATS_IN_WORDS: &[&str] = &[
+    "/bots/{id}/activity",
+    "/audit-events",
+    "/audit-events/export",
+    "/what-if/explanations/{id}",
+];
+
+/// What a peer reads of this computer, without the ids of chats it may not
+/// know of. A bot's question, an approval or a routine's run names the chat it
+/// is from, private or not. `in_words`: the text names chats as well.
+async fn without_private_chats(app: &App, in_words: bool, response: Response) -> Response {
+    let kind = response.headers().get(header::CONTENT_TYPE);
+    let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let is_json = kind.starts_with("application/json");
+    if !is_json && !(in_words && kind.starts_with("text/csv")) {
         return response;
     }
     let (mut parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "the answer was cut off");
     };
-    let Ok(mut answer) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(mut text) = String::from_utf8(bytes.to_vec()) else {
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     };
     {
         let store = crate::supervisor::lock_recovering(&app.store);
-        let shown = |id: &str| {
-            let session = SessionId::parse(id).and_then(|id| store.session(&id).ok());
-            session.is_some_and(|s| s.executor.is_some() && store.executes_here(s))
-        };
-        hide_chats(&mut answer, &shown);
+        let session = |id: &str| SessionId::parse(id).and_then(|id| store.session(&id).ok());
+        if in_words {
+            text = without_ids(&text, &|id: &str| {
+                session(id).is_some_and(|s| s.executor.is_none())
+            });
+        }
+        if is_json {
+            let Ok(mut answer) = serde_json::from_str::<Value>(&text) else {
+                return Response::from_parts(parts, axum::body::Body::from(bytes));
+            };
+            hide_chats(&mut answer, &|id: &str| {
+                session(id).is_some_and(|s| s.executor.is_some() && store.executes_here(s))
+            });
+            text = answer.to_string();
+        }
     }
     parts.headers.remove(header::CONTENT_LENGTH);
-    Response::from_parts(parts, axum::body::Body::from(answer.to_string()))
+    Response::from_parts(parts, axum::body::Body::from(text))
 }
 
-/// Take out every `session_id` that is not `shown`.
+/// The text with "private" for every id in it that is `private`.
+fn without_ids(text: &str, private: &impl Fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while let Some(dash) = text[at..].find('-').map(|found| at + found) {
+        // An id is 36 long, and its first dash comes after eight.
+        let start = dash.checked_sub(8).filter(|start| *start >= from);
+        match start.filter(|s| text.get(*s..*s + 36).is_some_and(private)) {
+            Some(start) => {
+                out.push_str(&text[from..start]);
+                out.push_str("private");
+                from = start + 36;
+                at = from;
+            }
+            None => at = dash + 1,
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// Take out every field that names a chat that is not `shown`. A document's
+/// `content` stays as it was written.
 fn hide_chats(value: &mut Value, shown: &impl Fn(&str) -> bool) {
+    const NAME_A_CHAT: [&str; 4] = [
+        "session_id",
+        "parent_session_id",
+        "started_session_id",
+        "target_session_id",
+    ];
     match value {
         Value::Object(fields) => {
-            let hidden = fields.get("session_id").and_then(Value::as_str);
-            if hidden.is_some_and(|id| !shown(id)) {
-                fields.remove("session_id");
+            for name in NAME_A_CHAT {
+                let hidden = fields.get(name).and_then(Value::as_str);
+                if hidden.is_some_and(|id| !shown(id)) {
+                    fields.remove(name);
+                }
             }
-            fields.values_mut().for_each(|v| hide_chats(v, shown));
+            let inner = fields.iter_mut().filter(|(name, _)| *name != "content");
+            inner.for_each(|(_, v)| hide_chats(v, shown));
         }
         Value::Array(items) => items.iter_mut().for_each(|v| hide_chats(v, shown)),
         _ => {}
