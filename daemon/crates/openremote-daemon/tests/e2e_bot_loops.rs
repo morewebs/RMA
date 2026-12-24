@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use common::{TestDaemon, call, cloud, start_again, start_daemon, until_status, workspace};
 use openremote_bots::{BriefMode, ConnectorKind, InitiatorKind};
-use openremote_core::{EventPayload, MessageRole, Origin, SessionId};
+use openremote_core::store::Tombstone;
+use openremote_core::{DeviceId, EventPayload, MessageRole, Origin, SessionId};
 use openremote_daemon::bots::{ScheduledTurnRequest, WebhookTurnRequest};
+use openremote_daemon::sync::apply_tombstone;
 use serde_json::{Value, json};
 
 async fn make_bot(daemon: &TestDaemon, id: &str) {
@@ -275,8 +277,20 @@ async fn an_answer_whose_chat_is_gone_comes_with_the_next_brief_only() {
     make_bot(&daemon, "ops-bot").await;
     let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
     let question = ask(&daemon, &chat, "Which region?").await;
-    let gone = call(&daemon, "DELETE", &format!("/sessions/{chat}"), None).await;
-    assert!(gone.status < 300, "{}", gone.raw);
+    // Only a synced chat can be deleted: this one was, on another device.
+    call(&daemon, "POST", &format!("/sessions/{chat}/stop"), None).await;
+    until_status(&daemon, &chat, &["stopped"]).await;
+    let id = SessionId::parse(&chat).unwrap();
+    let device = DeviceId::new();
+    let app = daemon.app();
+    app.supervisor.sync_session(&id, device).unwrap();
+    let stone = Tombstone {
+        at: openremote_core::now_ms() + 1_000,
+        by: device,
+    };
+    apply_tombstone(app, id, stone).await;
+    let gone = call(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+    assert_eq!(gone.status, 404, "{}", gone.raw);
     assert_eq!(
         answer(&daemon, "ops-bot", &question, "Frankfurt").await,
         200
