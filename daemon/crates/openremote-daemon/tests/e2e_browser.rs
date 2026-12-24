@@ -696,7 +696,7 @@ async fn a_staged_server_lists_every_browser_tool_once_the_chat_uses_one() {
     assert!(
         hello[0]["result"]["instructions"]
             .as_str()
-            .is_some_and(|i| i.contains("browser_")),
+            .is_some_and(|i| i.contains("can add tools")),
         "{hello:?}"
     );
     let before = listed_names(&rpc_lines(&mut stdin, &mut lines, 2, "tools/list", json!({})).await);
