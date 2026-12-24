@@ -25,7 +25,7 @@ pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, 
         return Ok(None);
     }
     let path = dir.join("rma-mcp.js");
-    if let Err(e) = write_extension(dir, &path) {
+    if let Err(e) = write_extension(dir, &path, EXTENSION) {
         let why = format!(
             "pi's MCP extension could not be written at {}: {e}",
             path.display()
@@ -53,13 +53,13 @@ pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, 
     Ok(Some((path, setup.to_string())))
 }
 
-fn write_extension(dir: &Path, path: &Path) -> std::io::Result<()> {
-    let current = || std::fs::read(path).is_ok_and(|bytes| bytes == EXTENSION.as_bytes());
+pub(crate) fn write_extension(dir: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+    let current = || std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes());
     if current() {
         return Ok(());
     }
     openremote_core::fsx::create_private_dir(dir)?;
-    match openremote_core::fsx::write_private(path, EXTENSION.as_bytes()) {
+    match openremote_core::fsx::write_private(path, text.as_bytes()) {
         // Another chat starting at the same moment may have written it.
         Err(_) if current() => Ok(()),
         result => result,

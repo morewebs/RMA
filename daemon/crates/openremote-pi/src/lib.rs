@@ -13,6 +13,7 @@
 
 pub mod commands;
 pub mod config;
+mod connection;
 pub mod driver;
 mod mcp;
 pub mod models;

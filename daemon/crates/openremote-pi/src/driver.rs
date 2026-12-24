@@ -127,8 +127,17 @@ impl Driver {
     /// pi's own session id as the conversation ref.
     pub async fn spawn(
         resolution: &Resolution,
-        opts: SpawnOptions,
+        mut opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        let connection = opts
+            .endpoint
+            .as_ref()
+            .map(|endpoint| crate::connection::apply(endpoint, opts.state_dir.as_deref()))
+            .transpose()?
+            .unwrap_or_default();
+        if connection.model.is_some() {
+            opts.model.clone_from(&connection.model);
+        }
         let (program, prefix): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
             Resolution::Executable(path) => (path.clone(), Vec::new()),
             Resolution::NodeScript { node, script } => {
@@ -147,8 +156,11 @@ impl Driver {
             Some((_, servers)) => command.env(mcp::SERVERS_ENV, servers),
             None => command.env_remove(mcp::SERVERS_ENV),
         };
+        command.env_remove(crate::connection::SETUP_ENV);
+        connection.set_env(&mut command);
         command
             .args(&prefix)
+            .args(&connection.args)
             .args(&args)
             .current_dir(&opts.cwd)
             .stdin(Stdio::piped())
