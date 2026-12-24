@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-261 rows: 5 Sync, 215 Machine, 37 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+262 rows: 5 Sync, 215 Machine, 38 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -304,9 +304,9 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (37)
+### Chat tier (38)
 
-All 34 require a machine, and a chat that is synced and executing here. What they share: none of them
+They all require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
 
 | route | tier | what a peer can do | what it cannot |
@@ -327,6 +327,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
+| `POST /sessions/{id}/next-app` | Chat | save the App, stored model connection and model the chat moves to when the running reply ends, or clear that pick; with no reply running the chat moves at once. The move passes the same checks as `POST /sessions/{id}/app` and `POST /sessions/{id}/endpoint` | interrupt the running reply; pick an App that is not enabled and installed here, or switch Apps while this computer is in Direct mode; invent an endpoint |
 | `POST /sessions/{id}/team/stop` | Chat | stop every chat under a synced chat running here, workers still starting included, and the chat itself with `include_self`; roots first, and the answer names each member's outcome | touch a private chat or another lead's workers; stop more than the chat's own `POST /sessions/{id}/stop` and its workers' would |
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
@@ -477,7 +478,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 261 method and path pairs are peer rows), not from driving a
+of which these 262 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode
