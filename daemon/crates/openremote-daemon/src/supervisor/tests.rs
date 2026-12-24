@@ -1576,6 +1576,8 @@ async fn a_request_that_cannot_be_turned_down_does_not_leave_the_chat_waiting() 
         let (supervisor, id, decision) = chat_with_a_subagents_request().await;
         if let Some(no) = no {
             // The App can be told, but this one is not there to hear it.
+            let gone = supervisor.entry(&id).await.expect("entry").driver;
+            gone.lock().await.shutdown().await.expect("gone");
             supervisor.with_store(|s| {
                 let mut asked = s.decision(&decision).expect("decision").clone();
                 asked.options = vec![openremote_core::DecisionOption {
