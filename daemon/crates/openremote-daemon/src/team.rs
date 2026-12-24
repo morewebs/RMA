@@ -67,7 +67,11 @@ impl Tool {
 }
 
 fn object(props: Value, required: &[&str]) -> Value {
-    json!({"type": "object", "properties": props, "required": required})
+    let mut schema = json!({"type": "object", "properties": props});
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
 }
 
 fn agent_prop() -> Value {
@@ -153,7 +157,7 @@ pub const TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "text": {"type": "string", "description": "The note."},
+                    "text": {"type": "string"},
                     "status": {"type": "string", "description": "A few words on where you stand, like \"blocked\" or \"half done\"."},
                 }),
                 &["text"],
@@ -204,7 +208,6 @@ const ACT_ACTIONS: &[&str] = &[
     "stop",
     "stop_all",
     "clean",
-    "report",
 ];
 
 /// What each action of the compact pair does, for the schema lookup: the
@@ -248,7 +251,6 @@ const ACTIONS: &[(&str, &str, &str)] = &[
         "clean",
         "Remove a stopped or idle worker's git worktree and keep its branch. force also discards work no branch holds.",
     ),
-    ("agents_act", "report", "agents_report"),
 ];
 
 /// How an agent calls one team action with the tools its chat is listed:
@@ -292,7 +294,7 @@ pub(crate) fn how_to_with(compact: bool, action: &str, arguments: &str) -> Optio
 pub const COMPACT_TOOLS: &[Tool] = &[
     Tool {
         name: "agents_query",
-        description: "Inspect team harnesses, members, transcripts, worktree diffs, machines, or wait for workers.",
+        description: "Check on worker agents, or wait for a report. harnesses: the Apps for them.",
         reads: true,
         group: Group::CompactTeam,
         schema: || {
@@ -315,7 +317,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_act",
-        description: "Spawn a worker (shared or git worktree), message, interrupt, resume, stop, clean worktree, or report.",
+        description: "Start (spawn) or manage worker agents. A worker knows only its brief.",
         reads: false,
         group: Group::CompactTeam,
         schema: || {
@@ -331,11 +333,9 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
                     "start_id": {"type": "string"},
-                    "machine": {"type": "string", "description": MACHINE},
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
                     "mode": {"type": "string", "enum": MESSAGE_MODES},
-                    "status": {"type": "string"},
                     "force": {"type": "boolean"},
                 }),
                 &["action"],
@@ -344,7 +344,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_report",
-        description: "Send your lead a note without ending your turn. Notes under 15s apart are refused.",
+        description: "Send your lead a note without ending your turn, at most every 15 s.",
         reads: true,
         group: Group::Report,
         schema: || {
@@ -458,7 +458,7 @@ pub fn full_listing(offer: Offer, compact: bool) -> Vec<Value> {
     // The words name the classic tools, which this list does not have.
     let mut words = Value::Array(tools).to_string();
     for (tool, action, classic) in ACTIONS {
-        if *action != "report" && classic.starts_with("agents_") {
+        if classic.starts_with("agents_") {
             words = words.replace(classic, &format!("{tool} {action}"));
         }
     }

@@ -23,6 +23,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{BotActivityEntry, BotQuestion, BotsState, HandoffDispatchRequest};
+use crate::browser::tools::takes_by;
 use crate::ledger::Stretch;
 
 const DEFAULT_SEARCH_LIMIT: usize = 20;
@@ -38,6 +39,23 @@ pub(crate) const READING_TOOLS: [&str; 6] = [
     "list_routines",
     "artifact_read",
     "artifact_list",
+];
+/// The bot tools a chat is listed in short, their arguments by name only: the
+/// ones a bot seldom needs whose schemas are long. `rma_tool_schema` has the
+/// whole of each, and so has the answer to a wrong call.
+pub(crate) const SHORT_TOOLS: &[&str] = &[
+    "bot_memory_search",
+    "manage_memory",
+    "create_routine",
+    "artifact_read",
+    "artifact_create",
+    "artifact_edit",
+    "artifact_patch",
+];
+/// Arguments a tool of `SHORT_TOOLS` takes without listing them.
+const UNLISTED_ARGUMENTS: &[(&str, &str)] = &[
+    ("manage_memory", "content"),
+    ("manage_memory", "interactive_person"),
 ];
 const NON_ENUMERATING_DELEGATION_MSG: &str =
     "Target bot is unavailable or not granted for delegation";
@@ -279,32 +297,24 @@ pub fn tool_schemas(constraints: BriefConstraints) -> Vec<Value> {
     if constraints.allow_writes && constraints.memory_included {
         tools.push(json!({
             "name": "bot_memory_append",
-            "description": "Append one durable fact to this bot's MEMORY.md (snapshots the previous file first for 1-click Undo).",
+            "description": "Add one lasting fact to your MEMORY.md.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "entry": {
-                        "type": "string",
-                        "description": "Markdown line or bullet to append to MEMORY.md."
-                    }
+                    "entry": { "type": "string" }
                 },
-                "required": ["entry"],
-                "additionalProperties": false
+                "required": ["entry"]
             }
         }));
         tools.push(json!({
             "name": "bot_memory_update",
-            "description": "Replace this bot's MEMORY.md with updated Markdown (snapshots the previous file first for 1-click Undo).",
+            "description": "Replace all of your MEMORY.md, once you have read it all.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "content": {
-                        "type": "string",
-                        "description": "Full Markdown document to write into MEMORY.md."
-                    }
+                    "content": { "type": "string" }
                 },
-                "required": ["content"],
-                "additionalProperties": false
+                "required": ["content"]
             }
         }));
     }
@@ -312,53 +322,47 @@ pub fn tool_schemas(constraints: BriefConstraints) -> Vec<Value> {
     if constraints.memory_included {
         tools.push(json!({
             "name": MEMORY_READ_TOOL,
-            "description": "Read this bot's MEMORY.md. A long one comes in parts: go on at next_offset.",
+            "description": "Read your MEMORY.md. A long one goes on at next_offset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "offset": { "type": "integer", "minimum": 0 }
-                },
-                "additionalProperties": false
+                    "offset": { "type": "integer" }
+                }
             }
         }));
     }
 
     tools.push(json!({
         "name": "bot_memory_search",
-        "description": "Search this bot's MEMORY.md lines case-insensitively.",
+        "description": "Find lines of your MEMORY.md by text.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Text to search for inside MEMORY.md."
-                },
+                "query": { "type": "string" },
                 "max_results": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_SEARCH_LIMIT,
-                    "description": "Maximum matching lines to return (default 20)."
+                    "description": "Default: 20."
                 }
             },
-            "required": ["query"],
-            "additionalProperties": false
+            "required": ["query"]
         }
     }));
 
     tools.push(json!({
         "name": "bot_schedule_list",
-        "description": "List this bot's background Look Around and Memory Upkeep schedules plus saved automations.",
+        "description": "List your schedules and automations.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
-            "additionalProperties": false
+            "properties": {}
         }
     }));
 
     if constraints.allow_external_sends {
         tools.push(json!({
             "name": "ask_person",
-            "description": "Ask the owner a question. Their answer comes to this chat later, as a message: end your turn if you cannot go on without it.",
+            "description": "Ask the owner a question. The answer comes here later as a message: end your turn if you need it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -366,12 +370,10 @@ pub fn tool_schemas(constraints: BriefConstraints) -> Vec<Value> {
                     "suggested_replies": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "maxItems": MAX_SUGGESTED_REPLIES,
-                        "description": "Short answers to choose from."
+                        "maxItems": MAX_SUGGESTED_REPLIES
                     }
                 },
-                "required": ["question"],
-                "additionalProperties": false
+                "required": ["question"]
             }
         }));
     }
@@ -392,16 +394,15 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if constraints.allow_external_sends && gates.has_delegation {
         tools.push(json!({
             "name": "message_bot",
-            "description": "Hand a task to another bot you may delegate to. It works in a chat of its own, and its result comes to this chat later, as a message.",
+            "description": "Hand a task to another bot you may delegate to. Its result comes here later, as a message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "target_bot_id": { "type": "string", "description": "The bot's id or @handle." },
+                    "target_bot_id": { "type": "string", "description": "Its id or @handle." },
                     "message": { "type": "string", "description": "The whole task: the bot knows nothing of this chat." },
-                    "item_id": { "type": "string", "description": "What the task is about, such as a PR or an issue." }
+                    "item_id": { "type": "string" }
                 },
-                "required": ["target_bot_id", "message"],
-                "additionalProperties": false
+                "required": ["target_bot_id", "message"]
             }
         }));
     }
@@ -409,16 +410,15 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if gates.enable_memory_v2 && constraints.allow_writes && constraints.memory_included {
         tools.push(json!({
             "name": "manage_memory",
-            "description": "Propose a durable structured memory fact (goes to PendingReview unless the owner explicitly asked to remember it).",
+            "description": "Propose a lasting fact; the owner reviews it unless they asked for it. Then give their words in user_message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "fact": { "type": "string", "description": "Atomic durable fact to record." },
-                    "user_message": { "type": "string", "description": "Optional verbatim user request." },
-                    "source_app_id": { "type": "string", "description": "Optional source App id." }
+                    "fact": { "type": "string", "description": "One fact." },
+                    "user_message": { "type": "string", "description": "The owner's request to remember it, word for word." },
+                    "source_app_id": { "type": "string", "description": "The App the fact comes from." }
                 },
-                "required": ["fact"],
-                "additionalProperties": false
+                "required": ["fact"]
             }
         }));
     }
@@ -426,17 +426,16 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if gates.enable_routines {
         tools.push(json!({
             "name": "list_routines",
-            "description": "List this Bot's routines, goals, and proactive check-ins.",
+            "description": "List your routines, goals and check-ins.",
             "inputSchema": {
                 "type": "object",
-                "properties": {},
-                "additionalProperties": false
+                "properties": {}
             }
         }));
         if constraints.allow_writes {
             tools.push(json!({
                 "name": "create_routine",
-                "description": "Schedule a repeating routine for this Bot (15-minute minimum cadence).",
+                "description": "Schedule a routine, 15 minutes apart or more, in UTC by default.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -448,20 +447,18 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                         "goal_id": { "type": "string" },
                         "enabled": { "type": "boolean" }
                     },
-                    "required": ["name", "instruction", "cron_5"],
-                    "additionalProperties": false
+                    "required": ["name", "instruction", "cron_5"]
                 }
             }));
             tools.push(json!({
                 "name": "complete_goal",
-                "description": "Mark one of this Bot's Goals completed and pause any single-goal linked routines.",
+                "description": "Complete one of your goals. Pauses routines made only for it.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "goal_id": { "type": "string" }
                     },
-                    "required": ["goal_id"],
-                    "additionalProperties": false
+                    "required": ["goal_id"]
                 }
             }));
         }
@@ -470,7 +467,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if gates.enable_artifacts {
         tools.push(json!({
             "name": "artifact_read",
-            "description": "Read an Artifact, or an earlier version of it. A long one comes in parts: go on at next_offset.",
+            "description": "Read an artifact. A long one goes on at next_offset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -479,25 +476,23 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                     "offset": { "type": "integer", "minimum": 0 },
                     "history": { "type": "boolean", "description": "Also list its versions and comments." }
                 },
-                "required": ["artifact_id"],
-                "additionalProperties": false
+                "required": ["artifact_id"]
             }
         }));
         tools.push(json!({
             "name": "artifact_list",
-            "description": "List typed Artifacts created by this Bot or workspace.",
+            "description": "List your artifacts; mine_only false: everyone's.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mine_only": { "type": "boolean" }
-                },
-                "additionalProperties": false
+                }
             }
         }));
         if constraints.allow_writes {
             tools.push(json!({
                 "name": "artifact_create",
-                "description": "Create a strict typed Artifact (document, slides, dashboard, sheet, diagram, or page).",
+                "description": "Create an artifact.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -509,13 +504,12 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                         "content": { "type": "object" },
                         "session_id": { "type": "string" }
                     },
-                    "required": ["kind", "title", "content"],
-                    "additionalProperties": false
+                    "required": ["kind", "title", "content"]
                 }
             }));
             tools.push(json!({
                 "name": "artifact_edit",
-                "description": "Apply atomic single-match exact text edits to an Artifact with if_version locking.",
+                "description": "Edit an artifact at version if_version; each old_text must match once.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -529,18 +523,16 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                                     "old_text": { "type": "string" },
                                     "new_text": { "type": "string" }
                                 },
-                                "required": ["old_text", "new_text"],
-                                "additionalProperties": false
+                                "required": ["old_text", "new_text"]
                             }
                         }
                     },
-                    "required": ["artifact_id", "if_version", "edits"],
-                    "additionalProperties": false
+                    "required": ["artifact_id", "if_version", "edits"]
                 }
             }));
             tools.push(json!({
                 "name": "artifact_patch",
-                "description": "Apply atomic RFC 6902 JSON Patch ops to an Artifact with if_version locking.",
+                "description": "JSON Patch (RFC 6902) an artifact at version if_version.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -559,8 +551,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                             }
                         }
                     },
-                    "required": ["artifact_id", "if_version", "ops"],
-                    "additionalProperties": false
+                    "required": ["artifact_id", "if_version", "ops"]
                 }
             }));
         }
@@ -594,13 +585,92 @@ fn mark_reading(tools: &mut [Value]) {
     }
 }
 
+/// The whole schema of a bot tool, by its name.
+fn schema_of(tool_name: &str) -> Option<Value> {
+    tool_schemas_for_bot(
+        BriefConstraints::for_mode(BriefMode::Interactive, MemoryMode::Openremote),
+        BotToolGates {
+            has_delegation: true,
+            enable_artifacts: true,
+            enable_routines: true,
+            enable_memory_v2: true,
+        },
+    )
+    .into_iter()
+    .find(|tool| tool["name"] == tool_name)
+    .map(|mut tool| tool["inputSchema"].take())
+}
+
+/// The arguments of a call as the tool takes them. A tool listed in short
+/// says nothing of their kinds, so an App may send a number or a list as
+/// text: that is read as what it says.
+pub(crate) fn typed_arguments(tool_name: &str, mut args: Value) -> Value {
+    if !SHORT_TOOLS.contains(&tool_name) {
+        return args;
+    }
+    let schema = schema_of(tool_name).unwrap_or_default();
+    for (key, value) in args.as_object_mut().into_iter().flatten() {
+        let Some(read) = value
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text.trim()).ok())
+        else {
+            continue;
+        };
+        let fits = match schema["properties"][key]["type"].as_str() {
+            Some("integer") => read.is_u64(),
+            Some("boolean") => read.is_boolean(),
+            Some("array") => read.is_array(),
+            Some("object") => read.is_object(),
+            _ => false,
+        };
+        if fits {
+            *value = read;
+        }
+    }
+    args
+}
+
+/// Refuses a call to a tool listed in short that leaves out an argument it
+/// needs or has one it does not take, with the ones it takes.
+fn require_known_arguments(tool_name: &str, args: &Value) -> Result<(), McpToolError> {
+    if !SHORT_TOOLS.contains(&tool_name) {
+        return Ok(());
+    }
+    let schema = schema_of(tool_name).unwrap_or_default();
+    let refuse = |why: String| {
+        Err(McpToolError::InvalidArgs {
+            tool: tool_name.to_string(),
+            detail: format!("{why}. {}", takes_by(tool_name, &schema)),
+        })
+    };
+    for key in args.as_object().into_iter().flatten().map(|(key, _)| key) {
+        if schema["properties"].get(key).is_none()
+            && !UNLISTED_ARGUMENTS.contains(&(tool_name, key.as_str()))
+        {
+            return refuse(format!("there is no argument '{key}'"));
+        }
+    }
+    for key in schema["required"].as_array().into_iter().flatten() {
+        let key = key.as_str().unwrap_or_default();
+        // The earlier name of a fact.
+        let given = args.get(key).is_some()
+            || (tool_name == "manage_memory" && args.get("content").is_some());
+        if !given {
+            return refuse(format!("'{key}' is needed"));
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a call that could not run even with the owner's leave, so that no
 /// approval is asked for, or spent, on it.
 pub(crate) fn check_before_asking(
     state: &BotsState,
     ctx: &BotMcpContext,
     tool_name: &str,
+    args: &Value,
 ) -> Result<(), McpToolError> {
+    require_known_arguments(tool_name, args)?;
     if tool_name == "bot_memory_update" {
         let config = state.store.get_bot(&ctx.bot_id)?;
         require_openremote_memory(tool_name, config.memory_mode)?;
@@ -1442,7 +1512,10 @@ fn require_openremote_memory(tool: &str, mode: MemoryMode) -> Result<(), McpTool
 fn parse_args<T: serde::de::DeserializeOwned>(tool: &str, args: Value) -> Result<T, McpToolError> {
     serde_json::from_value(args).map_err(|err| McpToolError::InvalidArgs {
         tool: tool.to_string(),
-        detail: err.to_string(),
+        detail: match schema_of(tool) {
+            Some(schema) => format!("{err}. {}", takes_by(tool, &schema)),
+            None => err.to_string(),
+        },
     })
 }
 
@@ -1737,7 +1810,7 @@ mod tests {
         views.brief_arrived(&chat);
         let from = unseen(update("- gone"));
         assert!(from > 0);
-        assert!(check_before_asking(&state, &ctx, "bot_memory_update").is_err());
+        assert!(check_before_asking(&state, &ctx, "bot_memory_update", &json!({})).is_err());
         assert_eq!(state.store.read_memory("review-bot").unwrap(), memory);
 
         // Adding a fact is always allowed, and does not hide what was seen.
@@ -1754,7 +1827,7 @@ mod tests {
             offset = page["next_offset"].as_u64().expect("there is more") as usize;
         }
         assert!(pages > 1);
-        assert!(check_before_asking(&state, &ctx, "bot_memory_update").is_ok());
+        assert!(check_before_asking(&state, &ctx, "bot_memory_update", &json!({})).is_ok());
         update("- tidy\n").unwrap();
         // It knows what it wrote.
         update("- tidier\n").unwrap();
@@ -1842,6 +1915,52 @@ mod tests {
             ),
             Err(McpToolError::NativeMemoryMode(_))
         ));
+    }
+
+    #[test]
+    fn a_tool_listed_in_short_is_called_by_what_its_listing_says() {
+        for name in SHORT_TOOLS {
+            assert!(schema_of(name).is_some(), "{name}");
+        }
+        // Numbers and lists sent as text are read; text stays text.
+        let sent = json!({
+            "artifact_id": "7",
+            "if_version": "2",
+            "edits": "[{\"old_text\": \"1\", \"new_text\": \"2\"}]",
+        });
+        let read = typed_arguments("artifact_edit", sent);
+        assert_eq!(
+            read,
+            json!({
+                "artifact_id": "7",
+                "if_version": 2,
+                "edits": [{"old_text": "1", "new_text": "2"}],
+            })
+        );
+        assert!(require_known_arguments("artifact_edit", &read).is_ok());
+
+        let refused = |name: &str, args: Value| {
+            require_known_arguments(name, &args)
+                .unwrap_err()
+                .to_string()
+        };
+        let missing = refused("artifact_edit", json!({"artifact_id": "a", "edits": []}));
+        assert!(missing.contains("'if_version' is needed"), "{missing}");
+        assert!(
+            missing.contains("list of {old_text, new_text}, required"),
+            "{missing}"
+        );
+        let unknown = refused("bot_memory_search", json!({"query": "x", "limit": 3}));
+        assert!(
+            unknown.contains("no argument 'limit'") && unknown.contains("max_results (integer)"),
+            "{unknown}"
+        );
+        // What earlier releases took still passes.
+        let old = json!({"content": "x", "interactive_person": true});
+        assert!(require_known_arguments("manage_memory", &old).is_ok());
+        let wrong = parse_args::<ArtifactReadArgs>("artifact_read", json!({"artifact_id": 1}));
+        let wrong = wrong.err().unwrap().to_string();
+        assert!(wrong.contains("artifact_read takes artifact_id"), "{wrong}");
     }
 
     #[tokio::test]
