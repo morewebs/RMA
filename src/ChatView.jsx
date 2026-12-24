@@ -41,7 +41,7 @@ import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
-import { addedTokens, useAddedContext } from './added-context.js'
+import { useAddedContext } from './added-context.js'
 import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
@@ -63,7 +63,7 @@ import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
-import { ACTION_TARGETS, lastAnswer, refusalFor } from './slash-actions.js'
+import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-actions.js'
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
@@ -1388,6 +1388,16 @@ export default function ChatView({
     onSearchMessageRevealed?.()
   }, [focused, searchMessage, rail, onSearchMessageRevealed])
 
+  const resumeForSend = async () => {
+    if (alive || !chat.resumable) return
+    try {
+      await resumeChat(chat.id)
+    } catch (err) {
+      // Another device may have resumed the chat just before this send.
+      if (!/already running/i.test(err?.message ?? '')) throw err
+    }
+  }
+
   const send = async () => {
     if (!canSend) return
     const btw = !paired ? parseBtwCommand(text) : null
@@ -1408,14 +1418,7 @@ export default function ChatView({
       const { message, pointed, attachments, sent } = await prepare()
       if (message || attachments.length) {
         followLatest.current = true
-        if (!alive && chat.resumable) {
-          try {
-            await resumeChat(chat.id)
-          } catch (err) {
-            // Another device may have resumed the chat just before this send.
-            if (!/already running/i.test(err?.message ?? '')) throw err
-          }
-        }
+        await resumeForSend()
         if (delivery.send === 'queue') await queueMessage(chat.id, message, pointed, attachments)
         else if (delivery.send === 'dismiss') await steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: true })
         else await sendPrompt(chat.id, message, pointed, attachments)
@@ -1430,6 +1433,18 @@ export default function ChatView({
       setBusy(false)
     }
   }
+
+  // The context card's Summarize: the App's own /compact, sent beside the
+  // draft, which stays as it is. Only for an App that runs it here.
+  const canSummarize = canCompose && canRunCommand('compact', menus.commands)
+  const summarizeWait = !reachable ? 'Available when this chat is connected.'
+    : turnOpen || pendingQuestion ? `Available when ${harnessText ?? 'the App'} finishes this reply.`
+      : busy ? 'Available in a moment.' : null
+  const summarizeChat = () => control(async () => {
+    followLatest.current = true
+    await resumeForSend()
+    await sendPrompt(chat.id, '/compact', [], [])
+  })
 
   // A draft is never routed as a reply by Enter. This explicit action
   // targets the decision ID, not whatever turn happens to be active.
@@ -2420,9 +2435,11 @@ export default function ChatView({
         {/* Only what the App reported: a limit it never named is not guessed.
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
-          {(chat.context?.used != null || chat.harness === 'claude') && (
+          {(chat.context != null || chat.harness === 'claude') && (
             <ComponentBoundary label="Context usage" fallback={null}>
-              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={addedTokens(added)} />
+              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
+                app={harnessText} summarized={chat.context?.summarized === true}
+                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait} />
             </ComponentBoundary>
           )}
         </div>

@@ -62,9 +62,33 @@ before(async () => {
 })
 after(() => vite?.close())
 
-test('the context card shows it beside the figure', () => {
-  const card = (props) => renderToStaticMarkup(createElement(ContextRing, { used: 5000, window: 200000, ...props }))
-  assert.match(card({ added: 3710 }), /<span>Added by RMA<\/span><span>~4k<\/span>/)
-  assert.match(card({ added: 0 }), /Added by RMA/)
-  assert.doesNotMatch(card({}), /Added by RMA/)
+const card = (props) => renderToStaticMarkup(createElement(ContextRing, { used: 5000, window: 200000, app: 'Codex', ...props }))
+
+test('the context card splits what is used between the chat and RMA', () => {
+  const html = card({ added: addedRows(sizes) })
+  assert.match(html, /195k tokens left/)
+  assert.match(html, /5k of 200k used/)
+  assert.match(html, /<dt>Chat and Codex<\/dt><dd>~1.3k<\/dd>/)
+  assert.match(html, /<dt>Added by RMA<\/dt><dd>~3.7k<\/dd>/)
+  assert.match(html, /<dt>tool results<\/dt><dd>~2k<\/dd>/)
+  assert.match(html, /<dt>everything else<\/dt><dd>~110<\/dd>/)
+  for (const added of [[], null]) assert.doesNotMatch(card({ added }), /Added by RMA/)
+})
+
+test('an estimate larger than the reported size never passes it', () => {
+  const html = card({ used: 1000, added: addedRows(sizes) })
+  assert.match(html, /<dt>Added by RMA<\/dt><dd>~1k<\/dd>/)
+  assert.match(html, /<dt>Chat and Codex<\/dt><dd>~0<\/dd>/)
+})
+
+test('the card offers Summarize only where the App can do it, and says when it must wait', () => {
+  assert.doesNotMatch(card({}), /Summarize/)
+  assert.match(card({ onSummarize() {} }), /Frees up room/)
+  assert.match(card({ onSummarize() {}, wait: 'Available soon.' }), /Available soon\.<\/p><button[^>]*disabled/)
+})
+
+test('a chat with no true size says so', () => {
+  assert.match(card({ used: null }), /Not measured yet/)
+  assert.match(card({ used: null, summarized: true }), /Chat summarized/)
+  assert.match(card({ window: null }), /Codex has not said how much fits/)
 })

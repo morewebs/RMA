@@ -660,7 +660,10 @@ export function createMockBackend() {
           ...(id === 'claude' ? [{ model: 'claude-sonnet-5-6', display_name: 'Sonnet 5.6', reasoning_efforts: ['low', 'medium', 'high'] }] : []),
         ])
       }
-      if (path === '/commands') return reply(res, { commands: [{ name: 'review', description: 'Review changes', kind: 'command', available: true }], agents: [] })
+      if (path === '/commands') return reply(res, { commands: [
+        { name: 'review', description: 'Review changes', kind: 'command', available: true },
+        { name: 'compact', description: 'Summarize the conversation to free context', kind: 'command', available: true, route: 'native' },
+      ], agents: [] })
       if (path === '/files') return reply(res, { entries: ['README.md', 'src/App.jsx', 'src/sidebar.css'].filter(p => p.toLowerCase().includes((url.searchParams.get('q') ?? '').toLowerCase())).map(path => ({ path, kind: 'file' })) })
       if (path === '/fs/dirs') return reply(res, { path: url.searchParams.get('path') || '/preview', home: '/preview', parent: '/', dirs: projects.map(p => ({ name: p.name, path: p.folders[0] })) })
       if (path === '/agents/settings') {
@@ -718,6 +721,12 @@ export function createMockBackend() {
         const [, id, action] = match
         const chat = sessions.find(s => s.id === id)
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        if (action === 'added-context') {
+          const compacted = chat.events.some((event) => /^This session was compacted/.test(event.payload?.text ?? event.text ?? ''))
+          return reply(res, { tool_list: 5200, conversation: { tool_results: compacted ? 0 : 27_400, parts: compacted ? [] : [
+            { part: 'browser_tabs', chars: 3100 }, { part: 'plugin_context', chars: 2300 }, { part: 'origin_line', chars: 420 },
+          ] } })
+        }
         if (action === 'events') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           res.write(': mock preview\n\n')
@@ -782,6 +791,20 @@ export function createMockBackend() {
           chat.title ||= body.text?.split('\n')[0]?.slice(0, 44) || 'New chat'
           addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '[Attachment]', turn: chat.events.length } })
           status(chat, 'running')
+          // "/compact" summarizes the chat; "demo context 91" fills it to 91%.
+          const fill = /^demo context (\d+)/i.exec(body.text ?? '')
+          if (fill || /^\/compact\b/.test(body.text ?? '')) {
+            const timer = setTimeout(() => {
+              timers.delete(timer)
+              if (!sessions.includes(chat)) return
+              addEvent(chat, fill
+                ? { type: 'context.used', used: Number(fill[1]) * 10_000, window: 1_000_000 }
+                : { type: 'note.added', text: 'This session was compacted before this message.' })
+              status(chat, 'idle')
+            }, 900)
+            timers.add(timer)
+            return reply(res, chat)
+          }
           // "demo work" plays a turn with steps, thinking and a sentence
           // between them, so the live work line can be watched.
           if (/^demo work\b/i.test(body.text ?? '')) {

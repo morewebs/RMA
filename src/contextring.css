@@ -54,17 +54,23 @@
 
 .nc-ctx-card {
   position: absolute;
+  z-index: 5;
   bottom: calc(100% + 10px);
   right: 0;
-  width: 224px;
-  padding: 12px 14px;
+  box-sizing: border-box;
+  width: min(304px, calc(100vw - 32px));
+  padding: 14px 16px 16px;
   border: 1px solid var(--menu-edge);
   border-radius: 12px;
   background: var(--surface-raised);
   box-shadow: var(--menu-shadow);
+  color: var(--text-2);
+  font: 400 12.5px/18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   opacity: 0;
   visibility: hidden;
   transform: translateY(4px);
+  transform-origin: bottom right;
   transition:
     opacity 0.14s ease-out,
     transform 0.14s ease-out,
@@ -77,50 +83,97 @@
   transform: none;
 }
 
-.nc-ctx-title {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-3);
-}
+:where(.nc-ctx-card) :where(p, dl, dd) { margin: 0; }
 
-.nc-ctx-num {
-  margin: 2px 0 8px;
-  font-size: 15px;
-  font-weight: 600;
+.nc-ctx-left {
   color: var(--text-1);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.01em;
 }
 
-.nc-ctx-num span {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--text-3);
-}
-
+/* One scale for the whole window: what the chat holds, what RMA added to it,
+   and the room that is left. */
 .nc-ctx-bar {
-  height: 4px;
-  margin-bottom: 10px;
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin-top: 12px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: 3px;
   background: rgb(var(--ink-rgb) / 12%);
 }
 
-.nc-ctx-bar span {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--ring);
-}
+.nc-ctx-bar span { flex: none; min-width: 3px; }
+.nc-ctx-card [data-kind='chat'] { --part: var(--ring); }
+.nc-ctx-card [data-kind='rma'] { --part: var(--accent); }
+.nc-ctx-bar span { background: var(--part); }
+
+.nc-ctx-parts { margin-top: 12px; }
 
 .nc-ctx-row {
   display: flex;
   justify-content: space-between;
-  padding: 3px 0;
-  font-size: 12px;
-  color: var(--text-2);
+  gap: 16px;
+  padding: 2px 0 2px 16px;
+  color: var(--text-3);
 }
 
-.nc-ctx-row span:first-child {
-  color: var(--text-3);
+.nc-ctx-row[data-kind] {
+  position: relative;
+  color: var(--text-1);
+}
+
+.nc-ctx-row[data-kind]::before {
+  position: absolute;
+  top: 7px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--part);
+  content: '';
+}
+
+.nc-ctx-row dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-ctx-row:not([data-kind]) dt::first-letter { text-transform: uppercase; }
+
+.nc-ctx-act {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* Two lines are kept, so the reason to wait does not move the card. */
+.nc-ctx-act p { min-height: 32px; font-size: 12px; line-height: 16px; }
+
+.nc-ctx-summarize {
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--surface-selected);
+  color: var(--text-1);
+  font: 550 12.5px var(--font-sans);
+  cursor: pointer;
+}
+
+.nc-ctx-summarize:hover:not(:disabled) { background: var(--surface-pressed); }
+.nc-ctx-summarize:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.nc-ctx-summarize:disabled { opacity: 0.5; cursor: default; }
+
+/* Running out of room is when the button matters. */
+.nc-ring-wrap[data-level] .nc-ctx-summarize:not(:disabled) { background: var(--attention-button); color: #2b1d05; }
+.nc-ring-wrap[data-level] .nc-ctx-summarize:hover:not(:disabled) { background: var(--attention-button-hover); }
+
+@media (pointer: coarse) {
+  .nc-ctx-summarize { height: 40px; padding: 0 14px; }
 }
 
 /* The card fades in when its button opens it; both motion switches settle it at once. */

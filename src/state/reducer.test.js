@@ -295,6 +295,10 @@ test('the harness\'s own context numbers fold in, and compaction notes land in o
   const rail = railItems(chat)
   assert.equal(rail.at(-1).role, 'note')
   assert.match(rail.at(-1).text, /compacted/)
+  // the size from before it is no longer true, until the App reports again
+  assert.deepEqual(chat.context, { used: null, window: null, summarized: true })
+  chat = foldEvent(chat, event(12, { type: 'context.used', used: 12, window: 200000 }))
+  assert.deepEqual(chat.context, { used: 12, window: 200000 })
 })
 
 test('a chat with embedded events carries its folded seq, and a replay never doubles the transcript', () => {
