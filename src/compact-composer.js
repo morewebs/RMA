@@ -7,9 +7,10 @@
 // narrow view inside a wide window.
 export const COMPACT_COMPOSER_VIEW_WIDTH = 600
 
-// A chat's composer keeps the message field and every picker on one row, so it
-// needs more room than New chat's, where the field has a row of its own.
-export const COMPACT_CHAT_VIEW_WIDTH = 720
+// A chat's pickers have a row of their own too, and a long model name gives way
+// first, so they fit until the view is about this narrow. A split folds them
+// whatever its width: there the whole composer is one row.
+export const COMPACT_CHAT_VIEW_WIDTH = 560
 
 // The narrowest chat that can hold the workers island beside its text.
 export const WORKERS_VIEW_WIDTH = 640

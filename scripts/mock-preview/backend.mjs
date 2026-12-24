@@ -130,7 +130,8 @@ export function createMockBackend() {
       bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
     }
     if (next === 'team') {
-      const lead = session('team-lead', 'Rename a chat from its header', 'claude', '/preview/rma')
+      // With a model and an effort of its own, so its chat box shows all it can.
+      const lead = { ...session('team-lead', 'Rename a chat from its header', 'claude', '/preview/rma'), model: 'claude-sonnet-5-6', effort: 'high' }
       const worker = (id, title, harness, state, extra = {}) => ({
         ...session(id, title, harness, '/preview/rma'), status: state,
         parent: { chat: 'team-lead', depth: 1, spawned_at: stamp, ...extra },
@@ -638,7 +639,10 @@ export function createMockBackend() {
         { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.14', online: true },
         { id: 'preview-phone', name: 'Xiaomi M2102J20SG', kind: 'phone', platform: 'android', app_version: '0.4.0', online: false },
       ] : [] })
-      if (path === '/plugins') return reply(res, { builtin: harnesses, installed: [], found: [], global_pending: [] })
+      if (path === '/plugins') return reply(res, { builtin: harnesses, installed: scenario === 'team' ? [{
+        id: 'preview-dictation', name: 'dictation', enabled: true, runtime: 'js', entry: 'index.html', version: '1.0.0',
+        contributes: { composer_inputs: [{ id: 'mic', label: 'Dictate', icon: 'microphone' }] },
+      }] : [], found: [], global_pending: [] })
       if (['/marketplaces', '/mcp-servers', '/model-endpoints'].includes(path)) return reply(res, [])
       if (path === '/marketplaces/catalog') return reply(res, { entries: [], errors: [] })
       if (path === '/automations' && method === 'GET') return reply(res, automations)
@@ -653,6 +657,7 @@ export function createMockBackend() {
         return reply(res, [
           { model: `${id}-sample`, display_name: `${name} sample model`, is_default: true, reasoning_efforts: ['low', 'medium', 'high'] },
           { model: `${id}-alternate`, display_name: `${name} alternate model` },
+          ...(id === 'claude' ? [{ model: 'claude-sonnet-5-6', display_name: 'Sonnet 5.6', reasoning_efforts: ['low', 'medium', 'high'] }] : []),
         ])
       }
       if (path === '/commands') return reply(res, { commands: [{ name: 'review', description: 'Review changes', kind: 'command', available: true }], agents: [] })

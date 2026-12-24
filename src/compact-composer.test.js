@@ -40,7 +40,7 @@ test('the compact toolbar follows the class the view sets, in a split or not', (
   assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
 })
 
-test('a chat folds its pickers sooner, because the message shares their row', () => {
+test('a chat folds its pickers at its own width', () => {
   assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH - 1, false, COMPACT_CHAT_VIEW_WIDTH), true)
   assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH, false, COMPACT_CHAT_VIEW_WIDTH), false)
 })
@@ -49,6 +49,7 @@ test('a chat folds its pickers in a split, however wide its pane', () => {
   const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
   assert.match(view, /useCompactComposer\(viewRef, COMPACT_CHAT_VIEW_WIDTH, true\)/)
   assert.equal(composerIsCompact(1200, true, COMPACT_CHAT_VIEW_WIDTH), true)
+  assert.match(view, /compactControls \? ' is-compact-composer' : ' is-full'/, 'on its own it has the full composer')
 })
 
 test('a message takes its own row once it wraps, and keeps it until it is cleared', () => {

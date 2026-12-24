@@ -2116,7 +2116,7 @@ export default function ChatView({
             </div>
           )}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
-          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
+          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
             {attachInput.button}
             <textarea
               ref={inputRef}
@@ -2165,7 +2165,7 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {/* A chat on its own has the room to name each choice. Folded, this
+            {/* A chat on its own names each choice under the message. Folded, this
                 still holds the menus, which draw themselves over the page. */}
             <div className="nc-pickers">
               {!compactControls && <button
@@ -2179,6 +2179,7 @@ export default function ChatView({
                 title="Switch App in this chat"
               >
                 <HarnessMark harness={chat.harness} size={16} />
+                <span className="nc-app-name">{harnessText}</span>
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
