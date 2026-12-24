@@ -13,6 +13,7 @@
 
 pub mod catalog;
 pub mod commands;
+mod connection;
 pub mod driver;
 pub mod http;
 pub mod listen;

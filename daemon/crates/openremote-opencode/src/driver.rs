@@ -443,6 +443,12 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
             Err(e) => eprintln!("opencode's tool hook could not be written: {e}"),
         }
     }
+    if let Some(endpoint) = &opts.endpoint {
+        let config = crate::connection::apply(endpoint)?.config;
+        for (key, value) in config.iter().filter_map(Value::as_object).flatten() {
+            sections.push(format!("{}:{value}", json!(key)));
+        }
+    }
     if sections.is_empty() {
         command.env_remove("OPENCODE_CONFIG_CONTENT");
         return Ok(());
@@ -545,8 +551,11 @@ fn is_permission_config(config: &Value) -> bool {
 
 async fn spawn_serve(
     mut command: Command,
-    opts: SpawnOptions,
+    mut opts: SpawnOptions,
 ) -> Result<(Driver, mpsc::Receiver<DriverEvent>), DriverError> {
+    if let Some(endpoint) = &opts.endpoint {
+        opts.model = crate::connection::apply(endpoint)?.model;
+    }
     command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let permission_mode = apply_permission(&mut command, &opts)?;
     apply_config_content(&mut command, &opts)?;
