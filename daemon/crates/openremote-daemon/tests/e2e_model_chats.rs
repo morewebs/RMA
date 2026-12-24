@@ -193,7 +193,7 @@ async fn a_chat_runs_on_its_server_and_its_app_never_holds_the_key() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(status, 401);
+    assert_eq!(status, 403);
 }
 
 #[tokio::test]
@@ -217,7 +217,7 @@ async fn another_model_restarts_an_idle_chat_and_keeps_its_conversation() {
     let after = pointed(folder.path());
     assert_eq!(after.2, "writer");
     assert_ne!(before.1, after.1, "a new process has a new token");
-    assert_eq!(knock(&before.0, &before.1).await, 401);
+    assert_eq!(knock(&before.0, &before.1).await, 403);
     let argv = std::fs::read_to_string(folder.path().join("fixture-claude-argv")).expect("argv");
     assert!(argv.lines().last().unwrap().contains("--resume="), "{argv}");
 }

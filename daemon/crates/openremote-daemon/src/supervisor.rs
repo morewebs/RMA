@@ -2464,7 +2464,6 @@ impl Supervisor {
     /// Create a session and spawn its harness driver. The session exists
     /// even when the spawn fails - the failure is the session's first fact.
     /// A chat without a workspace (no project) runs in the home folder.
-    #[allow(clippy::too_many_arguments)]
     // Nine parameters, one per fact a caller decides when it starts a chat. A struct
     // would be the tidier signature and also a change to every caller and test; the
     // lint is a style rule, so it is allowed here with the reason rather than silenced.

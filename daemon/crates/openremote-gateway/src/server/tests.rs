@@ -37,13 +37,12 @@ fn access(speaks: Speaks) -> Access {
     }
 }
 
+/// The headers and body of every request a fixture server was sent.
+type Seen = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
+
 /// A server that answers every request the same way and keeps what it was sent.
-async fn upstream(
-    status: u16,
-    kind: &'static str,
-    body: String,
-) -> (String, Arc<Mutex<Vec<(HeaderMap, Value)>>>) {
-    let seen: Arc<Mutex<Vec<(HeaderMap, Value)>>> = Arc::default();
+async fn upstream(status: u16, kind: &'static str, body: String) -> (String, Seen) {
+    let seen = Seen::default();
     let keep = Arc::clone(&seen);
     let router = Router::new().fallback(post(move |headers: HeaderMap, sent: String| {
         let (keep, body) = (Arc::clone(&keep), body.clone());
