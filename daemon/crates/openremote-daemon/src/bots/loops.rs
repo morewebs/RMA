@@ -705,9 +705,11 @@ mod tests {
         store.told_late(&one, &["a"]);
         store.told_late(&other, &["a"]);
         assert_eq!(store.late_for("ops", &one).len(), 2, "it may need it again");
+        store.release_late(&one);
         let left = store.late_for("ops", &other);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, "b");
+        store.release_late(&other);
         store.prune(|chat| *chat != one);
         assert_eq!(store.late_for("ops", &one).len(), 1);
     }
