@@ -6,9 +6,11 @@ import { animateMotion, motionAllowed } from './workspace-motion.js'
  * Grows the message field with its text, and says when the text needs a row
  * of its own above the controls. That answer holds until the field is empty:
  * the wider row can fit on one line what the narrow one could not, and the
- * field must not jump between the two while somebody types.
+ * field must not jump between the two while somebody types. `folded` is whether
+ * the controls are folded: that changes the field's height but not always its
+ * width, so the field is fitted again.
  */
-export function useComposerGrow(fieldRef, text) {
+export function useComposerGrow(fieldRef, text, folded = false) {
   const [tall, setTall] = useState(false)
   const from = useRef(null)
 
@@ -38,7 +40,7 @@ export function useComposerGrow(fieldRef, text) {
     })
     watch.observe(field)
     return () => watch.disconnect()
-  }, [fieldRef, text, tall])
+  }, [fieldRef, text, tall, folded])
 
   // The controls keep their places when the field changes rows, so only the
   // text travels: from where it was, to where it now sits.

@@ -73,8 +73,13 @@
 }
 
 /* The line under a chat whose model source stopped being available. */
+.mp-source-gone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
 .mp-source-gone button {
-  margin-left: 6px;
   padding: 0;
   border: 0;
   background: none;

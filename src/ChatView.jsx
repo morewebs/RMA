@@ -898,7 +898,7 @@ export default function ChatView({
   const scrollRef = useRef(null)
   const composerBoxRef = useRef(null)
   const inputRef = useRef(null)
-  const tallMessage = useComposerGrow(inputRef, text)
+  const tallMessage = useComposerGrow(inputRef, text, compactControls)
   const threadRef = useRef(null)
   const followLatest = useRef(true)
   const rail = railItems(chat)

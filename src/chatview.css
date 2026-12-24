@@ -586,7 +586,8 @@
    pickers by name. A split or narrow one has one row: add, the message, what
    runs, send. There a message longer than its
    share of the row moves to a row of its own above. The controls stay at the
-   same edges either way, so nothing moves from under the pointer. */
+   same edges either way, so nothing moves from under the pointer. A pane
+   too tight for that one row has two from the start (composer.css). */
 .cv-foot {
   display: flex;
   flex-wrap: wrap;
