@@ -2764,14 +2764,27 @@ impl Supervisor {
     /// on it) would leave the team running under a stopped lead, and a
     /// second stop finds the lead already down.
     pub async fn stop(&self, id: &SessionId) -> Result<Session, SupervisorError> {
-        let Some(this) = self.this.upgrade() else {
-            return self.stop_here(id).await;
-        };
-        let id = *id;
-        super::outlive_the_caller(async move { this.stop_here(&id).await }).await
+        self.stop_for(id, super::StopFor::Wish).await
     }
 
-    async fn stop_here(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+    /// The same, for a chat that RMA may start again at once.
+    pub(super) async fn stop_for(
+        &self,
+        id: &SessionId,
+        why: super::StopFor,
+    ) -> Result<Session, SupervisorError> {
+        let Some(this) = self.this.upgrade() else {
+            return self.stop_here(id, why).await;
+        };
+        let id = *id;
+        super::outlive_the_caller(async move { this.stop_here(&id, why).await }).await
+    }
+
+    async fn stop_here(
+        &self,
+        id: &SessionId,
+        why: super::StopFor,
+    ) -> Result<Session, SupervisorError> {
         let working = self
             .session(id)
             .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
@@ -2780,7 +2793,7 @@ impl Supervisor {
         if working {
             self.report_due(id);
         }
-        let stopped = self.stop_only(id).await;
+        let stopped = self.stop_driver(id, why).await;
         // The team goes before the lead's own report is put together (that
         // reads its worktree), and goes too when the lead was down already.
         if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {

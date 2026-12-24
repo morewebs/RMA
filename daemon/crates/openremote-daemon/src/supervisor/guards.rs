@@ -35,6 +35,17 @@ pub(super) fn moving_chats() -> &'static StdMutex<std::collections::HashSet<Sess
     MOVING.get_or_init(Default::default)
 }
 
+/// Why a chat's App is stopped. Only a wish is remembered as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StopFor {
+    /// Someone wants the chat to stop.
+    Wish,
+    /// It starts again at once, with other settings or in another folder.
+    Restart,
+    /// The chat goes on in another App.
+    AppSwitch,
+}
+
 /// A chat that is being moved stays put until the move ends: a resume or a
 /// steer would start its harness in the folder it is leaving, and the move's
 /// own restart would then fail on top of it.

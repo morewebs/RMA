@@ -49,7 +49,7 @@ impl Supervisor {
         if live {
             // Recheck under the same order lock that opens a prompt or
             // drains the queue. A turn that won the race finishes normally.
-            self.stop_driver(id, true).await?;
+            self.stop_driver(id, StopFor::AppSwitch).await?;
         }
 
         let (session, events) = self.with_store(|store| -> Result<_, SupervisorError> {

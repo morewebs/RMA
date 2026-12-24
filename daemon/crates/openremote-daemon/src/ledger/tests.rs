@@ -37,7 +37,7 @@ impl Sources for Desk {
         self.lost.lock().unwrap().push(kind.name().0);
     }
 
-    fn still_owed(&self, key: &str) -> bool {
+    fn still_owed(&self, key: &str, _: &str) -> bool {
         !self.pointless.lock().unwrap().iter().any(|k| k == key)
     }
 }
@@ -215,6 +215,11 @@ fn a_message_loses_its_point_only_while_it_waits() {
     chat.desk.pointless.lock().unwrap().push("a@1".into());
     assert!(chat.ledger.is_pointless(&chat.id, "make it again"));
     assert!(!chat.ledger.is_pointless(&chat.id, "the user's own words"));
+    // Another one with the same words still has its point.
+    chat.ledger.owe(&chat.id, "a@2", "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
+    chat.desk.pointless.lock().unwrap().push("a@2".into());
+    assert!(chat.ledger.is_pointless(&chat.id, "make it again"));
     chat.ledger.owed_arrived(&chat.id, "make it again");
     assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
 }

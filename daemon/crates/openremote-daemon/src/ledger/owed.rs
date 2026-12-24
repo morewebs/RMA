@@ -9,6 +9,10 @@ use sha2::{Digest, Sha256};
 
 use super::Ledger;
 
+/// How often a message is tried on an App that does not take it. After that
+/// it waits in the queue for the user.
+const TRIES: u32 = 3;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Owed {
@@ -27,6 +31,11 @@ pub struct Owed {
 impl Owed {
     pub fn is(&self, text: &str) -> bool {
         self.text == hash(text)
+    }
+
+    /// It was tried often enough: only the user sends it on.
+    pub fn given_up(&self) -> bool {
+        self.tried >= TRIES
     }
 
     /// It says this now.
@@ -89,20 +98,25 @@ impl Ledger {
     /// Whether this is a message RMA owed the chat that has lost its point
     /// while it waited.
     pub fn is_pointless(&self, id: &SessionId, text: &str) -> bool {
-        let key = self.with(id, |chat| {
-            let mut owed = chat.record.owed.iter();
-            owed.find(|(_, o)| !o.arrived && o.is(text))
+        let keys: Vec<String> = self.with(id, |chat| {
+            if chat.record.owed.is_empty() {
+                return Vec::new();
+            }
+            let text = hash(text);
+            let owed = chat.record.owed.iter();
+            owed.filter(|(_, o)| !o.arrived && o.text == text)
                 .map(|(key, _)| key.clone())
+                .collect()
         });
-        match (key, self.sources.get()) {
-            (Some(key), Some(sources)) => !sources.still_owed(&key),
-            _ => false,
-        }
+        let Some(sources) = self.sources.get().filter(|_| !keys.is_empty()) else {
+            return false;
+        };
+        !keys.iter().any(|key| sources.still_owed(key, text))
     }
 
     /// Someone stopped the chat or its turn, or it goes on again. Unlike a
-    /// stop because the daemon leaves, this is a wish: RMA does not start
-    /// the chat again by itself.
+    /// stop because the daemon leaves or starts the App anew, this is a wish:
+    /// RMA does not start the chat again by itself.
     pub fn set_stopped(&self, id: &SessionId, stopped: bool) {
         self.with(id, |chat| chat.record.stopped = stopped);
     }
