@@ -4,7 +4,7 @@ import { useConsole } from './state/console.jsx'
 import { daemonStatus } from './daemon-status.js'
 import { hasTauri, isMobile } from './platform.js'
 import workspaceMarkup from './workspace-boot.html?raw'
-import { startupDelayRemaining } from './startup-timing.js'
+import { DESKTOP_SLOW_START_MS, startupDelayRemaining } from './startup-timing.js'
 import './daemon-status.css'
 
 // How long the button says "Restarting..." after a press. A restart closes
@@ -37,6 +37,15 @@ export default function DaemonStatus({ onManualConnect = null }) {
     return () => clearTimeout(timer)
   }, [failed, showSkeleton])
 
+  // Reload and manual connect wait until the start is slow: offered at once,
+  // they read as if something had already gone wrong.
+  const [slow, setSlow] = useState(() => startupDelayRemaining(undefined, DESKTOP_SLOW_START_MS) === 0)
+  useEffect(() => {
+    if (slow) return undefined
+    const timer = setTimeout(() => setSlow(true), startupDelayRemaining(undefined, DESKTOP_SLOW_START_MS))
+    return () => clearTimeout(timer)
+  }, [slow])
+
   // A press is the only acknowledgement a person gets: the panel keeps the
   // same words while the shell works, and without this the button would take
   // another press and start a second restart on top of the first.
@@ -61,10 +70,16 @@ export default function DaemonStatus({ onManualConnect = null }) {
     return (
       <div className="startup-native">
         <div className="startup-native-layout" aria-hidden="true" dangerouslySetInnerHTML={{ __html: workspaceMarkup }} />
-        <div className="startup-native-status" role="status">
-          <span>{status.title}</span>
-          <button type="button" className="ds-link ds-reload" onClick={() => window.location.reload()}>Reload RMA</button>
-          {onManualConnect && !isMobile && <button type="button" className="ds-link" onClick={onManualConnect}>Connect by address instead</button>}
+        <div className="startup-native-status">
+          <p className="startup-note" role="status">
+            <span className="startup-live-dot" aria-hidden="true" />
+            {status.title}
+          </p>
+          {/* Always laid out, so showing it moves nothing above. */}
+          <div className="startup-native-actions" data-visible={slow || undefined}>
+            <button type="button" onClick={() => window.location.reload()}>Reload RMA</button>
+            {onManualConnect && !isMobile && <button type="button" onClick={onManualConnect}>Connect by address instead</button>}
+          </div>
         </div>
       </div>
     )
