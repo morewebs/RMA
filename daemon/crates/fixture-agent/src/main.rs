@@ -237,6 +237,8 @@ struct FixtureAgent {
     next_request_id: u64,
     next_tool_id: u64,
     prompt_count: u64,
+    /// The size `/autocompact` set, as the real CLI keeps it.
+    auto_compact: Option<u64>,
     pending_approval: Option<PendingApproval>,
     /// The `steer` scenario's open turn: its tool's id and the message
     /// that started it, waiting for the message that lands mid-turn.
@@ -341,6 +343,7 @@ impl FixtureAgent {
             next_request_id: 1,
             next_tool_id: 1,
             prompt_count: 0,
+            auto_compact: None,
             pending_approval: None,
             steer_open: None,
             replays: argv.iter().any(|a| a == "--replay-user-messages"),
@@ -585,7 +588,10 @@ impl FixtureAgent {
         // A settings command runs on the spot, as in the real CLI: a
         // confirmation that no model wrote, then a result that counts no
         // turn and adds no cost.
-        if ["/model ", "/effort ", "/fast"]
+        if let Some(size) = prompt.strip_prefix("/autocompact ") {
+            self.auto_compact = size.parse().ok();
+        }
+        if ["/model ", "/effort ", "/fast", "/autocompact "]
             .iter()
             .any(|command| prompt.starts_with(command))
         {
@@ -952,6 +958,24 @@ impl FixtureAgent {
                          "description": "Fable 9.9 · the long-running tier",
                          "supportedEffortLevels": ["low", "high"]}
                     ]}),
+                );
+            }
+            Some("get_context_usage") => {
+                let window = self.auto_compact.unwrap_or(1_000_000);
+                self.control_response_ok(
+                    &request_id,
+                    serde_json::json!({
+                        "totalTokens": 12_000, "maxTokens": window,
+                        "isAutoCompactEnabled": true,
+                        "autocompactSource":
+                            if self.auto_compact.is_some() { "settings" } else { "model-default" },
+                        "categories": [
+                            {"id": "messages", "name": "Messages", "tokens": 12_000, "kind": "used"},
+                            {"id": "free_space", "name": "Free space",
+                             "tokens": window - 12_000, "kind": "free"}
+                        ],
+                        "messageBreakdown": {"toolResultTokens": 12_000}
+                    }),
                 );
             }
             Some(other) => {

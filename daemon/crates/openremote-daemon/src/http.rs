@@ -110,6 +110,7 @@ pub fn router(app: Arc<App>) -> Router {
         // How much RMA has added to a chat (its GET is also on
         // `peer_router` under `PEER_ROUTES`, Chat tier).
         .merge(crate::ledger::routes::routes())
+        .merge(crate::chat_context::routes())
         // Per-turn shadow git snapshots, file revert, and local chat fork
         // (selected routes are also exposed on `peer_router` under `PEER_ROUTES`).
         .merge(crate::snapshots::routes())
@@ -174,6 +175,7 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::git_place::routes())
         .merge(crate::chat_git::routes())
         .merge(crate::ledger::routes::routes())
+        .merge(crate::chat_context::routes())
         .merge(crate::snapshots::routes())
         .with_state(Arc::clone(&app))
         .merge(crate::bots::router(app.bots.clone()))
@@ -509,6 +511,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sessions/{id}/history", Tier::Chat),
     // Sizes and part names. Only the chat's own computer reports them.
     ("GET", "/sessions/{id}/added-context", Tier::Chat),
+    // The App's own context figures, and when it summarizes.
+    ("GET", "/sessions/{id}/context", Tier::Chat),
+    ("POST", "/sessions/{id}/context", Tier::Chat),
     ("PATCH", "/sessions/{id}/bot", Tier::Chat),
     ("POST", "/sessions/{id}/carry-on", Tier::Chat),
     ("POST", "/sessions/{id}/members", Tier::Chat),
@@ -5721,7 +5726,7 @@ pub(crate) fn receipt_response(receipt: &Receipt) -> Response {
         .into_response()
 }
 
-fn supervisor_error(err: SupervisorError) -> Response {
+pub(crate) fn supervisor_error(err: SupervisorError) -> Response {
     let status = match &err {
         SupervisorError::NotFound(_) => StatusCode::NOT_FOUND,
         SupervisorError::Conflict(_) => StatusCode::CONFLICT,
@@ -5731,7 +5736,7 @@ fn supervisor_error(err: SupervisorError) -> Response {
     error(status, &err.to_string())
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 

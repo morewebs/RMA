@@ -9,8 +9,9 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 
 test('no limit is guessed for an App that reported none', () => {
   const view = read('./ChatView.jsx')
-  assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{addedTokens\(added\)\} \/>/)
+  assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{added\}/)
   assert.doesNotMatch(view, /200_000/)
+  assert.match(view, /<div className="cv-under">[\s\S]{0,260}<ContextRing/, 'it sits under the box, off the row')
   const ring = read('./ContextRing.jsx')
   assert.match(ring, /const frac = known && limit \?/)
   assert.match(ring, /known && !limit \? <span className="nc-ring-count">/)
@@ -23,8 +24,17 @@ test('the ring reads as a meter: a number beside it, colour only when room runs 
   assert.doesNotMatch(css, /rgba\(255, 255, 255/, 'it shows in the light theme too')
 })
 
-test('the card says what RMA itself added, and only when the daemon does', () => {
-  const ring = read('./ContextRing.jsx')
-  assert.match(ring, /added = null \}\) \{/)
-  assert.match(ring, /\{added != null && <Row name="Added by RMA"/)
+test('the card opens from a button, not from a passing pointer', () => {
+  assert.match(read('./ContextRing.jsx'), /<button type="button" className="nc-ring-button"[^\n]*aria-expanded=\{open\}/)
+  const css = read('./contextring.css')
+  assert.match(css, /\.nc-ring-wrap\[data-open\] \.nc-ctx-card/)
+  assert.doesNotMatch(css, /:hover \.nc-ctx-card/)
+})
+
+test('Compact sends the App its own command and leaves the draft alone', () => {
+  const view = read('./ChatView.jsx')
+  assert.match(view, /canRunCommand\('compact', menus\.commands\)/)
+  const action = view.slice(view.indexOf('const summarizeChat ='), view.indexOf('// A draft is never routed'))
+  assert.match(action, /sendPrompt\(chat\.id, '\/compact', \[\], \[\]\)/)
+  assert.doesNotMatch(action, /clearSent|setText/)
 })

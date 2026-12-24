@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   CONSOLE_ACTIONS,
+  canRunCommand,
   consoleCommands,
   filterHelp,
   helpGroups,
@@ -158,4 +159,12 @@ test('chat details keep the model label, device and facts moved out of the heade
   assert.equal(rows['Runs on'], 'Work PC')
   assert.equal(rows['Thinking tokens'], '1,500')
   assert.equal(rows['Allowed for this chat'], 'Read, Edit')
+})
+
+test('a command counts as runnable only when the App lists it and runs it here', () => {
+  const rows = [{ name: 'compact', route: 'driver', aliases: ['summarize'] }, { name: 'theme', route: 'refuse' }, { name: 'init', available: false }]
+  assert.equal(canRunCommand('compact', rows), true)
+  assert.equal(canRunCommand('summarize', rows), true)
+  for (const name of ['theme', 'init', 'missing']) assert.equal(canRunCommand(name, rows), false)
+  assert.equal(canRunCommand('compact', undefined), false)
 })

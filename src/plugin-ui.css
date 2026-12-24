@@ -42,6 +42,12 @@
   pointer-events: none;
 }
 
+/* With a pointer the initial waits for the hover or the focus, so the resting
+   row stays quiet; the button's name and tooltip always say whose it is. */
+@media (hover: hover) {
+  .plg-input:not(:hover, :focus-visible) > .plg-input-badge { opacity: 0; }
+}
+
 .plg-input:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-1);

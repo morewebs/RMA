@@ -245,6 +245,9 @@ export function vanishedChatIds(chats, sessions, polledIds) {
 /// still make, and a block that keeps a caret breathing says an idle chat
 /// is still speaking. `turn` narrows the sweep to one turn; null is every
 /// live item, for when the session itself is over.
+// The daemon's own words for a chat its App summarized.
+const COMPACTED_NOTE = /^This session was compacted\b/
+
 function retireLiveItems(chat, turn) {
   for (let i = 0; i < chat.timeline.length; i++) {
     const item = chat.timeline[i]
@@ -620,6 +623,11 @@ export function foldEvent(chat, event) {
         role: 'note',
         text: payload.text,
       })
+      // The last reading measured the chat before it was summarized. Until
+      // the App reports again there is no true size to show.
+      if (chat.context && COMPACTED_NOTE.test(payload.text ?? '')) {
+        chat.context = { used: null, window: chat.context.window ?? null, summarized: true }
+      }
       break
     }
     case 'tool.result': {

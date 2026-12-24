@@ -5,6 +5,7 @@
 //! correlation id.
 
 pub mod anthropic_wire;
+pub mod context;
 pub mod events;
 pub mod line_reader;
 pub mod linux_guard;
