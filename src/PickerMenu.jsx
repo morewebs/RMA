@@ -86,7 +86,6 @@ export default function PickerMenu({
   compact = false, // tighter row density and width (e.g. model selector)
   className, // surface-specific styling without a separate dropdown engine
   footer, // a pinned action row under the list; renders in the empty state too
-  overlay = null, // laid over the menu's lower edge, so what it asks moves no row
   note, // one line under the search field, for a list the caller knows is stale
   hideSearch,
   leaving,
@@ -128,7 +127,7 @@ export default function PickerMenu({
 
   // The newest onClose, without starting the effect below again: a chat that is
   // replying renders all the time, and each run would pull the focus back to
-  // the search field, away from a question the menu is asking.
+  // the search field.
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose })
   useEffect(() => {
@@ -451,7 +450,6 @@ export default function PickerMenu({
         {filtered.length === 0 && <div className="nc-empty">{emptyLine}</div>}
       </div>
       {footer && <div className="nc-footer">{footer}</div>}
-      {overlay}
     </div>
   )
   // The phone sheet moves over its sidebar. Its popups must escape that

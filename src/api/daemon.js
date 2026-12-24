@@ -783,6 +783,19 @@ export class DaemonApi {
     return receipt.result
   }
 
+  // What the chat goes on with after the reply it is writing: an App, a model
+  // there, and that model's connection. Null forgets the pick.
+  async setNextApp(id, next) {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/next-app`, {
+      request_id: newRequestId(),
+      ...(next ? { harness: next.harness } : {}),
+      ...(next?.endpointId ? { endpoint_id: next.endpointId } : {}),
+      ...(next?.model ? { model: next.model } : {}),
+    })
+    if (receipt?.result?.id !== id) throw new Error('Could not confirm the change. Refresh the chat before trying again.')
+    return receipt.result
+  }
+
   // Rename a chat (the composer's /rename).
   rename(id, title) {
     return this.call('POST', `/sessions/${seg(id)}/title`, { request_id: newRequestId(), title })

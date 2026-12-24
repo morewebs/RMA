@@ -970,6 +970,17 @@ export function ConsoleProvider({ children }) {
       : current)
   }, [api, stillCurrent])
 
+  const setNextApp = useCallback(async (id, next) => {
+    const session = await api.setNextApp(id, next)
+    if (!stillCurrent(api)) return
+    setSessions(current => current.map(row =>
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
+    ))
+    setChats(current => current[id]
+      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
+      : current)
+  }, [api, stillCurrent])
+
   // Move a chat into one of its machine's projects (null: out of every
   // project). The sidebar regroups at once from the daemon's answer; the
   // open chat and the user's other devices hear it from session.updated.
@@ -1829,6 +1840,7 @@ export function ConsoleProvider({ children }) {
       renameChat,
       moveChat,
       switchChatApp,
+      setNextApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud,
@@ -1936,6 +1948,7 @@ export function ConsoleProvider({ children }) {
       renameChat,
       moveChat,
       switchChatApp,
+      setNextApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud,

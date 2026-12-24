@@ -336,6 +336,37 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   function status(chat, value) {
     chat.status = value
     addEvent(chat, { type: 'session.status_changed', status: value })
+    if (value === 'idle') moveToNextApp(chat)
+  }
+  function tellSession(chat) {
+    const { events: _history, ...session } = chat
+    addEvent(chat, { type: 'session.updated', session })
+  }
+  function changeApp(chat, app) {
+    const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
+    delete chat.endpoint_id
+    Object.assign(chat, { harness: app.id, model: null, effort: null,
+      fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1 })
+    addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
+  }
+  // A pick made during a reply: the chat moves when the reply ends, then sends
+  // what was queued behind it.
+  function moveToNextApp(chat) {
+    const next = chat.next_app
+    if (!next || ['running', 'working', 'waiting'].includes(chat.status)) return
+    delete chat.next_app
+    if (next.harness !== chat.harness) changeApp(chat, apps.find(row => row.id === next.harness))
+    if (next.endpoint_id) chat.endpoint_id = next.endpoint_id
+    else delete chat.endpoint_id
+    if (next.model) chat.model = next.model
+    tellSession(chat)
+    const [first, ...rest] = chat.queue
+    if (!first || chat.queue_paused) return
+    chat.queue = rest
+    addEvent(chat, { type: 'queue.changed', queue: rest, paused: false })
+    addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: first.text, turn: chat.events.length } })
+    addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: `Sample reply from ${chat.harness}.`, turn: chat.events.length } })
+    status(chat, 'idle')
   }
   function pendingDecisions(chat) {
     const resolved = new Set(chat.events
@@ -387,7 +418,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
-      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true })
+      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true, chat_next_app: true })
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
@@ -851,6 +882,15 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           addEvent(chat, { type: 'session.updated', session })
           addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
           return reply(res, { status: 'completed', result: { ...session, updated_at: chat.updated_at } })
+        }
+        if (action === 'next-app' && method === 'POST') {
+          if (body.harness && !apps.some(row => row.id === body.harness)) return reply(res, { error: 'That App is not available.' }, 409)
+          if (body.harness && (body.harness !== chat.harness || body.model)) chat.next_app = { harness: body.harness, endpoint_id: body.endpoint_id, model: body.model }
+          else delete chat.next_app
+          tellSession(chat)
+          moveToNextApp(chat)
+          const { events: _history, ...session } = chat
+          return reply(res, { status: 'completed', result: session })
         }
         // Source and model move together. A chat at work waits or is stopped first.
         if (action === 'endpoint' && method === 'POST') {

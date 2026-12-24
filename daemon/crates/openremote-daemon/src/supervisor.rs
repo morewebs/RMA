@@ -41,6 +41,7 @@ mod composer;
 mod connections;
 mod context;
 mod guards;
+mod next_app;
 mod reading;
 mod switch_harness;
 mod usage;
@@ -2865,6 +2866,7 @@ impl Supervisor {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            next_app: None,
             bot_id,
             participant_bot_ids,
             brief_mode,
@@ -3104,6 +3106,8 @@ impl Supervisor {
         images: &[ImageRef],
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
+        // The App picked during the last reply answers this one.
+        self.settle_next_app(id).await?;
         let entry = self.entry(id).await?;
         let order = entry.order.lock().await;
         if lock_recovering(&self.steer_next).contains_key(id) {
@@ -4367,6 +4371,14 @@ impl Supervisor {
     /// (claude `--resume=<id>`, codex `thread/resume`, pi `--session`, …).
     pub async fn resume(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        if self.session(id)?.next_app.is_some() {
+            self.settle_next_app(id).await?;
+            // The move may have started the App already.
+            let session = self.session(id)?;
+            if session.status.is_alive() {
+                return Ok(session);
+            }
+        }
         let _change = Moving::reserve(id)?;
         self.resume_here(id, true).await
     }
@@ -5339,7 +5351,9 @@ impl Supervisor {
         };
         let order = entry.order.lock().await;
         let session = self.session(id)?;
+        // A chat about to move sends nothing on until it has (next_app.rs).
         if session.queue_paused
+            || session.next_app.is_some()
             || entry.stopping.load(AtomicOrdering::SeqCst)
             || lock_recovering(&self.steer_next).contains_key(id)
             || session.queue.is_empty()
@@ -5394,7 +5408,8 @@ impl Supervisor {
             .await
     }
 
-    /// A turn ended: a steered message goes first, then the queue.
+    /// A turn ended: a steered message goes first, then the App picked for the
+    /// next message takes over, then the queue.
     async fn after_turn(&self, id: &SessionId, ended_turn: u64) {
         let Ok(entry) = self.entry(id).await else {
             return;
@@ -5432,7 +5447,10 @@ impl Supervisor {
             }
             None => {
                 drop(order);
-                self.drain_queue(id).await
+                match self.settle_next_app(id).await {
+                    Ok(()) => self.drain_queue(id).await,
+                    Err(error) => Err(error),
+                }
             }
         };
         if let Err(err) = sent {

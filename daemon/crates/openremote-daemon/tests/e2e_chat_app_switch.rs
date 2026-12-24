@@ -285,3 +285,100 @@ async fn direct_integration_mode_blocks_app_switch_and_allows_choosing_on_start(
     assert_eq!(allowed.status, 200, "{}", allowed.raw);
     assert_eq!(allowed.body["result"]["harness"], "claude");
 }
+
+async fn pick_next(
+    daemon: &TestDaemon,
+    id: &str,
+    request: &str,
+    harness: Option<&str>,
+) -> common::Reply {
+    let body = json!({"request_id": request, "harness": harness});
+    call(
+        daemon,
+        "POST",
+        &format!("/sessions/{id}/next-app"),
+        Some(body),
+    )
+    .await
+}
+
+fn said(events: &[(u64, serde_json::Value)], role: &str) -> Vec<String> {
+    events
+        .iter()
+        .filter(|(_, p)| common::kind(p) == "message.added" && p["message"]["role"] == role)
+        .map(|(_, p)| p["message"]["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A pick during a reply lets the reply finish, and the message queued behind
+/// it goes to the new App with the chat so far.
+#[tokio::test]
+async fn an_app_picked_during_a_reply_takes_the_next_message() {
+    let daemon = start_daemon(&[]).await;
+    let folder = workspace(Some("hold"));
+    let id = chat(&daemon, folder.path()).await;
+    let events_path = format!("/sessions/{id}/events");
+    prompt(&daemon, &id, "next-first", "Keep the blue header").await;
+    until_count(&daemon, &events_path, "tool.started", 1).await;
+
+    let picked = pick_next(&daemon, &id, "next-pick", Some("opencode")).await;
+    assert_eq!(picked.status, 200, "{}", picked.raw);
+    assert_eq!(picked.body["result"]["harness"], "claude");
+    assert_eq!(picked.body["result"]["next_app"]["harness"], "opencode");
+    assert_eq!(picked.body["result"]["status"], "working");
+    let queued = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/queue"),
+        Some(json!({"request_id": "next-queued", "text": "Add a footer"})),
+    )
+    .await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
+
+    std::fs::write(folder.path().join("fixture-release"), b"go").expect("release the held turn");
+    let events = until_count(&daemon, &events_path, "turn.completed", 2).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    assert_eq!(
+        said(&events, "user"),
+        ["Keep the blue header", "Add a footer"]
+    );
+    let replies = said(&events, "assistant");
+    assert_eq!(
+        replies[0], "done: Keep the blue header",
+        "it was not cut off"
+    );
+    assert!(
+        replies[1].contains("Keep the blue header") && replies[1].ends_with("Add a footer"),
+        "{replies:?}"
+    );
+    let session = call(&daemon, "GET", &format!("/sessions/{id}"), None)
+        .await
+        .body;
+    assert_eq!(session["harness"], "opencode");
+    assert!(session["next_app"].is_null(), "{session}");
+}
+
+/// Changing one's mind before the reply ends leaves the chat where it was.
+#[tokio::test]
+async fn a_pick_can_be_taken_back_before_the_reply_ends() {
+    let daemon = start_daemon(&[]).await;
+    let folder = workspace(Some("hold"));
+    let id = chat(&daemon, folder.path()).await;
+    let events_path = format!("/sessions/{id}/events");
+    prompt(&daemon, &id, "back-first", "Keep the blue header").await;
+    until_count(&daemon, &events_path, "tool.started", 1).await;
+    let missing = pick_next(&daemon, &id, "back-missing", Some("not-an-app")).await;
+    assert_eq!(missing.status, 409, "{}", missing.raw);
+    let picked = pick_next(&daemon, &id, "back-pick", Some("opencode")).await;
+    assert_eq!(picked.status, 200, "{}", picked.raw);
+    let back = pick_next(&daemon, &id, "back-forget", None).await;
+    assert_eq!(back.status, 200, "{}", back.raw);
+    assert!(back.body["result"]["next_app"].is_null(), "{}", back.raw);
+    std::fs::write(folder.path().join("fixture-release"), b"go").expect("release the held turn");
+    until_count(&daemon, &events_path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    let session = call(&daemon, "GET", &format!("/sessions/{id}"), None)
+        .await
+        .body;
+    assert_eq!(session["harness"], "claude");
+}

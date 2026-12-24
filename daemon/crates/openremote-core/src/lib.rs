@@ -44,7 +44,7 @@ pub use model::{
     EndpointAuthKind, EndpointModel, EndpointSecret, GlobalPluginRecord, Harness, HarnessHonors,
     ImageRef, InstallSpec, InstalledPlugin, IntegrationLevel, LOCAL_MARKETPLACE, Machine,
     MachineStatus, MachineView, MarketplaceRecord, MarketplaceSource, McpConnection,
-    McpServerEntry, MessageRole, ModelEndpoint, ModelEndpointView, Origin, ParentLink,
+    McpServerEntry, MessageRole, ModelEndpoint, ModelEndpointView, NextApp, Origin, ParentLink,
     PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime, PluginScope, PluginSource,
     Project, QueuedMessage, Receipt, ReceiptStatus, Session, SessionStatus, SettingField,
     SettingKind, SettingOption, ToolContribution, Trigger, TriggerKind, TurnOutcome,

@@ -872,6 +872,22 @@ export function WebConsoleProvider({
     catchUpChat(id)
   }, [catchUpChat, chatAction])
 
+  const setNextApp = useCallback(async (id, next) => {
+    const session = await chatAction(id, client => client.setNextApp(id, next))
+    if (!alive.current) return
+    const cached = hydrated.current.get(id)
+    if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
+      hydrated.current.set(id, rowFromSession(cached, session))
+    }
+    setSessions(current => current.map(row =>
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
+    ))
+    setChats(current => current[id]
+      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
+      : current)
+    catchUpChat(id)
+  }, [catchUpChat, chatAction])
+
   // The client for the machine that runs a chat: the chat's own executor,
   // or the selected machine for a chat it lists as its own.
   const chatApi = useCallback(
@@ -1467,6 +1483,7 @@ export function WebConsoleProvider({
       renameChat,
       moveChat,
       switchChatApp,
+      setNextApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud: refreshDevices,
@@ -1583,6 +1600,7 @@ export function WebConsoleProvider({
       renameChat,
       moveChat,
       switchChatApp,
+      setNextApp,
       firstNameFor,
       capabilitiesFor,
       refreshDevices,

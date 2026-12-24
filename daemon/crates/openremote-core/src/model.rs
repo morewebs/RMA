@@ -443,6 +443,19 @@ impl ModelEndpoint {
     }
 }
 
+/// The App a chat goes on with after the running reply, and the model there.
+/// The chat's own App with another model is a change of model alone.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct NextApp {
+    pub harness: String,
+    /// The model connection; none for the App's own models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_id: Option<String>,
+    /// None leaves the model to the App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 /// One conversation with one harness in one workspace.
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Session {
@@ -519,6 +532,10 @@ pub struct Session {
     /// condensed and marked as context. Cleared once that message is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry_transcript: Option<u64>,
+    /// What the user picked while a reply was running: the chat moves to it
+    /// when that reply ends, before its next message is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_app: Option<NextApp>,
     /// Local bot id when this chat was started for an RMA Bot. None for normal
     /// chats (which never receive a bot brief or bot MCP tools).
     #[serde(default, skip_serializing_if = "Option::is_none")]

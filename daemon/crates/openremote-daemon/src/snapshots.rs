@@ -1645,6 +1645,7 @@ mod tests {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: None,
+            next_app: None,
             bot_id: None,
             participant_bot_ids: Vec::new(),
             brief_mode: None,

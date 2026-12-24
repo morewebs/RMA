@@ -1715,6 +1715,7 @@ impl Store {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: Some(carry_seq),
+            next_app: None,
             bot_id: source.bot_id.clone(),
             participant_bot_ids: source.participant_bot_ids.clone(),
             brief_mode: source.brief_mode.clone(),
