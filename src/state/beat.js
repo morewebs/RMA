@@ -286,11 +286,13 @@ export function createBeatLoop({
 /// is down. A close re-dials on the same ladder a chat stream uses, and the
 /// ladder starts over only once a stream has stayed open STREAM_PROVEN_MS; an
 /// older daemon without the route (404 or 405) is left at the normal pace
-/// without retry spam. Returns the function that detaches it.
+/// without retry spam. `onChanged(kinds)` hears which lists the daemon says
+/// changed. Returns the function that detaches it.
 export function attachWorkspaceStream(
   loop,
   api,
   {
+    onChanged = null,
     setTimer = (fn, ms) => setTimeout(fn, ms),
     clearTimer = (id) => clearTimeout(id),
   } = {},
@@ -325,6 +327,9 @@ export function attachWorkspaceStream(
       onRevision: () => {
         if (disposed) return
         loop.notify()
+      },
+      onChanged: (kinds) => {
+        if (!disposed) onChanged?.(kinds)
       },
       onClose: (err) => {
         stopStream = null

@@ -495,7 +495,8 @@ export default function ConnectModels({
                       {outcome.failure.detail && <p>{outcome.failure.detail}</p>}
                     </div>
                   )}
-                  {outcome?.ok && !connection && (
+                  {/* A failed one can be kept too, and its suggested name may be taken. */}
+                  {outcome?.save && !connection && (
                     <label className="dv-host">
                       Name
                       <input value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(saving)} autoComplete="off" spellCheck={false} />

@@ -48,6 +48,18 @@ test('both composers use the one model menu and open the Models tab from it', ()
   }
 })
 
+test('what the connect window added is compared with the list from before it opened', () => {
+  assert.match(read('../ChatView.jsx'), /setConnecting\(\{ known: new Set\(/)
+  assert.match(read('../NewChat.jsx'), /setConnecting\(new Set\(/)
+})
+
+test('a refused move never stops the chat', () => {
+  const view = read('../ChatView.jsx')
+  const move = view.slice(view.indexOf('async function moveToSource'), view.indexOf('const pickModel = async'))
+  assert.match(move, /setChatEndpoint/)
+  assert.doesNotMatch(move, /stopChat/)
+})
+
 test('a chat moves source and model in one request', () => {
   const view = read('../ChatView.jsx')
   assert.match(view, /setChatEndpoint\(chat\.id, connectionOf\(source\) \?\? APP_SOURCE, chatExecutor, model \|\| null\)/)

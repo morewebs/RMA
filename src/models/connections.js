@@ -40,6 +40,16 @@ export function connectionDetail(connection) {
     : shortAddress(connection?.base_url)
 }
 
+/**
+ * What its row says while it has no models and no failure to show: a plan's
+ * list is on its way, and a server from an older RMA waits for a test.
+ */
+export function modelsToCome(connection) {
+  if (connection?.models?.length || connection?.last_check?.ok === false || connection?.enabled === false) return null
+  if (isChatGpt(connection)) return 'finding'
+  return connection?.last_check ? null : 'untested'
+}
+
 const works = (use) => use?.state === 'ready' || use?.state === 'translated'
 
 /** One App's state on a connection, as a sentence. */
@@ -74,6 +84,7 @@ export function appRows(connection, { apps = null, chatgptSharing = null } = {})
         // Turning one off is always possible; only turning one on is held back.
         canTurnOn: !closed,
         works: works(use) && !held,
+        untested: use.state === 'untested' && !held,
         tone: held || use.state === 'failed' ? 'warn' : works(use) ? 'ok' : 'quiet',
         text: held
           ? CHATGPT_SIGNIN_HARNESSES.has(id) ? `Sign in to ChatGPT inside ${name}` : 'Not available with ChatGPT right now'
@@ -107,11 +118,13 @@ export function connectionSummary(connection, options) {
   if (voiceOnly(connection)) {
     return { text: plural(models.length, 'voice model'), tone: 'ok' }
   }
+  if (modelsToCome(connection)) return { text: 'Not tested yet', tone: 'quiet' }
   const count = rows.filter((row) => row.enabled && row.works).length
-  return {
-    text: `${plural(models.length, 'model')}, ${plural(count, 'App')}`,
-    tone: 'ok',
-  }
+  const waiting = rows.filter((row) => row.enabled && row.untested).length
+  // An App that only waits for a test can be used, so it is not left out.
+  const apps = waiting && !count ? `${plural(waiting, 'App')} not tested yet`
+    : waiting ? `${plural(count, 'App')}, ${waiting} not tested yet` : plural(count, 'App')
+  return { text: `${plural(models.length, 'model')}, ${apps}`, tone: 'ok' }
 }
 
 // The machine's plain words for a failed step say what our title says already.
@@ -154,6 +167,26 @@ export function connectionFailure(connection) {
   const check = connection?.last_check
   if (!check || check.ok !== false) return null
   return failureCopy({ step: check.failed_step, name: connection.name, message: check.message, kind: connection.kind })
+}
+
+// The gateway's sentence for a plan that ran out (wire/error.rs). An App may
+// put its own words around it.
+const PLAN_LIMIT = "You've reached your ChatGPT plan limit."
+
+/** Whether a chat's last turn ended because its ChatGPT plan ran out. */
+export function hitPlanLimit(connection, timeline) {
+  const last = timeline?.at(-1)
+  return isChatGpt(connection) && last?.turnEnd === 'failed' && String(last.text ?? '').includes(PLAN_LIMIT)
+}
+
+/**
+ * What puts a chat's failing source right: retry, key or signin, or null when
+ * only another model helps. `appId` is the App of the chat.
+ */
+export function sourceRepair(connection, appId) {
+  if (connection?.enabled === false || connection?.apps?.[appId]?.state !== 'failed') return null
+  const action = connectionFailure(connection)?.action
+  return action && action !== 'model' ? action : null
 }
 
 /** The models in type order, each type under its own heading; empty types are left out. */
@@ -227,8 +260,13 @@ export function startChoices(connections, appId, appName) {
   const rows = (connections ?? [])
     // A ChatGPT plan is never a default: a chat would spend it unasked.
     .filter((entry) => !isChatGpt(entry) && entry.apps?.[appId])
-    .filter((entry) => entry.apps[appId].is_default || (entry.enabled !== false && entry.apps[appId].enabled && works(entry.apps[appId])))
-    .map((entry) => ({ id: entry.id, name: entry.name, detail: entry.enabled === false ? 'Off' : undefined }))
+    .filter((entry) => entry.apps[appId].is_default
+      || (entry.enabled !== false && entry.apps[appId].enabled && (works(entry.apps[appId]) || entry.apps[appId].state === 'untested')))
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      detail: entry.enabled === false ? 'Off' : entry.apps[appId].state === 'untested' ? 'Not tested yet' : undefined,
+    }))
   const chosen = (connections ?? []).find((entry) => entry.apps?.[appId]?.is_default)
   return { rows: [own, ...rows], selected: rows.find((row) => row.id === chosen?.id) ?? own }
 }

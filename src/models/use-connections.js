@@ -30,6 +30,12 @@ export function useConnections({ clientFor, keyFor }) {
     return cache.refresh(key(deviceId), () => client(deviceId).connections())
   }, [cache])
 
+  /// The daemon's own word that this machine's connections changed.
+  const connectionsChanged = useCallback(() => {
+    const { clientFor: client, keyFor: key } = target.current
+    cache.changed(key(null), () => client(null).connections())
+  }, [cache])
+
   const applyConnection = useCallback((deviceId, connection) => {
     cache.apply(target.current.keyFor(deviceId), connection)
   }, [cache])
@@ -55,7 +61,8 @@ export function useConnections({ clientFor, keyFor }) {
     refreshConnections,
     applyConnection,
     clearConnections,
-  }), [here, connectionsState, connectionsFor, refreshConnections, applyConnection, clearConnections])
+    connectionsChanged,
+  }), [here, connectionsState, connectionsFor, refreshConnections, applyConnection, clearConnections, connectionsChanged])
 }
 
 /// The same calls and values, with a null id meaning `targetId`: what a view

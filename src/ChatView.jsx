@@ -55,9 +55,12 @@ import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
-  APP_SOURCE, connectedModelName, connectionOf, modelChoices, modelFromWord, modelSections,
-  sourceProblem, takesConnections,
+  APP_SOURCE, connectedModelName, connectionOf, connectionRowId, modelChoices, modelSections,
+  sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
+import { ACTION_WORDS, hitPlanLimit, sourceRepair } from './models/connections.js'
+import { followCheck } from './models/connect-flow.js'
+import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
 import { findDevServers } from './devservers.js'
@@ -676,7 +679,10 @@ export default function ChatView({
   const effortLeaving = exiting === 'effort'
   const [models, setModels] = useState([])
   const [modelsPending, setModelsPending] = useState(true)
-  const [connecting, setConnecting] = useState(false)
+  // The Models window: null, or { known, at }: the connections there were when
+  // it opened, and the one to open it on (none goes straight to connecting).
+  const [connecting, setConnecting] = useState(null)
+  const [retrying, setRetrying] = useState(false)
   const [managingHarnesses, setManagingHarnesses] = useState(false)
   const [revertModal, setRevertModal] = useState(null)
   const [internalSideChatOpen, setInternalSideChatOpen] = useState(false)
@@ -988,7 +994,7 @@ export default function ChatView({
   // A source that went away says so here, and never becomes the App's own
   // provider without a pick.
   const sourceGone = sourceId && reachable
-    ? sourceProblem({ app: chat.harness, appName: harnessText, connection: chatSource, sharing })
+    ? sourceProblem({ app: chat.harness, appName: harnessText, connection: chatSource, sharing, inChat: true })
     : null
   // The catalog row for the chat's model, matched by pick word or by the
   // resolved id a running session reports back - the row either way, so
@@ -1009,7 +1015,7 @@ export default function ChatView({
   ]
   const { items: modelItems } = modelSections({
     app: chat.harness, appName: harnessText, appModels: appModelItems, connections, sharing,
-    selected: { model: chat.model, source: chat.endpointId },
+    selected: { model: chat.model, source: chat.endpointId }, inChat: true,
   })
   // The / and @ menus, asking the machine that runs this chat.
   const cloudReady = signedIn(cloud)
@@ -1122,9 +1128,17 @@ export default function ChatView({
     }
     if (name === 'model' || name === 'effort' || name === 'permissions') {
       if (!arg) throw new Error(`/${name} needs a choice - pick one from its menu`)
-      const typed = name === 'model' ? modelFromWord(modelItems, arg) ?? { model: arg, source: APP_SOURCE } : null
+      const typed = name === 'model' ? typedModel({
+        items: modelItems, connections, source: chat.endpointId, word: arg,
+        app: chat.harness, appName: harnessText, sharing, inChat: true,
+      }) : null
+      if (typed?.problem) throw consoleError(typed.problem)
       if (typed && connections && connectionOf(typed.source) !== sourceId) {
-        await moveToSource(typed)
+        // Another source restarts the App and gets the whole conversation, so
+        // a typed one is asked about like a picked one.
+        const to = connectionOf(typed.source)
+        const row = to ? connectionRowId(to, typed.model) : typed.model
+        if (!openModelPicker({ pending: row })()) throw consoleError('Choose this model in the model menu.')
         return
       }
       if (typed) arg = typed.model
@@ -1245,13 +1259,20 @@ export default function ChatView({
     setPicker({ kind: 'model', opener, pending, reveal })
     return true
   }
+  const openModels = (at = null) => {
+    cancelExit()
+    setPicker(null)
+    setConnecting({ known: new Set((connections ?? []).map((entry) => entry.id)), at })
+  }
   // Closing the connect screen lands back in the picker when it added a
   // source, so the new models are one press away.
   const closeConnect = async () => {
-    setConnecting(false)
-    const before = new Set((connections ?? []).map((entry) => entry.id))
+    // The window adds what it saves to the shared list at once, so the list
+    // to compare with is the one from before it opened.
+    const { known } = connecting
+    setConnecting(null)
     const after = await refreshConnections(chatExecutor).catch(() => null)
-    if (after?.some((entry) => !before.has(entry.id))) openModelPicker({ reveal: true })()
+    if (after?.some((entry) => !known.has(entry.id))) openModelPicker({ reveal: true })()
   }
   // What the next reply runs on: the chat's own pick, else the model the App
   // says it uses by default.
@@ -1295,16 +1316,9 @@ export default function ChatView({
   // source and reads the same conversation, so a working turn is never cut off.
   async function moveToSource({ model, source }) {
     if (turnOpen) throw consoleError(`${harnessText} is still working. Wait for it to finish, or stop it first.`)
-    const move = () => setChatEndpoint(chat.id, connectionOf(source) ?? APP_SOURCE, chatExecutor, model || null)
-    try {
-      await move()
-    } catch (err) {
-      // A daemon that only moves stopped chats refuses an idle one. Nothing is
-      // running in it, so it stops first; the next message starts it again.
-      if (err?.status !== 409 || !chat.running) throw err
-      await stopChat(chat.id)
-      await move()
-    }
+    // The daemon restarts an idle App itself. What it refuses stays refused: a
+    // turn may have begun elsewhere, and stopping the chat would end it.
+    await setChatEndpoint(chat.id, connectionOf(source) ?? APP_SOURCE, chatExecutor, model || null)
   }
 
   const pickModel = async ({ model, source }) => {
@@ -1320,6 +1334,28 @@ export default function ChatView({
       setError(errorCopy(err))
     } finally {
       setBusy(false)
+    }
+  }
+  // What puts a failing source right, beside the reason it gives.
+  const repair = sourceGone ? sourceRepair(chatSource, chat.harness) : null
+  const overLimit = !turnOpen && hitPlanLimit(chatSource, chat.timeline)
+  const retryRun = useRef(null)
+  useEffect(() => () => retryRun.current?.abort(), [])
+  const retrySource = async () => {
+    if (retrying) return
+    const run = new AbortController()
+    retryRun.current = run
+    setRetrying(true)
+    setError(null)
+    try {
+      const listed = chatSource.models?.some((entry) => entry.id === chat.model)
+      const { check_id: id } = await chatApi.startConnectionCheck({ connectionId: chatSource.id, model: listed ? chat.model : null })
+      await followCheck(() => chatApi.connectionCheck(id, { signal: run.signal }), () => {}, { signal: run.signal })
+      await refreshConnections(chatExecutor)
+    } catch (err) {
+      if (!run.signal.aborted) setError(errorCopy(err))
+    } finally {
+      if (!run.signal.aborted) setRetrying(false)
     }
   }
   // The keyboard and the palette offer the App's own models. Leaving a
@@ -2235,11 +2271,7 @@ export default function ChatView({
                   canConnect={!web && !elsewhere}
                   emptyLine={`Connect models on ${where}`}
                   onPick={pickModel}
-                  onConnect={() => {
-                    cancelExit()
-                    setPicker(null)
-                    setConnecting(true)
-                  }}
+                  onConnect={() => openModels()}
                   {...composerMenu}
                 />
               )}
@@ -2382,7 +2414,24 @@ export default function ChatView({
         {sourceGone && !error && (
           <p className="cv-error-line cv-note-line mp-source-gone" role="status">
             {sourceGone}
+            {repair && !turnOpen && (
+              <button
+                type="button"
+                aria-disabled={retrying || undefined}
+                onClick={() => repair === 'retry' ? retrySource() : openModels(chatSource.id)}
+              >
+                {retrying ? 'Trying again…' : ACTION_WORDS[repair]}
+              </button>
+            )}
             {canChange.model && !turnOpen && (
+              <button type="button" onClick={() => openModelPicker({ reveal: true })()}>Choose another model</button>
+            )}
+          </p>
+        )}
+        {overLimit && !sourceGone && !error && (
+          <p className="cv-error-line cv-note-line mp-source-gone" role="status">
+            This ChatGPT plan has reached its limit. <ChatGPTUsageLink />
+            {canChange.model && (
               <button type="button" onClick={() => openModelPicker({ reveal: true })()}>Choose another model</button>
             )}
           </p>
@@ -2411,7 +2460,8 @@ export default function ChatView({
             initialDeviceId={chatExecutor}
             initialHarnessId={chat.harness}
             initialTab="models"
-            initialConnect
+            initialConnect={!connecting.at}
+            initialConnection={connecting.at}
             onClose={closeConnect}
           />, document.body
         )}

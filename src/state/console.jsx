@@ -130,7 +130,7 @@ export function ConsoleProvider({ children }) {
     clientFor: (deviceId) => apiRef.current.device(elsewhereId(deviceId)),
     keyFor: (deviceId) => elsewhereId(deviceId) ?? '',
   })
-  const { clearConnections } = modelConnections
+  const { clearConnections, connectionsChanged } = modelConnections
   const [devices, setDevices] = useState([])
   const capabilitiesByDevice = useRef({})
   // The chats on screen: each holds a live stream while it is watched, so
@@ -621,13 +621,18 @@ export function ConsoleProvider({ children }) {
     // Subscribe to the daemon's workspace revision SSE stream when available:
     // backs off fallback polling while it is live and asks for a beat on every
     // structural change. The wiring is beat.js's, tested there.
-    const stopWorkspaceStream = attachWorkspaceStream(beat, api)
+    const stopWorkspaceStream = attachWorkspaceStream(beat, api, {
+      // "all" is what the daemon says after it lost count.
+      onChanged: (kinds) => {
+        if (kinds.includes('connections') || kinds.includes('all')) connectionsChanged()
+      },
+    })
     return () => {
       stopWorkspaceStream()
       beat.stop()
       if (beatLoopRef.current === beat) beatLoopRef.current = null
     }
-  }, [api, stillCurrent, bootSettled])
+  }, [api, stillCurrent, bootSettled, connectionsChanged])
 
   // Keep chat records in step with the polled session list: merge
   // identities (status/workspace) without disturbing folded transcripts.

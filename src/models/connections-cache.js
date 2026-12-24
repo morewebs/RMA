@@ -79,6 +79,11 @@ export function createConnectionsCache(publish = () => {}) {
       if (entry?.connections && !entry.error) return Promise.resolve(entry.connections)
       return inFlight.get(key) ?? refresh(key, read)
     },
+    /// The machine says its connections changed. Only a list somebody asked for
+    /// is read again; a failure is kept beside it, as with any read.
+    changed(key, read) {
+      if (entries[key]?.connections) refresh(key, read).catch(() => {})
+    },
     /// Put one saved connection in place without waiting for a read. A read
     /// already on its way described the machine before this, so it is dropped.
     apply(key, connection) {

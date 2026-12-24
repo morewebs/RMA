@@ -222,7 +222,14 @@ test('a failed server is kept but not usable, unless the person uses it anyway',
   const again = await check(api, { address: 'http://notools:8000' })
   const used = await api.saveConnection({ checkId: again.id, name: 'Small too', useAnyway: true })
   assert.equal(used.apps.claude.state, 'untested')
-  assert.equal((await api.createSession({ harness: 'claude', workspace: '/preview/rma', endpointId: used.id })).endpoint_id, used.id)
+  const chat = await api.createSession({ harness: 'claude', workspace: '/preview/rma', endpointId: used.id })
+  assert.equal(chat.endpoint_id, used.id)
+  // A reply shows that the model answers, not that its tools work.
+  await api.prompt(chat.id, 'Hello')
+  await until(() => api.session(chat.id), ({ status }) => status === 'idle')
+  const after = (await api.connections()).connections.find((c) => c.id === used.id)
+  assert.equal(after.apps.claude.state, 'untested')
+  assert.ok(after.models.some((m) => m.tested))
 
   const refused = await check(api, { address: 'http://badkey:8000' })
   const locked = await api.saveConnection({ checkId: refused.id, name: 'Locked' })

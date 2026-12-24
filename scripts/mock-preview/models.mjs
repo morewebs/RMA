@@ -470,17 +470,15 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     return { endpoint_id: picked, model: wanted || chatModels(entry)[0]?.id || null }
   }
 
-  /** A reply came back: the model is tested now, and so is its App. Answers what to call the source. */
-  function replied({ endpoint_id: id, harness, model: used }) {
+  /**
+   * A reply came back, so the model counts as tested. Its App does not: only a
+   * check tries a tool, as in the real app. Answers what to call the source.
+   */
+  function replied({ endpoint_id: id, model: used }) {
     const entry = id && connections.find((c) => c.id === id)
     if (!entry) return null
     const found = entry.models.find((m) => m.id === used)
     if (found) found.tested = true
-    const app = entry.apps[harness]
-    if (app?.state === 'untested') {
-      app.state = serverApps(entry.formats, entry.models, null)[harness].state
-      delete app.reason
-    }
     return { source: entry.name, model: found?.name ?? used }
   }
 

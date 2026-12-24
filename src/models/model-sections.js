@@ -40,12 +40,15 @@ export function takesConnections(app, connections) {
 
 /// Why this App cannot use a connection right now, in one sentence, or null
 /// when it can. `sharing` is the machine's { on } for using ChatGPT across Apps.
-export function sourceProblem({ app, appName, connection, sharing = null }) {
+/// Without it a new Codex chat still works, as a chat without tools, but one
+/// that exists (`inChat`) cannot move to ChatGPT or go on there.
+export function sourceProblem({ app, appName, connection, sharing = null, inChat = false }) {
   if (!connection) return 'This model source was removed.'
   const { name } = connection
   if (connection.enabled === false) return `${name} is turned off.`
   const use = connection.apps?.[app]
-  if (isChatGpt(connection) && sharing?.on === false && app !== 'codex') {
+  if (isChatGpt(connection) && sharing?.on === false && (app !== 'codex' || inChat)) {
+    if (app === 'codex') return 'ChatGPT chats in Codex have no tools right now. Start a new chat to go on without them.'
     return sharing.reason || `ChatGPT isn't available in ${appName} right now.`
   }
   if (!use || use.state === 'unsupported') return use?.reason || `${name} doesn't work in ${appName}.`
@@ -59,8 +62,8 @@ function modelDetail(model) {
   return model.tested === false ? 'Not tested yet' : null
 }
 
-function connectionRows({ app, appName, connection, sharing, chosen }) {
-  const problem = sourceProblem({ app, appName, connection, sharing })
+function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
+  const problem = sourceProblem({ app, appName, connection, sharing, inChat })
   const subgroup = { id: connection.id, label: connection.name }
   const row = (model, over = {}) => ({
     id: connectionRowId(connection.id, model.id),
@@ -110,7 +113,7 @@ function connectionRows({ app, appName, connection, sharing, chosen }) {
 /// connections are set up there) an empty section says `emptyLine`.
 export function modelSections({
   app, appName = app, appModels = [], connections = null, sharing = null, selected = {}, collapsed = {},
-  canConnect = true, emptyLine = 'No models connected',
+  canConnect = true, emptyLine = 'No models connected', inChat = false,
 }) {
   const source = connectionOf(selected.source)
   const selectedId = source ? connectionRowId(source, selected.model ?? '') : selected.model ?? ''
@@ -122,7 +125,7 @@ export function modelSections({
   const add = (row) => { items.push(row); yours += 1 }
   for (const connection of connections) {
     const chosen = connection.id === source ? selected.model ?? null : undefined
-    connectionRows({ app, appName, connection, sharing, chosen }).forEach(add)
+    connectionRows({ app, appName, connection, sharing, chosen, inChat }).forEach(add)
   }
   if (source && !connections.some((entry) => entry.id === source)) {
     add({
@@ -163,12 +166,26 @@ export function connectedModelName(connections, source, model) {
 }
 
 /// The connection an App starts new chats on, with the model to start with, or
-/// null when it uses its own. One that cannot answer now is not chosen here.
-export function defaultConnection({ app, connections, sharing = null }) {
-  const connection = connections?.find((entry) => entry.apps?.[app]?.is_default)
-  if (!connection || sourceProblem({ app, appName: app, connection, sharing })) return null
-  const model = (connection.models ?? []).find(isChat)
-  return model ? { source: connection.id, model: model.id } : null
+/// null when it uses its own. The machine starts there even when the last test
+/// failed, so one that may not work is still the answer: the screen shows it
+/// with its reason. `model` is null while none is known.
+export function defaultConnection({ app, connections }) {
+  const connection = connections?.find((entry) =>
+    entry.enabled !== false && entry.apps?.[app]?.enabled !== false && entry.apps?.[app]?.is_default)
+  if (!connection) return null
+  return { source: connection.id, model: (connection.models ?? []).find(isChat)?.id ?? null }
+}
+
+/// What a new chat asks the machine for: { source, model? }. A machine reads a
+/// missing source as "the App's default", so it is left out only where there is
+/// no better answer: an RMA without connections (`older`), or a list that could
+/// not be read. `connections` is null for both. A default nobody has seen yet
+/// brings its own model, because the one on screen was the App's.
+export function chatStart({ app, source, connections, older = false }) {
+  if (connectionOf(source)) return { source }
+  if (!connections) return { source: source && !older && CONNECTABLE.has(app) ? APP_SOURCE : undefined }
+  if (source) return { source: APP_SOURCE }
+  return defaultConnection({ app, connections }) ?? { source: APP_SOURCE }
 }
 
 // ---- the /model menu: a pick is plain text, so a row needs a typeable word ----
@@ -194,6 +211,32 @@ export function modelChoices(items) {
 export function modelFromWord(items, word) {
   const choice = modelChoices(items).find((entry) => entry.id === word)
   return choice ? pickedModel(items, choice.row ?? choice.id) : null
+}
+
+/// What a typed `/model` word means where the chat runs on `source`: a pick, or
+/// { problem } when it names a source that cannot take it. The current source's
+/// own models come first, and a word nobody knows stays with that source, so a
+/// typing slip never sends the conversation somewhere else.
+export function typedModel({ items, connections = null, source = null, word, app, appName, sharing = null, inChat = false }) {
+  const current = connectionOf(source)
+  const chatModels = (connection) => (connection?.models ?? []).filter(isChat)
+  const here = connections?.find((entry) => entry.id === current)
+  if (chatModels(here).some((model) => model.id === word)) return { model: word, source: current }
+  const picked = modelFromWord(items, word)
+  if (picked) return picked
+  const named = (connections ?? []).filter((entry) => [entry.id, entry.name].some((name) =>
+    word.toLowerCase().startsWith(`${name.toLowerCase()}/`)))
+  const target = named.find((entry) => entry.id === current) ?? named[0]
+  if (target) {
+    const prefix = [target.id, target.name].find((name) => word.toLowerCase().startsWith(`${name.toLowerCase()}/`))
+    const model = word.slice(prefix.length + 1)
+    if (target.id === current && model) return { model, source: current }
+    return {
+      problem: sourceProblem({ app, appName, connection: target, sharing, inChat })
+        ?? `${target.name} doesn't list a chat model called ${model || word}.`,
+    }
+  }
+  return { model: word, source: current ?? APP_SOURCE }
 }
 
 // ---- collapsed sections, remembered per App on this device ----

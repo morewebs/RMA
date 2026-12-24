@@ -34,8 +34,10 @@ test('a beat carries capabilities, so a harness installed later appears', () => 
 test('the workspace stream is wired through beat.js, where its reopen is tested', () => {
   // A stream that reopens after a daemon restart must catch up at once; the
   // rule is attachWorkspaceStream's, so the provider must not wire its own.
-  assert.match(source, /attachWorkspaceStream\(beat, api\)/)
+  assert.match(source, /attachWorkspaceStream\(beat, api, \{/)
   assert.doesNotMatch(source, /api\.workspaceStream\(\{/)
+  // A model list that arrives late reaches an open screen this way.
+  assert.match(source, /kinds\.includes\('connections'\)[^\n]*connectionsChanged\(\)/)
 })
 
 test('a beat that read the same chats keeps the list it had', () => {

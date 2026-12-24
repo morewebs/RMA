@@ -3,9 +3,9 @@ import test from 'node:test'
 import { filterPickerItems, pickerRows, pickerSections } from '../picker-filter.js'
 import { argItems, takeCommands } from '../composer-menus.js'
 import {
-  APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, connectedModelName, connectionRowId, defaultConnection,
+  APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, chatStart, connectedModelName, connectionRowId, defaultConnection,
   loadCollapsed, modelChoices, modelFromWord, modelSections, openingSections, pickedModel, saveCollapsed,
-  sourceProblem, takesConnections,
+  sourceProblem, takesConnections, typedModel,
 } from './model-sections.js'
 
 const appModels = [{ id: 'opus', name: 'Opus 5.6' }, { id: 'sonnet', name: 'Sonnet 5.6' }]
@@ -132,6 +132,10 @@ test('ChatGPT turned off across Apps stops every App but Codex', () => {
   assert.equal(row.detail, "ChatGPT isn't available in Claude Code right now.")
   assert.equal(yours(sections({ connections: [plan], sharing: { on: true } })).length, 2)
   assert.equal(yours(sections({ app: 'codex', appName: 'Codex', connections: [plan], sharing: off })).length, 2)
+  // A chat that exists can neither move to ChatGPT nor go on there.
+  const [closed] = yours(sections({ app: 'codex', appName: 'Codex', connections: [plan], sharing: off, inChat: true }))
+  assert.equal(closed.disabled, true)
+  assert.match(closed.detail, /no tools right now/)
 })
 
 test('a chat on a removed source, or a model no longer listed, still shows what it is on', () => {
@@ -162,12 +166,17 @@ test('one model name on two sources stays two rows', () => {
   assert.equal(new Set(rows.map((item) => item.id)).size, 3)
 })
 
-test('the default connection starts a chat on its first chat model, only while it works', () => {
+test('the default connection starts a chat on its first chat model', () => {
   const claude = { enabled: true, is_default: true, state: 'ready' }
   const voiceFirst = server({ apps: { claude }, models: [{ id: 'w', type: 'speech_to_text' }, { id: 'm', type: 'chat' }] })
   assert.deepEqual(defaultConnection({ app: 'claude', connections: [voiceFirst] }), { source: 'c1', model: 'm' })
   assert.equal(defaultConnection({ app: 'codex', connections: [voiceFirst] }), null)
-  assert.equal(defaultConnection({ app: 'claude', connections: [server({ apps: { claude: { ...claude, state: 'failed' } } })] }), null)
+  // The machine starts there after a failed test too, so the screen says so.
+  const failed = server({ apps: { claude: { ...claude, state: 'failed' } } })
+  assert.deepEqual(defaultConnection({ app: 'claude', connections: [failed] }), { source: 'c1', model: 'qwen-coder' })
+  const unlisted = server({ apps: { claude }, models: [] })
+  assert.deepEqual(defaultConnection({ app: 'claude', connections: [unlisted] }), { source: 'c1', model: null })
+  assert.equal(defaultConnection({ app: 'claude', connections: [server({ apps: { claude }, enabled: false })] }), null)
   assert.equal(defaultConnection({ app: 'claude', connections: null }), null)
 })
 
@@ -183,6 +192,45 @@ test('/model can name a connected model and gets back the same pick', () => {
   // Two sources of one name are told apart by id instead of guessed at.
   const twins = sections({ connections: [server(), server({ id: 'c2' })] }).items
   assert.deepEqual(modelFromWord(twins, 'c2/llama'), { model: 'llama', source: 'c2' })
+})
+
+test('a new chat says where it starts whenever the machine can be told', () => {
+  const connections = [server({ apps: { claude: { enabled: true, is_default: true, state: 'failed' } } })]
+  const start = (over) => chatStart({ app: 'claude', source: null, connections, ...over })
+  // Nobody picked, so the default and its own model, not the App's.
+  assert.deepEqual(start(), { source: 'c1', model: 'qwen-coder' })
+  assert.deepEqual(start({ source: APP_SOURCE }), { source: APP_SOURCE })
+  assert.deepEqual(start({ connections: [] }), { source: APP_SOURCE })
+  assert.deepEqual(start({ source: 'c1' }), { source: 'c1' })
+  // The list could not be read: a pick still counts, and an older RMA has no word for it.
+  assert.equal(start({ connections: null, source: APP_SOURCE }).source, APP_SOURCE)
+  assert.equal(start({ connections: null }).source, undefined)
+  assert.equal(start({ connections: null, source: APP_SOURCE, older: true }).source, undefined)
+  assert.equal(start({ app: 'agy', connections: null, source: APP_SOURCE }).source, undefined)
+})
+
+test('a typed model never leaves its source by a slip', () => {
+  const type = (word, over = {}) => {
+    const connections = over.connections ?? [server()]
+    const source = over.source ?? null
+    const { items } = sections({ connections, selected: { model: 'x', source } })
+    return typedModel({ items, connections, source, word, app: 'claude', appName: 'Claude Code' })
+  }
+  const here = { source: 'c1' }
+  assert.deepEqual(type('llama', here), { model: 'llama', source: 'c1' })
+  assert.deepEqual(type('lama', here), { model: 'lama', source: 'c1' })
+  assert.deepEqual(type('opus', here), { model: 'opus', source: APP_SOURCE })
+  assert.deepEqual(type('My server/llama'), { model: 'llama', source: 'c1' })
+  assert.deepEqual(type('opusplan'), { model: 'opusplan', source: APP_SOURCE })
+  assert.match(type('My server/nothing').problem, /doesn't list a chat model called nothing/)
+
+  const failed = server({ apps: { claude: { enabled: true, state: 'failed', reason: "My server isn't answering." } } })
+  const down = { connections: [failed] }
+  assert.deepEqual(type('My server/qwen-coder', { ...down, ...here }), { model: 'qwen-coder', source: 'c1' })
+  assert.deepEqual(type('my server/new', { ...down, ...here }), { model: 'new', source: 'c1' })
+  assert.equal(type('My server/qwen-coder', down).problem, "My server isn't answering.")
+  // A removed source keeps its chat too.
+  assert.deepEqual(type('llama', { connections: [], source: 'gone' }), { model: 'llama', source: 'gone' })
 })
 
 test('a connected model is named as its server names it', () => {

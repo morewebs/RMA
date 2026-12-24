@@ -70,6 +70,24 @@ test('a saved connection lands at once and outlives a read sent before it', asyn
   assert.deepEqual(cache.entry('m').connections.map((entry) => entry.name), ['renamed', 'added'])
 })
 
+test('a change the daemon announces reads only a list somebody asked for', async () => {
+  const cache = createConnectionsCache()
+  let reads = 0
+  const read = async () => { reads += 1; return answer('a', 'b') }
+  cache.changed('m', read)
+  assert.equal(reads, 0)
+  await cache.get('m', async () => answer('a'))
+  cache.changed('m', read)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 1)
+  assert.equal(cache.entry('m').connections.length, 2)
+  // A failed one is kept beside the list and thrown at nobody.
+  cache.changed('m', async () => { throw new Error('gone') })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(cache.entry('m').connections.length, 2)
+  assert.ok(cache.entry('m').error)
+})
+
 test('an older RMA is named instead of answered with a bare 404', async () => {
   const cache = createConnectionsCache()
   const missing = Object.assign(new Error('HTTP 404'), { status: 404 })

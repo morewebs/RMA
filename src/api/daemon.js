@@ -1719,8 +1719,9 @@ export class DaemonApi {
   // Subscribe to workspace-level revision ticks (`GET /stream`). Calls
   // `onOpen` once headers arrive, `onRevision(rev)` on each revision tick
   // after the initial handshake frame, and `onClose(err)` if the stream ends.
+  // `onChanged(kinds)` hears which lists a `data_changed` frame names.
   // Returns a stop function.
-  workspaceStream({ onRevision, onOpen, onClose, idleMs = STREAM_IDLE_MS, path = '/stream', notifyInitial = false } = {}) {
+  workspaceStream({ onRevision, onChanged, onOpen, onClose, idleMs = STREAM_IDLE_MS, path = '/stream', notifyInitial = false } = {}) {
     const controller = new AbortController()
     const run = async () => {
       let quiet = null
@@ -1763,6 +1764,9 @@ export class DaemonApi {
         const fold = (text) => {
           const parsed = parseSseFrame(text)
           if (!parsed?.event) return
+          if (parsed.event.type === 'data_changed' && Array.isArray(parsed.event.changes)) {
+            onChanged?.(parsed.event.changes.map((change) => change?.kind))
+          }
           const rev = parseCursor(parsed.event.rev) ?? parsed.seq
           if (rev == null) return
           if (lastRev == null) {

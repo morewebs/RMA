@@ -14,15 +14,19 @@ import ConnectionRow from './ConnectionRow.jsx'
 import ConnectionEditor from './ConnectionEditor.jsx'
 import ConnectModels from './ConnectModels.jsx'
 import VoiceDefaults from './VoiceDefaults.jsx'
-import { isChatGpt, needsChatGptDisclosure } from './connections.js'
+import { isChatGpt, modelsToCome, needsChatGptDisclosure } from './connections.js'
 import { connectionsProblem } from './connections-cache.js'
 import './models.css'
+
+const ASK_AGAIN_MS = 1500
+const MOST_ASKS = 8
 
 /**
  * `harnesses` is the machine's own App list, or null while it loads. With
  * `connectAtOnce` the connect dialog opens over the tab, once: `onConnectSeen`
  * tells the window not to ask again when this tab comes back. `onConnected`
- * hears about each connection saved there.
+ * hears about each connection saved there. `openAt` is the connection whose
+ * row starts open.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -32,6 +36,7 @@ export default function ModelsManager({
   connectAtOnce = false,
   onConnectSeen = null,
   onConnected = null,
+  openAt = null,
 }) {
   const {
     apiFor,
@@ -83,12 +88,32 @@ export default function ModelsManager({
     }
   }, [deviceId, refreshConnections])
 
+  const opening = useRef(openAt)
   useEffect(() => {
-    setExpanded(null)
+    setExpanded(opening.current)
+    opening.current = null
     setDialog(null)
     setRowError(null)
     void reload()
   }, [reload])
+
+  // A plan's models, and those of a server from an older RMA, are listed after
+  // the first answer. Another machine does not say when, so it is asked again
+  // for a while.
+  const waiting = (connections ?? []).some(modelsToCome)
+  const asks = useRef(0)
+  useEffect(() => {
+    if (!waiting) {
+      asks.current = 0
+      return undefined
+    }
+    if (asks.current >= MOST_ASKS) return undefined
+    const timer = setTimeout(() => {
+      asks.current += 1
+      refreshConnections(deviceId).catch(() => {})
+    }, ASK_AGAIN_MS)
+    return () => clearTimeout(timer)
+  }, [waiting, connections, deviceId, refreshConnections])
 
   const openConnect = useCallback(() => setDialog({ kind: 'connect' }), [])
   const autoConnect = useRef(connectAtOnce && here)

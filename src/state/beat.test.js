@@ -355,6 +355,17 @@ test('a workspace stream that reopens runs a beat at once, and slows the poll on
   loop.stop()
 })
 
+test('a list the daemon says changed is passed on until the stream is detached', () => {
+  const { api, dials } = fakeStreams()
+  const heard = []
+  const loop = { catchUp() {}, notify() {}, setIntervalMs() {} }
+  const detach = attachWorkspaceStream(loop, api, { onChanged: (kinds) => heard.push(kinds) })
+  dials[0].onChanged(['connections'])
+  detach()
+  dials[0].onChanged(['routines'])
+  assert.deepEqual(heard, [['connections']])
+})
+
 test('a reopen whose catch-up beat hears nothing keeps the normal pace', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let daemonUp = false

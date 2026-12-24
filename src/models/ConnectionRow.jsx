@@ -22,10 +22,12 @@ import {
   isChatGpt,
   modelFacts,
   modelGroups,
+  modelsToCome,
   voiceOnly,
 } from './connections.js'
 
 const SEARCH_FROM = 9
+const NO_MODELS = { finding: 'Finding its models…', untested: 'Test this connection to list its models.' }
 
 export function ConnectionMark({ kind, size = 20 }) {
   return (
@@ -162,14 +164,14 @@ export default function ConnectionRow({
             {readOnly && readOnlyNote && <p className="mdl-quiet">{readOnlyNote}</p>}
           </section>
 
-          <ConnectionModels connection={connection} readOnly={readOnly || plan} pending={pending} onModelType={onModelType} />
+          <ConnectionModels connection={connection} readOnly={readOnly || plan} pending={pending} onModelType={onModelType} onTest={!readOnly && canTest ? () => onAction('retry') : null} />
         </div>
       )}
     </li>
   )
 }
 
-function ConnectionModels({ connection, readOnly, pending, onModelType }) {
+function ConnectionModels({ connection, readOnly, pending, onModelType, onTest }) {
   const [query, setQuery] = useState('')
   const menus = useAnchoredPicker('model-type')
   const models = connection.models ?? []
@@ -192,7 +194,10 @@ function ConnectionModels({ connection, readOnly, pending, onModelType }) {
         )}
       </div>
       {groups.length === 0 && (
-        <p className="mdl-quiet">{models.length ? `No model matches "${query.trim()}".` : 'No models were found.'}</p>
+        <p className="mdl-quiet">{models.length ? `No model matches "${query.trim()}".` : NO_MODELS[modelsToCome(connection)] ?? 'No models were found.'}</p>
+      )}
+      {onTest && modelsToCome(connection) === 'untested' && (
+        <button type="button" className="dv-act" onClick={onTest}>Test</button>
       )}
       <div className="mdl-models" data-long={models.length >= SEARCH_FROM || undefined} tabIndex={models.length >= SEARCH_FROM ? 0 : undefined} role={models.length >= SEARCH_FROM ? 'group' : undefined} aria-label={models.length >= SEARCH_FROM ? 'Model list' : undefined}>
         {groups.map((group) => (

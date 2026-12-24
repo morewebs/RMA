@@ -14,9 +14,10 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
-  APP_SOURCE, connectedModelName, connectionOf, defaultConnection, modelChoices, modelFromWord, modelSections,
-  takesConnections,
+  APP_SOURCE, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
+  sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
+import { NEEDS_NEWER_RMA } from './models/connections-cache.js'
 import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
@@ -272,7 +273,9 @@ export default function NewChat({
     sourceRef.current = next
     setSourceState(next)
   }
-  const [connecting, setConnecting] = useState(false)
+  // The Models window: null, or the ids of the connections there were when it
+  // opened.
+  const [connecting, setConnecting] = useState(null)
   const [revealYours, setRevealYours] = useState(false)
   const [customDraft, setCustomDraft] = useState('')
   const [fast, setFast] = useState(false)
@@ -507,7 +510,7 @@ export default function NewChat({
   const connections = takesConnections(currentHarness?.id, machineModels?.connections) ? machineModels.connections : null
   const sharing = machineModels?.chatgptSharing ?? null
   const sourceId = connections ? connectionOf(source) : null
-  const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections, sharing }) : null
+  const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections }) : null
   const usesConnection = Boolean(sourceId || (source === null && appDefault))
   const providerAccounts = Boolean(
     !paired && !usesConnection
@@ -751,8 +754,10 @@ export default function NewChat({
   }, [paired, connection.state, target, connectionsFor])
   // An App whose default is a connection starts there, visibly: its model and
   // source are in the picker before the first message, not decided after it.
+  // Its models can still be on their way, and then its first one follows.
   useEffect(() => {
-    if (source !== null || !appDefault || pendingPreset.current) return
+    if (!appDefault || pendingPreset.current) return
+    if (source !== null && (source !== appDefault.source || model || !appDefault.model)) return
     setSource(appDefault.source)
     setModel(appDefault.model)
     setEffort(null)
@@ -1038,7 +1043,7 @@ export default function NewChat({
   // default effort with it); a catalog-only default - claude's `default`
   // alias - would otherwise stay unnamed until the first turn's init
   // frame reports it.
-  const startModel = model ?? (configDefault ? null : catalogDefault)
+  const startModel = model ?? (sourceId || configDefault ? null : catalogDefault)
 
   const appModelItems = [
     ...(currentHarness?.id === 'kilo' && models.length > 0 ? [{ id: '', name: 'App default' }] : []),
@@ -1086,8 +1091,14 @@ export default function NewChat({
   }
   const shownModelName = model
     ? sourceId ? connectedModelName(connections, sourceId, model) : modelDisplayName(models, model, currentHarness?.id)
-    : defaultLabel
-  const sourceName = sourceId ? connections.find((entry) => entry.id === sourceId)?.name ?? null : null
+    : sourceId ? connections.find((entry) => entry.id === sourceId)?.name ?? null : defaultLabel
+  const chosenSource = sourceId ? connections.find((entry) => entry.id === sourceId) ?? null : null
+  const sourceName = chosenSource?.name ?? null
+  // The machine tries the source the person chose, or made the default, even
+  // when its last test failed. So it is said here, before the first message.
+  const sourceTrouble = sourceId
+    ? sourceProblem({ app: currentHarness?.id, appName: harnessLabel(currentHarness), connection: chosenSource, sharing })
+    : null
   const pickModel = ({ model: next, source: from }) => {
     setModel(next || null)
     setSource(from)
@@ -1097,10 +1108,12 @@ export default function NewChat({
   // Closing the connect screen lands back in the picker when it added a
   // source, so the new models are one press away.
   const closeConnect = async () => {
-    setConnecting(false)
-    const before = new Set((connections ?? []).map((entry) => entry.id))
+    // The window adds what it saves to the shared list at once, so the list
+    // to compare with is the one from before it opened.
+    const known = connecting
+    setConnecting(null)
     const after = await refreshConnections(target).catch(() => null)
-    if (!after?.some((entry) => !before.has(entry.id))) return
+    if (!after?.some((entry) => !known.has(entry.id))) return
     setRevealYours(true)
     openPicker('model')()
   }
@@ -1355,9 +1368,13 @@ export default function NewChat({
         ...menus.appCommands.filter((c) => before.includes(c.action)),
       ])
       const picked = Object.fromEntries(run.map((c) => [c.action ?? c.name, c.arg]))
-      // `/model My server/qwen` names a source with its model; anything else is
-      // one of the App's own, and leaves a connection.
-      const typed = picked.model ? modelFromWord(modelItems, picked.model) ?? { model: picked.model, source: APP_SOURCE } : null
+      // `/model My server/qwen` names a source with its model. A word nobody
+      // knows stays with the source on screen.
+      const typed = picked.model ? typedModel({
+        items: modelItems, connections, source, word: picked.model,
+        app: currentHarness.id, appName: harnessLabel(currentHarness), sharing,
+      }) : null
+      if (typed?.problem) throw consoleError(typed.problem)
       if (typed) picked.model = typed.model
       if (planSelected && connectionOf(typed?.source)) {
         // The plan's rules shaped this screen (no folder, no pictures), so the
@@ -1427,8 +1444,26 @@ export default function NewChat({
           }
         }
       }
-      const startEndpoint = connections && (connectionOf(startSource) || !managedAccountId) ? startSource ?? undefined : undefined
-      const requestedModel = picked.model ?? (managedAccountId ? model : startModel)
+      // Where the chat starts is said in as many words. The machine's list may
+      // still be on its way, and without it the machine would decide alone.
+      let start = { source: connectionOf(startSource) ?? undefined }
+      if (!paired && !managedAccountId) {
+        let known = machineModels?.connections ?? null
+        let older = machineModels?.error?.code === NEEDS_NEWER_RMA
+        if (!known && !older) {
+          try {
+            known = await connectionsFor(target)
+          } catch (err) {
+            older = err?.code === NEEDS_NEWER_RMA
+          }
+        }
+        start = chatStart({
+          app: currentHarness.id, source: startSource, older,
+          connections: takesConnections(currentHarness.id, known) ? known : null,
+        })
+      }
+      const startEndpoint = start.source
+      const requestedModel = picked.model ?? (start.model !== undefined ? start.model : managedAccountId ? model : startModel)
       if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
         throw new Error('That model isn’t available with this ChatGPT plan.')
       }
@@ -1640,7 +1675,7 @@ export default function NewChat({
   )
 
   const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
-  const runModel = (model ? shownModelName : defaultLabel) ?? null
+  const runModel = shownModelName ?? null
   const appTrigger = (
     <button
       type="button"
@@ -1879,7 +1914,7 @@ export default function NewChat({
                   >
                     <span className="nc-mobile-field-label">Model</span>
                     <span className="nc-picker-value">
-                      <span className="nc-control-label">{model ? shownModelName : defaultLabel ?? 'Default model'}</span>
+                      <span className="nc-control-label">{shownModelName ?? 'Default model'}</span>
                       {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
                     </span>
                   </button>
@@ -1906,7 +1941,7 @@ export default function NewChat({
                     onPick={pickModel}
                     onConnect={() => {
                       setPicker(null)
-                      setConnecting(true)
+                      setConnecting(new Set((connections ?? []).map((entry) => entry.id)))
                     }}
                     onClose={leaveModel}
                     place={phone || compact ? 'above' : 'below'}
@@ -2276,6 +2311,12 @@ export default function NewChat({
           />, document.body
         )}
         {connection.state === 'error' && <p className="nc-error">{connection.error}</p>}
+        {sourceTrouble && !error && (
+          <p className="nc-error mp-source-gone" role="status">
+            {sourceTrouble}
+            <button type="button" onClick={openModelPicker}>Choose another model</button>
+          </p>
+        )}
         {showHelp && (
           <HelpModal
             app={harnessLabel(currentHarness) ?? 'this App'}

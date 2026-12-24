@@ -317,6 +317,23 @@ test('a quiet workspace stream re-dials even when the abort fails the read first
   }
 })
 
+test('the workspace stream names the lists a frame says changed', async () => {
+  const frame = { type: 'data_changed', rev: 5, changes: [{ kind: 'connections' }, { kind: 'routines', bot_id: 'b' }] }
+  const restore = stubAbortableStream((controller) => {
+    controller.enqueue(new TextEncoder().encode(`data: {"rev":5}\n\nevent: data_changed\ndata: ${JSON.stringify(frame)}\n\n`))
+  })
+  try {
+    const api = new DaemonApi('http://daemon', 'token')
+    let stop = null
+    const kinds = await within(new Promise((resolve) => { stop = api.workspaceStream({ onChanged: resolve }) }), 400, null)
+    stop()
+    // The revision had been said already, and the change still counts.
+    assert.deepEqual(kinds, ['connections', 'routines'])
+  } finally {
+    restore()
+  }
+})
+
 test('stopping a stream on purpose still closes it quietly', async () => {
   // The other half of the same catch: the handle's own stop is an abort too,
   // and the caller that asked for it must not hear a close and re-dial.

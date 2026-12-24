@@ -30,6 +30,7 @@ export default function ModelPicker({
   const confirmRef = useRef(null)
   const { items, groups, selectedId } = modelSections({
     app, appName, appModels, connections, sharing, selected, collapsed, canConnect, emptyLine,
+    inChat: Boolean(chat),
   })
   // The row asked about can stop working while the question is up.
   const pending = asking === null ? null : pickedModel(items, asking)
@@ -44,8 +45,9 @@ export default function ModelPicker({
       onConnect()
       return
     }
-    // Without sections the list is the App's own, and so is every pick.
-    const pick = groups ? pickedModel(items, id) : { model: id, source: null }
+    // Without sections the list is the App's own, and so is every pick. It says
+    // so: a default connection that is still loading must not replace it.
+    const pick = groups ? pickedModel(items, id) : { model: id, source: APP_SOURCE }
     if (!pick) return
     if (chat && groups && !sameSource(pick.source, selected.source)) setAsking(id)
     else onPick(pick)

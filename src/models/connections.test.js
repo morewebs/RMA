@@ -13,6 +13,9 @@ import {
   needsChatGptDisclosure,
   planAccountName,
   readChoiceId,
+  hitPlanLimit,
+  modelsToCome,
+  sourceRepair,
   startChoices,
   unfinishedPlanAccount,
   voiceChoices,
@@ -68,6 +71,41 @@ test('a closed row says how much works, or that something is wrong', () => {
   assert.deepEqual(connectionSummary(server({ last_check: { ok: false, failed_step: 'reach' } })), { text: 'Needs attention', tone: 'warn' })
   assert.equal(connectionSummary(chatgpt({ codex: { enabled: true, state: 'ready' } })).text, 'Works in 1 App')
   assert.equal(connectionSummary(server({ models: [{ id: 'whisper-1', type: 'speech_to_text' }] })).text, '1 voice model')
+})
+
+test('an App that waits for a test is counted apart', () => {
+  const waits = { enabled: true, state: 'untested' }
+  assert.equal(connectionSummary(server({ apps: { claude: waits } })).text, '2 models, 1 App not tested yet')
+  assert.equal(connectionSummary(server({ apps: { claude: waits, pi: { enabled: true, state: 'ready' } } })).text, '2 models, 1 App, 1 not tested yet')
+})
+
+test('a connection without models says whether they are coming', () => {
+  const plan = chatgpt({ codex: { enabled: true, state: 'ready' } })
+  assert.equal(modelsToCome(plan), 'finding')
+  assert.equal(modelsToCome({ ...plan, last_check: { ok: false, failed_step: 'key' } }), null)
+  assert.equal(modelsToCome(server({ models: [] })), 'untested')
+  assert.equal(modelsToCome(server({ models: [], last_check: { ok: true } })), null)
+  assert.equal(modelsToCome(server()), null)
+  assert.equal(connectionSummary(server({ models: [] })).text, 'Not tested yet')
+})
+
+test('a chat offers what puts its source right', () => {
+  const failed = (step) => server({ apps: { claude: { enabled: true, state: 'failed' } }, last_check: { ok: false, failed_step: step } })
+  assert.equal(sourceRepair(failed('reach'), 'claude'), 'retry')
+  assert.equal(sourceRepair(failed('key'), 'claude'), 'key')
+  assert.equal(sourceRepair(failed('tools'), 'claude'), null)
+  assert.equal(sourceRepair({ ...failed('reach'), enabled: false }, 'claude'), null)
+  assert.equal(sourceRepair(server(), 'claude'), null)
+  assert.equal(sourceRepair(null, 'claude'), null)
+})
+
+test('a plan that ran out is recognised in the last turn only', () => {
+  const plan = chatgpt({})
+  const said = { turnEnd: 'failed', text: "Failed: You've reached your ChatGPT plan limit." }
+  assert.equal(hitPlanLimit(plan, [said]), true)
+  assert.equal(hitPlanLimit(plan, [said, { kind: 'message', text: 'hello' }]), false)
+  assert.equal(hitPlanLimit(server(), [said]), false)
+  assert.equal(hitPlanLimit(plan, []), false)
 })
 
 test('an address is shown without its scheme or a credential', () => {
@@ -171,6 +209,9 @@ test('new chats can start on a server that works, never on a ChatGPT plan', () =
   assert.equal(choices.selected.id, 'app')
   // Off for Codex, so it is not offered there.
   assert.deepEqual(startChoices([server()], 'codex', 'Codex').rows.map((row) => row.id), ['app'])
+  // One that only waits for a test can be chosen, and says so.
+  const waiting = startChoices([server({ apps: { claude: { enabled: true, state: 'untested' } } })], 'claude', 'Claude Code')
+  assert.equal(waiting.rows[1].detail, 'Not tested yet')
   // A default that broke stays visible, so it can be changed.
   const broken = server({ enabled: false, apps: { claude: { enabled: true, state: 'failed', is_default: true } } })
   assert.equal(startChoices([broken], 'claude', 'Claude Code').selected.id, 's1')

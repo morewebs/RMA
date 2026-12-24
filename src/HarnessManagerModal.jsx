@@ -32,6 +32,8 @@ export default function HarnessManagerModal({
   initialTab = 'apps',
   initialConnect = false,
   onConnected = null,
+  // The connection whose row starts open on the Models tab.
+  initialConnection = null,
   stacked = false,
   web = false,
 }) {
@@ -63,6 +65,7 @@ export default function HarnessManagerModal({
         initialTab={initialTab}
         initialConnect={initialConnect}
         onConnected={onConnected}
+        initialConnection={initialConnection}
         web={web}
         onClose={closeOrWait}
         onBusyChange={setModalBusy}
@@ -82,6 +85,7 @@ export function AppsManager({
   initialTab = 'apps',
   initialConnect = false,
   onConnected = null,
+  initialConnection = null,
   onOpenModels = null,
   web = false,
   onClose = null,
@@ -514,6 +518,7 @@ export function AppsManager({
               connectAtOnce={connectAtOnce}
               onConnectSeen={connectSeen}
               onConnected={onConnected}
+              openAt={initialConnection}
             />
           </div>
         ) : !current ? (
