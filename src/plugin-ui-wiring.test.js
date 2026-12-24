@@ -166,7 +166,7 @@ test('Settings > Extensions > Plugins has its own panel', () => {
   assert.equal(section.label, 'Plugins')
   assert.equal(section.group, 'extensions')
   const view = read('SettingsView.jsx')
-  assert.match(view, /plugins: PuzzlePiece/)
+  assert.match(view, /extensions: PuzzlePiece/)
   assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{off\('plugins'\)\}/)
   assert.match(view, /<PluginSettings onBrowse=\{onBrowsePlugins\} \/>/)
   assert.match(view, /plugins: pluginSettingsList/)
