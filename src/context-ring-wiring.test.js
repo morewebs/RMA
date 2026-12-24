@@ -24,6 +24,13 @@ test('the ring reads as a meter: a number beside it, colour only when room runs 
   assert.doesNotMatch(css, /rgba\(255, 255, 255/, 'it shows in the light theme too')
 })
 
+test('the card opens from a button, not from a passing pointer', () => {
+  assert.match(read('./ContextRing.jsx'), /<button type="button" className="nc-ring-button"[^\n]*aria-expanded=\{open\}/)
+  const css = read('./contextring.css')
+  assert.match(css, /\.nc-ring-wrap\[data-open\] \.nc-ctx-card/)
+  assert.doesNotMatch(css, /:hover \.nc-ctx-card/)
+})
+
 test('the card says what RMA itself added, and only when the daemon does', () => {
   const ring = read('./ContextRing.jsx')
   assert.match(ring, /added = null \}\) \{/)

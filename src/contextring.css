@@ -1,18 +1,32 @@
 .nc-ring-wrap {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  box-sizing: border-box;
-  height: 20px;
-  padding: 0 4px;
   /* Neutral while there is room. Colour means it is running out. */
   --ring: var(--text-2);
 }
 
 .nc-ring-wrap[data-level='high'] { --ring: var(--attention); }
 .nc-ring-wrap[data-level='full'] { --ring: var(--red); }
+
+.nc-ring-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+/* The line is short; the target reaches past it. */
+.nc-ring-button::after { position: absolute; inset: -4px -6px; content: ''; }
+
+.nc-ring-button:is(:hover, :active, [aria-expanded='true']) { background: var(--bg-hover); }
+.nc-ring-button:is(:hover, [aria-expanded='true']) .nc-ring-count { color: var(--text-1); }
+.nc-ring-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 .nc-ring { flex: none; }
 
@@ -22,7 +36,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.nc-ring-wrap[data-level] .nc-ring-count { color: var(--ring); }
+.nc-ring-wrap[data-level] .nc-ring-button .nc-ring-count { color: var(--ring); }
 
 .nc-ring-track {
   fill: none;
@@ -55,11 +69,9 @@
     opacity 0.14s ease-out,
     transform 0.14s ease-out,
     visibility 0.14s;
-  pointer-events: none;
 }
 
-.nc-ring-wrap:hover .nc-ctx-card,
-.nc-ring-wrap:focus-within .nc-ctx-card {
+.nc-ring-wrap[data-open] .nc-ctx-card {
   opacity: 1;
   visibility: visible;
   transform: none;
@@ -111,7 +123,7 @@
   color: var(--text-3);
 }
 
-/* The hover card fades in on hover; both motion switches settle it at once. */
+/* The card fades in when its button opens it; both motion switches settle it at once. */
 @media (prefers-reduced-motion: reduce) {
   .nc-ctx-card {
     transition: none;
