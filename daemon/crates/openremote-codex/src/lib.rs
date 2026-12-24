@@ -15,6 +15,7 @@
 //! for commands and file changes. Checked against the schema of codex 0.162.
 
 mod chatgpt_plan;
+mod connection;
 pub mod driver;
 mod managed_account;
 pub mod resolve;

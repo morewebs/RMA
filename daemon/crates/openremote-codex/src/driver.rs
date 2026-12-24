@@ -182,10 +182,13 @@ impl Driver {
                 return Err(DriverError::Spawn("codex CLI not found".to_string()));
             }
         };
-        if opts.endpoint.is_some() {
-            return Err(DriverError::Harness(
-                "custom endpoints are not available for this harness yet".to_string(),
-            ));
+        let connection = opts
+            .endpoint
+            .as_ref()
+            .map(crate::connection::apply)
+            .transpose()?;
+        if let Some(parts) = &connection {
+            argv.extend(parts.args.iter().map(Into::into));
         }
         // A chat on the ChatGPT plan runs without tools.
         if let Some(hook) = opts
@@ -224,6 +227,9 @@ impl Driver {
             command.kill_on_drop(true);
         } else if let Some(home) = opts.codex_home.as_deref() {
             crate::configure_managed_account(&mut command, home);
+        }
+        if let Some(parts) = &connection {
+            parts.set_env(&mut command);
         }
         // Windows: no console flash, no Ctrl-C from a shared console; the
         // why lives on openremote_harness::creation_flags.
@@ -324,6 +330,9 @@ impl Driver {
                 return Err(DriverError::Harness(
                     "Codex did not select the ChatGPT plan provider".into(),
                 ));
+            }
+            if opts.endpoint.is_some() {
+                crate::connection::verify(&result)?;
             }
             let id = result
                 .pointer("/thread/id")
@@ -1141,6 +1150,9 @@ fn thread_params(opts: &SpawnOptions) -> Value {
         "sandbox": sandbox,
         "ephemeral": false,
     });
+    if opts.endpoint.is_some() {
+        params["modelProvider"] = json!(openremote_harness::connection::PROVIDER);
+    }
     if let Some(reviewer) = approvals_reviewer {
         params["approvalsReviewer"] = json!(reviewer);
     }
