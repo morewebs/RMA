@@ -13,6 +13,7 @@
 //! the session.
 
 pub mod config;
+mod connection;
 pub mod driver;
 pub mod protocol;
 

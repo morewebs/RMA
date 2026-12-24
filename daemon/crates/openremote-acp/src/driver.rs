@@ -167,11 +167,20 @@ impl Driver {
     pub async fn spawn(
         config: &AcpHarnessConfig,
         resolution: &Resolution,
-        opts: SpawnOptions,
+        mut opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
         config
             .validate()
             .map_err(|e| DriverError::Spawn(e.to_string()))?;
+        let connection = opts
+            .endpoint
+            .take()
+            .map(|endpoint| crate::connection::apply(&config.id, &endpoint))
+            .transpose()?
+            .unwrap_or_default();
+        if connection.model.is_some() {
+            opts.model.clone_from(&connection.model);
+        }
         validate_spawn_options(&config.label, &opts)?;
 
         let (program, prefix): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
@@ -193,6 +202,7 @@ impl Driver {
             .args(&config.args)
             .envs(&config.env)
             .current_dir(&opts.cwd);
+        connection.set_env(&mut command);
 
         Self::spawn_command_with(&config.label, command, opts, None, false).await
     }
@@ -669,9 +679,10 @@ impl Driver {
 }
 
 fn validate_spawn_options(label: &str, opts: &SpawnOptions) -> Result<(), DriverError> {
+    // Whoever starts the process has applied and taken it by now.
     if opts.endpoint.is_some() {
         return Err(DriverError::Harness(
-            "custom endpoints are not available for ACP apps".to_string(),
+            "this App can't use model connections".to_string(),
         ));
     }
     if opts.fast {
