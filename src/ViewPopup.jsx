@@ -11,8 +11,9 @@ import './view-popup.css'
 // One of the app's views (Settings, Metrics, Mobile) in a window of its
 // own over the app, so opening it never loses the chat underneath. The
 // view keeps its own title; this adds the frame and a way out: the close
-// button, Esc, a click outside, or the phone's back gesture.
-export default function ViewPopup({ label, onClose, children, bare = false }) {
+// button, Esc, a click outside, or the phone's back gesture. `full` fills the
+// app below the title bar instead, for a view with a rail of its own.
+export default function ViewPopup({ label, onClose, children, bare = false, full = false }) {
   const phone = usePhoneLayout()
   useBack(true, onClose)
   const panelRef = useRef(null)
@@ -26,7 +27,7 @@ export default function ViewPopup({ label, onClose, children, bare = false }) {
   // inside that transformed page would move and clip with it too.
   const popup = (
     <div
-      className={phone ? 'vp-page' : 'vp-backdrop'}
+      className={phone ? 'vp-page' : full ? 'vp-backdrop vp-backdrop--full' : 'vp-backdrop'}
       data-swipe-ignore={phone || undefined}
       onMouseDown={phone ? undefined : (e) => {
         if (e.target === e.currentTarget) dismiss(e)

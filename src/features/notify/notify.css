@@ -1,33 +1,57 @@
-.ntf {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.ntf-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .ntf-kinds {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  inline-size: 100%;
+  border-collapse: collapse;
 }
 
-.ntf-choices {
+.ntf-kinds th {
+  padding: 0;
+  font: 500 var(--type-caption) var(--font-sans);
+  color: var(--text-3);
+  text-align: center;
+}
+
+.ntf-kinds th:first-child {
+  text-align: start;
+}
+
+.ntf-kinds thead th {
+  padding-block-end: var(--space-2);
+  vertical-align: bottom;
+}
+
+.ntf-kinds :is(td, thead th:not(:first-child)) {
+  inline-size: 72px;
+}
+
+.ntf-kinds tbody :is(th, td) {
+  block-size: 38px;
+  border-block-start: 1px solid var(--line);
+}
+
+.ntf-kinds tbody th {
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.ntf-kinds td {
+  padding: 0;
+  text-align: center;
+}
+
+.ntf-kinds td > .tg-switch {
+  vertical-align: middle;
+}
+
+.ntf-times {
   display: flex;
   flex: none;
-  gap: var(--space-4);
-}
-
-.ntf-choice {
-  display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--text-secondary);
-  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.ntf-times > span {
+  margin: 0;
+  border-radius: var(--radius-control);
 }
 
 .ntf-time {

@@ -45,7 +45,7 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
   return (
     <section className="stg-shortcuts" aria-label="Sidebar shortcuts" data-stg="appearance-sidebar-tools">
       <div className="stg-shortcuts-head">
-        <h3 className="pn-section">Sidebar shortcuts</h3>
+        <h3 className="stg-list-heading">Sidebar shortcuts</h3>
         <button className="pn-btn" type="button" onClick={() => {
           drag.cancel()
           closePicker()
@@ -55,8 +55,9 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
           }
         }}>Reset to defaults</button>
       </div>
-      <p className="pn-detail">Choose what appears above Projects on this device. Machines appears only in Cloud mode.</p>
-      <p className="pn-detail" id={instructions}>Drag enabled shortcuts to reorder, or focus a handle and use the arrow keys.</p>
+      <p className="pn-detail">
+        Shown above Projects on this device. <span id={instructions}>Drag to reorder, or focus a handle and use the arrow keys.</span> Machines appears only in Cloud mode.
+      </p>
       <div className="pn-list pn-list--tight stg-shortcut-list" {...drag.events}>
         {rows.map(id => {
           const label = SHORTCUTS[id]

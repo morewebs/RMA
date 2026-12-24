@@ -34,6 +34,68 @@
   padding: 0 0 12px;
 }
 
+/* A part's name and note, over its card. */
+.mdl-side {
+  margin-bottom: 10px;
+}
+
+.mdl-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgb(var(--ink-rgb) / 2.5%);
+}
+
+.mdl-card > * + * {
+  border-top: 1px solid var(--line);
+}
+
+/* The tab says Models, and each part below has its own name. */
+#stg-models > .stg-head {
+  position: absolute;
+  float: none;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* With room for it Settings sets names beside their cards (settings.css), and
+   so does this page. Its own parts do that, not the one section around them. */
+.settings--roomy #stg-models {
+  padding-inline-start: 0;
+}
+
+.settings--roomy #stg-models > :not(.stg-head, .dv-apps),
+.settings--roomy .dv-apps--embedded:has(> .mdl-panel) > .dv-apps-head,
+.settings--roomy .mdl-page > :is(.mdl-loading, .mdl-notice, .mdl-line-error),
+.settings--roomy .mdl-one-acts {
+  margin-inline-start: 252px;
+}
+
+.settings--roomy .mdl-page {
+  gap: 44px;
+}
+
+.settings--roomy :is(.mdl-page > section, .mdl-block) {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  column-gap: 40px;
+}
+
+.settings--roomy :is(.mdl-page > section, .mdl-block) > :not(.mdl-side) {
+  grid-column: 2;
+}
+
+.settings--roomy .mdl-side {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  margin: 0;
+  padding-block: 12px;
+}
+
 .dv-apps-head > .mdl-back {
   margin: 0 -6px 0 -10px;
 }
@@ -45,10 +107,6 @@
   font: 650 var(--type-section) var(--font-sans);
 }
 
-.mdl-page section > h3 {
-  margin-bottom: 8px;
-}
-
 .mdl-quiet {
   margin: 3px 0 0;
   color: var(--text-3);
@@ -56,18 +114,8 @@
   overflow-wrap: anywhere;
 }
 
-.mdl-page .mdl-under {
-  margin: -6px 0 10px;
-}
-
 .mdl-default-value[data-own] {
   color: var(--text-3);
-}
-
-.mdl-lead {
-  margin: 0 0 14px;
-  color: var(--text-2);
-  font: 400 var(--type-ui) var(--font-sans);
 }
 
 .mdl-loading {
@@ -96,12 +144,11 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  width: calc(100% + 20px);
+  width: 100%;
   min-height: 48px;
-  margin-inline: -10px;
-  padding: 6px 10px;
+  padding: 6px 16px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-panel) - 1px);
   background: transparent;
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
@@ -244,7 +291,7 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 24px;
+  width: 18px;
   color: var(--text-2);
 }
 
@@ -273,12 +320,17 @@
   font: 500 var(--type-caption) var(--font-sans);
 }
 
-.mdl-block-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 32px;
+.mdl-block .mdl-beside {
+  margin-top: 10px;
+}
+
+/* One list, so its search and its button need no rule between them. */
+.mdl-models-card {
+  padding: 8px 16px;
+}
+
+.mdl-models-card > * + * {
+  border-top: 0;
 }
 
 .mdl-block ul {
@@ -294,6 +346,10 @@
   gap: 10px;
   min-height: 46px;
   padding-block: 5px;
+}
+
+.mdl-apps > li {
+  padding-inline: 16px;
 }
 
 .mdl-models li {
@@ -334,8 +390,9 @@
 }
 
 .mdl-search {
-  width: min(220px, 60%);
-  height: 30px;
+  width: 100%;
+  height: 32px;
+  margin-block: 4px 6px;
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -466,7 +523,8 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
   align-items: center;
   gap: 16px;
-  min-height: 48px;
+  min-height: 52px;
+  padding: 7px 16px;
 }
 
 .mdl-default-app {
@@ -474,7 +532,6 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding-left: 3px;
   color: var(--text-1);
   font: 500 var(--type-ui) var(--font-sans);
 }
@@ -686,7 +743,6 @@
 .mdl-options {
   display: grid;
   gap: 8px;
-  margin-top: 8px;
 }
 
 .mdl-option {
@@ -779,7 +835,13 @@
   .mdl-default {
     grid-template-columns: minmax(0, 1fr);
     gap: 5px;
-    padding-block: 7px;
+    padding: 9px 12px 12px;
+  }
+
+  .mdl-item,
+  .mdl-apps > li,
+  .mdl-models-card {
+    padding-inline: 12px;
   }
 
   .mdl-item-name {

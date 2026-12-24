@@ -1,0 +1,255 @@
+/* Groups: a short heading over one card of rows. */
+.stg-group + .stg-group,
+.stg-group + .pn-list,
+.pn-list + .stg-group {
+  margin-block-start: var(--space-6);
+}
+
+.stg-group > .pn-list {
+  margin-block-start: var(--space-2);
+}
+
+.stg-group > .pn-list:first-child {
+  margin-block-start: 0;
+}
+
+.stg-group-note {
+  max-inline-size: 68ch;
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+/* A row that opens to more rows. */
+.stg-fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-block-size: 48px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: inherit;
+  list-style: none;
+  cursor: pointer;
+}
+
+.stg-fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.stg-fold-head:hover {
+  background: rgb(var(--ink-rgb) / 4%);
+}
+
+.stg-fold-head:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.stg-fold-words {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.stg-fold-caret {
+  flex: none;
+  color: var(--text-3);
+}
+
+.stg-fold[open] > .stg-fold-head .stg-fold-caret {
+  rotate: 90deg;
+}
+
+/* Opened rows sit in the same card, stepped in under the row that holds them. */
+.stg-fold-body {
+  border-block-start: 1px solid var(--line);
+  background: rgb(var(--ink-rgb) / 2.5%);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+
+.stg-fold-body > .stg-list-heading {
+  margin: 0;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .stg-fold {
+    interpolate-size: allow-keywords;
+  }
+
+  html:not([data-reduce-motion]) .stg-fold-caret {
+    transition: rotate var(--motion-view) var(--motion-land);
+  }
+
+  html:not([data-reduce-motion]) .stg-fold[open]::details-content {
+    animation: stg-fold-open var(--motion-unfold) var(--motion-land);
+  }
+
+  html:not([data-reduce-motion]) .stg-fold:not([open])::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size var(--motion-retract) var(--motion-land),
+      content-visibility var(--motion-retract) allow-discrete;
+  }
+}
+
+@keyframes stg-fold-open {
+  from {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0.4;
+  }
+  to {
+    block-size: auto;
+    overflow: clip;
+  }
+}
+
+/* One of a few choices, side by side. */
+.stg-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  max-inline-size: 100%;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.stg-seg-option {
+  position: relative;
+  display: grid;
+  cursor: pointer;
+}
+
+.stg-seg-option > input,
+.thm-choice > input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.stg-seg-option > span {
+  display: grid;
+  place-items: center;
+  min-block-size: 26px;
+  padding-inline: 11px;
+  border-radius: var(--radius-compact);
+  color: var(--text-3);
+  font: 500 var(--type-ui) var(--font-sans);
+  white-space: nowrap;
+}
+
+.stg-seg-option:hover > span {
+  color: var(--text-1);
+}
+
+.stg-seg-option > input:checked + span {
+  background: var(--surface-menu);
+  color: var(--text-1);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 18%);
+}
+
+.stg-seg-option > input:focus-visible + span,
+.thm-choice > input:focus-visible + .thm-shot {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.stg-seg-option > input:disabled + span {
+  opacity: 0.5;
+}
+
+/* The theme, chosen by looking at it. The two looks are drawn in their own
+   colours, whichever one the app is wearing. */
+.thm-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 132px));
+  gap: var(--space-4);
+}
+
+.thm-choice {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  color: var(--text-3);
+  font: 500 var(--type-ui) var(--font-sans);
+  text-align: center;
+  cursor: pointer;
+}
+
+.thm-choice:hover,
+.thm-choice:has(> input:checked) {
+  color: var(--text-1);
+}
+
+.thm-shot {
+  position: relative;
+  display: block;
+  block-size: 80px;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 1px var(--line-control);
+}
+
+.thm-choice:hover > .thm-shot {
+  box-shadow: 0 0 0 1px var(--text-3);
+}
+
+.thm-choice > input:checked + .thm-shot {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.thm-look {
+  --thm-canvas: #191919;
+  --thm-rail: #262626;
+  --thm-ink: #5c5c5c;
+  --thm-box: #333333;
+  --thm-accent: #8ebfff;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  background: var(--thm-canvas);
+}
+
+.thm-look[data-look='light'] {
+  --thm-canvas: #fbfcfe;
+  --thm-rail: #e6ebf2;
+  --thm-ink: #b3bdca;
+  --thm-box: #ffffff;
+  --thm-accent: #245aa2;
+}
+
+/* System is both: light above the diagonal, dark below it. */
+.thm-look + .thm-look {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.thm-look::before {
+  content: '';
+  background:
+    linear-gradient(var(--thm-accent) 0 0) 8px 11px / 18px 4px,
+    linear-gradient(var(--thm-ink) 0 0) 8px 21px / 14px 4px,
+    linear-gradient(var(--thm-ink) 0 0) 8px 31px / 18px 4px,
+    var(--thm-rail);
+  background-repeat: no-repeat, no-repeat, no-repeat, repeat;
+}
+
+.thm-look::after {
+  content: '';
+  align-self: end;
+  block-size: 20px;
+  margin: 0 12px 10px;
+  border-radius: 5px;
+  background: var(--thm-box);
+  box-shadow: 0 0 0 1px rgb(128 128 128 / 22%), 0 -26px 0 -7px var(--thm-ink), 0 -38px 0 -8px var(--thm-ink);
+}
+
+@media (pointer: coarse) {
+  .stg-seg-option > span { min-block-size: 38px; }
+}

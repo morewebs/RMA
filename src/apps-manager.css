@@ -1564,3 +1564,110 @@
     display: flex;
   }
 }
+
+/* Settings > Apps with room: the Apps as tiles, the chosen one's details in a
+   card under them. */
+.dv-modal.dv-apps.dv-apps--tiled .dv-apps-head {
+  min-height: 0;
+  padding-block: 0 var(--space-3);
+  border: 0;
+}
+
+.app-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+}
+
+.app-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgb(var(--ink-rgb) / 2.5%);
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-tile:hover {
+  background: var(--bg-hover);
+}
+
+.app-tile[aria-current] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.app-tile[data-absent]:not([aria-current]) {
+  background: none;
+  color: var(--text-2);
+}
+
+.app-tile-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+}
+
+.app-tile[data-absent] .app-tile-mark {
+  opacity: 0.6;
+}
+
+.app-tile-copy {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+
+.app-tile-name {
+  overflow: hidden;
+  font: 550 var(--type-ui) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-tile-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app-tile-line b { font-weight: 500; }
+.app-tile-line [data-tone='needs'], .app-tile-line [data-tone='warning'] { color: var(--attention); }
+.app-tile-line [data-tone='critical'] { color: var(--red); }
+.app-tile-line [data-tone='news'] { color: var(--text-accent); }
+
+.dv-apps--tiled .dv-apps-pane {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: rgb(var(--ink-rgb) / 2.5%);
+}
+
+.dv-apps--tiled .dv-apps-app-head {
+  padding-inline: var(--space-4);
+}
+
+.dv-modal.dv-apps--tiled .dv-apps-detail {
+  padding-inline: var(--space-4);
+}
+
+.dv-apps--tiled .dv-apps-app-title h3 {
+  font: 650 var(--type-section) var(--font-sans);
+  letter-spacing: 0;
+}
+
+.dv-apps--tiled .dv-apps-app-picker {
+  display: none;
+}

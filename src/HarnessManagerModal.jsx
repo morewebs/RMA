@@ -12,6 +12,7 @@ import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts from './AppAccounts.jsx'
+import AppTiles from './AppTiles.jsx'
 import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
@@ -86,6 +87,8 @@ export default function HarnessManagerModal({
 
 export function AppsManager({
   embedded = false,
+  // Settings on a wide window: every App as a tile over the chosen one's details.
+  tiles = false,
   refNode = null,
   initialDeviceId = null,
   initialHarnessId = null,
@@ -339,7 +342,7 @@ export function AppsManager({
           {acpSelected ? <Plug size={listLayout ? 28 : 24} /> : <HarnessMark harness={app.id} size={listLayout ? 32 : 24} />}
         </span>
         <div className="dv-apps-app-title">
-          {listLayout && <h3>{app?.name ?? 'Custom ACP'}<BetaTag app={app?.id} /></h3>}
+          {(listLayout || tiles) && <h3>{app?.name ?? 'Custom ACP'}<BetaTag app={app?.id} /></h3>}
           <button
             type="button"
             className="dv-apps-app-picker"
@@ -424,7 +427,7 @@ export function AppsManager({
   return (
     <>
       <div
-        className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : listLayout ? ' dv-apps--window' : ''}`}
+        className={`dv-modal dv-apps${embedded ? ` dv-apps--embedded${tiles ? ' dv-apps--tiled' : ''}` : listLayout ? ' dv-apps--window' : ''}`}
         ref={refNode}
         aria-label={PAGES[tab]}
         {...rootProps}
@@ -547,6 +550,21 @@ export function AppsManager({
           <p className="dv-apps-message" role="status">Loading Apps…</p>
         ) : !pane ? (
           <p className="dv-apps-message" role="status">This machine has no Apps to show.</p>
+        ) : tiles ? (
+          <>
+            <AppTiles
+              rows={rows}
+              selectedId={acpSelected ? '__acp__' : app?.id}
+              custom={canManageAcp}
+              installing={activeInstall?.busy}
+              updating={activeUpdate?.busy}
+              apiFor={apiFor}
+              deviceId={deviceId}
+              revision={accountRevision}
+              onChoose={chooseApp}
+            />
+            {pane}
+          </>
         ) : listLayout ? (
           <div className="dv-apps-layout">
             <nav className="dv-apps-nav" aria-label="Apps on this machine">

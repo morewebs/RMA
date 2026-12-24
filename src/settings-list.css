@@ -1,25 +1,42 @@
-/* Settings rows share the page surface; only adjacent rows need a rule. */
+/* A card holds rows that belong together; a rule separates each from the next. */
 :is(.stg-panel, .pg-panel) .pn-list {
   inline-size: 100%;
   max-inline-size: none;
   row-gap: 0;
 }
 
-.pg-panel .pn-list {
+:is(.stg-panel, .pg-panel) .pn-list,
+.stg-panel :is(.mcp-creator, .mm-list) {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
 }
 
+.stg-panel :is(.pn-list, .mcp-creator, .mm-list) {
+  background: rgb(var(--ink-rgb) / 2.5%);
+}
+
 :is(.stg-panel, .pg-panel) .pn-list > .pn-row,
-.stg-panel .mcp-creator > .pn-row {
+.stg-panel :is(.stg-fold-body, .mcp-creator) > .pn-row {
   border-width: 0;
   border-radius: 0;
   background: none;
 }
 
 .pg-panel .pn-list > .pn-row:not(:first-child),
-.stg-panel .pn-list > .pn-row + .pn-row {
+.stg-panel .pn-list > :is(.pn-row, .stg-fold) + :is(.pn-row, .stg-fold),
+.stg-panel .stg-fold-body > .pn-row ~ .pn-row {
   border-block-start: 1px solid var(--line);
+}
+
+/* The first and last row keep to the card's corners when one is tinted. */
+.stg-panel .pn-list > :first-child {
+  border-start-start-radius: calc(var(--radius-panel) - 1px);
+  border-start-end-radius: calc(var(--radius-panel) - 1px);
+}
+
+.stg-panel .pn-list > :last-child {
+  border-end-start-radius: calc(var(--radius-panel) - 1px);
+  border-end-end-radius: calc(var(--radius-panel) - 1px);
 }
 
 .stg-panel .pn-list {
@@ -27,21 +44,53 @@
 }
 
 .stg-panel .pn-list + .pn-list {
-  margin-block-start: calc(var(--space-4) + var(--space-1));
+  margin-block-start: var(--space-4);
 }
 
-.stg-panel .pn-list > .pn-row,
-.stg-panel .mcp-creator > .pn-row {
-  padding: var(--space-3) 0;
+/* A feature's own wrapper starts level with its heading. */
+.stg-section > div:not(.stg-group) > .pn-list:first-child {
+  margin-block-start: 0;
 }
 
-.stg-panel :is(.pn-list, .mcp-creator) > .pn-row > div:first-child {
+.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row {
+  min-block-size: 48px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row > div:first-child {
   flex: 1 1 12ch;
   min-inline-size: 0;
 }
 
-.stg-panel :is(.pn-list, .mcp-creator) > .pn-row--stack {
-  row-gap: var(--space-2);
+.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row--stack {
+  row-gap: var(--space-3);
+}
+
+.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row--stack > div:first-child {
+  flex: none;
+}
+
+/* A line that reports something, between or under the rows. */
+.stg-panel .pn-list > :is(p, .pn-detail) {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.stg-panel .pn-list > .pn-detail:empty {
+  display: none;
+}
+
+.stg-panel .pn-name {
+  font: 550 var(--type-ui) var(--font-sans);
+}
+
+.stg-panel .pn-detail {
+  max-inline-size: 68ch;
+  margin-block-start: 1px;
+}
+
+.stg-panel .pn-row > .pn-btn[aria-haspopup='listbox'] {
+  max-inline-size: 50%;
 }
 
 .stg-panel [data-binding-set] {
@@ -58,10 +107,15 @@
 
 .stg-panel .mcp-creator {
   display: grid;
-  row-gap: var(--space-2);
   margin-block-start: var(--space-3);
 }
 
 .stg-panel .mcp-creator > [role='status'] {
-  margin-block: 0;
+  margin: 0;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.stg-panel .mm-list > :not(.mm-empty) .mm-item-row,
+.stg-panel .mm-list > .mm-empty {
+  padding-inline: var(--space-4);
 }

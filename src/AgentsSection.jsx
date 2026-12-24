@@ -7,6 +7,7 @@ import { CaretDown, Check } from '@phosphor-icons/react'
 import { useCallback, useEffect, useId, useState } from 'react'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
+import { SettingsFold } from './settings-controls.jsx'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { harnessName } from './harness-names.js'
@@ -157,12 +158,10 @@ export default function AgentsSection() {
           'Allow agent delegation',
           'Agents on this machine can start worker chats. You can open, steer or stop them from the sidebar.',
         )}
-      </div>
-      {error && <p className="pn-error" role="status">{error}</p>}
       {settings.tools && (
         <>
-          <h3 className="pn-section stg-agents-heading">Team limits</h3>
-          <div className="pn-list pn-list--tight">
+          <SettingsFold title="Team limits"
+            detail={`${levels(settings.max_depth)}, up to ${workers(settings.max_children)} per agent and ${settings.max_live} per team.`}>
             {numberRow(
               'max_depth',
               'Worker levels',
@@ -185,10 +184,8 @@ export default function AgentsSection() {
               16,
               settings.max_children,
             )}
-          </div>
-
-          <h3 className="pn-section stg-agents-heading">Worker behavior</h3>
-          <div className="pn-list pn-list--tight">
+          </SettingsFold>
+          <SettingsFold title="Worker behavior" detail={`${workspace.name}. ${settings.stop_with_lead ? 'Workers stop with their lead.' : 'Workers go on when their lead stops.'}`}>
             {pickerRow({
               kind: 'default_workspace',
               label: 'Default worker workspace',
@@ -214,12 +211,11 @@ export default function AgentsSection() {
               'Compact agent tools',
               'Use two shared delegation tools to leave more room for chat context.',
             )}
-          </div>
+          </SettingsFold>
 
           {installed.length > 0 && (
-            <>
-              <h3 className="pn-section stg-agents-heading">Apps and permissions</h3>
-              <div className="pn-list pn-list--tight">
+            <SettingsFold title="Apps and permissions" detail={settings.harnesses.length
+              ? `Workers may use ${allowed.map(harnessName).join(', ')}.` : 'Workers may use every installed App.'}>
                 <div className="pn-row pn-row--stack">
                   <div>
                     <div className="pn-name" id={`${id}-apps`}>Apps workers may use</div>
@@ -246,14 +242,14 @@ export default function AgentsSection() {
                     })}
                   </div>
                 </div>
-              </div>
-            </>
-          )}
-          {permissionApps.length > 0 && (
-            <>
-              <h4 className="pn-section stg-agents-heading">Worker permissions</h4>
-              <p className="pn-lead">Choose what workers can do without asking. Approval requests appear in the worker’s own chat.</p>
-              <div className="pn-list pn-list--tight">
+                {permissionApps.length > 0 && (
+                  <div className="pn-row">
+                    <div>
+                      <div className="pn-name">Worker permissions</div>
+                      <div className="pn-detail">What workers can do without asking. Approval requests appear in the worker’s own chat.</div>
+                    </div>
+                  </div>
+                )}
                 {permissionApps.map((app) => {
                   const name = harnessName(app.id)
                   const rows = permissionModeItems(app.permission_modes)
@@ -278,11 +274,12 @@ export default function AgentsSection() {
                     ) : null,
                   })
                 })}
-              </div>
-            </>
+            </SettingsFold>
           )}
         </>
       )}
+      </div>
+      {error && <p className="pn-error" role="status">{error}</p>}
     </>
   )
 }

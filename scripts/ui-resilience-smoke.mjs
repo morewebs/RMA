@@ -408,7 +408,7 @@ try {
       await send('Emulation.clearDeviceMetricsOverride')
     }
   })
-  await check('Settings and Mobile stay centered from the first frame when opened from the sidebar', async () => {
+  await check('Settings and Mobile hold their place from the first frame when opened from the sidebar', async () => {
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false })
       await navigate('/', '#new')
@@ -435,10 +435,16 @@ try {
             return [box.left + box.width / 2, box.top + box.height / 2]
           })
         })()`)
+        // Settings fills the app under the title bar; Mobile floats over the whole window.
+        const full = await evalPage("Boolean(document.querySelector('.vp-backdrop--full'))")
+        assert.equal(full, label === 'Settings', `${label} opens ${full ? 'full screen' : 'as a window'}`)
+        const middle = full
+          ? await evalPage("(document.querySelector('.titlebar').getBoundingClientRect().bottom + innerHeight) / 2")
+          : 380
         for (const [cx, cy] of centers) {
-          assert.ok(Math.abs(cx - 640) < 1 && Math.abs(cy - 380) < 1, `${label}: ${JSON.stringify(centers)}`)
+          assert.ok(Math.abs(cx - 640) < 1 && Math.abs(cy - middle) < 1, `${label}: ${JSON.stringify(centers)}`)
         }
-        await evalPage("document.querySelector('.vp-close').click()")
+        await evalPage("document.querySelector('.vp-window .stg-close, .vp-window .vp-close').click()")
         await wait("!document.querySelector('.vp-window')")
       }
     } finally {

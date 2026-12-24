@@ -387,8 +387,10 @@ export default function ModelsManager({
             )}
             {starts.length > 0 && (
               <section aria-label="What new chats run on">
-                <h3>New chats run on</h3>
-                <p className="mdl-quiet mdl-under">You can still pick another model in any chat.</p>
+                <div className="mdl-side">
+                  <h3>New chats run on</h3>
+                  <p className="mdl-quiet">You can still pick another model in any chat.</p>
+                </div>
                 <StartList
                   rows={starts}
                   pending={pending}
@@ -403,7 +405,10 @@ export default function ModelsManager({
             <section aria-label="Models you added" data-stg="models-manage" ref={addedRef} tabIndex={-1}>
               {empty ? (
                 <>
-                  <p className="mdl-lead">Your Apps already have their own models. You can add more:</p>
+                  <div className="mdl-side">
+                    <h3>Add models</h3>
+                    <p className="mdl-quiet">Your Apps already have their own. These come on top.</p>
+                  </div>
                   <div className="mdl-options">
                     <button type="button" className="mdl-option" disabled={!chatgpt.available} onClick={() => setDialog({ kind: 'add', signIn: true })}>
                       <ModelMark maker="openai" size={22} />
@@ -419,8 +424,11 @@ export default function ModelsManager({
                 </>
               ) : (
                 <>
-                  <h3>Added by you</h3>
-                  <ul className="mdl-list">
+                  <div className="mdl-side">
+                    <h3>Added by you</h3>
+                    <p className="mdl-quiet">Models from your ChatGPT plan or your own servers.</p>
+                  </div>
+                  <ul className="mdl-list mdl-card">
                     {connections.map((connection) => {
                       const status = testing?.id === connection.id && !testing.done
                         ? { text: 'Testing…', tone: 'quiet' }
@@ -429,7 +437,7 @@ export default function ModelsManager({
                         <li key={connection.id} data-stg={`connection-${connection.id}`}>
                           <button type="button" className="mdl-item" data-connection={connection.id} onClick={() => show(connection.id)}>
                             <span className="mdl-mark" aria-hidden="true">
-                              {isChatGpt(connection) ? <ModelMark maker="openai" size={20} /> : <HardDrives size={20} />}
+                              {isChatGpt(connection) ? <ModelMark maker="openai" size={18} /> : <HardDrives size={18} />}
                             </span>
                             <span className="mdl-item-name pv">
                               <strong>{connection.name}</strong>
@@ -459,7 +467,7 @@ export default function ModelsManager({
             </section>
 
             <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
-              <h3>Voice</h3>
+              <div className="mdl-side"><h3>Voice</h3></div>
               <VoiceDefaults
                 api={api}
                 connections={connections}
@@ -483,7 +491,7 @@ export default function ModelsManager({
 function StartList({ rows, pending, onChoose }) {
   const menus = useAnchoredPicker('model-start')
   return (
-    <div className="mdl-default-list">
+    <div className="mdl-default-list mdl-card">
       {rows.map((row) => (
         <div className="mdl-default" key={row.app}>
           <span className="mdl-default-app"><HarnessMark harness={row.app} size={18} />{row.name}</span>

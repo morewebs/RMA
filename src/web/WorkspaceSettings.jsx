@@ -228,16 +228,18 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
               <span><strong className="pv">{entry.label}</strong><small className="pv">{entry.detail}</small></span>
               <span>{available.find(({ id }) => id === entry.section)?.label}</span><CaretRight size={14} aria-hidden="true" />
             </button>)}</div>}
-          </> : isCloud ? <>
+          </> : isCloud ? <div className="wst-page">
             <header className="wst-heading">
               {!compact && <h2 tabIndex={-1}>{setting.label}</h2>}
               <p>{setting.detail}.</p>
             </header>
+            <div className="wst-page-body">
             {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} />}
             {setting.id === 'workspace-devices' && <WorkspaceDevices activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
             {setting.id === 'workspace-security' && <WorkspacePrivacy settings={settings} openMcp={() => show({ section: 'workspace-integrations' })} />}
             {setting.id === 'workspace-integrations' && <WorkspaceMcp settings={settings} gateway={gateway} openPrivacy={() => show({ section: 'workspace-security' })} />}
-          </> : <ComponentBoundary key={setting.id} label={setting.label}>{renderPreference(selection, show)}</ComponentBoundary>}
+            </div>
+          </div> : <ComponentBoundary key={setting.id} label={setting.label}>{renderPreference(selection, show)}</ComponentBoundary>}
         </div>
       </div>
       {showContent && !hasQuery && settings.feedback && <p className="wst-announcement" data-error={settings.feedback.error || undefined} role={settings.feedback.error ? 'alert' : 'status'}>{settings.feedback.text}</p>}

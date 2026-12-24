@@ -316,6 +316,12 @@ test('asking before a chat moves is found by the words a person would use', () =
   }
 })
 
+test('words that name a row put it first, and folded worker options lead to their tab', () => {
+  assert.equal(searchSettings('auto fold')[0].key, 'island-auto-fold')
+  assert.equal(searchSettings('quiet from')[0].key, 'notify-quiet-from')
+  assert.equal(searchSettings('team limits')[0].key, 'agents')
+})
+
 test('project folders and move confirmations resolve to the same section', () => {
   // A row filed among another tab's rows is one the next reader misses.
   const together = (section) => {

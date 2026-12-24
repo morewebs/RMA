@@ -4,7 +4,6 @@
   container-type: inline-size;
 }
 
-.mm-lead { margin: 0; }
 
 .mm-section { margin-block-start: var(--space-6); }
 /* The empty message line above already makes most of the gap. */

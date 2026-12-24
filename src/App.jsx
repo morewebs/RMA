@@ -2121,7 +2121,8 @@ function Shell() {
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics', mobile: 'Mobile' }[popup] ?? featureById(popup)?.label}
               onClose={() => setPopup(null)}
-              bare={(isMobile || narrow) && popup === 'settings'}
+              bare={popup === 'settings'}
+              full={popup === 'settings'}
             >
               {popup === 'settings' ? (
                 wrapMobileSettings(

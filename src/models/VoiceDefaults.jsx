@@ -105,7 +105,7 @@ export default function VoiceDefaults({ api, connections, plugins = null, onConn
 
   return (
     <div className="mdl-defaults">
-      <div className="mdl-default-list">
+      <div className="mdl-default-list mdl-card">
         {KINDS.map((kind) => voiceRow(kind))}
         {pluginRows}
       </div>

@@ -142,8 +142,8 @@ export default function ConnectionPage({
 
       {!voiceOnly(connection) && rows.length > 0 && (
         <section className="mdl-block" aria-label={`Apps that list ${connection.name}`}>
-          <h4>Show in the model menu of</h4>
-          <ul className="mdl-apps">
+          <div className="mdl-side"><h4>Show in the model menu of</h4></div>
+          <ul className="mdl-apps mdl-card">
             {rows.map((row) => (
               <li key={row.id}>
                 <HarnessMark harness={row.id} size={18} />
@@ -167,7 +167,7 @@ export default function ConnectionPage({
             ))}
           </ul>
           {plan && (
-            <p className="mdl-quiet">
+            <p className="mdl-quiet mdl-beside">
               Use counts as RMA in ChatGPT, against your plan&apos;s normal limits. <ChatGPTUsageLink className="mdl-link" />
             </p>
           )}
@@ -207,74 +207,74 @@ function Models({ connection, readOnly, pending, onModelType }) {
   const long = models.length >= SEARCH_FROM
   return (
     <section className="mdl-block" aria-label={`Models on ${connection.name}`}>
-      <div className="mdl-block-head">
-        <h4>{models.length === 1 ? '1 model' : `${models.length} models`}</h4>
+      <div className="mdl-side"><h4>{models.length === 1 ? '1 model' : `${models.length} models`}</h4></div>
+      <div className="mdl-card mdl-models-card">
         {long && (
           <input
             type="search"
             className="mdl-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search"
+            placeholder="Search models"
             aria-label={`Search models on ${connection.name}`}
             autoComplete="off"
             spellCheck={false}
           />
         )}
+        {groups.length === 0 && <p className="mdl-quiet">No model matches &quot;{query.trim()}&quot;.</p>}
+        <div className="mdl-models" data-long={long || undefined} tabIndex={long ? 0 : undefined} role={long ? 'group' : undefined} aria-label={long ? 'Model list' : undefined}>
+          {groups.map((group) => (
+            <div key={group.id}>
+              {(groups.length > 1 || group.id !== 'chat') && <h5>{group.heading}</h5>}
+              <ul>
+                {group.models.map((model) => {
+                  const key = `type:${model.id}`
+                  const maker = modelMaker(null, model.id, model.name)
+                  const facts = modelFacts(model)
+                  const type = MODEL_TYPES.find((entry) => entry.id === (model.type ?? 'chat'))
+                  return (
+                    <li key={model.id}>
+                      <span className="mdl-model-mark" aria-hidden="true">{maker && <ModelMark maker={maker} size={15} />}</span>
+                      <span className="mdl-model-name">{prettyModelName(model.name || model.id)}</span>
+                      {!sorting && facts && <small className="mdl-model-facts">{facts}</small>}
+                      {sorting && (
+                        <button
+                          type="button"
+                          className="mdl-type"
+                          aria-label={`${model.name || model.id} is for: ${type?.name}`}
+                          aria-disabled={pending === `model:${model.id}` || undefined}
+                          {...menus.trigger(key)}
+                        >
+                          {type?.name}
+                          <CaretDown size={11} aria-hidden="true" />
+                        </button>
+                      )}
+                      {menus.isOpen(key) && (
+                        <PickerMenu
+                          label="This model is for"
+                          hideSearch
+                          items={MODEL_TYPES}
+                          selectedId={type?.id}
+                          onChoose={(next) => {
+                            menus.close()
+                            if (next !== type?.id) onModelType(model.id, next)
+                          }}
+                          {...menus.menu}
+                        />
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {!readOnly && (
+          <button type="button" className="mdl-text-button mdl-sort" aria-pressed={sorting} onClick={() => setSorting((on) => !on)}>
+            {sorting ? 'Done' : 'Change what a model is for'}
+          </button>
+        )}
       </div>
-      {groups.length === 0 && <p className="mdl-quiet">No model matches &quot;{query.trim()}&quot;.</p>}
-      <div className="mdl-models" data-long={long || undefined} tabIndex={long ? 0 : undefined} role={long ? 'group' : undefined} aria-label={long ? 'Model list' : undefined}>
-        {groups.map((group) => (
-          <div key={group.id}>
-            {(groups.length > 1 || group.id !== 'chat') && <h5>{group.heading}</h5>}
-            <ul>
-              {group.models.map((model) => {
-                const key = `type:${model.id}`
-                const maker = modelMaker(null, model.id, model.name)
-                const facts = modelFacts(model)
-                const type = MODEL_TYPES.find((entry) => entry.id === (model.type ?? 'chat'))
-                return (
-                  <li key={model.id}>
-                    <span className="mdl-model-mark" aria-hidden="true">{maker && <ModelMark maker={maker} size={15} />}</span>
-                    <span className="mdl-model-name">{prettyModelName(model.name || model.id)}</span>
-                    {!sorting && facts && <small className="mdl-model-facts">{facts}</small>}
-                    {sorting && (
-                      <button
-                        type="button"
-                        className="mdl-type"
-                        aria-label={`${model.name || model.id} is for: ${type?.name}`}
-                        aria-disabled={pending === `model:${model.id}` || undefined}
-                        {...menus.trigger(key)}
-                      >
-                        {type?.name}
-                        <CaretDown size={11} aria-hidden="true" />
-                      </button>
-                    )}
-                    {menus.isOpen(key) && (
-                      <PickerMenu
-                        label="This model is for"
-                        hideSearch
-                        items={MODEL_TYPES}
-                        selectedId={type?.id}
-                        onChoose={(next) => {
-                          menus.close()
-                          if (next !== type?.id) onModelType(model.id, next)
-                        }}
-                        {...menus.menu}
-                      />
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-        ))}
-      </div>
-      {!readOnly && (
-        <button type="button" className="mdl-text-button mdl-sort" aria-pressed={sorting} onClick={() => setSorting((on) => !on)}>
-          {sorting ? 'Done' : 'Change what a model is for'}
-        </button>
-      )}
     </section>
   )
 }

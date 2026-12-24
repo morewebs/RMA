@@ -9,6 +9,7 @@ import { useConsole } from '../../state/console.jsx'
 import { useAnchoredPicker } from '../../use-anchored-picker.js'
 import { harnessLabel, harnessName } from '../../harness-names.js'
 import Toggle from '../../Toggle.jsx'
+import { SettingsFold } from '../../settings-controls.jsx'
 import { clampAutoFold, clampFoldAway } from './geometry.js'
 import ShortcutControl from './ShortcutRow.jsx'
 import Swatch from './Swatch.jsx'
@@ -125,8 +126,8 @@ function SlotSettings({ prefs, disabled, save }) {
   const full = current.slots.length >= MAX_SLOTS
   const apps = catalog.filter((entry) => entry.app).map((entry) => ({ id: entry.id, name: entry.name }))
   return (
-    <>
-      <div className="pn-list pn-list--tight">
+    <SettingsFold title={t(slotsRow.label)} data-stg="island-slots"
+      detail={t('{used} of {max} slots in use', { used: current.slots.length, max: MAX_SLOTS })}>
         <div className="pn-row" data-stg="island-main">
           <Picker row={mainRow} items={apps} selected={current.mainApp} disabled={disabled}
             shown={apps.some((app) => app.id === current.mainApp) ? undefined : harnessName(current.mainApp.slice(4))}
@@ -135,12 +136,7 @@ function SlotSettings({ prefs, disabled, save }) {
               if (next) save(next)
             }} />
         </div>
-        <div className="pn-row" data-stg="island-slots">
-          <Words row={slotsRow} />
-          <span className="pn-detail isl-used">{t('{used} of {max} slots in use', { used: current.slots.length, max: MAX_SLOTS })}</span>
-        </div>
-      </div>
-      <div className="pn-list pn-list--tight">
+        <p className="stg-group-note isl-slots-note">{t(slotsRow.detail)}</p>
         {catalog.map((entry) => {
           const main = entry.id === current.mainApp
           const on = main || current.slots.includes(entry.id)
@@ -164,8 +160,7 @@ function SlotSettings({ prefs, disabled, save }) {
             </div>
           )
         })}
-      </div>
-    </>
+    </SettingsFold>
   )
 }
 
@@ -189,7 +184,7 @@ function UsageSettings({ prefs, disabled, pending, save }) {
   const apps = useUsageApps()
   const items = apps.map((app) => ({ id: app, name: harnessName(app) }))
   return (
-    <div className="pn-list pn-list--tight">
+    <SettingsFold title={t('App usage')} detail={t('What each App has left, in the island and the tray menu.')}>
       <div className="pn-row isl-usage-row" data-stg="island-usage-open">
         <Words row={usageOpenRow} />
         <div className="isl-usage-apps">
@@ -219,7 +214,7 @@ function UsageSettings({ prefs, disabled, pending, save }) {
         <Picker row={{ key: 'island-usage-app', label: N_('Gauge and folded line show'), detail: N_('The App the compact gauge and the folded App usage line speak for.') }}
           items={items} selected={prefs.usageApp} disabled={disabled} onChoose={(usageApp) => save({ usageApp })} />
       </div>
-    </div>
+    </SettingsFold>
   )
 }
 
@@ -315,44 +310,46 @@ function IslandSettings() {
     <>
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="island-on">{toggle(onRow, 'enabled')}</div>
-      </div>
-      <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="island-hover">{toggle(hoverRow, 'openOnHover')}</div>
-        <div className="pn-row" data-stg="island-folded">
-          <Picker row={foldedRow} items={foldedChoices()} selected={shown.foldedStyle} disabled={off}
-            onChoose={(foldedStyle) => save({ foldedStyle })} />
+        <div className="pn-row" data-stg="island-position">
+          <Picker row={positionRow} items={positionChoices()} selected={shown.position} disabled={off}
+            onChoose={(position) => save({ position })} />
         </div>
-        <div className="pn-row" data-stg="island-clock">{toggle(clockRow, 'compactClock')}</div>
         <div className="pn-row" data-stg="island-display">
           <Picker row={displayRow} items={displayItems} selected={display.id} disabled={off}
             shown={display.gone ? t('Saved display (not connected)') : undefined}
             onChoose={(display) => save({ display })} />
         </div>
-        <div className="pn-row" data-stg="island-position">
-          <Picker row={positionRow} items={positionChoices()} selected={shown.position} disabled={off}
-            onChoose={(position) => save({ position })} />
-        </div>
-        <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>
-        <div className="pn-row" data-stg="island-shortcut">
-          <Words row={shortcutRow} />
-          <ShortcutControl action="island-toggle" disabled={off} name={t(shortcutRow.label)} />
-        </div>
-        <div className="pn-row" data-stg="island-new-shortcut">
-          <Words row={newShortcutRow} />
-          <ShortcutControl action="island-new" disabled={off} name={t(newShortcutRow.label)} />
-        </div>
-        <OutsideRow disabled={off} />
-        <div className="pn-row" data-stg="island-fold-away">
-          <NumberRow row={foldAwayRow} value={shown.foldAwayMinutes} clamp={clampFoldAway} min={1} max={1440}
-            disabled={off} onSave={(foldAwayMinutes) => save({ foldAwayMinutes })} />
-        </div>
-        <div className="pn-row" data-stg="island-auto-fold">
-          <NumberRow row={autoFoldRow} value={shown.autoFoldSeconds} clamp={clampAutoFold} min={5} max={120}
-            disabled={off} onSave={(autoFoldSeconds) => save({ autoFoldSeconds })} />
-        </div>
+        <SlotSettings prefs={shown} disabled={off} save={save} />
+        <SettingsFold title={t('Opening and folding')} detail={t('Hover, clicks, and what the folded island shows.')}>
+          <div className="pn-row" data-stg="island-hover">{toggle(hoverRow, 'openOnHover')}</div>
+          <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>
+          <div className="pn-row" data-stg="island-folded">
+            <Picker row={foldedRow} items={foldedChoices()} selected={shown.foldedStyle} disabled={off}
+              onChoose={(foldedStyle) => save({ foldedStyle })} />
+          </div>
+          <div className="pn-row" data-stg="island-clock">{toggle(clockRow, 'compactClock')}</div>
+          <div className="pn-row" data-stg="island-fold-away">
+            <NumberRow row={foldAwayRow} value={shown.foldAwayMinutes} clamp={clampFoldAway} min={1} max={1440}
+              disabled={off} onSave={(foldAwayMinutes) => save({ foldAwayMinutes })} />
+          </div>
+          <div className="pn-row" data-stg="island-auto-fold">
+            <NumberRow row={autoFoldRow} value={shown.autoFoldSeconds} clamp={clampAutoFold} min={5} max={120}
+              disabled={off} onSave={(autoFoldSeconds) => save({ autoFoldSeconds })} />
+          </div>
+        </SettingsFold>
+        <SettingsFold title={t('Shortcuts and outside chats')} detail={t('Keys that work from any app, and chats from a terminal.')}>
+          <div className="pn-row" data-stg="island-shortcut">
+            <Words row={shortcutRow} />
+            <ShortcutControl action="island-toggle" disabled={off} name={t(shortcutRow.label)} />
+          </div>
+          <div className="pn-row" data-stg="island-new-shortcut">
+            <Words row={newShortcutRow} />
+            <ShortcutControl action="island-new" disabled={off} name={t(newShortcutRow.label)} />
+          </div>
+          <OutsideRow disabled={off} />
+        </SettingsFold>
+        <UsageSettings prefs={shown} disabled={off} pending={pending} save={save} />
       </div>
-      <UsageSettings prefs={shown} disabled={off} pending={pending} save={save} />
-      <SlotSettings prefs={shown} disabled={off} save={save} />
       <div className="pn-detail isl-settings-note" role="status">
         {error ?? (settingsAvailable ? '' : t('The island is available in the desktop app.'))}
       </div>

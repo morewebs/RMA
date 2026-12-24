@@ -35,11 +35,10 @@ function NotifySettings() {
   const { prefs, notice, kept } = useKept()
 
   const channel = (kind, name, label) => (
-    <span className="ntf-choice">
-      <span aria-hidden="true">{label}</span>
+    <td>
       <Toggle label={`${t(kind.label)}: ${label}`} checked={prefs.kinds[kind.id][name]}
         onChange={() => kept(notifyStore.setKind(kind.id, name, !prefs.kinds[kind.id][name]))} />
-    </span>
+    </td>
   )
 
   return (
@@ -49,20 +48,26 @@ function NotifySettings() {
           <Words row={cardsRow} />
           <Toggle label={t(cardsRow.label)} checked={prefs.cards} onChange={() => kept(notifyStore.setCards(!prefs.cards))} />
         </div>
-      </div>
-      <div className="ntf-block" data-stg="notify-kinds">
-        <Words row={kindsRow} />
-        <ul className="pn-list pn-list--tight ntf-kinds">
-          {listed.map((kind) => (
-            <li className="pn-row" key={kind.id}>
-              <div className="pn-name">{t(kind.label)}</div>
-              <div className="ntf-choices">
-                {channel(kind, 'toast', t('Card'))}
-                {soundsAvailable && channel(kind, 'sound', t('Sound'))}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <div className="pn-row pn-row--stack" data-stg="notify-kinds">
+          <table className="ntf-kinds">
+            <thead>
+              <tr>
+                <th scope="col"><Words row={kindsRow} /></th>
+                <th scope="col">{t('Card')}</th>
+                {soundsAvailable && <th scope="col">{t('Sound')}</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {listed.map((kind) => (
+                <tr key={kind.id}>
+                  <th scope="row">{t(kind.label)}</th>
+                  {channel(kind, 'toast', t('Card'))}
+                  {soundsAvailable && channel(kind, 'sound', t('Sound'))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       <div className="pn-detail ntf-status" role="status">{notice}</div>
     </div>
@@ -75,7 +80,6 @@ function QuietSettings() {
 
   const time = (row, edge) => (
     <>
-      <Words row={row} />
       <button type="button" className="pn-btn ntf-time" aria-label={`${t(row.label)}: ${clock(prefs.quiet[edge])}`} {...menus.trigger(edge)}>
         {clock(prefs.quiet[edge])}
         <CaretDown aria-hidden="true" />
@@ -105,8 +109,17 @@ function QuietSettings() {
           <Words row={quietRow} />
           <Toggle label={t(quietRow.label)} checked={prefs.quiet.on} onChange={() => kept(notifyStore.setQuiet({ on: !prefs.quiet.on }))} />
         </div>
-        <div className="pn-row" data-stg="notify-quiet-from">{time(fromRow, 'from')}</div>
-        <div className="pn-row" data-stg="notify-quiet-to">{time(toRow, 'to')}</div>
+        <div className="pn-row">
+          <div>
+            <div className="pn-name">{t('Quiet between')}</div>
+            <div className="pn-detail">{t('Every day, in this device’s time.')}</div>
+          </div>
+          <div className="ntf-times">
+            <span data-stg="notify-quiet-from">{time(fromRow, 'from')}</span>
+            <span className="pn-detail">{t('and')}</span>
+            <span data-stg="notify-quiet-to">{time(toRow, 'to')}</span>
+          </div>
+        </div>
       </div>
       <div className="pn-detail ntf-status" role="status">{notice}</div>
     </div>

@@ -1411,6 +1411,7 @@ function Shell({
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? featureById(popup)?.label ?? 'Settings'}
               bare={popup === 'settings'}
+              full={popup === 'settings'}
               onClose={() => setPopup(null)}
             >
               {popup === 'settings' ? (

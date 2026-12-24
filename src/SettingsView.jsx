@@ -7,7 +7,7 @@ import {
   Archive, Bell, CaretLeft, CircleNotch, Cloud, FolderSimple, Globe, Info, Keyboard, MagnifyingGlass, Palette, PlugsConnected, PuzzlePiece, TerminalWindow, Timer, X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
-import DiagnosticsActions from './DiagnosticsActions.jsx'
+import DiagnosticsActions, { BackupRow } from './DiagnosticsActions.jsx'
 import CloudLegalSettings from './CloudLegalSettings.jsx'
 import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
 import SettingsModelsSection from './SettingsModelsSection.jsx'
@@ -27,6 +27,7 @@ import { AppsManager } from './HarnessManagerModal.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import AppearanceSetting from './AppearanceSetting.jsx'
 import Toggle from './Toggle.jsx'
+import { Segmented, SettingsFold, SettingsGroup, openFolds } from './settings-controls.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
 import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
@@ -44,6 +45,7 @@ import BrowserFilterLists from './BrowserFilterLists.jsx'
 import BrowserImport from './BrowserImport.jsx'
 import { adblockLine, listLabel, loadAdblock, setAdblock, setAdblockSite, siteOf } from './browser-adblock.js'
 import { useBack } from './use-back.js'
+import { dismissSurface } from './surface-motion.js'
 import { useEscLayer } from './esc-layer.js'
 import { useConsole } from './state/console.jsx'
 import { signedIn, signOutNote } from './cloud.js'
@@ -106,7 +108,12 @@ const CATEGORY_ICONS = {
   ...FEATURE_CATEGORY_ICONS,
 }
 const COMPACT_WIDTH = 680
+// Room for a section's name beside its cards, not over them.
+const ROOMY_WIDTH = 1060
+const ROOMY_EMBEDDED_WIDTH = 860
 const MAX_RESULTS = 24
+const DENSITIES = [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
+const START_VIEWS = [{ id: 'new', name: 'New chat' }, { id: 'last', name: 'Last view' }]
 
 // The browser's keys are listed only where there is a browser: the desktop
 // app, not a phone or a plain browser tab.
@@ -538,6 +545,7 @@ export default function SettingsView({
   const landing = (id) => (sections.find((section) => section.group === pageOf(id))?.id === id ? null : id)
   const phone = usePhoneLayout()
   const [compact, setCompact] = useState(phone)
+  const [roomy, setRoomy] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [query, setQuery] = useState('')
   const backToDirectory = () => {
@@ -554,6 +562,8 @@ export default function SettingsView({
     }
     onClose?.()
   }
+  // On a wide window every tab is beside the page, so back means out.
+  const closeSettings = (event) => (phone ? backToDirectory() : dismissSurface(event, onClose))
   const inSection = categoryOpen || query !== ''
   useBack(!embedded && inSection, backToDirectory)
   useEscLayer(!embedded && phone && inSection, backToDirectory)
@@ -653,6 +663,9 @@ export default function SettingsView({
       .catch((err) => setBrowserNote(errorCopy(err)))
   }
   const draftSite = siteOf(siteDraft)
+  const pickedLists = adblock?.lists?.filter((l) => l.picked).length ?? 0
+  const allowedSites = adblock?.sites?.length ?? 0
+  const adblockSummary = `${pickedLists} ${pickedLists === 1 ? 'list' : 'lists'} picked, ${allowedSites} ${allowedSites === 1 ? 'site' : 'sites'} allowed.`
   const searchEngine = browserSetting(browserPrefs.settings, 'search')
   const barEverywhere = browserSetting(browserPrefs.settings, 'bookmarks_bar')
   const agentTabs = browserSetting(browserPrefs.settings, 'agent_tabs')
@@ -702,14 +715,17 @@ export default function SettingsView({
   const focusNext = useRef(null)
   const searchRef = useRef(null)
   useLayoutEffect(() => {
-    if (embedded) return
     if (phone) {
-      setCompact(true)
+      setCompact(!embedded)
+      setRoomy(false)
       return
     }
     if (!viewRef.current) return
     const view = viewRef.current
-    const measure = () => setCompact(view.clientWidth < COMPACT_WIDTH)
+    const measure = () => {
+      setCompact(!embedded && view.clientWidth < COMPACT_WIDTH)
+      setRoomy(view.clientWidth >= (embedded ? ROOMY_EMBEDDED_WIDTH : ROOMY_WIDTH))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(view)
@@ -798,6 +814,17 @@ export default function SettingsView({
     return keys
   }, [models, effortTiers, permissionWords, autoStart, tray, above, daemonDetail, onManualConnect, onReplay, connection.state, kb, profileClearable, adblockShown, updates.enabled, web])
 
+  // What the rail says about a tab before it is opened: only things that want
+  // a look, never a count of what is fine.
+  const appUpdates = harnessList.filter((h) => h.available && h.update_available === true).length
+  const keysMissing = (mcpServers ?? []).filter((p) => p.enabled && p.needs_key && !p.has_key).length
+  const notes = {
+    ...(appUpdates > 0 && { integrations: { tone: 'news', text: `${appUpdates} ${appUpdates === 1 ? 'update' : 'updates'}` } }),
+    ...(keysMissing > 0 && { extensions: { text: keysMissing === 1 ? 'Needs a key' : 'Need keys' } }),
+    ...(connection.state === 'error' ? { support: { text: 'Not connected' } }
+      : updates.available && { support: { tone: 'news', text: 'Update ready' } }),
+  }
+
   const searchable = useMemo(
     () => index.filter((e) => sectionIds.has(e.section) && !absent.has(e.key)),
     [index, absent, sectionIds],
@@ -809,14 +836,22 @@ export default function SettingsView({
   // group, and both spellings of its key, and the row being rebound stays
   // on screen while its old keys stop matching.
   const keyboardFilter = shortcutQuery.trim().toLowerCase()
+  // An action with no key is listed when it is asked for: by the filter, by a
+  // link to it, or by the button under the list.
+  const [showKeyless, setShowKeyless] = useState(false)
+  const linkedKey = typeof flash === 'string' && flash.startsWith('keyboard-') ? flash.slice('keyboard-'.length) : null
+  const keylessCount = shownActions(BROWSER_KEYS).filter((a) => !kb?.bindings?.[a.id]).length
   const keyboardGroups = useMemo(() => {
     const words = keyboardFilter.split(/\s+/).filter(Boolean)
     return GROUPS.map((group) => ({
       ...group,
       actions: shownActions(BROWSER_KEYS).filter((a) => {
         if (a.group !== group.id) return false
-        if (!words.length || capturing === a.id) return true
         const combo = kb?.bindings?.[a.id] ?? null
+        if (capturing === a.id) return true
+        if (!words.length) {
+          return Boolean(combo) || showKeyless || linkedKey === a.id || isOverridden(kb?.overrides ?? {}, a.id)
+        }
         const hay = [
           a.label,
           group.label,
@@ -829,7 +864,7 @@ export default function SettingsView({
         return words.every((word) => hay.includes(word))
       }),
     })).filter((group) => group.actions.length > 0)
-  }, [keyboardFilter, kb, capturing])
+  }, [keyboardFilter, kb, capturing, showKeyless, linkedKey])
   const shortcutCount = keyboardGroups.reduce((sum, group) => sum + group.actions.length, 0)
 
   const selectSection = (id, key = null) => {
@@ -890,6 +925,7 @@ export default function SettingsView({
     const land = () => {
       const match = panel.querySelector(`[data-stg="${CSS.escape(flash)}"]`)
       if (!match || match.closest('[hidden]')) return null
+      openFolds(match)
       match.classList.add('stg-found')
       const anchor = match.matches('.stg-section')
         ? match.querySelector('.stg-title') ?? match
@@ -953,12 +989,13 @@ export default function SettingsView({
   }, [capturing, pickerOpen, deleting, about, compact, categoryOpen, embedded])
 
   return (
-    <div ref={viewRef} className={`settings${embedded ? ' settings--embedded' : ''}${compact ? ' settings--compact' : ''}`}>
+    <div ref={viewRef} className={`settings${embedded ? ' settings--embedded' : ''}${compact ? ' settings--compact' : ''}${roomy ? ' settings--roomy' : ''}`}>
       {!embedded && <aside className="stg-side" hidden={compact && categoryOpen && !query}>
         <header className="stg-side-head">
-          {phone && onClose && (
-            <button type="button" className="stg-back" onClick={backToDirectory} aria-label={query ? 'Clear the search' : 'Close settings'}>
-              <CaretLeft size={20} aria-hidden="true" />
+          {onClose && (
+            <button type="button" className="stg-back stg-close" onClick={closeSettings}
+              aria-label={phone && query ? 'Clear the search' : 'Close settings'} title={phone ? undefined : 'Back to RMA (Esc)'}>
+              <CaretLeft size={phone ? 20 : 16} weight={phone ? 'regular' : 'bold'} aria-hidden="true" />
             </button>
           )}
           <h1 className="stg-side-title">Settings</h1>
@@ -967,6 +1004,7 @@ export default function SettingsView({
           <MagnifyingGlass size={14} className="stg-search-icon" aria-hidden="true" />
           <input
             ref={searchRef}
+            data-dialog-initial={phone ? undefined : ''}
             type="search"
             value={query}
             onChange={(e) => {
@@ -1020,6 +1058,7 @@ export default function SettingsView({
           query={query}
           focusNext={focusNext}
           selectSection={selectSection}
+          notes={notes}
         />
       </aside>}
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
@@ -1027,6 +1066,7 @@ export default function SettingsView({
           {!embedded && !query && (
             <SettingsCategoryHeader
               compact={compact}
+              label={categories.find((category) => category.id === page)?.label}
               backToDirectory={backToDirectory}
             />
           )}
@@ -1050,7 +1090,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-new-tasks">New chat defaults</h2>
-            <p className="stg-lead">These settings apply when you start a new chat. You can change them before sending your first message. Existing chats are unchanged.</p>
+            <p className="stg-lead">What a new chat starts with. You can still change it before your first message.</p>
           </header>
           {machineControl}
           <div className="pn-list pn-list--tight">
@@ -1219,7 +1259,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
-            <p className="stg-lead">Customize the theme, spacing, motion and privacy.</p>
+            <p className="stg-lead">How RMA looks on this device.</p>
           </header>
           <div className="pn-list pn-list--tight">
             <AppearanceSetting value={prefs.appearance} onChange={(appearance) => {
@@ -1227,27 +1267,27 @@ export default function SettingsView({
             }} />
             <div className="pn-row" data-stg="appearance-density">
               <div>
-                <div className="pn-name">Compact density</div>
+                <div className="pn-name">Density</div>
                 <div className="pn-detail">
-                  Pulls in the settings, list and sidebar rows. The transcript keeps its spacing.
+                  How close rows sit in lists and the sidebar. Chats keep their spacing.
                 </div>
               </div>
-              <Toggle
-                checked={prefs.density === 'compact'}
-                onChange={() => {
-                  const value = prefs.density === 'compact' ? 'comfortable' : 'compact'
+              <Segmented
+                label="Density"
+                value={prefs.density === 'compact' ? 'compact' : 'comfortable'}
+                options={DENSITIES}
+                onChange={(value) => {
                   // The same rule as the two toggles below: the document
                   // follows a preference that was actually kept.
                   if (!setPref({ density: value })) return
                   applyDensity(document, value)
                 }}
-                label="Compact density"
               />
             </div>
             <div className="pn-row" data-stg="appearance-motion">
               <div>
                 <div className="pn-name">Reduce motion</div>
-              <div className="pn-detail">Turns off decorative motion and picker transitions.</div>
+                <div className="pn-detail">Turns off decorative motion and picker transitions.</div>
               </div>
               <Toggle checked={prefs.reduce_motion} onChange={toggleReduce} label="Reduce motion" />
             </div>
@@ -1283,7 +1323,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-sidebar">Sidebar</h2>
-            <p className="stg-lead">Choose how sidebar search works and which shortcuts appear above Projects.</p>
+            <p className="stg-lead">What the sidebar shows and how its search works.</p>
           </header>
           <div className="pn-list pn-list--tight">
             <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
@@ -1320,30 +1360,15 @@ export default function SettingsView({
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="startup-reopen">
                 <div>
-                  <div className="pn-name">Reopen</div>
-                  <div className="pn-detail">The view you left, or always New chat.</div>
+                  <div className="pn-name">Start with</div>
+                  <div className="pn-detail">What you see when RMA opens.</div>
                 </div>
-                <button
-                  type="button"
-                  className="pn-btn"
-                  {...menus.trigger('startup')}
-                >
-                  {prefs.startup_view === 'last' ? 'Last view' : 'New chat'}
-                </button>
-                {menus.isOpen('startup') && (
-                  <PickerMenu
-                    label="Reopen"
-                    searchPlaceholder="Search"
-                    items={[
-                      { id: 'new', name: 'New chat' },
-                      { id: 'last', name: 'Last view' },
-                    ]}
-                    groups={null}
-                    selectedId={prefs.startup_view}
-                    onChoose={(id) => setPref({ startup_view: id })}
-                    {...menus.menu}
-                  />
-                )}
+                <Segmented
+                  label="Start with"
+                  value={prefs.startup_view === 'last' ? 'last' : 'new'}
+                  options={START_VIEWS}
+                  onChange={(id) => setPref({ startup_view: id })}
+                />
               </div>
               <div className="pn-row" data-stg="startup-sign-in-pages">
                 <div>
@@ -1471,10 +1496,9 @@ export default function SettingsView({
             ))}
             </div>
           </div>
-          <div className="pn-list pn-list--tight">
-            <h3 className="stg-list-heading">Privacy &amp; terms</h3>
+          <SettingsGroup title="Privacy & terms">
             <CloudLegalSettings />
-          </div>
+          </SettingsGroup>
         </section>
 
         <section
@@ -1486,11 +1510,13 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
+            <p className="stg-lead">The coding apps RMA can run, their accounts and what each has left.</p>
           </header>
           {machineControl}
           {!off('harnesses') && (
             <AppsManager
               embedded
+              tiles={!compact}
               initialDeviceId={web ? machineId : null}
               initialHarnessId={selectedAppTarget?.id ?? null}
               selectionNonce={selectedAppTarget?.nonce ?? 0}
@@ -1526,6 +1552,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-integration-mode">Integration mode</h2>
+            <p className="stg-lead">How much RMA adds to your Apps. Switching keeps your plugins, bots and chats.</p>
           </header>
           <div data-stg="integration-mode-selector">
             <IntegrationModeSection
@@ -1544,6 +1571,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
+            <p className="stg-lead">What a chat&apos;s agent may do with worker chats of its own.</p>
           </header>
           {(!embedded || !off('agents')) && <AgentsSection />}
         </section>
@@ -1557,6 +1585,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-mcp-servers">MCP servers</h2>
+            <p className="stg-lead">Give chats more tools, from a local command or a remote address.</p>
           </header>
           {machineControl}
           <McpServersSection />
@@ -1572,8 +1601,8 @@ export default function SettingsView({
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-plugins">Plugins</h2>
             <p className="stg-lead">
-              Each plugin&apos;s own settings. A secret, like an API key, stays with the device running
-              that plugin: it is never shown again, and goes only into the plugin&apos;s own requests.
+              Each plugin&apos;s own settings. An API key stays on the device running the plugin and is
+              never shown again.
             </p>
           </header>
           {pluginsControl ?? <PluginSettings onBrowse={onBrowsePlugins} />}
@@ -1602,8 +1631,8 @@ export default function SettingsView({
               </p>
             </header>
             {hasTauri && !isMobile && (
-              <div className="pn-list pn-list--tight">
-                <h3 className="stg-list-heading">Browsing</h3>
+              <>
+              <SettingsGroup>
                 <div className="pn-row" data-stg="browser-search">
                   <div>
                     <div className="pn-name">Search engine</div>
@@ -1635,8 +1664,7 @@ export default function SettingsView({
                   <div>
                     <div className="pn-name">On startup</div>
                     <div className="pn-detail">
-                      Your tabs from last time come back as you left them (private tabs never do), or the
-                      browser starts on a new tab.
+                      Your tabs from last time, or a new tab. Private tabs never come back.
                     </div>
                   </div>
                   <button
@@ -1691,7 +1719,8 @@ export default function SettingsView({
                     Import…
                   </button>
                 </div>
-                <h3 className="stg-list-heading">Site access &amp; privacy</h3>
+              </SettingsGroup>
+              <SettingsGroup title="Privacy">
                 <div className="pn-row" data-stg="browser-agent-tabs">
                   <div>
                     <div className="pn-name">Give every chat my tabs and browser tools</div>
@@ -1715,6 +1744,7 @@ export default function SettingsView({
                       </div>
                       <Toggle checked={adblock.on} onChange={toggleAdblock} label="Block ads and trackers" />
                     </div>
+                    <SettingsFold title="Filter lists and allowed sites" detail={adblockSummary}>
                     <div className="pn-row" data-stg="browser-adblock-lists">
                       <div>
                         <div className="pn-name">Filter lists</div>
@@ -1771,6 +1801,7 @@ export default function SettingsView({
                         </button>
                       </form>
                     </div>
+                    </SettingsFold>
                   </>
                 )}
                 <div className="pn-row pn-row--stack" data-stg="browser-permissions">
@@ -1798,7 +1829,8 @@ export default function SettingsView({
                     </div>
                   )}
                 </div>
-              </div>
+              </SettingsGroup>
+              </>
             )}
             {browserNote && (
               <p className="stg-note" role="status">
@@ -1829,11 +1861,10 @@ export default function SettingsView({
             <header className="stg-head">
               <h2 className="stg-title" id="stg-title-browser-data">Data &amp; downloads</h2>
               <p className="stg-lead">
-                What the built-in browser keeps on this computer and where to clear it. With this computer in Cloud,
-                bookmarks follow your account to your other devices; history, site data and downloads stay here.
+                What the built-in browser keeps on this computer. With Cloud on, bookmarks follow your account;
+                the rest stays here.
               </p>
             </header>
-            <h3 className="stg-subhead">Stored on this device</h3>
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="browser-bookmarks">
                 <div>
@@ -1843,78 +1874,7 @@ export default function SettingsView({
                     account to your other devices.
                   </div>
                 </div>
-              </div>
-              <div className="pn-row" data-stg="browser-history">
-                <div>
-                  <div className="pn-name">History</div>
-                  <div className="pn-detail">
-                    {historyCount} {historyCount === 1 ? 'page' : 'pages'} in history, on this computer
-                    only. A private tab is never recorded.
-                  </div>
-                </div>
-              </div>
-              <div className="pn-row" data-stg="browser-profile">
-                <div>
-                  <div className="pn-name">Cookies and site data</div>
-                  {/* No button: the shell clears site data for the tab you are
-                      on, so this is a fact about where it lives rather than an
-                      action that would do nothing from here. */}
-                  <div className="pn-detail">
-                    Shared by every tab on this computer. Clear one site from the
-                    browser's own menu{profileClearable ? ', or every site with Clear browsing data below' : ''}.
-                  </div>
-                </div>
-              </div>
-              <div className="pn-row" data-stg="browser-downloads">
-                <div>
-                  <div className="pn-name">Downloads</div>
-                  <div className="pn-detail">
-                    {downloadCount} file{downloadCount === 1 ? '' : 's'} the tabs
-                    saved, in your Downloads folder. The list is the browser's own
-                    Downloads page, which needs the browser open.
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="pn-list pn-list--tight">
-              <h3 className="stg-list-heading">Manage browsing data</h3>
-              <div className="pn-row" data-stg="browser-history-clear">
-                <div>
-                  <div className="pn-name">Clear history</div>
-                  <div className="pn-detail">Empties the browser history. It asks once.</div>
-                </div>
-                {rowIsArmed(armedBrowser, 'browser-history-clear') ? (
-                  <button
-                    type="button"
-                    className="pn-btn pn-btn--danger"
-                    onClick={clearTheHistory}
-                    onBlur={() => setArmedBrowser(clearRow())}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setArmedBrowser(clearRow())
-                      }
-                    }}
-                  >
-                    Clear it
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="pn-btn"
-                    disabled={historyCount === 0}
-                    title={historyCount === 0 ? 'Nothing has been read in this window yet.' : undefined}
-                    onClick={() => setArmedBrowser((current) => armRow(current, 'browser-history-clear'))}
-                  >
-                    Clear history
-                  </button>
-                )}
-              </div>
-              <div className="pn-row" data-stg="browser-bookmarks-clear">
-                <div>
-                  <div className="pn-name">Clear bookmarks</div>
-                  <div className="pn-detail">Removes every kept page. It asks once.</div>
-                </div>
+                <span data-stg="browser-bookmarks-clear">
                 {rowIsArmed(armedBrowser, 'browser-bookmarks-clear') ? (
                   <button
                     type="button"
@@ -1941,6 +1901,76 @@ export default function SettingsView({
                     Clear bookmarks
                   </button>
                 )}
+                </span>
+              </div>
+              <div className="pn-row" data-stg="browser-history">
+                <div>
+                  <div className="pn-name">History</div>
+                  <div className="pn-detail">
+                    {historyCount} {historyCount === 1 ? 'page' : 'pages'} in history, on this computer
+                    only. A private tab is never recorded.
+                  </div>
+                </div>
+                <span data-stg="browser-history-clear">
+                {rowIsArmed(armedBrowser, 'browser-history-clear') ? (
+                  <button
+                    type="button"
+                    className="pn-btn pn-btn--danger"
+                    onClick={clearTheHistory}
+                    onBlur={() => setArmedBrowser(clearRow())}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setArmedBrowser(clearRow())
+                      }
+                    }}
+                  >
+                    Clear it
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="pn-btn"
+                    disabled={historyCount === 0}
+                    title={historyCount === 0 ? 'Nothing has been read in this window yet.' : undefined}
+                    onClick={() => setArmedBrowser((current) => armRow(current, 'browser-history-clear'))}
+                  >
+                    Clear history
+                  </button>
+                )}
+                </span>
+              </div>
+              <div className="pn-row" data-stg="browser-profile">
+                <div>
+                  <div className="pn-name">Cookies and site data</div>
+                  {/* No button: the shell clears site data for the tab you are
+                      on, so this is a fact about where it lives rather than an
+                      action that would do nothing from here. */}
+                  <div className="pn-detail">
+                    Shared by every tab on this computer. Clear one site from the
+                    browser's own menu{profileClearable ? ', or every site with Clear browsing data below' : ''}.
+                  </div>
+                </div>
+              </div>
+              <div className="pn-row" data-stg="browser-downloads">
+                <div>
+                  <div className="pn-name">Downloads</div>
+                  <div className="pn-detail">
+                    {downloadCount} file{downloadCount === 1 ? '' : 's'} the tabs saved, in your
+                    Downloads folder. The browser lists them on its own Downloads page.
+                  </div>
+                </div>
+                <span data-stg="browser-downloads-open">
+                <button
+                  type="button"
+                  className="pn-btn"
+                  disabled={!lastDownload}
+                  title={lastDownload ? lastDownload.path : 'No download has finished yet.'}
+                  onClick={showLastDownload}
+                >
+                  Show the last one
+                </button>
+                </span>
               </div>
               {/* Every site at once: the shell clears the shared profile
                   whole, so this shows only where the shell says it can. */}
@@ -1957,21 +1987,6 @@ export default function SettingsView({
                   </button>
                 </div>
               )}
-              <div className="pn-row" data-stg="browser-downloads-open">
-                <div>
-                  <div className="pn-name">Show the last download</div>
-                  <div className="pn-detail">Opens the folder of the newest finished download.</div>
-                </div>
-                <button
-                  type="button"
-                  className="pn-btn"
-                  disabled={!lastDownload}
-                  title={lastDownload ? lastDownload.path : 'No download has finished yet.'}
-                  onClick={showLastDownload}
-                >
-                  Show
-                </button>
-              </div>
             </div>
             {browserNote && (
               <p className="stg-note" role="status">
@@ -1998,8 +2013,7 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
             <p className="stg-lead">Manage the folders that organize your chats and what happens when chats move.</p>
           </header>
-          <div className="pn-list pn-list--tight" data-stg="new-tasks-projects">
-              <h3 className="stg-list-heading">Project folders</h3>
+          <SettingsGroup title="Project folders" data-stg="new-tasks-projects">
               {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
               {projectsList.length ? projectsList.map((p) => {
                 const name = projectName(p)
@@ -2062,15 +2076,13 @@ export default function SettingsView({
                   {onAddProject && <button type="button" className="pn-btn" onClick={onAddProject}>Add project</button>}
                 </div>
               )}
-            </div>
-          <div className="pn-list pn-list--tight">
+          </SettingsGroup>
+          <SettingsGroup title="Moving chats">
             <div className="pn-row" data-stg="confirmations-move">
               <div>
                 <div className="pn-name">Ask before moving a chat</div>
                 <div className="pn-detail">
-                  Moving a chat to another project, from its menu or by dragging it, asks first and says
-                  which folder its agent works in next. The dialog&apos;s &ldquo;Don&apos;t show this
-                  again&rdquo; turns this off.
+                  Says which folder the agent works in next before a chat moves to another project.
                 </div>
               </div>
               <Toggle
@@ -2079,7 +2091,7 @@ export default function SettingsView({
                 label="Ask before moving a chat"
               />
             </div>
-          </div>
+          </SettingsGroup>
           {startupNote && (
             <p className="pn-error" role="status">
               {startupNote}
@@ -2097,9 +2109,8 @@ export default function SettingsView({
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-archived">Archived chats</h2>
             <p className="stg-lead">
-              Hidden on this {web ? 'browser' : isMobile ? 'device' : 'computer'} only. They keep running and syncing; Delete removes a synced
-              chat from your other devices the next time each one syncs, and a private chat can't be
-              deleted.
+              Hidden on this {web ? 'browser' : isMobile ? 'device' : 'computer'} only. They keep running and syncing.
+              Deleting a synced chat removes it from your other devices too.
             </p>
           </header>
           {archiveRefused && (
@@ -2216,7 +2227,7 @@ export default function SettingsView({
             <p className="stg-lead">
               {web || isMobile
                 ? 'Check the connection and inspect diagnostics for the selected machine.'
-                : 'Check the service that runs chats on this computer, export diagnostics, or back up state.'}
+                : 'The background service that runs chats on this computer.'}
             </p>
           </header>
           {machineControl}
@@ -2264,22 +2275,6 @@ export default function SettingsView({
                 </button>
               </div>
             )}
-            <div className="pn-row" data-stg="daemon-chats">
-              <div>
-                <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
-                <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
-              </div>
-            </div>
-            {!web && !isMobile && daemonDetail?.url && (
-              <div className="pn-row" data-stg="daemon-address">
-                <div>
-                  <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
-                  <div className="pn-detail">
-                    {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
-                  </div>
-                </div>
-              </div>
-            )}
             {hasTauri && !web && !isMobile && (
               <div className="pn-row" data-stg="daemon-restart">
                 <div>
@@ -2306,6 +2301,25 @@ export default function SettingsView({
               sessionCount={(sessions ?? []).length}
               appVersion={version}
             />
+            <SettingsFold title="Service details" detail="Chats on record, its address, and a backup.">
+            <div className="pn-row" data-stg="daemon-chats">
+              <div>
+                <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
+                <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
+              </div>
+            </div>
+            {!web && !isMobile && daemonDetail?.url && (
+              <div className="pn-row" data-stg="daemon-address">
+                <div>
+                  <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
+                  <div className="pn-detail">
+                    {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
+                  </div>
+                </div>
+              </div>
+            )}
+            <BackupRow api={api} connection={connection} />
+            </SettingsFold>
           </div>
         </section>
 
@@ -2323,6 +2337,7 @@ export default function SettingsView({
           >
             <header className="stg-head">
               <h2 className="stg-title" id={`stg-title-${s.id}`}>{s.label}</h2>
+              <p className="stg-lead">{FEATURE_SETTINGS.blurbs[s.id]}</p>
             </header>
             {s.machine && machineControl}
             <FeatureSettingsSection id={s.id} label={s.label} web={web} />
@@ -2403,8 +2418,8 @@ export default function SettingsView({
               </div>
             ) : (
               keyboardGroups.map((group) => (
-                <div key={group.id} className="pn-list pn-list--tight kb-set">
-                  <div className="kb-group-label">{group.label}</div>
+                <div key={group.id} className="kb-block">
+                  <h3 className="kb-group-label">{group.label}</h3>
                   {group.id === 'browser' && (
                     <div className="pn-detail kb-group-note">
                       These act while the browser has focus. Everywhere else the same keys keep their meaning above.
@@ -2416,6 +2431,7 @@ export default function SettingsView({
                       These act while the open island has the keyboard: after its shortcut, or while you answer there.
                     </div>
                   )}
+                  <div className="pn-list pn-list--tight kb-set">
                   {group.actions.map((a) => (
                     <div className="pn-row" key={a.id} data-stg={`keyboard-${a.id}`}>
                       <div>
@@ -2455,8 +2471,14 @@ export default function SettingsView({
                       </div>
                     </div>
                   ))}
+                  </div>
                 </div>
               ))
+            )}
+            {!keyboardFilter && keylessCount > 0 && (
+              <button type="button" className="pn-btn stg-kb-more" aria-expanded={showKeyless} onClick={() => setShowKeyless(!showKeyless)}>
+                {showKeyless ? 'Hide actions without a key' : `Show ${keylessCount} actions without a key`}
+              </button>
             )}
             {kb.staleBindings?.length > 0 && (
               // A saved key whose action this build no longer has. Deliberately
@@ -2464,8 +2486,9 @@ export default function SettingsView({
               // for actions must not hide it, and its "Saved" label is what
               // keeps it from reading as a match. It names no action - the
               // action is gone - so it shows the key and a way to forget it.
-              <div className="pn-list pn-list--tight kb-set">
-                <div className="kb-group-label">Saved</div>
+              <div className="kb-block">
+                <h3 className="kb-group-label">Saved</h3>
+                <div className="pn-list pn-list--tight kb-set">
                 <div className="pn-row" data-stg="keyboard-stale">
                   <div>
                     <div className="pn-name">Saved shortcut for an action this build no longer has</div>
@@ -2480,6 +2503,7 @@ export default function SettingsView({
                       Clear
                     </button>
                   </div>
+                </div>
                 </div>
               </div>
             )}

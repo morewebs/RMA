@@ -66,8 +66,8 @@ function FocusSettings() {
           </div>
           <Toggle label={enabledRow.label} checked={state?.enabled ?? false} onChange={changeEnabled} disabled={!state} pending={pending} />
         </div>
+        <FocusCard state={state} onAction={dispatch} pending={pending} unavailable={!focusAvailable || Boolean(error)} />
       </div>
-      <FocusCard state={state} onAction={dispatch} pending={pending} unavailable={!focusAvailable || Boolean(error)} />
       <form className="pn-list pn-list--tight" noValidate onSubmit={saveLengths}>
         <div className="pn-row" data-stg="focus-work">
           <Duration row={workRow} value={work ?? state?.workMinutes ?? 25} onChange={setWork} disabled={!state} pending={pending} />

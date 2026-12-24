@@ -1,6 +1,7 @@
 # Feature settings
 
-Each group is one tab in the rail and one page; its sections stack on that page.
+Settings fills the app. Each group is one tab in the rail and one page; its
+sections stack on that page, with the heading beside its cards when there is room.
 A feature folder can add sections to a tab, and a tab of its own to the rail,
 without editing the shared files (`src/settings-search.js`,
 `src/SettingsView.jsx`, `src/settings-search-targets.test.js`). The console's
@@ -45,7 +46,8 @@ export const rows = [
   row('pulse-volume', 'pulse', 'Cue volume', 'How loud a cue plays.', ['loudness', 'audio']),
 ]
 
-// One line per tab: the tab's own search result. Every tab needs one.
+// One line per tab: shown under its heading and as its own search result.
+// Every tab needs one, so do not repeat it in the body.
 export const blurbs = {
   pulse: 'What RMA plays when a chat needs you.',
   'pulse-quiet': 'When no cue plays.',
@@ -113,6 +115,11 @@ export default {
   Settings down.
 - `Settings.jsx` is read eagerly, so a search result's row is on the page the
   moment its tab shows.
+
+- A `pn-list` is one card and its rows. Keep the options people change often in
+  the card and put the rare ones in a `SettingsFold` (`src/settings-controls.jsx`);
+  a search result opens the fold it is in. `SettingsGroup` puts a short heading
+  over a card, and `Segmented` is for two to four short choices.
 
 RMA's design contract applies in full: `pn-list` and `pn-row`, tokens from
 `src/base.css`, `PickerMenu` for every dropdown, `Toggle` for switches,
