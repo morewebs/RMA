@@ -153,7 +153,7 @@ jobs:
       - name: runtime MCP prompt token budget
         if: runner.os == 'Linux'
         run: cargo test --locked -p openremote-daemon --lib what_a_chat_pays -- --nocapture
-      - run: cargo test --locked --no-fail-fast
+      - run: cargo test --locked
 
   # The SSH example plugin is its own crate (examples/plugins/ssh/program,
   # its own workspace and lock), and its tests are what pin its security
@@ -182,7 +182,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: examples/plugins/ssh/program
-      - run: cargo test --locked --no-fail-fast
+      - run: cargo test --locked
       - if: runner.os == 'Linux'
         run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -314,7 +314,7 @@ jobs:
       # than in the daemon job so a lint elsewhere cannot hide whether the
       # navigation guard still holds.
       - working-directory: src-tauri
-        run: cargo test --locked --no-fail-fast
+        run: cargo test --locked
 
       # Nightly desktop builds (Windows NSIS and Linux AppImage). These only
       # run on main after the shell checks above pass.
