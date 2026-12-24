@@ -36,6 +36,6 @@ test('the outside click is taken in the capture phase and stopped there', () => 
   // listener would run after a dialog's backdrop close and take the dialog
   // down with the menu. Capture runs first, and the press stops here.
   assert.match(source, /window\.addEventListener\('mousedown', close, true\)/)
-  assert.match(source, /e\.stopPropagation\(\)\s*\n\s*onClose\(\)/)
+  assert.match(source, /e\.stopPropagation\(\)\s*\n\s*closeRef\.current\(\)/)
   assert.match(source, /window\.removeEventListener\('mousedown', close, true\)/)
 })

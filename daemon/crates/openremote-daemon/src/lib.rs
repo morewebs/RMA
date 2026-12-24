@@ -3,6 +3,9 @@
 //! control routes merged in, because a socket decides who may call those, not a
 //! header check.
 
+// The OpenAPI document is one large `json!` literal.
+#![recursion_limit = "256"]
+
 pub mod adapt;
 pub mod app;
 mod app_accounts;
