@@ -935,6 +935,28 @@ async fn a_result_waits_in_a_chat_the_owner_stopped_at_rest() {
     assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
 }
 
+/// Another model starts the chat's App anew. Nobody stopped the chat, so it
+/// still hears the result it waits for.
+#[tokio::test]
+async fn a_result_reaches_a_chat_that_changed_its_model_meanwhile() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    hand_on(&daemon, &chat, "pr-1").await;
+    let choice = json!({"request_id": uuid::Uuid::new_v4(), "model": "another-model"});
+    let path = format!("/sessions/{chat}/endpoint");
+    let changed = call(&daemon, "POST", &path, Some(choice)).await;
+    assert_eq!(changed.status, 200, "{}", changed.raw);
+    assert_eq!(changed.body["model"], "another-model", "{}", changed.raw);
+    release(&scout);
+    until_heard(&daemon, &chat, "\"pr-1\"").await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+}
+
 /// A bot that ends its turn to wait for the owner has not done its work yet.
 #[tokio::test]
 async fn work_that_waits_for_the_owner_is_reported_when_it_is_done() {

@@ -9,7 +9,7 @@ use openremote_core::{
 use openremote_gateway::server::{Access, Finding, Gateway, Grant, Upstreams};
 use openremote_gateway::wire::UpstreamError;
 
-use super::guards::Moving;
+use super::guards::{Moving, StopFor};
 use super::{DecisionState, Supervisor, SupervisorError, lock_recovering, store_error};
 use crate::models::binding::{self, Bound};
 use crate::models::sharing::Sharing;
@@ -213,7 +213,7 @@ impl Supervisor {
             }
         }
         if live {
-            match self.stop(id).await {
+            match self.stop_for(id, StopFor::Restart).await {
                 // Stopped by someone else meanwhile: just as quiet.
                 Ok(_) | Err(SupervisorError::NotFound(_)) => {}
                 Err(error) => return Err(error),
@@ -236,7 +236,7 @@ impl Supervisor {
             Ok(session) => session,
             Err(error) => {
                 if live {
-                    let _ = self.resume_here(id).await;
+                    let _ = self.resume_here(id, false).await;
                 }
                 return Err(store_error(error));
             }
@@ -250,7 +250,7 @@ impl Supervisor {
         events.push(EventPayload::SessionUpdated { session });
         self.emit_all(id, events)?;
         if live {
-            if let Err(error) = self.resume_here(id).await {
+            if let Err(error) = self.resume_here(id, false).await {
                 // The choice stands: the chat says why its App could not
                 // start, and Resume or another model tries again.
                 self.emit_all(
