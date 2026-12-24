@@ -130,6 +130,18 @@ export function approvalDecisionStatusCopy(status) {
   }
 }
 
+/**
+ * What the chat shows once a decision was saved. The daemon tells the chat of
+ * it, unless it is an older one: then the user can have the Bot carry on. A
+ * call that has run meanwhile is not to be made again.
+ */
+export function afterApprovalDecision(resolved, decisionId) {
+  if (resolved?.status === 'used') {
+    return { carryOn: false, note: 'This call had already run.' }
+  }
+  return { carryOn: decisionId !== 'deny' && !resolved?.tells_chat, note: null }
+}
+
 // ---- React component ----
 
 export default function ApprovalCard({
