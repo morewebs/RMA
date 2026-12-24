@@ -951,10 +951,14 @@ async fn a_result_reaches_a_chat_that_changed_its_model_meanwhile() {
     let path = format!("/sessions/{chat}/endpoint");
     let changed = call(&daemon, "POST", &path, Some(choice)).await;
     assert_eq!(changed.status, 200, "{}", changed.raw);
-    assert_eq!(changed.body["model"], "another-model", "{}", changed.raw);
     release(&scout);
     until_heard(&daemon, &chat, "\"pr-1\"").await;
     assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+    // The App started anew for it. On its own provider the App says which
+    // model it runs, so the chat's record can name another one by now.
+    let argv = std::fs::read_to_string(ws.path().join("fixture-claude-argv")).unwrap();
+    let last = argv.lines().last().unwrap();
+    assert!(last.contains("--model another-model"), "{argv}");
 }
 
 /// A bot that ends its turn to wait for the owner has not done its work yet.
