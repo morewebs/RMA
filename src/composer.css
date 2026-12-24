@@ -459,39 +459,8 @@ html[data-reduce-motion] .ca-remove {
   transition: none;
 }
 
-/* Pane width, rather than window width, decides when the controls need a
-   second row. Keep every picker and the two primary actions reachable. */
+/* In a split, long names give way inside their own control. */
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split .nc-foot {
-    display: grid;
-    grid-template-columns: 32px minmax(0, 1fr);
-    gap: 4px 8px;
-  }
-
-  .split-area.is-split .nc-foot > .nc-pickers {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    flex-wrap: wrap;
-    min-width: 0;
-    gap: 2px 4px;
-  }
-
-  .split-area.is-split .nc-foot > .ca-attach {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .split-area.is-split .nc-foot > .nc-send-group {
-    grid-column: 2;
-    grid-row: 2;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-    max-width: 100%;
-    gap: 4px;
-    margin-left: 0;
-  }
-
   .split-area.is-split :is(.nc-pickers, .nc-send-group) > :is(.nc-meta, .nc-effort-wrap) {
     min-width: 0;
     max-width: 100%;
@@ -537,8 +506,9 @@ html[data-reduce-motion] .ca-remove {
   }
 }
 
-/* Narrow composers keep one steady toolbar. Secondary choices live behind
-   Chat options, so a long model name cannot push Send onto another row. */
+/* Narrow composers keep one steady toolbar. The App and the model stay on it,
+   each opening its own list; effort and permission live behind Chat options.
+   A long model name shortens, so it cannot push Send onto another row. */
 :is(.cv-foot, .nc-foot).is-compact-composer {
   display: flex;
   flex-wrap: nowrap;
@@ -552,24 +522,32 @@ html[data-reduce-motion] .ca-remove {
 .cv-foot.is-compact-composer { gap: 4px 2px; margin-top: 0; }
 .cv-foot.is-compact-composer > .nc-send-group { gap: 2px; }
 .cv-foot.is-compact-composer:is(.is-tall, .is-stacked) { flex-wrap: wrap; }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { display: none; }
-.nc-compact-options { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
+:is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { flex-wrap: nowrap; gap: 0; min-width: 0; }
+:is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > [data-picker='harness'] { flex: none; gap: 3px; height: 28px; padding: 0 6px; }
+:is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > :is([data-picker='model'], .nc-static) { flex: 0 1 auto; height: 28px; padding: 0 6px; }
+.cv-foot.is-stacked > .nc-pickers { flex: 1 1 0; }
+.nc-compact-options { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
+.nc-compact-options > svg { width: 16px; height: 16px; }
 .nc-compact-options:hover, .nc-compact-options[aria-expanded='true'] { color: var(--text-1); background: var(--bg-hover); }
 .nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.nc-compact-run { display: flex; align-items: center; flex: 0 1 auto; gap: 6px; width: auto; min-width: 0; height: 28px; padding: 0 8px; color: var(--text-2); font: 500 12px var(--font-sans); }
-.nc-compact-run > .nc-control-label { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nc-compact-run > :not(.nc-control-label) { flex: none; }
-.nc-compact-run[aria-expanded='true'] > .nc-picker-caret { transform: rotate(180deg); }
-:is(.cv-foot.is-stacked, .nc-foot) > .nc-compact-run { margin-right: auto; }
 /* A tight pane has no room for the message, the model and Send side by side:
    the hint was cut mid-word, the name was crushed, and a few typed words made
    the box jump to two rows. There the message has the first row from the
    start, and the controls sit under it, so typing never moves them. */
 @container workspace-pane (max-width: 520px) {
-  .cv-foot.is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .cv-foot.is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .cv-foot.is-compact-composer:not(.is-stacked) > textarea { order: -1; grid-column: 1 / -1; margin-left: 0; padding-inline: 8px; }
-  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-compact-run { justify-self: start; max-width: 100%; margin-left: 0; }
-  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-compact-run > .nc-control-label { max-width: none; min-width: 0; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-pickers { margin-left: 0; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-send-group { grid-column: 4; }
+}
+/* The narrowest panes cannot hold the model, Stop and Send side by side. What
+   runs gets a row, and the actions get the one under it. */
+@container workspace-pane (max-width: 330px) {
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 2px; }
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-pickers { grid-area: 2 / 1 / auto / 3; }
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-compact-options { grid-area: 2 / 3; }
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .ca-attach { grid-area: 3 / 1; }
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-send-group { grid-area: 3 / 2 / auto / 4; justify-self: end; }
 }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
 .nc-foot.is-compact-composer > .nc-send-group { gap: 5px; }

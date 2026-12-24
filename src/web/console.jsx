@@ -13,6 +13,7 @@ import {
   firstPromptText,
   foldEvents,
   mergeSessionIntoChat,
+  rowFromSession,
   titleFrom,
 } from '../state/reducer.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
@@ -860,10 +861,10 @@ export function WebConsoleProvider({
     if (!alive.current) return
     const cached = hydrated.current.get(id)
     if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
-      hydrated.current.set(id, { ...cached, ...session })
+      hydrated.current.set(id, rowFromSession(cached, session))
     }
     setSessions(current => current.map(row =>
-      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? { ...row, ...session } : row,
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
     ))
     setChats(current => current[id]
       ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }

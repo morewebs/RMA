@@ -1565,6 +1565,11 @@ export default function ChatView({
     attachmentHarness?.default_permission,
   )
   const canPickPermission = permissionItems.length > 0 && reachable && !savingPermission
+  // What a folded box keeps behind Chat options.
+  const foldedOptions = [
+    ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
+    ...(permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+  ]
   const changePermission = async (id) => {
     if (!canPickPermission) return
     setPicker(null)
@@ -2109,6 +2114,29 @@ export default function ChatView({
               </button>
             </div>
           )}
+          {/* What stops the next message, in the box it stops. It sits above the
+              field, so the field stays level with the panes beside it. */}
+          {(sourceGone || overLimit) && !error && (
+            <div className="cv-notice" role="status">
+              <span className="cv-notice-text">{sourceGone || 'This ChatGPT plan has reached its limit.'}</span>
+              <span className="cv-notice-actions">
+                {!sourceGone && <ChatGPTUsageLink className="cv-notice-act" />}
+                {sourceGone && repair && !turnOpen && (
+                  <button
+                    type="button"
+                    className="cv-notice-act"
+                    aria-disabled={retrying || undefined}
+                    onClick={() => repair === 'retry' ? retrySource() : openModels(chatSource.id)}
+                  >
+                    {retrying ? 'Trying…' : ACTION_WORDS[repair]}
+                  </button>
+                )}
+                {canChange.model && !turnOpen && (
+                  <button type="button" className="cv-notice-act" onClick={() => openModelPicker({ reveal: true })()}>Change model</button>
+                )}
+              </span>
+            </div>
+          )}
           {queue.length > 0 && (
             <div className="cv-queue">
               <div className="cv-queue-head">
@@ -2226,10 +2254,10 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {/* A chat on its own names each choice under the message. Folded, this
-                still holds the menus, which draw themselves over the page. */}
+            {/* The App and the model are always one press away. A folded box
+                shows the App as its mark and keeps the rest behind Chat options. */}
             <div className="nc-pickers">
-              {!compactControls && <button
+              <button
                 type="button"
                 className="nc-meta nc-run-app"
                 onClick={togglePicker('harness')}
@@ -2240,8 +2268,9 @@ export default function ChatView({
                 title="Switch App in this chat"
               >
                 <HarnessMark harness={chat.harness} size={16} />
-                <span className="nc-app-name">{harnessText}</span>
-              </button>}
+                {!compactControls && <span className="nc-app-name">{harnessText}</span>}
+                {compactControls && <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />}
+              </button>
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), tag: appTag(app.id), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
                 groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
@@ -2274,9 +2303,9 @@ export default function ChatView({
                   </span>
                 </button>
               ) : (
-                chat.model && (
-                  <span className="nc-meta nc-static" title={chatSource ? `${chat.model} from ${chatSource.name}` : chat.model}>
-                    {modelName(chat.model)}
+                runModel && (
+                  <span className="nc-meta nc-static" title={`${runModel}${chatSource ? ` from ${chatSource.name}` : ''} - you can change it when this reply ends`}>
+                    <span className="nc-control-label">{runModel}</span>
                   </span>
                 )
               )}
@@ -2298,7 +2327,7 @@ export default function ChatView({
                   {...composerMenu}
                 />
               )}
-              {canChange.effort && efforts.length > 0 && (
+              {!compactControls && canChange.effort && efforts.length > 0 && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2331,7 +2360,7 @@ export default function ChatView({
                   onClose={leaveEffort}
                 />
               )}
-              {permissionItems.length > 0 && (
+              {!compactControls && permissionItems.length > 0 && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2351,20 +2380,10 @@ export default function ChatView({
                 </button>
               )}
             </div>
-            {/* A split or narrow chat folds them into one button that still says
-                what will run: the App's mark and the model. */}
-            {compactControls && <ComposerOptions className="nc-compact-run"
-              label={`Chat options: ${[harnessText, runModel].filter(Boolean).join(', ')}`} title="App, model, effort and permission"
-              items={[
-                { label: 'App', hint: harnessText, onSelect: togglePicker('harness') },
-                { label: 'Model', hint: runModel ?? 'App default', disabled: !canChange.model, onSelect: openModelPicker() },
-                ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
-                ...(permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
-              ]}>
-              <HarnessMark harness={chat.harness} size={16} />
-              <span className="nc-control-label">{runModel ?? harnessText}</span>
-              <CaretDown className="nc-picker-caret" size={12} aria-hidden="true" />
-            </ComposerOptions>}
+            {compactControls && foldedOptions.length > 0 && <ComposerOptions
+              label={`Chat options: ${foldedOptions.map((item) => `${item.label} ${item.hint}`).join(', ')}`}
+              title={foldedOptions.map((item) => item.label).join(' and ')}
+              items={foldedOptions} />}
             <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A
@@ -2436,31 +2455,6 @@ export default function ChatView({
           <p className="cv-error-line">{error ?? connection.error}</p>
         )}
         {runError && <p className="cv-error-line pv" role="alert">{runError}</p>}
-        {sourceGone && !error && (
-          <p className="cv-error-line cv-note-line mp-source-gone" role="status">
-            {sourceGone}
-            {repair && !turnOpen && (
-              <button
-                type="button"
-                aria-disabled={retrying || undefined}
-                onClick={() => repair === 'retry' ? retrySource() : openModels(chatSource.id)}
-              >
-                {retrying ? 'Trying again…' : ACTION_WORDS[repair]}
-              </button>
-            )}
-            {canChange.model && !turnOpen && (
-              <button type="button" onClick={() => openModelPicker({ reveal: true })()}>Choose another model</button>
-            )}
-          </p>
-        )}
-        {overLimit && !sourceGone && !error && (
-          <p className="cv-error-line cv-note-line mp-source-gone" role="status">
-            This ChatGPT plan has reached its limit. <ChatGPTUsageLink />
-            {canChange.model && (
-              <button type="button" onClick={() => openModelPicker({ reveal: true })()}>Choose another model</button>
-            )}
-          </p>
-        )}
         {slashNote && !error && <p className="cv-error-line cv-note-line">{slashNote}</p>}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}

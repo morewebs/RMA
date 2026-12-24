@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatFromSession, chatStatus, firstPromptText, foldEvent, foldEvents, mergeSessionIntoChat, railItems, titleFrom, vanishedChatIds, workspaceName } from './reducer.js'
+import { chatFromSession, chatStatus, firstPromptText, foldEvent, foldEvents, mergeSessionIntoChat, railItems, rowFromSession, titleFrom, vanishedChatIds, workspaceName } from './reducer.js'
 
 const session = (over = {}) => ({
   id: 's1',
@@ -1296,4 +1296,18 @@ test('a failed turn names the App the way the console does', () => {
     event(2, { type: 'daemon.error', message: 'No harnesses answered' }),
   ])
   assert.equal(turnEnds(several)[0].text, 'Failed: No Apps answered')
+})
+
+test('a row takes the empty fields the daemon leaves out, so a switched chat drops the old model source', () => {
+  const row = { ...session({ harness: 'codex', model: 'gpt-5.5', updated_at: 1000 }), endpoint_id: 'chatgpt-personal', effort: 'high', head: 7 }
+  const { model: _model, effort: _effort, endpoint_id: _source, ...switched } = session({ harness: 'claude', updated_at: 2000 })
+  const next = rowFromSession(row, switched)
+  assert.equal(next.harness, 'claude')
+  assert.equal(next.endpoint_id, undefined)
+  assert.equal(next.model, undefined)
+  assert.equal(next.effort, undefined)
+  assert.equal(next.head, 7, 'what only the row knows stays')
+  const chat = mergeSessionIntoChat(chatFromSession(row), next)
+  assert.equal(chat.endpointId, null)
+  assert.equal(chat.model, null)
 })

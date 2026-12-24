@@ -17,12 +17,27 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
   assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id\)/)
   assert.doesNotMatch(view, /onChooseApp/)
-  assert.match(view, /compactControls && <ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: harnessText, onSelect: togglePicker\('harness'\) \}/,
-    'compact chats reach the App picker from the button that names what will run')
-  assert.match(read('NewChat.jsx'), /\{compact && <ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: appName, onSelect: togglePicker\('harness'\) \}/, 'compact New chat has the same button')
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)
   assert.match(view, /<HarnessManagerModal/)
+})
+
+test('the App and the model are one press away in every composer, folded or not', () => {
+  for (const file of ['ChatView.jsx', 'NewChat.jsx']) {
+    const source = read(file)
+    const button = (kind) => {
+      const at = source.indexOf(`data-picker="${kind}"`)
+      return source.slice(source.lastIndexOf('<button', at) - 40, at)
+    }
+    for (const kind of ['harness', 'model']) {
+      assert.doesNotMatch(button(kind), /!compact(Controls)? && <button/, `${file} keeps the ${kind} button when folded`)
+    }
+    const folded = source.match(/const foldedOptions = \[[\s\S]*?\n  \]/)?.[0]
+    assert.ok(folded, `${file} lists what it folds`)
+    assert.match(folded, /label: 'Effort'/)
+    assert.match(folded, /label: permissionTitle/)
+    assert.doesNotMatch(folded, /label: '(App|Model)'/, `${file} never hides the App or the model in that menu`)
+  }
 })
 
 // The wiring checks read source text, and source text does not care whether a

@@ -4,7 +4,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon, saveConnection, sessionGone } from '../api/daemon.js'
-import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, titleFrom, vanishedChatIds } from './reducer.js'
+import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, rowFromSession, titleFrom, vanishedChatIds } from './reducer.js'
 import { attachWorkspaceStream, createBeatLoop } from './beat.js'
 import { scheduleFold } from './fold-clock.js'
 import { samePayload } from './same.js'
@@ -963,7 +963,7 @@ export function ConsoleProvider({ children }) {
     const session = await api.switchChatApp(id, expected, harness)
     if (!stillCurrent(api)) return
     setSessions(current => current.map(row =>
-      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? { ...row, ...session } : row,
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
     ))
     setChats(current => current[id]
       ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }

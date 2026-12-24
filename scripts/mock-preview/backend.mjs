@@ -899,7 +899,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           return reply(res, chat)
         }
         if (action === 'title') chat.title = body.title
-        else if (action === 'settings') Object.assign(chat, { model: body.model ?? chat.model, effort: body.effort ?? chat.effort, permission_mode: body.permission_mode ?? chat.permission_mode, fast: body.fast ?? chat.fast })
+        else if (action === 'settings') {
+          Object.assign(chat, { model: body.model ?? chat.model, effort: body.effort ?? chat.effort, permission_mode: body.permission_mode ?? chat.permission_mode, fast: body.fast ?? chat.fast })
+          const { events: _history, ...session } = chat
+          addEvent(chat, { type: 'session.updated', session })
+        }
         else if (['stop', 'interrupt'].includes(action)) status(chat, action === 'stop' ? 'stopped' : 'idle')
         else if (action === 'resume') status(chat, 'idle')
         else if (action === 'prompts' || action === 'steer') {

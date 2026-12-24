@@ -57,6 +57,20 @@ function appBinding(session) {
 }
 const APP_BINDING_FIELDS = Object.keys(appBinding({}))
 
+// Session fields the daemon leaves out when they are empty (`skip_serializing_if`).
+const OMITTED_WHEN_EMPTY = ['app_account_id', 'endpoint_id', 'model', 'effort', 'permission_mode',
+  'harness_session_ref', 'last_error', 'approved_tools', 'queue', 'queue_paused', 'carry_transcript']
+
+/// A list row after the daemon answers with the whole session. A field it left
+/// out is empty now, so the row's old value goes: a chat that switched Apps
+/// would otherwise keep the model source of the App it left. What only the row
+/// knows stays.
+export function rowFromSession(row, session) {
+  const kept = { ...row }
+  for (const field of OMITTED_WHEN_EMPTY) delete kept[field]
+  return { ...kept, ...session }
+}
+
 /// A fresh chat view over one daemon session (plus any known events).
 export function chatFromSession(session, { statusSnapshot = true } = {}) {
   const chat = {

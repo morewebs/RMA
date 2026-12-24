@@ -34,9 +34,10 @@ test('New chat and the chat view measure their own width for the composer', () =
 
 test('the compact toolbar follows the class the view sets, in a split or not', () => {
   const css = readFileSync(new URL('./composer.css', import.meta.url), 'utf8')
-  // A New chat narrowed by the sidebar is not in a split; its pickers must
-  // still fold behind Chat options once the view marks the toolbar compact.
-  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ display: none; \}/)
+  // A New chat narrowed by the sidebar is not in a split; its toolbar must
+  // still tighten once the view marks it compact.
+  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ flex-wrap: nowrap;/)
+  assert.doesNotMatch(css, /\.nc-pickers \{ display: none; \}/, 'the App and the model are never hidden')
   assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
 })
 
