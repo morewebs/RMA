@@ -18,6 +18,8 @@ use serde_json::Value;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+mod connection;
+
 pub const ID: &str = "freehand";
 pub const NAME: &str = "Freehand";
 
@@ -205,7 +207,13 @@ pub async fn spawn(
     ),
     DriverError,
 > {
-    let mut args = Vec::new();
+    let connection = opts
+        .endpoint
+        .take()
+        .map(|endpoint| connection::apply(&endpoint, target.is_wsl()))
+        .transpose()?
+        .unwrap_or_default();
+    let mut args = connection.args.clone();
     if let Some(model) = opts
         .model
         .as_deref()
@@ -231,6 +239,7 @@ pub async fn spawn(
     args.push("acp".to_string());
 
     let mut command = target.command(&args)?;
+    connection.set_env(&mut command);
     let acp_cwd = if target.is_wsl() {
         let translated = windows_to_wsl_path(&opts.cwd).ok_or_else(|| {
             DriverError::Spawn(format!(
