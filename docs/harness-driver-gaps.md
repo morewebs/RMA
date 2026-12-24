@@ -11,6 +11,14 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-24
+
+| Item | Now |
+|---|---|
+| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex reads it. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch. |
+
+---
+
 ## Status on 2026-12-23
 
 Unit tests and the `fixture-agent` e2e suites cover these. What was also seen

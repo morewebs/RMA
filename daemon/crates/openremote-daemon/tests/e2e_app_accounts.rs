@@ -66,3 +66,37 @@ async fn a_managed_account_request_never_falls_back_to_the_default() {
     let sessions = call(&daemon, "GET", "/sessions", None).await;
     assert!(sessions.body.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_app_without_accounts_refuses_every_account_route() {
+    let daemon = start_daemon(&[]).await;
+    let account = "fdaf1dac-c4b1-441c-9daa-19fe60cf2594";
+    let request = |body: serde_json::Value| {
+        let mut body = body;
+        body["request_id"] = json!("request");
+        Some(body)
+    };
+    for app in ["claude", "grok", "pi", "no-such-app"] {
+        let accounts = format!("/harnesses/{app}/accounts");
+        let one = format!("{accounts}/{account}");
+        for (method, path, body) in [
+            ("GET", accounts.clone(), None),
+            ("POST", accounts, request(json!({ "label": "Work" }))),
+            ("POST", format!("{one}/signin"), request(json!({}))),
+            (
+                "PUT",
+                format!("{one}/key"),
+                request(json!({ "key": "made-up" })),
+            ),
+        ] {
+            let refused = call(&daemon, method, &path, body).await;
+            assert_eq!(refused.status, 409, "{method} {path}: {}", refused.raw);
+        }
+    }
+    let caps = call(&daemon, "GET", "/capabilities", None).await;
+    for row in caps.body["harnesses"].as_array().unwrap() {
+        if row["id"] != "codex" {
+            assert!(row["app_accounts"].is_null(), "{row}");
+        }
+    }
+}

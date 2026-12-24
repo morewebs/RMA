@@ -32,6 +32,25 @@ async fn request(daemon: &TestDaemon, method: &str, path: &str, body: Option<Val
     reply.body
 }
 
+/// The credentials the provider writes for the person called `label`.
+fn login_of(label: &str) -> Value {
+    let claims = json!({
+        "https://api.openai.com/auth": {
+            "chatgpt_user_id": format!("fixture-{label}"),
+            "chatgpt_account_id": "workspace-1"
+        }
+    });
+    let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+    json!({
+        "auth_mode": "chatgpt",
+        "tokens": {
+            "id_token": format!("eyJhbGciOiJSUzI1NiJ9.{payload}.c2ln"),
+            "access_token": "fixture-access",
+            "refresh_token": "fixture-refresh"
+        }
+    })
+}
+
 async fn add_account(daemon: &TestDaemon, root: &Path, label: &str, browser: bool) -> String {
     let created = request(
         daemon,
@@ -68,25 +87,10 @@ async fn add_account(daemon: &TestDaemon, root: &Path, label: &str, browser: boo
         }
 
         // The fixture's login exits once its provider wrote private credentials.
-        let claims = json!({
-            "https://api.openai.com/auth": {
-                "chatgpt_user_id": format!("fixture-{label}"),
-                "chatgpt_account_id": "workspace-1"
-            }
-        });
-        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
-        let auth = json!({
-            "auth_mode": "chatgpt",
-            "tokens": {
-                "id_token": format!("eyJhbGciOiJSUzI1NiJ9.{payload}.c2ln"),
-                "access_token": "fixture-access",
-                "refresh_token": "fixture-refresh"
-            }
-        });
         let stage = root.join("sign-ins").join(&id).join(run);
         openremote_core::fsx::write_private(
             &stage.join("auth.json"),
-            &serde_json::to_vec(&auth).unwrap(),
+            &serde_json::to_vec(&login_of(label)).unwrap(),
         )
         .unwrap();
         loop {
@@ -399,6 +403,143 @@ async fn deleting_an_account_stops_its_chat_and_keeps_it_readable() {
         refused.raw
     );
     request(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+}
+
+/// Starts a device sign-in on a saved account: its path, and the folder the
+/// provider writes to.
+async fn reconnect(daemon: &TestDaemon, root: &Path, id: &str) -> (String, PathBuf) {
+    let sign_in = format!("{ACCOUNTS}/{id}/signin");
+    let body = json!({ "request_id": format!("again-{id}") });
+    let started = request(daemon, "POST", &sign_in, Some(body)).await;
+    let run = started["run_id"].as_str().unwrap();
+    let stage = root.join("sign-ins").join(id).join(run);
+    (format!("{sign_in}/{run}"), stage)
+}
+
+async fn settled(daemon: &TestDaemon, poll: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let view = request(daemon, "GET", poll, None).await;
+            if view["running"] == false {
+                return view["done"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the sign-in settles")
+}
+
+async fn start_chat(daemon: &TestDaemon, workspace: &Path, account: &str, request: &str) -> u16 {
+    let body = json!({
+        "request_id": request,
+        "harness": "codex",
+        "workspace": workspace,
+        "app_account_id": account,
+    });
+    call(daemon, "POST", "/sessions/with-app-account", Some(body))
+        .await
+        .status
+}
+
+/// Another person's login, or one given up halfway, never takes the place of
+/// the login an account has.
+#[tokio::test]
+async fn a_reconnect_that_fails_leaves_the_account_as_it_was() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let id = add_account(&daemon, &root, "Work", false).await;
+    let saved = root.join("homes").join(&id).join("auth.json");
+    let before = std::fs::read(&saved).unwrap();
+
+    let (poll, stage) = reconnect(&daemon, &root, &id).await;
+    let other = serde_json::to_vec(&login_of("Other")).unwrap();
+    openremote_core::fsx::write_private(&stage.join("auth.json"), &other).unwrap();
+    let done = settled(&daemon, &poll).await;
+    assert_eq!(done["ok"], false);
+    let why = done["text"].as_str().unwrap();
+    assert!(why.contains("original Codex account"), "{why}");
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
+    assert!(!stage.exists());
+
+    let sign_in = format!("{ACCOUNTS}/{id}/signin");
+    let body = json!({ "request_id": "given-up" });
+    let started = request(&daemon, "POST", &sign_in, Some(body)).await;
+    let run = started["run_id"].as_str().unwrap();
+    let poll = format!("{sign_in}/{run}");
+    request(&daemon, "POST", &format!("{poll}/stop"), Some(json!({}))).await;
+    assert_eq!(settled(&daemon, &poll).await["text"], "Sign-in cancelled.");
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
+    assert!(!root.join("sign-ins").join(&id).join(run).exists());
+    let status = start_chat(&daemon, workspace.path(), &id, "after").await;
+    assert!((200..300).contains(&status), "{status}");
+}
+
+/// The daemon runs with an API key in its environment. An account whose own
+/// login is gone must refuse, not run on that key.
+#[tokio::test]
+async fn an_account_without_its_login_refuses_instead_of_using_the_key_around_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let id = add_account(&daemon, &root, "Work", false).await;
+    let home = root.join("homes").join(&id);
+    std::fs::remove_file(home.join("auth.json")).unwrap();
+    assert_eq!(
+        start_chat(&daemon, workspace.path(), &id, "gone").await,
+        409
+    );
+    assert!(!home.join("fixture-managed-calls").exists());
+    assert!(!default_home.join("fixture-managed-calls").exists());
+    let sessions = request(&daemon, "GET", "/sessions", None).await;
+    assert!(sessions.as_array().unwrap().is_empty());
+}
+
+/// Consoles from before the other Apps had accounts read one field, and it
+/// means Codex. Codex takes neither a key nor a pasted line.
+#[tokio::test]
+async fn codex_describes_its_accounts_and_older_consoles_still_find_them() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let id = add_account(&daemon, &root, "Work", false).await;
+    // Codex is asked whether it can have accounts once the daemon is up.
+    let caps = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let caps = request(&daemon, "GET", "/capabilities", None).await;
+            let mut rows = caps["harnesses"].as_array().unwrap().iter();
+            if rows.any(|row| row["app_accounts_supported"] == true) {
+                return caps;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Codex can have accounts");
+    for row in caps["harnesses"].as_array().unwrap() {
+        let codex = row["id"] == "codex";
+        assert_eq!(row["app_accounts_supported"] == true, codex, "{row}");
+        assert_eq!(row["app_accounts"].is_object(), codex, "{row}");
+        if codex {
+            assert_eq!(row["app_accounts"]["supported"], true);
+            assert_eq!(row["app_accounts"]["sign_in"], "codex");
+        }
+    }
+
+    let key = json!({ "request_id": "key", "key": "made-up-key" });
+    let path = format!("{ACCOUNTS}/{id}/key");
+    let refused = call(&daemon, "PUT", &path, Some(key)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert!(!refused.raw.contains("made-up-key"));
+
+    let (poll, _) = reconnect(&daemon, &root, &id).await;
+    let line = json!({ "request_id": "line", "line": "made-up-code" });
+    let refused = call(&daemon, "POST", &format!("{poll}/input"), Some(line)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert!(refused.raw.contains("not waiting for a code"));
+    request(&daemon, "POST", &format!("{poll}/stop"), Some(json!({}))).await;
+    settled(&daemon, &poll).await;
 }
 
 fn profile_calls(home: PathBuf) -> Vec<String> {
