@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   ACTION_WORDS,
+  actionWords,
   appRows,
   appStateWords,
   claudeIsBestEffort,
@@ -10,6 +11,7 @@ import {
   connectionStatus,
   connectionTrouble,
   failureCopy,
+  localServersLeft,
   modelFacts,
   modelGroups,
   needsChatGptDisclosure,
@@ -246,4 +248,19 @@ test('a server with only voice models is told apart from one with none', () => {
   assert.equal(voiceOnly({ models: [voice] }), true)
   assert.equal(voiceOnly({ models: [voice, { id: 'm' }] }), false)
   assert.equal(voiceOnly({ models: [] }), false)
+})
+
+test('a server that was sent no key needs one, and has none to replace', () => {
+  const copy = failureCopy({ step: 'key', name: 'Box', message: 'This server needs a key.', hasKey: false })
+  assert.deepEqual(copy, { title: 'Box needs a key.', detail: null, action: 'key' })
+  assert.equal(actionWords('key', { has_key: false }), 'Add a key')
+  assert.equal(actionWords('key', { has_key: true }), 'Replace key')
+  assert.equal(actionWords('retry', { has_key: false }), 'Try again')
+})
+
+test('the usual local servers are named until they are added', () => {
+  assert.deepEqual(localServersLeft(null), ['Ollama', 'LM Studio'])
+  assert.deepEqual(localServersLeft([{ base_url: 'http://127.0.0.1:11434/v1' }]), ['LM Studio'])
+  assert.deepEqual(localServersLeft([{ base_url: 'http://localhost:1234/v1' }, { base_url: 'http://[::1]:11434' }]), [])
+  assert.deepEqual(localServersLeft([{ base_url: 'http://box.lan:11434/v1' }]), ['Ollama', 'LM Studio'])
 })

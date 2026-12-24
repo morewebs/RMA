@@ -14,7 +14,7 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import AddModels from './models/AddModels.jsx'
-import { isChatGpt, openingModel, startingApp, usableApps, voiceOnly } from './models/connections.js'
+import { isChatGpt, openingModel, startingApp, voiceOnly } from './models/connections.js'
 import {
   APP_SOURCE, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
   sourceProblem, startOffer, takesConnections, typedModel,
@@ -349,7 +349,11 @@ export default function NewChat({
     if (!setupSeed?.nonce || seedApplied.current === setupSeed.nonce) return
     seedApplied.current = setupSeed.nonce
     pendingPreset.current = setupSeed
-    if (cloudMode && Object.hasOwn(setupSeed, 'target')) setTarget(setupSeed.target)
+    if (cloudMode && Object.hasOwn(setupSeed, 'target')) {
+      // A project belongs to one machine.
+      if (setupSeed.target !== target) setProjectId(null)
+      setTarget(setupSeed.target)
+    }
     if (setupSeed.workspace) pendingWorkspace.current = { workspace: setupSeed.workspace, target: setupSeed.target ?? null }
     if (setupSeed.harness) setHarness(setupSeed.harness)
     requestAnimationFrame(() => inputRef.current?.focus())
@@ -1145,13 +1149,19 @@ export default function NewChat({
     setAddingModels(false)
     if (voiceOnly(added)) return
     const options = { apps: available.map((entry) => ({ id: entry.id, name: harnessLabel(entry), installed: true })), chatgptSharing: sharing }
-    // A plan's models are still on their way, but where it works is known.
-    const works = isChatGpt(added) ? ['codex'] : usableApps(added, options).map((entry) => entry.id)
+    const plan = isChatGpt(added)
+    const problemIn = (entry) => sourceProblem({ app: entry.id, appName: harnessLabel(entry), connection: added, sharing })
+    // A plan's models are still on their way, but where it works is known. One
+    // added in spite of a failed test is still what the person asked for.
+    const works = plan ? ['codex'] : openingModel(added) ? available.filter((entry) => !problemIn(entry)).map((entry) => entry.id) : []
     const pick = { model: openingModel(added), source: added.id }
     if (works.includes(currentHarness.id)) pickModel(pick)
     else {
-      const app = isChatGpt(added) ? 'codex' : startingApp(added, options)
-      if (!available.some((entry) => entry.id === app)) return
+      const app = plan ? 'codex' : startingApp(added, options) ?? works[0]
+      if (!available.some((entry) => entry.id === app)) {
+        setStartError(plan ? 'Install Codex to use your ChatGPT plan.' : openingModel(added) ? `${added.name} was added, but this chat can't use it. ${problemIn(currentHarness)}` : `${added.name} has no chat models.`)
+        return
+      }
       pendingPreset.current = { harness: app, ...pick }
       setHarness(app)
     }

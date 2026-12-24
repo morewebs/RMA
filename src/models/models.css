@@ -82,6 +82,10 @@
 
 /* ---- what was added ---- */
 
+.mdl-page > section:focus {
+  outline: none;
+}
+
 .mdl-list {
   margin: 0;
   padding: 0;
@@ -349,8 +353,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The name comes first: long facts wrap beside it. */
 .mdl-model-facts {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 55%;
+  text-align: right;
   color: var(--text-3);
   font: 400 var(--type-caption) var(--font-sans);
 }
@@ -631,6 +638,10 @@
 .mdl-add-plan > .dv-act,
 .mdl-found-row > .dv-act {
   flex: none;
+}
+
+.mdl-plan-say {
+  min-height: 2lh;
 }
 
 .mdl-add-server {

@@ -534,6 +534,8 @@ export function AppsManager({
               deviceId={deviceId}
               machineName={target.name}
               harnesses={current?.view?.harnesses ?? null}
+              appsError={current?.view ? null : current?.error ?? null}
+              onRetryApps={() => { setInventory(null); setRevision((n) => n + 1) }}
               web={web}
               connectAtOnce={connectAtOnce}
               onConnectSeen={connectSeen}

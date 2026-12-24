@@ -1090,7 +1090,8 @@ function Shell() {
     setPopup(null)
     setAccountManager(false)
     setPresetProject(null)
-    setSetupSeed({ nonce: Date.now(), ...seed, leafId: leaves(layout.root).find((p) => p.view === null).id })
+    // The Models page lists this computer's, so the chat runs here.
+    setSetupSeed({ nonce: Date.now(), target: null, ...seed, leafId: leaves(layout.root).find((p) => p.view === null).id })
     focusPrimary()
     navigate('new')
     closeSidebarOverlay()

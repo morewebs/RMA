@@ -924,8 +924,9 @@ export default function SettingsView({
     const panel = panelRef.current
     if (!panel) return
     if (!flash || query || directoryOpen) return
-    const match = panel.querySelector(`[data-stg="${CSS.escape(flash)}"]`)
-    if (match && !match.closest('[hidden]')) {
+    const land = () => {
+      const match = panel.querySelector(`[data-stg="${CSS.escape(flash)}"]`)
+      if (!match || match.closest('[hidden]')) return null
       match.classList.add('stg-found')
       const anchor = match.matches('.stg-section')
         ? match.querySelector('.stg-title') ?? match
@@ -938,6 +939,24 @@ export default function SettingsView({
         match.classList.remove('stg-found')
         if (!wasFocusable) anchor.removeAttribute('tabindex')
       }
+    }
+    let leave = land()
+    if (leave) return leave
+    // A page still loading draws the row later. Land then, unless the person
+    // has gone on to something else.
+    const drawn = new MutationObserver(() => {
+      leave = land()
+      if (leave) stop()
+    })
+    const stop = () => {
+      drawn.disconnect()
+      for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, stop, true)
+    }
+    drawn.observe(panel, { childList: true, subtree: true })
+    for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, stop, true)
+    return () => {
+      stop()
+      leave?.()
     }
   }, [flash, active, query, directoryOpen, target])
 

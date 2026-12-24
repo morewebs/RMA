@@ -13,6 +13,7 @@ import { useAnchoredPicker } from '../use-anchored-picker.js'
 import { ChatGPTUsageLink } from '../AppAccounts.jsx'
 import {
   ACTION_WORDS,
+  actionWords,
   MODEL_TYPES,
   appRows,
   claudeIsBestEffort,
@@ -42,6 +43,7 @@ export default function ConnectionPage({
   error = null,
   readOnlyNote = null,
   canSignIn = false,
+  signInReason = null,
   onBack,
   onStart = null,
   onTest,
@@ -62,10 +64,19 @@ export default function ConnectionPage({
   const byModel = trouble?.action === 'model' && chat.length > 1
   const fixes = trouble?.action && trouble.action !== 'apps' && !readOnly && (trouble.action !== 'signin' || canSignIn)
   const fix = () => {
+    if (testing) return
     if (['retry', 'test', 'model'].includes(trouble.action)) onTest()
     else onAction(trouble.action)
   }
 
+  // The notice and its button go together once the fix worked.
+  const troubled = Boolean(trouble)
+  const wasTroubled = useRef(troubled)
+  useEffect(() => {
+    if (wasTroubled.current && !troubled && document.activeElement === document.body) headingRef?.current?.focus({ preventScroll: true })
+    wasTroubled.current = troubled
+  }, [troubled, headingRef])
+  const detail = trouble?.action === 'signin' && !canSignIn && !readOnly ? signInReason ?? trouble.detail : trouble?.detail
   // What failed may have been pressed further down the page.
   const errorRef = useRef(null)
   useEffect(() => {
@@ -104,13 +115,13 @@ export default function ConnectionPage({
                 </>
               )}
             </strong>
-            {!testing && trouble.detail && <span>{trouble.detail}</span>}
+            {!testing && detail && <span>{detail}</span>}
           </p>
-          {fixes && !testing && (byModel ? (
+          {fixes && (byModel && !testing ? (
             <button type="button" className="dv-act" {...menus.trigger('test-model')}>{ACTION_WORDS.model}<CaretDown size={12} aria-hidden="true" /></button>
           ) : (
-            <button type="button" className="dv-act" aria-disabled={pending === 'enabled' || undefined} onClick={fix}>
-              {trouble.action === 'model' ? ACTION_WORDS.retry : ACTION_WORDS[trouble.action]}
+            <button type="button" className="dv-act" aria-disabled={Boolean(testing) || pending === 'enabled' || undefined} onClick={fix}>
+              {trouble.action === 'model' ? byModel ? ACTION_WORDS.model : ACTION_WORDS.retry : actionWords(trouble.action, connection)}
             </button>
           ))}
         </div>

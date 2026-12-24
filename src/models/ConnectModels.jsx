@@ -18,7 +18,7 @@ import PickerMenu from '../PickerMenu.jsx'
 import SignInModal from '../SignInModal.jsx'
 import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount } from '../app-accounts.js'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
-import { isChatGpt, planAccountName, shortAddress, unfinishedPlanAccount } from './connections.js'
+import { isChatGpt, localServersLeft, planAccountName, shortAddress, unfinishedPlanAccount } from './connections.js'
 import { addressProblem, checkOutcome, followCheck, freeName, stepAnnouncement, suggestedName } from './connect-flow.js'
 import './models.css'
 
@@ -40,7 +40,8 @@ export function chatGptHere(harnesses, { here, web = false }) {
   }).includes(CHATGPT_PLAN))
   return {
     available,
-    reason: harnesses && codex?.available !== true ? 'Install Codex first. RMA signs in to ChatGPT through it.'
+    reason: !harnesses && hasTauri ? 'RMA has not read its App list yet.'
+      : harnesses && codex?.available !== true ? 'Install Codex first. RMA signs in to ChatGPT through it.'
       : hasTauri ? 'Update Codex to sign in with a ChatGPT plan.'
         : 'Sign in from the RMA desktop app on this computer.',
   }
@@ -70,8 +71,12 @@ export default function ConnectModels({
   const panelRef = useRef(null)
   const addressRef = useRef(null)
   const keyRef = useRef(null)
+  const submitRef = useRef(null)
   const run = useRef(null)
-  // One save, one id: pressing again after a lost answer must not add a second.
+  // The check outlives the render that started it, and the chat behind may move on.
+  const savedRef = useRef(onSaved)
+  useEffect(() => { savedRef.current = onSaved })
+  // One save, one { id, name }: repeating a lost one must not add a second.
   const saveRequest = useRef(null)
   const alive = useRef(true)
   const menus = useAnchoredPicker('connect')
@@ -121,24 +126,28 @@ export default function ConnectModels({
   const known = new Set((connections ?? []).map((entry) => shortAddress(entry.base_url)))
   const servers = detected.servers.filter((entry) => !known.has(shortAddress(entry.base_url)))
 
+  const localLeft = localServersLeft(connections)
+
   // ---- a server ----
 
   const save = async ({ checkId, answer, typed }, useAnyway = false) => {
     setBusy('save')
-    saveRequest.current ??= newRequestId()
+    setAttempt((now) => ({ ...now, error: null }))
+    saveRequest.current ??= { id: newRequestId(), name: freeName(suggestedName(answer?.draft, typed), connections) }
     try {
       const saved = await api.saveConnection({
         checkId,
-        name: freeName(suggestedName(answer?.draft, typed), connections),
+        name: saveRequest.current.name,
         useAnyway,
-        requestId: saveRequest.current,
+        requestId: saveRequest.current.id,
       })
-      if (alive.current) onSaved(saved)
+      if (alive.current) savedRef.current(saved)
     } catch (err) {
       if (!alive.current) return
       // An answer means this request is settled; only a lost one is repeated.
-      if (err?.status > 0) saveRequest.current = null
-      setAttempt((now) => ({ ...now, error: errorCopy(err) }))
+      const lost = !(err?.status > 0)
+      if (!lost) saveRequest.current = null
+      setAttempt((now) => ({ ...now, error: errorCopy(err), unsaved: lost ? { checkId, answer, typed, useAnyway } : null }))
       setBusy(null)
     }
   }
@@ -177,6 +186,18 @@ export default function ConnectModels({
     setBusy(null)
     setAttempt(null)
     addressRef.current?.focus()
+  }
+
+  // A check speaks for the address and key it was given, and no others.
+  const edited = () => {
+    setAttempt(null)
+    setCloseHint(false)
+    saveRequest.current = null
+  }
+  const submit = () => {
+    if (busy) return
+    if (attempt?.unsaved && saveRequest.current) void save(attempt.unsaved, attempt.unsaved.useAnyway)
+    else addTyped()
   }
 
   const addTyped = (model = null) => {
@@ -247,7 +268,7 @@ export default function ConnectModels({
       const added = list.find((entry) => entry.id === account.id)
         ?? list.find((entry) => isChatGpt(entry) && !before.has(entry.id))
       if (!alive.current) return
-      if (added) onSaved(added)
+      if (added) savedRef.current(added)
       else setPlanNote({ text: 'Not signed in yet.' })
     } catch (err) {
       if (alive.current) setPlanNote({ error: true, text: errorCopy(err) })
@@ -275,8 +296,10 @@ export default function ConnectModels({
                 <ModelMark maker="openai" size={22} />
                 <p>
                   <strong>ChatGPT plan</strong>
-                  <span>{chatgpt.available ? "For Codex. Use counts as RMA in ChatGPT, against your plan's normal limits." : chatgpt.reason}</span>
-                  {planNote && <span className={planNote.error ? 'mdl-line-error' : undefined} role={planNote.error ? 'alert' : 'status'}>{planNote.text}</span>}
+                  {/* One place for both, so a note never moves the form below. */}
+                  <span className={planNote?.error ? 'mdl-plan-say mdl-line-error' : 'mdl-plan-say'} role={planNote?.error ? 'alert' : 'status'}>
+                    {planNote?.text ?? (chatgpt.available ? "For Codex. Use counts as RMA in ChatGPT, against your plan's normal limits." : chatgpt.reason)}
+                  </span>
                 </p>
                 <button type="button" className="dv-act" disabled={!chatgpt.available || working} aria-disabled={busy === 'plan' || undefined} onClick={beginPlan}>
                   {busy === 'plan' ? 'One moment…' : 'Sign in'}
@@ -284,7 +307,7 @@ export default function ConnectModels({
               </section>
             )}
 
-            <form className="mdl-add-server" noValidate onSubmit={(event) => { event.preventDefault(); if (!busy) addTyped() }}>
+            <form className="mdl-add-server" noValidate onSubmit={(event) => { event.preventDefault(); submit() }}>
               {!voice && <h3>Your own server</h3>}
               <label className="dv-host">
                 Address
@@ -292,13 +315,13 @@ export default function ConnectModels({
                   ref={addressRef}
                   data-dialog-initial
                   value={address}
-                  onChange={(event) => { setAddress(event.target.value); setFieldError(null); setAttempt(null) }}
+                  onChange={(event) => { setAddress(event.target.value); setFieldError(null); edited() }}
                   placeholder="localhost:4000"
                   inputMode="url"
                   autoCapitalize="none"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={working}
+                  readOnly={working}
                   aria-invalid={Boolean(fieldError) || undefined}
                   aria-describedby={noteId}
                 />
@@ -309,8 +332,9 @@ export default function ConnectModels({
                   ref={keyRef}
                   type="password"
                   value={apiKey}
-                  onChange={(event) => { setApiKey(event.target.value); setCloseHint(false) }}
-                  disabled={working || authKind === 'none'}
+                  onChange={(event) => { setApiKey(event.target.value); edited() }}
+                  readOnly={working}
+                  disabled={authKind === 'none'}
                   autoComplete="new-password"
                   spellCheck={false}
                   aria-invalid={wrongKey || undefined}
@@ -331,7 +355,7 @@ export default function ConnectModels({
                     hideSearch
                     items={AUTH_KINDS}
                     selectedId={authKind}
-                    onChoose={(id) => { setAuthKind(id); menus.close() }}
+                    onChoose={(id) => { if (!working && id !== authKind) { setAuthKind(id); edited() } menus.close() }}
                     {...menus.menu}
                     align="left"
                   />
@@ -339,12 +363,12 @@ export default function ConnectModels({
               </details>
 
               <div className="mdl-add-go">
-                <button type="submit" className="dv-act dv-apps-primary" disabled={working || busy === 'plan'}>
+                <button type="submit" ref={submitRef} className="dv-act dv-apps-primary" aria-disabled={Boolean(busy) || undefined}>
                   {failure && !fieldError ? 'Try again' : 'Add'}
                 </button>
                 {busy === 'check' && <button type="button" className="dv-act" onClick={stop}>Stop</button>}
-                {failure && outcome?.save && (
-                  <button type="button" className="dv-act" onClick={() => save(attempt, outcome.useAnyway)}>Add anyway</button>
+                {failure && !attempt.error && outcome?.save && (
+                  <button type="button" className="dv-act" onClick={() => { submitRef.current?.focus(); void save(attempt, outcome.useAnyway) }}>Add anyway</button>
                 )}
                 {failure?.action === 'model' && chatModels.length > 1 && (
                   <button type="button" className="dv-act" {...menus.trigger('model')}>
@@ -357,13 +381,15 @@ export default function ConnectModels({
                     searchPlaceholder="Search models"
                     items={chatModels}
                     selectedId={attempt?.model}
-                    onChoose={(id) => { menus.close(); addTyped(id) }}
+                    onChoose={(id) => { menus.close(); submitRef.current?.focus(); addTyped(id) }}
                     {...menus.menu}
                   />
                 )}
               </div>
               <div className="mdl-add-status" id={noteId}>
-                {fieldError || failure ? (
+                {closeHint ? (
+                  <p role="status">Not added yet. Close again to discard the key.</p>
+                ) : fieldError || failure ? (
                   <p role="alert" data-tone="error">
                     <strong>{fieldError ?? failure.title}</strong>
                     {!fieldError && failure.detail && <span>{failure.detail}</span>}
@@ -375,8 +401,7 @@ export default function ConnectModels({
                   </p>
                 ) : (
                   <p role="status">
-                    {closeHint ? 'Not added yet. Close again to discard the key.'
-                      : `Adding sends up to two short test messages.${apiKey ? ' The key stays on this computer.' : ''}`}
+                    {`Adding sends up to two short test messages.${apiKey ? ' The key stays on this computer.' : ''}`}
                   </p>
                 )}
               </div>
@@ -391,16 +416,16 @@ export default function ConnectModels({
                     <strong>{server.name}</strong>
                     <span>Running on this computer{Number.isFinite(server.model_count) ? ` with ${server.model_count} ${server.model_count === 1 ? 'model' : 'models'}` : ''}</span>
                   </p>
-                  <button type="button" className="dv-act" aria-label={`Add ${server.name}`} disabled={Boolean(busy)} onClick={() => addFound(server)}>Add</button>
+                  <button type="button" className="dv-act" aria-label={`Add ${server.name}`} aria-disabled={Boolean(busy) || undefined} onClick={() => { if (!busy) addFound(server) }}>Add</button>
                 </div>
               ))}
               {servers.length === 0 && (
                 <p className="mdl-quiet" role="status">
                   {detected.status === 'looking' ? 'Looking for Ollama and LM Studio…'
                     : detected.status === 'failed' ? detected.message
-                      : detected.servers.length ? 'Ollama and LM Studio here are already added.'
-                        : 'Using Ollama or LM Studio? Start it and '}
-                  {detected.status !== 'looking' && !detected.servers.length && (
+                      : !localLeft.length ? 'Ollama and LM Studio here are already added.'
+                        : `Using ${localLeft.join(' or ')}? Start it and `}
+                  {(detected.status === 'failed' || (detected.status === 'done' && localLeft.length > 0)) && (
                     <button type="button" className="mdl-text-button" onClick={look}>look again</button>
                   )}
                 </p>

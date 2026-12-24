@@ -5,6 +5,7 @@ import {
   checkOutcome,
   failedStep,
   followCheck,
+  freeName,
   stepAnnouncement,
   stepRows,
   suggestedName,

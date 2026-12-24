@@ -61,7 +61,7 @@ import {
   sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
 import AddModels from './models/AddModels.jsx'
-import { ACTION_WORDS, hitPlanLimit, openingModel, sourceRepair } from './models/connections.js'
+import { actionWords, hitPlanLimit, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
 import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
@@ -1302,15 +1302,24 @@ export default function ChatView({
     setPicker(null)
     setConnecting({ at })
   }
-  // What was just added is what the chat runs on next, like any other pick. One
-  // this App cannot use opens the menu, where its reason stands beside it.
+  // What was just added is what the chat runs on next, like any other pick. A
+  // plan lists its models a moment later, and is picked then.
+  const [arriving, setArriving] = useState(null)
   const offerAdded = (added) => {
     setConnecting(null)
+    setArriving(null)
+    if (voiceOnly(added)) return
     const model = openingModel(added)
     const problem = sourceProblem({ app: runApp, appName: runAppText, connection: added, sharing, inChat: true })
-    if (model && !problem) void pickModel({ model, source: added.id })
-    else openModelPicker({ reveal: true })()
+    if (problem) setError(`${added.name} was added, but this chat can't use it. ${problem}`)
+    else if (model) void pickModel({ model, source: added.id })
+    else setArriving(added.id)
   }
+  useEffect(() => {
+    const model = arriving && openingModel(connections?.find((entry) => entry.id === arriving) ?? {})
+    if (model) void pickModel({ model, source: arriving })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arriving, connections])
   const modelName = (id) => sourceId ? connectedModelName(connections, sourceId, id) : modelDisplayName(models, id, chat.harness)
   const togglePicker = (kind) => (event) => {
     const isSame = picker != null && picker.kind === kind
@@ -1362,6 +1371,7 @@ export default function ChatView({
   const waitsForReply = (source) => replying && !planAccount
     && (connectionOf(source) !== sourceId || Boolean(chat.endpointId) || harness?.settings_live === true || !LIVE_SETTINGS[chat.harness])
   const pickModel = async ({ model, source }) => {
+    setArriving(null)
     const later = nextApp || waitsForReply(source)
     // An older machine's list has no sources: its pick is a model alone.
     if (!later && (!connections || connectionOf(source) === sourceId)) return changeSettings({ model })
@@ -1404,6 +1414,7 @@ export default function ChatView({
   // With no reply running the chat moves now. During one the pick waits for its
   // end, and going back to the App that is replying takes the pick back.
   const switchApp = (id) => {
+    setArriving(null)
     cancelExit()
     setPicker(null)
     void control(() => {
@@ -2172,7 +2183,7 @@ export default function ChatView({
                     aria-disabled={retrying || undefined}
                     onClick={() => repair === 'retry' ? retrySource() : openModels(chatSource.id)}
                   >
-                    {retrying ? 'Trying…' : ACTION_WORDS[repair]}
+                    {retrying ? 'Trying…' : actionWords(repair, chatSource)}
                   </button>
                 )}
                 {canChange.model && !turnOpen && (

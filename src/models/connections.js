@@ -167,7 +167,7 @@ const RESTATES = /^(?:(?:the|this|that) (?:server|key|model) )(?:isn't answering
  * retry, key, model or signin. `detail` is the machine's own words, or our
  * advice when it sent none.
  */
-export function failureCopy({ step, name = 'This server', model = null, message = null, kind = 'server' }) {
+export function failureCopy({ step, name = 'This server', model = null, message = null, kind = 'server', hasKey = true }) {
   const said = typeof message === 'string' && message.trim() && !RESTATES.test(message.trim()) ? message.trim() : null
   if (kind === CHATGPT && step === 'key') {
     return { title: 'ChatGPT needs you to sign in again.', detail: said, action: 'signin' }
@@ -176,6 +176,8 @@ export function failureCopy({ step, name = 'This server', model = null, message 
     case 'reach':
       return { title: `${name} isn't answering.`, detail: said ?? 'Check that it is running and that the address is right.', action: 'retry' }
     case 'key':
+      // Nothing was sent to refuse; the title says all of the machine's own words.
+      if (!hasKey) return { title: `${name} needs a key.`, detail: said && !/needs a key/i.test(said) ? said : null, action: 'key' }
       return { title: `${name} refused the key.`, detail: said, action: 'key' }
     case 'models':
       return { title: `${name} didn't list any models.`, detail: said ?? 'Add a model to the server, then try again.', action: 'retry' }
@@ -198,10 +200,15 @@ export const ACTION_WORDS = {
   apps: 'Choose Apps',
 }
 
+/** The words on the button for `action`; a server without a key has none to replace. */
+export function actionWords(action, connection) {
+  return action === 'key' && connection?.has_key === false ? 'Add a key' : ACTION_WORDS[action]
+}
+
 export function connectionFailure(connection) {
   const check = connection?.last_check
   if (!check || check.ok !== false) return null
-  return failureCopy({ step: check.failed_step, name: connection.name, message: check.message, kind: connection.kind })
+  return failureCopy({ step: check.failed_step, name: connection.name, message: check.message, kind: connection.kind, hasKey: connection.has_key !== false })
 }
 
 // The gateway's sentence for a plan that ran out (wire/error.rs). An App may
@@ -323,4 +330,13 @@ export function voiceChoices(connections, kind, choice = null) {
     missing: true,
   }
   return { rows: selected.missing ? [selected, ...rows] : rows, selected }
+}
+
+const LOCAL_SERVERS = [{ name: 'Ollama', port: '11434' }, { name: 'LM Studio', port: '1234' }]
+
+/** The usual servers of this computer that are not added yet, by name. */
+export function localServersLeft(connections) {
+  const added = new Set((connections ?? []).map((entry) =>
+    String(entry.base_url ?? '').match(/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)(?:\/|$)/i)?.[1]))
+  return LOCAL_SERVERS.filter((server) => !added.has(server.port)).map((server) => server.name)
 }

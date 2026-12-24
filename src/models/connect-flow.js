@@ -80,6 +80,7 @@ export function checkOutcome(answer, { name = null, model = null } = {}) {
       model: model || testedModel(draft)?.name || testedModel(draft)?.id,
       message: step.message,
       kind: draft?.kind,
+      hasKey: draft?.has_key !== false,
     }),
     save: draft ? 'later' : null,
     useAnyway: Boolean(draft?.models?.length) && (step.id === 'reply' || step.id === 'tools'),

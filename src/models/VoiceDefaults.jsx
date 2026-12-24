@@ -19,8 +19,9 @@ const NOT_SET = 'not-set'
 /**
  * `canMove` is true on the computer the servers belong to: only there can a
  * voice server leave a plugin's own settings. `onMoved` runs after one did.
+ * `declined` are the plugins whose offer was turned down while this is open.
  */
-export default function VoiceDefaults({ api, connections, plugins = null, onConnect = null, canMove = false, onMoved = null }) {
+export default function VoiceDefaults({ api, connections, plugins = null, onConnect = null, canMove = false, onMoved = null, declined = [], onDecline = null }) {
   const menus = useAnchoredPicker('model-default')
   const [defaults, setDefaults] = useState(null)
   const [error, setError] = useState(null)
@@ -115,13 +116,13 @@ export default function VoiceDefaults({ api, connections, plugins = null, onConn
         </div>
       )}
       {/* Last, so arriving late moves nothing already on screen. */}
-      {canMove && <VoiceMoves api={api} plugins={plugins} onMoved={onMoved} />}
+      {canMove && <VoiceMoves api={api} plugins={plugins} onMoved={onMoved} declined={declined} onDecline={onDecline} />}
     </div>
   )
 }
 
 /** The offer to move the server Dictation kept for itself. Nothing moves without the click. */
-function VoiceMoves({ api, plugins, onMoved }) {
+function VoiceMoves({ api, plugins, onMoved, declined, onDecline }) {
   const [offers, setOffers] = useState([])
   const [moving, setMoving] = useState(null)
   const [moved, setMoved] = useState(null)
@@ -170,7 +171,7 @@ function VoiceMoves({ api, plugins, onMoved }) {
   return (
     <>
       {moved && <p className="mdl-notice" role="status" tabIndex={-1} ref={doneRef}>{moved}</p>}
-      {offers.map((offer) => {
+      {offers.filter((offer) => !declined.includes(offer.plugin)).map((offer) => {
         const { title, detail } = words(offer)
         const failed = error?.plugin === offer.plugin ? error.text : null
         return (
@@ -181,7 +182,7 @@ function VoiceMoves({ api, plugins, onMoved }) {
               {failed && <span className="mdl-line-error" role="alert">{failed}</span>}
             </p>
             <div className="mdl-notice-acts">
-              <button type="button" className="dv-act" disabled={moving !== null} onClick={() => drop(offer)}>Not now</button>
+              <button type="button" className="dv-act" disabled={moving !== null} onClick={() => onDecline?.(offer.plugin)}>Not now</button>
               <button type="button" className="dv-act dv-apps-primary" aria-busy={moving === offer.plugin || undefined} disabled={moving !== null} onClick={() => move(offer)}>Move</button>
             </div>
           </div>
