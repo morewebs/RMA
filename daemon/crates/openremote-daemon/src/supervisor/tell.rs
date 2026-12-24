@@ -15,10 +15,6 @@ use super::{AtomicOrdering, Supervisor, SupervisorError, lock_recovering, refuse
 use crate::ledger::Owed;
 use std::sync::Arc;
 
-/// How often a message is tried on an App that does not take it. After that
-/// it waits in the queue for the user.
-const TRIES: u32 = 3;
-
 /// What became of such a message.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Told {
@@ -144,7 +140,7 @@ impl Supervisor {
             Wake::News => self.rested(id),
             Wake::Never => false,
         };
-        if owed.tried >= TRIES || !wanted || !(alive || may_start) {
+        if owed.given_up() || !wanted || !(alive || may_start) {
             return self.leave(id, message, &owed, place).await;
         }
         if !alive {
@@ -189,6 +185,10 @@ impl Supervisor {
                 _ => Told::Later("it was stopped on its way".into()),
             };
         };
+        let words = taken.as_ref().map_or(message.text, |item| &item.text);
+        if self.ledger.is_pointless(id, words) {
+            return Told::Later("it is no longer true".into());
+        }
         match self.place_of(id, &owed, message.since).await {
             Place::Queued(_) => Told::Queued,
             // The user sees the turn that failed, and why.
@@ -217,7 +217,7 @@ impl Supervisor {
             Place::Queued(_) => Told::Queued,
             // The transcript has it already. In the queue as well, the user
             // can send it once RMA has given up.
-            Place::Shown(_) if owed.tried < TRIES => {
+            Place::Shown(_) if !owed.given_up() => {
                 Told::Later("the chat is not to go on by itself".into())
             }
             _ => self.put_in_queue(id, message, true).await,
@@ -288,6 +288,21 @@ impl Supervisor {
             found = queue.len() != before;
         });
         taken.await.is_ok() && found
+    }
+
+    /// Every message passes here just before its turn opens: one RMA owed the
+    /// chat goes only while what it says is still true.
+    pub(super) fn refuse_pointless(
+        &self,
+        id: &SessionId,
+        text: &str,
+    ) -> Result<(), SupervisorError> {
+        if self.ledger.is_pointless(id, text) {
+            return Err(SupervisorError::Conflict(
+                "What this message says is no longer true.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Take back a message that waits in the chat's queue.

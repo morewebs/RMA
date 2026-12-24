@@ -3411,7 +3411,7 @@ async fn a_read_only_lead_cannot_start_or_message_workers() {
 
 /// Workers start on this machine only, for now: the machines answer says
 /// so of every other machine, and lists here only the Apps the user lets
-/// workers use. The spawn schema says the same of its machine argument.
+/// workers use. The schema lookup says the same of a spawn's machine argument.
 #[tokio::test]
 async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
     let daemon = start_daemon(&[]).await;
@@ -3447,20 +3447,20 @@ async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
     let tools = call(
         &daemon,
         "GET",
-        &format!("/sessions/{lead}/agents/tools"),
+        &format!("/sessions/{lead}/agents/tools?detail=true"),
         None,
     )
     .await;
-    let act = tools.body["tools"]
+    let spawn = tools.body["tools"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["name"] == "agents_act")
-        .expect("agents_act listed");
-    let machine = act["inputSchema"]["properties"]["machine"]["description"]
+        .find(|t| t["name"] == "agents_spawn")
+        .expect("agents_spawn explained");
+    let machine = spawn["inputSchema"]["properties"]["machine"]["description"]
         .as_str()
         .unwrap_or_default();
-    assert!(machine.contains("local"), "{act}");
+    assert!(machine.contains("local"), "{spawn}");
 }
 
 /// The compact team tools list few words; the schema lookup gives an agent

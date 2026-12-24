@@ -70,8 +70,8 @@ pub trait Sources: Send + Sync {
     /// The message with a part this wrote did not reach the chat's agent.
     fn undelivered(&self, _id: &SessionId, _kind: &Kind) {}
 
-    /// Whether the message RMA owes a chat under this key still has a point.
-    fn still_owed(&self, _key: &str) -> bool {
+    /// Whether the message RMA owes a chat under this key still says this.
+    fn still_owed(&self, _key: &str, _text: &str) -> bool {
         true
     }
 }

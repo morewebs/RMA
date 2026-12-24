@@ -487,8 +487,9 @@ fn ask_person_first(
 pub(super) async fn call_session_bot_tool(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<BotToolCallBody>,
+    Json(mut body): Json<BotToolCallBody>,
 ) -> Response {
+    body.arguments = crate::bots::mcp::typed_arguments(&body.name, body.arguments);
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
@@ -533,7 +534,7 @@ pub(super) async fn call_session_bot_tool(
     } else if constraints.read_only && !is_read_only_bot_tool(&body.name) {
         Some(format!("'{}' is refused: this turn only reads", body.name))
     } else {
-        crate::bots::mcp::check_before_asking(&app.bots, &mcp_ctx, &body.name)
+        crate::bots::mcp::check_before_asking(&app.bots, &mcp_ctx, &body.name, &body.arguments)
             .err()
             .map(|e| e.to_string())
     };

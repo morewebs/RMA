@@ -95,12 +95,14 @@ tools it shows from the start are.
 **Every App is told in one line what the server holds** (MCP's
 `instructions`): the user's shared browser, chats they @-mention, worker
 agents and plugins. An App that keeps tools from the model until it searches
-for them, as current Codex and OpenCode do, has only that to go by.
+for them, as current Codex and OpenCode do, has only that to go by. Claude Code
+gets a shorter line instead: it names every listed tool to the model anyway,
+also the ones it defers, so the line only says that using them can add tools.
 
 **Tools are listed as a chat comes to need them (Claude Code).** The server
 is started with `--staged` for Claude Code only
 (`supervisor/composer.rs`, `stages_tools`). It declares
-`tools.listChanged`, sends a one-line hint about staged discovery, and lists:
+`tools.listChanged`, says in its one line that more tools can come, and lists:
 
 - `read_chat`, always. A mention arrives in the very message that needs the
   tool, so a list change sent then would race the model's first request.
@@ -167,7 +169,7 @@ behind a gateway on an older version, where it can break them.
 orchestration defaults (`compact_tools: true`) consolidate the 8 `agents_*`
 tools into two action-routed tools: `agents_query` (read-only: `harnesses`,
 `list`, `read`, `wait`, `diff`, `machines`) and `agents_act` (mutating: `spawn`,
-`message`, `interrupt`, `resume`, `stop`, `stop_all`, `clean`, `report`), while
+`message`, `interrupt`, `resume`, `stop`, `stop_all`, `clean`), while
 every worker also receives `agents_report` (leaf workers receive only that) and
 all harnesses also get
 `RMA_CHAT_ID` / `RMA_DATA_DIR` in their environment for zero-schema-cost
@@ -175,8 +177,8 @@ orchestration via `rma-cli team`. When `mcp-chat` runs unstaged (Codex,
 OpenCode, ACP, plugin Apps), `browser_tabs` and `browser_tab_open` keep their
 full schemas, the remaining 16 browser tools keep their exact names and
 read/write annotations with compact stubs that name their arguments
-(`(ref, button?, double?)`), and `rma_tool_schema` returns any full schema on
-demand. A browser call with an argument the tool does not have, or without one
+and their choices (`(ref, button?: left|right|middle, double?)`), and
+`rma_tool_schema` returns any full schema on demand. A browser call with an argument the tool does not have, or without one
 it needs, is refused with the arguments it takes. The `element` label of
 earlier releases and what is left over from their tool names still pass. For the team pair it also gives what their listing
 leaves out, at no cost per request (`GET /sessions/{id}/agents/tools?detail=true`):
@@ -187,9 +189,11 @@ chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
 classic mode. A message's `mode` is `queue` (the default), `steer`, or
 `release`, which also sends on what an interrupt, a stop or a failed turn
 held in the worker's queue; a queued message to a held queue is refused with
-those ways to send it, since it would never run. Workers start on this
-machine only for now: `machine` says so in its schema ("local" is the one
-value that works), and `agents_query` `machines` lists this machine with the
+those ways to send it, since it would never run. `agents_act`
+still takes `report` with `status`, and `machine`, but does not list them: a
+chat with a lead has `agents_report` for a note, and workers start on this
+machine only for now ("local" is the one value that works, as the lookup of
+`agents_spawn` says). `agents_query` `machines` lists this machine with the
 Apps workers may use and says other machines cannot take workers yet.
 
 **Shorter definitions for every App.** The browser's 22 tools are 18:
@@ -333,6 +337,19 @@ stopped chat, and a result never starts one somebody stopped. A handoff made on
 another bot's result counts from that bot's place in the line, so two bots reach
 the limit of three hops unless a person writes in between.
 
+**A bot's long tools are listed in short.** `SHORT_TOOLS` in `bots/mcp.rs`
+(`bot_memory_search`, `manage_memory`, `create_routine`, `artifact_read`,
+`artifact_create`, `artifact_edit` and `artifact_patch`) are listed like the
+browser's: one sentence, the arguments by name with their choices and the
+fields of a list's items, and the same read mark. This holds for every App but
+a Pi that loads tools on demand, which gets them in full. `rma_tool_schema` is
+listed beside them and gives the whole schema. A call that leaves out an
+argument or has one the tool does not take is refused with the arguments it
+takes, before the owner is asked to approve it. A number, a yes or no, a list
+or an object sent as text is read as what it says, since the short listing does
+not give its kind. The bot tools Pi shows from the start stay in full for every
+App.
+
 **Bot tools answer briefly.** A question returns its id, a write to an artifact
 its id, kind, title and version. `artifact_read` gives at most 32,000 characters
 at a time, and lists versions and comments only with `history`. The old names
@@ -419,21 +436,21 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 711 | 707 | 1,570 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,377 | 2,373 | 1,570 |
-| Team lead (has workers, no browser) | 3,725 | 1,266 | 707 | 1,570 |
-| Worker (reports up, no browser) | - | 473 | 411 | - |
-| Worker with sibling messaging | - | 648 | 777 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | about 2,247 (computed) | - |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 596 | 547 | 1,403 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,097 | 2,048 | 1,403 |
+| Team lead (has workers, no browser) | 3,725 | 1,164 | 547 | 1,403 |
+| Worker (reports up, no browser) | - | 345 | 286 | - |
+| Worker with sibling messaging | - | 535 | 613 | - |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,500 | 2,294 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
-The bot row is every tool such a chat lists: the 707 of a plain chat and 1,540
-for the bot's own 16. It was computed from the source, not yet printed by the
-test. It used to say 1,271, which left out the memory,
-routine, artifact and delegation tools; the real figure then was about 2,346.
+All but the plugin row were computed from the source, counted as the test
+counts. The bot row is every tool such a chat lists: the 547 of a plain chat
+and 953 for the bot's own 16 and `rma_tool_schema`. Before its
+long tools were listed in short and the wording was tightened, it was 2,247.
 
-On Pi 1.0.0 and later a plain chat that can start workers is shown 1,456
-tokens (its five entry tools, in full) out of the 3,122 its RMA server lists;
+On Pi 1.0.0 and later a plain chat that can start workers is shown 1,245
+tokens (its five entry tools, in full) out of the 2,745 its RMA server lists;
 Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on

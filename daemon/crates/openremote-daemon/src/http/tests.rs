@@ -435,6 +435,8 @@ fn a_private_chats_id_is_taken_out_wherever_it_stands() {
             {"id": "q-3", "session_id": null},
         ],
         "approval": {"id": "apr-1", "session_id": "private", "summary": "s"},
+        "routine": {"target_session_id": "private", "started_session_id": "synced"},
+        "content": {"rows": [{"session_id": "a visitor's"}]},
     });
     hide_chats(&mut answer, &|id: &str| id == "synced");
     assert_eq!(
@@ -446,6 +448,22 @@ fn a_private_chats_id_is_taken_out_wherever_it_stands() {
                 {"id": "q-3", "session_id": null},
             ],
             "approval": {"id": "apr-1", "summary": "s"},
+            "routine": {"started_session_id": "synced"},
+            "content": {"rows": [{"session_id": "a visitor's"}]},
         })
     );
+}
+
+#[test]
+fn a_private_chats_id_is_taken_out_of_the_words_of_a_log() {
+    let (private, other) = (SessionId::new().to_string(), SessionId::new().to_string());
+    let hide = |text: &str| without_ids(text, &|id: &str| id == private);
+    let line = format!("é-1,{private},Took over from {private}-{other} (pr-1)\r\n{private}");
+    assert_eq!(
+        hide(&line),
+        format!("é-1,private,Took over from private-{other} (pr-1)\r\nprivate")
+    );
+    for plain in ["", "-", "a-b", "12345678-", &other] {
+        assert_eq!(hide(plain), plain);
+    }
 }

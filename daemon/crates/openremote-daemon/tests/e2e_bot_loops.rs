@@ -11,7 +11,7 @@ use common::{TestDaemon, call, cloud, start_again, start_daemon, until_status, w
 use openremote_bots::{BriefMode, ConnectorKind, InitiatorKind};
 use openremote_core::store::Tombstone;
 use openremote_core::{DeviceId, EventPayload, MessageRole, Origin, SessionId};
-use openremote_daemon::bots::{ScheduledTurnRequest, WebhookTurnRequest};
+use openremote_daemon::bots::{BotActivityEntry, ScheduledTurnRequest, WebhookTurnRequest};
 use openremote_daemon::sync::apply_tombstone;
 use serde_json::{Value, json};
 
@@ -637,6 +637,47 @@ async fn a_queued_answer_does_not_start_a_chat_the_owner_stopped() {
     assert_eq!(count(&daemon, &chat, "The blue one"), 1);
 }
 
+/// Moving a chat starts its App anew. That is not going on with a chat whose
+/// turn the owner cut short.
+#[tokio::test]
+async fn a_move_does_not_send_what_an_interrupted_chat_holds() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    let other = workspace(None);
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let question = ask(&daemon, &chat, "Which one?").await;
+    assert_eq!(
+        answer(&daemon, "ops-bot", &question, "The blue one").await,
+        200
+    );
+    until_queued(&daemon, &chat, "The blue one").await;
+    act(&daemon, &chat, "interrupt").await;
+    release(ws.path());
+    until_status(&daemon, &chat, &["idle"]).await;
+
+    let body = json!({"request_id": uuid::Uuid::new_v4(), "folders": [other.path()]});
+    let project = call(&daemon, "POST", "/projects", Some(body)).await;
+    assert_eq!(project.status, 201, "{}", project.raw);
+    let body = json!({"request_id": uuid::Uuid::new_v4(), "project_id": project.body["id"]});
+    let path = format!("/sessions/{chat}/workspace");
+    let moved = call(&daemon, "POST", &path, Some(body)).await;
+    assert_eq!(moved.status, 200, "{}", moved.raw);
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    let session = until_queued(&daemon, &chat, "The blue one").await;
+    assert_eq!(session["status"], "idle");
+    assert_eq!(count(&daemon, &chat, "The blue one"), 0);
+
+    act(&daemon, &chat, "queue/resume").await;
+    until_heard(&daemon, &chat, "The blue one").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The blue one"), 1);
+}
+
 #[tokio::test]
 async fn an_answer_the_owner_took_out_of_the_queue_stays_out() {
     let daemon = start_daemon(&[]).await;
@@ -686,6 +727,40 @@ async fn a_call_that_has_run_meanwhile_is_not_asked_for_again() {
     assert_eq!(count(&daemon, &chat, "The owner allowed your call"), 0);
     let now = call(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
     let queue = now.body["queue"].as_array().cloned().unwrap_or_default();
+    assert!(queue.is_empty(), "{session}");
+}
+
+/// The owner took the yes back while it waited in a held queue. The no is the
+/// last word: the yes is not sent after it.
+#[tokio::test]
+async fn a_yes_the_owner_took_back_is_never_sent() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    be_careful(&daemon);
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let arguments = json!({"entry": "- one"});
+    let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
+    decide(&daemon, &asked, "allow_once").await;
+    until_queued(&daemon, &chat, "The owner allowed your call").await;
+    act(&daemon, &chat, "interrupt").await;
+    release(ws.path());
+    until_status(&daemon, &chat, &["idle"]).await;
+    decide(&daemon, &asked, "deny").await;
+    until_queued(&daemon, &chat, "The owner refused your call").await;
+
+    say(&daemon, &chat, "Go on, please").await;
+    until_heard(&daemon, &chat, "The owner refused your call").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    act(&daemon, &chat, "queue/resume").await;
+    look_now(&daemon).await;
+    let session = until_status(&daemon, &chat, &["idle"]).await;
+    assert_eq!(count(&daemon, &chat, "The owner allowed your call"), 0);
+    assert_eq!(count(&daemon, &chat, "The owner refused your call"), 1);
+    let queue = session["queue"].as_array().cloned().unwrap_or_default();
     assert!(queue.is_empty(), "{session}");
 }
 
@@ -766,6 +841,55 @@ async fn work_that_waits_for_the_owner_is_reported_when_it_is_done() {
     let (text, _) = until_heard(&daemon, &chat, "\"pr-1\"").await;
     assert!(text.contains("it finished."), "{text}");
     assert!(text.contains("Frankfurt"), "the last turn's words: {text}");
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+}
+
+/// The owner answered, but the bot's App cannot start any more. Whoever handed
+/// the work on hears how far it came.
+#[tokio::test]
+async fn work_is_reported_when_the_answer_it_waits_for_cannot_be_brought() {
+    let mut daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let worker = hand_on(&daemon, &chat, "pr-1").await;
+    until_status(&daemon, &worker, &["working"]).await;
+    let question = ask(&daemon, &worker, "Which region?").await;
+    release(&scout);
+    until_status(&daemon, &worker, &["idle"]).await;
+    daemon.app().supervisor.shutdown_all().await;
+
+    // Without its folder the App cannot start.
+    let mut gone = false;
+    for _ in 0..50 {
+        // Windows keeps the folder while the last run still ends.
+        gone = std::fs::remove_dir_all(&scout).is_ok() || !scout.exists();
+        if gone {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone);
+    daemon = start_again(&daemon).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 0, "it only waits");
+    assert_eq!(
+        answer(&daemon, "scout-bot", &question, "Frankfurt").await,
+        200
+    );
+    for _ in 0..20 {
+        look_now(&daemon).await;
+        if count(&daemon, &chat, "\"pr-1\"") > 0 {
+            break;
+        }
+    }
+    let (text, _) = until_heard(&daemon, &chat, "\"pr-1\"").await;
+    assert!(text.contains("it finished."), "{text}");
+    until_queued(&daemon, &worker, "Frankfurt").await;
     look_now(&daemon).await;
     assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
 }
@@ -861,10 +985,20 @@ async fn a_peer_answers_a_private_chat_without_learning_its_id() {
     let (status, _) = request("POST", format!("/sessions/{chat}/prompts"), prompt).await;
     assert_eq!(status, 404, "the chat is private");
 
-    for path in ["/bots/ops-bot/questions", "/bots/attention", "/approvals"] {
+    let line = format!("Took over (session {chat})");
+    let entry = BotActivityEntry::new("ops-bot", "handoff.result", line);
+    machine.app().bots.record_activity(&entry).unwrap();
+    for (path, lists) in [
+        ("/bots/ops-bot/questions", "Which region?"),
+        ("/bots/attention", "Which region?"),
+        ("/approvals", "bot_memory_append"),
+        ("/bots/ops-bot/activity", "Took over (session private)"),
+        ("/audit-events", "mcp.bot_memory_append"),
+        ("/audit-events/export", "mcp.bot_memory_append"),
+    ] {
         let (status, body) = request("GET", path.into(), Value::Null).await;
         assert_eq!(status, 200, "{path}: {body}");
-        assert!(body.contains("\"id\""), "{path} lists something: {body}");
+        assert!(body.contains(lists), "{path} lists something: {body}");
         assert!(!body.contains(&chat), "{path} names the chat: {body}");
         let own = call(&machine, "GET", path, None).await;
         assert!(own.raw.contains(&chat), "the console reads it: {}", own.raw);

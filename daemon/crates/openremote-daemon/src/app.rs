@@ -149,19 +149,16 @@ impl Sources for ChatSources {
         }
     }
 
-    /// A decision on a call has no point once the call has run, or once the
-    /// owner has decided otherwise.
-    fn still_owed(&self, key: &str) -> bool {
-        let (Some(app), Some((id, since))) = (self.0.upgrade(), key.rsplit_once('@')) else {
+    /// A decision on a call is brought only as it stands now: not once the
+    /// call has run, nor once the owner has decided otherwise.
+    fn still_owed(&self, key: &str, text: &str) -> bool {
+        let (Some(app), Some((id, _))) = (self.0.upgrade(), key.rsplit_once('@')) else {
             return true;
         };
         let Ok(Some(approval)) = app.bots.policy.approval(id) else {
             return true;
         };
-        let outdated = since
-            .parse()
-            .is_ok_and(|since| app.bots.loops.is_outdated(id, since));
-        !outdated && crate::bots::loops::decision_text(&approval).is_some()
+        crate::bots::loops::decision_text(&approval).is_some_and(|now| now == text)
     }
 }
 

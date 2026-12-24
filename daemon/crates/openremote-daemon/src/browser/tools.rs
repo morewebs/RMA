@@ -29,7 +29,7 @@ impl Tool {
 // These fields ride most tools, so every word in them is paid once per tool
 // on every model request: they stay short.
 fn tab_prop() -> Value {
-    json!({"type": "string", "description": "Tab id; default: the last one used."})
+    json!({"type": "string", "description": "Default: the last one used."})
 }
 
 fn target_props() -> serde_json::Map<String, Value> {
@@ -37,13 +37,17 @@ fn target_props() -> serde_json::Map<String, Value> {
     props.insert("tab".into(), tab_prop());
     props.insert(
         "ref".into(),
-        json!({"type": "string", "description": "Ref from browser_snapshot, like e12."}),
+        json!({"type": "string", "description": "From browser_snapshot, like e12."}),
     );
     props
 }
 
 fn object(props: serde_json::Map<String, Value>, required: &[&str]) -> Value {
-    json!({"type": "object", "properties": props, "required": required})
+    let mut schema = json!({"type": "object", "properties": props});
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
 }
 
 fn only_tab() -> Value {
@@ -55,28 +59,22 @@ fn only_tab() -> Value {
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "browser_tabs",
-        description: "The user's OpenRemote browser (shared: the user sees every tab you open and act on). Lists its tabs: id, address, title, who is using each. With select, makes that tab the default for later tools; with downloads, lists recent downloads instead.",
+        description: "The user's browser: they see each tab you open and act on. Lists tabs and who uses each; select makes one the default, downloads lists downloads instead.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
-            props.insert(
-                "select".into(),
-                json!({"type": "string", "description": "A tab id to make the default."}),
-            );
+            props.insert("select".into(), json!({"type": "string"}));
             props.insert("downloads".into(), json!({"type": "boolean"}));
             object(props, &[])
         },
     },
     Tool {
         name: "browser_tab_open",
-        description: "Open a new tab in the user's OpenRemote browser at an address. The user sees it, marked with this chat's name.",
+        description: "Open a tab in the user's browser.",
         reads: false,
         schema: || {
             let mut props = serde_json::Map::new();
-            props.insert(
-                "url".into(),
-                json!({"type": "string", "description": "The address to open."}),
-            );
+            props.insert("url".into(), json!({"type": "string"}));
             object(props, &["url"])
         },
     },
@@ -88,7 +86,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_navigate",
-        description: "Go to an address in a tab, or go back, forward or reload.",
+        description: "Go to an address, or back, forward or reload.",
         reads: false,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -103,7 +101,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_snapshot",
-        description: "Read page text and controls, with refs like e12 for actions. A long one goes on with its returned cursor.",
+        description: "Read page text and controls, with their refs. A long page goes on with the returned cursor.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -122,7 +120,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_screenshot",
-        description: "A picture of a tab: what's visible, the whole page, or one element.",
+        description: "A picture of a tab, or of one element.",
         reads: true,
         schema: || {
             let mut props = target_props();
@@ -135,7 +133,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_click",
-        description: "Click an element (by its ref from browser_snapshot).",
+        description: "Click an element.",
         reads: false,
         schema: || {
             let mut props = target_props();
@@ -149,13 +147,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_hover",
-        description: "Move the pointer over an element (by its ref), to show its menu or tooltip.",
+        description: "Hover an element to show its menu or tooltip.",
         reads: true,
         schema: || object(target_props(), &["ref"]),
     },
     Tool {
         name: "browser_type",
-        description: "Type text into a field (by its ref). Saved passwords are never typed by you: ask the user to sign in.",
+        description: "Type text into a field. Saved passwords are never typed by you: ask the user to sign in.",
         reads: false,
         schema: || {
             let mut props = target_props();
@@ -173,7 +171,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_press",
-        description: "Press a key or a chord where the focus is: Enter, Escape, Tab, ArrowDown, Control+A.",
+        description: "Press a key or chord, like Control+A. It goes where the focus is.",
         reads: false,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -184,7 +182,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_select",
-        description: "Choose options in a list (by its ref), by their values or labels.",
+        description: "Choose options in a list by value or label.",
         reads: false,
         schema: || {
             let mut props = target_props();
@@ -197,7 +195,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_scroll",
-        description: "Scroll a tab's page, or one element, by a number of pixels (positive is down and right).",
+        description: "Scroll the page or an element, in pixels. Positive is down and right.",
         reads: true,
         schema: || {
             let mut props = target_props();
@@ -208,7 +206,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_wait",
-        description: "Wait for text to appear on the page, for text to go, or for a number of milliseconds (at most 30000).",
+        description: "Wait for text, until gone, or ms (max 30000).",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -221,7 +219,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_logs",
-        description: "The page's console messages and errors, or its network requests (method, address, status), since the last read. Problems come first.",
+        description: "Console messages or network requests. Only those since the last read, problems first.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -239,7 +237,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_evaluate",
-        description: "Run JavaScript in the page and get its result (an expression, or a function body's returned value).",
+        description: "Run JavaScript in the page for its result. Takes an expression, or a function body that returns.",
         reads: false,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -250,7 +248,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_viewport",
-        description: "Show a tab at a size, like a phone's 393 x 852, or back at the window's size.",
+        description: "Show a tab at a size, like 393 x 852.",
         reads: false,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -281,13 +279,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_upload",
-        description: "Put files from this chat's folder into a file picker (by its ref).",
+        description: "Put files of this chat's folder in a picker.",
         reads: false,
         schema: || {
             let mut props = target_props();
             props.insert(
                 "paths".into(),
-                json!({"type": "array", "items": {"type": "string"}, "description": "Files inside this chat's folder."}),
+                json!({"type": "array", "items": {"type": "string"}}),
             );
             object(props, &["ref", "paths"])
         },
@@ -363,10 +361,11 @@ fn flag(args: &Value, key: &str) -> bool {
 
 /// The arguments `name` takes, in words an agent can call it by.
 pub fn takes(name: &str) -> String {
-    let Some(tool) = find(name) else {
-        return String::new();
-    };
-    let schema = (tool.schema)();
+    find(name).map_or_else(String::new, |tool| takes_by(name, &(tool.schema)()))
+}
+
+/// The same for any tool, by its schema.
+pub(crate) fn takes_by(name: &str, schema: &Value) -> String {
     let words: Vec<String> = schema["properties"]
         .as_object()
         .into_iter()
@@ -378,10 +377,13 @@ pub fn takes(name: &str) -> String {
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join(" | "),
-                None if prop["type"] == "array" => "list of strings".into(),
+                None if prop["type"] == "array" => match prop["items"]["properties"].as_object() {
+                    Some(_) => format!("list of {}", crate::mcp_chat::shape(&prop["items"])),
+                    None => "list of strings".into(),
+                },
                 None => prop["type"].as_str().unwrap_or("any").to_string(),
             };
-            let needed = if is_required(&schema, key) {
+            let needed = if is_required(schema, key) {
                 ", required"
             } else {
                 ""

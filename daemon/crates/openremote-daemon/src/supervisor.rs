@@ -3306,6 +3306,7 @@ impl Supervisor {
         images: &[ImageRef],
     ) -> Result<Option<oneshot::Receiver<()>>, SupervisorError> {
         self.require_no_question(id)?;
+        self.refuse_pointless(id, text)?;
         // The Working gate: a driver that runs one
         // process per prompt cannot take a second while a turn is open -
         // `send_prompt` would spawn a second process, replace the first
@@ -3718,8 +3719,8 @@ impl Supervisor {
         if restart {
             // Same conversation, new process. Resume passes the model
             // just stored. A stop that already settled is still resumable.
-            self.stop(id).await?;
-            return self.resume_here(id).await;
+            self.stop_for(id, StopFor::Restart).await?;
+            return self.resume_here(id, false).await;
         }
         Ok(updated)
     }
@@ -3943,22 +3944,21 @@ impl Supervisor {
     /// before the entry goes. Returns the session as it settled (stopped,
     /// or failed if the process died first).
     pub async fn stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
-        self.stop_driver(id, false).await
+        self.stop_driver(id, StopFor::Wish).await
     }
 
-    async fn stop_driver(
-        &self,
-        id: &SessionId,
-        for_app_switch: bool,
-    ) -> Result<Session, SupervisorError> {
+    async fn stop_driver(&self, id: &SessionId, why: StopFor) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        let for_app_switch = why == StopFor::AppSwitch;
         let entry = match self.entry(id).await {
             Ok(entry) => entry,
             Err(missing) => {
                 // A chat whose App is still starting has no process to stop
                 // yet: it is stopped now, and its App as soon as it is up.
                 if !for_app_switch && self.ask_start_to_stop(id) {
-                    self.ledger.set_stopped(id, true);
+                    if why == StopFor::Wish {
+                        self.ledger.set_stopped(id, true);
+                    }
                     if self.session(id)?.status.is_alive() {
                         self.emit_all(
                             id,
@@ -3987,7 +3987,7 @@ impl Supervisor {
             }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);
-            if !for_app_switch {
+            if why == StopFor::Wish {
                 self.ledger.set_stopped(id, true);
             }
         }
@@ -4383,19 +4383,28 @@ impl Supervisor {
     pub async fn resume(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
-        self.resume_here(id).await
+        self.resume_here(id, true).await
     }
 
-    /// The resume itself, for the move that holds the chat's move slot and
-    /// restarts it in the new folder.
-    async fn resume_here(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+    /// The resume itself, for whoever holds the chat's move slot. `goes_on`:
+    /// someone goes on with the chat. A restart with other settings or in a
+    /// new folder leaves it as stopped as it was.
+    async fn resume_here(
+        self: &Arc<Self>,
+        id: &SessionId,
+        goes_on: bool,
+    ) -> Result<Session, SupervisorError> {
         let this = Arc::clone(self);
         let id = *id;
-        outlive_the_caller(async move { this.start_again(&id).await }).await
+        outlive_the_caller(async move { this.start_again(&id, goes_on).await }).await
     }
 
     /// Start a stopped chat's App again on the conversation it had.
-    async fn start_again(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+    async fn start_again(
+        self: &Arc<Self>,
+        id: &SessionId,
+        goes_on: bool,
+    ) -> Result<Session, SupervisorError> {
         let session = self.session(id)?;
         if session.status.is_alive() {
             return Err(SupervisorError::Conflict(format!(
@@ -4450,7 +4459,9 @@ impl Supervisor {
             process.generation
         };
         self.sessions.lock().await.insert(*id, entry);
-        self.ledger.set_stopped(id, false);
+        if goes_on {
+            self.ledger.set_stopped(id, false);
+        }
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
             reason: None,
@@ -4751,7 +4762,7 @@ impl Supervisor {
         let live = self.entry(id).await.is_ok();
         refuse_busy(&self.session(id)?, live)?;
         if live {
-            match self.stop(id).await {
+            match self.stop_for(id, StopFor::Restart).await {
                 // Stopped by someone else meanwhile: just as quiet.
                 Ok(_) | Err(SupervisorError::NotFound(_)) => {}
                 Err(err) => return Err(err),
@@ -4790,7 +4801,7 @@ impl Supervisor {
             ],
         )?;
         if live {
-            if let Err(err) = self.resume_here(id).await {
+            if let Err(err) = self.resume_here(id, false).await {
                 // The move stands: the chat says why it could not start in the
                 // new folder, and Resume tries again.
                 let _ = self.emit_all(
@@ -5455,6 +5466,7 @@ impl Supervisor {
         pictures: Vec<openremote_harness::Image>,
     ) -> Result<(), SupervisorError> {
         self.bind_prompt_permission(id, entry).await?;
+        self.refuse_pointless(id, text)?;
         let turn = self.begin_prompt_turn(id).await?;
         self.emit_all(
             id,

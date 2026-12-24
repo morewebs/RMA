@@ -166,7 +166,7 @@ sessions.
 | `GET /bots/{id}/connectors` | Machine | read a bot's connector configuration on this machine | read raw secrets rejected by the bot store |
 | `PUT /bots/{id}/connectors` | Machine | update a bot's connector configuration on this machine | store raw secret strings |
 | `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
-| `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | - |
+| `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | learn the id of a private chat: a line that names one says `private` |
 | `GET /bots/{id}/automations` | Machine | list a bot's saved automations on this machine | - |
 | `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
@@ -193,7 +193,7 @@ sessions.
 | `POST /routines/{id}/pause` | Machine | pause a scheduled routine | - |
 | `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
 | `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks |
-| `GET /routines/{id}/runs` | Machine | list execution history records for a routine | - |
+| `GET /routines/{id}/runs` | Machine | list execution history records for a routine | learn the id of a private chat a run was in |
 | `GET /goals` | Machine | list outcome goals across bots on this machine | - |
 | `POST /goals` | Machine | create a goal for a bot on this machine | mix conflicting ends_when_met and recurring flags |
 | `POST /goals/{id}/pause` | Machine | pause an active goal | - |
@@ -238,8 +238,8 @@ sessions.
 | `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries |
 | `POST /what-if/check` | Machine | simulate layered policy evaluation for a hypothetical action | execute the simulated tool |
 | `GET /what-if/explanations/{id}` | Machine | read a plain-language explanation of one recorded audit event | modify audit history |
-| `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events |
-| `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas |
+| `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events, or learn the id of a private chat |
+| `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas, or learn the id of a private chat |
 | `GET /artifacts` | Machine | list typed versioned artifacts on this machine | - |
 | `POST /artifacts` | Machine | create a strict typed artifact (document, slides, dashboard, sheet, diagram, page) | bypass schema validation |
 | `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content | - |
@@ -477,7 +477,10 @@ chat.
   above, and the answer is 404 rather than 403 so a peer cannot even learn one exists. The note
   channel refuses them too (see One-way notes). The one exception is what a bot asks the owner from a
   private chat: a consented device sees the question or the call in Needs You and can answer it, and
-  the answer goes to that chat. It is not told which chat that is.
+  the answer goes to that chat. It is not told which chat that is: every Machine answer but a plugin's
+  own leaves out the fields that name a private chat, and the activity and audit logs say `private` in
+  its place (`without_private_chats` in `http.rs`). What a bot itself wrote (its memory, an artifact's
+  content) is not changed, and an audit export can still hold the id of a chat that was deleted.
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
   be driven at all (409 `not_a_machine`), except by agents on its own Machine MCP link once its owner
   turns that on. A phone cannot run chats.

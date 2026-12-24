@@ -93,7 +93,7 @@ import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
 import SideChatDrawer from './SideChatDrawer.jsx'
-import ApprovalCard, { ConversationAllowancesBar } from './ApprovalCard.jsx'
+import ApprovalCard, { ConversationAllowancesBar, afterApprovalDecision } from './ApprovalCard.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import { createBotsClient } from './bots.js'
 import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
@@ -832,17 +832,14 @@ export default function ChatView({
   }
 
   const handleSemanticApprovalDecided = (resolved, decisionId) => {
+    const { carryOn, note } = afterApprovalDecision(resolved, decisionId)
+    setBotBarNote(note)
     setSessionApprovals((current) => {
       const remaining = current.filter((a) => a.id !== resolved?.id)
-      // The daemon tells the chat itself, unless it is an older one.
-      if (remaining.length === 0 && decisionId !== 'deny' && !resolved?.tells_chat) {
-        setCarryOnReady(true)
-      }
+      if (remaining.length === 0 && carryOn) setCarryOnReady(true)
       return remaining
     })
-    if (decisionId === 'allow_conversation') {
-      void loadSessionGovernance()
-    }
+    void loadSessionGovernance()
   }
   const openSideChat = ({ anchor = null, question = '' } = {}) => {
     if (anchor) setSideAnchor(anchor)
@@ -922,6 +919,13 @@ export default function ChatView({
   const canCompose = alive || Boolean(chat.resumable)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
+  // A turn can ask for calls, and make ones that were still asked for.
+  const turnWasOpen = useRef(false)
+  useEffect(() => {
+    if (turnWasOpen.current && !turnOpen && activeBotId) void loadSessionGovernance()
+    turnWasOpen.current = turnOpen
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnOpen])
   const added = useAddedContext(chatApi, chat.id, turnOpen)
   const queue = chat.queue ?? []
   // What rides the next message besides its words: pictures, and elements

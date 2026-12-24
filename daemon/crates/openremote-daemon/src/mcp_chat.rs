@@ -37,10 +37,11 @@ const PROTOCOL: &str = "2025-06-18";
 /// What the server holds, for every App: one that keeps tools from the model
 /// until it searches for them has only this to go by. Sent with every
 /// request, so it stays one short line.
-const INSTRUCTIONS: &str = "RMA's tools: the user's shared browser (browser_*), chats they @-mention (read_chat), worker agents (agents_*), plugins.";
-/// What a staged server adds to it: more tools than it lists now.
+const INSTRUCTIONS: &str = "RMA: the user's browser (browser_*), chats they @-mention (read_chat), worker agents (agents_*), plugins.";
+/// What a staged server says in its place: Claude Code names every listed tool
+/// to the model, also the ones it defers, but not that more can come.
 const STAGED_INSTRUCTIONS: &str =
-    " Using browser_* or starting a worker can make more tools available.";
+    "RMA: the user's browser, worker agents and more. Using them can add tools.";
 
 /// The tools an App that loads tools on demand shows the model from the
 /// start (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js): the ones a
@@ -54,7 +55,8 @@ const ON_DEMAND_ENTRY: &[&str] = &[
     "agents_report",
 ];
 
-/// Read-only on-demand schema lookup tool for compressed browser/team tools.
+/// Read-only on-demand schema lookup tool for the browser, team and bot
+/// tools listed in short.
 pub const SCHEMA_TOOL: &str = "rma_tool_schema";
 
 /// The daemon's current port, in its data folder. Written by the daemon with
@@ -80,8 +82,12 @@ struct Config {
 
 impl Config {
     fn instructions(&self) -> String {
-        let more = if self.staged { STAGED_INSTRUCTIONS } else { "" };
-        format!("{INSTRUCTIONS}{more}")
+        let said = if self.staged {
+            STAGED_INSTRUCTIONS
+        } else {
+            INSTRUCTIONS
+        };
+        said.to_string()
     }
 
     /// What to ask of a listing the daemon can shorten.
@@ -368,7 +374,11 @@ impl Server {
             tools.extend(browser);
             tools.extend(agents);
             tools.extend(plugins);
+            let (bots, compressed) = compact_bot_tools(bots);
             tools.extend(bots);
+            if compressed {
+                tools.push(schema_tool());
+            }
             let open = {
                 let mut seen = self.seen();
                 seen.open = seen.open.with(current);
@@ -382,10 +392,11 @@ impl Server {
             tools.extend(plugins);
             tools.extend(bots);
         } else {
-            let (compressed_browser, compressed_any) = compact_browser_tools(browser);
-            tools.extend(compressed_browser);
+            let (browser, short_browser) = compact_browser_tools(browser);
+            let (bots, short_bots) = compact_bot_tools(bots);
+            tools.extend(browser);
             tools.extend(agents);
-            if compressed_any {
+            if short_browser || short_bots {
                 tools.push(schema_tool());
             }
             tools.extend(plugins);
@@ -564,11 +575,11 @@ fn parse_gates(body: &Value) -> Gates {
 fn schema_tool() -> Value {
     json!({
         "name": SCHEMA_TOOL,
-        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it. Browser tools that act on a page also take tab.",
+        "description": "An RMA tool's full arguments. Browser tools that act on a page also take tab.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Tool name, like browser_click or agents_act."}
+                "name": {"type": "string"}
             },
             "required": ["name"],
         },
@@ -599,10 +610,29 @@ fn short_prefix(raw: &str, max_bytes: usize) -> String {
     format!("{}...", sentence[..end].trim_end())
 }
 
+/// What a listing in short says of one argument's values: its choices, or
+/// what each item of a list holds. The rest its name says.
+fn choices(prop: &Value) -> String {
+    if let Some(values) = prop["enum"].as_array() {
+        let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+        return format!(": {}", values.join("|"));
+    }
+    if prop["items"]["properties"].is_object() {
+        return format!(": [{}]", shape(&prop["items"]));
+    }
+    String::new()
+}
+
+/// An object's fields by name: `{old_text, new_text}`.
+pub(crate) fn shape(schema: &Value) -> String {
+    format!("{{{}}}", argument_list(schema))
+}
+
 /// A tool's arguments by name, the needed ones first and the others marked
-/// with `?`: ` (ref, button?, double?)`. `tab` rides nearly every browser
-/// tool, so it is left to the schema lookup.
-fn argument_names(schema: &Value) -> String {
+/// with `?`: `ref, button?: left|right|middle, double?`. `tab` rides nearly
+/// every browser tool, so it is left to the schema lookup.
+fn argument_list(schema: &Value) -> String {
+    let said = |name: &str| choices(&schema["properties"][name]);
     let required: Vec<&str> = schema["required"]
         .as_array()
         .into_iter()
@@ -615,16 +645,46 @@ fn argument_names(schema: &Value) -> String {
         .flatten()
         .map(|(name, _)| name.as_str())
         .filter(|name| *name != "tab" && !required.contains(name))
-        .map(|name| format!("{name}?"));
+        .map(|name| format!("{name}?{}", said(name)));
     let names: Vec<String> = required
         .iter()
-        .map(|name| name.to_string())
+        .map(|name| format!("{name}{}", said(name)))
         .chain(optional)
         .collect();
-    if names.is_empty() {
-        return String::new();
+    names.join(", ")
+}
+
+/// A tool listed in short: its first sentence, its arguments by name, and
+/// its read mark, with any argument let through.
+fn in_short(tool: &Value, max_bytes: usize) -> Value {
+    let about = short_prefix(tool["description"].as_str().unwrap_or(""), max_bytes);
+    let takes = match argument_list(&tool["inputSchema"]) {
+        none if none.is_empty() => none,
+        list => format!(" ({list})"),
+    };
+    let mut short = json!({
+        "name": tool["name"],
+        "description": format!("{about}{takes}"),
+        "inputSchema": {"type": "object", "additionalProperties": true},
+    });
+    if let Some(annotations) = tool.get("annotations") {
+        short["annotations"] = annotations.clone();
     }
-    format!(" ({})", names.join(", "))
+    short
+}
+
+/// The bot tools a chat seldom needs in short (`SHORT_TOOLS`), the others in
+/// full, and whether any is in short.
+fn compact_bot_tools(mut tools: Vec<Value>) -> (Vec<Value>, bool) {
+    let mut compressed_any = false;
+    for tool in &mut tools {
+        let name = tool["name"].as_str().unwrap_or("");
+        if crate::bots::mcp::SHORT_TOOLS.contains(&name) {
+            *tool = in_short(tool, 80);
+            compressed_any = true;
+        }
+    }
+    (tools, compressed_any)
 }
 
 /// Keep entry browser tools (`browser_tabs`, `browser_tab_open`) in full and
@@ -640,21 +700,7 @@ fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
                 return tool;
             }
             compressed_any = true;
-            let desc = tool
-                .get("description")
-                .and_then(Value::as_str)
-                .map(|d| short_prefix(d, 44))
-                .unwrap_or_default();
-            let takes = argument_names(&tool["inputSchema"]);
-            let mut compact = json!({
-                "name": name,
-                "description": format!("{desc}{takes}"),
-                "inputSchema": {"type": "object", "additionalProperties": true},
-            });
-            if let Some(annotations) = tool.get("annotations") {
-                compact["annotations"] = annotations.clone();
-            }
-            compact
+            in_short(&tool, 44)
         })
         .collect();
     (out, compressed_any)
@@ -666,11 +712,11 @@ fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
 fn tool() -> Value {
     json!({
         "name": "read_chat",
-        "description": "Read an OpenRemote chat the user @-mentioned in this chat (shown as @chat, its title and id): its messages, newest page first.",
+        "description": "Read a chat the user @-mentioned, by the id shown, newest messages first.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "chat": {"type": "string", "description": "Chat id, or its first 6+ characters."},
+                "chat": {"type": "string"},
                 "tail": {"type": "integer"},
                 "before": {"type": "integer"}
             },
@@ -975,13 +1021,15 @@ async fn lookup_tool_schema(config: &Config, token: &str, params: &Value) -> Val
     else {
         return failure("rma_tool_schema needs \"name\"");
     };
-    let (browser, agents) = tokio::join!(
+    let (browser, agents, bots) = tokio::join!(
         browser_tools(config, token),
-        agent_tools_in_full(config, token)
+        agent_tools_in_full(config, token),
+        bot_tools(config, token),
     );
     let mut all = vec![tool(), schema_tool()];
     all.extend(browser);
     all.extend(agents);
+    all.extend(bots);
     let Some(found) = all
         .into_iter()
         .find(|t| t.get("name").and_then(Value::as_str) == Some(wanted))
@@ -1221,7 +1269,7 @@ mod tests {
             let instructions = match staged {
                 None => 0,
                 Some(false) => INSTRUCTIONS.len(),
-                Some(true) => INSTRUCTIONS.len() + STAGED_INSTRUCTIONS.len(),
+                Some(true) => STAGED_INSTRUCTIONS.len(),
             };
             (listed + instructions) / 4
         };
@@ -1298,19 +1346,8 @@ mod tests {
             None,
         );
         let mut bot_all = staged(all.clone(), Gates::default());
-        // What a bot's chat really lists, with a bot it may hand work to.
-        bot_all.extend(crate::bots::mcp::tool_schemas_for_bot(
-            openremote_bots::BriefConstraints::for_mode(
-                openremote_bots::BriefMode::Interactive,
-                openremote_bots::MemoryMode::Openremote,
-            ),
-            crate::bots::mcp::BotToolGates {
-                has_delegation: true,
-                enable_artifacts: true,
-                enable_routines: true,
-                enable_memory_v2: true,
-            },
-        ));
+        bot_all.extend(compact_bot_tools(a_bots_tools()).0);
+        bot_all.push(schema_tool());
         let bot_session = cost(bot_all, Some(true));
         // Pi lists everything in full and shows the model only the entry
         // tools (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js).
@@ -1334,15 +1371,16 @@ mod tests {
             "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
-        assert!(unstaged <= 1_600, "{unstaged}");
-        assert!(plain <= 750, "{plain}");
-        assert!(browsing <= 2_500, "{browsing}");
-        assert!(lead <= 800, "{lead}");
-        assert!(worker <= 500, "{worker}");
-        assert!(worker_sideways <= 800, "{worker_sideways}");
-        assert!(bot_session <= 2_350, "{bot_session}");
-        assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
-        assert!(on_demand <= 2_000, "{on_demand}");
+        assert!(unstaged <= 1_410, "{unstaged}");
+        assert!(plain <= 550, "{plain}");
+        assert!(browsing <= 2_060, "{browsing}");
+        assert!(lead <= 550, "{lead}");
+        assert!(worker <= 290, "{worker}");
+        assert!(worker_sideways <= 620, "{worker_sideways}");
+        assert!(bot_session <= 1_510, "{bot_session}");
+        assert!(compact_plugins_32 <= 1_860, "{compact_plugins_32}");
+        assert!(on_demand <= 1_255, "{on_demand}");
+        assert!(on_demand_all <= 2_760, "{on_demand_all}");
     }
 
     #[test]
@@ -1486,58 +1524,8 @@ mod tests {
     /// itself, so there is nothing to look up.
     #[tokio::test]
     async fn an_app_that_loads_tools_on_demand_is_listed_each_in_full() {
-        use tokio::io::AsyncReadExt;
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let heard = Arc::clone(&asked);
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let mut head = Vec::new();
-                let mut buf = [0u8; 1024];
-                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-                    let n = socket.read(&mut buf).await.unwrap();
-                    head.extend_from_slice(&buf[..n]);
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                let path = head.split(' ').nth(1).unwrap().to_string();
-                let tools: Vec<Value> = if path == "/browser/tools" {
-                    crate::browser::tools::TOOLS
-                        .iter()
-                        .map(|t| t.listing())
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                heard.lock().unwrap().push(path);
-                let body = json!({"tools": tools}).to_string();
-                let answer = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                socket.write_all(answer.as_bytes()).await.unwrap();
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let (out, _frames) = mpsc::unbounded_channel();
-        let server = Server {
-            config: Config {
-                session: "s1".into(),
-                port,
-                data_dir: dir.path().to_path_buf(),
-                staged: false,
-                on_demand: true,
-                http: openremote_cloud::https::Http::new(),
-            },
-            token: "t".into(),
-            seen: Mutex::new(Seen {
-                open: Gates::default(),
-                listed: None,
-            }),
-            out,
-        };
+        let (port, asked) = a_daemon_that_lists().await;
+        let (server, _dir) = server_at(port, false, true);
         let listed = server.list().await;
         let tools = listed["tools"].as_array().unwrap();
         assert!(!names(tools).contains(&SCHEMA_TOOL));
@@ -1597,10 +1585,14 @@ mod tests {
             let (server, _dir) = server_at(1, staged, on_demand);
             let hello = server.hello(&Value::Null);
             let said = hello["instructions"].as_str().unwrap();
-            for part in ["browser_*", "read_chat", "agents_*"] {
+            for part in ["the user's browser", "worker agents"] {
                 assert!(said.contains(part), "{part} in {said}");
             }
-            assert_eq!(said.contains("more tools available"), staged, "{said}");
+            // An App that searches for tools has only this to go by.
+            for part in ["browser_*", "read_chat", "agents_*"] {
+                assert_eq!(said.contains(part), !staged, "{part} in {said}");
+            }
+            assert_eq!(said.contains("can add tools"), staged, "{said}");
         }
     }
 
@@ -1718,11 +1710,145 @@ mod tests {
         assert_eq!(click["inputSchema"]["additionalProperties"], true);
         // The arguments are named where the schema that lists them is not.
         let about = click["description"].as_str().unwrap();
-        assert!(about.ends_with(" (ref, button?, double?)"), "{about}");
+        assert_eq!(
+            about,
+            "Click an element (ref, button?: left|right|middle, double?)"
+        );
+        // Every short description is a whole sentence.
+        for tool in &compact {
+            let about = tool["description"].as_str().unwrap();
+            assert!(!about.contains("..."), "{about}");
+        }
         let snap = compact
             .iter()
             .find(|t| t["name"] == "browser_snapshot")
             .expect("browser_snapshot kept");
         assert_eq!(snap["annotations"]["readOnlyHint"], true);
+    }
+
+    /// What a bot's chat really lists, with a bot it may hand work to.
+    fn a_bots_tools() -> Vec<Value> {
+        crate::bots::mcp::tool_schemas_for_bot(
+            openremote_bots::BriefConstraints::for_mode(
+                openremote_bots::BriefMode::Interactive,
+                openremote_bots::MemoryMode::Openremote,
+            ),
+            crate::bots::mcp::BotToolGates {
+                has_delegation: true,
+                enable_artifacts: true,
+                enable_routines: true,
+                enable_memory_v2: true,
+            },
+        )
+    }
+
+    /// Answers every request for a list of tools, and says which were made.
+    async fn a_daemon_that_lists() -> (u16, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    head.extend_from_slice(&buf[..n]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let path = head.split(' ').nth(1).unwrap().to_string();
+                let tools: Vec<Value> = if path == "/browser/tools" {
+                    crate::browser::tools::TOOLS
+                        .iter()
+                        .map(|t| t.listing())
+                        .collect()
+                } else if path == "/sessions/s1/bots/tools" {
+                    a_bots_tools()
+                } else {
+                    Vec::new()
+                };
+                heard.lock().unwrap().push(path);
+                let body = json!({"tools": tools}).to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        (port, asked)
+    }
+
+    /// A tool in short is never listed without the way to look it up.
+    #[tokio::test]
+    async fn a_bots_tool_in_short_can_be_looked_up() {
+        let (port, _asked) = a_daemon_that_lists().await;
+        for staged in [true, false] {
+            let (server, _dir) = server_at(port, staged, false);
+            let listed = server.list().await;
+            let tools = listed["tools"].as_array().unwrap();
+            let lookups = names(tools).iter().filter(|n| **n == SCHEMA_TOOL).count();
+            assert_eq!(lookups, 1, "{listed}");
+            let edit = tools.iter().find(|t| t["name"] == "artifact_edit").unwrap();
+            assert_eq!(edit["inputSchema"]["additionalProperties"], true);
+            let asked = json!({"name": SCHEMA_TOOL, "arguments": {"name": "artifact_edit"}});
+            let answer = call(&server.config, &server.token, &asked).await;
+            assert!(answer.get("isError").is_none(), "{answer}");
+            let text = answer["content"][0]["text"].as_str().unwrap();
+            let whole: Value = serde_json::from_str(text).unwrap();
+            let edits = &whole["inputSchema"]["properties"]["edits"];
+            assert!(
+                edits["items"]["properties"]["old_text"].is_object(),
+                "{whole}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bots_long_tools_are_listed_in_short_with_what_a_call_needs() {
+        let raw = a_bots_tools();
+        let (compact, short) = compact_bot_tools(raw.clone());
+        assert!(short);
+        assert_eq!(names(&compact), names(&raw));
+        for (listed, whole) in compact.iter().zip(&raw) {
+            let name = whole["name"].as_str().unwrap();
+            assert_eq!(listed["annotations"], whole["annotations"], "{name}");
+            let about = listed["description"].as_str().unwrap();
+            assert!(!about.contains("..."), "{about}");
+            if !crate::bots::mcp::SHORT_TOOLS.contains(&name) {
+                assert_eq!(listed, whole);
+                continue;
+            }
+            for argument in whole["inputSchema"]["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+            {
+                assert!(about.contains(argument.as_str()), "{argument} in {about}");
+            }
+        }
+        // What Pi shows from the start (`ENTRY_TOOLS`) is in full everywhere.
+        for entry in [
+            "ask_person",
+            "message_bot",
+            "bot_memory_append",
+            "bot_memory_read",
+        ] {
+            assert!(!crate::bots::mcp::SHORT_TOOLS.contains(&entry), "{entry}");
+        }
+        let about = |name: &str| {
+            let tool = compact.iter().find(|t| t["name"] == name).unwrap();
+            tool["description"].as_str().unwrap().to_string()
+        };
+        assert!(
+            about("artifact_edit")
+                .ends_with("(artifact_id, if_version, edits: [{old_text, new_text}])")
+        );
+        assert!(about("artifact_create").contains("kind: document|slides|"));
+        assert!(!compact_bot_tools(Vec::new()).1);
     }
 }

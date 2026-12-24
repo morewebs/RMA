@@ -7,7 +7,7 @@
 //! once it was dealt with (`settle.rs`): a message only once the chat's App
 //! took it, not while it waits in the chat's queue.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -122,21 +122,28 @@ struct Loops {
 pub(crate) struct LoopStore {
     path: PathBuf,
     lock: Arc<Mutex<()>>,
-    /// Waits being dealt with now.
-    settling: Arc<Mutex<HashSet<String>>>,
+    /// Waits being dealt with now, and by how many: a decision may be saved
+    /// while an earlier one is still being told.
+    settling: Arc<Mutex<HashMap<String, usize>>>,
     /// Late answers in a message that is on its way to a chat's App.
     offered: Arc<Mutex<HashMap<String, SessionId>>>,
 }
 
-/// A wait nobody else deals with meanwhile.
+/// While it lives, nobody else starts to deal with the waits with this id.
 pub(crate) struct Claim {
-    settling: Arc<Mutex<HashSet<String>>>,
+    settling: Arc<Mutex<HashMap<String, usize>>>,
     id: String,
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        lock_recovering(&self.settling).remove(&self.id);
+        let mut settling = lock_recovering(&self.settling);
+        match settling.get_mut(&self.id) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                settling.remove(&self.id);
+            }
+        }
     }
 }
 
@@ -224,10 +231,12 @@ impl LoopStore {
         });
     }
 
-    /// Whether the wait with this key was replaced by a later one for the
-    /// same thing.
-    pub fn is_outdated(&self, id: &str, since: i64) -> bool {
-        self.waits().iter().any(|w| w.id == id && w.since > since)
+    /// The wait that has replaced this one, if one has.
+    pub(super) fn later(&self, wait: &Wait) -> Option<Wait> {
+        let waits = self.waits().into_iter();
+        waits
+            .filter(|w| w.id == wait.id)
+            .find(|w| w.since > wait.since)
     }
 
     /// This very wait is over. One that has replaced it since stays.
@@ -241,8 +250,12 @@ impl LoopStore {
 
     /// The right to deal with a wait, if it is still there and free.
     pub(super) fn claim(&self, wait: &Wait) -> Option<Claim> {
-        if !lock_recovering(&self.settling).insert(wait.id.clone()) {
-            return None;
+        {
+            let mut settling = lock_recovering(&self.settling);
+            if settling.contains_key(&wait.id) {
+                return None;
+            }
+            settling.insert(wait.id.clone(), 1);
         }
         let claim = Claim {
             settling: Arc::clone(&self.settling),
@@ -251,10 +264,13 @@ impl LoopStore {
         self.waits().contains(wait).then_some(claim)
     }
 
-    /// Keep everyone off the waits with this id until it is dropped.
+    /// Keep everyone else from starting on the waits with this id until it is
+    /// dropped. Whoever deals with one already goes on.
     pub(crate) fn reserve(&self, id: impl ToString) -> Claim {
         let id = id.to_string();
-        lock_recovering(&self.settling).insert(id.clone());
+        *lock_recovering(&self.settling)
+            .entry(id.clone())
+            .or_default() += 1;
         Claim {
             settling: Arc::clone(&self.settling),
             id,
@@ -668,7 +684,21 @@ mod tests {
         let reserved = store.reserve("q-1");
         assert!(store.claim(&wait).is_none());
         drop(reserved);
-        assert!(store.claim(&wait).is_some());
+
+        // Decided anew while the first decision is being told: whoever tells
+        // it keeps the wait to themselves, and finds the new one after it.
+        let telling = store.claim(&wait);
+        assert!(telling.is_some());
+        assert_eq!(store.later(&wait), None);
+        let reserved = store.reserve("q-1");
+        let mut second = wait.clone();
+        second.since += 1;
+        store.wait_for(second.clone()).unwrap();
+        drop(reserved);
+        assert!(store.claim(&second).is_none());
+        drop(telling);
+        assert_eq!(store.later(&wait), Some(second.clone()));
+        assert!(store.claim(&second).is_some());
     }
 
     #[test]

@@ -83,12 +83,25 @@ impl App {
         }
     }
 
+    /// Deal with a wait, and with one that replaced it meanwhile: whoever
+    /// brought that one found this one taken.
     async fn settle(self: &Arc<Self>, wait: &Wait) {
+        let mut wait = wait.clone();
+        while self.settle_one(&wait).await {
+            match self.bots.loops.later(&wait) {
+                Some(later) => wait = later,
+                None => return,
+            }
+        }
+    }
+
+    /// Whether the wait was there and free to deal with.
+    async fn settle_one(self: &Arc<Self>, wait: &Wait) -> bool {
         if self.supervisor.is_leaving() {
-            return;
+            return false;
         }
         let Some(_claim) = self.bots.loops.claim(wait) else {
-            return;
+            return false;
         };
         let over = match &wait.on {
             On::Answer => self.settle_answer(wait).await,
@@ -113,6 +126,7 @@ impl App {
                 }
             }
         }
+        true
     }
 
     async fn tell(
@@ -344,11 +358,17 @@ impl App {
             .any(|wait| wait.chat.as_ref() == Some(chat) && !self.is_held(wait, chat))
     }
 
-    /// Whether what a chat is owed lies in the queue of a chat that is down
-    /// and that RMA will not start for it. Only the user moves it then.
+    /// Whether what a chat is owed lies in its queue and RMA will not send it
+    /// on by itself: the user stopped the chat, RMA has tried often enough, or
+    /// the chat is down and is not started for it. Only the user moves it then.
     fn is_held(&self, wait: &Wait, chat: &SessionId) -> bool {
         let ledger = self.supervisor.ledger();
-        let queued = ledger.owed(chat, &wait.key()).is_some_and(|o| o.waited);
+        let Some(owed) = ledger.owed(chat, &wait.key()).filter(|o| o.waited) else {
+            return false;
+        };
+        if owed.given_up() || ledger.is_stopped(chat) {
+            return true;
+        }
         let down = self
             .supervisor
             .session(chat)
@@ -361,7 +381,7 @@ impl App {
             }
             On::Handoff { .. } | On::Upkeep { .. } => false,
         };
-        queued && down && (ledger.is_stopped(chat) || !wakes)
+        down && !wakes
     }
 
     fn work_of(&self, worker: &SessionId, after: Option<u64>) -> Work {
