@@ -42,6 +42,7 @@ import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
 import { useAddedContext } from './added-context.js'
+import { useContextUsage } from './context-usage.js'
 import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
@@ -921,6 +922,7 @@ export default function ChatView({
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
   const added = useAddedContext(chatApi, chat.id, turnOpen)
+  const { usage, setAutoCompact } = useContextUsage(chatApi, chat.id, turnOpen, `${chat.status}|${chat.model ?? ''}`)
   const queue = chat.queue ?? []
   // What rides the next message besides its words: pictures, and elements
   // picked in the browser (attachments.js keeps them per composer).
@@ -1434,7 +1436,7 @@ export default function ChatView({
     }
   }
 
-  // The context card's Summarize: the App's own /compact, sent beside the
+  // The context card's Compact: the App's own /compact, sent beside the
   // draft, which stays as it is. Only for an App that runs it here.
   const canSummarize = canCompose && canRunCommand('compact', menus.commands)
   const summarizeWait = !reachable ? 'Available when this chat is connected.'
@@ -2435,11 +2437,12 @@ export default function ChatView({
         {/* Only what the App reported: a limit it never named is not guessed.
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
-          {(chat.context != null || chat.harness === 'claude') && (
+          {(usage || chat.context != null || chat.harness === 'claude') && (
             <ComponentBoundary label="Context usage" fallback={null}>
               <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
                 app={harnessText} summarized={chat.context?.summarized === true}
-                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait} />
+                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait}
+                usage={usage} onAutoCompact={setAutoCompact} />
             </ComponentBoundary>
           )}
         </div>

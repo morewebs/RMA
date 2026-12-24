@@ -158,6 +158,30 @@ impl SessionDriver {
         }
     }
 
+    /// Ask the App what fills its context. `None` for an App that does not
+    /// report it.
+    pub async fn ask_context(
+        &mut self,
+    ) -> Result<
+        Option<tokio::sync::oneshot::Receiver<openremote_harness::context::ContextUsage>>,
+        DriverError,
+    > {
+        match self {
+            SessionDriver::Claude(driver) => driver.ask_context().await.map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Set the size the App summarizes at on its own, or let it pick.
+    pub async fn set_auto_compact(&mut self, size: Option<u64>) -> Result<(), DriverError> {
+        match self {
+            SessionDriver::Claude(driver) => driver.set_auto_compact(size).await,
+            _ => Err(DriverError::Harness(
+                "this App has no setting for when it summarizes".into(),
+            )),
+        }
+    }
+
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
         match self {
             SessionDriver::Claude(driver) => driver.interrupt().await,

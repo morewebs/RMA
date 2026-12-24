@@ -31,7 +31,7 @@ test('the card opens from a button, not from a passing pointer', () => {
   assert.doesNotMatch(css, /:hover \.nc-ctx-card/)
 })
 
-test('Summarize sends the App its own command and leaves the draft alone', () => {
+test('Compact sends the App its own command and leaves the draft alone', () => {
   const view = read('./ChatView.jsx')
   assert.match(view, /canRunCommand\('compact', menus\.commands\)/)
   const action = view.slice(view.indexOf('const summarizeChat ='), view.indexOf('// A draft is never routed'))

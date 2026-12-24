@@ -81,14 +81,14 @@ test('an estimate larger than the reported size never passes it', () => {
   assert.match(html, /<dt>Chat and Codex<\/dt><dd>~0<\/dd>/)
 })
 
-test('the card offers Summarize only where the App can do it, and says when it must wait', () => {
-  assert.doesNotMatch(card({}), /Summarize/)
+test('the card offers Compact only where the App can do it, and says when it must wait', () => {
+  assert.doesNotMatch(card({}), />Compact</)
   assert.match(card({ onSummarize() {} }), /Frees up room/)
   assert.match(card({ onSummarize() {}, wait: 'Available soon.' }), /Available soon\.<\/p><button[^>]*disabled/)
 })
 
 test('a chat with no true size says so', () => {
   assert.match(card({ used: null }), /Not measured yet/)
-  assert.match(card({ used: null, summarized: true }), /Chat summarized/)
+  assert.match(card({ used: null, summarized: true }), /Chat compacted/)
   assert.match(card({ window: null }), /Codex has not said how much fits/)
 })

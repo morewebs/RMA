@@ -58,7 +58,11 @@
   bottom: calc(100% + 10px);
   right: 0;
   box-sizing: border-box;
-  width: min(304px, calc(100vw - 32px));
+  width: min(328px, calc(100vw - 32px));
+  max-height: calc(100vh - 110px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: 14px 16px 16px;
   border: 1px solid var(--menu-edge);
   border-radius: 12px;
@@ -76,6 +80,9 @@
     transform 0.14s ease-out,
     visibility 0.14s;
 }
+
+/* The open card reaches up past the box, over the workers panel. */
+.cv-composer:has(.nc-ring-wrap[data-open]) { z-index: 5; }
 
 .nc-ring-wrap[data-open] .nc-ctx-card {
   opacity: 1;
@@ -176,13 +183,161 @@
   .nc-ctx-summarize { height: 40px; padding: 0 14px; }
 }
 
-/* The card fades in when its button opens it; both motion switches settle it at once. */
-@media (prefers-reduced-motion: reduce) {
-  .nc-ctx-card {
-    transition: none;
-  }
+/* An App's own parts. Each keeps its colour whatever its size; the rest are
+   one grey. Validated against both card surfaces. */
+.nc-ctx-card {
+  --part-messages: #338ced;
+  --part-tools: #e76624;
+  --part-skills: #00a888;
+  --part-mcp: #d28e05;
+  --part-memory: #e24d8b;
+  --part-rest: rgb(var(--ink-rgb) / 46%);
 }
 
-html[data-reduce-motion] .nc-ctx-card {
-  transition: none;
+html[data-theme='light'] .nc-ctx-card {
+  --part-messages: #257de0;
+  --part-tools: #f47230;
+  --part-skills: #00b894;
+  --part-mcp: #f2a600;
+  --part-memory: #ee7fac;
 }
+
+.nc-ctx-card [data-part] { --part: var(--part-rest); }
+.nc-ctx-card [data-part='messages'] { --part: var(--part-messages); }
+.nc-ctx-card [data-part='system_tools'] { --part: var(--part-tools); }
+.nc-ctx-card [data-part='skills'] { --part: var(--part-skills); }
+.nc-ctx-card [data-part='mcp_tools'] { --part: var(--part-mcp); }
+.nc-ctx-card [data-part='memory_files'] { --part: var(--part-memory); }
+.nc-ctx-card [data-part='reserved'] { --part: rgb(var(--ink-rgb) / 24%); }
+
+.nc-ctx-bar [data-part='reserved'] { margin-left: auto; }
+
+.nc-ctx-list { margin: 10px -8px 0; }
+
+.nc-ctx-part > button,
+.nc-ctx-part:not(:has(> button)) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 24px 3px 24px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+}
+
+.nc-ctx-part > button { cursor: pointer; }
+.nc-ctx-part > button:hover { background: var(--bg-hover); }
+.nc-ctx-part > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.nc-ctx-part > button::before,
+.nc-ctx-part:not(:has(> button))::before {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--part);
+  content: '';
+}
+
+.nc-ctx-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-ctx-value { flex: none; color: var(--text-2); }
+.nc-ctx-share { flex: none; width: 44px; text-align: right; }
+
+.nc-ctx-chevron {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.5;
+  transition: transform 0.16s ease-out;
+}
+
+[data-open] > button > .nc-ctx-chevron { transform: rotate(90deg); }
+
+/* A closed list takes no room and no focus; opening grows it. */
+.nc-ctx-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows 0.18s ease-out, visibility 0.18s;
+}
+
+.nc-ctx-part[data-open] > .nc-ctx-fold { grid-template-rows: 1fr; visibility: inherit; }
+
+.nc-ctx-fold ul {
+  min-height: 0;
+  max-height: 154px;
+  margin: 0;
+  padding: 0 24px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.nc-ctx-fold li { display: flex; gap: 8px; padding: 2px 0; color: var(--text-3); }
+.nc-ctx-fold li::first-letter { text-transform: uppercase; }
+.nc-ctx-fold li i { margin-left: 6px; font-style: normal; opacity: 0.75; }
+.nc-ctx-fold li .nc-ctx-value { color: inherit; }
+
+/* Not part of the sum above, so set apart from it and without a colour. */
+.nc-ctx-aside { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.nc-ctx-aside .nc-ctx-part > button { padding-left: 8px; color: var(--text-2); }
+.nc-ctx-aside .nc-ctx-part > button::before { content: none; }
+.nc-ctx-aside .nc-ctx-fold ul { padding-left: 8px; }
+
+.nc-ctx-auto { min-width: 0; margin: 10px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+.nc-ctx-auto legend { float: left; width: 100%; padding: 0 0 6px; color: var(--text-1); }
+.nc-ctx-auto p { clear: both; min-height: 32px; padding-top: 6px; font-size: 12px; line-height: 16px; }
+.nc-ctx-auto p[role='alert'] { color: var(--red); }
+
+.nc-ctx-sizes {
+  clear: both;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-control);
+}
+
+.nc-ctx-sizes button {
+  flex: 1;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: 500 12.5px var(--font-sans);
+  cursor: pointer;
+}
+
+.nc-ctx-sizes button:hover:not(:disabled) { color: var(--text-1); }
+.nc-ctx-sizes button[aria-pressed='true'] { background: var(--surface-selected); color: var(--text-1); }
+.nc-ctx-sizes button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.nc-ctx-auto:disabled .nc-ctx-sizes { opacity: 0.5; }
+.nc-ctx-auto:disabled button { cursor: default; }
+
+@media (pointer: coarse) {
+  .nc-ctx-part > button { min-height: 36px; }
+  .nc-ctx-part > button::before { top: 14px; }
+  .nc-ctx-chevron { top: 12px; }
+  .nc-ctx-sizes button { height: 36px; }
+}
+
+/* The card fades in when its button opens it; both motion switches settle it at once. */
+@media (prefers-reduced-motion: reduce) {
+  .nc-ctx-card, .nc-ctx-chevron, .nc-ctx-fold { transition: none; }
+}
+
+html[data-reduce-motion] :is(.nc-ctx-card, .nc-ctx-chevron, .nc-ctx-fold) { transition: none; }

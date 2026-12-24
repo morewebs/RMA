@@ -54,6 +54,7 @@ export function createMockBackend() {
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
+  let autoCompact = 400_000
   function reset(next = 'default', machine = undefined) {
     scenario = next
     machineMcp.reset(machine)
@@ -721,6 +722,31 @@ export function createMockBackend() {
         const [, id, action] = match
         const chat = sessions.find(s => s.id === id)
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        if (action === 'context') {
+          if (chat.harness !== 'claude' || chat.status === 'stopped') return reply(res, null)
+          if (method === 'POST') autoCompact = body.auto_compact ?? null
+          const window = autoCompact ?? 1_000_000
+          const texts = chat.events.map((event) => event.payload?.text ?? event.payload?.message?.text ?? event.text ?? event.message?.text ?? '')
+          const last = texts.findLast((text) => /^demo context \d+|^This session was compacted/.test(text)) ?? ''
+          const filled = Number(/^demo context (\d+)/.exec(last)?.[1] ?? 0) * window / 100
+          const rest = 19_000 + 8300 + 6700 + 6600 + 3500 + 1800
+          const talk = filled ? Math.max(0, filled - rest) : last ? 4100 : 87_200
+          const part = (id, name, tokens, kind = 'used', items = []) => ({ id, name, tokens, kind, items })
+          const some = (names, tokens) => names.map((name, i) => ({ name, tokens: Math.round(tokens / (i + 2)) }))
+          return reply(res, { used: rest + talk, window, auto_compact: { enabled: true, chosen: autoCompact, can_change: true }, parts: [
+            part('system_prompt', 'System prompt', 3500),
+            part('system_tools', 'System tools', 19_000),
+            part('mcp_tools', 'MCP tools', 6700, 'used', [{ name: 'rma', tokens: 4200, count: 5 }, { name: 'browser-mcp', tokens: 2500, count: 2 }]),
+            part('mcp_instructions', 'MCP server instructions', 6600, 'used', some(['claude-artifacts', 'browser-mcp', 'docs'], 6600)),
+            part('memory_files', 'Memory files', 1800, 'used', [{ name: 'rma/CLAUDE.md', tokens: 1800 }]),
+            part('skills', 'Skills', 8300, 'used', some(['frontend-design', 'code-review', 'dataviz', 'docs', 'pdf', 'slides', 'sheets', 'research', 'security-review', 'schedule', 'loop'], 3000)),
+            part('messages', 'Messages', talk, 'used', some(['Tool results', 'Replies', 'Tool calls', 'Your messages'], talk)),
+            part('mcp_tools_deferred', 'MCP tools (deferred)', 167_200, 'deferred', [{ name: 'claude-artifacts', tokens: 88_000, count: 41 }, { name: 'browser-mcp', tokens: 79_200, count: 44 }]),
+            part('system_tools_deferred', 'System tools (deferred)', 20_400, 'deferred'),
+            part('autocompact_buffer', 'Autocompact buffer', 33_000, 'buffer'),
+            part('free_space', 'Free space', Math.max(0, window - rest - talk - 33_000), 'free'),
+          ] })
+        }
         if (action === 'added-context') {
           const compacted = chat.events.some((event) => /^This session was compacted/.test(event.payload?.text ?? event.text ?? ''))
           return reply(res, { tool_list: 5200, conversation: { tool_results: compacted ? 0 : 27_400, parts: compacted ? [] : [

@@ -37,6 +37,7 @@ mod accounts;
 mod attention;
 mod carry;
 mod composer;
+mod context;
 mod guards;
 mod reading;
 mod switch_harness;
