@@ -5,32 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from 'react-dom'
 import { selectCatalogModel } from './harness-carry.js'
 import {
-  AppWindow,
-  Archive,
-  CaretLeft,
-  ChartBar,
-  CircleNotch,
-  Cloud,
-  Database,
-  FolderSimple,
-  GearSix,
-  Globe,
-  Info,
-  Keyboard,
-  LinkSimple,
-  MagnifyingGlass,
-  Palette,
-  Plugs,
-  PlugsConnected,
-  PuzzlePiece,
-  SidebarSimple,
-  SlidersHorizontal,
-  Stack,
-  TerminalWindow,
-  Timer,
-  UsersThree,
-  Wrench,
-  X,
+  Archive, Bell, CaretLeft, CircleNotch, Cloud, FolderSimple, Globe, Info, Keyboard, MagnifyingGlass, Palette, PlugsConnected, PuzzlePiece, TerminalWindow, Timer, X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
 import DiagnosticsActions from './DiagnosticsActions.jsx'
@@ -118,39 +93,18 @@ const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
 })
 
 const CATEGORY_ICONS = {
+  preferences: Palette,
+  window: Keyboard,
+  notifications: Bell,
   chats: FolderSimple,
-  preferences: GearSix,
   integrations: TerminalWindow,
-  extensions: Plugs,
+  models: PlugsConnected,
+  extensions: PuzzlePiece,
   tools: Timer,
-  account: Cloud,
   browser: Globe,
   support: Info,
   // A group a feature folder adds names its glyph in its settings.js.
   ...FEATURE_CATEGORY_ICONS,
-}
-const SECTION_ICONS = {
-  appearance: Palette,
-  sidebar: SidebarSimple,
-  startup: AppWindow,
-  keyboard: Keyboard,
-  'new-tasks': SlidersHorizontal,
-  confirmations: FolderSimple,
-  archived: Archive,
-  harnesses: TerminalWindow,
-  'integration-mode': Stack,
-  models: PlugsConnected,
-  agents: UsersThree,
-  'mcp-servers': Plugs,
-  'machine-mcp': LinkSimple,
-  plugins: PuzzlePiece,
-  focus: Timer,
-  recap: ChartBar,
-  browser: Globe,
-  'browser-data': Database,
-  cloud: Cloud,
-  'this-install': Info,
-  diagnostics: Wrench,
 }
 const COMPACT_WIDTH = 680
 const MAX_RESULTS = 24
@@ -577,6 +531,12 @@ export default function SettingsView({
 
   const [localActive, setActive] = useState(() => sections[0]?.id ?? 'appearance')
   const active = embeddedSection ?? localActive
+  // A tab is a page: every section of the active section's group shows on it.
+  const pageOf = (id) => sections.find((section) => section.id === id)?.group
+  const page = pageOf(active)
+  const off = (id) => !!query || pageOf(id) !== page
+  // Where a link to a section lands: the top of its page, or the section itself.
+  const landing = (id) => (sections.find((section) => section.group === pageOf(id))?.id === id ? null : id)
   const phone = usePhoneLayout()
   const [compact, setCompact] = useState(phone)
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -587,7 +547,7 @@ export default function SettingsView({
       return
     }
     if (categoryOpen) {
-      focusNext.current = active
+      focusNext.current = page
       setCategoryOpen(false)
       setFlash(null)
       menus.close()
@@ -883,7 +843,7 @@ export default function SettingsView({
     setConfirmSignOut(false)
     setConfirmDisconnect(false)
     setStartupNote(null)
-    setFlash(key)
+    setFlash(key ?? landing(id))
     if (typeof key === 'string' && key.startsWith('harness-')) {
       setSelectedAppTarget({ id: key.slice('harness-'.length), nonce: Date.now() })
     }
@@ -892,7 +852,7 @@ export default function SettingsView({
   useEffect(() => {
     if (!target?.section || !sectionIds.has(target.section)) return
     if (embedded) {
-      setFlash(target.key ?? null)
+      setFlash(target.key ?? landing(target.section))
       if (target.key?.startsWith('harness-')) {
         setSelectedAppTarget({ id: target.key.slice('harness-'.length), nonce: Date.now() })
       }
@@ -917,7 +877,7 @@ export default function SettingsView({
     focusNext.current = null
     const destination = next === 'panel' ? panelRef.current
       : next === 'search' ? searchRef.current
-      : directoryRef.current?.querySelector(`[data-section="${CSS.escape(next)}"]`)
+      : directoryRef.current?.querySelector(`[data-category="${CSS.escape(next)}"]`)
     destination?.focus({ preventScroll: true })
   }, [active, query, directoryOpen, categoryOpen, flash, target])
 
@@ -934,7 +894,8 @@ export default function SettingsView({
       const wasFocusable = anchor.matches('button, a[href], input, [tabindex]')
       if (!wasFocusable) anchor.tabIndex = -1
       anchor.focus({ preventScroll: true })
-      anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (match.matches('.stg-section')) match.scrollIntoView({ block: 'start', inline: 'nearest' })
+      else anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       return () => {
         match.classList.remove('stg-found')
         if (!wasFocusable) anchor.removeAttribute('tabindex')
@@ -1033,8 +994,7 @@ export default function SettingsView({
           directoryRef={directoryRef}
           categories={categories}
           categoryIcons={CATEGORY_ICONS}
-          sectionIcons={SECTION_ICONS}
-          active={active}
+          active={page}
           compact={compact}
           query={query}
           focusNext={focusNext}
@@ -1042,7 +1002,7 @@ export default function SettingsView({
         />
       </aside>}
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
-        <div className={`stg-content${active === 'harnesses' && !query ? ' stg-content--wide' : ''}`} data-browsing={categoryOpen || undefined}>
+        <div className={`stg-content${!off('harnesses') ? ' stg-content--wide' : ''}`} data-browsing={categoryOpen || undefined}>
           {!embedded && !query && (
             <SettingsCategoryHeader
               compact={compact}
@@ -1065,7 +1025,7 @@ export default function SettingsView({
           id="stg-new-tasks"
           aria-labelledby="stg-title-new-tasks"
           data-stg="new-tasks"
-          hidden={!!query || active !== 'new-tasks'}
+          hidden={off('new-tasks')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-new-tasks">New chat defaults</h2>
@@ -1233,7 +1193,7 @@ export default function SettingsView({
           id="stg-appearance"
           aria-labelledby="stg-title-appearance"
           data-stg="appearance"
-          hidden={!!query || active !== 'appearance'}
+          hidden={off('appearance')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
@@ -1296,7 +1256,7 @@ export default function SettingsView({
           id="stg-sidebar"
           aria-labelledby="stg-title-sidebar"
           data-stg="sidebar"
-          hidden={!!query || active !== 'sidebar'}
+          hidden={off('sidebar')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-sidebar">Sidebar</h2>
@@ -1324,7 +1284,7 @@ export default function SettingsView({
           id="stg-startup"
           aria-labelledby="stg-title-startup"
           data-stg="startup"
-          hidden={!!query || active !== 'startup'}
+          hidden={off('startup')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-startup">Window &amp; startup</h2>
@@ -1429,169 +1389,12 @@ export default function SettingsView({
             </div>
           </section>
 
-        {kb && (
-          <section
-            className="stg-section"
-            id="stg-keyboard"
-            aria-labelledby="stg-title-keyboard"
-            data-stg="keyboard"
-            hidden={!!query || active !== 'keyboard'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-keyboard">Keyboard shortcuts</h2>
-              <p className="stg-lead">
-                Click an action, then press its new keys. A key another action holds moves here.
-                Backspace clears a key, Esc cancels.
-              </p>
-            </header>
-            <div className="stg-kb-bar">
-              <label className="stg-kb-filter">
-                <MagnifyingGlass size={13} className="stg-search-icon" />
-                <input
-                  type="search"
-                  value={shortcutQuery}
-                  onChange={(e) => setShortcutQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      if (shortcutQuery) setShortcutQuery('')
-                      else e.currentTarget.blur()
-                    }
-                  }}
-                  placeholder="Filter shortcuts"
-                  aria-label="Filter keyboard shortcuts"
-                  spellCheck={false}
-                />
-                {shortcutQuery && (
-                  <button
-                    type="button"
-                    className="stg-kb-clear"
-                    onClick={() => setShortcutQuery('')}
-                    title="Clear the filter"
-                    aria-label="Clear the filter"
-                  >
-                    <X size={11} weight="bold" />
-                  </button>
-                )}
-              </label>
-              {shortcutQuery && (
-                <span className="stg-kb-count" aria-live="polite">
-                  {shortcutCount} of {shownActions(BROWSER_KEYS).length}
-                </span>
-              )}
-              {Object.keys(kb.overrides).length > 0 && (
-                <button
-                  type="button"
-                  className="pn-btn"
-                  onClick={() => {
-                    kb.resetAll()
-                    setMoved(null)
-                  }}
-                  title="Puts every key back to its default and touches nothing else."
-                >
-                  Reset every shortcut
-                </button>
-              )}
-            </div>
-            {keyboardGroups.length === 0 ? (
-              <div className="stg-empty">
-                <p className="stg-empty-name">Nothing matches "{shortcutQuery.trim()}".</p>
-                <p className="stg-empty-detail">
-                  Search an action, a group, or a key like "Ctrl+N".
-                </p>
-              </div>
-            ) : (
-              keyboardGroups.map((group) => (
-                <div key={group.id} className="pn-list pn-list--tight kb-set">
-                  <div className="kb-group-label">{group.label}</div>
-                  {group.id === 'browser' && (
-                    <div className="pn-detail kb-group-note">
-                      These act while the browser has focus. Everywhere else the same keys keep their meaning above.
-                      From a page, a key reaches the browser only if it is one the browser listens for.
-                    </div>
-                  )}
-                  {group.id === 'island' && (
-                    <div className="pn-detail kb-group-note">
-                      These act while the open island has the keyboard: after its shortcut, or while you answer there.
-                    </div>
-                  )}
-                  {group.actions.map((a) => (
-                    <div className="pn-row" key={a.id} data-stg={`keyboard-${a.id}`}>
-                      <div>
-                        <div className="pn-name">{a.label}</div>
-                        {moved?.id === a.id && <div className="pn-detail">Moved from {moved.from}.</div>}
-                        {refused && capturing === a.id && <div className="pn-detail">{refused}</div>}
-                      </div>
-                      <div className="pn-actions">
-                        {isOverridden(kb.overrides, a.id) && (
-                          <button
-                            type="button"
-                            className="pn-btn"
-                            onClick={() => {
-                              kb.reset(a.id)
-                              setMoved(null)
-                            }}
-                          >
-                            Reset
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className={capturing === a.id ? 'pn-btn on' : 'pn-btn'}
-                            data-binding-set={capturing !== a.id && Boolean(kb.bindings[a.id]) || undefined}
-                          // Its own mousedown would cancel the capture it starts.
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={() => setCapturing(capturing === a.id ? null : a.id)}
-                        >
-                          {capturing === a.id ? (
-                            'Press keys…'
-                          ) : kb.bindings[a.id] ? (
-                            <kbd className="kb-keys">{comboLabel(kb.bindings[a.id], isMac)}</kbd>
-                          ) : (
-                            'No key'
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ))
-            )}
-            {kb.staleBindings?.length > 0 && (
-              // A saved key whose action this build no longer has. Deliberately
-              // outside the filtered groups: it is not an action, so a search
-              // for actions must not hide it, and its "Saved" label is what
-              // keeps it from reading as a match. It names no action - the
-              // action is gone - so it shows the key and a way to forget it.
-              <div className="pn-list pn-list--tight kb-set">
-                <div className="kb-group-label">Saved</div>
-                <div className="pn-row" data-stg="keyboard-stale">
-                  <div>
-                    <div className="pn-name">Saved shortcut for an action this build no longer has</div>
-                    <div className="pn-detail">
-                      {kb.staleBindings
-                        .map((b) => (b.combo ? comboLabel(b.combo, isMac) : 'no key'))
-                        .join(', ')}
-                    </div>
-                  </div>
-                  <div className="pn-actions">
-                    <button type="button" className="pn-btn" onClick={() => kb.clearStale()}>
-                      Clear
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
         <section
           className="stg-section"
           id="stg-cloud"
           aria-labelledby="stg-title-cloud"
           data-stg="cloud"
-          hidden={!!query || active !== 'cloud'}
+          hidden={embedded || off('cloud')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-cloud">Cloud account</h2>
@@ -1653,34 +1456,16 @@ export default function SettingsView({
 
         <section
           className="stg-section"
-          id="stg-integration-mode"
-          aria-labelledby="stg-title-integration-mode"
-          data-stg="integration-mode"
-          hidden={!!query || active !== 'integration-mode'}
-        >
-          <header className="stg-head">
-            <h2 className="stg-title" id="stg-title-integration-mode">Integration mode</h2>
-          </header>
-          <div data-stg="integration-mode-selector">
-            <IntegrationModeSection
-              capabilities={capabilities}
-              setIntegrationMode={setIntegrationMode}
-            />
-          </div>
-        </section>
-
-        <section
-          className="stg-section"
           id="stg-harnesses"
           aria-labelledby="stg-title-harnesses"
           data-stg="harnesses"
-          hidden={!!query || active !== 'harnesses'}
+          hidden={off('harnesses')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
           </header>
           {machineControl}
-          {active === 'harnesses' && !query && (
+          {!off('harnesses') && (
             <AppsManager
               embedded
               initialDeviceId={web ? machineId : null}
@@ -1711,16 +1496,34 @@ export default function SettingsView({
 
         <section
           className="stg-section"
+          id="stg-integration-mode"
+          aria-labelledby="stg-title-integration-mode"
+          data-stg="integration-mode"
+          hidden={off('integration-mode')}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-integration-mode">Integration mode</h2>
+          </header>
+          <div data-stg="integration-mode-selector">
+            <IntegrationModeSection
+              capabilities={capabilities}
+              setIntegrationMode={setIntegrationMode}
+            />
+          </div>
+        </section>
+
+        <section
+          className="stg-section"
           id="stg-agents"
           aria-labelledby="stg-title-agents"
           data-stg="agents"
-          hidden={!!query || active !== 'agents'}
+          hidden={off('agents')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
           </header>
           {machineControl}
-          {(!embedded || active === 'agents') && <AgentsSection />}
+          {(!embedded || !off('agents')) && <AgentsSection />}
         </section>
 
         <section
@@ -1728,7 +1531,7 @@ export default function SettingsView({
           id="stg-mcp-servers"
           aria-labelledby="stg-title-mcp-servers"
           data-stg="mcp-servers"
-          hidden={!!query || active !== 'mcp-servers'}
+          hidden={off('mcp-servers')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-mcp-servers">MCP servers</h2>
@@ -1742,7 +1545,7 @@ export default function SettingsView({
           id="stg-plugins"
           aria-labelledby="stg-title-plugins"
           data-stg="plugins"
-          hidden={!!query || active !== 'plugins'}
+          hidden={off('plugins')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-plugins">Plugins</h2>
@@ -1755,7 +1558,7 @@ export default function SettingsView({
         </section>
 
         <SettingsModelsSection
-          hidden={!!query || active !== 'models'}
+          hidden={off('models')}
           web={web}
           machineId={machineId}
           headerSlot={machineControl}
@@ -1767,7 +1570,7 @@ export default function SettingsView({
             id="stg-browser"
             aria-labelledby="stg-title-browser"
             data-stg="browser"
-            hidden={!!query || active !== 'browser'}
+            hidden={off('browser')}
           >
             <header className="stg-head">
               <h2 className="stg-title" id="stg-title-browser">Browsing &amp; privacy</h2>
@@ -1998,7 +1801,7 @@ export default function SettingsView({
             id="stg-browser-data"
             aria-labelledby="stg-title-browser-data"
             data-stg="browser-data"
-            hidden={!!query || active !== 'browser-data'}
+            hidden={off('browser-data')}
           >
             <header className="stg-head">
               <h2 className="stg-title" id="stg-title-browser-data">Data &amp; downloads</h2>
@@ -2166,7 +1969,7 @@ export default function SettingsView({
           id="stg-confirmations"
           aria-labelledby="stg-title-confirmations"
           data-stg="confirmations"
-          hidden={!!query || active !== 'confirmations'}
+          hidden={off('confirmations')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
@@ -2267,7 +2070,7 @@ export default function SettingsView({
           id="stg-archived"
           aria-labelledby="stg-title-archived"
           data-stg="archived"
-          hidden={!!query || active !== 'archived'}
+          hidden={off('archived')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-archived">Archived chats</h2>
@@ -2333,7 +2136,7 @@ export default function SettingsView({
           id="stg-this-install"
           aria-labelledby="stg-title-this-install"
           data-stg="this-install"
-          hidden={!!query || active !== 'this-install'}
+          hidden={off('this-install')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-this-install">Version &amp; updates</h2>
@@ -2384,7 +2187,7 @@ export default function SettingsView({
           id="stg-diagnostics"
           aria-labelledby="stg-title-diagnostics"
           data-stg="diagnostics"
-          hidden={!!query || active !== 'diagnostics'}
+          hidden={off('diagnostics')}
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-diagnostics">Diagnostics</h2>
@@ -2494,7 +2297,7 @@ export default function SettingsView({
             id={`stg-${s.id}`}
             aria-labelledby={`stg-title-${s.id}`}
             data-stg={s.id}
-            hidden={!!query || active !== s.id}
+            hidden={off(s.id)}
           >
             <header className="stg-head">
               <h2 className="stg-title" id={`stg-title-${s.id}`}>{s.label}</h2>
@@ -2503,6 +2306,163 @@ export default function SettingsView({
             <FeatureSettingsSection id={s.id} label={s.label} web={web} />
           </section>
         ))}
+
+        {kb && (
+          <section
+            className="stg-section"
+            id="stg-keyboard"
+            aria-labelledby="stg-title-keyboard"
+            data-stg="keyboard"
+            hidden={off('keyboard')}
+          >
+            <header className="stg-head">
+              <h2 className="stg-title" id="stg-title-keyboard">Keyboard shortcuts</h2>
+              <p className="stg-lead">
+                Click an action, then press its new keys. A key another action holds moves here.
+                Backspace clears a key, Esc cancels.
+              </p>
+            </header>
+            <div className="stg-kb-bar">
+              <label className="stg-kb-filter">
+                <MagnifyingGlass size={13} className="stg-search-icon" />
+                <input
+                  type="search"
+                  value={shortcutQuery}
+                  onChange={(e) => setShortcutQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (shortcutQuery) setShortcutQuery('')
+                      else e.currentTarget.blur()
+                    }
+                  }}
+                  placeholder="Filter shortcuts"
+                  aria-label="Filter keyboard shortcuts"
+                  spellCheck={false}
+                />
+                {shortcutQuery && (
+                  <button
+                    type="button"
+                    className="stg-kb-clear"
+                    onClick={() => setShortcutQuery('')}
+                    title="Clear the filter"
+                    aria-label="Clear the filter"
+                  >
+                    <X size={11} weight="bold" />
+                  </button>
+                )}
+              </label>
+              {shortcutQuery && (
+                <span className="stg-kb-count" aria-live="polite">
+                  {shortcutCount} of {shownActions(BROWSER_KEYS).length}
+                </span>
+              )}
+              {Object.keys(kb.overrides).length > 0 && (
+                <button
+                  type="button"
+                  className="pn-btn"
+                  onClick={() => {
+                    kb.resetAll()
+                    setMoved(null)
+                  }}
+                  title="Puts every key back to its default and touches nothing else."
+                >
+                  Reset every shortcut
+                </button>
+              )}
+            </div>
+            {keyboardGroups.length === 0 ? (
+              <div className="stg-empty">
+                <p className="stg-empty-name">Nothing matches "{shortcutQuery.trim()}".</p>
+                <p className="stg-empty-detail">
+                  Search an action, a group, or a key like "Ctrl+N".
+                </p>
+              </div>
+            ) : (
+              keyboardGroups.map((group) => (
+                <div key={group.id} className="pn-list pn-list--tight kb-set">
+                  <div className="kb-group-label">{group.label}</div>
+                  {group.id === 'browser' && (
+                    <div className="pn-detail kb-group-note">
+                      These act while the browser has focus. Everywhere else the same keys keep their meaning above.
+                      From a page, a key reaches the browser only if it is one the browser listens for.
+                    </div>
+                  )}
+                  {group.id === 'island' && (
+                    <div className="pn-detail kb-group-note">
+                      These act while the open island has the keyboard: after its shortcut, or while you answer there.
+                    </div>
+                  )}
+                  {group.actions.map((a) => (
+                    <div className="pn-row" key={a.id} data-stg={`keyboard-${a.id}`}>
+                      <div>
+                        <div className="pn-name">{a.label}</div>
+                        {moved?.id === a.id && <div className="pn-detail">Moved from {moved.from}.</div>}
+                        {refused && capturing === a.id && <div className="pn-detail">{refused}</div>}
+                      </div>
+                      <div className="pn-actions">
+                        {isOverridden(kb.overrides, a.id) && (
+                          <button
+                            type="button"
+                            className="pn-btn"
+                            onClick={() => {
+                              kb.reset(a.id)
+                              setMoved(null)
+                            }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={capturing === a.id ? 'pn-btn on' : 'pn-btn'}
+                            data-binding-set={capturing !== a.id && Boolean(kb.bindings[a.id]) || undefined}
+                          // Its own mousedown would cancel the capture it starts.
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={() => setCapturing(capturing === a.id ? null : a.id)}
+                        >
+                          {capturing === a.id ? (
+                            'Press keys…'
+                          ) : kb.bindings[a.id] ? (
+                            <kbd className="kb-keys">{comboLabel(kb.bindings[a.id], isMac)}</kbd>
+                          ) : (
+                            'No key'
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+            {kb.staleBindings?.length > 0 && (
+              // A saved key whose action this build no longer has. Deliberately
+              // outside the filtered groups: it is not an action, so a search
+              // for actions must not hide it, and its "Saved" label is what
+              // keeps it from reading as a match. It names no action - the
+              // action is gone - so it shows the key and a way to forget it.
+              <div className="pn-list pn-list--tight kb-set">
+                <div className="kb-group-label">Saved</div>
+                <div className="pn-row" data-stg="keyboard-stale">
+                  <div>
+                    <div className="pn-name">Saved shortcut for an action this build no longer has</div>
+                    <div className="pn-detail">
+                      {kb.staleBindings
+                        .map((b) => (b.combo ? comboLabel(b.combo, isMac) : 'no key'))
+                        .join(', ')}
+                    </div>
+                  </div>
+                  <div className="pn-actions">
+                    <button type="button" className="pn-btn" onClick={() => kb.clearStale()}>
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         </div>
       </div>

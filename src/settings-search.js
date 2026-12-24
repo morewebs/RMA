@@ -23,34 +23,37 @@ import { buildSettingsRegistry, placeGroups, placeSections, row } from './featur
 // Category order and section order are shared by the rail, the compact
 // directory, and search. Section ids are stable even when labels change.
 // SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
+// Each group is one tab in the rail and one page: its sections stack under it.
 const OWN_GROUPS = [
-  { id: 'preferences', label: 'General', detail: 'Appearance, sidebar, startup and shortcuts', phoneDetail: 'Appearance, startup and shortcuts', previousLabel: 'App preferences' },
+  { id: 'preferences', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabel: 'General' },
+  { id: 'window', label: 'Window & shortcuts', detail: 'Startup, the Island and keyboard shortcuts', phoneDetail: 'Startup and shortcuts' },
+  { id: 'notifications', label: 'Notifications', detail: 'Cards, quiet hours and sounds', phoneDetail: 'Cards' },
   { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabel: 'Chats & projects' },
-  { id: 'integrations', label: 'Coding Apps', detail: 'Apps, integration mode, models and delegation', previousLabel: 'Apps & integrations' },
-  { id: 'extensions', label: 'Extensions', detail: 'MCP servers, Machine MCP and plugins' },
-  { id: 'tools', label: 'Tools', detail: 'Focus timer and weekly recap' },
+  { id: 'integrations', label: 'Apps', detail: 'Your Apps, integration mode and delegation', previousLabel: 'Coding Apps' },
+  { id: 'models', label: 'Models', detail: 'Model sources and keys' },
+  { id: 'extensions', label: 'Extensions', detail: 'Plugins, MCP servers and Machine MCP' },
+  { id: 'tools', label: 'Focus & recap', detail: 'Focus timer and weekly review', previousLabel: 'Tools' },
   { id: 'browser', label: 'Browser', detail: 'Search, privacy, site access and data' },
-  { id: 'account', label: 'Cloud account', detail: 'Sign-in, device sync and privacy', previousLabel: 'Account & devices' },
-  { id: 'support', label: 'About RMA', detail: 'Version, updates and diagnostics', previousLabel: 'About & support' },
+  { id: 'support', label: 'Account & about', detail: 'Sign-in, version, updates and diagnostics', previousLabel: 'About RMA' },
 ]
 
 const OWN_SECTIONS = [
   { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
   { id: 'sidebar', label: 'Sidebar', group: 'preferences', phone: true },
-  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: true },
-  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
+  { id: 'startup', label: 'Window & startup', group: 'window', phone: true },
+  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'window', phone: true },
   { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
   { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
-  { id: 'models', label: 'Models', group: 'integrations', phone: true },
+  { id: 'models', label: 'Models', group: 'models', phone: true },
   { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
   { id: 'mcp-servers', label: 'MCP servers', group: 'extensions', phone: true },
   { id: 'plugins', label: 'Plugins', group: 'extensions', phone: true },
   { id: 'browser', label: 'Browsing & privacy', group: 'browser', phone: false },
   { id: 'browser-data', label: 'Data & downloads', group: 'browser', phone: false },
-  { id: 'cloud', label: 'Cloud account', group: 'account', phone: true },
+  { id: 'cloud', label: 'Cloud account', group: 'support', phone: true },
   { id: 'this-install', label: 'Version & updates', group: 'support', phone: true },
   { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: true },
 ]
@@ -170,6 +173,7 @@ const KEYBOARD = CATALOG.map((a) =>
 // for what lives inside it are the section's too, so "cookies" reaches the
 // Browser tab before it reaches a row inside it.
 const SECTION_TERMS = {
+  cloud: ['cloud account', 'sign in'],
   'new-tasks': ['defaults', 'new tasks'],
   sidebar: ['navigation', 'shortcuts', 'inline search', 'sidebar tools', 'customize sidebar'],
   browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine', 'adblock', 'ad block', 'permissions', 'import'],
@@ -201,7 +205,10 @@ if (FEATURE_SETTINGS.problems.length) {
 // The features' new groups sit before About RMA; their tabs follow the
 // console's own inside each group, in folder order.
 export const SETTING_GROUPS = placeGroups(OWN_GROUPS, FEATURE_SETTINGS.groups)
+// The shortcut list is several screens long, so it closes its page, after
+// whatever a feature adds there.
 export const SECTIONS = placeSections(SETTING_GROUPS, OWN_SECTIONS, FEATURE_SETTINGS.sections)
+  .sort((a, b) => (a.group === b.group ? (a.id === 'keyboard') - (b.id === 'keyboard') : 0))
 
 const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
 const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group]))
