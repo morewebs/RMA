@@ -126,7 +126,7 @@ fn on_demand(
             .split_once("claude")
             .is_some_and(|(_, generation)| at_least(generation, oldest))
     };
-    let model = model_of(model, settings, &env).map(|m| m.trim().to_ascii_lowercase());
+    let model = model_of(model, settings, env).map(|m| m.trim().to_ascii_lowercase());
     let model = model.as_deref().unwrap_or("default");
     // An alias is a recent model unless the user pinned it to another.
     let pins: &[&str] = match model.strip_suffix("[1m]").unwrap_or(model) {
