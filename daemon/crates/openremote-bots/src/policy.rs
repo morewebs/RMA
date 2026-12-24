@@ -1390,6 +1390,25 @@ impl PolicyStore {
         let mut result = evaluate(&state, &ctx, guard_rules);
         let (reason, action_kind, handoff_only) = match &result.final_verdict {
             PolicyVerdict::Allow { .. } | PolicyVerdict::Deny { .. } => {
+                // A standing permission let it through. What was asked for
+                // this very call is done with: a yes must not have it made
+                // twice.
+                if matches!(result.final_verdict, PolicyVerdict::Allow { .. }) {
+                    let mut ran = false;
+                    for approval in &mut state.pending_approvals {
+                        let open = matches!(approval.status.as_str(), "pending" | "allowed");
+                        if open
+                            && !approval.handoff_only
+                            && approval.is_for(&ctx, &arguments_sha256)
+                        {
+                            approval.status = "used".to_string();
+                            ran = true;
+                        }
+                    }
+                    if ran {
+                        self.save(&state)?;
+                    }
+                }
                 return Ok(CallAuthorization {
                     verdict: result.final_verdict,
                     layers: result.layers,
@@ -1476,8 +1495,8 @@ impl PolicyStore {
     /// for through once. A yes for the conversation or for always also covers
     /// later calls, unless the approval is once-only. An approval that is
     /// already settled is returned as it stands, except that a yes not yet
-    /// used can still be turned into a no, which also ends the standing
-    /// permission that yes gave.
+    /// used can still be turned into a no. A no to any yes also ends the
+    /// standing permission that yes gave.
     pub fn decide_approval(
         &self,
         approval_id: &str,
@@ -1492,11 +1511,21 @@ impl PolicyStore {
             .ok_or_else(|| PolicyError::NotFound(approval_id.to_string()))?;
         {
             let a = &state.pending_approvals[idx];
-            let taking_back = a.status == "allowed" && decision == ApprovalDecisionKind::Deny;
-            if a.status != "pending" && !taking_back {
+            let deny = decision == ApprovalDecisionKind::Deny;
+            let taking_back = a.status == "allowed" && deny;
+            // A standing yes whose call has run can still be withdrawn.
+            let was_used = a.status == "used"
+                && deny
+                && matches!(
+                    a.decision,
+                    Some(
+                        ApprovalDecisionKind::AllowConversation | ApprovalDecisionKind::AlwaysAllow
+                    )
+                );
+            if a.status != "pending" && !taking_back && !was_used {
                 return Ok(a.clone());
             }
-            if taking_back && a.decision != Some(ApprovalDecisionKind::AllowOnce) {
+            if (taking_back || was_used) && a.decision != Some(ApprovalDecisionKind::AllowOnce) {
                 let a = a.clone();
                 state.conversation_grants.retain(|g| {
                     g.session_id != a.session_id
@@ -1507,6 +1536,11 @@ impl PolicyStore {
                 state.always_allow_kinds.retain(|(bot, tool, kind)| {
                     *bot != a.bot_id || !same_tool(tool, &a.tool_name) || *kind != a.action_kind
                 });
+            }
+            if was_used {
+                let out = state.pending_approvals[idx].clone();
+                self.save(&state)?;
+                return Ok(out);
             }
         }
         let (session_id, bot_id, tool_name, action_kind, once_only) = {
