@@ -5,6 +5,7 @@
 //! correlation id.
 
 pub mod anthropic_wire;
+pub mod connection;
 pub mod events;
 pub mod line_reader;
 pub mod linux_guard;
@@ -147,8 +148,10 @@ pub async fn cli_version(
     Some(capped.trim_end().to_string())
 }
 
-/// A resolved custom endpoint for one spawn: metadata plus the secret.
+/// A resolved model connection for one spawn: metadata plus the secret.
 /// The secret's own Debug stays redacted, so spawn options never log it.
+/// When RMA translates or holds the credential itself, the address and the
+/// secret are the local gateway's and good for this process only.
 #[derive(Clone, Debug)]
 pub struct EndpointBinding {
     pub endpoint_id: String,
@@ -157,6 +160,11 @@ pub struct EndpointBinding {
     pub base_url: String,
     pub auth_kind: openremote_core::EndpointAuthKind,
     pub secret: Option<openremote_core::EndpointSecret>,
+    /// The format to speak at `base_url`.
+    pub wire: openremote_core::connections::WireFormat,
+    /// The model to run, with what is known about it. None leaves the App's
+    /// own model names in place.
+    pub model: Option<openremote_core::connections::ConnectionModel>,
 }
 
 /// Spawn options for one session's harness, harness-agnostic. Each driver

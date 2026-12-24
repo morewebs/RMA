@@ -2468,6 +2468,8 @@ impl Supervisor {
             base_url: entry.base_url.clone(),
             auth_kind: entry.auth_kind,
             secret: entry.key.clone(),
+            wire: openremote_core::WireFormat::Messages,
+            model: None,
         }))
     }
 
