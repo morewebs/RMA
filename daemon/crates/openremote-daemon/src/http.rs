@@ -586,17 +586,40 @@ async fn peer_gate(
     next.run(request).await
 }
 
-/// The routes that read RMA's own logs, whose lines name chats in words too.
+/// The routes that read what RMA itself wrote down (its logs, the cards of
+/// calls and questions, what became of a request): their words name chats too.
 const NAME_CHATS_IN_WORDS: &[&str] = &[
     "/bots/{id}/activity",
+    "/bots/{id}/questions",
+    "/bots/{id}/questions/{qid}/respond",
+    "/bots/{id}/questions/{qid}/dismiss",
+    "/bots/attention",
+    "/approvals",
+    "/approvals/{id}/decide",
     "/audit-events",
     "/audit-events/export",
     "/what-if/explanations/{id}",
+    "/boundaries/replay",
+    "/receipts/{request_id}",
 ];
 
-/// What a peer reads of this computer, without the ids of chats it may not
-/// know of. A bot's question, an approval or a routine's run names the chat it
-/// is from, private or not. `in_words`: the text names chats as well.
+/// What an id a peer would read is, to that peer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// A synced chat that runs here.
+    Shown,
+    /// A chat that never leaves this computer.
+    Private,
+    /// A chat's id could look like this, but it is none a peer finds here: a
+    /// deleted chat, or something else altogether.
+    Unknown,
+    /// Not of an id's form.
+    Other,
+}
+
+/// What a peer reads of this computer, without the chats it may not know of.
+/// A bot's question, an approval, an automation's run names the chat it is
+/// from, private or not. `in_words`: the text names chats as well.
 async fn without_private_chats(app: &App, in_words: bool, response: Response) -> Response {
     let kind = response.headers().get(header::CONTENT_TYPE);
     let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
@@ -608,27 +631,33 @@ async fn without_private_chats(app: &App, in_words: bool, response: Response) ->
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "the answer was cut off");
     };
-    let Ok(mut text) = String::from_utf8(bytes.to_vec()) else {
+    let Ok(text) = String::from_utf8(bytes.to_vec()) else {
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     };
-    {
+    let text = {
         let store = crate::supervisor::lock_recovering(&app.store);
-        let session = |id: &str| SessionId::parse(id).and_then(|id| store.session(&id).ok());
-        if in_words {
-            text = without_ids(&text, &|id: &str| {
-                session(id).is_some_and(|s| s.executor.is_none())
-            });
-        }
+        let chat = |id: &str| match SessionId::parse(id) {
+            None => Named::Other,
+            Some(id) => match store.session(&id) {
+                Ok(s) if s.executor.is_none() => Named::Private,
+                Ok(s) if store.executes_here(s) => Named::Shown,
+                _ => Named::Unknown,
+            },
+        };
         if is_json {
             let Ok(mut answer) = serde_json::from_str::<Value>(&text) else {
                 return Response::from_parts(parts, axum::body::Body::from(bytes));
             };
-            hide_chats(&mut answer, &|id: &str| {
-                session(id).is_some_and(|s| s.executor.is_some() && store.executes_here(s))
-            });
-            text = answer.to_string();
+            if is_private(&answer, &chat) {
+                // The chat itself: that it was made is all a peer learns.
+                answer = json!({});
+            }
+            hide_chats(&mut answer, in_words, &chat);
+            answer.to_string()
+        } else {
+            without_ids(&text, &|id: &str| chat(id) == Named::Private)
         }
-    }
+    };
     parts.headers.remove(header::CONTENT_LENGTH);
     Response::from_parts(parts, axum::body::Body::from(text))
 }
@@ -654,29 +683,59 @@ fn without_ids(text: &str, private: &impl Fn(&str) -> bool) -> String {
     out
 }
 
-/// Take out every field that names a chat that is not `shown`. A document's
-/// `content` stays as it was written.
-fn hide_chats(value: &mut Value, shown: &impl Fn(&str) -> bool) {
-    const NAME_A_CHAT: [&str; 4] = [
-        "session_id",
-        "parent_session_id",
-        "started_session_id",
-        "target_session_id",
-    ];
+/// Take the chats a peer may not know of out of an answer. A private chat's
+/// id is known by what it is, so it goes from any field, list or key, and a
+/// private chat's own record goes whole. The id of a chat that is no longer
+/// here is known only by the name of its field. A document's `content` stays
+/// as it was written.
+fn hide_chats(value: &mut Value, in_words: bool, chat: &impl Fn(&str) -> Named) {
+    let unknown = |value: &Value| value.as_str().is_some_and(|id| chat(id) == Named::Unknown);
     match value {
         Value::Object(fields) => {
-            for name in NAME_A_CHAT {
-                let hidden = fields.get(name).and_then(Value::as_str);
-                if hidden.is_some_and(|id| !shown(id)) {
-                    fields.remove(name);
+            fields.retain(|name, value| {
+                if name == "content" {
+                    return true;
                 }
+                if names_a_chat(name) {
+                    if let Value::Array(items) = value {
+                        items.retain(|item| !unknown(item));
+                    } else if unknown(value) {
+                        return false;
+                    }
+                }
+                chat(name) != Named::Private && !is_private(value, chat)
+            });
+            for (name, value) in fields.iter_mut().filter(|(name, _)| *name != "content") {
+                // Why something failed is in RMA's words on every route.
+                let in_words = in_words || name == "error" || name == "last_error";
+                hide_chats(value, in_words, chat);
             }
-            let inner = fields.iter_mut().filter(|(name, _)| *name != "content");
-            inner.for_each(|(_, v)| hide_chats(v, shown));
         }
-        Value::Array(items) => items.iter_mut().for_each(|v| hide_chats(v, shown)),
+        Value::Array(items) => {
+            items.retain(|item| !is_private(item, chat));
+            for item in items {
+                hide_chats(item, in_words, chat);
+            }
+        }
+        Value::String(text) if in_words => {
+            *text = without_ids(text, &|id: &str| chat(id) == Named::Private);
+        }
         _ => {}
     }
+}
+
+/// Whether this is a private chat's id, or its record.
+fn is_private(value: &Value, chat: &impl Fn(&str) -> Named) -> bool {
+    let id = value.as_str().or_else(|| value.get("id")?.as_str());
+    id.is_some_and(|id| chat(id) == Named::Private)
+}
+
+/// Whether a field of this name holds a chat's id, or a list of them:
+/// `session_id`, `last_chat`, `mentioned_chats`.
+fn names_a_chat(field: &str) -> bool {
+    let one = field.strip_suffix('s').unwrap_or(field);
+    let one = one.strip_suffix("_id").unwrap_or(one);
+    matches!(one.rsplit('_').next(), Some("chat" | "session"))
 }
 
 /// Whether the chat a peer's request names (by its own id, or by one of

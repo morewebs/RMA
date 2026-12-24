@@ -959,7 +959,7 @@ async fn a_peer_answers_a_private_chat_without_learning_its_id() {
         &machine,
         &chat,
         "bot_memory_append",
-        json!({"entry": "- one"}),
+        json!({"entry": format!("- from {chat}")}),
     )
     .await;
 
@@ -991,7 +991,7 @@ async fn a_peer_answers_a_private_chat_without_learning_its_id() {
     for (path, lists) in [
         ("/bots/ops-bot/questions", "Which region?"),
         ("/bots/attention", "Which region?"),
-        ("/approvals", "bot_memory_append"),
+        ("/approvals", "- from private"),
         ("/bots/ops-bot/activity", "Took over (session private)"),
         ("/audit-events", "mcp.bot_memory_append"),
         ("/audit-events/export", "mcp.bot_memory_append"),
@@ -1014,4 +1014,102 @@ async fn a_peer_answers_a_private_chat_without_learning_its_id() {
     assert_eq!(status, 200, "{body}");
     assert!(!body.contains(&chat), "{body}");
     until_heard(&machine, &chat, "The owner refused your call").await;
+
+    // An automation the peer runs opens a private chat too.
+    let machines = call(&machine, "GET", "/machines", None).await.body;
+    let here = machines.as_array().unwrap().iter();
+    let here = here
+        .map(|m| &m["machine"])
+        .find(|m| m["this_machine"] == true);
+    let rule = json!({
+        "request_id": uuid::Uuid::new_v4(), "name": "Audit", "harness": "claude",
+        "trigger": {"kind": "webhook"},
+        "workspace": ws.path(), "machine": here.unwrap()["id"], "task": "Look around",
+    });
+    let rule = call(&machine, "POST", "/automations", Some(rule)).await;
+    assert_eq!(rule.status, 201, "{}", rule.raw);
+    let path = format!("/automations/{}/run", rule.body["id"].as_str().unwrap());
+    let run = uuid::Uuid::new_v4().to_string();
+    let (status, body) = request("POST", path, json!({"request_id": run})).await;
+    assert_eq!((status, body.as_str()), (200, "{}"));
+    let rules = call(&machine, "GET", "/automations", None).await.body;
+    let ran = rules[0]["last_chat"].as_str().unwrap().to_string();
+    assert_eq!(rules[0]["runs"][0]["chat"], ran.as_str(), "{rules}");
+
+    // Everything a peer may read of a machine, with a private chat's id
+    // wherever a record can hold one. The page lists every peer route.
+    let made = async |path: &str, body: Value| {
+        let made = call(&machine, "POST", path, Some(body)).await;
+        assert_eq!(made.status, 201, "{path}: {}", made.raw);
+        made.body
+    };
+    let routine = json!({"bot_id": "ops-bot", "name": "Daily", "instruction": "Look",
+                         "cron_5": "0 9 * * *", "target_session_id": chat});
+    let routine = made("/routines", routine).await;
+    let artifact = json!({"kind": "document", "title": "Plan", "session_id": chat,
+                          "content": {"markdown": "# Plan"}});
+    let artifact = made("/artifacts", artifact).await;
+    let memory = json!({"content": "Reports are short", "source_id": chat});
+    made("/memories", memory).await;
+    let audits = call(&machine, "GET", "/audit-events", None).await.body;
+    let audit = audits.to_string();
+    let audit = &audit[audit.find("aud-").unwrap()..];
+    let audit = &audit[..audit.find('"').unwrap()];
+    let text = |value: &Value| value.as_str().unwrap().to_string();
+    let (routine, artifact) = (
+        text(&routine["routine"]["id"]),
+        text(&artifact["artifact"]["meta"]["id"]),
+    );
+    let page = include_str!("../../../../docs/cloud-trust-model.md");
+    let rows = page.lines().filter_map(|line| {
+        let (path, rest) = line.strip_prefix("| `GET ")?.split_once("` | ")?;
+        rest.starts_with("Machine |").then_some(path)
+    });
+    let mut named = Vec::new();
+    for row in rows {
+        // These start Apps or read the disk and the net, and know no chat.
+        let elsewhere = [
+            "/harnesses",
+            "/app-usage",
+            "/fs",
+            "/files",
+            "/commands",
+            "/marketplaces",
+            "/github",
+        ];
+        if elsewhere.iter().any(|start| row.starts_with(start)) {
+            continue;
+        }
+        let path = row
+            .replace("/bots/{id}", "/bots/ops-bot")
+            .replace("/routines/{id}", &format!("/routines/{routine}"))
+            .replace("/artifacts/{id}", &format!("/artifacts/{artifact}"))
+            .replace("/explanations/{id}", &format!("/explanations/{audit}"))
+            .replace("{request_id}", &run);
+        if path.contains('{') {
+            continue;
+        }
+        let own = call(&machine, "GET", &path, None).await;
+        if own.raw.contains(&chat) || own.raw.contains(&ran) {
+            named.push(row);
+        }
+        let (_, body) = request("GET", path, Value::Null).await;
+        assert!(!body.contains(&chat), "{row} names the chat: {body}");
+        assert!(!body.contains(&ran), "{row} names the run's chat: {body}");
+    }
+    for row in [
+        "/machines",
+        "/automations",
+        "/routines",
+        "/artifacts",
+        "/artifacts/{id}",
+        "/memories",
+        "/receipts/{request_id}",
+        "/audit-events",
+    ] {
+        assert!(
+            named.contains(&row),
+            "{row} is tried with a chat: {named:?}"
+        );
+    }
 }

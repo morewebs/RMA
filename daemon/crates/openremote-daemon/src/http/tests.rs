@@ -425,33 +425,96 @@ fn an_absent_cursor_is_a_full_replay_and_a_garbage_one_is_invalid() {
     assert!(matches!(after_cursor("after=41x"), Cursor::Invalid));
 }
 
-/// What a peer reads of the bots names only chats it may know of.
+/// Ids to try the filter with: a private chat, a synced one, one that is gone.
+fn three_chats() -> ([String; 3], impl Fn(&str) -> Named) {
+    let ids = [(); 3].map(|()| SessionId::new().to_string());
+    let [private, synced, _] = ids.clone();
+    let chat = move |id: &str| match id {
+        _ if id == private => Named::Private,
+        _ if id == synced => Named::Shown,
+        _ if SessionId::parse(id).is_some() => Named::Unknown,
+        _ => Named::Other,
+    };
+    (ids, chat)
+}
+
+/// What a peer reads of this computer names only chats it may know of.
 #[test]
 fn a_private_chats_id_is_taken_out_wherever_it_stands() {
+    let ([private, synced, gone], chat) = three_chats();
     let mut answer = json!({
         "questions": [
-            {"id": "q-1", "session_id": "private"},
-            {"id": "q-2", "session_id": "synced"},
+            {"id": "q-1", "session_id": private},
+            {"id": "q-2", "session_id": synced},
             {"id": "q-3", "session_id": null},
+            {"id": "q-4", "session_id": gone},
         ],
-        "approval": {"id": "apr-1", "session_id": "private", "summary": "s"},
-        "routine": {"target_session_id": "private", "started_session_id": "synced"},
-        "content": {"rows": [{"session_id": "a visitor's"}]},
+        "rule": {"id": gone, "last_chat": private, "runs": [
+            {"id": gone, "chat": private}, {"id": gone, "chat": gone}, {"chat": synced},
+        ]},
+        "receipt": {"status": "completed", "result": {"id": private, "title": "t"}},
+        "chats": [{"id": private, "title": "t"}, {"id": synced, "mentioned_chats": [private, gone]}],
+        "a_field_of_tomorrow": private,
+        "and_a_list": ["one", private],
+        "by_chat": {private.clone(): 1, synced.clone(): 2},
+        "allowed_chat_ids": ["-100123"],
+        "last_error": format!("no session {private}"),
+        "note": format!("a bot wrote {private}"),
+        "content": {"rows": [{"session_id": private}]},
     });
-    hide_chats(&mut answer, &|id: &str| id == "synced");
+    hide_chats(&mut answer, false, &chat);
     assert_eq!(
         answer,
         json!({
             "questions": [
                 {"id": "q-1"},
-                {"id": "q-2", "session_id": "synced"},
+                {"id": "q-2", "session_id": synced},
                 {"id": "q-3", "session_id": null},
+                {"id": "q-4"},
             ],
-            "approval": {"id": "apr-1", "summary": "s"},
-            "routine": {"started_session_id": "synced"},
-            "content": {"rows": [{"session_id": "a visitor's"}]},
+            "rule": {"id": gone, "runs": [{"id": gone}, {"id": gone}, {"chat": synced}]},
+            "receipt": {"status": "completed"},
+            "chats": [{"id": synced, "mentioned_chats": []}],
+            "and_a_list": ["one"],
+            "by_chat": {synced.clone(): 2},
+            "allowed_chat_ids": ["-100123"],
+            "last_error": "no session private",
+            "note": format!("a bot wrote {private}"),
+            "content": {"rows": [{"session_id": private}]},
         })
     );
+    let mut log = json!({"lines": [format!("Took over from {private}")]});
+    hide_chats(&mut log, true, &chat);
+    assert_eq!(log, json!({"lines": ["Took over from private"]}));
+}
+
+/// A chat that is gone is known only by the name of the field, so every
+/// record a peer reads must name its chats like this.
+#[test]
+fn a_field_that_holds_a_chat_is_known_by_its_name() {
+    for name in [
+        "chat",
+        "last_chat",
+        "chat_id",
+        "session_id",
+        "started_session_id",
+        "target_session_id",
+        "parent_session_id",
+        "rma_session_id",
+        "mentioned_chats",
+    ] {
+        assert!(names_a_chat(name), "{name}");
+    }
+    for name in [
+        "id",
+        "bot_id",
+        "run_id",
+        "chat_title",
+        "sessions_seen",
+        "harness_session_ref",
+    ] {
+        assert!(!names_a_chat(name), "{name}");
+    }
 }
 
 #[test]

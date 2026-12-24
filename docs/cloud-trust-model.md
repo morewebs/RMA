@@ -138,11 +138,11 @@ sessions.
 | `DELETE /mcp-servers/{id}` | Machine | delete an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/enabled` | Machine | enable or disable an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/key` | Machine | acknowledge an MCP server's changed key or fingerprint | - |
-| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets |
+| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets, or learn the id of a private chat a run opened |
 | `POST /automations` | Machine | create or update an automation rule on this machine | - |
 | `DELETE /automations/{id}` | Machine | delete an automation rule on this machine | delete past chats created by the rule |
 | `POST /automations/{id}/enabled` | Machine | enable or disable an automation rule on this machine | - |
-| `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine | start overlapping runs for the same rule |
+| `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine. The chat it opens is private, so the answer is empty | start overlapping runs for the same rule, or learn the new chat's id or anything of its record |
 | `GET /agents/settings` | Machine | read agent delegation limits and settings on this machine | - |
 | `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
 | `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
@@ -186,13 +186,13 @@ sessions.
 | `PUT /bots/{id}/delegation` | Machine | update a bot's peer-bot delegation allowlist | delegate to itself or bypass 3-hop handoff limits |
 | `POST /bots/test-connection` | Machine | run an SSRF-checked connection test against a remote AG-UI endpoint | reach blocked loopback/private hosts or read back secrets |
 | `POST /bots/{id}/stop-handoff` | Machine | cancel an active scratch handoff session for a bot | stop unrelated chats |
-| `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | - |
+| `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | learn the id of a private chat a routine or goal goes to |
 | `POST /routines` | Machine | create a repeating routine on this machine | schedule below the 15-minute cadence floor or exceed the per-user cap |
 | `POST /routines/read` | Machine | parse a natural-language schedule sentence into a draft routine | execute a routine directly |
 | `DELETE /routines/{id}` | Machine | delete a scheduled routine | delete past chats created by the routine |
 | `POST /routines/{id}/pause` | Machine | pause a scheduled routine | - |
 | `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
-| `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks |
+| `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks, or learn the id of a private chat it ran in |
 | `GET /routines/{id}/runs` | Machine | list execution history records for a routine | learn the id of a private chat a run was in |
 | `GET /goals` | Machine | list outcome goals across bots on this machine | - |
 | `POST /goals` | Machine | create a goal for a bot on this machine | mix conflicting ends_when_met and recurring flags |
@@ -235,7 +235,7 @@ sessions.
 | `GET /boundaries` | Machine | list Cedar-style action boundary rules on this machine | - |
 | `PUT /boundaries` | Machine | validate and save Cedar-style action boundary rules | save invalid boundary actions (fail-closed) |
 | `POST /boundaries/translate` | Machine | translate a plain-English boundary description into a draft rule | activate the rule without saving |
-| `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries |
+| `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries, or learn the id of a private chat |
 | `POST /what-if/check` | Machine | simulate layered policy evaluation for a hypothetical action | execute the simulated tool |
 | `GET /what-if/explanations/{id}` | Machine | read a plain-language explanation of one recorded audit event | modify audit history |
 | `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events, or learn the id of a private chat |
@@ -277,7 +277,7 @@ sessions.
 | `GET /push/policy` | Machine | read push notification trigger policy on this machine | - |
 | `PUT /push/policy` | Machine | update push notification trigger policy on this machine | - |
 | `POST /push/test` | Machine | prepare or send an encrypted test push notification on this machine | include plaintext prompt or code content |
-| `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state |
+| `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state, or read a private chat's id or record from the result |
 | `GET /diagnostics` | Machine | read redacted daemon version, schema, counts, and harness availability | read transcripts, paths, or secrets |
 | `POST /state/backup` | Machine | write a timestamped backup of the daemon store inside the daemon's own data folder | write to a caller-chosen path |
 
@@ -477,10 +477,13 @@ chat.
   above, and the answer is 404 rather than 403 so a peer cannot even learn one exists. The note
   channel refuses them too (see One-way notes). The one exception is what a bot asks the owner from a
   private chat: a consented device sees the question or the call in Needs You and can answer it, and
-  the answer goes to that chat. It is not told which chat that is: every Machine answer but a plugin's
-  own leaves out the fields that name a private chat, and the activity and audit logs say `private` in
-  its place (`without_private_chats` in `http.rs`). What a bot itself wrote (its memory, an artifact's
-  content) is not changed, and an audit export can still hold the id of a chat that was deleted.
+  the answer goes to that chat. It is not told which chat that is. In every Machine answer but a
+  plugin's own, a private chat is known by its id, whatever the field is called: the field, list item
+  or key goes, and a private chat's own record goes whole (`without_private_chats` in `http.rs`). Where
+  RMA's own words name one (the activity and audit logs, the cards of calls and questions, receipts,
+  the reason something failed) they say `private` in its place. What a bot itself wrote (its memory, an
+  artifact's content) is not changed. The id of a chat that was deleted is known only by the name of
+  its field (`names_a_chat`), so an audit export can still hold one.
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
   be driven at all (409 `not_a_machine`), except by agents on its own Machine MCP link once its owner
   turns that on. A phone cannot run chats.
