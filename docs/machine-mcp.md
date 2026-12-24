@@ -8,7 +8,7 @@ It is not Cloud MCP. [Cloud MCP](../README.md#e2ee-by-default-opt-in-cloud-mcp) 
 
 ## Set it up
 
-1. In RMA on the computer, open **Settings > Coding Apps > Machine MCP**. Sign in if it asks.
+1. In RMA on the computer, open **Settings > Extensions > Machine MCP**. Sign in if it asks.
 2. Turn on **Let assistants work on this computer**. If your account only allows end-to-end encrypted connections, RMA first tells you what changes and asks.
 3. Copy the link.
 4. Add it to your assistant, sign in to your moreweb account when asked, and allow access.

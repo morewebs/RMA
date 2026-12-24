@@ -2,7 +2,7 @@ import { N_ } from '../../i18n/index.js'
 import { row } from '../settings-registry.js'
 
 export const sections = [
-  { id: 'sounds', label: N_('Sounds'), group: 'preferences', phone: false },
+  { id: 'sounds', label: N_('Sounds'), group: 'notifications', phone: false },
 ]
 
 export const rows = [

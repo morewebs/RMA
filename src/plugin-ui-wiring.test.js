@@ -167,7 +167,7 @@ test('Settings > Extensions > Plugins has its own panel', () => {
   assert.equal(section.group, 'extensions')
   const view = read('SettingsView.jsx')
   assert.match(view, /plugins: PuzzlePiece/)
-  assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{!!query \|\| active !== 'plugins'\}/)
+  assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{off\('plugins'\)\}/)
   assert.match(view, /<PluginSettings onBrowse=\{onBrowsePlugins\} \/>/)
   assert.match(view, /plugins: pluginSettingsList/)
   // A failed load or save reads in the console's own voice.
