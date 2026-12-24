@@ -661,7 +661,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
       )}
       {row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id) && (
         <button type="button" className="mdl-app-link" onClick={onOpenModels}>
-          <span><strong>Models</strong><small>Use a ChatGPT plan or your own server in {row.name}</small></span>
+          <span><strong>Models</strong><small>Use {row.id === 'codex' ? 'a ChatGPT plan or ' : ''}your own server in {row.name}</small></span>
           <CaretRight size={14} aria-hidden="true" />
         </button>
       )}

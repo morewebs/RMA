@@ -435,8 +435,8 @@ export default function ConnectModels({
             <>
               <div className="mdl-connect-body">
                 <div className="mdl-disclosure">
-                  <p>Sign in once in your browser. ChatGPT is then on for Codex, and you choose which other Apps may use it.</p>
-                  <p>Use in every App counts as RMA in ChatGPT, against your plan&apos;s normal limits.</p>
+                  <p>Sign in once in your browser. ChatGPT then works in Codex. Other Apps can&apos;t use it yet.</p>
+                  <p>Use counts as RMA in ChatGPT, against your plan&apos;s normal limits.</p>
                   <ChatGPTUsageLink className="mdl-link" />
                 </div>
                 <p className={planNote?.error ? 'mdl-line-error' : 'mdl-quiet'} role={planNote?.error ? 'alert' : 'status'}>{planNote?.text}</p>

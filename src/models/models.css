@@ -370,6 +370,10 @@
   overflow-wrap: anywhere;
 }
 
+.mdl-outcome > * + .dv-host {
+  margin-top: 16px;
+}
+
 .mdl-link,
 .mdl-disclosure a {
   display: inline-flex;

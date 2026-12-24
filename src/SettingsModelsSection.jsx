@@ -36,7 +36,7 @@ export default function SettingsModelsSection({ hidden, web = false, machineId =
       <header className="stg-head">
         <h2 className="stg-title" id="stg-title-models">Models</h2>
         <p className="stg-lead">
-          Connect a ChatGPT plan or your own server once, then pick its models in any App.
+          Connect your own server once and pick its models in your Apps. A ChatGPT plan works in Codex.
         </p>
       </header>
       {headerSlot}

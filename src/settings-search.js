@@ -64,7 +64,7 @@ const BLURBS = {
   agents: "What a chat's agent may do with other chats: workers, how many, on which apps.",
   'mcp-servers': 'Tools a chat can call.',
   plugins: "Each installed plugin's own settings. A secret stays with this computer.",
-  models: 'A ChatGPT plan or your own server, connected once for every App.',
+  models: 'A ChatGPT plan or your own server, connected once for your Apps.',
   browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
   archived: 'Chats hidden on this computer.',
   confirmations: 'Manage project folders and choose whether to confirm chat moves.',

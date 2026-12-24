@@ -158,7 +158,7 @@ export default function ConnectionRow({
             </ul>
             {plan && (
               <p className="mdl-quiet">
-                Use in every App counts as RMA in ChatGPT, against your plan&apos;s normal limits. <ChatGPTUsageLink className="mdl-link" />
+                Use counts as RMA in ChatGPT, against your plan&apos;s normal limits. <ChatGPTUsageLink className="mdl-link" />
               </p>
             )}
             {readOnly && readOnlyNote && <p className="mdl-quiet">{readOnlyNote}</p>}

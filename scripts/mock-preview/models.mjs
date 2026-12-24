@@ -133,13 +133,11 @@ function serverApps(formats, models, failed) {
   }))
 }
 
+// Like the daemon (WORKS_IN in models/plans.rs): only Codex runs on a plan today.
 function planApps() {
-  const states = {
-    claude: { state: 'translated' }, codex: { state: 'ready' }, opencode: { state: 'ready' }, kilo: { state: 'ready' },
-    pi: { state: 'unsupported', reason: LIMIT },
-    freehand: { state: 'unsupported', reason: 'Not supported yet when Freehand runs in WSL' },
-  }
-  return Object.fromEntries(CHAT_APPS.map(([id]) => [id, { enabled: id === 'codex', is_default: false, ...states[id] }]))
+  return Object.fromEntries(CHAT_APPS.map(([id]) => [id, id === 'codex'
+    ? { enabled: true, is_default: false, state: 'ready' }
+    : { enabled: false, is_default: false, state: 'unsupported', reason: 'Not supported yet' }]))
 }
 
 // A fifth of a second of a quiet tone: enough for a player to accept.
