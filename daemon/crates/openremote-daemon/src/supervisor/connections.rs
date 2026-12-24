@@ -72,13 +72,19 @@ impl Supervisor {
         &self,
         session: &Session,
     ) -> Result<Option<Connection>, SupervisorError> {
-        self.with_store(|s| s.chat_connection(session))
+        let connection = self
+            .with_store(|s| s.chat_connection(session))
             .map_err(|error| match store_error(error) {
                 SupervisorError::NotFound(_) => SupervisorError::Conflict(
                     "The model source of this chat was removed. Choose another model.".into(),
                 ),
                 other => other,
-            })
+            })?;
+        let plan = |found: &Connection| found.kind == ConnectionKind::Chatgpt;
+        if session.executor.is_some() && connection.as_ref().is_some_and(plan) {
+            return Err(SupervisorError::Conflict(LOCAL_ONLY.into()));
+        }
+        Ok(connection)
     }
 
     /// Points one App process of the chat at the connection.
@@ -109,12 +115,14 @@ impl Supervisor {
     }
 
     /// Whether the chat runs on a ChatGPT connection, which stays on this
-    /// computer like the plan chats of an App account.
+    /// computer like the plan chats of an App account. Disconnecting removes
+    /// the connection but not the account, and a new sign-in brings the
+    /// connection back under the same id, so either one counts.
     pub(super) fn on_chatgpt(&self, session: &Session) -> bool {
         session
             .endpoint_id
             .as_deref()
-            .is_some_and(|id| self.is_chatgpt(id))
+            .is_some_and(|id| self.is_chatgpt(id) || self.is_plan_account(id))
     }
 
     /// The source and the App account of a new chat that may be on a ChatGPT
@@ -345,6 +353,12 @@ impl Upstreams for Sources {
                 return binding::server_target(&connection, key.as_ref(), access.speaks.path())
                     .map_err(refused);
             }
+            let synced = SessionId::parse(&access.chat)
+                .and_then(|id| supervisor.session(&id).ok())
+                .is_some_and(|chat| chat.executor.is_some());
+            if synced {
+                return Err(refused(LOCAL_ONLY.into()));
+            }
             if !supervisor.sharing_on() {
                 return Err(refused(sharing_off(&access.app).into()));
             }
@@ -387,6 +401,8 @@ mod tests {
             models: Vec::new(),
             apps: [("codex".to_string(), on.clone()), ("pi".to_string(), on)].into(),
             last_check: None,
+            tool_formats: Vec::new(),
+            address_from_peer: false,
             created_at: 0,
             updated_at: 0,
         }
@@ -427,6 +443,47 @@ mod tests {
             .bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"))
             .unwrap();
         assert!(bound.grant.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_plan_chat_stays_here_while_its_account_is_disconnected() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = "3f2b0c0e-1111-4222-8333-444455556666";
+        let plans = dir.path().join("app-accounts/codex/chatgpt-plan");
+        std::fs::create_dir_all(&plans).unwrap();
+        std::fs::write(plans.join(format!("{account}.session")), "{}").unwrap();
+        let supervisor = supervisor(dir.path(), true);
+        let connection = Connection {
+            id: account.into(),
+            ..plan()
+        };
+        let connect = || supervisor.with_store(|s| s.put_connection(connection.clone(), None));
+        connect().unwrap();
+        let id = SessionId::new();
+        let mut chat: Session = serde_json::from_value(serde_json::json!({
+            "id": id, "harness": "codex", "status": "idle",
+            "endpoint_id": account, "created_at": 0, "updated_at": 0,
+        }))
+        .unwrap();
+        let created = EventPayload::SessionCreated {
+            session: chat.clone(),
+        };
+        supervisor.emit_all(&id, vec![created]).unwrap();
+
+        let me = openremote_core::DeviceId::new();
+        assert!(supervisor.sync_session(&id, me).is_err());
+        supervisor
+            .with_store(|s| s.remove_connection(account))
+            .unwrap();
+        assert!(supervisor.sync_session(&id, me).is_err());
+        assert!(supervisor.session(&id).unwrap().executor.is_none());
+
+        // One that is on Cloud all the same never runs on the plan again.
+        connect().unwrap();
+        assert!(supervisor.chat_connection(&chat).unwrap().is_some());
+        chat.executor = Some(me);
+        let refused = supervisor.chat_connection(&chat).unwrap_err();
+        assert!(refused.to_string().contains("locally"), "{refused}");
     }
 
     #[tokio::test]

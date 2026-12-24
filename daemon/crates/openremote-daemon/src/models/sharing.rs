@@ -41,7 +41,9 @@ pub(crate) struct SharingView {
 pub(crate) struct Sharing {
     path: PathBuf,
     source: String,
-    known: StdMutex<Known>,
+    /// None while the saved state is there but cannot be read. Sharing is off
+    /// then: it may hold an off that nobody took back.
+    known: StdMutex<Option<Known>>,
     tried_at: StdMutex<i64>,
 }
 
@@ -52,10 +54,13 @@ impl Sharing {
 
     fn with_source(data_dir: &Path, source: String) -> Self {
         let path = data_dir.join("model-sharing.json");
-        let known = std::fs::read(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default();
+        let known = read_saved(&path);
+        if known.is_none() {
+            eprintln!(
+                "warning: {} can't be read, so ChatGPT sharing is off until it can",
+                path.display()
+            );
+        }
         Self {
             path,
             source,
@@ -64,9 +69,18 @@ impl Sharing {
         }
     }
 
+    /// The saved state, read again if it could not be read before.
+    fn known(&self) -> Option<Known> {
+        let mut known = lock_recovering(&self.known);
+        if known.is_none() {
+            *known = read_saved(&self.path);
+        }
+        known.clone()
+    }
+
     pub fn on(&self) -> bool {
-        let known = lock_recovering(&self.known);
-        !known.local_off && !known.remote_off
+        self.known()
+            .is_some_and(|known| !known.local_off && !known.remote_off)
     }
 
     pub fn view(&self) -> SharingView {
@@ -83,11 +97,15 @@ impl Sharing {
     }
 
     async fn refresh_at(&self, http: &Http, now: i64) -> bool {
+        // Writing over a state nobody could read would lose a local off.
+        let Some(saved) = self.known() else {
+            return false;
+        };
         // A clock that was set back must not stop the reading for good.
         let recent = |at: i64, span: i64| at <= now && now - at < span;
         {
             let mut tried = lock_recovering(&self.tried_at);
-            if recent(lock_recovering(&self.known).read_at, DAY_MS) || recent(*tried, RETRY_MS) {
+            if recent(saved.read_at, DAY_MS) || recent(*tried, RETRY_MS) {
                 return false;
             }
             *tried = now;
@@ -106,7 +124,8 @@ impl Sharing {
         };
         let before = self.on();
         {
-            let mut known = lock_recovering(&self.known);
+            let mut guard = lock_recovering(&self.known);
+            let known = guard.get_or_insert(saved);
             known.remote_off = !shared;
             known.read_at = now;
             let saved = serde_json::to_vec(&*known)
@@ -117,6 +136,16 @@ impl Sharing {
             }
         }
         before != self.on()
+    }
+}
+
+/// What this machine saved, or the starting state when it saved nothing yet.
+/// None when there is something that cannot be read.
+fn read_saved(path: &Path) -> Option<Known> {
+    match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Known::default()),
+        Err(_) => None,
     }
 }
 
@@ -175,6 +204,29 @@ mod tests {
         // The server is gone now.
         assert!(!sharing.refresh_at(&http, 6 * DAY_MS).await);
         assert!(sharing.on());
+    }
+
+    #[tokio::test]
+    async fn a_saved_state_nobody_can_read_counts_as_off_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model-sharing.json");
+        // A folder in its place can't be read, like a file another program holds.
+        std::fs::create_dir(&path).unwrap();
+        let url = serve(&[r#"{"chatgpt_sharing": true}"#]).await;
+        let sharing = Sharing::with_source(dir.path(), url);
+        assert!(!sharing.on());
+        assert!(!sharing.refresh_at(&Http::new(), DAY_MS).await);
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "{ damaged").unwrap();
+        assert!(!sharing.on());
+        assert!(!sharing.refresh_at(&Http::new(), DAY_MS).await);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ damaged");
+        // Readable again, it says what it said before.
+        std::fs::write(&path, r#"{"local_off": true}"#).unwrap();
+        assert!(!sharing.refresh_at(&Http::new(), DAY_MS).await);
+        assert!(!sharing.on());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("true"));
     }
 
     #[tokio::test]
