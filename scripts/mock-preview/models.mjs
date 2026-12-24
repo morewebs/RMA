@@ -183,7 +183,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (scenario !== 'models') return
     moves.push({ plugin: 'dictation', address: '127.0.0.1:8080', model: 'whisper-1', has_key: true })
     accounts.push({ id: 'chatgpt-personal', label: 'alex@example.test', status: 'ready', auth_kind: 'chatgpt_plan' })
-    addPlan(accounts[1], now - 6 * day)
+    addPlan(accounts.at(-1), now - 6 * day)
     const mine = server('my-server', 'My server', 'http://localhost:4000/v1', ['messages', 'chat'], SERVER_MODELS, now - 3 * day)
     // Every App state a row can show, on connections a person might have.
     mine.apps.pi.is_default = true

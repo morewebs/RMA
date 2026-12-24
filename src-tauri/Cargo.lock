@@ -3356,6 +3356,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3378,6 +3379,7 @@ dependencies = [
  "openremote-cloud",
  "openremote-codex",
  "openremote-core",
+ "openremote-gateway",
  "openremote-grok",
  "openremote-harness",
  "openremote-machine",
@@ -3403,6 +3405,19 @@ dependencies = [
  "wasmi",
  "windows-sys 0.61.2",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "openremote-gateway"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "reqwest 0.12.28",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

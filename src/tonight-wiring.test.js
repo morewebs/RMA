@@ -37,7 +37,7 @@ test('pointing the console at another daemon clears the chat list, and the beat 
   }
   assert.match(reset, /setBootSettled\(false\)/, 'and a new daemon means a new boot')
   assert.match(console_, /if \(!api\.ready \|\| !bootSettled\) return undefined/, 'the beat waits for the boot')
-  assert.match(console_, /\}, \[api, stillCurrent, bootSettled\]\)/, 'and restarts when it settles')
+  assert.match(console_, /\}, \[api, stillCurrent, bootSettled, connectionsChanged\]\)/, 'and restarts when it settles')
   // The boot settles both ways: a failed boot is when the beat is needed.
   assert.equal((console_.match(/setBootSettled\(true\)/g) || []).length, 2, 'connected, and failed')
 })

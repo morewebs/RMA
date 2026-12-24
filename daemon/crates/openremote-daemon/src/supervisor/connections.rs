@@ -299,7 +299,7 @@ impl Supervisor {
             let mut models = connection.models.iter();
             models.position(|known| known.id == *model && !known.tested)
         };
-        let waits = self.with_store(|s| s.connection(source).ok().and_then(&untested).is_some());
+        let waits = self.with_store(|s| s.connection(source).ok().and_then(untested).is_some());
         if !waits || !self.has_reply(id) {
             return;
         }

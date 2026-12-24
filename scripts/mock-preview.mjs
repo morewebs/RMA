@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
@@ -31,9 +32,13 @@ function previewSignIn(code, id) {
 // preview would rewrite the files the first one is serving.
 const cacheKey = createHash('sha256').update(`${process.cwd()}:${port}`).digest('hex').slice(0, 12)
 
+// The shared node_modules can be a link to another checkout. Vite serves files
+// by their real path, so fonts there need that folder allowed.
+const allow = [process.cwd(), realpathSync('node_modules')]
+
 const server = await createServer({
   cacheDir: join(tmpdir(), `rma-mock-preview-${cacheKey}`),
-  server: { host: '127.0.0.1', port, strictPort: true },
+  server: { host: '127.0.0.1', port, strictPort: true, fs: { allow } },
   plugins: [{
     name: 'openremote-mock-preview',
     enforce: 'pre',

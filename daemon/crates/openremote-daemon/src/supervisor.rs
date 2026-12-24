@@ -5573,7 +5573,7 @@ impl Supervisor {
                 // fold it into the session and tell the console. A repeat
                 // of what the session already says is not an event.
                 let noted = self.with_store(|s| {
-                    let model = Some(model).filter(|_| s.session(id).is_ok_and(takes_model_word));
+                    let model = s.session(id).is_ok_and(takes_model_word).then_some(model);
                     s.note_session(id, None, model, None)
                 })?;
                 if noted {

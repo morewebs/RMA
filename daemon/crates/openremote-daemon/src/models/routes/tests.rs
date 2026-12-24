@@ -297,21 +297,22 @@ async fn dictations_server_moves_once_after_a_click_and_only_after_its_update() 
     assert_eq!(moved, again);
 
     let made = moved["connection"]["id"].as_str().unwrap().to_string();
-    let store = lock_recovering(&app.store);
-    assert_eq!(store.connections().len(), 1);
-    let connection = store.connection(&made).unwrap();
-    // It answered below exactly this address, so no /v1 is added.
-    let root = ApiRoot::saved(connection.base_url.as_deref().unwrap()).unwrap();
-    assert_eq!(root.with_v1(), "http://127.0.0.1:8080");
-    let on = |used: &AppUse| used.enabled;
-    assert!(!connection.apps.values().any(on), "a key reaches no App");
-    let key = store.connection_key(&made).unwrap().unwrap();
-    assert_eq!(key.expose_secret(), "sk-dictation");
-    let chosen = store.resolve_model_default(ModelType::SpeechToText, Some(id));
-    assert_eq!(chosen.unwrap().unwrap().1, "whisper-large");
-    let others = store.resolve_model_default(ModelType::SpeechToText, None);
-    assert!(others.unwrap().is_none(), "only Dictation was moved");
-    drop(store);
+    {
+        let store = lock_recovering(&app.store);
+        assert_eq!(store.connections().len(), 1);
+        let connection = store.connection(&made).unwrap();
+        // It answered below exactly this address, so no /v1 is added.
+        let root = ApiRoot::saved(connection.base_url.as_deref().unwrap()).unwrap();
+        assert_eq!(root.with_v1(), "http://127.0.0.1:8080");
+        let on = |used: &AppUse| used.enabled;
+        assert!(!connection.apps.values().any(on), "a key reaches no App");
+        let key = store.connection_key(&made).unwrap().unwrap();
+        assert_eq!(key.expose_secret(), "sk-dictation");
+        let chosen = store.resolve_model_default(ModelType::SpeechToText, Some(id));
+        assert_eq!(chosen.unwrap().unwrap().1, "whisper-large");
+        let others = store.resolve_model_default(ModelType::SpeechToText, None);
+        assert!(others.unwrap().is_none(), "only Dictation was moved");
+    }
 
     assert_eq!(
         Value::Object(app.plugin_runtime.settings.load(id)),
