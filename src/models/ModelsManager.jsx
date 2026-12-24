@@ -159,7 +159,10 @@ export default function ModelsManager({
     if (oneId) {
       oneRef.current?.focus({ preventScroll: true })
       const page = pageRef.current
-      ;(page?.closest('.stg-section') ?? page)?.scrollIntoView({ block: 'start' })
+      // The web console scrolls a panel around the one Settings has.
+      const panels = [page?.closest('.stg-panel'), page?.closest('.wst-content')].filter(Boolean)
+      if (panels.length) for (const panel of panels) panel.scrollTop = 0
+      else page?.scrollIntoView({ block: 'start' })
     } else if (leftFrom.current) {
       // Back where they were in the list.
       pageRef.current?.querySelector(`[data-connection="${CSS.escape(leftFrom.current)}"]`)?.focus()
@@ -173,6 +176,8 @@ export default function ModelsManager({
     if (pending) return
     setPending(key)
     setProblem(null)
+    // A result from before the change no longer describes it.
+    setTesting((now) => now?.done ? null : now)
     try {
       const saved = await api.updateConnection(id, body)
       if (saved?.id) applyConnection(deviceId, saved)

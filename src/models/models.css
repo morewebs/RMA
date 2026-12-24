@@ -198,8 +198,15 @@
   overflow-wrap: anywhere;
 }
 
-.mdl-one-head .dv-act {
+.mdl-one-start {
+  display: flex;
   flex: none;
+  gap: 8px;
+}
+
+.mdl-one-head p > svg {
+  margin-right: 6px;
+  vertical-align: -2px;
 }
 
 .mdl-one > .mdl-notice {

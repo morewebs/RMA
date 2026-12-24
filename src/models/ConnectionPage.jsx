@@ -1,7 +1,7 @@
 // One ChatGPT plan or server, on a page of its own: what is wrong with it if
 // anything is, its models, the Apps that list it, and what can be done to it.
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowClockwise, CaretDown, CaretLeft, Check, Warning } from '@phosphor-icons/react'
 import { HarnessMark } from '../brand-marks.jsx'
 import { ModelMark } from '../model-marks.jsx'
@@ -66,26 +66,43 @@ export default function ConnectionPage({
     else onAction(trouble.action)
   }
 
+  // What failed may have been pressed further down the page.
+  const errorRef = useRef(null)
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [error])
+
   return (
     <div className="mdl-one">
       <button type="button" className="mdl-back-link" onClick={onBack}><CaretLeft size={13} weight="bold" aria-hidden="true" />All models</button>
       <header className="mdl-one-head">
         <div>
           <h3 className="pv" ref={headingRef} tabIndex={-1}>{connection.name}</h3>
-          <p className="mdl-quiet pv">{connectionDetail(connection)}</p>
+          {/* A working source's test speaks in this line, so nothing below it moves. */}
+          <p className={`mdl-quiet${testing && !trouble ? '' : ' pv'}`} role="status">
+            {testing && !trouble ? <TestLine testing={testing} /> : connectionDetail(connection)}
+          </p>
         </div>
-        {onStart && !trouble && <button type="button" className="dv-act dv-apps-primary" onClick={onStart}>New chat</button>}
+        {!trouble && (
+          <div className="mdl-one-start">
+            {!readOnly && <button type="button" className="dv-act" title="Sends up to two short test messages" aria-disabled={Boolean(testing && !testing.done) || undefined} onClick={() => { if (!testing || testing.done) onTest() }}>Test</button>}
+            {onStart && <button type="button" className="dv-act dv-apps-primary" onClick={onStart}>New chat</button>}
+          </div>
+        )}
       </header>
 
-      {error && <p className="mdl-line-error" role="alert">{error}</p>}
+      {error && <p className="mdl-line-error" role="alert" ref={errorRef}>{error}</p>}
       {readOnlyNote && <p className="mdl-quiet">{readOnlyNote}</p>}
-      {(trouble || testing) && (
+      {trouble && (
         <div className="mdl-notice" data-tone={testing ? undefined : trouble.tone} role="status">
           <p>
             <strong>
-              {testing ? testing.done ? <Check size={14} weight="bold" aria-hidden="true" /> : <ArrowClockwise size={14} className="dv-spin" aria-hidden="true" />
-                : trouble.tone === 'warn' && <Warning size={14} weight="fill" aria-hidden="true" />}
-              {testing?.text ?? trouble.text}
+              {testing ? <TestLine testing={testing} /> : (
+                <>
+                  {trouble.tone === 'warn' && <Warning size={14} weight="fill" aria-hidden="true" />}
+                  {trouble.text}
+                </>
+              )}
             </strong>
             {!testing && trouble.detail && <span>{trouble.detail}</span>}
           </p>
@@ -151,12 +168,20 @@ export default function ConnectionPage({
           <button type="button" className="dv-act" onClick={() => onAction('rename')}>Rename</button>
           {!plan && <button type="button" className="dv-act" onClick={() => onAction('key')}>{connection.has_key ? 'Replace key' : 'Add a key'}</button>}
           {plan && canSignIn && trouble?.action !== 'signin' && <button type="button" className="dv-act" onClick={() => onAction('signin')}>Sign in again</button>}
-          {!trouble && <button type="button" className="dv-act" title="Sends up to two short test messages" disabled={Boolean(testing && !testing.done)} onClick={() => onTest()}>Test</button>}
-          {!off && <button type="button" className="dv-act" aria-disabled={pending === 'enabled' || undefined} onClick={() => onAction('enabled')}>Turn off</button>}
+          <button type="button" className="dv-act" aria-disabled={pending === 'enabled' || undefined} onClick={() => onAction('enabled')}>{off ? 'Turn on' : 'Turn off'}</button>
           <button type="button" className="dv-act mdl-remove" onClick={() => onAction('remove')}>Remove</button>
         </div>
       )}
     </div>
+  )
+}
+
+function TestLine({ testing }) {
+  return (
+    <>
+      {testing.done ? <Check size={14} weight="bold" aria-hidden="true" /> : <ArrowClockwise size={14} className="dv-spin" aria-hidden="true" />}
+      {testing.text}
+    </>
   )
 }
 
