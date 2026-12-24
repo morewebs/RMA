@@ -443,13 +443,14 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | Team lead (has workers, no browser) | 3,725 | 1,164 | 547 | 1,409 |
 | Worker (reports up, no browser) | - | 345 | 286 | - |
 | Worker with sibling messaging | - | 535 | 613 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 1,514 | 2,314 |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,517 | 2,314 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
-All but the plugin row were computed from the source, counted as the test
-counts. The bot row is every tool such a chat lists: the 547 of a plain chat
-and 967 for the bot's own 16 and `rma_tool_schema`. Before its
-long tools were listed in short and the wording was tightened, it was 2,247.
+The compact columns are what the test printed on GitHub on 2026-12-24. The
+classic column and the last bot figure were computed from the source, counted
+as the test counts. The bot row is every tool such a chat lists: the 547 of a plain chat
+and 970 for the bot's own 16 and `rma_tool_schema`. Before its
+long tools were listed in short and the wording was tightened, it was 2,246.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,245
 tokens (its five entry tools, in full) out of the 2,761 its RMA server lists;

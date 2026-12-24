@@ -84,7 +84,7 @@ as its user, without a sandbox. It is off until somebody turns it on at that
 computer, for that computer only. Calls pass through moreweb's server, readable
 in transit and not stored. See [`docs/machine-mcp.md`](docs/machine-mcp.md).
 
-The full route-by-route model (248 rows, enforced by `peer_gate`) is in
+The full route-by-route model (250 rows, enforced by `peer_gate`) is in
 [`docs/cloud-trust-model.md`](docs/cloud-trust-model.md). A report that
 *exceeds* one of those limits - a peer answering an approval it should not, a
 plugin reading an inherited secret, a chat surviving where it should not - is
