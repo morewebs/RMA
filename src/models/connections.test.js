@@ -1,26 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  ACTION_WORDS,
   appRows,
   appStateWords,
   claudeIsBestEffort,
   connectionDetail,
   connectionFailure,
-  connectionSummary,
+  connectionTrouble,
   failureCopy,
+  hasVoice,
   modelFacts,
   modelGroups,
+  modelNames,
   needsChatGptDisclosure,
+  openingModel,
   planAccountName,
   readChoiceId,
   hitPlanLimit,
   modelsToCome,
   sourceRepair,
-  startChoices,
   unfinishedPlanAccount,
+  usableApps,
   voiceChoices,
   voiceOnly,
-  worksInLabel,
 } from './connections.js'
 
 const server = (extra = {}) => ({
@@ -46,7 +49,7 @@ const chatgpt = (apps) => ({
 
 test('an App state is one plain sentence, with the daemon reason when it has one', () => {
   assert.equal(appStateWords({ state: 'ready' }), 'Ready')
-  assert.equal(appStateWords({ state: 'translated' }), 'Ready, RMA translates')
+  assert.equal(appStateWords({ state: 'translated' }), 'Ready')
   assert.equal(appStateWords({ state: 'untested' }), 'Not tested yet')
   assert.equal(appStateWords({ state: 'failed', reason: 'No tools' }), 'No tools')
   assert.equal(appStateWords({ state: 'unsupported' }), 'Not supported yet')
@@ -59,24 +62,46 @@ test('Apps keep one order, and one that is not installed is left out', () => {
   assert.deepEqual(appRows(server(), { apps }).map((row) => row.id), ['claude', 'codex'])
 })
 
-test('only an App that is on and works is counted', () => {
-  assert.equal(worksInLabel(appRows(server())), 'Works in 2 Apps')
-  assert.equal(worksInLabel(appRows(server({ apps: { claude: { enabled: true, state: 'ready' } } }))), 'Works in 1 App')
-  assert.equal(worksInLabel(appRows(server({ apps: { claude: { enabled: true, state: 'failed' } } }))), 'Not on in any App')
+test('a row names its models and the Apps they work in', () => {
+  const many = Array.from({ length: 12 }, (_, n) => ({ id: `m${n}`, type: 'chat' }))
+  assert.equal(modelNames(server({ models: many })), 'm0, m1, m2 and 9 more')
+  assert.equal(modelNames(server({ models: many.slice(0, 4) })), 'm0, m1, m2, m3', 'one more is named, not counted')
+  assert.equal(modelNames(server()), 'qwen-coder')
+  assert.equal(modelNames(server(), 'speech_to_text'), 'whisper-1')
+  assert.deepEqual(usableApps(server()).map((app) => app.id), ['claude', 'opencode'])
+  // One that only waits for a test can be tried.
+  assert.deepEqual(usableApps(server({ apps: { pi: { enabled: true, state: 'untested' } } })).map((app) => app.id), ['pi'])
+  assert.deepEqual(usableApps(server({ enabled: false })), [])
+  assert.deepEqual(usableApps(server({ last_check: { ok: false, failed_step: 'reach' } })), [])
 })
 
-test('a closed row says how much works, or that something is wrong', () => {
-  assert.equal(connectionSummary(server()).text, '2 models, 2 Apps')
-  assert.equal(connectionSummary(server({ enabled: false })).text, 'Off')
-  assert.deepEqual(connectionSummary(server({ last_check: { ok: false, failed_step: 'reach' } })), { text: 'Needs attention', tone: 'warn' })
-  assert.equal(connectionSummary(chatgpt({ codex: { enabled: true, state: 'ready' } })).text, 'Works in 1 App')
-  assert.equal(connectionSummary(server({ models: [{ id: 'whisper-1', type: 'speech_to_text' }] })).text, '1 voice model')
+test('a row that cannot be used says why and offers one action', () => {
+  const trouble = (extra) => {
+    const found = connectionTrouble(server(extra))
+    return found && [found.text, found.action]
+  }
+  assert.equal(trouble({}), null)
+  assert.deepEqual(trouble({ enabled: false }), ['Turned off', 'enabled'])
+  assert.deepEqual(trouble({ last_check: { ok: false, failed_step: 'reach' } }), ["My server isn't answering.", 'retry'])
+  assert.deepEqual(trouble({ last_check: { ok: false, failed_step: 'key' } }), ['My server refused the key.', 'key'])
+  assert.deepEqual(trouble({ models: [] }), ['Test it to see its models.', 'test'])
+  assert.deepEqual(trouble({ apps: { claude: { enabled: false, state: 'ready' } } }), ['Not turned on in any App.', 'apps'])
+  // Voice models serve plugins, so having no App is not a problem.
+  assert.equal(trouble({ models: [{ id: 'whisper-1', type: 'speech_to_text' }], apps: {} }), null)
+  assert.deepEqual(connectionTrouble(chatgpt({})).action, null, 'a plan is still finding its models')
+  for (const action of ['enabled', 'retry', 'key', 'signin', 'test', 'apps']) assert.ok(ACTION_WORDS[action], action)
 })
 
-test('an App that waits for a test is counted apart', () => {
-  const waits = { enabled: true, state: 'untested' }
-  assert.equal(connectionSummary(server({ apps: { claude: waits } })).text, '2 models, 1 App not tested yet')
-  assert.equal(connectionSummary(server({ apps: { claude: waits, pi: { enabled: true, state: 'ready' } } })).text, '2 models, 1 App, 1 not tested yet')
+test('a chat started from a row opens on a model that was tested', () => {
+  assert.equal(openingModel(server({ models: [{ id: 'v', type: 'speech_to_text' }, { id: 'a' }, { id: 'b', tested: true, tools: true }] })), 'b')
+  assert.equal(openingModel(server({ models: [{ id: 'a' }, { id: 'b', tested: true, tools: false }] })), 'a')
+  assert.equal(openingModel(server({ models: [] })), null)
+})
+
+test('a server with chat and voice models belongs on both pages', () => {
+  assert.equal(hasVoice(server()), true)
+  assert.equal(voiceOnly(server()), false)
+  assert.equal(hasVoice(server({ models: [{ id: 'm' }] })), false)
 })
 
 test('a connection without models says whether they are coming', () => {
@@ -86,7 +111,6 @@ test('a connection without models says whether they are coming', () => {
   assert.equal(modelsToCome(server({ models: [] })), 'untested')
   assert.equal(modelsToCome(server({ models: [], last_check: { ok: true } })), null)
   assert.equal(modelsToCome(server()), null)
-  assert.equal(connectionSummary(server({ models: [] })).text, 'Not tested yet')
 })
 
 test('a chat offers what puts its source right', () => {
@@ -149,7 +173,7 @@ test('with sharing off, Codex stays and the others say where to sign in', () => 
   assert.equal(by.opencode.canTurnOn, false)
   assert.equal(by.opencode.text, 'Sign in to ChatGPT inside OpenCode')
   assert.equal(by.claude.text, 'Not available with ChatGPT right now')
-  assert.equal(worksInLabel(rows), 'Works in 1 App')
+  assert.deepEqual(rows.filter((row) => row.enabled && row.works).map((row) => row.id), ['codex'])
 })
 
 test('models are grouped by type and searched by name', () => {
@@ -158,10 +182,11 @@ test('models are grouped by type and searched by name', () => {
   assert.deepEqual(modelGroups(null), [])
 })
 
-test('an unknown context size is said, never guessed', () => {
-  assert.equal(modelFacts({ id: 'a', type: 'chat', tested: true, context: 131072 }), 'Tested · 131K context')
-  assert.equal(modelFacts({ id: 'a', type: 'chat', context: 1000000, images: true }), 'Not tested yet · 1M context · Images')
-  assert.match(modelFacts({ id: 'a', type: 'chat' }), /Context size unknown/)
+test('only what is known about a model is said', () => {
+  assert.equal(modelFacts({ id: 'a', type: 'chat', tested: true, context: 131072 }), '131K context')
+  assert.equal(modelFacts({ id: 'a', type: 'chat', context: 1000000, images: true }), '1M context · Images')
+  assert.equal(modelFacts({ id: 'a', type: 'chat' }), '')
+  assert.equal(modelFacts({ id: 'a', type: 'chat', tools: false }), 'Can chat but not edit files')
 })
 
 test('Claude Code is best effort only when it would run another maker', () => {
@@ -200,21 +225,6 @@ test('a cancelled ChatGPT sign-in is picked up again instead of adding an accoun
   assert.equal(unfinishedPlanAccount(accounts, [{ id: 'c' }]), null)
   assert.equal(planAccountName(accounts), 'ChatGPT 3')
   assert.equal(planAccountName([]), 'ChatGPT')
-})
-
-test('new chats can start on a server that works, never on a ChatGPT plan', () => {
-  const plan = chatgpt({ claude: { enabled: true, state: 'ready' } })
-  const choices = startChoices([plan, server()], 'claude', 'Claude Code')
-  assert.deepEqual(choices.rows.map((row) => row.id), ['app', 's1'])
-  assert.equal(choices.selected.id, 'app')
-  // Off for Codex, so it is not offered there.
-  assert.deepEqual(startChoices([server()], 'codex', 'Codex').rows.map((row) => row.id), ['app'])
-  // One that only waits for a test can be chosen, and says so.
-  const waiting = startChoices([server({ apps: { claude: { enabled: true, state: 'untested' } } })], 'claude', 'Claude Code')
-  assert.equal(waiting.rows[1].detail, 'Not tested yet')
-  // A default that broke stays visible, so it can be changed.
-  const broken = server({ enabled: false, apps: { claude: { enabled: true, state: 'failed', is_default: true } } })
-  assert.equal(startChoices([broken], 'claude', 'Claude Code').selected.id, 's1')
 })
 
 test('a server with only voice models is told apart from one with none', () => {

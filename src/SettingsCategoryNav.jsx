@@ -3,7 +3,7 @@ import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 const compactLabels = {
   'new-tasks': 'Defaults', archived: 'Archived',
   startup: 'Startup', keyboard: 'Shortcuts',
-  models: 'Endpoints', agents: 'Agents', 'mcp-servers': 'MCP', plugins: 'Plugins',
+  agents: 'Agents', 'mcp-servers': 'MCP', plugins: 'Plugins',
 }
 
 export function SettingsCategoryNav({

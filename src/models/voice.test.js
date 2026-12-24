@@ -49,14 +49,14 @@ test('a server connected for a plugin is chosen only where nothing was', async (
   assert.equal(chosen.set.length, 0)
 })
 
-test('the Apps window opens on Models only for a plugin that asked', async () => {
+test('the window opens on Voice only for a plugin that asked', async () => {
   const api = fakeApi()
   let reads = 0
   const deps = { api, refreshConnections: async () => { reads += 1 } }
   assert.deepEqual(voiceWindow(true, deps), {})
   assert.deepEqual(voiceWindow(false, deps), {})
   const props = voiceWindow({ kind: KIND, connect: true }, deps)
-  assert.equal(props.initialTab, 'models')
+  assert.equal(props.initialTab, 'voice')
   assert.equal(props.initialConnect, true)
   await props.onConnected(whisper())
   assert.equal(reads, 1)
@@ -64,7 +64,7 @@ test('the Apps window opens on Models only for a plugin that asked', async () =>
 
 test('the offer names the server, the model, and who could use the key', () => {
   const words = moveWords({ address: '127.0.0.1:8080', model: 'whisper-1', has_key: true }, 'Dictation')
-  assert.equal(words.title, 'Move your Dictation server to Models')
+  assert.equal(words.title, 'Dictation has a voice server of its own')
   assert.match(words.detail, /127\.0\.0\.1:8080/)
   assert.match(words.detail, /and its key too/)
   assert.doesNotMatch(moveWords({ address: 'h', model: 'm' }, 'Dictation').detail, /key/)

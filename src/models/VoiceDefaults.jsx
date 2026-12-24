@@ -1,20 +1,18 @@
-// What RMA uses when nobody picks: a voice model for each job, and, folded
-// away, where new chats of each App start.
+// Which model writes down what you say, and which one reads aloud.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, Warning } from '@phosphor-icons/react'
-import { HarnessMark } from '../brand-marks.jsx'
+import { CaretDown, Warning } from '@phosphor-icons/react'
 import PickerMenu from '../PickerMenu.jsx'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
 import { errorCopy } from '../error-copy.js'
 import { newRequestId } from '../api/daemon.js'
 import { displayName } from '../plugin-runtime.js'
-import { appRows, readChoiceId, startChoices, voiceChoices } from './connections.js'
+import { readChoiceId, voiceChoices } from './connections.js'
 import { moveWords } from './voice.js'
 
 const KINDS = [
-  { id: 'speech_to_text', name: 'Speech to text' },
-  { id: 'text_to_speech', name: 'Text to speech' },
+  { id: 'speech_to_text', name: 'Speech to text', detail: 'Writes down what you say.' },
+  { id: 'text_to_speech', name: 'Text to speech', detail: 'Reads text aloud.' },
 ]
 const NOT_SET = 'not-set'
 
@@ -22,7 +20,7 @@ const NOT_SET = 'not-set'
  * `canMove` is true on the computer the servers belong to: only there can a
  * voice server leave a plugin's own settings. `onMoved` runs after one did.
  */
-export default function VoiceDefaults({ api, connections, apps, plugins = null, onConnect = null, onStart, canMove = false, onMoved = null }) {
+export default function VoiceDefaults({ api, connections, plugins = null, onConnect = null, canMove = false, onMoved = null }) {
   const menus = useAnchoredPicker('model-default')
   const [defaults, setDefaults] = useState(null)
   const [error, setError] = useState(null)
@@ -69,6 +67,7 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
         key={key}
         id={key}
         label={label}
+        detail={plugin ? null : kind.detail}
         value={value}
         source={defaults ? selected?.detail : null}
         warn={Boolean(selected?.disabled)}
@@ -91,7 +90,7 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
           {...menus.menu}
           footer={onConnect && (
             <button type="button" onClick={() => { menus.close(); onConnect() }}>
-              {rows.length ? 'Connect models' : 'Connect a server with voice models'}
+              Connect a voice server
             </button>
           )}
         />
@@ -103,11 +102,8 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
   const pluginRows = Object.entries(defaults?.plugins ?? {}).flatMap(([plugin, choices]) =>
     KINDS.filter((kind) => choices?.[kind.id]).map((kind) => voiceRow(kind, plugin)))
 
-  const startRows = startApps(connections, apps)
-
   return (
-    <section className="mdl-defaults" aria-label="Defaults">
-      <h3>Defaults</h3>
+    <section className="mdl-defaults" aria-label="Voice models in use">
       <div className="mdl-default-list">
         {KINDS.map((kind) => voiceRow(kind))}
         {pluginRows}
@@ -117,42 +113,6 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
           <p>{error}</p>
           <button type="button" className="dv-act" onClick={() => setRevision((n) => n + 1)}>Try again</button>
         </div>
-      )}
-      {startRows.length > 0 && (
-        <details className="dv-install-more">
-          <summary><CaretRight size={12} aria-hidden="true" />Where new chats start</summary>
-          <div className="mdl-default-list">
-            {startRows.map((app) => {
-              const key = `start:${app.id}`
-              const { rows, selected } = startChoices(connections, app.id, app.name)
-              return (
-                <DefaultRow
-                  key={key}
-                  id={key}
-                  label={app.name}
-                  mark={<HarnessMark harness={app.id} size={16} />}
-                  value={selected.name}
-                  source={selected.detail}
-                  warn={Boolean(selected.detail)}
-                  busy={saving === key}
-                  menus={menus}
-                >
-                  <PickerMenu
-                    label="Model source"
-                    hideSearch={rows.length < 8}
-                    items={rows}
-                    selectedId={selected.id}
-                    onChoose={(id) => {
-                      menus.close()
-                      if (id !== selected.id) void choose(key, () => onStart(app.id, id === 'app' ? null : id, selected.id))
-                    }}
-                    {...menus.menu}
-                  />
-                </DefaultRow>
-              )
-            })}
-          </div>
-        </details>
       )}
       {/* Last, so arriving late moves nothing already on screen. */}
       {canMove && <VoiceMoves api={api} plugins={plugins} onMoved={onMoved} />}
@@ -231,19 +191,10 @@ function VoiceMoves({ api, plugins, onMoved }) {
   )
 }
 
-/** The Apps with something to choose between: their own models and a server. */
-function startApps(connections, apps) {
-  const seen = new Map()
-  for (const connection of connections ?? []) {
-    for (const row of appRows(connection, { apps })) seen.set(row.id, row)
-  }
-  return [...seen.values()].filter((row) => startChoices(connections, row.id, row.name).rows.length > 1)
-}
-
-function DefaultRow({ id, label, mark = null, value, source = null, warn = false, disabled = false, busy = false, menus, children }) {
+function DefaultRow({ id, label, detail = null, value, source = null, warn = false, disabled = false, busy = false, menus, children }) {
   return (
     <div className="mdl-default">
-      <span className="mdl-default-name">{mark}{label}</span>
+      <span className="mdl-default-name">{label}{detail && <small>{detail}</small>}</span>
       <button
         type="button"
         className="dv-select mdl-default-value"

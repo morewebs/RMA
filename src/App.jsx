@@ -1084,6 +1084,17 @@ function Shell() {
     navigate('new')
     closeSidebarOverlay()
   }
+  // A chat on a connected model, from the Models page: New chat opens with that
+  // App and model already picked.
+  const chatOnModel = (seed) => {
+    setPopup(null)
+    setAccountManager(false)
+    setPresetProject(null)
+    setSetupSeed({ nonce: Date.now(), ...seed, leafId: leaves(layout.root).find((p) => p.view === null).id })
+    focusPrimary()
+    navigate('new')
+    closeSidebarOverlay()
+  }
   // Launch a Pending backlog card from BoardView into New chat with its saved
   // prompt merged non-destructively and its project/App seeded when available.
   const startBoardTask = (card) => {
@@ -2100,6 +2111,7 @@ function Shell() {
           {accountManager && (
             <HarnessManagerModal
               {...voiceWindow(accountManager, { api, refreshConnections })}
+              onUseModel={isMobile ? null : chatOnModel}
               onClose={() => setAccountManager(false)}
             />
           )}
@@ -2120,6 +2132,7 @@ function Shell() {
                     onSidebarSearchChange={setSidebarSearchMode}
                     onSidebarToolsChange={setSidebarTools}
                     machineControl={mobileMachineControl}
+                    onUseModel={isMobile ? null : chatOnModel}
                     pluginsControl={mobilePluginsControl}
                     onManualConnect={() => {
                       setPopup(null)

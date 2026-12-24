@@ -47,6 +47,8 @@ const AUTH_KINDS = [
 /**
  * `connection` tests a saved one again instead of adding one, right away with
  * `startAtOnce`. `chatgpt` is { available, reason }.
+ * `view` is the step it opens on. For a `voice` server that is its address:
+ * there is nothing to choose before it.
  * `onSaved(connection)` runs after a new connection is stored, `onTested()`
  * after a saved one was checked. `canDetect` is false away from this computer.
  */
@@ -56,6 +58,8 @@ export default function ConnectModels({
   machineName = null,
   connection = null,
   startAtOnce = false,
+  view: firstView = 'choose',
+  voice = false,
   connections = null,
   apps = null,
   chatgpt,
@@ -80,7 +84,7 @@ export default function ConnectModels({
   const alive = useRef(true)
   const menus = useAnchoredPicker('connect')
 
-  const [view, setView] = useState(connection ? 'retest' : 'choose')
+  const [view, setView] = useState(connection ? 'retest' : voice ? 'server' : firstView)
   const [detected, setDetected] = useState({ status: canDetect ? 'looking' : 'off', servers: [] })
   const [address, setAddress] = useState('')
   const [apiKey, setApiKey] = useState('')
@@ -133,8 +137,8 @@ export default function ConnectModels({
     }
   }, [api])
   useEffect(() => {
-    if (canDetect && !connection) void look()
-  }, [canDetect, connection, look])
+    if (canDetect && !connection && !voice) void look()
+  }, [canDetect, connection, look, voice])
 
   const known = new Set((connections ?? []).map((entry) => shortAddress(entry.base_url)))
   const servers = detected.servers.filter((entry) => !known.has(shortAddress(entry.base_url)))
@@ -287,10 +291,10 @@ export default function ConnectModels({
         checkRun.current?.abort()
         go('server', addressRef)
       }
-      : view === 'choose' ? null : () => go('choose')
+      : view === 'choose' || voice ? null : () => go('choose')
   const title = connection
     ? `Test ${connection.name}`
-    : { choose: 'Connect models', server: 'Connect a server', chatgpt: 'Connect ChatGPT', check: checking ? 'Connecting' : outcome?.ok ? 'Ready to add' : 'Not connected yet' }[view]
+    : { choose: 'Connect models', server: voice ? 'Connect a voice server' : 'Connect a server', chatgpt: 'Connect ChatGPT', check: checking ? 'Connecting' : outcome?.ok ? 'Ready to add' : 'Not connected yet' }[view]
   const chatModels = (answer?.draft?.models ?? connection?.models ?? []).filter((entry) => (entry.type ?? 'chat') === 'chat')
   const modelItems = chatModels.map((entry) => ({ id: entry.id, name: entry.name || entry.id }))
   const pickedModel = modelItems.find((entry) => entry.id === model) ?? modelItems[0] ?? null
@@ -322,12 +326,12 @@ export default function ConnectModels({
               <div className="mdl-options">
                 <button type="button" className="mdl-option" disabled={!chatgpt.available} data-dialog-initial={chatgpt.available || undefined} onClick={() => go('chatgpt', primaryRef)}>
                   <ModelMark maker="openai" size={22} />
-                  <span><strong>ChatGPT</strong><small>{chatgpt.available ? 'Use your ChatGPT plan. Sign in once.' : chatgpt.reason}</small></span>
+                  <span><strong>ChatGPT plan</strong><small>{chatgpt.available ? 'Use the plan you pay for in Codex.' : chatgpt.reason}</small></span>
                   <CaretRight size={14} aria-hidden="true" />
                 </button>
                 <button type="button" className="mdl-option" data-dialog-initial={!chatgpt.available || undefined} onClick={() => openServer()}>
                   <HardDrives size={22} aria-hidden="true" />
-                  <span><strong>Another server</strong><small>Any address that speaks OpenAI or Anthropic formats.</small></span>
+                  <span><strong>Your own server</strong><small>Any address that speaks the OpenAI or Anthropic format.</small></span>
                   <CaretRight size={14} aria-hidden="true" />
                 </button>
               </div>
@@ -435,7 +439,7 @@ export default function ConnectModels({
             <>
               <div className="mdl-connect-body">
                 <div className="mdl-disclosure">
-                  <p>Sign in once in your browser. ChatGPT then works in Codex. Other Apps can&apos;t use it yet.</p>
+                  <p>Sign in once in your browser, then pick its models in Codex. Other Apps can&apos;t use ChatGPT yet.</p>
                   <p>Use counts as RMA in ChatGPT, against your plan&apos;s normal limits.</p>
                   <ChatGPTUsageLink className="mdl-link" />
                 </div>
@@ -536,7 +540,7 @@ export default function ConnectModels({
                 )}
                 {outcome?.ok && (connection
                   ? <button type="button" className="dv-act dv-apps-primary" ref={primaryRef} onClick={close}>Done</button>
-                  : <button type="button" className="dv-act dv-apps-primary" ref={primaryRef} onClick={() => save(false)} aria-disabled={Boolean(saving) || undefined}>{saving ? 'Saving…' : 'Add connection'}</button>
+                  : <button type="button" className="dv-act dv-apps-primary" ref={primaryRef} onClick={() => save(false)} aria-disabled={Boolean(saving) || undefined}>{saving ? 'Saving…' : 'Add'}</button>
                 )}
               </Footer>
               {menus.isOpen('failed-model') && (
@@ -632,7 +636,7 @@ function Results({ draft, apps }) {
           ))}
         </ul>
       )}
-      {voice && <p className="mdl-quiet">{onlyVoice ? 'Its models are for voice.' : 'It has voice models too.'} Once it is added, choose them under Defaults.</p>}
+      {voice && <p className="mdl-quiet">{onlyVoice ? 'Its models are for voice.' : 'It has voice models too.'} Once it is added, choose them in Settings &gt; Voice.</p>}
     </>
   )
 }

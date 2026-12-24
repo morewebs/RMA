@@ -1,20 +1,21 @@
-// The Models tab of the Apps manager: every model source on one machine, the
-// Apps each works in, and the defaults.
+// The Models and Voice pages of one machine: what is connected there, and one
+// press to use it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus } from '@phosphor-icons/react'
+import { CaretRight, HardDrives, Plus } from '@phosphor-icons/react'
 import { useConsole } from '../state/console.jsx'
 import { errorCopy } from '../error-copy.js'
 import { hasTauri, isMobile } from '../platform.js'
 import SignInModal from '../SignInModal.jsx'
 import { CHATGPT_PLAN, codexSignInChoices } from '../app-accounts.js'
 import { harnessLabel } from '../harness-names.js'
+import { ModelMark } from '../model-marks.jsx'
 import ConnectionRow from './ConnectionRow.jsx'
 import ConnectionEditor from './ConnectionEditor.jsx'
 import ConnectModels from './ConnectModels.jsx'
 import VoiceDefaults from './VoiceDefaults.jsx'
-import { isChatGpt, modelsToCome, needsChatGptDisclosure } from './connections.js'
+import { hasVoice, isChatGpt, modelsToCome, needsChatGptDisclosure, openingModel, voiceOnly } from './connections.js'
 import { connectionsProblem } from './connections-cache.js'
 import './models.css'
 
@@ -26,7 +27,8 @@ const MOST_ASKS = 8
  * `connectAtOnce` the connect dialog opens over the tab, once: `onConnectSeen`
  * tells the window not to ask again when this tab comes back. `onConnected`
  * hears about each connection saved there. `openAt` is the connection whose
- * row starts open.
+ * row starts open. With `voice` it is the Voice page. `onPage(id)` goes to the
+ * other of the two, and `onUseModel` starts a chat.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -37,6 +39,9 @@ export default function ModelsManager({
   onConnectSeen = null,
   onConnected = null,
   openAt = null,
+  voice = false,
+  onPage = null,
+  onUseModel = null,
 }) {
   const {
     apiFor,
@@ -54,6 +59,8 @@ export default function ModelsManager({
   const [dialog, setDialog] = useState(null)
   const [said, setSaid] = useState('')
   const [arrived, setArrived] = useState(null)
+  // What was just connected but belongs on the other page: { name }.
+  const [elsewhere, setElsewhere] = useState(null)
   // Dialogs open beside the manager's own panel, inside its layer.
   const [host, setHost] = useState(null)
   const place = useCallback((node) => {
@@ -75,6 +82,10 @@ export default function ModelsManager({
     name: harnessLabel(entry),
     installed: entry.available === true,
   })) ?? null, [harnesses])
+
+  // A server that only listens or speaks would be a dead end among chat models.
+  // One that has both is on both pages.
+  const belongs = (connection) => (voice ? hasVoice(connection) : !voiceOnly(connection))
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -115,7 +126,10 @@ export default function ModelsManager({
     return () => clearTimeout(timer)
   }, [waiting, connections, deviceId, refreshConnections])
 
-  const openConnect = useCallback(() => setDialog({ kind: 'connect' }), [])
+  const openConnect = useCallback((view) => {
+    setElsewhere(null)
+    setDialog({ kind: 'connect', view: typeof view === 'string' ? view : undefined })
+  }, [])
   const autoConnect = useRef(connectAtOnce && here)
   useEffect(() => {
     if (!autoConnect.current || !host) return
@@ -185,6 +199,7 @@ export default function ModelsManager({
   const act = (connection, kind) => {
     if (kind === 'enabled') void change(connection, 'enabled', { enabled: connection.enabled === false })
     else if (kind === 'signin') void signInAgain(connection)
+    else if (kind === 'again') setDialog({ kind: 'test', connection, startAtOnce: true })
     else if (kind === 'retry' || kind === 'model') setDialog({ kind: 'test', connection })
     else setDialog({ kind, connection })
   }
@@ -213,11 +228,11 @@ export default function ModelsManager({
   const connected = (connection) => {
     applyConnection(deviceId, connection)
     setDialog(null)
-    setExpanded(connection.id)
     setSaid(connection.last_check?.ok === false ? `${connection.name} saved for later` : `${connection.name} connected`)
     void reload()
     onConnected?.(connection)
-    setArrived({ id: connection.id })
+    if (belongs(connection)) setArrived({ id: connection.id })
+    else setElsewhere({ name: connection.name })
   }
   // The new row is the answer to what was just done, so it takes the keyboard,
   // after the closing dialog has handed it back.
@@ -240,14 +255,8 @@ export default function ModelsManager({
     else void reload()
   }
 
-  const setStart = async (appId, connectionId, previousId) => {
-    const saved = await api.updateConnection(connectionId ?? previousId, { apps: { [appId]: { is_default: Boolean(connectionId) } } })
-    if (saved?.id) applyConnection(deviceId, saved)
-    // The machine clears the App's earlier default, which is another row.
-    await reload()
-  }
-
-  const list = connections ?? []
+  const list = (connections ?? []).filter(belongs)
+  const others = (connections ?? []).length > list.length
   const first = !connections && !loadError
   const dialogs = dialog && (
     dialog.kind === 'connect' || dialog.kind === 'test' ? (
@@ -258,6 +267,8 @@ export default function ModelsManager({
         machineName={machineName}
         connection={dialog.connection ?? null}
         startAtOnce={dialog.startAtOnce === true}
+        view={dialog.view}
+        voice={voice && dialog.kind === 'connect'}
         connections={connections}
         apps={apps}
         chatgpt={chatgpt}
@@ -296,23 +307,46 @@ export default function ModelsManager({
     )
   )
 
+  const connectButton = here && (
+    <button type="button" className="dv-act dv-apps-primary" data-stg={voice ? undefined : 'models-connect'} onClick={openConnect}>
+      <Plus size={15} weight="bold" aria-hidden="true" />{voice ? 'Connect a server' : 'Connect models'}
+    </button>
+  )
+  const otherPage = voice ? 'models' : 'voice'
+  const otherName = voice ? 'Models' : 'Voice'
+  const choices = !voice && here && connections && list.length === 0
+
   return (
     <div className="dv-apps-pane-scroll" ref={place}>
       <div className="mdl-page">
-        <section aria-label="Connected models">
-          <div className="mdl-head">
-            <div>
-              <h3 ref={headingRef} tabIndex={-1}>Models</h3>
-              <p>Connect a source once, then pick it in any App.</p>
-            </div>
-            {here && (
-              <button type="button" className="dv-act dv-apps-primary" onClick={openConnect}>
-                <Plus size={15} weight="bold" aria-hidden="true" />Connect models
-              </button>
-            )}
-          </div>
-          {!here && <p className="mdl-quiet">To add a source, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
+        <div className="mdl-head">
+          <p ref={headingRef} tabIndex={-1}>
+            {voice ? 'For plugins that listen or speak, like Dictation. Chats don\'t use these.'
+              : 'Your Apps come with their own models. Add your ChatGPT plan or your own server to use more.'}
+          </p>
+          {!choices && connectButton}
+        </div>
+
+        {voice && connections && (
+          <VoiceDefaults
+            api={api}
+            connections={connections}
+            plugins={plugins}
+            onConnect={here ? openConnect : null}
+            canMove={here}
+            onMoved={reload}
+          />
+        )}
+
+        <section aria-label={voice ? 'Voice servers' : 'Your models'} data-stg={voice ? 'voice-servers' : 'models-manage'}>
+          {voice && <h3>Servers</h3>}
           <span className="mdl-sr" role="status">{said}</span>
+          {elsewhere && (
+            <div className="mdl-notice mdl-elsewhere" role="status">
+              <p>{voice ? `${elsewhere.name} has no voice models. It is in Models.` : `${elsewhere.name} only has voice models. It is in Voice.`}</p>
+              <button type="button" className="dv-act" onClick={() => onPage(otherPage)}>Open {otherName}</button>
+            </div>
+          )}
 
           {first ? (
             <div className="mdl-loading" role="status"><span className="mdl-sr">Loading models…</span></div>
@@ -321,11 +355,21 @@ export default function ModelsManager({
               <p><strong>These models could not be loaded.</strong><span>{connectionsProblem(loadError)}</span></p>
               <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
             </div>
-          ) : list.length === 0 ? (
-            <div className="mdl-empty">
-              <strong>No models connected</strong>
-              <p>Apps use their own models until you connect a source here.</p>
+          ) : choices ? (
+            <div className="mdl-options mdl-start" role="group" aria-label="No models connected">
+              <button type="button" className="mdl-option" data-stg="models-connect" disabled={!chatgpt.available} onClick={() => openConnect('chatgpt')}>
+                <ModelMark maker="openai" size={22} />
+                <span><strong>Use your ChatGPT plan</strong><small>{chatgpt.available ? 'Sign in once, then pick its models in Codex.' : chatgpt.reason}</small></span>
+                <CaretRight size={14} aria-hidden="true" />
+              </button>
+              <button type="button" className="mdl-option" onClick={() => openConnect('choose')}>
+                <HardDrives size={22} aria-hidden="true" />
+                <span><strong>Use your own server</strong><small>Ollama, LM Studio, or any address you have.</small></span>
+                <CaretRight size={14} aria-hidden="true" />
+              </button>
             </div>
+          ) : list.length === 0 ? (
+            <p className="mdl-quiet">{voice ? 'No voice server connected.' : 'No models connected.'}</p>
           ) : (
             <ul className="mdl-list" ref={listRef}>
               {list.map((connection) => {
@@ -334,8 +378,9 @@ export default function ModelsManager({
                   <ConnectionRow
                     key={connection.id}
                     connection={connection}
+                    voice={voice}
                     expanded={expanded === connection.id}
-                    onToggle={() => setExpanded((open) => open === connection.id ? null : connection.id)}
+                    onToggle={(open) => setExpanded((now) => open !== true && now === connection.id ? null : connection.id)}
                     apps={apps}
                     chatgptSharing={chatgptSharing}
                     pending={pending?.id === connection.id ? pending.key : null}
@@ -343,6 +388,7 @@ export default function ModelsManager({
                     readOnly={readOnly}
                     readOnlyNote={readOnly ? `ChatGPT can only be changed in RMA on ${machineName ?? 'that machine'}.` : null}
                     canSignIn={planHere}
+                    onUse={!voice && here && onUseModel ? (appId) => onUseModel({ harness: appId, model: openingModel(connection), source: connection.id }) : null}
                     onApp={(appId, on) => turnApp(connection, appId, on)}
                     onModelType={(modelId, type) => change(connection, `model:${modelId}`, { modelTypes: { [modelId]: type } })}
                     onAction={(kind) => act(connection, kind)}
@@ -357,20 +403,13 @@ export default function ModelsManager({
               <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
             </div>
           )}
+          {!here && <p className="mdl-quiet mdl-foot-note">To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
+          {!voice && others && !elsewhere && (
+            <p className="mdl-quiet mdl-foot-note">
+              Looking for speech to text? <button type="button" className="mdl-text-button" onClick={() => onPage('voice')}>Open Voice</button>
+            </p>
+          )}
         </section>
-
-        {connections && (
-          <VoiceDefaults
-            api={api}
-            connections={connections}
-            apps={apps}
-            plugins={plugins}
-            onConnect={here ? openConnect : null}
-            onStart={setStart}
-            canMove={here}
-            onMoved={reload}
-          />
-        )}
       </div>
       {host && dialogs && createPortal(dialogs, host)}
     </div>

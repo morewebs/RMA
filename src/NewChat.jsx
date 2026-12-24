@@ -15,7 +15,7 @@ import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
   APP_SOURCE, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
-  sourceProblem, takesConnections, typedModel,
+  sourceProblem, startOffer, takesConnections, typedModel,
 } from './models/model-sections.js'
 import { NEEDS_NEWER_RMA } from './models/connections-cache.js'
 import { useConsole } from './state/console.jsx'
@@ -666,6 +666,14 @@ export default function NewChat({
           if (planSelected) setPlanCatalog({ key: planCatalogKey, models: [] })
           else setModels([])
           setModelsPending(false)
+          const waiting = pendingPreset.current
+          if (waiting?.source && waiting.harness === currentHarness.id) {
+            // This model is its connection's, so the App's list is not needed.
+            pendingPreset.current = null
+            setModel(waiting.model)
+            setSource(waiting.source)
+            return
+          }
           setCarryNote(MODELS_DID_NOT_LOAD)
         },
       },
@@ -699,10 +707,13 @@ export default function NewChat({
         // shot either way - a preset that waited for a harness that is not
         // on this computer must not fire later on a manual switch.
         const waiting = pendingPreset.current
-        if (waiting) {
+        const harnessRows = ((target ? targetCaps : capabilities)?.harnesses ?? []).filter(pickable)
+        const harnessIds = harnessRows.map((h) => h.id)
+        // A cached list can answer before the switch to the setup's App has
+        // rendered. That App's own list is on its way, and settles it.
+        const switching = waiting && waiting.harness !== currentHarness.id && harnessIds.includes(waiting.harness)
+        if (waiting && !switching) {
           pendingPreset.current = null
-          const harnessRows = ((target ? targetCaps : capabilities)?.harnesses ?? []).filter(pickable)
-          const harnessIds = harnessRows.map((h) => h.id)
           // Which of those harnesses still have a fast mode: fast rides the
           // harness a preset was saved on, so a preset from a harness that is
           // gone must not turn it on here (presets.js settles that).
@@ -716,8 +727,11 @@ export default function NewChat({
               projects: targetProjects.map((p) => p.id),
               labels: presetLabels(waiting),
             })
-            setModel(slots.model)
-            if (slots.model) setSource(APP_SOURCE)
+            // A chat started from Models names its connection, whose models the
+            // App's own list knows nothing about.
+            setModel(waiting.source ? waiting.model : slots.model)
+            if (waiting.source) setSource(waiting.source)
+            else if (slots.model) setSource(APP_SOURCE)
             setEffort(slots.effort)
             if (slots.permission) setPermission(slots.permission)
             setFast(slots.fast && currentHarness.fast_supported === true)
@@ -1104,6 +1118,28 @@ export default function NewChat({
     setSource(from)
     setEffort(null)
     closeModel()
+  }
+  const offer = paired || !currentHarness ? null : startOffer({
+    app: currentHarness.id, appName: harnessLabel(currentHarness), source, connections, sharing,
+  })
+  const startsHere = Boolean(!paired && sourceId && appDefault?.source === sourceId)
+  const [startSaving, setStartSaving] = useState(false)
+  const [startError, setStartError] = useState(null)
+  const startThere = async () => {
+    if (startSaving) return
+    setStartSaving(true)
+    setStartError(null)
+    try {
+      await apiFor(target).updateConnection(offer.connection ?? offer.from, {
+        apps: { [currentHarness.id]: { is_default: Boolean(offer.connection) } },
+      })
+      // The machine clears the earlier default, which is another connection.
+      await refreshConnections(target)
+    } catch (err) {
+      setStartError(errorCopy(err))
+    } finally {
+      setStartSaving(false)
+    }
   }
   // Closing the connect screen lands back in the picker when it added a
   // source, so the new models are one press away.
@@ -1713,6 +1749,8 @@ export default function NewChat({
           selectedId={currentHarness?.id ?? ''}
           onChoose={(id) => {
             if (id !== currentHarness?.id) {
+              // Choosing by hand ends any setup still waiting for its App.
+              pendingPreset.current = null
               setHarness(id)
               // Effort and permission words belong to the selected App.
               setEffort(null)
@@ -1948,8 +1986,15 @@ export default function NewChat({
                     leaving={modelClosing}
                     opener={picker?.opener}
                     footer={
-                      catalogCapturedAt ? (
+                      catalogCapturedAt || offer || startsHere || startError ? (
                         <>
+                          {startError && <span className="nc-catalog-age" role="alert">{startError}</span>}
+                          {offer && (
+                            <button type="button" onClick={startThere} aria-disabled={startSaving || undefined}>
+                              {startSaving ? 'Saving…' : `Always start on ${offer.name}`}
+                            </button>
+                          )}
+                          {startsHere && <span className="nc-catalog-age" role="status">New {harnessLabel(currentHarness)} chats start here</span>}
                           {catalogCapturedAt && (
                             <span className="nc-catalog-age" role="status">
                               {catalogError ?? `Captured ${relativeTime(catalogCapturedAt, Date.now())}`}

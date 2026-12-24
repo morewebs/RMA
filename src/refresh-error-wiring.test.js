@@ -30,7 +30,7 @@ test('a failed read of the model sources is the error state, not the empty state
   const pane = source('models/ModelsManager.jsx')
   // The failure comes before the empty line, and each has its own branch.
   const errorAt = pane.indexOf('These models could not be loaded.')
-  const emptyAt = pane.indexOf('No models connected')
+  const emptyAt = pane.indexOf('Use your ChatGPT plan')
   assert.ok(errorAt > 0 && emptyAt > errorAt)
   assert.match(pane, /: !connections \? \(/)
   assert.match(pane, /connectionsProblem\(loadError\)/)

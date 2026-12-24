@@ -16,6 +16,7 @@
 import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
 import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
+import { voiceOnly } from './models/connections.js'
 import { pluginSlug } from './plugin-runtime.js'
 import { FEATURE_ENTRIES } from '#feature-manifests'
 import { buildSettingsRegistry, placeGroups, placeSections, row } from './features/settings-registry.js'
@@ -42,6 +43,7 @@ const OWN_SECTIONS = [
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
   { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
   { id: 'models', label: 'Models', group: 'integrations', phone: true },
+  { id: 'voice', label: 'Voice', group: 'integrations', phone: true },
   { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
   { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: true },
   { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: true },
@@ -64,7 +66,8 @@ const BLURBS = {
   agents: "What a chat's agent may do with other chats: workers, how many, on which apps.",
   'mcp-servers': 'Tools a chat can call.',
   plugins: "Each installed plugin's own settings. A secret stays with this computer.",
-  models: 'A ChatGPT plan or your own server, connected once for your Apps.',
+  models: 'Use your ChatGPT plan or your own server in your Apps.',
+  voice: 'Speech to text and text to speech for plugins like Dictation.',
   browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
   archived: 'Chats hidden on this computer.',
   confirmations: 'Manage project folders and choose whether to confirm chat moves.',
@@ -109,7 +112,8 @@ const ROWS = [
 
   row('integration-mode-selector', 'integration-mode', 'RMA integration mode', 'Switch between Direct, Standard, and Ultra integration levels.', ['integration', 'mode', 'direct', 'standard', 'ultra', 'pure', 'power', 'minimal', 'plugins']),
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
-  row('models-manage', 'models', 'Open Models', 'Sources, the Apps each works in, keys, and voice models.', ['endpoint', 'model endpoint', 'api key', 'manage models', 'speech to text', 'text to speech', 'voice']),
+  row('models-manage', 'models', 'Your models', 'What you connected, the Apps it shows in, and its key.', ['endpoint', 'model endpoint', 'api key', 'manage models']),
+  row('voice-servers', 'voice', 'Voice servers', 'The servers plugins use to listen and speak.', ['speech to text', 'text to speech', 'dictation', 'whisper', 'transcribe', 'transcription', 'tts', 'stt', 'microphone']),
   row('models-connect', 'models', 'Connect models', 'ChatGPT, or a server on this computer or network.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted', 'ollama', 'lm studio', 'chatgpt', 'openai compatible']),
 
   row('install-version', 'this-install', 'RMA version', 'The build you are running.', ['about', 'build', 'release', 'update']),
@@ -171,6 +175,7 @@ const SECTION_TERMS = {
   confirmations: ['confirmations', 'move chat'],
   agents: ['agents', 'workers', 'subagents'],
   harnesses: ['coding apps', 'harness'],
+  voice: ['speech', 'speech to text', 'text to speech', 'dictation'],
   models: ['model endpoints', 'custom models', 'custom endpoint'],
   plugins: ['plugins', 'extension', 'api key', 'secret'],
 }
@@ -312,7 +317,7 @@ export function dynamicEntries({
     const where = entry.kind === 'chatgpt' ? text(entry.account_label) : hostOf(entry.base_url)
     entries.push({
       key: `connection-${entry.id}`,
-      section: 'models',
+      section: voiceOnly(entry) ? 'voice' : 'models',
       label: text(entry.name) || 'Model source',
       detail: [where, entry.enabled === false ? 'Off' : null].filter(Boolean).join(' · '),
       terms: ['endpoint', 'model source', 'model server', 'gateway', where].filter(Boolean),

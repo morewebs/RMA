@@ -17,7 +17,6 @@ import { accountUsage } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
 import ModelsManager from './models/ModelsManager.jsx'
-import ManagerTabs from './models/ManagerTabs.jsx'
 import { CONNECTABLE_APPS } from './models/connections.js'
 import './devices.css'
 import './apps-manager.css'
@@ -25,17 +24,22 @@ import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 
+// The window shows one of these. Apps can lead to the other two and back.
+const PAGES = { apps: 'Apps', models: 'Models', voice: 'Voice' }
+
 export default function HarnessManagerModal({
   onClose,
   initialDeviceId = null,
   initialHarnessId = null,
-  // The tab it opens on, and whether Models goes straight to connecting.
+  // The page it opens on, and whether it goes straight to connecting.
   // `onConnected(connection)` hears about a source saved there.
   initialTab = 'apps',
   initialConnect = false,
   onConnected = null,
-  // The connection whose row starts open on the Models tab.
+  // The connection whose row starts open.
   initialConnection = null,
+  // Starts a chat on a connected model, or null where none can start.
+  onUseModel = null,
   stacked = false,
   web = false,
 }) {
@@ -68,6 +72,7 @@ export default function HarnessManagerModal({
         initialConnect={initialConnect}
         onConnected={onConnected}
         initialConnection={initialConnection}
+        onUseModel={onUseModel}
         web={web}
         onClose={closeOrWait}
         onBusyChange={setModalBusy}
@@ -88,7 +93,10 @@ export function AppsManager({
   initialConnect = false,
   onConnected = null,
   initialConnection = null,
+  onUseModel = null,
   onOpenModels = null,
+  // Embedded, the page around it changes instead: `onTab(id)`.
+  onTab = null,
   web = false,
   onClose = null,
   onBusyChange = null,
@@ -123,12 +131,14 @@ export function AppsManager({
       setDeviceId(null)
     }
   }, [embedded, initialDeviceId, remoteOnly, thisDevice])
-  // Settings > Apps has no tabs: its Models link opens the window on that tab.
-  const [tab, setTab] = useState(embedded ? 'apps' : initialTab)
-  const showModels = !embedded && tab === 'models'
+  const [tab, setTab] = useState(initialTab)
+  const showModels = tab !== 'apps'
+  // Where Back leads: the Apps page that opened this one, else out.
+  const backToApps = initialTab === 'apps' && showModels
   const [connectAtOnce, setConnectAtOnce] = useState(initialConnect)
   const connectSeen = useCallback(() => setConnectAtOnce(false), [])
   const openModels = embedded ? onOpenModels : () => setTab('models')
+  const openPage = onTab ?? setTab
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
   useEffect(() => {
@@ -418,19 +428,26 @@ export function AppsManager({
       <div
         className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : listLayout ? ' dv-apps--window' : ''}`}
         ref={refNode}
-        aria-label={showModels ? 'Models' : 'Apps'}
+        aria-label={PAGES[tab]}
         {...rootProps}
       >
         {screen && (
           <header className="dv-modal-head dv-apps-toolbar">
-            <button type="button" className="dv-modal-close screen-back" disabled={!canClose} onClick={onClose} aria-label="Back">
+            <button type="button" className="dv-modal-close screen-back" disabled={!canClose && !backToApps} onClick={backToApps ? () => setTab('apps') : onClose} aria-label="Back">
               <CaretLeft />
             </button>
-            <ManagerTabs tab={tab} onTab={setTab} />
+            <h2 className="dv-modal-title">{PAGES[tab]}</h2>
           </header>
         )}
-        <div className="dv-modal-head dv-apps-head">
-          {!embedded && !screen && <ManagerTabs tab={tab} onTab={setTab} />}
+        {/* A page inside Settings has its title already, so with one machine
+            there is nothing left to say here. */}
+        {!(embedded && showModels && target && targets.length <= 1) && <div className="dv-modal-head dv-apps-head">
+          {!embedded && !screen && backToApps && (
+            <button type="button" className="dv-modal-close mdl-back" onClick={() => setTab('apps')} aria-label="Back to Apps" title="Back to Apps">
+              <CaretLeft size={16} />
+            </button>
+          )}
+          {!embedded && !screen && <h2 className="dv-modal-title">{PAGES[tab]}</h2>}
           <div className="dv-apps-machine">
             {targets.length > 1 || !target ? (
               <button
@@ -490,12 +507,12 @@ export function AppsManager({
               disabled={!canClose}
               onClick={onClose}
               title={canClose ? 'Close' : 'An install or update is still running'}
-              aria-label={showModels ? 'Close Models' : 'Close Apps'}
+              aria-label={`Close ${PAGES[tab]}`}
             >
               <X size={14} weight="bold" />
             </button>
           )}
-        </div>
+        </div>}
 
         {!showModels && updateCheckNote?.error && <p className="dv-apps-check-note" role="alert">{updateCheckNote.error}</p>}
         {!target || !online || (current?.error && !showModels) ? (
@@ -511,9 +528,12 @@ export function AppsManager({
             )}
           </div>
         ) : showModels ? (
-          <div className="mdl-panel" role="tabpanel" aria-label="Models">
+          <div className="mdl-panel">
             <ModelsManager
-              key={deviceId ?? 'here'}
+              key={`${tab}:${deviceId ?? 'here'}`}
+              voice={tab === 'voice'}
+              onPage={openPage}
+              onUseModel={onUseModel}
               deviceId={deviceId}
               machineName={target.name}
               harnesses={current?.view?.harnesses ?? null}
@@ -664,7 +684,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
       )}
       {row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id) && (
         <button type="button" className="mdl-app-link" onClick={onOpenModels}>
-          <span><strong>Models</strong><small>Use {row.id === 'codex' ? 'a ChatGPT plan or ' : ''}your own server in {row.name}</small></span>
+          <span><strong>Models</strong><small>Use {row.id === 'codex' ? 'your ChatGPT plan or ' : ''}your own server in {row.name}</small></span>
           <CaretRight size={14} aria-hidden="true" />
         </button>
       )}

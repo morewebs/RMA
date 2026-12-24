@@ -5,7 +5,7 @@ import { argItems, takeCommands } from '../composer-menus.js'
 import {
   APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, chatStart, connectedModelName, connectionRowId, defaultConnection,
   loadCollapsed, modelChoices, modelFromWord, modelSections, openingSections, pickedModel, saveCollapsed,
-  sourceProblem, takesConnections, typedModel,
+  sourceProblem, startOffer, takesConnections, typedModel,
 } from './model-sections.js'
 
 const appModels = [{ id: 'opus', name: 'Opus 5.6' }, { id: 'sonnet', name: 'Sonnet 5.6' }]
@@ -31,7 +31,7 @@ test('the App and the connected models are two sections, and voice models are in
   const result = sections()
   assert.deepEqual(result.groups.map((group) => group.label), ['Claude Code', 'Your models'])
   assert.deepEqual(yours(result).map((item) => item.model), ['qwen-coder', 'llama'])
-  assert.deepEqual(yours(result).map((item) => item.detail), [null, 'Not tested yet'])
+  assert.deepEqual(yours(result).map((item) => item.detail), [null, null])
   assert.equal(result.items.at(-1).id, CONNECT_ROW)
   assert.equal(result.selectedId, 'opus')
 })
@@ -178,6 +178,21 @@ test('the default connection starts a chat on its first chat model', () => {
   assert.deepEqual(defaultConnection({ app: 'claude', connections: [unlisted] }), { source: 'c1', model: null })
   assert.equal(defaultConnection({ app: 'claude', connections: [server({ apps: { claude }, enabled: false })] }), null)
   assert.equal(defaultConnection({ app: 'claude', connections: null }), null)
+})
+
+test('the picker offers to start new chats on what is picked, and to undo it', () => {
+  const offer = (source, connections, over = {}) => startOffer({ app: 'claude', appName: 'Claude Code', source, connections, ...over })
+  const plain = [server()]
+  const chosen = [server({ apps: { claude: { enabled: true, is_default: true, state: 'ready' } } })]
+  assert.deepEqual(offer('c1', plain), { connection: 'c1', from: null, name: 'My server' })
+  assert.equal(offer('c1', chosen), null, 'it is the default already')
+  assert.deepEqual(offer(APP_SOURCE, chosen), { connection: null, from: 'c1', name: "Claude Code's own models" })
+  assert.equal(offer(APP_SOURCE, plain), null)
+  // Nothing was picked yet, so there is nothing to keep.
+  assert.equal(offer(null, chosen), null)
+  assert.equal(offer('c1', [server({ kind: 'chatgpt' })]), null, 'a plan is never spent unasked')
+  assert.equal(offer('c1', [server({ enabled: false })]), null)
+  assert.equal(offer('c1', null), null)
 })
 
 test('/model can name a connected model and gets back the same pick', () => {

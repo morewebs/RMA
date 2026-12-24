@@ -1,86 +1,36 @@
-// Settings > Models points at the Models tab of the Apps window, the one place
-// where sources are connected and changed. The list here only says what the
-// machine has, so a search for a source by name has somewhere to land.
+// Settings > Models and Settings > Voice: the pages themselves, not a list
+// that points somewhere else. Both read the same connections; Models has the
+// ones Apps chat with, Voice the ones plugins listen and speak with.
 
-import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { CaretRight } from '@phosphor-icons/react'
-import { useConsole } from './state/console.jsx'
-import { isMobile } from './platform.js'
-import HarnessManagerModal from './HarnessManagerModal.jsx'
-import { connectionDetail, connectionSummary } from './models/connections.js'
-import { connectionsProblem } from './models/connections-cache.js'
+import { AppsManager } from './HarnessManagerModal.jsx'
 
-export default function SettingsModelsSection({ hidden, web = false, machineId = null, headerSlot = null }) {
-  const { connectionsState, connectionsFor } = useConsole()
-  const { connections, chatgptSharing, error } = connectionsState(machineId)
-  // null, or how the window opens: { connect }.
-  const [open, setOpen] = useState(null)
-  const list = connections ?? []
-  const here = !web && !isMobile
+const PAGES = [
+  { id: 'models', title: 'Models' },
+  { id: 'voice', title: 'Voice' },
+]
 
-  // Read when the section is first looked at; the provider keeps the answer
-  // and the failure, and this draws whichever there is.
-  useEffect(() => {
-    if (!hidden) connectionsFor(machineId).catch(() => {})
-  }, [hidden, connectionsFor, machineId])
-
-  return (
-    <section
-      className="stg-section"
-      id="stg-models"
-      aria-labelledby="stg-title-models"
-      data-stg="models"
-      hidden={hidden}
-    >
+/**
+ * `active` is the section on screen, or null while search results cover it.
+ * `onUseModel({ harness, model, source })` starts a chat; null where the
+ * console cannot start one on this computer.
+ */
+export default function SettingsModelsSection({ active, web = false, machineId = null, headerSlot = null, onSection, onUseModel = null }) {
+  return PAGES.map(({ id, title }) => (
+    <section key={id} className="stg-section" id={`stg-${id}`} aria-labelledby={`stg-title-${id}`} data-stg={id} hidden={active !== id}>
       <header className="stg-head">
-        <h2 className="stg-title" id="stg-title-models">Models</h2>
-        <p className="stg-lead">
-          Connect your own server once and pick its models in your Apps. A ChatGPT plan works in Codex.
-        </p>
+        <h2 className="stg-title" id={`stg-title-${id}`}>{title}</h2>
       </header>
       {headerSlot}
-      <div className="pn-list pn-list--tight">
-        {list.map((connection) => (
-          <div className="pn-row" key={connection.id} data-stg={`connection-${connection.id}`}>
-            <div>
-              <div className="pn-name pv">{connection.name}</div>
-              <div className="pn-detail"><span className="pv">{connectionDetail(connection)}</span> · {connectionSummary(connection, { chatgptSharing }).text}</div>
-            </div>
-          </div>
-        ))}
-        {list.length === 0 && (
-          <div className="pn-row">
-            <div role="status">
-              <div className="pn-name">{connections ? 'No models connected' : error ? 'Models could not be loaded' : 'Loading models…'}</div>
-              <div className="pn-detail">
-                {error && !connections ? connectionsProblem(error) : 'Apps use their own models until you connect a source.'}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-      <div className="pn-actions stg-models-actions">
-        <button type="button" className="pn-btn" data-stg="models-manage" onClick={() => setOpen({ connect: false })}>
-          Open Models <CaretRight size={12} aria-hidden="true" />
-        </button>
-        {here && (
-          <button type="button" className="pn-btn" data-stg="models-connect" onClick={() => setOpen({ connect: true })}>
-            Connect models
-          </button>
-        )}
-      </div>
-      {open && createPortal(
-        <HarnessManagerModal
-          initialTab="models"
-          initialConnect={open.connect}
-          initialDeviceId={web || isMobile ? machineId : null}
+      {active === id && (
+        <AppsManager
+          embedded
+          initialTab={id}
+          initialDeviceId={machineId}
           web={web}
-          stacked
-          onClose={() => setOpen(null)}
-        />,
-        document.body,
+          onTab={onSection}
+          onUseModel={onUseModel}
+        />
       )}
     </section>
-  )
+  ))
 }

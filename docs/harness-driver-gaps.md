@@ -386,8 +386,7 @@ and `Backend::spawn` rejects any other harness (`:209-216`). The grok driver
 refuses again in its own spawn (`openremote-grok/src/driver.rs:60-64`).
 
 The stored record is not garbage: a chat can be pointed at it and the failure
-arrives at spawn. But the console's own copy already says "only claude executes
-custom endpoints today" (`src/EndpointManager.jsx:272`), so the gap is between
+arrives at spawn. The gap is between
 the validator and the executor, not between the UI and the truth.
 
 **Fix:** one list, one constant. Either narrow the validator to `claude`, or

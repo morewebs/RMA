@@ -57,9 +57,10 @@ export function sourceProblem({ app, appName, connection, sharing = null, inChat
   return null
 }
 
+// One model is tested when a source is connected, so nearly every row would
+// say it was not. Only what changes the choice is said.
 function modelDetail(model) {
-  if (model.tools === false) return "Can chat but can't edit files"
-  return model.tested === false ? 'Not tested yet' : null
+  return model.tools === false ? "Can chat but can't edit files" : null
 }
 
 function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
@@ -174,6 +175,21 @@ export function defaultConnection({ app, connections }) {
     entry.enabled !== false && entry.apps?.[app]?.enabled !== false && entry.apps?.[app]?.is_default)
   if (!connection) return null
   return { source: connection.id, model: (connection.models ?? []).find(isChat)?.id ?? null }
+}
+
+/// The one change the picker offers to where new chats of an App start, or null
+/// when they already start on what is picked. `connection` is null for the
+/// App's own models, `from` is the default it replaces. A ChatGPT plan is never
+/// a default: a chat would spend it unasked.
+export function startOffer({ app, appName, source, connections, sharing = null }) {
+  if (!connections) return null
+  const now = defaultConnection({ app, connections })?.source ?? null
+  const picked = connectionOf(source)
+  if (picked === now) return null
+  if (!picked) return source === null ? null : { connection: null, from: now, name: `${appName}'s own models` }
+  const connection = connections.find((entry) => entry.id === picked)
+  if (!connection || isChatGpt(connection) || sourceProblem({ app, appName, connection, sharing })) return null
+  return { connection: picked, from: now, name: connection.name }
 }
 
 /// What a new chat asks the machine for: { source, model? }. A machine reads a

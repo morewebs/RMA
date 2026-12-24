@@ -198,6 +198,8 @@ test('the words a person types find the control, in the right order', () => {
   // A key belongs to a source, and Models is where one is replaced.
   assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
   assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
+  // Voice models are for plugins, on a page of their own.
+  assert.ok(searchSettings('speech to text', index).some((e) => e.section === 'voice'))
 })
 
 test('every query that should find nothing still finds nothing', () => {
@@ -252,6 +254,12 @@ test('with no sources only the section and its two actions are indexed', () => {
     const rows = withData({ connections }).filter((e) => e.section === 'models')
     assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
   }
+})
+
+test('a server with only voice models is found on the Voice page', () => {
+  const whisper = { ...CONNECTIONS[0], models: [{ id: 'whisper-1', type: 'speech_to_text' }] }
+  const found = searchSettings('my gateway', withData({ connections: [whisper] }))[0]
+  assert.deepEqual([found.key, found.section], ['connection-e1', 'voice'])
 })
 
 test('a host is read out of a base URL without trusting its shape', () => {

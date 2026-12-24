@@ -50,6 +50,10 @@ test('New chat settles a seed through the preset path rather than a second one',
   assert.match(view, /setupSeed = null,/)
   assert.match(view, /pendingPreset\.current = setupSeed/)
   assert.match(view, /if \(setupSeed\.harness\) setHarness\(setupSeed\.harness\)/)
+  // A list cached for the App being left must not spend the setup meant for
+  // the next one.
+  assert.match(view, /waiting\.harness !== currentHarness\.id && harnessIds\.includes\(waiting\.harness\)/)
+  assert.match(view, /if \(waiting && !switching\) \{\s*pendingPreset\.current = null/)
   // The model list effect has to run again for a seed, or a same-harness seed
   // would wait for a fetch that never comes.
   assert.match(view, /\}, \[currentHarness\?\.id, connection\.state, target, setupSeed\?\.nonce, waitingForAccount, planCatalogKey\]\)/)

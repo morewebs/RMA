@@ -37,7 +37,7 @@ test('a move to another source in a chat is asked about, and a working App is no
   assert.match(menu, /is still working\. Wait for it to finish, or stop it first\./)
 })
 
-test('both composers use the one model menu and open the Models tab from it', () => {
+test('both composers use the one model menu and open the Models page from it', () => {
   for (const file of ['../NewChat.jsx', '../ChatView.jsx']) {
     const view = read(file)
     assert.match(view, /<ModelPicker/, file)

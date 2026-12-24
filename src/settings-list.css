@@ -65,7 +65,3 @@
 .stg-panel .mcp-creator > [role='status'] {
   margin-block: 0;
 }
-
-.stg-panel .stg-models-actions {
-  margin-block-start: var(--space-3);
-}

@@ -2,7 +2,6 @@ import { useAnchoredPicker } from './use-anchored-picker.js'
 import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
 import { selectCatalogModel } from './harness-carry.js'
 import {
   CaretLeft,
@@ -32,7 +31,7 @@ import { usePlugins } from './plugins-host.jsx'
 import AgentsSection from './AgentsSection.jsx'
 import IntegrationModeSection from './IntegrationModeSection.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
-import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
+import { AppsManager } from './HarnessManagerModal.jsx'
 
 import PickerMenu from './PickerMenu.jsx'
 import AppearanceSetting from './AppearanceSetting.jsx'
@@ -134,6 +133,7 @@ export default function SettingsView({
   onAddProject = null, onBrowsePlugins = null, target = null, onSidebarSearchChange,
   onSidebarToolsChange = null,
   machineControl = null,
+  onUseModel = null,
   pluginsControl = null,
   extraAppearance = null,
   nativeHistory = null,
@@ -182,7 +182,6 @@ export default function SettingsView({
   const [models, setModels] = useState([])
   const menus = useAnchoredPicker('settings')
   const pickerOpen = menus.anyOpen
-  const [managingModels, setManagingModels] = useState(false)
   const [about, setAbout] = useState(false)
   const [selectedAppTarget, setSelectedAppTarget] = useState(null)
 
@@ -1112,7 +1111,7 @@ export default function SettingsView({
                           type="button"
                           onClick={() => {
                             menus.close()
-                            setManagingModels(true)
+                            selectSection('models')
                           }}
                         >
                           Manage models…
@@ -1630,7 +1629,7 @@ export default function SettingsView({
               initialHarnessId={selectedAppTarget?.id ?? null}
               selectionNonce={selectedAppTarget?.nonce ?? 0}
               web={web}
-              onOpenModels={() => setManagingModels(true)}
+              onOpenModels={() => selectSection('models')}
             />
           )}
           {!web && !isMobile && nativeHistory?.sources.length > 0 && (
@@ -1698,10 +1697,12 @@ export default function SettingsView({
         </section>
 
         <SettingsModelsSection
-          hidden={!!query || active !== 'models'}
+          active={query ? null : active}
           web={web}
-          machineId={machineId}
+          machineId={web || isMobile ? machineId : null}
           headerSlot={machineControl}
+          onSection={(id) => selectSection(id)}
+          onUseModel={onUseModel}
         />
 
         {!isMobile && !web && (
@@ -2442,16 +2443,6 @@ export default function SettingsView({
           daemonVersion={capabilities?.daemon ?? null}
           api={api}
         />
-      )}
-      {managingModels && createPortal(
-        <HarnessManagerModal
-          initialTab="models"
-          initialDeviceId={web || isMobile ? machineId : null}
-          web={web}
-          stacked
-          onClose={() => setManagingModels(false)}
-        />,
-        document.body,
       )}
     </div>
   )
