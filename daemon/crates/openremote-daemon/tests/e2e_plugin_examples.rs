@@ -181,7 +181,10 @@ fn text(result: &Value) -> String {
 async fn transcription_server(heard: Arc<Mutex<Vec<String>>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
-    let app = axum::Router::new().route(
+    let listing = axum::routing::get(|| async {
+        axum::Json(json!({"object": "list", "data": [{"id": "whisper-1"}]}))
+    });
+    let app = axum::Router::new().route("/v1/models", listing).route(
         "/v1/audio/transcriptions",
         axum::routing::post(move |headers: axum::http::HeaderMap| {
             let heard = Arc::clone(&heard);
@@ -203,7 +206,7 @@ async fn transcription_server(heard: Arc<Mutex<Vec<String>>>) -> String {
 }
 
 #[tokio::test]
-async fn dictation_installs_from_openremotes_catalog_and_reaches_only_a_server_the_user_typed() {
+async fn dictation_installs_from_openremotes_catalog_and_uses_the_model_chosen_in_models() {
     let daemon = start_daemon(&[]).await;
 
     // OpenRemote's own catalog as it ships at the repository's top, with
@@ -250,7 +253,11 @@ async fn dictation_installs_from_openremotes_catalog_and_reaches_only_a_server_t
         .unwrap_or_else(|| panic!("{}", listed.raw));
     assert_eq!(shown["installable"], true, "{shown}");
     assert_eq!(shown["runtime"], "js", "{shown}");
-    assert_eq!(shown["powers"], json!(["network", "microphone"]), "{shown}");
+    assert_eq!(
+        shown["powers"],
+        json!(["microphone", "speech_to_text"]),
+        "{shown}"
+    );
 
     // The review shows the button and the settings; the install keeps
     // exactly the reviewed powers.
@@ -270,56 +277,65 @@ async fn dictation_installs_from_openremotes_catalog_and_reaches_only_a_server_t
     let record = approve(&daemon, &staged).await;
     let id = record["id"].as_str().unwrap().to_string();
     assert_eq!(id, "dictation@openremote-local");
-    assert_eq!(record["powers"], json!(["network", "microphone"]));
+    assert_eq!(record["powers"], json!(["microphone", "speech_to_text"]));
 
-    // A whisper server on this computer. Its address is the plugin's
-    // choice until the user types it: refused, and nothing reaches it.
+    // With no model chosen, the plugin is told exactly that.
+    let audio = base64::engine::general_purpose::STANDARD.encode(b"not really opus");
+    let request = json!({"audio": audio, "mime": "audio/webm;codecs=opus", "language": "en"});
+    let path = format!("/plugins/{id}/transcribe");
+    let refused = call(&daemon, "POST", &path, Some(request.clone())).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert_eq!(refused.body["code"], "no_model", "{}", refused.raw);
+    assert_eq!(refused.body["kind"], "speech_to_text", "{}", refused.raw);
+
+    // A whisper server on this computer, connected in Models with a key and
+    // chosen as the default.
     let heard = Arc::new(Mutex::new(Vec::new()));
     let base = transcription_server(Arc::clone(&heard)).await;
-    let audio = base64::engine::general_purpose::STANDARD.encode(b"not really opus");
-    let request = json!({
-        "url": format!("{base}/audio/transcriptions"),
-        "method": "POST",
-        "headers": [["authorization", "Bearer {{secret:api_key}}"], ["content-type", "audio/webm"]],
-        "body": audio,
+    let key = "sk-typed-by-the-user";
+    let check = json!({"address": base, "key": key});
+    let started = call(&daemon, "POST", "/connections/checks", Some(check)).await;
+    let check_id = started.body["check_id"].as_str().expect("a check");
+    let progress = format!("/connections/checks/{check_id}");
+    let mut done = false;
+    for _ in 0..200 {
+        let seen = call(&daemon, "GET", &progress, None).await;
+        if seen.body["done"] == true {
+            assert_eq!(
+                seen.body["draft"]["models"][0]["type"], "speech_to_text",
+                "{}",
+                seen.raw
+            );
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(done, "the check did not finish");
+    let save = json!({"request_id": "save", "check_id": check_id, "name": "Whisper"});
+    let saved = call(&daemon, "POST", "/connections", Some(save)).await;
+    assert_eq!(saved.status, 200, "{}", saved.raw);
+    let choice = json!({
+        "request_id": "choose",
+        "kind": "speech_to_text",
+        "choice": {"connection_id": saved.body["id"], "model": "whisper-1"},
     });
-    let refused = call(
-        &daemon,
-        "POST",
-        &format!("/plugins/{id}/fetch"),
-        Some(request.clone()),
-    )
-    .await;
-    assert_eq!(refused.status, 403, "{}", refused.raw);
-    assert!(heard.lock().unwrap().is_empty());
+    let chosen = call(&daemon, "PUT", "/model-defaults", Some(choice)).await;
+    assert_eq!(chosen.status, 200, "{}", chosen.raw);
 
-    // Typed into Service address, with a key: the request goes there, with
-    // the key written in on the way, and the words come back.
-    save_settings(
-        &daemon,
-        &id,
-        json!({"base_url": base, "api_key": "sk-typed-by-the-user"}),
-    )
-    .await;
-    let answered = call(
-        &daemon,
-        "POST",
-        &format!("/plugins/{id}/fetch"),
-        Some(request),
-    )
-    .await;
+    // The words come back with the model's name, and nothing of the server.
+    let answered = call(&daemon, "POST", &path, Some(request)).await;
     assert_eq!(answered.status, 200, "{}", answered.raw);
-    assert_eq!(answered.body["status"], 200, "{}", answered.raw);
-    let body = base64::engine::general_purpose::STANDARD
-        .decode(answered.body["body"].as_str().unwrap())
-        .unwrap();
-    let words: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(words["text"], "words from this computer");
     assert_eq!(
-        heard.lock().unwrap().as_slice(),
-        ["Bearer sk-typed-by-the-user"]
+        answered.body,
+        json!({"text": "words from this computer", "model": "whisper-1"})
     );
-    assert!(!answered.raw.contains("sk-typed-by-the-user"));
+    assert_eq!(heard.lock().unwrap().as_slice(), [format!("Bearer {key}")]);
+
+    // It gave up the network with this version.
+    let fetch = format!("/plugins/{id}/fetch");
+    let reached = call(&daemon, "POST", &fetch, Some(json!({"url": base}))).await;
+    assert_eq!(reached.status, 403, "{}", reached.raw);
 }
 
 #[tokio::test]

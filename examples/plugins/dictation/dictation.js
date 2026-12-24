@@ -1,24 +1,17 @@
-// Dictation for OpenRemote: speak, and the words land in the composer.
+// Dictation for RMA: speak, and the words land in the composer.
 //
 // A microphone button in every composer's foot. Click it and it listens -
 // the button breathes, with the time beside it; click again and the
-// recording goes to the transcription service set in Settings > Plugins >
-// Dictation (any OpenAI-compatible /audio/transcriptions endpoint: OpenAI's
-// own, another provider's, or a whisper server on this computer), and the
-// text goes in at the cursor of the composer you started in. Nothing is
-// sent to a chat: you read it, change it, and send it yourself.
+// recording goes to the speech to text model chosen in Models, and the text
+// goes in at the cursor of the composer you started in. Nothing is sent to a
+// chat: you read it, change it, and send it yourself.
 //
-// OpenRemote reaches the internet for a plugin. A server on this computer
-// or your network is reached only at an address you typed into Service
-// address yourself: the default never counts, and this code can't choose
-// one.
-//
-// It runs in OpenRemote's sandboxed plugin frame with two powers, the
-// microphone and the network. The request goes out through OpenRemote,
-// which writes the API key in on the way, and only toward the service
-// address: this code never holds the key.
+// It runs in RMA's sandboxed plugin frame with two powers: the microphone,
+// and turning speech into text. RMA picks the model and makes the request.
+// This code never learns the server's address or its key.
 
 const INPUT = 'dictate'
+const KIND = 'speech_to_text'
 
 // Shorter than this is a click, not speech: nothing is sent.
 const SHORTEST_MS = 700
@@ -76,6 +69,12 @@ function microphoneWords(err) {
   }
 }
 
+// What went wrong, and Models with it when that is where it is put right.
+function showProblem(err) {
+  openremote.ui.toast(err.message)
+  if (err.code === 'no_model' || err.code === 'model_unavailable') openremote.ui.connectModels(KIND).catch(() => {})
+}
+
 function release(stream) {
   for (const track of stream?.getTracks() ?? []) track.stop()
 }
@@ -88,9 +87,11 @@ async function start(composer) {
     openremote.ui.toast(`Dictation could not read its settings: ${err.message}`)
     return
   }
-  if (!String(settings.values.base_url ?? '').trim()) {
-    openremote.ui.toast('Dictation needs a transcription service first: set its address in Settings.')
-    openremote.ui.openSettings().catch(() => {})
+  // Asked before the microphone opens, so nobody speaks to nothing.
+  try {
+    await openremote.models.chosen(KIND)
+  } catch (err) {
+    showProblem(err)
     return
   }
   let stream
@@ -181,7 +182,8 @@ async function finish(state) {
   transcribing = true
   show('busy', 'Transcribing…', 'Writing down what you said', state.composer)
   try {
-    const text = await transcribe(audio, state.settings)
+    const { values } = state.settings
+    const { text } = await openremote.models.transcribe({ audio, language: values.language, prompt: values.prompt })
     if (!text) {
       openremote.ui.toast('Heard nothing to write down.')
     } else {
@@ -195,84 +197,9 @@ async function finish(state) {
       }
     }
   } catch (err) {
-    openremote.ui.toast(err.message)
-    // A key or an address that is wrong is fixed in Settings: open it.
-    if (err.inSettings) openremote.ui.openSettings().catch(() => {})
+    showProblem(err)
   } finally {
     transcribing = false
     show('idle', null, null, state.composer)
   }
-}
-
-const extension = (type) => (type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'mp4' : 'webm')
-
-// The service's own words for a refusal, when it gives any.
-async function reason(response) {
-  try {
-    const body = await response.text()
-    try {
-      const data = JSON.parse(body)
-      const words = [data?.error?.message, data?.error, data?.message, data?.detail].find((w) => typeof w === 'string')
-      return (words ?? '').slice(0, 200)
-    } catch {
-      return body.trim().slice(0, 200)
-    }
-  } catch {
-    return ''
-  }
-}
-
-// A failure the user fixes in Dictation's settings.
-function settingsProblem(words) {
-  const err = new Error(words)
-  err.inSettings = true
-  return err
-}
-
-async function transcribe(audio, { values, secrets }) {
-  const base = String(values.base_url).trim().replace(/\/+$/, '')
-  const form = new FormData()
-  form.append('file', audio, `dictation.${extension(audio.type)}`)
-  form.append('model', String(values.model ?? '').trim() || 'whisper-1')
-  form.append('response_format', 'json')
-  const language = String(values.language ?? '').trim()
-  if (language) form.append('language', language)
-  const prompt = String(values.prompt ?? '').trim()
-  if (prompt) form.append('prompt', prompt)
-  // OpenRemote writes the key in on the way out, toward the service
-  // address only; with no key set, the header stays out.
-  const headers = secrets.api_key === 'set' ? { Authorization: 'Bearer {{secret:api_key}}' } : {}
-  let response
-  try {
-    response = await openremote.fetch(`${base}/audio/transcriptions`, {
-      method: 'POST',
-      headers,
-      body: form,
-      timeoutMs: 180_000,
-    })
-  } catch (err) {
-    throw new Error(`Couldn't reach the transcription service: ${err.message}`)
-  }
-  if (response.status === 401 || response.status === 403) {
-    throw settingsProblem(
-      secrets.api_key === 'set'
-        ? 'The transcription service turned the API key down, or never got it: the key goes only to a Service address you saved (Use default saves the default). Check both in Settings.'
-        : 'The transcription service needs an API key. Set it in Settings.',
-    )
-  }
-  if (response.status === 404) {
-    throw settingsProblem(`The transcription service has no ${base}/audio/transcriptions. Check its address in Settings: it usually ends in /v1.`)
-  }
-  if (response.status === 413) {
-    throw new Error('The recording was too long for the transcription service. Try a shorter one.')
-  }
-  if (response.status === 429) {
-    throw new Error('The transcription service is busy, or the account is out of credit. Try again in a moment.')
-  }
-  if (!response.ok) {
-    const why = await reason(response)
-    throw new Error(`The transcription service answered ${response.status}${why ? `: ${why}` : ''}.`)
-  }
-  const data = await response.json().catch(() => null)
-  return typeof data?.text === 'string' ? data.text.trim() : ''
 }

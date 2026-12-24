@@ -1,7 +1,7 @@
 {
   "name": "dictation",
-  "version": "0.1.0",
-  "description": "Speak into OpenRemote's composer: a microphone button that writes what you say at the cursor, through any OpenAI-compatible transcription service.",
+  "version": "0.2.0",
+  "description": "Speak into the composer: a microphone button that writes what you say at the cursor, with the speech to text model you choose in Models.",
   "author": {
     "name": "moreweb",
     "url": "https://moreweb.space"

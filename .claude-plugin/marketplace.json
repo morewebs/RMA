@@ -27,13 +27,53 @@
         "speech-to-text",
         "whisper"
       ],
-      "source": "./examples/plugins/dictation",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/morewebs/RMA.git",
+        "path": "examples/plugins/dictation",
+        "ref": "v0.6.21",
+        "sha": "ffa72734861e8a3c1e6802cecaf554c69ec9ca8f"
+      },
       "metadata": {
         "openremote": {
           "runtime": "js",
           "powers": [
             "microphone",
             "network"
+          ]
+        }
+      }
+    }
+  ],
+  "newer_plugins": [
+    {
+      "name": "dictation",
+      "displayName": "Dictation",
+      "description": "Speak into the composer: a microphone button that writes what you say at the cursor, with the speech to text model you choose in Models.",
+      "version": "0.2.0",
+      "author": {
+        "name": "moreweb",
+        "url": "https://moreweb.space"
+      },
+      "homepage": "https://github.com/morewebs/RMA/tree/main/examples/plugins/dictation",
+      "license": "Apache-2.0",
+      "category": "productivity",
+      "keywords": [
+        "dictation",
+        "voice",
+        "speech-to-text",
+        "whisper"
+      ],
+      "source": "./examples/plugins/dictation",
+      "metadata": {
+        "openremote": {
+          "runtime": "js",
+          "requires": [
+            "voice_models"
+          ],
+          "powers": [
+            "microphone",
+            "speech_to_text"
           ]
         }
       }

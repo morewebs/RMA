@@ -288,6 +288,23 @@ test('voice defaults change, a plugin choice beats them, and none is a named ref
   assert.equal(Buffer.from(spoken.audio, 'base64').toString('latin1', 0, 4), 'RIFF')
 })
 
+test("Dictation's old server is offered to Models, and moves once after a click", async t => {
+  const { api } = await fixture(t, MODELS)
+  const [offer] = (await api.voiceMoves()).offers
+  assert.equal(offer.plugin, 'dictation')
+  const before = (await api.connections()).connections.length
+  const { connection, defaults } = await api.moveVoiceServer(offer.plugin, { requestId: 'move-1' })
+  assert.equal(connection.name, 'Dictation server')
+  assert.deepEqual(defaults.plugins.dictation.speech_to_text, { connection_id: connection.id, model: offer.model })
+  // Asked again after a lost answer, it is the same move.
+  assert.equal((await api.moveVoiceServer(offer.plugin, { requestId: 'move-1' })).connection.id, connection.id)
+  assert.equal((await api.connections()).connections.length, before + 1)
+  assert.deepEqual((await api.voiceMoves()).offers, [])
+  await assert.rejects(api.moveVoiceServer(offer.plugin), (error) => error.status === 409)
+  assert.equal((await api.pluginVoiceModel('dictation', 'speech_to_text')).model, offer.model)
+  await assert.rejects(api.pluginVoiceModel('dictation', 'text_to_speech'), (error) => error.code === 'no_model')
+})
+
 test('a ChatGPT plan sign-in gives the real relay its page and adds one connection', async t => {
   const { api, origin } = await fixture(t, { ...MODELS, scenario: 'default' })
   const codex = (await api.capabilities()).harnesses.find(({ id }) => id === 'codex')

@@ -85,7 +85,8 @@ To see ChatGPT sharing turned off, reset with
 
 Dictation is installed in this scenario and runs from
 `examples/plugins/dictation`. Transcription answers a fixed sentence, and speech
-answers a short tone.
+answers a short tone. The Models tab offers to move the server an older
+Dictation kept in its settings; accepting adds one connection in memory.
 
 Send a message starting with `demo work` to watch a turn with steps, thinking
 and a sentence between them: the live work line, its timer and the step swap.

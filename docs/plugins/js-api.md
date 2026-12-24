@@ -3,7 +3,8 @@
 A JavaScript plugin runs inside the OpenRemote console, in a frame of its
 own. It can add a button to every composer, open views in a pane, keep
 settings, and, with the powers the user approved when installing it, read
-chats, start and steer them, reach the network and use the microphone.
+chats, start and steer them, reach the network, use the microphone, and use
+the user's voice models.
 This page is the plugin author's reference. The dictation plugin in
 `examples/plugins/dictation` is a complete, small example.
 
@@ -58,7 +59,7 @@ JavaScript plugin that declares it is refused at review.
 | Field | Meaning |
 |---|---|
 | `entry` | The page, a path inside the folder: a `.js` (or `.mjs`) file, or an `.html` page. |
-| `powers` | Any of `read_chats`, `agent_tools`, `network`, `microphone`. The user approves them at install; a call that needs one the record doesn't hold is refused. |
+| `powers` | Any of `read_chats`, `agent_tools`, `network`, `microphone`, `speech_to_text`, `text_to_speech`. The user approves them at install; a call that needs one the record doesn't hold is refused. |
 | `contributes.composer_inputs` | Buttons for the composer's foot: `id` (lowercase letters, digits, dashes), `label` (up to 40 characters), `icon`. The plugin's own `entry` answers them unless a button names an `entry` of its own. |
 | `contributes.views` | Views, each a tile in the sidebar's Plugins group that opens in a pane: `id`, `title`, `icon`, `place` (`sidebar`), and the page's `entry`. Views placed in `machines` or `settings` are accepted but have no place in the console yet. |
 | `contributes.settings` | The plugin's settings, in order; see below. |
@@ -263,6 +264,35 @@ the `microphone` power; refused otherwise. The system may ask the user
 the first time. Let the microphone go (`track.stop()`) as soon as you are
 done, so its indicator goes off.
 
+### Voice models
+
+The user connects voice models once, in Models, and any plugin given the
+power can use them. RMA picks the model: the one chosen for your plugin,
+otherwise the default. You learn its name, never its address or key. Add
+`"requires": ["voice_models"]` to `openremote.json`, so an older RMA says it
+is too old.
+
+| Call | Power | Does |
+|---|---|---|
+| `models.transcribe({ audio, mime, language, prompt })` | `speech_to_text` | Answers `{ text, model }`. `audio` is a `Blob`, `File` or bytes, up to 25 MB, as WebM, Ogg, MP4, MP3, WAV or FLAC. `mime` is needed only for bytes. `language` is a two-letter code, `prompt` words to expect; both may be left out. |
+| `models.speak({ text, voice })` | `text_to_speech` | Answers `{ audio, mime, model }`, with `audio` a `Blob` of up to 25 MB. `voice` is the server's own name for one, and may be left out. |
+| `models.chosen(kind)` | the kind's | Answers `{ model }`, the model a call would use now. `kind` is `'speech_to_text'` or `'text_to_speech'`. Ask before you record, so nobody speaks to nothing. |
+| `ui.connectModels(kind)` | the kind's | Opens Models, where the user chooses or connects one. |
+
+A call waits up to 300 seconds. Two failures carry a `code` beside their
+message: `no_model` when nothing is chosen, and `model_unavailable` when the
+chosen model can't be used until the user changes something. Both are put
+right in Models:
+
+```js
+try {
+  const { text } = await openremote.models.transcribe({ audio, language: 'en' })
+} catch (err) {
+  openremote.ui.toast(err.message)
+  if (err.code === 'no_model') openremote.ui.connectModels('speech_to_text')
+}
+```
+
 ### Settings, files, the app
 
 | Call | Does |
@@ -286,8 +316,9 @@ their own:
 |---|---|
 | `program.request(name, params)` | Asks the plugin's program (its `ui/request`, [protocol.md](protocol.md)) and answers what it answers. Refused for a JavaScript plugin, which has no program. Waits up to a minute. |
 
-Its chats and its network are its program's, which the daemon gates by the
-install record: from its pages, `chats.*` and `fetch` are refused. The
+Its chats, its network and its voice models are its program's, which the
+daemon gates by the install record: from its pages, `chats.*`, `fetch` and
+`models.*` are refused. `ui.connectModels` works. The
 Worktrunk plugin (`worktrunk` in
 [OpenRemote-plugins](https://github.com/morewebs/OpenRemote-plugins)) is a
 complete example.
@@ -313,6 +344,7 @@ For people working on OpenRemote itself:
 - The console reads a plugin's files through the daemon with its own
   token (`GET /plugins/{id}/files/{*path}`). Settings are `GET` and
   `POST /plugins/{id}/settings`, the network `POST /plugins/{id}/fetch`,
+  the voice models `POST /plugins/{id}/transcribe` and `/speak`,
   and the chat calls `POST /plugins/{id}/call` with a closed list of
   methods, each checking the plugin's record again in the daemon
   (`daemon/crates/openremote-daemon/src/plugin_runtime/js.rs`). None of

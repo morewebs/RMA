@@ -10,7 +10,7 @@ Examples in this repository:
 
 - [`examples/plugins/dictation`](../../examples/plugins/dictation): a
   JavaScript plugin, a microphone button in every composer that writes
-  what you say through an OpenAI-compatible transcription service.
+  what you say with the user's speech to text model.
 - [`examples/plugins/text-tools`](../../examples/plugins/text-tools): a
   WASM plugin with three agent tools, written in Rust, one of them
   reaching public web pages. `build.sh` needs Rust's
@@ -134,6 +134,7 @@ A plugin that depends on something an older RMA lacks names it:
 | `turn_hooks` | Turn hooks (`contributes.hooks`): `turn_start` and `turn_end`. |
 | `tool_hooks` | Tool hooks as well: `session_start`, `tool_start` and `tool_end`. |
 | `harness_icon` | A harness plugin's own mark (`harness.icon`). |
+| `voice_models` | The user's voice models: the powers `speech_to_text` and `text_to_speech`, and their calls. |
 
 A host that does not know a word refuses the plugin at review, saying it needs
 a newer RMA and naming the word. So does a value that is not a list of words.
@@ -207,6 +208,8 @@ What a plugin may do, approved by the user at install, in these words:
 | `agent_tools` | Give agents tools, and start, steer and stop chats |
 | `network` | Reach the internet |
 | `microphone` | Use the microphone |
+| `speech_to_text` | Turn speech into text with your voice models |
+| `text_to_speech` | Read text aloud with your voice models |
 
 Some powers come with what a plugin is, and are shown like the rest
 without being listed: a process plugin runs programs, a harness block runs
@@ -231,6 +234,12 @@ What the powers gate in OpenRemote's own surfaces:
   `chats/prompt` and `chats/stop` need `agent_tools`;
 - a JavaScript plugin's `openremote.fetch` needs `network`, its
   microphone needs `microphone`;
+- `openremote.models` in a JavaScript plugin, and `models/*` from a process
+  plugin's program, need `speech_to_text` or `text_to_speech`. RMA picks the
+  model, the one the user chose for that plugin or else the default, and
+  makes the request. The plugin learns the model's name, never the server's
+  address or key. A `wasm` or `content` plugin that asks for either power is
+  refused at review;
 - a harness driver gets OpenRemote's own MCP tools only with
   `agent_tools` (and the chat-reading ones also with `read_chats`).
 
@@ -473,7 +482,7 @@ Discover can show it before anyone installs:
   "name": "dictation",
   "source": "./examples/plugins/dictation",
   "description": "Speak into the composer.",
-  "metadata": {"openremote": {"runtime": "js", "powers": ["microphone", "network"]}}
+  "metadata": {"openremote": {"runtime": "js", "requires": ["voice_models"], "powers": ["microphone", "speech_to_text"]}}
 }
 ```
 

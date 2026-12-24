@@ -176,7 +176,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 - **Switch mid-chat.** Change the model, effort, approval mode, or even the App itself. Each App's slash commands pass through.
 - **Teams for people.** One page with People, Apps and Settings, free for up to 3 people. Invite by pasting emails or dropping a CSV, let people join by company domain, and set roles for many at once. ([release notes](release-notes/v0.6.19.md))
 - **Work and personal accounts.** Keep two Codex sign-ins on one machine and pick per chat. Sign in to Claude Code, Codex and most other agents on any of your machines from anywhere.
-- **Dictate.** The [Dictation plugin](examples/plugins/dictation) writes what you say into the composer through OpenAI or any compatible transcription service, including a Whisper server of your own.
+- **Dictate.** The [Dictation plugin](examples/plugins/dictation) writes what you say into the composer with any speech to text model you connect in Models, including a Whisper server of your own.
 - **Install on a headless machine.** Use **Cloud > Machines > Add a machine** on a Linux host. The Windows [npm launcher](npm/README.md) is not published to npm yet.
 
 [See all features](https://rma.sh/features).

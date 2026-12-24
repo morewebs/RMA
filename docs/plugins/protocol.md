@@ -425,6 +425,9 @@ check, that a JavaScript plugin's frame reaches through the console.
 | `chats/start` | `agent_tools` | `{"harness", "workspace"?, "model"?, "effort"?, "prompt"?}` | `{"chat"}` |
 | `chats/prompt` | `agent_tools` | `{"chat", "text"}` | `{"queued": true}`: sent now, or after the running turn |
 | `chats/stop` | `agent_tools` | `{"chat"}` | `{"stopped": true}` |
+| `models/transcribe` | `speech_to_text` | `{"audio", "mime"?, "language"?, "prompt"?}` | `{"text", "model"}` |
+| `models/speak` | `text_to_speech` | `{"text", "voice"?}` | `{"audio", "mime", "model"}` |
+| `models/chosen` | the kind's | `{"kind"}`: `speech_to_text` or `text_to_speech` | `{"model"}`: the one a call would use now |
 
 - `harness` is required for `chats/start`; `workspace` is an absolute
   folder on this machine.
@@ -436,6 +439,11 @@ check, that a JavaScript plugin's frame reaches through the console.
   permissions: a plugin can't grant a chat more than one the user starts
   gets.
 
+- `models/*` use the voice model the user chose in Models. `audio` is
+  base64, up to 10 MB before encoding, because a line holds at most 16 MiB.
+  `mime` is `audio/webm` when left out. A call can take 300 seconds. The
+  model's name comes back, never the server's address or key.
+
 ### Errors
 
 Standard JSON-RPC codes, plus OpenRemote's own:
@@ -446,6 +454,7 @@ Standard JSON-RPC codes, plus OpenRemote's own:
 | `-32602` | Bad params. |
 | `-32000` | The call failed (its message says why). From OpenRemote: the plugin stopped, or OpenRemote is stopping. |
 | `-32003` | From OpenRemote: the plugin lacks the power for that call, or the chat is outside its project. |
+| `-32004` | From OpenRemote: the user has chosen no voice model of that kind. |
 
 A call to the plugin that runs past its time limit fails as a timeout,
 which the agent reads as an error result.

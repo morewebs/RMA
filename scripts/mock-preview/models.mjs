@@ -165,7 +165,7 @@ function sampleSpeech() {
 
 /** `checkMs` is one whole check; `signInMs` is how long a sign-in waits before it finishes by itself. */
 export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
-  let connections, defaults, checks, accounts, runs, receipts, removed, sharing, found
+  let connections, defaults, checks, accounts, runs, receipts, removed, sharing, found, moves
 
   function reset(scenario = 'default', { chatgptSharing = true } = {}) {
     const now = Date.now()
@@ -179,7 +179,9 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     accounts = [{ id: 'work', label: 'Work', status: 'ready' }]
     sharing = chatgptSharing ? { on: true, reason: null } : { on: false, reason: 'Sharing ChatGPT across Apps is off right now.' }
     found = scenario === 'empty' ? [] : [{ name: 'Ollama', base_url: OLLAMA, model_count: OLLAMA_MODELS.length }]
+    moves = []
     if (scenario !== 'models') return
+    moves.push({ plugin: 'dictation', address: '127.0.0.1:8080', model: 'whisper-1', has_key: true })
     accounts.push({ id: 'chatgpt-personal', label: 'alex@example.test', status: 'ready', auth_kind: 'chatgpt_plan' })
     addPlan(accounts[1], now - 6 * day)
     const mine = server('my-server', 'My server', 'http://localhost:4000/v1', ['messages', 'chat'], SERVER_MODELS, now - 3 * day)
@@ -416,12 +418,24 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     return structuredClone(defaults)
   }
 
-  function voiceModel(plugin, kind) {
+  /** The server an older Dictation kept in its own settings becomes a connection, after a click. */
+  function moveServer({ plugin }) {
+    const offer = moves.find((entry) => entry.plugin === plugin)
+    if (!offer) throw new Refusal(409, 'There is no server left to move to Models.')
+    const entry = server(randomUUID(), 'Dictation server', `http://${offer.address}/v1`, ['transcribe'],
+      [{ id: offer.model, name: offer.model, type: 'speech_to_text', tested: false }], Date.now())
+    Object.assign(entry, { has_key: offer.has_key, auth_kind: offer.has_key ? 'bearer' : 'none' })
+    moves = moves.filter((other) => other !== offer)
+    const chosen = setDefault({ kind: 'speech_to_text', plugin, choice: { connection_id: entry.id, model: offer.model } })
+    return { connection: view(entry), defaults: chosen }
+  }
+
+  function voiceModel(plugin, kind, { asked = false } = {}) {
     const choice = defaults.plugins[plugin]?.[kind] ?? defaults[kind]
     const entry = choice && connections.find((c) => c.id === choice.connection_id && c.enabled)
     const picked = entry?.models.find((m) => m.id === choice.model && m.type === kind)
     if (!picked) throw new Refusal(409, `No ${VOICE[kind]} model is set.`, { code: 'no_model', kind })
-    picked.tested = true
+    if (!asked) picked.tested = true
     return picked.name
   }
 
@@ -626,6 +640,11 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if ((m = path.match(/^\/connections\/([^/]+)\/key$/)) && method === 'POST') return setKey(decodeURIComponent(m[1]), body)
     if (path === '/model-defaults' && method === 'GET') return structuredClone(defaults)
     if (path === '/model-defaults' && method === 'PUT') return setDefault(body)
+    if (path === '/model-defaults/moves' && method === 'GET') return { offers: structuredClone(moves) }
+    if (path === '/model-defaults/moves' && method === 'POST') return moveServer(body)
+    if ((m = path.match(/^\/plugins\/([^/]+)\/voice\/(speech_to_text|text_to_speech)$/)) && method === 'GET') {
+      return { model: voiceModel(decodeURIComponent(m[1]), m[2], { asked: true }) }
+    }
     if ((m = path.match(/^\/plugins\/([^/]+)\/(transcribe|speak)$/)) && method === 'POST') {
       const plugin = decodeURIComponent(m[1])
       if (m[2] === 'transcribe') {
