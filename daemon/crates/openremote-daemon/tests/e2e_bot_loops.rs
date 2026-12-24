@@ -744,12 +744,12 @@ async fn an_interrupt_holds_what_comes_before_the_turn_has_ended() {
     let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
     act(&daemon, &chat, "interrupt").await;
     decide(&daemon, &asked, "deny").await;
-    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
-    assert_eq!(session["status"], "working", "{session}");
-    assert_eq!(session["queue_paused"], true, "{session}");
+    look_now(&daemon).await;
     release(ws.path());
     until_status(&daemon, &chat, &["idle"]).await;
     look_now(&daemon).await;
+    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
+    assert_eq!(session["queue_paused"], true, "{session}");
     assert_eq!(count(&daemon, &chat, "The owner refused your call"), 0);
 
     say(&daemon, &chat, "Go on, please").await;
@@ -760,29 +760,39 @@ async fn an_interrupt_holds_what_comes_before_the_turn_has_ended() {
 }
 
 /// The owner cut the turn short and wrote what comes next. What RMA has to say
-/// goes in behind that and does not hold it.
+/// does not hold that up, whichever of the two came first.
 #[tokio::test]
 async fn what_the_owner_queues_after_an_interrupt_is_not_held() {
-    let daemon = start_daemon(&[]).await;
-    let ws = workspace(Some("hold"));
-    make_bot(&daemon, "ops-bot").await;
-    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
-    be_careful(&daemon);
-    say(&daemon, &chat, "start").await;
-    until_status(&daemon, &chat, &["working"]).await;
-    let arguments = json!({"entry": "- one"});
-    let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
-    act(&daemon, &chat, "interrupt").await;
-    let body = json!({"request_id": uuid::Uuid::new_v4(), "text": "Do this instead"});
-    let path = format!("/sessions/{chat}/queue");
-    let queued = call(&daemon, "POST", &path, Some(body)).await;
-    assert_eq!(queued.status, 200, "{}", queued.raw);
-    decide(&daemon, &asked, "deny").await;
-    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
-    assert_ne!(session["queue_paused"], true, "{session}");
-    release(ws.path());
-    until_heard(&daemon, &chat, "Do this instead").await;
-    until_heard(&daemon, &chat, "The owner refused your call").await;
+    for owner_first in [true, false] {
+        let daemon = start_daemon(&[]).await;
+        let ws = workspace(Some("hold"));
+        make_bot(&daemon, "ops-bot").await;
+        let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+        be_careful(&daemon);
+        say(&daemon, &chat, "start").await;
+        until_status(&daemon, &chat, &["working"]).await;
+        let arguments = json!({"entry": "- one"});
+        let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
+        act(&daemon, &chat, "interrupt").await;
+        if !owner_first {
+            decide(&daemon, &asked, "deny").await;
+            look_now(&daemon).await;
+        }
+        let body = json!({"request_id": uuid::Uuid::new_v4(), "text": "Do this instead"});
+        let path = format!("/sessions/{chat}/queue");
+        let queued = call(&daemon, "POST", &path, Some(body)).await;
+        assert_eq!(queued.status, 200, "{}", queued.raw);
+        assert_ne!(queued.body["queue_paused"], true, "{}", queued.raw);
+        if owner_first {
+            decide(&daemon, &asked, "deny").await;
+            look_now(&daemon).await;
+        }
+        release(ws.path());
+        until_heard(&daemon, &chat, "Do this instead").await;
+        until_status(&daemon, &chat, &["idle"]).await;
+        look_now(&daemon).await;
+        until_heard(&daemon, &chat, "The owner refused your call").await;
+    }
 }
 
 #[tokio::test]
@@ -1086,7 +1096,8 @@ async fn a_peer_answers_a_private_chat_without_learning_its_id() {
             .request(peer, request, Duration::from_secs(10))
             .await
             .expect("the machine answers");
-        (answer.status, String::from_utf8(answer.body).unwrap())
+        let body = String::from_utf8_lossy(&answer.body).into_owned();
+        (answer.status, body)
     };
     let prompt = json!({"request_id": uuid::Uuid::new_v4(), "text": "hi"});
     let (status, _) = request("POST", format!("/sessions/{chat}/prompts"), prompt).await;

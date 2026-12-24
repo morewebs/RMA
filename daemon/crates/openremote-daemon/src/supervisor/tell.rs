@@ -129,6 +129,12 @@ impl Supervisor {
         ) {
             return match place {
                 Place::Queued(_) => Told::Queued,
+                // The owner cut this turn short. Nothing of RMA's is queued
+                // while it ends: it would run by itself, or hold up what the
+                // owner says next.
+                Place::Nowhere if message.wake != Wake::Owner && self.ledger.is_stopped(id) => {
+                    Told::Later("the turn the user cut short is still ending".into())
+                }
                 Place::Nowhere => self.put_in_queue(id, message, false).await,
                 _ => Told::Later("a turn is running".into()),
             };
@@ -237,13 +243,8 @@ impl Supervisor {
             origin: message.origin.cloned(),
             images: Vec::new(),
         };
-        // A turn the owner cut short may still be ending. What comes meanwhile
-        // waits for them too, unless they have already said what comes next.
-        let held_now = |session: &Session| {
-            held || (message.wake != Wake::Owner
-                && session.queue.is_empty()
-                && self.ledger.is_stopped(id))
-        };
+        // What the owner has queued is about to run, and is not held up.
+        let held_now = |session: &Session| held && session.queue.is_empty();
         // It is known by these words from here on. Older ones may be in the
         // transcript.
         self.ledger
