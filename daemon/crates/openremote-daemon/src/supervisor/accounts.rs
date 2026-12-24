@@ -38,9 +38,10 @@ impl Supervisor {
     fn require_accounts(&self, harness: &str) -> Result<(), SupervisorError> {
         if harness == "codex"
             && self
-                .harnesses()
-                .iter()
-                .any(|app| app.id == harness && app.available && app.app_accounts_supported)
+                .registry
+                .read()
+                .expect("registry lock")
+                .may_have_accounts()
         {
             return Ok(());
         }

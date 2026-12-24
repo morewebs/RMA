@@ -47,6 +47,16 @@ struct AccountRecord {
 
 type Registry = BTreeMap<Uuid, AccountRecord>;
 
+fn root(data_dir: &Path) -> PathBuf {
+    data_dir.join("app-accounts").join("codex")
+}
+
+/// Whether this machine has ever saved an App account. Only looks for the
+/// file; what is in it stays with [`AppAccounts`].
+pub(crate) fn any(data_dir: &Path) -> bool {
+    root(data_dir).join("registry.json").is_file()
+}
+
 /// The registration and refresh token to revoke at the provider.
 pub(crate) type PlanGrant = (crate::siwc::Registration, String);
 
@@ -88,7 +98,7 @@ pub struct AppAccounts {
 impl AppAccounts {
     pub fn open(data_dir: &Path) -> Self {
         let accounts = Self {
-            root: data_dir.join("app-accounts").join("codex"),
+            root: root(data_dir),
             lock: Mutex::new(()),
         };
         accounts.cleanup_stale_sign_ins(SystemTime::now());

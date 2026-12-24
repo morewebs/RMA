@@ -304,6 +304,7 @@ impl Supervisor {
         harness: &str,
         workspace: Option<PathBuf>,
     ) -> Result<CommandsView, SupervisorError> {
+        self.app_confirmed(harness).await;
         let (backend, version) = {
             let registry = self.registry.read().expect("registry lock");
             let Some(known) = registry

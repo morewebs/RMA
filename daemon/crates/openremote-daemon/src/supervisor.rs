@@ -11,7 +11,7 @@
 //! for terminal statuses - so a stop can never race a failure into a lie.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,7 @@ use crate::slash;
 mod accounts;
 mod attention;
 mod carry;
+mod checks;
 mod composer;
 mod connections;
 mod context;
@@ -275,6 +276,15 @@ pub struct Supervisor {
     pub(crate) recap: StdMutex<crate::features::recap::LocalRecap>,
     /// Swappable: an install re-probes the machine and trades the set in.
     registry: StdRwLock<HarnessRegistry>,
+    /// Whether the start's background checks are still under way. Sent again,
+    /// unchanged, each time an App has answered (checks.rs).
+    checking: tokio::sync::watch::Sender<bool>,
+    check_tickets: AtomicU64,
+    /// Where a chat says which App it waits for.
+    check_wanted: StdMutex<Option<mpsc::UnboundedSender<String>>>,
+    /// Apps found gone, with the last check that had begun by then.
+    evicted: StdMutex<Vec<(u64, String)>>,
+    check_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Live sign-in relays, one per harness: the console polls their view
     /// and feeds the human's answers through.
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
@@ -607,6 +617,11 @@ impl Supervisor {
             events: broadcast::channel(1024).0,
             recap: StdMutex::new(crate::features::recap::LocalRecap::new(&data_dir)),
             registry: StdRwLock::new(registry),
+            checking: tokio::sync::watch::Sender::new(false),
+            check_tickets: AtomicU64::new(0),
+            check_wanted: StdMutex::new(None),
+            evicted: StdMutex::new(Vec::new()),
+            check_task: StdMutex::new(None),
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
             usage_cache: AsyncMutex::new(None),
@@ -761,6 +776,7 @@ impl Supervisor {
         &self,
         harness: &str,
     ) -> Result<Option<Vec<openremote_harness::ModelDescriptor>>, SupervisorError> {
+        self.app_confirmed(harness).await;
         let backend = {
             let registry = self.registry.read().expect("registry lock");
             if !registry.harnesses().iter().any(|h| h.id == harness) {
@@ -1237,6 +1253,10 @@ impl Supervisor {
             }
         }
         let _lease = InstallLease(&self.installing, harness_id);
+        self.app_needed(harness_id).await?;
+        if harness_id == "pi" {
+            self.app_confirmed(crate::app_checks::NODE).await;
+        }
         let entry = self
             .registry
             .read()
@@ -1376,6 +1396,7 @@ impl Supervisor {
             }
         }
         let _lease = UpdateLease(&self.updating, harness_id);
+        self.app_needed(harness_id).await?;
 
         let target = {
             let registry = self.registry.read().expect("registry lock");
@@ -1439,6 +1460,7 @@ impl Supervisor {
                 "'{harness_id}' signs in through its own setup - no login command to relay"
             )));
         }
+        self.app_needed(harness_id).await?;
         enum SignInKind {
             Pi,
             Freehand(crate::freehand::FreehandTarget),
@@ -1678,31 +1700,6 @@ impl Supervisor {
 
     pub async fn refresh_registry(&self) {
         self.swap_in_fresh_registry().await;
-    }
-
-    /// Fresh facts after the machine changed underneath us - an install
-    /// landed, a login finished, a plugin was installed, toggled or removed.
-    /// The guard is never held across the await: the overrides and the
-    /// installed plugins' harness specs are cloned first, then the whole
-    /// registry is swapped in.
-    async fn swap_in_fresh_registry(&self) {
-        let plugins = self.plugin_harnesses();
-        let data_dir = self.with_store(|store| store.dir().to_path_buf());
-        let acp = match crate::registry::load_acp_harnesses(&data_dir) {
-            Ok(list) => list,
-            Err(err) => {
-                eprintln!("warning: ignoring invalid acp-harnesses.json during reprobe: {err}");
-                Vec::new()
-            }
-        };
-        let overrides = self
-            .registry
-            .read()
-            .expect("registry lock")
-            .overrides()
-            .clone();
-        let fresh = HarnessRegistry::probe_with_acp(&overrides, &plugins, &acp).await;
-        *self.registry.write().expect("registry lock") = fresh;
     }
 
     /// The harness specs the installed plugins declare, read from their
@@ -2698,6 +2695,7 @@ impl Supervisor {
                 }
             }
         }
+        self.app_needed(harness).await?;
         let new = self.record_new_chat(
             harness,
             workspace,
@@ -4313,10 +4311,7 @@ impl Supervisor {
             Resolution::NodeScript { node, script } => !node.is_file() || !script.is_file(),
         };
         if gone {
-            self.registry
-                .write()
-                .expect("registry lock")
-                .mark_unavailable(harness);
+            self.evict_app(harness);
             eprintln!(
                 "harness '{harness}' failed to spawn and its files are gone - marked unavailable until a re-probe"
             );
@@ -4331,6 +4326,7 @@ impl Supervisor {
     /// store's own reconcile heals whatever the bound cuts off.
     pub async fn shutdown_all(self: &Arc<Self>) {
         self.leaving.store(true, AtomicOrdering::SeqCst);
+        self.stop_app_checks().await;
         let ids: Vec<SessionId> = self.sessions.lock().await.keys().copied().collect();
         for id in ids {
             let entry = {
@@ -4428,6 +4424,7 @@ impl Supervisor {
         };
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
+        self.app_needed(&session.harness).await?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let (driver, rx) = match backend.spawn(opts).await {

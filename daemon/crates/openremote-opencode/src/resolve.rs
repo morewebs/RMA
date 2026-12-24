@@ -6,24 +6,26 @@
 //! `~/.opencode/bin` then exits at `opencode serve` with "Database is
 //! not empty and has no session table". When both exist, the newer
 //! binary is the one that can open that database. A single install is
-//! used as-is, with no version probe.
+//! used as-is, with no version probe. Nothing here runs an install: the
+//! caller asks each for its version and hands the answers to [`newest`].
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
-use openremote_harness::Resolution;
 use openremote_harness::paths::{home_dir, local_app_data, under, which};
 
-pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
+/// Every OpenCode CLI on this machine, the one on PATH first. `override`
+/// wins (tests point it at the fixture).
+pub fn installs(override_path: Option<&Path>) -> Vec<PathBuf> {
     // An override is authoritative: an injected daemon never leaks to the
     // machine's real CLIs, and an install test can make this harness
     // appear by materializing exactly this path.
     if let Some(path) = override_path {
-        if path.is_file() {
-            return Resolution::Executable(path);
-        }
-        return Resolution::Unavailable;
+        return path
+            .is_file()
+            .then(|| path.to_path_buf())
+            .into_iter()
+            .collect();
     }
     let mut found = Vec::new();
     if let Some(exe) = which(binary_name(cfg!(windows))) {
@@ -39,16 +41,16 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     for path in roaming_clis(appdata.as_deref()) {
         push_unique(&mut found, path);
     }
-    match found.len() {
-        0 => Resolution::Unavailable,
-        1 => Resolution::Executable(found.remove(0)),
-        _ => {
-            let versions: Vec<Option<(u32, u32, u32)>> =
-                found.iter().map(|path| cli_version(path)).collect();
-            let index = prefer_newer(&versions);
-            Resolution::Executable(found.swap_remove(index))
-        }
-    }
+    found
+}
+
+/// Index of the install to use, from what each printed for `--version`.
+pub fn newest(versions: &[Option<String>]) -> usize {
+    let versions: Vec<_> = versions
+        .iter()
+        .map(|text| text.as_deref().and_then(parse_cli_version))
+        .collect();
+    prefer_newer(&versions)
 }
 
 fn binary_name(windows: bool) -> &'static str {
@@ -168,23 +170,6 @@ pub(crate) fn prefer_newer(versions: &[Option<(u32, u32, u32)>]) -> usize {
     best
 }
 
-fn cli_version(path: &Path) -> Option<(u32, u32, u32)> {
-    let mut command = Command::new(path);
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(openremote_harness::creation_flags());
-    }
-    let output = command.output().ok()?;
-    parse_cli_version(&String::from_utf8_lossy(&output.stdout))
-        .or_else(|| parse_cli_version(&String::from_utf8_lossy(&output.stderr)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +199,7 @@ mod tests {
         assert_eq!(prefer_newer(&[Some((1, 19, 3)), Some((2, 1, 2))]), 1);
         assert_eq!(prefer_newer(&[Some((2, 1, 2)), Some((2, 1, 2))]), 0);
         assert_eq!(prefer_newer(&[None, Some((2, 0, 0))]), 1);
+        assert_eq!(newest(&[Some("1.19.3".into()), Some("2.1.2".into())]), 1);
+        assert_eq!(newest(&[None, None]), 0);
     }
 }

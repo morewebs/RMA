@@ -495,6 +495,102 @@ fn stop_pid(pid: u32) {
     };
 }
 
+/// The Claude row of `GET /capabilities`.
+async fn claude_row(daemon: &TestDaemon) -> serde_json::Value {
+    let caps = call(daemon, "GET", "/capabilities", None).await;
+    caps.body["harnesses"]
+        .as_array()
+        .expect("harnesses")
+        .iter()
+        .find(|h| h["id"] == "claude")
+        .expect("claude keeps its slot")
+        .clone()
+}
+
+/// A slow App never holds up the window: the daemon is ready, and offers the
+/// App, while the App has yet to say which version it is. That arrives on its
+/// own, and a chat asked for in between waits for it instead of failing.
+#[tokio::test]
+async fn the_daemon_is_ready_before_a_slow_app_has_answered() {
+    let daemon = spawn_daemon_process(&[
+        (
+            "OPENREMOTE_CLAUDE_PATH",
+            fixture_agent().display().to_string(),
+        ),
+        ("FIXTURE_AGENT_VERSION_DELAY_MS", "3000".to_string()),
+    ])
+    .await;
+    let row = claude_row(&daemon).await;
+    assert_eq!(row["available"], true, "offered at once: {row}");
+    assert!(row["version"].is_null(), "not asked yet: {row}");
+
+    let ws = workspace(None);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "l-slow", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let row = claude_row(&daemon).await;
+    assert_eq!(row["version"], "9.9.9", "the chat waited for it: {row}");
+}
+
+/// Quitting while the Apps are still being asked: the daemon leaves without
+/// waiting for them, and takes the programs it started along.
+#[tokio::test]
+async fn quitting_during_the_app_checks_leaves_nothing_running() {
+    use std::io::BufRead;
+    let data_dir = tempfile::tempdir().expect("temp data dir");
+    let pid_file = data_dir.path().join("asked.pid");
+    let mut child = std::process::Command::new(daemon_binary())
+        .env("OPENREMOTE_DATA_DIR", data_dir.path())
+        .env("OPENREMOTE_CLAUDE_PATH", fixture_agent())
+        .env("FIXTURE_AGENT_VERSION_DELAY_MS", "60000")
+        .env("FIXTURE_AGENT_PID_FILE", &pid_file)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn daemon process");
+    let stdin = child.stdin.take().expect("stdin piped");
+    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout piped"));
+    let mut line = String::new();
+    while !line.starts_with("DATA_DIR ") {
+        line.clear();
+        let read = stdout.read_line(&mut line).expect("daemon stdout");
+        assert!(read > 0, "the daemon ended before it was ready");
+    }
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let check: u32 = loop {
+        let pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        if let Ok(pid) = pid.parse() {
+            break pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the App is being asked"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+
+    drop(stdin);
+    let exited = tokio::task::spawn_blocking(move || child.wait().expect("daemon reaped"))
+        .await
+        .expect("wait task");
+    assert!(exited.success(), "the daemon exited cleanly");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pid_alive(check) {
+        if tokio::time::Instant::now() >= deadline {
+            stop_pid(check);
+            panic!("a check outlived the daemon: {check}");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// A chat stopped before its first message has no conversation to go back
 /// to: Claude Code names one only when a message arrives. Nothing was said,
 /// so resuming it starts a fresh one and the chat works.

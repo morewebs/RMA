@@ -1479,6 +1479,7 @@ async fn get_harness_settings(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    app.supervisor.app_confirmed(&id).await;
     let freehand = app.supervisor.freehand_target();
     let opencode = app.supervisor.opencode_resolution();
     match crate::app_settings::read_settings(&id, freehand.as_ref(), opencode.as_ref()).await {
@@ -1498,6 +1499,7 @@ async fn put_harness_settings(
             return receipt_response(&receipt);
         }
     }
+    app.supervisor.app_confirmed(&id).await;
     let freehand = app.supervisor.freehand_target();
     let opencode = app.supervisor.opencode_resolution();
     match crate::app_settings::write_settings(&id, freehand.as_ref(), opencode.as_ref(), body).await
@@ -1534,6 +1536,7 @@ async fn post_harness_provider_auth(
             return receipt_response(&receipt);
         }
     }
+    app.supervisor.app_confirmed(&id).await;
     let freehand = app.supervisor.freehand_target();
     let opencode = app.supervisor.opencode_resolution();
     match crate::app_settings::mutate_provider_auth(&id, freehand.as_ref(), opencode.as_ref(), body)

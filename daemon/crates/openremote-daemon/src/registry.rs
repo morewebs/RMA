@@ -2,7 +2,7 @@
 //! data-driven per harness crate; e2e injects fixture binaries through the
 //! overrides map so every test drives the real spawn path.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use openremote_core::Harness;
@@ -13,7 +13,8 @@ use openremote_harness::{
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::plugin_driver::{self, PluginDriver};
+use crate::app_checks::{self, Checks, Found, NODE};
+use crate::plugin_driver::PluginDriver;
 use crate::plugins::HarnessSpec;
 
 // The harness-neutral answer semantics live with the driver vocabulary;
@@ -421,7 +422,7 @@ impl Backend {
                 .map(Some),
             // A plugin driver that declares `"commands": true` answers
             // `--commands <folder>`; any other lists nothing through us.
-            Backend::Plugin(plugin) => plugin_driver::commands(&plugin.spec, cwd).await,
+            Backend::Plugin(plugin) => crate::plugin_driver::commands(&plugin.spec, cwd).await,
             Backend::Grok(_) | Backend::Agy(_) | Backend::Freehand(_) | Backend::Acp(_) => Ok(None),
         }
     }
@@ -547,6 +548,15 @@ pub struct HarnessRegistry {
     /// The Node.js pi would run on, by its own `--version` - whether pi's
     /// install needs a runtime set up first.
     node_version: Option<String>,
+    /// Apps never asked about themselves: which program they are, whether
+    /// they run, or the version their features hang on is still a guess.
+    unconfirmed: HashSet<String>,
+    /// Codex was not asked yet whether it takes managed accounts.
+    accounts_unknown: bool,
+    /// What the rows were filled in from.
+    checks: Checks,
+    /// When the check behind this began (see `Supervisor::put_registry`).
+    pub(crate) stamp: u64,
 }
 /// What each built-in driver actually reads. Fast is the version's fact;
 /// the rest are the driver's own code paths, not a guess from the console.
@@ -707,6 +717,10 @@ impl HarnessRegistry {
             entries: Vec::new(),
             overrides: HashMap::new(),
             node_version: None,
+            unconfirmed: HashSet::new(),
+            accounts_unknown: false,
+            checks: Checks::default(),
+            stamp: 0,
         }
     }
 
@@ -722,11 +736,25 @@ impl HarnessRegistry {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn offered_for_test(mut self) -> Self {
+        for entry in &mut self.entries {
+            entry.harness.available = true;
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unconfirmed_for_test(mut self, id: &str) -> Self {
+        self.unconfirmed.insert(id.to_string());
+        self
+    }
+
     /// Probe every supported harness. `overrides` maps harness ids to
     /// binaries (e2e points them at fixture agents) and is authoritative
     /// where given. `plugins` are the harnesses installed plugins declare.
-    /// One bounded probe per harness runs in parallel - a CLI that doesn't
-    /// answer just stays unprobed, never a startup gate.
+    /// One bounded probe per harness runs in parallel, and this waits for
+    /// them all: the daemon's own start uses [`Self::build`] instead.
     pub async fn probe(overrides: &HashMap<String, PathBuf>, plugins: &[HarnessSpec]) -> Self {
         Self::probe_with_acp(overrides, plugins, &[]).await
     }
@@ -738,64 +766,51 @@ impl HarnessRegistry {
         plugins: &[HarnessSpec],
         acp: &[openremote_acp::AcpHarnessConfig],
     ) -> Self {
-        let claude =
-            openremote_claude::resolve_claude(overrides.get("claude").map(|p| p.as_path()));
-        let codex = openremote_codex::resolve_codex(overrides.get("codex").map(|p| p.as_path()));
-        let grok = openremote_grok::resolve_grok(overrides.get("grok").map(|p| p.as_path()));
-        let pi = openremote_pi::resolve_pi(overrides.get("pi").map(|p| p.as_path()));
-        let opencode =
-            openremote_opencode::resolve_opencode(overrides.get("opencode").map(|p| p.as_path()));
-        let agy = openremote_agy::resolve_agy(overrides.get("agy").map(|p| p.as_path()));
-        let kilo = crate::kilo::resolve(overrides.get(crate::kilo::ID).map(PathBuf::as_path));
-        let freehand =
-            crate::freehand::resolve(overrides.get(crate::freehand::ID).map(PathBuf::as_path))
-                .await;
+        let found = Found::look(overrides, plugins, acp);
+        Self::probe_found(&found, Checks::default()).await
+    }
 
-        let node = crate::install::node_for_pi()
-            .map(Resolution::Executable)
-            .unwrap_or(Resolution::Unavailable);
-        // These probes have no data dependencies. Running them in serial
-        // batches made READY wait for each batch's slowest child in turn.
-        let (
-            v_claude,
-            v_codex,
-            v_grok,
-            v_pi,
-            v_opencode,
-            v_agy,
-            v_kilo,
-            v_freehand,
-            v_node,
-            s_claude,
-            s_codex,
-            s_grok,
-            s_pi,
-            s_opencode,
-            s_freehand,
-            codex_accounts,
-            answers,
-        ) = tokio::join!(
-            probe_version(&claude),
-            probe_version(&codex),
-            probe_version(&grok),
-            probe_version(&pi),
-            probe_version(&opencode),
-            probe_version(&agy),
-            probe_version(&kilo),
-            crate::freehand::probe_version(&freehand),
-            probe_version(&node),
-            probe_signed_in(&claude, &["auth", "status"]),
-            probe_signed_in(&codex, &["login", "status"]),
-            probe_grok_signed_in(&grok),
-            probe_pi_signed_in(&pi, overrides.contains_key("pi")),
-            probe_opencode_signed_in(&opencode),
-            crate::freehand::probe_status(&freehand),
-            probe_codex_device_login(&codex, overrides.contains_key("codex")),
-            probe_plugin_drivers(plugins),
-        );
+    /// Ask every App in `found`, all at once. `known` stands for what is not
+    /// asked: Freehand inside a WSL that is not running.
+    pub(crate) async fn probe_found(found: &Found, known: Checks) -> Self {
+        let checks = app_checks::run(found, known, None, usize::MAX, None, |_| {}).await;
+        Self::build(found, &checks)
+    }
+
+    /// The registry these programs and these facts make. Starts no program,
+    /// so the daemon can serve from it at once; what nobody asked yet is
+    /// unknown, and an App that is only waiting to be asked is offered.
+    pub fn build(found: &Found, checks: &Checks) -> Self {
+        let overrides = &found.overrides;
+        let plugins = &found.plugins;
+        let mut unconfirmed = HashSet::new();
+        let (opencode, opencode_confirmed) = found.opencode(checks);
+        if !opencode_confirmed {
+            unconfirmed.insert("opencode".to_string());
+        }
+        let (freehand, freehand_confirmed) = found.freehand(checks);
+        if !freehand_confirmed {
+            unconfirmed.insert(crate::freehand::ID.to_string());
+        }
+        let facts = |id: &str, resolution: &Resolution| {
+            checks
+                .facts(id, &app_checks::program(resolution))
+                .filter(|_| resolution.is_available())
+                .cloned()
+        };
+        let codex_accounts = facts("codex", &found.codex).and_then(|codex| codex.accounts);
+        let node = facts(NODE, &found.node);
+        if found.node.is_available() && node.is_none() {
+            unconfirmed.insert(NODE.to_string());
+        }
 
         let mut entries = Vec::new();
-        let mut push = |id: &str, name: &str, resolution: Resolution, version: Option<String>| {
+        let mut push = |id: &str, name: &str, resolution: &Resolution| {
+            let asked = facts(id, resolution);
+            if asked.is_none() && resolution.is_available() {
+                unconfirmed.insert(id.to_string());
+            }
+            let facts = asked.unwrap_or_default();
             let backend = if resolution.is_available() {
                 Some(match id {
                     "claude" => Backend::Claude(resolution.clone()),
@@ -813,27 +828,35 @@ impl HarnessRegistry {
             } else {
                 None
             };
-            entries.push(RegistryEntry {
-                harness: harness_from(id, name, &resolution, version.as_deref()),
-                backend,
-            });
+            let mut harness = harness_from(id, name, resolution, facts.version.as_deref());
+            harness.signed_in = facts.signed_in;
+            harness.using_api_key = facts.using_api_key;
+            entries.push(RegistryEntry { harness, backend });
         };
-        push("claude", "Claude Code", claude, v_claude);
-        push("codex", "Codex", codex, v_codex);
-        push("grok", "Grok Build", grok, v_grok);
-        push("pi", "Pi Agent", pi, v_pi);
-        push("opencode", "OpenCode", opencode, v_opencode);
-        push("agy", "Antigravity", agy, v_agy);
-        push(crate::kilo::ID, crate::kilo::NAME, kilo, v_kilo);
+        push("claude", "Claude Code", &found.claude);
+        push("codex", "Codex", &found.codex);
+        push("grok", "Grok Build", &found.grok);
+        push("pi", "Pi Agent", &found.pi);
+        push("opencode", "OpenCode", &opencode);
+        push("agy", "Antigravity", &found.agy);
+        push(crate::kilo::ID, crate::kilo::NAME, &found.kilo);
         {
+            let path = freehand.display_path();
+            let facts = path
+                .as_deref()
+                .and_then(|path| checks.facts(crate::freehand::ID, path))
+                .cloned()
+                .unwrap_or_default();
             let mut freehand_harness = harness_from(
                 crate::freehand::ID,
                 crate::freehand::NAME,
                 &Resolution::Unavailable,
-                v_freehand.as_deref(),
+                facts.version.as_deref(),
             );
             freehand_harness.available = freehand.is_available();
-            freehand_harness.path = freehand.display_path();
+            freehand_harness.path = path;
+            freehand_harness.signed_in = facts.signed_in;
+            freehand_harness.using_api_key = facts.using_api_key;
             entries.push(RegistryEntry {
                 harness: freehand_harness,
                 backend: freehand
@@ -842,31 +865,9 @@ impl HarnessRegistry {
             });
         }
         for entry in &mut entries {
-            entry.harness.app_accounts_supported =
-                entry.harness.id == "codex" && entry.harness.available && codex_accounts;
-            entry.harness.signed_in = match entry.harness.id.as_str() {
-                "claude" => s_claude,
-                "codex" => s_codex,
-                "grok" => s_grok,
-                "pi" => s_pi,
-                "opencode" => s_opencode,
-                crate::freehand::ID => {
-                    if overrides.contains_key(crate::freehand::ID) {
-                        None
-                    } else {
-                        s_freehand.0
-                    }
-                }
-                // Antigravity has no status command. Unknown, not a guessed sign-in.
-                _ => None,
-            };
-            if entry.harness.id == "grok" {
-                entry.harness.using_api_key = openremote_grok::auth::using_api_key();
-            } else if entry.harness.id == crate::freehand::ID
-                && !overrides.contains_key(crate::freehand::ID)
-            {
-                entry.harness.using_api_key = s_freehand.1;
-            }
+            entry.harness.app_accounts_supported = entry.harness.id == "codex"
+                && entry.harness.available
+                && codex_accounts.unwrap_or(checks.has_accounts);
             // The pre-send model fact rides with the harness - the
             // harness's own config, its words (a fixture is not the
             // harness; its slots stay silent).
@@ -881,29 +882,38 @@ impl HarnessRegistry {
         }
 
         // Plugin harnesses: their drivers answer one bounded `--probe`
-        // each, in parallel, and that answer is the row. A duplicate id
+        // each, and that answer is the row. Until it comes, a driver that is
+        // where the plugin says is taken at its word. A duplicate id
         // never shadows a built-in or an earlier plugin; the later one is
         // listed with the reason instead of silently disappearing.
-        for (index, spec) in plugins.iter().enumerate() {
-            let answer = answers.get(index).cloned().unwrap_or_default();
+        for spec in plugins {
+            let driver = spec.driver.display().to_string();
+            let asked = checks.facts(&app_checks::plugin_key(spec), &driver);
+            let answer = asked.cloned().unwrap_or_else(|| app_checks::AppFacts {
+                usable: spec.problem.is_none(),
+                ..Default::default()
+            });
             let duplicate = entries.iter().any(|entry| entry.harness.id == spec.id);
-            let mut problem = spec.problem.clone().or_else(|| answer.reason.clone());
+            if asked.is_none() && !duplicate {
+                unconfirmed.insert(spec.id.clone());
+            }
+            let mut problem = spec.problem.clone().or_else(|| answer.problem.clone());
             if duplicate {
                 problem = Some(format!(
                     "another harness on this machine already uses the id '{}'",
                     spec.id
                 ));
-            } else if !answer.available && problem.is_none() {
+            } else if !answer.usable && problem.is_none() {
                 problem = Some("the plugin's harness driver is not usable".into());
             }
-            let available = answer.available && !duplicate;
+            let available = answer.usable && !duplicate;
             entries.push(RegistryEntry {
                 harness: Harness {
                     id: spec.id.clone(),
                     name: spec.name.clone(),
                     plugin: Some(spec.plugin.clone()),
                     problem,
-                    path: available.then(|| spec.driver.display().to_string()),
+                    path: available.then_some(driver),
                     version: answer.version,
                     available,
                     enabled: spec.enabled,
@@ -932,33 +942,13 @@ impl HarnessRegistry {
             });
         }
 
-        // Existing config files may already use Kilo's or Freehand's id. Preserve
-        // those files and their other entries without shadowing built-in Apps.
-        let acp: Vec<_> = acp
-            .iter()
-            .filter(|config| config.id != crate::kilo::ID && config.id != crate::freehand::ID)
-            .collect();
-        let acp_resolutions: Vec<(Result<(), String>, Resolution)> = acp
-            .iter()
-            .map(|config| match config.validate() {
-                Ok(()) => {
-                    let resolved = config.resolve(overrides.get(&config.id).map(PathBuf::as_path));
-                    (Ok(()), resolved)
-                }
-                Err(err) => (Err(err.to_string()), Resolution::Unavailable),
-            })
-            .collect();
-        let acp_versions = probe_acp_versions(&acp_resolutions).await;
-
-        for (index, config) in acp.into_iter().enumerate() {
-            let (validation, resolution) = acp_resolutions
-                .get(index)
-                .cloned()
-                .unwrap_or((Ok(()), Resolution::Unavailable));
-            let version = acp_versions.get(index).cloned().flatten();
+        for (index, acp) in found.acp.iter().enumerate() {
+            let (config, resolution) = (&acp.config, &acp.resolution);
+            let version = facts(&app_checks::acp_key(index, &config.id), resolution)
+                .and_then(|facts| facts.version);
             let duplicate = entries.iter().any(|entry| entry.harness.id == config.id);
-            let problem = match validation {
-                Err(reason) => Some(reason),
+            let problem = match &acp.valid {
+                Err(reason) => Some(reason.clone()),
                 Ok(()) if duplicate => Some(format!(
                     "another App on this machine already uses the id '{}'",
                     config.id
@@ -970,7 +960,7 @@ impl HarnessRegistry {
                 Ok(()) => None,
             };
             let available = problem.is_none() && resolution.is_available();
-            let path = match &resolution {
+            let path = match resolution {
                 Resolution::Executable(p) if available => Some(p.display().to_string()),
                 Resolution::NodeScript { node, script } if available => {
                     Some(format!("{} {}", node.display(), script.display()))
@@ -1008,7 +998,7 @@ impl HarnessRegistry {
                 backend: available.then(|| {
                     Backend::Acp(Box::new(AcpBackend {
                         config: config.clone(),
-                        resolution,
+                        resolution: resolution.clone(),
                     }))
                 }),
             });
@@ -1017,23 +1007,43 @@ impl HarnessRegistry {
         Self {
             entries,
             overrides: overrides.clone(),
-            node_version: v_node,
+            node_version: node.and_then(|node| node.version),
+            unconfirmed,
+            accounts_unknown: found.codex.is_available() && codex_accounts.is_none(),
+            checks: checks.clone(),
+            stamp: 0,
         }
     }
 
-    /// Re-run the probe with the same overrides - after an install
-    /// changed what's on this machine.
-    pub async fn reprobe(&self, plugins: &[HarnessSpec]) -> Self {
-        Self::probe(&self.overrides, plugins).await
+    /// Whether this App was never asked about itself: a chat that needs it
+    /// waits for the answer.
+    pub fn unconfirmed(&self, id: &str) -> bool {
+        self.unconfirmed.contains(id)
     }
 
-    /// Re-run the probe including declarative ACP harnesses.
-    pub async fn reprobe_with_acp(
-        &self,
-        plugins: &[HarnessSpec],
-        acp: &[openremote_acp::AcpHarnessConfig],
-    ) -> Self {
-        Self::probe_with_acp(&self.overrides, plugins, acp).await
+    /// Whether nothing the user could notice is missing from the rows. A
+    /// Freehand nobody looked for does not count: every Windows has a
+    /// `wsl.exe`, and most have nothing running in it to look into.
+    pub(crate) fn is_complete(&self) -> bool {
+        self.unconfirmed.iter().all(|id| id == crate::freehand::ID)
+            && !self.accounts_unknown
+            && self
+                .entries
+                .iter()
+                .all(|e| !e.harness.available || e.harness.version.is_some())
+    }
+
+    /// Managed accounts are refused on a known no, never on a not yet.
+    pub(crate) fn may_have_accounts(&self) -> bool {
+        self.entries.iter().any(|e| {
+            e.harness.id == "codex"
+                && e.harness.available
+                && (e.harness.app_accounts_supported || self.accounts_unknown)
+        })
+    }
+
+    pub(crate) fn checks(&self) -> &Checks {
+        &self.checks
     }
 
     /// The overrides this registry was probed with.
@@ -1172,60 +1182,27 @@ fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
     (at(0), at(1), at(2)) >= min
 }
 
-/// One bounded `--version` probe per resolved ACP command, in parallel.
-async fn probe_acp_versions(
-    resolutions: &[(Result<(), String>, Resolution)],
-) -> Vec<Option<String>> {
-    if resolutions.is_empty() {
-        return Vec::new();
-    }
-    let mut set = tokio::task::JoinSet::new();
-    for (index, (valid, resolution)) in resolutions.iter().enumerate() {
-        if valid.is_ok() && resolution.is_available() {
-            let resolution = resolution.clone();
-            set.spawn(async move { (index, probe_version(&resolution).await) });
-        }
-    }
-    let mut versions = vec![None; resolutions.len()];
-    while let Some(joined) = set.join_next().await {
-        if let Ok((index, version)) = joined {
-            if let Some(slot) = versions.get_mut(index) {
-                *slot = version;
-            }
-        }
-    }
-    versions
-}
-
-/// One bounded `--probe` per plugin harness driver, in parallel. A task that
-/// panicked leaves the default answer, and the caller reads that as "no
-/// answer" rather than as a usable harness.
-async fn probe_plugin_drivers(plugins: &[HarnessSpec]) -> Vec<plugin_driver::ProbeAnswer> {
-    let mut set = tokio::task::JoinSet::new();
-    for (index, spec) in plugins.iter().enumerate() {
-        let spec = spec.clone();
-        set.spawn(async move { (index, plugin_driver::probe(&spec).await) });
-    }
-    let mut answers = vec![plugin_driver::ProbeAnswer::default(); plugins.len()];
-    while let Some(joined) = set.join_next().await {
-        if let Ok((index, answer)) = joined {
-            if let Some(slot) = answers.get_mut(index) {
-                *slot = answer;
-            }
-        }
-    }
-    answers
-}
-
 /// One bounded `--version` run against the resolved CLI - a catalog fact,
 /// never a startup gate.
-async fn probe_version(resolution: &Resolution) -> Option<String> {
+pub(crate) async fn probe_version(resolution: &Resolution) -> Option<String> {
+    probe_version_within(resolution, std::time::Duration::from_secs(5))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The same with a limit of the caller's, telling a CLI that was silent
+/// (`Err`) from one that answered without a version (`Ok(None)`).
+pub(crate) async fn probe_version_within(
+    resolution: &Resolution,
+    limit: std::time::Duration,
+) -> Result<Option<String>, tokio::time::error::Elapsed> {
     let (program, argv): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
         Resolution::Executable(path) => (path.clone(), Vec::new()),
         Resolution::NodeScript { node, script } => {
             (node.clone(), vec![script.as_os_str().to_os_string()])
         }
-        Resolution::Unavailable => return None,
+        Resolution::Unavailable => return Ok(None),
     };
     let mut command = tokio::process::Command::new(&program);
     command
@@ -1233,32 +1210,31 @@ async fn probe_version(resolution: &Resolution) -> Option<String> {
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
     // Windows: no console flash, no Ctrl-C from a shared console; the
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
     let probe = command.output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(5), probe)
-        .await
-        .ok()?
-        .ok()?;
-    parse_version(&String::from_utf8_lossy(&output.stdout))
+    let output = tokio::time::timeout(limit, probe).await?;
+    Ok(output
+        .ok()
+        .and_then(|output| parse_version(&String::from_utf8_lossy(&output.stdout))))
 }
 
 /// Grok has no status command. A browser login writes `~/.grok/auth.json`.
 /// An xAI API key (`XAI_API_KEY`, or a model's `env_key`) is the other way
 /// in, and it is enough on its own. A fixture binary is not Grok, so it
 /// stays unknown.
-async fn probe_grok_signed_in(resolution: &Resolution) -> Option<bool> {
-    let version = probe_version(resolution).await?;
-    if !version.starts_with("1.") {
+pub(crate) fn probe_grok_signed_in(version: Option<&str>) -> Option<bool> {
+    if !version?.starts_with("1.") {
         return None;
     }
     openremote_grok::auth::signed_in()
 }
 
-async fn probe_pi_signed_in(resolution: &Resolution, fixture: bool) -> Option<bool> {
+pub(crate) fn probe_pi_signed_in(resolution: &Resolution, fixture: bool) -> Option<bool> {
     if fixture || !resolution.is_available() {
         return None;
     }
@@ -1267,7 +1243,7 @@ async fn probe_pi_signed_in(resolution: &Resolution, fixture: bool) -> Option<bo
 
 /// OpenCode v2 reports credentials via `opencode auth list --format json`;
 /// v1 reported `N credentials` on `opencode providers list`.
-async fn probe_opencode_signed_in(resolution: &Resolution) -> Option<bool> {
+pub(crate) async fn probe_opencode_signed_in(resolution: &Resolution) -> Option<bool> {
     if !resolution.is_available() {
         return None;
     }
@@ -1297,15 +1273,20 @@ fn parse_opencode_auth_list_json(text: &str) -> Option<bool> {
 ///
 /// `None` when the command cannot be asked (fixture binaries, a CLI that
 /// did not answer). A fixture must not be reported as signed out.
-async fn probe_signed_in(resolution: &Resolution, args: &[&str]) -> Option<bool> {
+pub(crate) async fn probe_signed_in(resolution: &Resolution, args: &[&str]) -> Option<bool> {
     parse_signed_in(&probe_words(resolution, args).await?)
 }
 
-async fn probe_codex_device_login(resolution: &Resolution, fixture: bool) -> bool {
-    !fixture
-        && probe_words(resolution, &["login", "--help"])
-            .await
-            .is_some_and(|help| help.split_whitespace().any(|word| word == "--device-auth"))
+/// `None` when Codex did not answer, which is not a no.
+pub(crate) async fn probe_codex_device_login(
+    resolution: &Resolution,
+    fixture: bool,
+) -> Option<bool> {
+    if fixture {
+        return Some(false);
+    }
+    let help = probe_words(resolution, &["login", "--help"]).await?;
+    Some(help.split_whitespace().any(|word| word == "--device-auth"))
 }
 
 async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
@@ -1322,7 +1303,8 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
         .args(&argv)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
     // Windows: no console flash, no Ctrl-C from a shared console; the
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]

@@ -100,8 +100,9 @@ impl FreehandTarget {
     }
 }
 
-/// Resolve Freehand locally on macOS/Linux, via test override, or inside WSL2 on Windows.
-pub async fn resolve(override_path: Option<&Path>) -> FreehandTarget {
+/// Freehand on this system itself, by looking at files. On Windows it may
+/// also be inside WSL, which is a separate question: see [`wsl`].
+pub fn resolve(override_path: Option<&Path>) -> FreehandTarget {
     if let Some(path) = override_path {
         let res = openremote_acp::resolve_command(ID, Some(path));
         return if res.is_available() {
@@ -116,58 +117,83 @@ pub async fn resolve(override_path: Option<&Path>) -> FreehandTarget {
     } else {
         "freehand"
     };
-    if let Some(path) = which(binary).or_else(|| {
-        home_dir()
-            .filter(|home| home.is_absolute())
-            .and_then(|home| {
-                [
-                    under(&home, &[".local", "bin", binary]),
-                    under(&home, &[".freehand", "bin", binary]),
-                ]
-                .into_iter()
-                .find(|p| p.is_file())
-            })
-    }) {
-        return FreehandTarget::Native(Resolution::Executable(path));
-    }
-
-    #[cfg(windows)]
-    if let Some(wsl) = which("wsl.exe") {
-        if let Some(binary) = probe_wsl_binary(&wsl).await {
-            return FreehandTarget::Wsl { wsl, binary };
-        }
-    }
-
-    FreehandTarget::Unavailable
+    which(binary)
+        .or_else(|| {
+            let home = home_dir().filter(|home| home.is_absolute())?;
+            [
+                under(&home, &[".local", "bin", binary]),
+                under(&home, &[".freehand", "bin", binary]),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+        })
+        .map_or(FreehandTarget::Unavailable, |path| {
+            FreehandTarget::Native(Resolution::Executable(path))
+        })
 }
 
-#[cfg(windows)]
-async fn probe_wsl_binary(wsl: &Path) -> Option<String> {
+/// `wsl.exe`, where there is one to look into.
+pub fn wsl() -> Option<PathBuf> {
+    if cfg!(windows) {
+        which("wsl.exe")
+    } else {
+        None
+    }
+}
+
+/// The Freehand at `binary` inside WSL.
+pub fn in_wsl(wsl: &Path, binary: &str) -> FreehandTarget {
+    #[cfg(any(windows, test))]
+    return FreehandTarget::Wsl {
+        wsl: wsl.to_path_buf(),
+        binary: binary.to_string(),
+    };
+    #[cfg(not(any(windows, test)))]
+    {
+        let _ = (wsl, binary);
+        FreehandTarget::Unavailable
+    }
+}
+
+/// Whether WSL is up already. Listing what runs starts nothing; any command
+/// inside WSL would boot its virtual machine.
+pub async fn wsl_is_running(wsl: &Path) -> bool {
+    let mut cmd = Command::new(wsl);
+    cmd.args(["--list", "--running", "--quiet"])
+        .env("WSL_UTF8", "1");
+    matches!(wsl_output(cmd, Duration::from_secs(4)).await, Some((true, text)) if !text.trim().is_empty())
+}
+
+/// Look for Freehand inside WSL, starting WSL if it is not up. `None` when it
+/// did not answer in time, `Some(None)` when Freehand is not there.
+pub async fn look_in_wsl(wsl: &Path, limit: Duration) -> Option<Option<String>> {
     let mut cmd = Command::new(wsl);
     cmd.args([
         "--",
         "sh",
         "-lc",
         "command -v freehand 2>/dev/null || { [ -x \"$HOME/.local/bin/freehand\" ] && printf '%s\\n' \"$HOME/.local/bin/freehand\"; }",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .kill_on_drop(true);
+    ]);
+    let (ok, text) = wsl_output(cmd, limit).await?;
+    let path = text.lines().next().unwrap_or_default().trim();
+    Some(
+        (ok && path.starts_with('/') && !path.chars().any(char::is_control))
+            .then(|| path.to_string()),
+    )
+}
+
+async fn wsl_output(mut cmd: Command, limit: Duration) -> Option<(bool, String)> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
     cmd.creation_flags(openremote_harness::creation_flags());
-    let output = tokio::time::timeout(Duration::from_secs(4), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let path = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()?
-        .trim()
-        .to_string();
-    (path.starts_with('/') && !path.chars().any(char::is_control)).then_some(path)
+    let output = tokio::time::timeout(limit, cmd.output()).await.ok()?.ok()?;
+    Some((
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    ))
 }
 
 /// Translate a Windows drive path (`C:\Users\...` or `\\?\C:\Users\...`) to `/mnt/c/Users/...`.

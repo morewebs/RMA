@@ -189,6 +189,16 @@ fn main() {
     // registry's catalog probe - answered before any protocol dispatch.
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|a| a == "--version") {
+        // An App on a cold machine takes seconds to say even this much.
+        if let Some(ms) = std::env::var("FIXTURE_AGENT_VERSION_DELAY_MS")
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+        {
+            if let Some(path) = std::env::var_os("FIXTURE_AGENT_PID_FILE") {
+                let _ = std::fs::write(path, std::process::id().to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         let version =
             std::env::var("FIXTURE_AGENT_VERSION").unwrap_or_else(|_| "9.9.9".to_string());
         println!("fixture-agent {version}");

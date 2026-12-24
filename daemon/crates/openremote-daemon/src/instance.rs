@@ -135,13 +135,24 @@ pub async fn prepare_startup(
     token: &str,
 ) -> Result<(), String> {
     let record = read_instance_file(data_dir);
+    let existing_mode = record.as_ref().map(|r| r.mode);
+    // Only `serve` acts on whoever holds the folder, and the app only on a
+    // `serve` daemon. Asking a port nobody listens on any more costs the
+    // whole timeout, on every start after a crash.
+    let asks = match incoming {
+        DaemonMode::Serve => true,
+        DaemonMode::Desktop => existing_mode == Some(DaemonMode::Serve),
+        DaemonMode::Agent => false,
+    };
+    if !asks {
+        return Ok(());
+    }
     let Some(port) = read_existing_port(data_dir) else {
         return Ok(());
     };
     if !probe_live_health(port).await {
         return Ok(());
     }
-    let existing_mode = record.as_ref().map(|r| r.mode);
 
     match incoming {
         DaemonMode::Serve => {

@@ -392,7 +392,8 @@ export function ConsoleProvider({ children }) {
 
   // And the shell says so the moment the answer changes, on the same event
   // bus the browser reports its tabs on. A message sent before this
-  // listener exists is not lost: the polls above ask anyway.
+  // listener exists is asked for once it does, so a daemon that came up in
+  // between does not wait for the next poll.
   useEffect(() => {
     if (!hasTauri) return
     let cancelled = false
@@ -404,7 +405,11 @@ export function ConsoleProvider({ children }) {
         if (cancelled) {
           unlisten()
           unlisten = null
+          return
         }
+        const { invoke } = await import('@tauri-apps/api/core')
+        const info = await invoke('daemon_info')
+        if (!cancelled) applyDaemonInfo(info)
       } catch {
         /* the polls cover it */
       }

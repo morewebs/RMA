@@ -251,6 +251,9 @@ pub fn run() {
         // only from the endpoint configured there (updates.rs).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
+        // Right after the shell plugin it needs, and after the single
+        // instance check that ends a second launch.
+        .plugin(daemon_sidecar())
         .manage(crate::features::global_keys::GlobalKeys::default())
         .manage(DaemonState::default())
         .manage(Sidecar::default())
@@ -379,7 +382,6 @@ pub fn run() {
             tray::load(app.handle());
             crate::features::global_keys::load(app.handle());
             tray::apply(app.handle());
-            spawn_daemon(app.handle().clone());
             // A tab nobody has looked at for five minutes is suspended: it keeps its page
             // and its place, and stops costing memory and battery while hidden.
             browser::start_sweeper(app.handle().clone());
@@ -440,6 +442,18 @@ pub fn run() {
         });
 }
 
+/// Starts the daemon as the app comes up. Plugins are set up before the
+/// windows are made, and making them takes longer than the daemon needs to be
+/// ready: started from here, it is there when the console first asks.
+fn daemon_sidecar() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("daemon-sidecar")
+        .setup(|app, _| {
+            spawn_daemon(app.clone());
+            Ok(())
+        })
+        .build()
+}
+
 /// Spawn the daemon sidecar and keep it alive for the app's lifetime:
 /// watch its stdout lines (READY / DATA_DIR) and publish the info once
 /// both are seen. When the event stream ends while the child is still
@@ -474,6 +488,10 @@ fn spawn_daemon(app: tauri::AppHandle) {
                 "OPENREMOTE_APP_VERSION",
                 app.package_info().version.to_string(),
             );
+            // The console's debugging port (main.rs) is still set when the
+            // first daemon starts. It is not for what a chat runs.
+            #[cfg(all(windows, debug_assertions))]
+            let sidecar = sidecar.env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "");
             let (mut rx, child) = match sidecar.spawn() {
                 Ok(spawned) => spawned,
                 Err(err) => {
@@ -854,6 +872,19 @@ mod tests {
             .and_then(|n| n.trim().parse::<u64>().ok())
             .expect("SWEEP_BOUND is written in whole seconds");
         Duration::from_secs(secs)
+    }
+
+    /// The sidecar needs the shell plugin, and a second launch must end before
+    /// it starts a second daemon. Plugins are set up in the order they are
+    /// added, so the order in `run` is what holds both.
+    #[test]
+    fn the_daemon_starts_after_the_plugins_it_relies_on() {
+        let source = include_str!("desktop.rs");
+        let at = |needle: &str| source.find(needle).expect(needle);
+        let daemon = at(".plugin(daemon_sidecar())");
+        assert!(at(".plugin(tauri_plugin_single_instance::init(") < daemon);
+        assert!(at(".plugin(tauri_plugin_shell::init())") < daemon);
+        assert!(daemon < at(".setup(|app| {"));
     }
 
     #[test]

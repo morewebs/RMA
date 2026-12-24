@@ -1425,6 +1425,17 @@ impl Supervisor {
         start_id: Option<String>,
         began: u64,
     ) -> Result<Begun, String> {
+        // Before this start's turn, so nobody else waits for the check.
+        let wanted = request.harness.trim();
+        let app = self
+            .harnesses()
+            .into_iter()
+            .find(|h| h.id.eq_ignore_ascii_case(wanted));
+        if let Some(app) = app {
+            self.app_needed(&app.id)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
         // A chat's team never changes: its top chat is known before the
         // turn, and the team is read again once it is this start's turn.
         let root = Tree::new(self.sessions()).root(caller);
@@ -3744,6 +3755,7 @@ impl Supervisor {
                 }
             }
         }
+        self.app_confirmed(harness).await;
         let asked = tokio::time::timeout(MODELS_PATIENCE, self.models(harness)).await;
         let list = match asked {
             Ok(Ok(list)) => list,

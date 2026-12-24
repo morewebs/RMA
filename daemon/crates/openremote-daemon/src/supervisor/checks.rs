@@ -1,0 +1,305 @@
+//! The Apps' facts over the daemon's life: served from memory at the start,
+//! asked again behind the user, and replaced whenever something changes them.
+
+use super::*;
+use crate::app_checks::{self, Checks, Found};
+
+/// How many Apps are asked at once while the app is starting. Each is a
+/// heavy program, and the window is drawing itself at the same time.
+const AT_ONCE: usize = 3;
+
+/// How long the checks hold back when memory already answers everything.
+const HOLD: Duration = Duration::from_millis(1500);
+
+/// The longest a chat waits for its App to be checked. An App waited for is
+/// asked at once, and the slowest answer, which of several OpenCodes to run,
+/// gives up on its own before this.
+const CONFIRM_BOUND: Duration = Duration::from_secs(35);
+
+impl Supervisor {
+    /// Ask the Apps about themselves in the background, the one last used
+    /// first. The registry this supervisor was built with stands until then.
+    pub(crate) fn start_app_checks(self: &Arc<Self>, found: Found) {
+        let ticket = self.check_ticket();
+        let (known, complete) = {
+            let registry = self.registry.read().expect("registry lock");
+            (registry.checks().clone(), registry.is_complete())
+        };
+        let recent = self.with_store(|s| {
+            s.sessions()
+                .into_iter()
+                .max_by_key(|session| session.updated_at)
+                .map(|session| session.harness.clone())
+        });
+        let (want, wanted) = tokio::sync::mpsc::unbounded_channel();
+        *lock_recovering(&self.check_wanted) = Some(want);
+        self.checking.send_replace(true);
+        let this = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            // However this ends, nobody waits for it afterwards.
+            struct Done(Weak<Supervisor>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    if let Some(supervisor) = self.0.upgrade() {
+                        supervisor.checking.send_replace(false);
+                    }
+                }
+            }
+            let _done = Done(this.clone());
+            if complete {
+                tokio::time::sleep(HOLD).await;
+            }
+            let checks = app_checks::run(
+                &found,
+                known,
+                recent.as_deref(),
+                AT_ONCE,
+                Some(wanted),
+                |checks| {
+                    if let Some(supervisor) = this.upgrade() {
+                        supervisor.put_registry(HarnessRegistry::build(&found, checks), ticket);
+                    }
+                },
+            )
+            .await;
+            if let Some(supervisor) = this.upgrade() {
+                supervisor.remember_checks(&checks, ticket);
+            }
+        });
+        *lock_recovering(&self.check_task) = Some(task);
+    }
+
+    /// Stop the background checks and the programs they started.
+    pub(super) async fn stop_app_checks(&self) {
+        let task = lock_recovering(&self.check_task).take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    /// Wait until `id` has been asked about itself once. Returns at once for
+    /// an App this machine has run before; a first run is where it can take a
+    /// moment.
+    pub(crate) async fn app_confirmed(&self, id: &str) {
+        if self.app_unconfirmed(id) {
+            if let Some(want) = lock_recovering(&self.check_wanted).as_ref() {
+                let _ = want.send(id.to_string());
+            }
+        }
+        let mut checking = self.checking.subscribe();
+        let confirmed = async {
+            loop {
+                let running = *checking.borrow_and_update();
+                if !running || !self.app_unconfirmed(id) || checking.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(CONFIRM_BOUND, confirmed).await;
+    }
+
+    /// [`Self::app_confirmed`] for a user about to use this App: Freehand is
+    /// then worth starting WSL for, and a daemon that is leaving says so
+    /// instead of starting something it would not stop.
+    pub(crate) async fn app_needed(&self, id: &str) -> Result<(), SupervisorError> {
+        self.app_confirmed(id).await;
+        if id == crate::freehand::ID && self.app_unconfirmed(id) && !self.is_leaving() {
+            self.check_again(true).await;
+        }
+        if self.is_leaving() {
+            return Err(SupervisorError::Conflict(
+                "RMA is closing. Open it again to go on.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn app_unconfirmed(&self, id: &str) -> bool {
+        self.registry.read().expect("registry lock").unconfirmed(id)
+    }
+
+    /// Stop offering an App whose files are gone. A check that began before
+    /// this still believes in them, so its answer does not bring it back.
+    pub(super) fn evict_app(&self, id: &str) {
+        let mut registry = self.registry.write().expect("registry lock");
+        let began = self.check_tickets.load(AtomicOrdering::SeqCst);
+        lock_recovering(&self.evicted).push((began, id.to_string()));
+        registry.mark_unavailable(id);
+    }
+
+    /// A place in the order checks began. Taken before anything is read, so a
+    /// check that saw an older machine never replaces one that saw a newer.
+    fn check_ticket(&self) -> u64 {
+        self.check_tickets.fetch_add(1, AtomicOrdering::SeqCst) + 1
+    }
+
+    /// Put `fresh` in, unless a check that began later is there already.
+    fn put_registry(&self, mut fresh: HarnessRegistry, ticket: u64) -> bool {
+        fresh.stamp = ticket;
+        // What the console shows: the rows, and whether Pi has its Node.js.
+        let shown = |registry: &HarnessRegistry| {
+            (
+                serde_json::to_value(registry.harnesses()).ok(),
+                registry.node_ready(),
+            )
+        };
+        let changed = {
+            let mut registry = self.registry.write().expect("registry lock");
+            if registry.stamp > ticket {
+                return false;
+            }
+            {
+                let mut evicted = lock_recovering(&self.evicted);
+                evicted.retain(|(began, _)| *began >= ticket);
+                for (_, id) in evicted.iter() {
+                    fresh.mark_unavailable(id);
+                }
+            }
+            let changed = shown(&registry) != shown(&fresh);
+            *registry = fresh;
+            changed
+        };
+        // Wakes whoever waits for an App, without changing the value.
+        self.checking.send_modify(|_| {});
+        if changed {
+            self.bump_workspace_rev();
+        }
+        true
+    }
+
+    fn remember_checks(&self, checks: &Checks, ticket: u64) {
+        if self.registry.read().expect("registry lock").stamp != ticket {
+            return;
+        }
+        let data_dir = self.with_store(|store| store.dir().to_path_buf());
+        if let Err(err) = checks.remember(&data_dir) {
+            eprintln!("openremote-daemon: could not keep what the Apps said: {err}");
+        }
+    }
+
+    /// Ask every App again now and wait for the answers: something on this
+    /// machine changed what they would say.
+    pub(super) async fn swap_in_fresh_registry(&self) {
+        self.check_again(false).await;
+    }
+
+    async fn check_again(&self, start_wsl: bool) {
+        let ticket = self.check_ticket();
+        let plugins = self.plugin_harnesses();
+        let data_dir = self.with_store(|store| store.dir().to_path_buf());
+        let acp = match crate::registry::load_acp_harnesses(&data_dir) {
+            Ok(list) => list,
+            Err(err) => {
+                eprintln!("warning: ignoring invalid acp-harnesses.json during reprobe: {err}");
+                Vec::new()
+            }
+        };
+        let (overrides, known) = {
+            let registry = self.registry.read().expect("registry lock");
+            (registry.overrides().clone(), registry.checks().clone())
+        };
+        let mut found = Found::look(&overrides, &plugins, &acp);
+        found.start_wsl = start_wsl;
+        let fresh = HarnessRegistry::probe_found(&found, known).await;
+        let checks = fresh.checks().clone();
+        if self.put_registry(fresh, ticket) {
+            self.remember_checks(&checks, ticket);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn supervisor() -> (tempfile::TempDir, Arc<Supervisor>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StdMutex::new(Store::open(dir.path().into()).unwrap()));
+        (dir, Supervisor::new(store, HarnessRegistry::none()))
+    }
+
+    fn version(supervisor: &Supervisor) -> Option<String> {
+        supervisor.harness_version("claude")
+    }
+
+    #[tokio::test]
+    async fn a_check_that_began_earlier_never_replaces_a_later_one() {
+        let (_dir, supervisor) = supervisor();
+        let startup = supervisor.check_ticket();
+        let install = supervisor.check_ticket();
+        assert!(supervisor.put_registry(HarnessRegistry::found("claude", Some("2.0.0")), install));
+        assert!(!supervisor.put_registry(HarnessRegistry::found("claude", Some("1.0.0")), startup));
+        assert_eq!(version(&supervisor).as_deref(), Some("2.0.0"));
+        // The same check goes on adding what it learns.
+        assert!(supervisor.put_registry(HarnessRegistry::found("claude", Some("2.0.1")), install));
+        assert_eq!(version(&supervisor).as_deref(), Some("2.0.1"));
+    }
+
+    #[tokio::test]
+    async fn a_check_from_before_an_eviction_does_not_bring_the_app_back() {
+        let (_dir, supervisor) = supervisor();
+        let offered = || {
+            let rows = supervisor.harnesses();
+            rows.iter().any(|h| h.id == "claude" && h.available)
+        };
+        let there = || HarnessRegistry::found("claude", Some("2.0.0")).offered_for_test();
+        let startup = supervisor.check_ticket();
+        supervisor.put_registry(there(), startup);
+        assert!(offered());
+        supervisor.evict_app("claude");
+        assert!(!offered());
+        supervisor.put_registry(there(), startup);
+        assert!(!offered());
+        // Looked for again afterwards, and there.
+        let later = supervisor.check_ticket();
+        supervisor.put_registry(there(), later);
+        assert!(offered());
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_is_leaving_starts_nothing() {
+        let (_dir, supervisor) = supervisor();
+        assert!(supervisor.app_needed("claude").await.is_ok());
+        supervisor.shutdown_all().await;
+        assert!(supervisor.app_needed("claude").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_changed_row_tells_the_console() {
+        let (_dir, supervisor) = supervisor();
+        let ticket = supervisor.check_ticket();
+        let rev = || supervisor.workspace_rev.load(AtomicOrdering::SeqCst);
+        supervisor.put_registry(HarnessRegistry::found("claude", Some("2.0.0")), ticket);
+        let after_first = rev();
+        supervisor.put_registry(HarnessRegistry::found("claude", Some("2.0.0")), ticket);
+        assert_eq!(rev(), after_first);
+        supervisor.put_registry(HarnessRegistry::found("claude", Some("2.0.1")), ticket);
+        assert!(rev() > after_first);
+    }
+
+    #[tokio::test]
+    async fn a_chat_waits_for_an_unconfirmed_app_only_while_checks_run() {
+        let (_dir, supervisor) = supervisor();
+        let unconfirmed = HarnessRegistry::found("sample", None).unconfirmed_for_test("sample");
+        supervisor.put_registry(unconfirmed, supervisor.check_ticket());
+        // Nothing is checking, so nothing is waited for.
+        supervisor.app_confirmed("sample").await;
+
+        supervisor.checking.send_replace(true);
+        // Another App never waits for this one.
+        supervisor.app_confirmed("claude").await;
+        let waiting = {
+            let supervisor = Arc::clone(&supervisor);
+            tokio::spawn(async move { supervisor.app_confirmed("sample").await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished());
+        let ticket = supervisor.check_ticket();
+        supervisor.put_registry(HarnessRegistry::found("sample", Some("1.0.0")), ticket);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the answer ends the wait")
+            .unwrap();
+    }
+}

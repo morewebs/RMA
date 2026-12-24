@@ -195,8 +195,18 @@ async fn machine_browser_signin_discovery_receipt_poll_and_scoped_stop() {
     let workspace = tempfile::tempdir().unwrap();
     let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
     let expected = json!(["device_code", "browser_oauth", "chatgpt_plan"]);
-    let caps = request(&daemon, "GET", "/capabilities", None).await;
-    assert_eq!(codex_methods(&caps["harnesses"]), &expected);
+    // Codex is asked what it can sign in with once the daemon is up.
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let caps = request(&daemon, "GET", "/capabilities", None).await;
+            if codex_methods(&caps["harnesses"]) == &expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Codex offers its sign-in methods");
     let machines = request(&daemon, "GET", "/machines", None).await;
     let machine = machines
         .as_array()

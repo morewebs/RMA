@@ -1,0 +1,668 @@
+//! What RMA knows about the Apps on this machine, and how it finds out.
+//!
+//! Finding an App is a look at files. Knowing its version, or whether it is
+//! signed in, means running it, which takes seconds when several Apps start
+//! at once on a cold machine. So the two are kept apart: [`Found`] never
+//! starts a program, and the daemon serves from it plus what the last run
+//! learned ([`Checks`], kept in `app-checks.json`). [`run`] then asks each
+//! App again behind the user, the ones they use first.
+//!
+//! What was learned belongs to one program path. An App updated in place
+//! shows its old version until its check answers, a moment later.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use openremote_harness::Resolution;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::freehand::FreehandTarget;
+use crate::plugin_driver;
+use crate::plugins::HarnessSpec;
+use crate::registry::{
+    probe_codex_device_login, probe_grok_signed_in, probe_opencode_signed_in, probe_pi_signed_in,
+    probe_signed_in, probe_version, probe_version_within,
+};
+
+const FILE: &str = "app-checks.json";
+
+/// How long an OpenCode install may take to say its version when there are
+/// several. The answer decides whether chats work at all, so it gets far
+/// longer than a version that is only shown.
+const PICK_BOUND: Duration = Duration::from_secs(30);
+
+/// How long WSL may take to answer: while it is up, and when it has to boot.
+const WSL_UP: Duration = Duration::from_secs(4);
+const WSL_BOOT: Duration = Duration::from_secs(30);
+
+/// The Node.js Pi would run on: checked like an App, never listed as one.
+pub const NODE: &str = "node";
+
+/// The order Apps are checked in, after the one the user last chatted with.
+/// Anything not named here comes next, and the two at the end last: Freehand
+/// may have to be looked for inside WSL.
+const FIRST: &[&str] = &["claude", "codex", "opencode", "pi", "grok", "agy", "kilo"];
+const LAST: &[&str] = &[NODE, crate::freehand::ID];
+
+/// What one program said about itself when it was last asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppFacts {
+    /// The program that answered. Another install's answer is not this one's.
+    pub(crate) program: String,
+    pub version: Option<String>,
+    pub signed_in: Option<bool>,
+    pub using_api_key: bool,
+    /// Codex: whether it can sign in to accounts RMA keeps apart.
+    pub accounts: Option<bool>,
+    /// A plugin's driver: whether it said its App can be used, and if not why.
+    pub usable: bool,
+    pub problem: Option<String>,
+}
+
+/// The one picked out of several OpenCode installs, and what it was picked
+/// from: another install appearing asks the question again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct OpencodePick {
+    among: Vec<PathBuf>,
+    picked: PathBuf,
+}
+
+/// The answer of the last look for Freehand inside WSL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct WslLook {
+    binary: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Checks {
+    apps: BTreeMap<String, AppFacts>,
+    opencode: Option<OpencodePick>,
+    freehand_in_wsl: Option<WslLook>,
+    /// Codex accounts were made on this machine, so its Codex supports them.
+    /// Read from the accounts themselves, for a first run with no memory.
+    #[serde(skip)]
+    pub has_accounts: bool,
+}
+
+impl Checks {
+    /// What the last run learned. An App that was signed out or unusable then
+    /// may not be now, and saying so before asking would send the user to fix
+    /// something that works: those are left unknown, and so is a Codex that
+    /// could not take managed accounts.
+    pub fn remembered(data_dir: &Path) -> Self {
+        let mut checks: Self = std::fs::read(data_dir.join(FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        checks
+            .apps
+            .retain(|key, facts| !key.starts_with("plugin:") || facts.usable);
+        for facts in checks.apps.values_mut() {
+            facts.signed_in = facts.signed_in.filter(|signed_in| *signed_in);
+            facts.accounts = facts.accounts.filter(|accounts| *accounts);
+        }
+        checks
+    }
+
+    pub fn remember(&self, data_dir: &Path) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        openremote_core::fsx::write_private(&data_dir.join(FILE), &bytes)
+    }
+
+    /// Take in one answer; false when it had nothing to say.
+    fn learn(&mut self, answer: Learned) -> bool {
+        match answer {
+            Learned::App(key, facts) => {
+                self.apps.insert(key, facts);
+            }
+            Learned::Opencode(pick, mut facts) => {
+                // Its sign-in is asked next; what was known stands until then.
+                facts.signed_in = self
+                    .facts("opencode", &facts.program)
+                    .and_then(|known| known.signed_in);
+                self.opencode = Some(pick);
+                self.apps.insert("opencode".into(), facts);
+            }
+            Learned::OpencodeSignedIn(signed_in) => {
+                if let Some(facts) = self.apps.get_mut("opencode") {
+                    facts.signed_in = signed_in;
+                }
+            }
+            Learned::Freehand(look, facts) => {
+                self.freehand_in_wsl = Some(look);
+                if let Some(facts) = facts {
+                    self.apps.insert(crate::freehand::ID.into(), facts);
+                }
+            }
+            Learned::Nothing => return false,
+        }
+        true
+    }
+
+    /// The facts for `key`, when they are about this very program.
+    pub(crate) fn facts(&self, key: &str, program: &str) -> Option<&AppFacts> {
+        self.apps.get(key).filter(|facts| facts.program == program)
+    }
+}
+
+/// How a program is named in the facts kept about it.
+pub(crate) fn program(resolution: &Resolution) -> String {
+    match resolution {
+        Resolution::Executable(path) => path.display().to_string(),
+        Resolution::NodeScript { node, script } => {
+            format!("{} {}", node.display(), script.display())
+        }
+        Resolution::Unavailable => String::new(),
+    }
+}
+
+pub(crate) fn plugin_key(spec: &HarnessSpec) -> String {
+    format!("plugin:{}:{}", spec.plugin, spec.id)
+}
+
+pub(crate) fn acp_key(index: usize, id: &str) -> String {
+    format!("acp:{index}:{id}")
+}
+
+/// One configured ACP App: its entry, what is wrong with it, its program.
+pub(crate) struct FoundAcp {
+    pub config: openremote_acp::AcpHarnessConfig,
+    pub valid: Result<(), String>,
+    pub resolution: Resolution,
+}
+
+/// The Apps' programs on this machine, by looking at files alone.
+pub struct Found {
+    pub(crate) overrides: HashMap<String, PathBuf>,
+    pub(crate) claude: Resolution,
+    pub(crate) codex: Resolution,
+    pub(crate) grok: Resolution,
+    pub(crate) pi: Resolution,
+    pub(crate) agy: Resolution,
+    pub(crate) kilo: Resolution,
+    pub(crate) node: Resolution,
+    opencode: Vec<PathBuf>,
+    freehand: FreehandTarget,
+    /// `wsl.exe`, when Freehand is not on Windows itself and may be in there.
+    wsl: Option<PathBuf>,
+    /// Whether to boot WSL to look: only when the user asked for Freehand.
+    pub(crate) start_wsl: bool,
+    pub(crate) plugins: Vec<HarnessSpec>,
+    pub(crate) acp: Vec<FoundAcp>,
+}
+
+impl Found {
+    pub fn look(
+        overrides: &HashMap<String, PathBuf>,
+        plugins: &[HarnessSpec],
+        acp: &[openremote_acp::AcpHarnessConfig],
+    ) -> Self {
+        let forced = |id: &str| overrides.get(id).map(PathBuf::as_path);
+        let freehand = crate::freehand::resolve(forced(crate::freehand::ID));
+        let wsl = (!freehand.is_available() && forced(crate::freehand::ID).is_none())
+            .then(crate::freehand::wsl)
+            .flatten();
+        Self {
+            claude: openremote_claude::resolve_claude(forced("claude")),
+            codex: openremote_codex::resolve_codex(forced("codex")),
+            grok: openremote_grok::resolve_grok(forced("grok")),
+            pi: openremote_pi::resolve_pi(forced("pi")),
+            agy: openremote_agy::resolve_agy(forced("agy")),
+            kilo: crate::kilo::resolve(forced(crate::kilo::ID)),
+            node: crate::install::node_for_pi()
+                .map_or(Resolution::Unavailable, Resolution::Executable),
+            opencode: openremote_opencode::installs(forced("opencode")),
+            freehand,
+            wsl,
+            start_wsl: false,
+            plugins: plugins.to_vec(),
+            // Existing config files may already use Kilo's or Freehand's id.
+            // Preserve those files and their other entries without shadowing
+            // built-in Apps.
+            acp: acp
+                .iter()
+                .filter(|config| config.id != crate::kilo::ID && config.id != crate::freehand::ID)
+                .map(|config| {
+                    let valid = config.validate().map_err(|err| err.to_string());
+                    let resolution = match valid {
+                        Ok(()) => config.resolve(forced(&config.id)),
+                        Err(_) => Resolution::Unavailable,
+                    };
+                    FoundAcp {
+                        config: config.clone(),
+                        valid,
+                        resolution,
+                    }
+                })
+                .collect(),
+            overrides: overrides.clone(),
+        }
+    }
+
+    /// The OpenCode to run, and whether that is settled. With several
+    /// installs only their versions say which one can open the shared
+    /// database (openremote-opencode's resolve.rs has the reason).
+    pub(crate) fn opencode(&self, checks: &Checks) -> (Resolution, bool) {
+        match self.opencode.as_slice() {
+            [] => (Resolution::Unavailable, true),
+            [only] => (Resolution::Executable(only.clone()), true),
+            [first, ..] => match &checks.opencode {
+                Some(pick) if pick.among == self.opencode => {
+                    (Resolution::Executable(pick.picked.clone()), true)
+                }
+                _ => (Resolution::Executable(first.clone()), false),
+            },
+        }
+    }
+
+    /// The Freehand to run, and whether that is settled: until WSL was looked
+    /// into once, "not here" is not known.
+    pub(crate) fn freehand(&self, checks: &Checks) -> (FreehandTarget, bool) {
+        let Some(wsl) = &self.wsl else {
+            return (self.freehand.clone(), true);
+        };
+        match &checks.freehand_in_wsl {
+            Some(WslLook {
+                binary: Some(binary),
+            }) => (crate::freehand::in_wsl(wsl, binary), true),
+            Some(WslLook { binary: None }) => (FreehandTarget::Unavailable, true),
+            None => (FreehandTarget::Unavailable, false),
+        }
+    }
+
+    fn is_fixture(&self, id: &str) -> bool {
+        self.overrides.contains_key(id)
+    }
+}
+
+enum Learned {
+    App(String, AppFacts),
+    Opencode(OpencodePick, AppFacts),
+    OpencodeSignedIn(Option<bool>),
+    Freehand(WslLook, Option<AppFacts>),
+    Nothing,
+}
+
+/// Ask every found App about itself, `at_once` at a time, starting with
+/// `recent`. `known` is what stands until an App has answered; `learned` hears
+/// the whole after each answer. An App named on `wanted` is being waited for
+/// and is asked at once. Dropping this ends the programs it started.
+pub async fn run(
+    found: &Found,
+    known: Checks,
+    recent: Option<&str>,
+    at_once: usize,
+    mut wanted: Option<UnboundedReceiver<String>>,
+    mut learned: impl FnMut(&Checks) + Send,
+) -> Checks {
+    let mut asks = asks(found);
+    asks.sort_by_key(|(id, _)| rank(id, recent));
+    let mut waiting = VecDeque::from(asks);
+    let mut running = FuturesUnordered::new();
+    let mut checks = known;
+    loop {
+        while running.len() < at_once.max(1) {
+            let Some((_, ask)) = waiting.pop_front() else {
+                break;
+            };
+            running.push(ask);
+        }
+        if running.is_empty() {
+            return checks;
+        }
+        let answer = tokio::select! {
+            Some(answer) = running.next() => answer,
+            id = next_wanted(&mut wanted) => {
+                let at = waiting.iter().position(|(ask, _)| *ask == id);
+                if let Some((_, ask)) = at.and_then(|at| waiting.remove(at)) {
+                    running.push(ask);
+                }
+                continue;
+            }
+        };
+        if let Learned::Opencode(pick, _) = &answer {
+            let picked = Resolution::Executable(pick.picked.clone());
+            let ask: BoxFuture<'_, Learned> = Box::pin(async move {
+                Learned::OpencodeSignedIn(probe_opencode_signed_in(&picked).await)
+            });
+            waiting.push_front(("opencode", ask));
+        }
+        if checks.learn(answer) {
+            learned(&checks);
+        }
+    }
+}
+
+/// The next App somebody waits for; never, once nobody can ask any more.
+async fn next_wanted(wanted: &mut Option<UnboundedReceiver<String>>) -> String {
+    if let Some(ids) = wanted {
+        if let Some(id) = ids.recv().await {
+            return id;
+        }
+    }
+    *wanted = None;
+    std::future::pending().await
+}
+
+fn rank(id: &str, recent: Option<&str>) -> usize {
+    if recent == Some(id) {
+        return 0;
+    }
+    if let Some(at) = FIRST.iter().position(|first| *first == id) {
+        return 1 + at;
+    }
+    let last = LAST.iter().position(|last| *last == id);
+    1 + FIRST.len() + last.map_or(0, |at| 1 + at)
+}
+
+/// Which App an ask is about, for the order, and the ask itself.
+type Ask<'a> = (&'a str, BoxFuture<'a, Learned>);
+
+fn asks(found: &Found) -> Vec<Ask<'_>> {
+    let mut asks: Vec<Ask<'_>> = Vec::new();
+    for (id, resolution) in [
+        ("claude", &found.claude),
+        ("codex", &found.codex),
+        ("grok", &found.grok),
+        ("pi", &found.pi),
+        ("agy", &found.agy),
+        (crate::kilo::ID, &found.kilo),
+        (NODE, &found.node),
+    ] {
+        if resolution.is_available() {
+            let fixture = found.is_fixture(id);
+            asks.push((id, Box::pin(ask_program(id, resolution, fixture))));
+        }
+    }
+    if !found.opencode.is_empty() {
+        asks.push(("opencode", Box::pin(ask_opencode(&found.opencode))));
+    }
+    asks.push((crate::freehand::ID, Box::pin(ask_freehand(found))));
+    for spec in &found.plugins {
+        asks.push((&spec.id, Box::pin(ask_plugin(spec))));
+    }
+    for (index, acp) in found.acp.iter().enumerate() {
+        if acp.resolution.is_available() {
+            asks.push((
+                &acp.config.id,
+                Box::pin(async move {
+                    let facts = AppFacts {
+                        program: program(&acp.resolution),
+                        version: probe_version(&acp.resolution).await,
+                        ..AppFacts::default()
+                    };
+                    Learned::App(acp_key(index, &acp.config.id), facts)
+                }),
+            ));
+        }
+    }
+    asks
+}
+
+async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -> Learned {
+    let mut facts = AppFacts {
+        program: program(resolution),
+        ..AppFacts::default()
+    };
+    match id {
+        "claude" => {
+            (facts.version, facts.signed_in) = tokio::join!(
+                probe_version(resolution),
+                probe_signed_in(resolution, &["auth", "status"]),
+            );
+        }
+        "codex" => {
+            (facts.version, facts.signed_in, facts.accounts) = tokio::join!(
+                probe_version(resolution),
+                probe_signed_in(resolution, &["login", "status"]),
+                probe_codex_device_login(resolution, fixture),
+            );
+        }
+        "grok" => {
+            facts.version = probe_version(resolution).await;
+            facts.signed_in = probe_grok_signed_in(facts.version.as_deref());
+            // This one can run `reg query`, and waits for it.
+            facts.using_api_key = tokio::task::spawn_blocking(openremote_grok::auth::using_api_key)
+                .await
+                .unwrap_or(false);
+        }
+        "pi" => {
+            facts.version = probe_version(resolution).await;
+            facts.signed_in = probe_pi_signed_in(resolution, fixture);
+        }
+        // Antigravity and Kilo have no status command: unknown, not a
+        // guessed sign-in.
+        _ => facts.version = probe_version(resolution).await,
+    }
+    Learned::App(id.to_string(), facts)
+}
+
+/// Which OpenCode to run and its version. Whether it is signed in is asked
+/// after this: a chat waits for the pick, not for that.
+async fn ask_opencode(installs: &[PathBuf]) -> Learned {
+    let mut asked = Vec::new();
+    for path in installs {
+        let install = Resolution::Executable(path.clone());
+        asked.push(async move { probe_version_within(&install, PICK_BOUND).await });
+    }
+    let mut versions = Vec::new();
+    for answer in futures_util::future::join_all(asked).await {
+        match answer {
+            Ok(version) => versions.push(version),
+            // Silence is not an old version: picking without this install
+            // could settle on one that cannot open the shared database.
+            Err(_) if installs.len() > 1 => return Learned::Nothing,
+            Err(_) => versions.push(None),
+        }
+    }
+    let best = openremote_opencode::newest(&versions);
+    let facts = AppFacts {
+        program: program(&Resolution::Executable(installs[best].clone())),
+        version: versions[best].clone(),
+        ..AppFacts::default()
+    };
+    let pick = OpencodePick {
+        among: installs.to_vec(),
+        picked: installs[best].clone(),
+    };
+    Learned::Opencode(pick, facts)
+}
+
+/// WSL is a whole virtual machine, and RMA does not boot one to see whether
+/// an App might be inside: it is looked into while it is up, and what was seen
+/// then stands until the next time. Only a user asking for Freehand itself is
+/// worth the boot (`Found::start_wsl`).
+async fn ask_freehand(found: &Found) -> Learned {
+    if let Some(wsl) = &found.wsl {
+        if !found.start_wsl && !crate::freehand::wsl_is_running(wsl).await {
+            return Learned::Nothing;
+        }
+        let limit = if found.start_wsl { WSL_BOOT } else { WSL_UP };
+        let Some(binary) = crate::freehand::look_in_wsl(wsl, limit).await else {
+            return Learned::Nothing;
+        };
+        let facts = match &binary {
+            Some(binary) => Some(freehand_facts(&crate::freehand::in_wsl(wsl, binary)).await),
+            None => None,
+        };
+        return Learned::Freehand(WslLook { binary }, facts);
+    }
+    if !found.freehand.is_available() {
+        return Learned::Nothing;
+    }
+    let mut facts = freehand_facts(&found.freehand).await;
+    if found.is_fixture(crate::freehand::ID) {
+        facts.signed_in = None;
+        facts.using_api_key = false;
+    }
+    Learned::App(crate::freehand::ID.into(), facts)
+}
+
+async fn freehand_facts(target: &FreehandTarget) -> AppFacts {
+    let (version, (signed_in, using_api_key)) = tokio::join!(
+        crate::freehand::probe_version(target),
+        crate::freehand::probe_status(target),
+    );
+    AppFacts {
+        program: target.display_path().unwrap_or_default(),
+        version,
+        signed_in,
+        using_api_key,
+        ..AppFacts::default()
+    }
+}
+
+async fn ask_plugin(spec: &HarnessSpec) -> Learned {
+    let answer = plugin_driver::probe(spec).await;
+    let facts = AppFacts {
+        program: spec.driver.display().to_string(),
+        version: answer.version,
+        signed_in: answer.signed_in,
+        usable: answer.available,
+        problem: answer.reason,
+        ..AppFacts::default()
+    };
+    Learned::App(plugin_key(spec), facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(opencode: &[&str], wsl: bool) -> Found {
+        Found {
+            overrides: HashMap::new(),
+            claude: Resolution::Unavailable,
+            codex: Resolution::Unavailable,
+            grok: Resolution::Unavailable,
+            pi: Resolution::Unavailable,
+            agy: Resolution::Unavailable,
+            kilo: Resolution::Unavailable,
+            node: Resolution::Unavailable,
+            opencode: opencode.iter().map(PathBuf::from).collect(),
+            freehand: FreehandTarget::Unavailable,
+            wsl: wsl.then(|| PathBuf::from("wsl.exe")),
+            start_wsl: false,
+            plugins: Vec::new(),
+            acp: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_last_used_app_is_checked_first_and_wsl_last() {
+        let mut ids = vec!["freehand", "node", "sample", "grok", "claude", "codex"];
+        ids.sort_by_key(|id| rank(id, Some("grok")));
+        assert_eq!(
+            ids,
+            ["grok", "claude", "codex", "sample", "node", "freehand"]
+        );
+        // A plugin App the user last chatted with goes first as well.
+        assert_eq!(rank("sample", Some("sample")), 0);
+    }
+
+    #[test]
+    fn memory_never_says_signed_out_or_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let facts = |signed_in, usable| AppFacts {
+            program: "p".into(),
+            version: Some("1.2.3".into()),
+            signed_in: Some(signed_in),
+            usable,
+            accounts: Some(signed_in),
+            ..AppFacts::default()
+        };
+        let mut checks = Checks::default();
+        checks.apps.insert("claude".into(), facts(true, false));
+        checks.apps.insert("codex".into(), facts(false, false));
+        checks.apps.insert("plugin:a@m:a".into(), facts(true, true));
+        checks
+            .apps
+            .insert("plugin:b@m:b".into(), facts(true, false));
+        checks.remember(dir.path()).unwrap();
+
+        let back = Checks::remembered(dir.path());
+        assert_eq!(back.facts("claude", "p").unwrap().signed_in, Some(true));
+        let codex = back.facts("codex", "p").unwrap();
+        assert_eq!(codex.signed_in, None);
+        assert_eq!(codex.accounts, None);
+        assert_eq!(back.facts("claude", "p").unwrap().accounts, Some(true));
+        assert_eq!(codex.version.as_deref(), Some("1.2.3"));
+        assert!(back.facts("plugin:a@m:a", "p").is_some());
+        assert!(back.facts("plugin:b@m:b", "p").is_none());
+        // Another program's facts are not this one's.
+        assert!(back.facts("claude", "elsewhere").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_memory_is_no_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Checks::remembered(dir.path()), Checks::default());
+        std::fs::write(dir.path().join(FILE), b"{not json").unwrap();
+        assert_eq!(Checks::remembered(dir.path()), Checks::default());
+    }
+
+    #[test]
+    fn one_opencode_is_settled_and_several_wait_for_their_versions() {
+        let none = Checks::default();
+        assert!(found(&["a"], false).opencode(&none).1);
+        let two = found(&["a", "b"], false);
+        assert!(!two.opencode(&none).1);
+        let picked = Checks {
+            opencode: Some(OpencodePick {
+                among: vec!["a".into(), "b".into()],
+                picked: "b".into(),
+            }),
+            ..Checks::default()
+        };
+        assert_eq!(
+            two.opencode(&picked),
+            (Resolution::Executable("b".into()), true)
+        );
+        // A third install may be newer than the remembered pick.
+        assert!(!found(&["a", "b", "c"], false).opencode(&picked).1);
+    }
+
+    #[test]
+    fn a_new_opencode_answer_keeps_the_sign_in_until_it_is_asked() {
+        let answer = |program: &str| {
+            Learned::Opencode(
+                OpencodePick {
+                    among: vec![program.into()],
+                    picked: program.into(),
+                },
+                AppFacts {
+                    program: program.into(),
+                    version: Some("2.0.0".into()),
+                    ..AppFacts::default()
+                },
+            )
+        };
+        let mut checks = Checks::default();
+        assert!(checks.learn(answer("a")));
+        assert!(checks.learn(Learned::OpencodeSignedIn(Some(true))));
+        assert!(checks.learn(answer("a")));
+        assert_eq!(checks.facts("opencode", "a").unwrap().signed_in, Some(true));
+        // Another install's sign-in is not this one's.
+        assert!(checks.learn(answer("b")));
+        assert_eq!(checks.facts("opencode", "b").unwrap().signed_in, None);
+        assert!(!checks.learn(Learned::Nothing));
+    }
+
+    #[test]
+    fn freehand_is_only_missing_once_wsl_was_looked_into() {
+        let none = Checks::default();
+        assert!(!found(&[], true).freehand(&none).1);
+        assert!(found(&[], false).freehand(&none).1);
+        let looked = Checks {
+            freehand_in_wsl: Some(WslLook { binary: None }),
+            ..Checks::default()
+        };
+        assert!(found(&[], true).freehand(&looked).1);
+    }
+}

@@ -156,6 +156,7 @@ fn main() -> ExitCode {
 }
 
 async fn serve(mode: DaemonMode) -> ExitCode {
+    let started = std::time::Instant::now();
     let data_dir = app::default_data_dir();
     let cloud = CloudConfig::from_env();
     if mode == DaemonMode::Agent && !Cloud::open(cloud.clone(), &data_dir).enrolled() {
@@ -184,7 +185,7 @@ async fn serve(mode: DaemonMode) -> ExitCode {
         eprintln!("openremote-daemon: {msg}");
         return ExitCode::from(1);
     }
-    // Before the first child starts (the registry probe below): every
+    // Before the first child starts (the App checks below): every
     // process this daemon starts ends with it, and none of them holds the
     // daemon's own pipes (shutdown.rs says why).
     shutdown::hold_children();
@@ -193,11 +194,9 @@ async fn serve(mode: DaemonMode) -> ExitCode {
     // read-a-chat MCP server a chat starts calls back on it), but do not
     // announce it yet. READY is what tells the shell's console that a daemon
     // is there to answer, and the console asks the moment it has an address:
-    // the listener's backlog would hold those requests, unanswered, for the
-    // whole of App::new below, which on a cold start is the registry probe
-    // spawning every harness. The console's own timeout fires first, so a
-    // healthy daemon reads as a dead one. The announcement belongs with the
-    // accept loop, not with the bind.
+    // the announcement belongs with the accept loop, not with the bind. What
+    // lies between the two holds up the window, so nothing there may start a
+    // program or wait on the network (App::new checks the Apps afterwards).
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind loopback");
@@ -315,6 +314,10 @@ async fn serve(mode: DaemonMode) -> ExitCode {
     // them: that ordering is the whole point of where these two lines sit.
     println!("READY 127.0.0.1:{}", addr.port());
     println!("DATA_DIR {}", data_dir.display());
+    eprintln!(
+        "openremote-daemon: ready in {} ms",
+        started.elapsed().as_millis()
+    );
     axum::serve(listener, router).await.expect("serve");
     ExitCode::SUCCESS
 }

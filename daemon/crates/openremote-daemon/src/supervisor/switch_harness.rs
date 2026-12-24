@@ -26,6 +26,7 @@ impl Supervisor {
         if before.harness == target {
             return Ok(before);
         }
+        self.app_needed(target).await?;
         let apps = self.harnesses();
         let from = apps
             .iter()

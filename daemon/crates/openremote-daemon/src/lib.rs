@@ -6,6 +6,7 @@
 pub mod adapt;
 pub mod app;
 mod app_accounts;
+pub mod app_checks;
 pub mod app_settings;
 pub mod app_updates;
 pub mod bots;

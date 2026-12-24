@@ -20,21 +20,14 @@ pub mod listen;
 mod reader;
 pub mod resolve;
 
-use std::path::Path;
-
 pub use catalog::models;
 pub use commands::commands;
 pub use driver::Driver;
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
+pub use resolve::{installs, newest};
 
 /// OpenRemote stores OpenCode's provider and model together. The model
 /// portion is opaque and can itself contain slashes (e.g. on gateways).
 fn model_key(provider: &str, id: &str) -> String {
     format!("{provider}/{id}")
-}
-
-/// Find the opencode CLI. `override` wins (tests point it at the
-/// fixture); otherwise `opencode` on PATH.
-pub fn resolve_opencode(override_path: Option<&Path>) -> Resolution {
-    resolve::resolve_impl(override_path.map(std::path::PathBuf::from))
 }
