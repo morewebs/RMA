@@ -46,6 +46,7 @@ fn chat(executor: Option<DeviceId>) -> Session {
         queue_paused: false,
         mentioned_chats: Vec::new(),
         carry_transcript: None,
+        next_app: None,
         bot_id: None,
         participant_bot_ids: Vec::new(),
         brief_mode: None,

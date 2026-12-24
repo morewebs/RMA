@@ -24,17 +24,19 @@ test('Left folds, Right unfolds, and neither takes the caret keys of a search', 
   assert.match(picker, /if \(item\?\.section\) toggleSection/)
 })
 
-test('folding is eased by the shared fold, and the question covers rows instead of moving them', () => {
+test('folding is eased by the shared fold', () => {
   assert.match(picker, /<MotionFold open=\{section\.open\}>/)
-  const css = read('./model-picker.css')
-  assert.match(css, /\.mp-ask \{[^}]*position: absolute/)
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.mp-ask/)
 })
 
-test('a move to another source in a chat is asked about, and a working App is not cut off', () => {
-  assert.match(menu, /Restarts \$\{appName\} and keeps the conversation/)
-  assert.match(menu, /if \(chat && groups && !sameSource\(pick\.source, selected\.source\)\) setAsking\(id\)/)
-  assert.match(menu, /is still working\. Wait for it to finish, or stop it first\./)
+test('a pick applies without a question, and never stops a reply', () => {
+  const view = read('../ChatView.jsx')
+  assert.doesNotMatch(menu, /alertdialog|Restart|Stop and/)
+  const picks = view.slice(view.indexOf('const waitsForReply ='), view.indexOf('// What puts a failing source right'))
+  assert.match(picks, /setNextApp\(chat\.id, \{ harness: runApp, endpointId: connectionOf\(source\), model \}\)/)
+  const apps = view.slice(view.indexOf('const switchApp ='), view.indexOf('const chooseOwnModel ='))
+  assert.match(apps, /if \(id === chat\.harness\) return setNextApp\(chat\.id, null\)/, 'picking the replying App takes the pick back')
+  assert.match(apps, /if \(replying \|\| nextApp\) return setNextApp\(chat\.id, \{ harness: id \}\)/)
+  assert.doesNotMatch(picks + apps, /stopChat|interruptChat/)
 })
 
 test('both composers use the one model menu and add models over the chat', () => {
@@ -49,9 +51,14 @@ test('both composers use the one model menu and add models over the chat', () =>
   }
 })
 
-test('what was added is picked in a new chat, and asked about in one that runs', () => {
+test('what was added is picked, in a new chat and in one that runs', () => {
   assert.match(read('../NewChat.jsx'), /if \(works\.includes\(currentHarness\.id\)\) pickModel\(pick\)/)
-  assert.match(read('../ChatView.jsx'), /openModelPicker\(\{ reveal: true, pending: model && !problem \? connectionRowId/)
+  assert.match(read('../ChatView.jsx'), /if \(model && !problem\) void pickModel\(\{ model, source: added\.id \}\)/)
+})
+
+test('a menu takes the focus once, so a chat that is replying cannot pull it off a row', () => {
+  assert.match(picker, /closeRef\.current\(\)/)
+  assert.match(picker, /returnTo\.focus\?\.\(\{ preventScroll: true \}\)\s+\}\s+\/\/[^\n]*\s+\}, \[\]\)/)
 })
 
 test('a refused move never stops the chat', () => {

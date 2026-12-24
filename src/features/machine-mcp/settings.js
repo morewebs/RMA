@@ -1,7 +1,7 @@
 import { row } from '../settings-registry.js'
 
 export const sections = [
-  { id: 'machine-mcp', label: 'Machine MCP', group: 'integrations', phone: false, web: false },
+  { id: 'machine-mcp', label: 'Machine MCP', group: 'extensions', phone: false, web: false },
 ]
 
 // Only what the page draws whether it is on or off, so a search result always

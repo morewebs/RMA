@@ -802,6 +802,7 @@ mod bot_mcp_policy_tests {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: None,
+            next_app: None,
             bot_id: Some(bot_id.to_string()),
             participant_bot_ids: Vec::new(),
             brief_mode: brief_mode.map(str::to_string),

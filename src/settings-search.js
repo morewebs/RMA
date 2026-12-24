@@ -24,30 +24,33 @@ import { buildSettingsRegistry, placeGroups, placeSections, row } from './featur
 // directory, and search. Section ids are stable even when labels change.
 // SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
 const OWN_GROUPS = [
+  { id: 'preferences', label: 'General', detail: 'Appearance, sidebar, startup and shortcuts', phoneDetail: 'Appearance, startup and shortcuts', previousLabel: 'App preferences' },
   { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabel: 'Chats & projects' },
-  { id: 'preferences', label: 'Preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Display, startup and shortcuts', previousLabel: 'App preferences' },
-  { id: 'models', label: 'Models', detail: 'What your Apps run on' },
-  { id: 'integrations', label: 'Coding Apps', detail: 'Apps, agent delegation, MCP and plugins', previousLabel: 'Apps & integrations' },
+  { id: 'integrations', label: 'Coding Apps', detail: 'Apps, models, integration mode and delegation', previousLabel: 'Apps & integrations' },
+  { id: 'extensions', label: 'Extensions', detail: 'MCP servers, Machine MCP and plugins' },
+  { id: 'tools', label: 'Tools', detail: 'Focus timer and weekly recap' },
+  { id: 'browser', label: 'Browser', detail: 'Search, privacy, site access and data' },
   { id: 'account', label: 'Cloud account', detail: 'Sign-in, device sync and privacy', previousLabel: 'Account & devices' },
-  { id: 'browser', label: 'Browser', detail: 'Search, site access and data' },
   { id: 'support', label: 'About RMA', detail: 'Version, updates and diagnostics', previousLabel: 'About & support' },
 ]
 
 const OWN_SECTIONS = [
+  { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
+  { id: 'sidebar', label: 'Sidebar', group: 'preferences', phone: true },
+  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: true },
+  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
   { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
-  { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
-  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: true },
-  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
-  { id: 'models', label: 'Models', group: 'models', phone: true },
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
+  { id: 'models', label: 'Models', group: 'integrations', phone: true },
   { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
   { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
-  { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: true },
-  { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: true },
+  { id: 'mcp-servers', label: 'MCP servers', group: 'extensions', phone: true },
+  { id: 'plugins', label: 'Plugins', group: 'extensions', phone: true },
+  { id: 'browser', label: 'Browsing & privacy', group: 'browser', phone: false },
+  { id: 'browser-data', label: 'Data & downloads', group: 'browser', phone: false },
   { id: 'cloud', label: 'Cloud account', group: 'account', phone: true },
-  { id: 'browser', label: 'Browser', group: 'browser', phone: false },
   { id: 'this-install', label: 'Version & updates', group: 'support', phone: true },
   { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: true },
 ]
@@ -57,6 +60,7 @@ const OWN_SECTIONS = [
 const BLURBS = {
   'new-tasks': 'Choose the app, model, effort and permissions for new chats.',
   appearance: 'How the console looks and moves.',
+  sidebar: 'Choose how sidebar search works and which shortcuts appear above Projects.',
   startup: 'Controls what opens and what happens when you close the window.',
   keyboard: 'Keys for every action.',
   cloud: 'Your account and this device.',
@@ -66,11 +70,12 @@ const BLURBS = {
   'mcp-servers': 'Tools a chat can call.',
   plugins: "Each installed plugin's own settings. A secret stays with this computer.",
   models: 'What your Apps run on: their own models, your ChatGPT plan or your own server.',
-  browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
+  browser: 'Search engine, startup tabs, bookmarks bar, import, ad blocking and site permissions.',
+  'browser-data': 'Bookmarks, history, cookies, site data and downloads stored on this computer.',
   archived: 'Chats hidden on this computer.',
   confirmations: 'Manage project folders and choose whether to confirm chat moves.',
-  'this-install': 'Your RMA version and updates.',
-  diagnostics: 'Check your connection to the background service or reopen first-run setup.',
+  'this-install': 'Your RMA version, updates and first-run setup.',
+  diagnostics: 'Check your connection to the background service, export diagnostics or back up state.',
 }
 
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]))
@@ -84,8 +89,8 @@ const ROWS = [
   row('appearance-density', 'appearance', 'Compact density', 'Pulls the rows and gutters in.', ['spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
-  row('appearance-sidebar-search', 'appearance', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
-  row('appearance-sidebar-tools', 'appearance', 'Sidebar shortcuts', 'Choose and reorder the tools above Projects.', ['customize sidebar', 'navigation', 'hide tools', 'board', 'bots', 'skills', 'plugins', 'activity feed', 'automations', 'issues', 'machines']),
+  row('appearance-sidebar-search', 'sidebar', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
+  row('appearance-sidebar-tools', 'sidebar', 'Sidebar shortcuts', 'Choose and reorder the tools above Projects.', ['customize sidebar', 'navigation', 'hide tools', 'board', 'bots', 'skills', 'plugins', 'activity feed', 'automations', 'issues', 'machines']),
 
   // Project folders and the confirmation for moving chats between them.
   row('new-tasks-projects', 'confirmations', 'Project folders', 'The folders whose chats group under their project.', ['folder', 'workspace', 'group', 'remove project', 'unregister', 'delete']),
@@ -123,7 +128,7 @@ const ROWS = [
   row('daemon-chats', 'diagnostics', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),
   row('daemon-address', 'diagnostics', 'Service address', 'The local address this window talks to.', ['url', 'port', 'data', 'folder', 'path']),
   row('daemon-restart', 'diagnostics', 'Restart the background service', 'Stops running chats and starts the service again.', ['stop', 'start', 'daemon']),
-  row('install-first-run', 'diagnostics', 'First-run steps', 'Shows them again. The chats stay.', ['onboarding', 'setup', 'replay', 'welcome']),
+  row('install-first-run', 'this-install', 'First-run steps', 'Shows them again. The chats stay.', ['onboarding', 'setup', 'replay', 'welcome']),
 
   // The built-in browser's own settings (the daemon keeps them, the open
   // browser reads them), then the four things it keeps on this computer. The
@@ -140,14 +145,14 @@ const ROWS = [
   row('browser-adblock-lists', 'browser', 'Filter lists', 'The lists ad blocking uses, each with its licence. None is picked until you pick one.', ['filter lists', 'lists', 'easylist', 'easyprivacy', 'licence', 'license', 'ads', 'trackers', 'download']),
   row('browser-adblock-sites', 'browser', 'Sites allowed to show ads', 'Nothing is blocked on these sites.', ['allow', 'allowed', 'whitelist', 'allowlist', 'exceptions', 'sites', 'ads', 'unblock']),
   row('browser-permissions', 'browser', 'Site permissions', 'What you told sites they may or may not use. Reset and the site asks again.', ['permissions', 'site permissions', 'camera', 'microphone', 'location', 'notifications', 'allow', 'block', 'reset', 'sites']),
-  row('browser-bookmarks', 'browser', 'Bookmarks', 'Pages you keep on this computer. With it in Cloud they follow your account to your other devices; history never does.', ['bookmark', 'bookmarks', 'favourites', 'saved', 'star', 'kept', 'where', 'where kept']),
-  row('browser-history', 'browser', 'History', 'Pages in history, on this computer only. A private tab is never recorded.', ['history', 'visited', 'pages', 'reading', 'record', 'private', 'where']),
-  row('browser-profile', 'browser', 'Cookies and site data', "Cookies, site data and cache, shared by every tab on this computer. Clear one site from the browser's own menu.", ['cookies', 'cookie', 'site data', 'storage', 'cache', 'profile', 'sign out', 'clear']),
-  row('browser-downloads', 'browser', 'Downloads', 'Files the tabs saved, in your Downloads folder. The list is the browser\'s own Downloads page.', ['downloads', 'download', 'files', 'saved', 'folder', 'where']),
-  row('browser-history-clear', 'browser', 'Clear history', 'Empties the browser history. It asks once.', ['history', 'clear', 'delete', 'empty', 'forget', 'visited', 'erase']),
-  row('browser-bookmarks-clear', 'browser', 'Clear bookmarks', 'Removes every kept page. It asks once.', ['bookmarks', 'bookmark', 'clear', 'remove', 'delete', 'empty', 'favourites']),
-  row('browser-clear-data', 'browser', 'Clear browsing data', "History over a time range, and every site's cookies, site data and cached files.", ['clear', 'browsing data', 'cookies', 'cache', 'site data', 'history', 'sign out', 'delete', 'erase']),
-  row('browser-downloads-open', 'browser', 'Show the last download', 'Opens the folder of the newest finished download.', ['downloads', 'download', 'open', 'show', 'reveal', 'folder', 'file']),
+  row('browser-bookmarks', 'browser-data', 'Bookmarks', 'Pages you keep on this computer. With it in Cloud they follow your account to your other devices; history never does.', ['bookmark', 'bookmarks', 'favourites', 'saved', 'star', 'kept', 'where', 'where kept']),
+  row('browser-history', 'browser-data', 'History', 'Pages in history, on this computer only. A private tab is never recorded.', ['history', 'visited', 'pages', 'reading', 'record', 'private', 'where']),
+  row('browser-profile', 'browser-data', 'Cookies and site data', "Cookies, site data and cache, shared by every tab on this computer. Clear one site from the browser's own menu.", ['cookies', 'cookie', 'site data', 'storage', 'cache', 'profile', 'sign out', 'clear']),
+  row('browser-downloads', 'browser-data', 'Downloads', 'Files the tabs saved, in your Downloads folder. The list is the browser\'s own Downloads page.', ['downloads', 'download', 'files', 'saved', 'folder', 'where']),
+  row('browser-history-clear', 'browser-data', 'Clear history', 'Empties the browser history. It asks once.', ['history', 'clear', 'delete', 'empty', 'forget', 'visited', 'erase']),
+  row('browser-bookmarks-clear', 'browser-data', 'Clear bookmarks', 'Removes every kept page. It asks once.', ['bookmarks', 'bookmark', 'clear', 'remove', 'delete', 'empty', 'favourites']),
+  row('browser-clear-data', 'browser-data', 'Clear browsing data', "History over a time range, and every site's cookies, site data and cached files.", ['clear', 'browsing data', 'cookies', 'cache', 'site data', 'history', 'sign out', 'delete', 'erase']),
+  row('browser-downloads-open', 'browser-data', 'Show the last download', 'Opens the folder of the newest finished download.', ['downloads', 'download', 'open', 'show', 'reveal', 'folder', 'file']),
 ]
 
 // Every action, the browser's too: Settings drops the Browser group's rows
@@ -167,14 +172,16 @@ const KEYBOARD = CATALOG.map((a) =>
 // Browser tab before it reaches a row inside it.
 const SECTION_TERMS = {
   'new-tasks': ['defaults', 'new tasks'],
-  browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine'],
-  'this-install': ['this install', 'about', 'build', 'update'],
-  diagnostics: ['daemon', 'sidecar', 'background service', 'first-run', 'onboarding'],
+  sidebar: ['navigation', 'shortcuts', 'inline search', 'sidebar tools', 'customize sidebar'],
+  browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine', 'adblock', 'ad block', 'permissions', 'import'],
+  'browser-data': ['browser', 'history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'cache', 'site data'],
+  'this-install': ['this install', 'about', 'build', 'update', 'first-run', 'onboarding'],
+  diagnostics: ['daemon', 'sidecar', 'background service', 'logs', 'backup'],
   confirmations: ['confirmations', 'move chat'],
   agents: ['agents', 'workers', 'subagents'],
   harnesses: ['coding apps', 'harness'],
   models: ['model endpoints', 'custom models', 'custom endpoint'],
-  plugins: ['plugins', 'extension', 'api key', 'secret'],
+  plugins: ['plugins', 'plugin settings', 'extension', 'api key', 'secret'],
 }
 
 // The feature folders' tabs, checked against every id the console's own
@@ -383,7 +390,7 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
 // Browser and a feature's tabs marked `web: false`.
 export function visibleSections(mobile, { web = false } = {}) {
   if (mobile) return SECTIONS.filter((s) => s.phone)
-  if (web) return SECTIONS.filter((s) => s.id !== 'browser' && s.web !== false)
+  if (web) return SECTIONS.filter((s) => s.group !== 'browser' && s.web !== false)
   return SECTIONS
 }
 

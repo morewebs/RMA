@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Archive, ArrowLeft, ArrowSquareOut, CaretRight, DesktopTower, FolderSimple, GearSix, Info, Keyboard,
-  MagnifyingGlass, Monitor, Plugs, ShieldCheck, SlidersHorizontal, UserCircle, X,
+  AppWindow, Archive, ArrowLeft, ArrowSquareOut, CaretRight, DesktopTower, FolderSimple, GearSix, Info, Keyboard,
+  MagnifyingGlass, Palette, Plugs, PlugsConnected, PuzzlePiece, ShieldCheck, SidebarSimple, SlidersHorizontal,
+  Stack, TerminalWindow, UserCircle, UsersThree, Wrench, X,
 } from '@phosphor-icons/react'
 import CloudLegalSettings from '../CloudLegalSettings.jsx'
 import ComponentBoundary from '../ComponentBoundary.jsx'
@@ -24,8 +25,10 @@ import './workspace-settings.css'
 
 const icons = {
   'workspace-general': UserCircle, 'workspace-devices': DesktopTower, 'workspace-security': ShieldCheck,
-  'workspace-integrations': Plugs, appearance: Monitor, 'new-tasks': SlidersHorizontal,
-  confirmations: FolderSimple, archived: Archive, keyboard: Keyboard, 'this-install': Info,
+  'workspace-integrations': Plugs, appearance: Palette, sidebar: SidebarSimple, startup: AppWindow,
+  keyboard: Keyboard, 'new-tasks': SlidersHorizontal, confirmations: FolderSimple, archived: Archive,
+  harnesses: TerminalWindow, 'integration-mode': Stack, models: PlugsConnected, agents: UsersThree,
+  'mcp-servers': Plugs, plugins: PuzzlePiece, 'this-install': Info, diagnostics: Wrench,
 }
 
 function AccountPage({ settings, onSignOut, cloud }) {
@@ -100,7 +103,6 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
   const [compact, setCompact] = useState(phone)
   const [directory, setDirectory] = useState(true)
   const [query, setQuery] = useState('')
-  const [advanced, setAdvanced] = useState(null)
   const [scrollReset, setScrollReset] = useState(0)
   const frame = useRef(null)
   const panel = useRef(null)
@@ -111,8 +113,6 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
   const pluginHost = usePlugins()
   const setting = available.find(section => section.id === selection.section) ?? available[0]
   const isCloud = setting.id.startsWith('workspace-')
-  const inAdvanced = groups[2].sections.includes(setting)
-  const advancedOpen = advanced ?? inAdvanced
   const hasQuery = Boolean(query.trim())
   const atDirectory = compact && directory && !hasQuery
   const showRail = !compact || directory
@@ -135,7 +135,6 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
 
   const show = (next, focus = true) => {
     const destination = workspaceSettingTarget(next, available)
-    if (groups[2].sections.some(({ id }) => id === destination.section)) setAdvanced(true)
     if (focus) focusNext.current = 'panel'
     setSelection(destination)
     setQuery('')
@@ -211,15 +210,9 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
           {query ? <SearchResetButton onClear={clearQuery} inputRef={search} /> : !compact && <kbd aria-hidden="true">/</kbd>}
         </div>
         <nav aria-label="Settings sections" hidden={compact && hasQuery}>
-          {groups.slice(0, 2).map(group => <section className="wst-nav-group" key={group.id}>
+          {groups.map(group => <section className="wst-nav-group" key={group.id}>
             <h2>{group.label}</h2>{group.sections.map(navButton)}
           </section>)}
-          <section className="wst-nav-group wst-nav-advanced">
-            <button type="button" className="wst-advanced-button" aria-expanded={advancedOpen} onClick={() => setAdvanced(!advancedOpen)}>
-              <CaretRight size={13} aria-hidden="true" /> Advanced
-            </button>
-            {advancedOpen && groups[2].sections.map(navButton)}
-          </section>
         </nav>
       </aside>
       <div className="wst-content" ref={panel} hidden={!showContent} tabIndex={-1} role="region" aria-label="Settings content">

@@ -86,7 +86,6 @@ export default function PickerMenu({
   compact = false, // tighter row density and width (e.g. model selector)
   className, // surface-specific styling without a separate dropdown engine
   footer, // a pinned action row under the list; renders in the empty state too
-  overlay = null, // laid over the menu's lower edge, so what it asks moves no row
   note, // one line under the search field, for a list the caller knows is stale
   hideSearch,
   leaving,
@@ -126,6 +125,11 @@ export default function PickerMenu({
   useBack(true, onClose)
   useDialog(panelRef, onClose, { open: actions && phone, esc: false })
 
+  // The newest onClose, without starting the effect below again: a chat that is
+  // replying renders all the time, and each run would pull the focus back to
+  // the search field.
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
   useEffect(() => {
     // On a phone the keyboard would cover the list it's searching; the
     // search field is a tap away.
@@ -144,14 +148,15 @@ export default function PickerMenu({
       // press, so clicking the backdrop to dismiss this menu also closed the dialog
       // that hosted it. The menu takes the press and stops it here.
       e.stopPropagation()
-      onClose()
+      closeRef.current()
     }
     window.addEventListener('mousedown', close, true)
     return () => {
       window.removeEventListener('mousedown', close, true)
       if (returnTo?.isConnected) returnTo.focus?.({ preventScroll: true })
     }
-  }, [onClose])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     // With nothing selected a folding list starts on its first row, not on
@@ -445,7 +450,6 @@ export default function PickerMenu({
         {filtered.length === 0 && <div className="nc-empty">{emptyLine}</div>}
       </div>
       {footer && <div className="nc-footer">{footer}</div>}
-      {overlay}
     </div>
   )
   // The phone sheet moves over its sidebar. Its popups must escape that

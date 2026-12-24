@@ -7,6 +7,11 @@ test('the picker explains a blocked switch and what a successful switch will car
   assert.match(appSwitchAvailability({ ...ready, reachable: false }).note, /Reconnect/)
   assert.match(appSwitchAvailability({ ...ready, supported: false }).note, /Update RMA/)
   assert.equal(appSwitchAvailability({ ...ready, busy: true }).allowed, false)
+  const working = { ...ready, working: true }
+  assert.equal(appSwitchAvailability({ ...working, keeps: true }).allowed, true, 'a running reply never blocks the pick')
+  assert.match(appSwitchAvailability({ ...working, keeps: true }).note, /This reply finishes first/)
+  assert.equal(appSwitchAvailability(working).allowed, false)
+  assert.match(appSwitchAvailability(working).note, /Update RMA/, 'an older computer cannot hold the pick')
   const queued = appSwitchAvailability({ ...ready, queued: true })
   assert.equal(queued.allowed, true)
   assert.match(queued.note, /next message/)

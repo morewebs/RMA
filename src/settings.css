@@ -3,7 +3,7 @@
 
 .settings {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -18,13 +18,36 @@
 .stg-side {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-height: 0;
   overflow-y: auto;
-  padding: 26px 14px;
+  overscroll-behavior: contain;
+  padding: 18px 10px 22px;
   border-right: 1px solid var(--line);
   background: var(--bg-side);
   scrollbar-width: thin;
+  scrollbar-color: rgb(var(--ink-rgb) / 14%) transparent;
+}
+
+.stg-side::-webkit-scrollbar {
+  width: 6px;
+}
+
+.stg-side::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stg-side::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(var(--ink-rgb) / 14%);
+}
+
+.stg-side::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--ink-rgb) / 24%);
+}
+
+.stg-side::-webkit-scrollbar-button {
+  display: none;
 }
 
 .stg-side-head {
@@ -102,47 +125,86 @@
   text-align: center;
 }
 
-/* The rail answers “where?”; the subsection controls answer “what?”. */
+/* Grouped sidebar: every real settings destination sits directly in the rail. */
 
 .stg-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 14px;
+}
+
+.stg-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stg-nav-heading {
+  margin: 0;
+  padding: 2px 10px 4px;
+  color: var(--text-3);
+  font: 550 11px/1.2 var(--font-sans);
+  letter-spacing: 0.01em;
 }
 
 .stg-nav-btn,
-.stg-subnav-btn,
 .stg-back {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 38px;
-  padding: 7px 10px;
+  min-height: 30px;
+  padding: 5px 10px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-compact, 7px);
   background: transparent;
   color: var(--text-2);
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 13px/1.25 var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
 
 .stg-nav-btn:hover,
-.stg-subnav-btn:hover,
 .stg-back:hover {
   background: var(--bg-hover);
   color: var(--text-1);
 }
 
-.stg-nav-btn[aria-current],
-.stg-subnav-btn[aria-current] {
+.stg-nav-btn[aria-current] {
   background: var(--surface-selected);
-  color: var(--text-accent);
+  color: var(--text-1);
+  font-weight: 560;
+}
+
+.stg-nav-btn[aria-current]::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .stg-nav-icon,
 .stg-nav-chevron {
   flex: none;
+  color: var(--text-3);
+}
+
+.stg-nav-btn:hover .stg-nav-icon {
+  color: var(--text-2);
+}
+
+.stg-nav-btn[aria-current] .stg-nav-icon {
+  color: var(--text-accent);
+}
+
+.stg-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stg-nav-chevron {
@@ -150,19 +212,7 @@
   opacity: 0.65;
 }
 
-.stg-nav-text {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.stg-nav-detail {
-  color: var(--text-2);
-  font: 400 var(--type-ui) var(--font-sans);
-  overflow-wrap: anywhere;
-}
-
-.stg-panel.panel {
+.panel.stg-panel {
   scrollbar-gutter: stable;
   min-height: 0;
   min-width: 0;
@@ -285,6 +335,9 @@
 }
 
 .stg-panel .stg-found:not(.stg-section) {
+  /* The tint reaches past the content, which stays where it was. */
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
   background: var(--surface-selected);
   box-shadow: inset 2px 0 0 var(--accent);
   border-radius: var(--radius-control);
@@ -535,17 +588,28 @@ html[data-density='compact'] .am-rule {
 }
 
 .settings--compact .stg-nav {
-  margin-top: 5px;
+  margin-top: 4px;
+  gap: 18px;
+}
+
+.settings--compact .stg-nav-group {
   gap: 0;
+}
+
+.settings--compact .stg-nav-heading {
+  padding: 0 12px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
 }
 
 .settings--compact .stg-nav-btn {
   gap: 12px;
-  min-height: 62px;
+  min-height: 48px;
   padding: 10px 12px;
   border-radius: 0;
   color: var(--text-1);
-  font: 600 var(--type-label) var(--font-sans);
+  font: 520 var(--type-label) var(--font-sans);
 }
 
 .settings--compact .stg-nav-btn:not(:last-child) {

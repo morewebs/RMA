@@ -113,18 +113,33 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'browser', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Chats', 'Preferences', 'Models', 'Coding Apps', 'Cloud account', 'Browser', 'About RMA'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['preferences', 'chats', 'integrations', 'extensions', 'tools', 'browser', 'account', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['General', 'Chats', 'Coding Apps', 'Extensions', 'Tools', 'Browser', 'Cloud account', 'About RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['preferences', 'chats', 'integrations', 'extensions', 'account', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['preferences', 'chats', 'integrations', 'extensions', 'account', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
-  assert.equal(settingLocation('models'), 'Models')
+  assert.equal(settingLocation('models'), 'Coding Apps / Models')
+  assert.equal(settingLocation('sidebar'), 'General / Sidebar')
+  assert.equal(settingLocation('mcp-servers'), 'Extensions / MCP servers')
+  assert.equal(settingLocation('plugins'), 'Extensions / Plugins')
   assert.equal(settingLocation('cloud'), 'Cloud account')
-  assert.equal(settingLocation('browser'), 'Browser')
+  assert.equal(settingLocation('browser'), 'Browser / Browsing & privacy')
+  assert.equal(settingLocation('browser-data'), 'Browser / Data & downloads')
+})
+
+test('misplaced settings now live in their dedicated tabs', () => {
+  assert.equal(SECTIONS.find((s) => s.id === 'sidebar')?.group, 'preferences')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-search')?.section, 'sidebar')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-tools')?.section, 'sidebar')
+  assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'extensions')
+  assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'tools')
+  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'tools')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-first-run')?.section, 'this-install')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'browser-history')?.section, 'browser-data')
 })
 
 test('previous category names still find their settings', () => {
@@ -198,8 +213,8 @@ test('the words a person types find the control, in the right order', () => {
   // A key belongs to a source, and Models is where one is replaced.
   assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
   assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
-  // Voice models are for plugins, on a page of their own.
-  assert.ok(searchSettings('speech to text', index).some((e) => e.section === 'voice'))
+  // Voice models are for plugins, and sit on the Models page.
+  assert.equal(searchSettings('speech to text', index)[0].key, 'voice-servers')
 })
 
 test('every query that should find nothing still finds nothing', () => {

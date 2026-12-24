@@ -586,7 +586,8 @@
    pickers by name. A split or narrow one has one row: add, the message, what
    runs, send. There a message longer than its
    share of the row moves to a row of its own above. The controls stay at the
-   same edges either way, so nothing moves from under the pointer. */
+   same edges either way, so nothing moves from under the pointer. A pane
+   too tight for that one row has two from the start (composer.css). */
 .cv-foot {
   display: flex;
   flex-wrap: wrap;
@@ -598,14 +599,14 @@
 .cv-foot > .nc-pickers { flex: 0 1 auto; gap: 0; min-width: 0; }
 .cv-foot > .nc-send-group { flex: none; }
 .cv-foot:is(.is-tall, .is-stacked, .is-full) > textarea { order: -1; flex: 0 0 100%; }
-.cv-foot.is-tall > .nc-compact-run { margin-left: auto; }
+.cv-foot.is-tall > .nc-pickers { margin-left: auto; }
 .cv-foot.is-full > textarea { min-height: 52px; margin-left: 0; padding: 6px 8px; }
 .cv-foot.is-full > .nc-pickers { flex: 1 1 0; }
 .cv-foot.is-stacked > textarea { min-height: 48px; }
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
 :is(.cv-box textarea, .nc-box > textarea),
-:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-run, .ca-attach) {
+:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .ca-attach) {
   transform-origin: left center;
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
@@ -656,7 +657,8 @@
   margin-top: 6px;
 }
 
-.is-mobile .cv-foot .nc-compact-run { min-height: 44px; font-size: 13px; }
+.cv-foot.is-compact-composer.is-stacked :is(.nc-pickers > .nc-meta, .nc-compact-options) { min-width: var(--control-touch); height: var(--control-touch); font-size: 13px; }
+.cv-foot.is-stacked .nc-compact-options > svg { width: 20px; height: 20px; }
 .is-mobile .cv-foot .nc-send { border-radius: 50%; }
 
 .cv-send-actions {
@@ -1118,6 +1120,72 @@ html[data-reduce-motion] .cv-caret {
 
 /* The queue: messages waiting for the running turn, stacked on top of
    the composer box. Actions show on hover or keyboard focus. */
+/* A model that cannot answer, said along the top of the box: an attention dot,
+   what is wrong, and what to do about it. Where the buttons do not fit beside
+   the words, they go under them. */
+.cv-notice {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  margin: -6px -6px 6px;
+  padding: 5px 6px 5px 26px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cv-notice::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: 13px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-attention);
+}
+
+.cv-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: 6px;
+  padding: 5px 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.cv-notice-actions {
+  display: flex;
+  flex: none;
+  gap: 0;
+  margin-left: -6px;
+}
+
+.cv-notice-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-1);
+  font: 500 12px var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cv-notice-act:hover { background: var(--bg-hover); }
+.cv-notice-act:active { background: var(--surface-pressed); }
+.cv-notice-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.cv-notice-act[aria-disabled='true'] { color: var(--text-3); cursor: default; }
+.is-mobile .cv-notice { margin: -12px -12px 8px; padding: 6px 8px 6px 30px; }
+.is-mobile .cv-notice-act { height: var(--control-touch); }
+
 .cv-queue {
   margin: -4px -6px 10px;
   padding: 4px 6px 6px;

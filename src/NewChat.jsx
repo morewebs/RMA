@@ -1713,7 +1713,11 @@ export default function NewChat({
   )
 
   const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
-  const runModel = shownModelName ?? null
+  // What a folded box keeps behind Chat options.
+  const foldedOptions = [
+    ...(model && effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
+    ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
+  ]
   const appTrigger = (
     <button
       type="button"
@@ -1730,19 +1734,19 @@ export default function NewChat({
       <span className="nc-mobile-field-label">App</span>
       <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
         <HarnessMark harness={currentHarness?.id} size={16} />
-        <span className="nc-provider-name">{appName}</span>
+        {!compact && <span className="nc-provider-name">{appName}</span>}
       </span>
-      {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
+      {(phone || compact) && <CaretDown className="nc-picker-caret" size={phone ? 13 : 11} aria-hidden="true" />}
     </button>
   )
   const harnessPicker = (
     <>
-      {!compact && appTrigger}
+      {appTrigger}
       {(picker?.kind === 'harness' || harnessLeaving) && (
         <PickerMenu
           label="App"
           portal
-          place={phone ? 'above' : 'below'}
+          place={phone || compact ? 'above' : 'below'}
           searchPlaceholder="Search apps"
           leaving={harnessLeaving}
           items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
@@ -2015,7 +2019,7 @@ export default function NewChat({
             )}
             {model && effortTiers.length > 0 && (
               <div className="nc-effort-wrap">
-                <button
+                {!compact && <button
                   type="button"
                   className="nc-meta nc-meta--picker"
                   onClick={toggleEffort}
@@ -2032,7 +2036,7 @@ export default function NewChat({
                     <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
                     {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
                   </span>
-                </button>
+                </button>}
                 {(picker?.kind === 'effort' || effortLeaving) && (
                   <EffortSlider
                     tiers={effortTiers}
@@ -2073,18 +2077,10 @@ export default function NewChat({
             </button>
           )}
           {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
-          {compact && <ComposerOptions className="nc-compact-run"
-            label={`Chat options: ${[appName, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
-            items={[
-              { label: 'App', hint: appName, onSelect: togglePicker('harness') },
-              { label: 'Model', hint: runModel ?? 'App default', disabled: !canPickModel, onSelect: openModelPicker },
-              ...(effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
-              ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
-            ]}>
-            <HarnessMark harness={currentHarness?.id} size={16} />
-            <span className="nc-control-label">{runModel ?? appName}</span>
-            <CaretDown className="nc-picker-caret" size={12} aria-hidden="true" />
-          </ComposerOptions>}
+          {compact && foldedOptions.length > 0 && <ComposerOptions
+            label={`Chat options: ${foldedOptions.map((item) => `${item.label} ${item.hint}`).join(', ')}`}
+            title={foldedOptions.map((item) => item.label).join(' and ')}
+            items={foldedOptions} />}
           <div className="nc-send-group">
             {/* The buttons plugins add to the composer (dictation's
                 microphone, say), beside the send button; a project's plugin

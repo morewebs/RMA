@@ -1186,10 +1186,6 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   .nc-box .nc-pickers, .cv-box .nc-pickers { flex-wrap: wrap; min-width: 0; }
 }
 
-@media (max-width: 480px) {
-  :is(.nc-foot, .cv-foot).is-compact-composer > .nc-pickers { display: none; }
-}
-
 .nc-update-slot {
   display: grid;
   grid-template-rows: 0fr;

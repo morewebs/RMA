@@ -114,6 +114,7 @@ fn core_schemas() -> Value {
                 "commands_rev": { "type": "integer", "minimum": 0 },
                 "plugins_rev": { "type": "integer", "minimum": 0 },
                 "chat_app_switch": { "type": "boolean" },
+                "chat_next_app": { "type": "boolean" },
                 "integration_level": {
                     "type": "string",
                     "enum": ["direct", "standard", "ultra"]
@@ -1093,6 +1094,30 @@ fn session_paths() -> Value {
                 "responses": {
                     "200": json_response("Switch recorded; the receipt result contains the same chat with the new App", ref_schema("Receipt")),
                     "409": { "description": "The chat or App is not ready to switch" }
+                }
+            }
+        },
+        "/sessions/{id}/next-app": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "setSessionNextApp",
+                "summary": "Pick the App and model the chat goes on with after the running reply",
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["request_id"],
+                        "properties": {
+                            "request_id": { "type": "string" },
+                            "harness": { "type": "string", "description": "The App ID. Leave it out to forget the pick" },
+                            "endpoint_id": { "type": "string", "description": "The model connection. Leave it out for the App's own models" },
+                            "model": { "type": "string" }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": json_response("Pick kept; the receipt result contains the chat", ref_schema("Receipt")),
+                    "409": { "description": "The App is not available" }
                 }
             }
         },

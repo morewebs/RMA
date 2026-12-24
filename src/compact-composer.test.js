@@ -34,9 +34,10 @@ test('New chat and the chat view measure their own width for the composer', () =
 
 test('the compact toolbar follows the class the view sets, in a split or not', () => {
   const css = readFileSync(new URL('./composer.css', import.meta.url), 'utf8')
-  // A New chat narrowed by the sidebar is not in a split; its pickers must
-  // still fold behind Chat options once the view marks the toolbar compact.
-  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ display: none; \}/)
+  // A New chat narrowed by the sidebar is not in a split; its toolbar must
+  // still tighten once the view marks it compact.
+  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ flex-wrap: nowrap;/)
+  assert.doesNotMatch(css, /\.nc-pickers \{ display: none; \}/, 'the App and the model are never hidden')
   assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
 })
 
@@ -58,4 +59,15 @@ test('a message takes its own row once it wraps, and keeps it until it is cleare
   // The wider row fits it on one line; going back would wrap it again.
   assert.equal(growsTall({ text: 'a long one', tall: true, height: 21, line: 21 }), true)
   assert.equal(growsTall({ text: '', tall: true, height: 21, line: 21 }), false)
+})
+
+test('a tight pane gives the message its own row from the start, so typing never moves the controls', () => {
+  const css = readFileSync(new URL('./composer.css', import.meta.url), 'utf8')
+  const tight = css.match(/@container workspace-pane \(max-width: 520px\) \{\s*\.cv-foot\.is-compact-composer[\s\S]*?\n\}/)?.[0]
+  assert.ok(tight, 'composer.css keeps the tight-pane layout')
+  assert.match(tight, /> textarea \{ order: -1; grid-column: 1 \/ -1;/)
+  assert.doesNotMatch(css, /\.nc-control-label \{ display: none; \}/, 'the model name shortens, it never disappears')
+  // Folding changes the field's height but not its width, so it is measured again.
+  const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+  assert.match(view, /useComposerGrow\(inputRef, text, compactControls\)/)
 })

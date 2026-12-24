@@ -4,16 +4,31 @@ import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { selectCatalogModel } from './harness-carry.js'
 import {
+  AppWindow,
+  Archive,
   CaretLeft,
+  ChartBar,
   CircleNotch,
   Cloud,
-  Cube,
+  Database,
   FolderSimple,
   GearSix,
   Globe,
   Info,
+  Keyboard,
+  LinkSimple,
   MagnifyingGlass,
+  Palette,
+  Plugs,
+  PlugsConnected,
   PuzzlePiece,
+  SidebarSimple,
+  SlidersHorizontal,
+  Stack,
+  TerminalWindow,
+  Timer,
+  UsersThree,
+  Wrench,
   X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
@@ -104,13 +119,37 @@ const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
 const CATEGORY_ICONS = {
   chats: FolderSimple,
   preferences: GearSix,
-  models: Cube,
-  integrations: PuzzlePiece,
+  integrations: TerminalWindow,
+  extensions: Plugs,
+  tools: Timer,
   account: Cloud,
   browser: Globe,
   support: Info,
   // A group a feature folder adds names its glyph in its settings.js.
   ...FEATURE_CATEGORY_ICONS,
+}
+const SECTION_ICONS = {
+  appearance: Palette,
+  sidebar: SidebarSimple,
+  startup: AppWindow,
+  keyboard: Keyboard,
+  'new-tasks': SlidersHorizontal,
+  confirmations: FolderSimple,
+  archived: Archive,
+  harnesses: TerminalWindow,
+  'integration-mode': Stack,
+  models: PlugsConnected,
+  agents: UsersThree,
+  'mcp-servers': Plugs,
+  'machine-mcp': LinkSimple,
+  plugins: PuzzlePiece,
+  focus: Timer,
+  recap: ChartBar,
+  browser: Globe,
+  'browser-data': Database,
+  cloud: Cloud,
+  'this-install': Info,
+  diagnostics: Wrench,
 }
 const COMPACT_WIDTH = 680
 const MAX_RESULTS = 24
@@ -547,7 +586,7 @@ export default function SettingsView({
       return
     }
     if (categoryOpen) {
-      focusNext.current = currentCategory.id
+      focusNext.current = active
       setCategoryOpen(false)
       setFlash(null)
       menus.close()
@@ -713,7 +752,6 @@ export default function SettingsView({
     observer.observe(view)
     return () => observer.disconnect()
   }, [phone, embedded])
-  const currentCategory = categories.find((category) => category.sections.some(({ id }) => id === active)) ?? categories[0]
   const directoryOpen = !embedded && compact && !categoryOpen && !query
 
   // The rows whose list is daemon data are built by the module from these same
@@ -878,7 +916,7 @@ export default function SettingsView({
     focusNext.current = null
     const destination = next === 'panel' ? panelRef.current
       : next === 'search' ? searchRef.current
-      : directoryRef.current?.querySelector('[data-category="' + next + '"]')
+      : directoryRef.current?.querySelector(`[data-section="${CSS.escape(next)}"]`)
     destination?.focus({ preventScroll: true })
   }, [active, query, directoryOpen, categoryOpen, flash, target])
 
@@ -994,9 +1032,9 @@ export default function SettingsView({
           directoryRef={directoryRef}
           categories={categories}
           categoryIcons={CATEGORY_ICONS}
-          currentCategory={currentCategory}
+          sectionIcons={SECTION_ICONS}
+          active={active}
           compact={compact}
-          isMobile={isMobile}
           query={query}
           focusNext={focusNext}
           selectSection={selectSection}
@@ -1007,10 +1045,7 @@ export default function SettingsView({
           {!embedded && !query && (
             <SettingsCategoryHeader
               compact={compact}
-              currentCategory={currentCategory}
-              active={active}
               backToDirectory={backToDirectory}
-              selectSection={selectSection}
             />
           )}
         <SettingsSearchResults
@@ -1201,14 +1236,11 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
-            <p className="stg-lead">Customize the theme, sidebar, spacing, motion and privacy.</p>
+            <p className="stg-lead">Customize the theme, spacing, motion and privacy.</p>
           </header>
           <div className="pn-list pn-list--tight">
             <AppearanceSetting value={prefs.appearance} onChange={(appearance) => {
               if (setPref({ appearance })) applyAppearance(document, appearance)
-            }} />
-            <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
-              if (setPref({ sidebar_search: mode })) onSidebarSearchChange?.(mode)
             }} />
             <div className="pn-row" data-stg="appearance-density">
               <div>
@@ -1255,12 +1287,35 @@ export default function SettingsView({
               {startupNote}
             </p>
           )}
+          {extraAppearance}
+        </section>
+
+        <section
+          className="stg-section"
+          id="stg-sidebar"
+          aria-labelledby="stg-title-sidebar"
+          data-stg="sidebar"
+          hidden={!!query || active !== 'sidebar'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-sidebar">Sidebar</h2>
+            <p className="stg-lead">Choose how sidebar search works and which shortcuts appear above Projects.</p>
+          </header>
+          <div className="pn-list pn-list--tight">
+            <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
+              if (setPref({ sidebar_search: mode })) onSidebarSearchChange?.(mode)
+            }} />
+          </div>
           <SidebarShortcutsSetting tools={prefs.sidebar_tools} web={web} onChange={tools => {
             if (!setPref({ sidebar_tools: tools })) return false
             onSidebarToolsChange?.(tools)
             return true
           }} />
-          {extraAppearance}
+          {startupNote && (
+            <p className="pn-error" role="status">
+              {startupNote}
+            </p>
+          )}
         </section>
 
         <section
@@ -1689,7 +1744,7 @@ export default function SettingsView({
           hidden={!!query || active !== 'plugins'}
         >
           <header className="stg-head">
-            <h2 className="stg-title" id="stg-title-plugins">Plugin settings</h2>
+            <h2 className="stg-title" id="stg-title-plugins">Plugins</h2>
             <p className="stg-lead">
               Each plugin&apos;s own settings. A secret, like an API key, stays with the device running
               that plugin: it is never shown again, and goes only into the plugin&apos;s own requests.
@@ -1715,12 +1770,9 @@ export default function SettingsView({
             hidden={!!query || active !== 'browser'}
           >
             <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-browser">Browser</h2>
+              <h2 className="stg-title" id="stg-title-browser">Browsing &amp; privacy</h2>
               <p className="stg-lead">
-                How the built-in browser searches, what it keeps on this computer, and
-                where to take it back. With this computer in Cloud, bookmarks and these
-                settings follow your account to your other devices; history, site data
-                and downloads stay here.
+                How the built-in browser searches, restores tabs, blocks trackers, and handles site permissions.
               </p>
             </header>
             {hasTauri && !isMobile && (
@@ -1922,6 +1974,39 @@ export default function SettingsView({
                 </div>
               </div>
             )}
+            {browserNote && (
+              <p className="stg-note" role="status">
+                {browserNote}
+              </p>
+            )}
+            {choosingLists && adblock && (
+              <BrowserFilterLists
+                status={adblock}
+                onClose={() => setChoosingLists(false)}
+                onSaved={setAdblockStatus}
+              />
+            )}
+            {importingBrowser && (
+              <BrowserImport onClose={() => setImportingBrowser(false)} onImported={setBrowserNote} />
+            )}
+          </section>
+        )}
+
+        {!isMobile && !web && (
+          <section
+            className="stg-section"
+            id="stg-browser-data"
+            aria-labelledby="stg-title-browser-data"
+            data-stg="browser-data"
+            hidden={!!query || active !== 'browser-data'}
+          >
+            <header className="stg-head">
+              <h2 className="stg-title" id="stg-title-browser-data">Data &amp; downloads</h2>
+              <p className="stg-lead">
+                What the built-in browser keeps on this computer and where to clear it. With this computer in Cloud,
+                bookmarks follow your account to your other devices; history, site data and downloads stay here.
+              </p>
+            </header>
             <h3 className="stg-subhead">Stored on this device</h3>
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="browser-bookmarks">
@@ -2066,16 +2151,6 @@ export default function SettingsView({
               <p className="stg-note" role="status">
                 {browserNote}
               </p>
-            )}
-            {choosingLists && adblock && (
-              <BrowserFilterLists
-                status={adblock}
-                onClose={() => setChoosingLists(false)}
-                onSaved={setAdblockStatus}
-              />
-            )}
-            {importingBrowser && (
-              <BrowserImport onClose={() => setImportingBrowser(false)} onImported={setBrowserNote} />
             )}
             {clearingData && (
               <BrowserClearData
@@ -2292,6 +2367,15 @@ export default function SettingsView({
               </div>
             )}
             {!isMobile && hasTauri && <UpdatesRow />}
+            {!web && !isMobile && onReplay && (
+              <div className="pn-row" data-stg="install-first-run">
+                <div>
+                  <div className="pn-name">First-run steps</div>
+                  <div className="pn-detail">Shows them again. The chats stay.</div>
+                </div>
+                <button type="button" className="pn-btn" onClick={onReplay}>Show</button>
+              </div>
+            )}
           </div>
         </section>
 
@@ -2307,7 +2391,7 @@ export default function SettingsView({
             <p className="stg-lead">
               {web || isMobile
                 ? 'Check the connection and inspect diagnostics for the selected machine.'
-                : 'Check the service that runs chats on this computer, or revisit first-run setup.'}
+                : 'Check the service that runs chats on this computer, export diagnostics, or back up state.'}
             </p>
           </header>
           {machineControl}
@@ -2397,15 +2481,6 @@ export default function SettingsView({
               sessionCount={(sessions ?? []).length}
               appVersion={version}
             />
-            {!web && !isMobile && onReplay && (
-              <div className="pn-row" data-stg="install-first-run">
-                <div>
-                  <div className="pn-name">First-run steps</div>
-                  <div className="pn-detail">Shows them again. The chats stay.</div>
-                </div>
-                <button type="button" className="pn-btn" onClick={onReplay}>Show</button>
-              </div>
-            )}
           </div>
         </section>
 

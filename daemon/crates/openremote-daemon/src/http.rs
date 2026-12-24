@@ -508,6 +508,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // already registered.
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
     ("POST", "/sessions/{id}/app", Tier::Chat),
+    ("POST", "/sessions/{id}/next-app", Tier::Chat),
     ("POST", "/sessions/{id}/team/stop", Tier::Chat),
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
@@ -945,6 +946,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/endpoint", post(post_session_endpoint))
         .route("/sessions/{id}/workspace", post(post_workspace))
         .route("/sessions/{id}/app", post(post_session_app))
+        .route("/sessions/{id}/next-app", post(post_session_next_app))
         .route("/sessions/{id}/interrupt", post(post_interrupt))
         .route("/sessions/{id}/stop", post(post_stop))
         .route("/sessions/{id}/resume", post(post_resume))
@@ -1032,6 +1034,8 @@ async fn capabilities(
         "daemon": env!("CARGO_PKG_VERSION"),
         "harnesses": harnesses,
         "chat_app_switch": integration_level.allows_app_switch(),
+        // A chat keeps an App or model picked during a reply for its next message.
+        "chat_next_app": true,
         "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
@@ -1226,6 +1230,48 @@ async fn post_workspace(
     .await
 }
 
+/// What a chat goes on with after the running reply. No App forgets the pick.
+#[derive(Deserialize)]
+struct NextAppBody {
+    request_id: String,
+    #[serde(default)]
+    harness: Option<String>,
+    #[serde(default)]
+    endpoint_id: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+async fn post_session_next_app(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<NextAppBody>,
+) -> Response {
+    let payload_hash = crate::receipts::hash_payload(
+        &serde_json::to_vec(&("next_app", &body.harness, &body.endpoint_id, &body.model))
+            .expect("string tuple serializes"),
+    );
+    let given = |word: Option<String>| word.filter(|word| !word.trim().is_empty());
+    let next = given(body.harness).map(|harness| openremote_core::NextApp {
+        harness,
+        endpoint_id: given(body.endpoint_id),
+        model: given(body.model),
+    });
+    let sup = Arc::clone(&app.supervisor);
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup.set_next_app(&sid, next).await?;
+            Ok(serde_json::to_value(session).unwrap_or(Value::Null))
+        },
+    )
+    .await
+}
+
 #[derive(Deserialize)]
 struct SessionAppBody {
     request_id: String,
@@ -1250,6 +1296,8 @@ async fn post_session_app(
         crate::receipts::MutationKind::Other,
         Some(payload_hash),
         |sid| async move {
+            // This is the newer pick.
+            sup.set_next_app(&sid, None).await?;
             let session = sup
                 .switch_harness(&sid, &body.expected_harness, &body.harness)
                 .await?;
@@ -4679,6 +4727,7 @@ async fn post_assistant_imports(
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: carry_seq,
+            next_app: None,
             bot_id: None,
             participant_bot_ids: Vec::new(),
             brief_mode: None,
@@ -5901,6 +5950,7 @@ mod bot_parity_http_tests {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: None,
+            next_app: None,
             bot_id: bot_id.map(str::to_string),
             participant_bot_ids: participants,
             brief_mode: None,

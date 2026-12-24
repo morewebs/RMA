@@ -8,14 +8,19 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { SECTIONS, SETTINGS_ENTRIES, searchSettings } from './settings-search.js'
 
-const browserRows = SETTINGS_ENTRIES.filter((e) => e.section === 'browser')
+const browserRows = SETTINGS_ENTRIES.filter((e) => e.section === 'browser' || e.section === 'browser-data')
 
 test('the Browser is a category of its own', () => {
   const section = SECTIONS.find((s) => s.id === 'browser')
   assert.ok(section, 'a Browser section is in the tab list')
-  assert.equal(section.label, 'Browser')
+  assert.equal(section.label, 'Browsing & privacy')
   assert.equal(section.group, 'browser')
   assert.equal(section.phone, false)
+  const data = SECTIONS.find((s) => s.id === 'browser-data')
+  assert.ok(data, 'a Browser data section is in the tab list')
+  assert.equal(data.label, 'Data & downloads')
+  assert.equal(data.group, 'browser')
+  assert.equal(data.phone, false)
   // The section's own row answers the words a person types for its contents.
   const own = SETTINGS_ENTRIES.find((e) => e.key === 'browser')
   for (const word of ['browser', 'history', 'cookies', 'bookmarks', 'downloads', 'clear']) {
@@ -33,7 +38,7 @@ test('a person finds the section by the words they would type', () => {
   ]) {
     const rows = searchSettings(word, SETTINGS_ENTRIES)
     assert.ok(rows.some((e) => e.key === key), `"${word}" reaches ${key}`)
-    assert.ok(rows.some((e) => e.section === 'browser'), `"${word}" reaches the section`)
+    assert.ok(rows.some((e) => e.section === 'browser' || e.section === 'browser-data'), `"${word}" reaches the section`)
   }
 })
 
