@@ -31,8 +31,8 @@ import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
-import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
+import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { CHATGPT_PLAN } from './app-accounts.js'
@@ -101,7 +101,7 @@ import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
 import SideChatDrawer from './SideChatDrawer.jsx'
-import ApprovalCard, { ConversationAllowancesBar } from './ApprovalCard.jsx'
+import ApprovalCard, { ConversationAllowancesBar, afterApprovalDecision } from './ApprovalCard.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import { createBotsClient } from './bots.js'
 import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
@@ -684,7 +684,8 @@ export default function ChatView({
   // it opened, and the one to open it on (none goes straight to connecting).
   const [connecting, setConnecting] = useState(null)
   const [retrying, setRetrying] = useState(false)
-  const [managingHarnesses, setManagingHarnesses] = useState(false)
+  // The Apps window: an App's id opens it there, true opens the list.
+  const [managingHarnesses, setManagingHarnesses] = useState(null)
   const [revertModal, setRevertModal] = useState(null)
   const [internalSideChatOpen, setInternalSideChatOpen] = useState(false)
   const sideChatOpen = controlledSideChatOpen !== undefined ? controlledSideChatOpen : internalSideChatOpen
@@ -838,16 +839,14 @@ export default function ChatView({
   }
 
   const handleSemanticApprovalDecided = (resolved, decisionId) => {
+    const { carryOn, note } = afterApprovalDecision(resolved, decisionId)
+    setBotBarNote(note)
     setSessionApprovals((current) => {
       const remaining = current.filter((a) => a.id !== resolved?.id)
-      if (remaining.length === 0 && decisionId !== 'deny') {
-        setCarryOnReady(true)
-      }
+      if (remaining.length === 0 && carryOn) setCarryOnReady(true)
       return remaining
     })
-    if (decisionId === 'allow_conversation') {
-      void loadSessionGovernance()
-    }
+    void loadSessionGovernance()
   }
   const openSideChat = ({ anchor = null, question = '' } = {}) => {
     if (anchor) setSideAnchor(anchor)
@@ -927,6 +926,13 @@ export default function ChatView({
   const canCompose = alive || Boolean(chat.resumable)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
+  // A turn can ask for calls, and make ones that were still asked for.
+  const turnWasOpen = useRef(false)
+  useEffect(() => {
+    if (turnWasOpen.current && !turnOpen && activeBotId) void loadSessionGovernance()
+    turnWasOpen.current = turnOpen
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnOpen])
   const added = useAddedContext(chatApi, chat.id, turnOpen)
   const { usage, setAutoCompact } = useContextUsage(chatApi, chat.id, turnOpen, `${chat.status}|${chat.model ?? ''}`)
   const queue = chat.queue ?? []
@@ -1291,6 +1297,11 @@ export default function ChatView({
     return true
   }
   const toggleEffort = togglePicker('effort')
+  const closeApps = () => {
+    setManagingHarnesses(null)
+    accountState.refresh()
+    if (elsewhere) setAppAttempt((attempt) => attempt + 1)
+  }
 
   async function saveChatOptions(settings, { finish = false } = {}) {
     if (finish) {
@@ -1618,7 +1629,6 @@ export default function ChatView({
             items: models.map((m) => ({
               id: m.model,
               name: prettyModelName(m.display_name ?? m.model, chat.harness),
-              icon: null,
             })),
             selectedId: sourceId ? null : currentModel?.model ?? chat.model,
             choose: chooseOwnModel,
@@ -2462,11 +2472,7 @@ export default function ChatView({
             web={web}
             initialDeviceId={elsewhere ? chat.executor : null}
             initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
-            onClose={() => {
-              setManagingHarnesses(false)
-              accountState.refresh()
-              if (elsewhere) setAppAttempt((attempt) => attempt + 1)
-            }}
+            onClose={closeApps}
           />, document.body
         )}
         {connecting && !paired && createPortal(

@@ -104,8 +104,8 @@
   padding-block-start: var(--space-3);
 }
 
-.fb-foot .dv-act {
-  justify-content: center;
+.fb-foot > .dv-act {
+  place-content: center;
 }
 
 .fb-foot .dv-act.primary:not(:disabled) {

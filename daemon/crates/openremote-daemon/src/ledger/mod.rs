@@ -17,15 +17,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use openremote_core::store::session_dir;
 use openremote_core::{Origin, Session, SessionId, Store};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::supervisor::lock_recovering;
 
 mod history;
+mod owed;
 mod parts;
 mod record;
 pub mod routes;
 
+pub use owed::Owed;
 pub use parts::{Due, Kind, Part, inside};
 pub use record::Reason;
 use record::Record;
@@ -51,14 +54,54 @@ pub struct Fresh {
 pub trait Sources: Send + Sync {
     /// The part for a chat's next message. `told` is the mark of what the
     /// conversation already has, or None when it has nothing: then all of it
-    /// is wanted. None when there is nothing new to say.
-    fn fresh(&self, id: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh>;
+    /// is wanted. `tools`: the chat's agent has RMA's tools. None when there
+    /// is nothing new to say.
+    fn fresh(
+        &self,
+        id: &SessionId,
+        kind: &Kind,
+        told: Option<&Value>,
+        tools: bool,
+    ) -> Option<Fresh>;
+
+    /// A part this wrote reached the chat's agent.
+    fn delivered(&self, _id: &SessionId, _kind: &Kind, _mark: &Value) {}
+
+    /// The message with a part this wrote did not reach the chat's agent.
+    fn undelivered(&self, _id: &SessionId, _kind: &Kind) {}
+
+    /// Whether the message RMA owes a chat under this key still says this.
+    fn still_owed(&self, _key: &str, _text: &str) -> bool {
+        true
+    }
+}
+
+/// How far a chat's conversation has come without its agent losing any of it.
+/// What was said in one stretch is not known in the next: the conversation
+/// started over, or the App shortened it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub starts: u64,
+    pub compactions: u64,
+    /// The App's name for the conversation; None until it gave one.
+    pub conversation: Option<String>,
+}
+
+impl Stretch {
+    /// Whether what was said in this one is still known in `now`.
+    pub fn goes_on_in(&self, now: &Self) -> bool {
+        let same_name = match (&self.conversation, &now.conversation) {
+            (Some(then), Some(now)) => then == now,
+            _ => true,
+        };
+        same_name && (self.starts, self.compactions) == (now.starts, now.compactions)
+    }
 }
 
 /// What the App of a message can take.
 #[derive(Clone, Copy)]
 pub struct Takes {
-    /// Its agent has RMA's tools, which the tabs note is about.
+    /// Its agent has RMA's tools, which the brief and the tabs note name.
     pub tools: bool,
     /// The prompt goes on its command line.
     pub argv: bool,
@@ -72,6 +115,23 @@ pub struct Outgoing {
     /// How often the conversation had started over when it was written.
     starts: u64,
     parts: Vec<Part>,
+    /// Tells the parts' writers when the message goes no further.
+    on_its_way: OnItsWay,
+}
+
+/// The parts of a message whose writers wait to hear whether it arrived. One
+/// that is dropped before it did tells them so, however it came to that.
+#[derive(Default)]
+struct OnItsWay(Option<(Arc<dyn Sources>, SessionId, Vec<Kind>)>);
+
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        if let Some((sources, id, kinds)) = self.0.take() {
+            for kind in &kinds {
+                sources.undelivered(&id, kind);
+            }
+        }
+    }
 }
 
 impl Outgoing {
@@ -192,20 +252,29 @@ impl Ledger {
                 carried: None,
                 starts,
                 parts: Vec::new(),
+                on_its_way: OnItsWay::default(),
             };
         }
         let mut parts = Vec::new();
-        parts.extend(self.source(id, Kind::BotBrief));
-        let brief = parts.first().map_or(0, |brief: &Part| brief.text.len());
+        parts.extend(self.source(id, Kind::BotBrief, takes));
+        // They come with a brief, not in the middle of other work.
+        if !parts.is_empty() {
+            parts.extend(self.source(id, Kind::BotAnswers, takes));
+        }
+        let brief = parts.iter().map(|part: &Part| part.text.len()).sum();
         let history = self.history(id, history::room(takes.argv, brief));
         let carried = history.as_ref().map(|(from, _)| *from);
         parts.extend(history.map(|(_, part)| part));
         parts.extend(origin.map(|o| Part::once(Kind::OriginLine, origin_line(o))));
         if takes.tools {
-            parts.extend(self.source(id, Kind::BrowserTabs));
+            parts.extend(self.source(id, Kind::BrowserTabs, takes));
         }
         parts.extend(context);
+        let written = parts.iter().filter(|part| part.due.is_some());
+        let written: Vec<Kind> = written.map(|part| part.kind.clone()).collect();
+        let sources = self.sources.get().map(Arc::clone);
         Outgoing {
+            on_its_way: OnItsWay(sources.map(|sources| (sources, *id, written))),
             text: parts::assemble(words, &parts),
             carried,
             starts,
@@ -216,8 +285,16 @@ impl Ledger {
     /// The message reached its App: the agent has been told its parts. One
     /// that did not is simply dropped, and its parts are still due. Whether
     /// the chat's waiting history went with it, and is spent.
-    pub fn delivered(&self, id: &SessionId, sent: Outgoing) -> bool {
+    pub fn delivered(&self, id: &SessionId, mut sent: Outgoing) -> bool {
         self.settle(id, &sent.parts, true);
+        sent.on_its_way.0 = None;
+        if let Some(sources) = self.sources.get() {
+            for part in &sent.parts {
+                if let Some(due) = &part.due {
+                    sources.delivered(id, &part.kind, &due.mark);
+                }
+            }
+        }
         self.with(id, |chat| {
             let carried = sent.carried.filter(|_| sent.starts == chat.record.starts);
             chat.unnamed_carry = carried.or(chat.unnamed_carry);
@@ -249,7 +326,7 @@ impl Ledger {
         });
     }
 
-    fn source(&self, id: &SessionId, kind: Kind) -> Option<Part> {
+    fn source(&self, id: &SessionId, kind: Kind, takes: Takes) -> Option<Part> {
         let sources = self.sources.get()?;
         let session = self.session(id)?;
         let key = kind.key();
@@ -259,7 +336,7 @@ impl Ledger {
             let told = record.mark(&key).filter(|_| due.is_none()).cloned();
             (told, record.compactions, record.starts)
         });
-        let fresh = sources.fresh(id, &kind, told.as_ref())?;
+        let fresh = sources.fresh(id, &kind, told.as_ref(), takes.tools)?;
         let due = Due {
             compactions,
             starts,
@@ -330,6 +407,11 @@ impl Ledger {
             chat.record.started_over(old);
             chat.unnamed_carry = None;
         });
+    }
+
+    /// The stretch of its conversation the chat is in.
+    pub fn stretch(&self, id: &SessionId) -> Stretch {
+        self.with(id, |chat| chat.record.stretch())
     }
 
     /// The chat is gone.

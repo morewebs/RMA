@@ -67,6 +67,16 @@ struct UpkeepState {
     read_sha256: String,
 }
 
+/// A fact added to `MEMORY.md`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemoryAppend {
+    pub snapshot: MemorySnapshot,
+    /// The file it was added to.
+    pub before: String,
+    /// The file with it.
+    pub after: String,
+}
+
 /// What came of a Memory Upkeep reply that was accepted.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpkeepOutcome {
@@ -549,6 +559,11 @@ impl BotStore {
 
     /// Appends `entry` to `MEMORY.md`, taking a snapshot before writing.
     pub fn append_memory(&self, bot_id: &str, entry: &str) -> Result<MemorySnapshot, BotError> {
+        Ok(self.append_to_memory(bot_id, entry)?.snapshot)
+    }
+
+    /// [`Self::append_memory`], with the file as it was and as it is.
+    pub fn append_to_memory(&self, bot_id: &str, entry: &str) -> Result<MemoryAppend, BotError> {
         let _guard = lock_memory();
         let current = self.read_memory(bot_id)?;
         let addition = entry.trim_matches('\n');
@@ -559,7 +574,11 @@ impl BotStore {
         } else {
             format!("{current}\n{addition}\n")
         };
-        self.write_memory_locked(bot_id, &next)
+        Ok(MemoryAppend {
+            snapshot: self.write_memory_locked(bot_id, &next)?,
+            before: current,
+            after: next,
+        })
     }
 
     /// Lists all `MEMORY.history/` snapshots newest-first.

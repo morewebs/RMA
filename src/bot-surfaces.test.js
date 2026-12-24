@@ -303,6 +303,17 @@ test('ApprovalCard offers 4 scoped decisions normally and 2 human-handoff option
   assert.match(summarized, /alice@example\.com/)
 })
 
+test('Carry on is offered only for a call that has not run and that the daemon says nothing of', async () => {
+  const { afterApprovalDecision } = await loadPureExports('ApprovalCard.jsx')
+  const after = (status, decision, tells_chat) => afterApprovalDecision({ status, tells_chat }, decision)
+  assert.deepEqual(after('allowed', 'allow_once', false), { carryOn: true, note: null })
+  assert.deepEqual(after('allowed', 'allow_once', true), { carryOn: false, note: null })
+  assert.deepEqual(after('denied', 'deny', false), { carryOn: false, note: null })
+  for (const decision of ['allow_once', 'deny']) {
+    assert.deepEqual(after('used', decision, false), { carryOn: false, note: 'This call had already run.' })
+  }
+})
+
 // ---- 5. Wiring, styling, naming, and em-dash invariants ----
 
 test('all 4 new Bot surface components use PickerMenu (zero <select>) and say App (never harness)', () => {
@@ -356,7 +367,7 @@ test('existing views cleanly integrate RoutineBox, MemoryView, ArtifactPanel, Ap
   assert.match(newChat, /Group:/)
 
   const chatView = source('ChatView.jsx')
-  assert.match(chatView, /import ApprovalCard, \{ ConversationAllowancesBar \} from '\.\/ApprovalCard\.jsx'/)
+  assert.match(chatView, /import ApprovalCard, \{ ConversationAllowancesBar, afterApprovalDecision \} from '\.\/ApprovalCard\.jsx'/)
   assert.match(chatView, /import ArtifactPanel from '\.\/ArtifactPanel\.jsx'/)
   assert.match(chatView, /\/sessions\/\$\{encodeURIComponent\(chat\.id\)\}\/bot/)
   assert.match(chatView, /\/sessions\/\$\{encodeURIComponent\(chat\.id\)\}\/carry-on/)

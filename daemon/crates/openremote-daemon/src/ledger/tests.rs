@@ -8,17 +8,37 @@ use super::*;
 struct Desk {
     brief: Mutex<Option<String>>,
     tabs: Mutex<Option<String>>,
+    answers: Mutex<Option<String>>,
+    /// The parts it heard had reached the agent.
+    reached: Mutex<Vec<&'static str>>,
+    /// The parts it heard had not.
+    lost: Mutex<Vec<&'static str>>,
+    /// The messages owed that have lost their point.
+    pointless: Mutex<Vec<String>>,
 }
 
 impl Sources for Desk {
-    fn fresh(&self, _: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh> {
+    fn fresh(&self, _: &SessionId, kind: &Kind, told: Option<&Value>, _: bool) -> Option<Fresh> {
         let text = match kind {
             Kind::BotBrief => self.brief.lock().unwrap().clone()?,
             Kind::BrowserTabs => self.tabs.lock().unwrap().clone()?,
+            Kind::BotAnswers => self.answers.lock().unwrap().clone()?,
             _ => return None,
         };
         let mark = json!(text);
         (told != Some(&mark)).then_some(Fresh { text, mark })
+    }
+
+    fn delivered(&self, _: &SessionId, kind: &Kind, _: &Value) {
+        self.reached.lock().unwrap().push(kind.name().0);
+    }
+
+    fn undelivered(&self, _: &SessionId, kind: &Kind) {
+        self.lost.lock().unwrap().push(kind.name().0);
+    }
+
+    fn still_owed(&self, key: &str, _: &str) -> bool {
+        !self.pointless.lock().unwrap().iter().any(|k| k == key)
     }
 }
 
@@ -60,6 +80,7 @@ fn fixture() -> Fixture {
     let desk = Arc::new(Desk {
         brief: Mutex::new(Some("BRIEF".into())),
         tabs: Mutex::new(Some("TABS".into())),
+        ..Desk::default()
     });
     let ledger = ledger_over(&store, &desk);
     Fixture {
@@ -129,6 +150,78 @@ impl Fixture {
 fn worker() -> Origin {
     let from = json!({"kind": "agent", "chat": SessionId::new(), "title": "Lead \"one\""});
     serde_json::from_value(from).unwrap()
+}
+
+/// The answers a bot missed go with its brief, never into the middle of
+/// other work, and their writer hears when they have arrived.
+#[test]
+fn late_answers_come_with_a_brief() {
+    let chat = fixture();
+    chat.send("hi");
+    *chat.desk.answers.lock().unwrap() = Some("ANSWERS".into());
+    assert_eq!(chat.send("again"), "again");
+    chat.desk.reached.lock().unwrap().clear();
+
+    chat.ledger.compacted(&chat.id);
+    let lost = chat.compose("more");
+    assert_eq!(lost.text, "BRIEF\n\nANSWERS\n\nmore\n\nTABS");
+    assert!(chat.desk.reached.lock().unwrap().is_empty());
+    assert_eq!(chat.send("more"), lost.text, "the first never arrived");
+    let reached = chat.desk.reached.lock().unwrap().clone();
+    assert_eq!(reached, ["bot_brief", "bot_answers", "browser_tabs"]);
+}
+
+/// Whoever wrote a part hears once what became of the message with it.
+#[test]
+fn a_writer_hears_that_its_part_did_not_arrive() {
+    let chat = fixture();
+    let lost = || std::mem::take(&mut *chat.desk.lost.lock().unwrap());
+    drop(chat.compose("hi"));
+    assert_eq!(lost(), ["bot_brief", "browser_tabs"]);
+    chat.send("hi");
+    assert!(lost().is_empty());
+    drop(chat.compose("nothing new in it"));
+    assert!(lost().is_empty());
+}
+
+#[test]
+fn what_a_chat_is_owed_is_known_again_after_a_restart() {
+    let mut chat = fixture();
+    let id = chat.id;
+    assert!(!chat.ledger.owe(&id, "q@1", "the answer").arrived);
+    chat.ledger.owe(&id, "q@2", "another");
+    chat.ledger.owed_arrived(&id, "something else");
+    chat.ledger.owed_arrived(&id, "the answer");
+    chat.ledger.owed_removed(&id, "another");
+    chat.ledger.set_stopped(&id, true);
+    chat.restart();
+    // What it is called with later does not change what it is.
+    let first = chat.ledger.owe(&id, "q@1", "in other words");
+    assert!(first.arrived && first.is("the answer"));
+    let second = chat.ledger.owed(&id, "q@2").unwrap();
+    assert!(second.removed && !second.arrived);
+    assert!(chat.ledger.is_stopped(&id));
+    let kept = std::fs::read_to_string(chat.file()).unwrap();
+    assert!(!kept.contains("the answer"), "no text is kept: {kept}");
+    chat.ledger.settled(&id, "q@1");
+    assert!(chat.ledger.owed(&id, "q@1").is_none());
+}
+
+#[test]
+fn a_message_loses_its_point_only_while_it_waits() {
+    let chat = fixture();
+    chat.ledger.owe(&chat.id, "a@1", "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
+    chat.desk.pointless.lock().unwrap().push("a@1".into());
+    assert!(chat.ledger.is_pointless(&chat.id, "make it again"));
+    assert!(!chat.ledger.is_pointless(&chat.id, "the user's own words"));
+    // Another one with the same words still has its point.
+    chat.ledger.owe(&chat.id, "a@2", "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
+    chat.desk.pointless.lock().unwrap().push("a@2".into());
+    assert!(chat.ledger.is_pointless(&chat.id, "make it again"));
+    chat.ledger.owed_arrived(&chat.id, "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
 }
 
 const FULL: &str = "BRIEF\n\nhi\n\nTABS";
@@ -388,15 +481,28 @@ fn what_one_message_can_carry() {
         openremote_bots::ConnectorKind::Webhook,
     ];
     let long = "remember this line\n".repeat(2_000);
-    let brief = openremote_bots::build_bot_brief(&openremote_bots::BotBriefInput {
-        config: &config,
-        soul_md: &long,
-        memory_md: Some(&long),
-        active_connectors: &connectors,
-        mode: openremote_bots::BriefMode::LookAround,
-        external_trigger: None,
-    });
-    *chat.desk.brief.lock().unwrap() = Some(brief.text);
+    config.delegation_bot_ids = vec!["scout-bot".into()];
+    let brief = |mode| {
+        let listed = crate::bots::mcp::tools_of_a_chat(&config, mode);
+        let tools: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
+        let input = openremote_bots::BotBriefInput {
+            config: &config,
+            soul_md: &long,
+            memory_md: Some(&long),
+            active_connectors: &connectors,
+            mode,
+            external_trigger: None,
+        };
+        openremote_bots::build_bot_brief_with_tools(&input, &tools).text
+    };
+    let longest = [
+        openremote_bots::BriefMode::Interactive,
+        openremote_bots::BriefMode::LookAround,
+    ]
+    .map(brief)
+    .into_iter()
+    .max_by_key(String::len);
+    *chat.desk.brief.lock().unwrap() = longest;
     // Five lines, each with an address of 80 characters and a title of 60.
     *chat.desk.tabs.lock().unwrap() = Some("t".repeat(1_000));
     chat.say(MessageRole::User, &long);

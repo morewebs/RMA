@@ -103,17 +103,18 @@
   min-inline-size: 0;
 }
 
+/* The App mark and its name, side by side. */
+.nc-provider {
+  column-gap: var(--space-1);
+  place-items: center;
+  display: inline-flex;
+}
+
 /* The action group keeps its own width as model and provider labels change. */
 .nc-foot > .nc-send-group {
   flex: 0 0 auto;
   align-self: center;
   margin-inline-start: auto;
-}
-
-.nc-provider {
-  display: inline-flex;
-  align-items: center;
-  column-gap: var(--space-1);
 }
 
 .nc-effort-wrap > button > svg:not(.nc-picker-caret) {

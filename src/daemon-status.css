@@ -97,7 +97,7 @@
 }
 
 .ds-cta:active {
-  transform: none;
+  transform: initial;
 }
 
 /* A restart is one press. While it is in flight the button says so and

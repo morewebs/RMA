@@ -460,14 +460,24 @@ mod tests {
     #[test]
     fn build_bot_brief_caps_large_soul_and_memory_sections() {
         let config = BotConfig::new("bot-1", "Triage", "triage", "claude").unwrap();
-        let brief = build_bot_brief(&BotBriefInput {
+        let soul = "Soul line 🍀\n".repeat(2_000);
+        let memory = "Memory fact 🍀\n".repeat(2_000);
+        let input = BotBriefInput {
             config: &config,
-            soul_md: &"Soul line 🍀\n".repeat(2_000),
-            memory_md: Some(&"Memory fact 🍀\n".repeat(2_000)),
+            soul_md: &soul,
+            memory_md: Some(&memory),
             active_connectors: &[],
             mode: BriefMode::Interactive,
             external_trigger: None,
-        });
+        };
+        let tools = [
+            "ask_person",
+            "message_bot",
+            "bot_memory_read",
+            "bot_memory_search",
+            "bot_memory_update",
+        ];
+        let brief = build_bot_brief_with_tools(&input, &tools);
         assert!(brief.text.contains("SOUL.md truncated"));
         assert!(brief.text.contains("MEMORY.md are hidden here"));
         assert!(

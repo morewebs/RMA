@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::Stretch;
+use super::owed::Owed;
 use super::parts::Part;
 
 /// Why a part is to be told (again). The words are the ones plugins hear.
@@ -49,6 +51,11 @@ pub(super) struct Record {
     /// What each part last told, by its key.
     told: BTreeMap<String, Told>,
     pub(super) sizes: Sizes,
+    /// The messages RMA itself owes the chat (`owed.rs`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) owed: BTreeMap<String, Owed>,
+    /// Someone stopped the chat or its turn, and it has not gone on since.
+    pub(super) stopped: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +170,14 @@ impl Record {
         self.left = None;
     }
 
+    pub(super) fn stretch(&self) -> Stretch {
+        Stretch {
+            starts: self.starts,
+            compactions: self.compactions,
+            conversation: self.conversation.clone(),
+        }
+    }
+
     pub(super) fn compacted(&mut self) {
         self.compactions += 1;
         self.sizes.conversation = Tally::default();
@@ -263,6 +278,26 @@ mod tests {
         chat.began("b");
         assert_eq!(chat.due(KEY, Some("b"), false), None);
         assert_eq!(chat.due(KEY, Some("c"), false), Some(Reason::Clear));
+    }
+
+    #[test]
+    fn a_stretch_ends_when_the_agent_loses_what_was_said() {
+        let mut chat = Record::default();
+        let unnamed = chat.stretch();
+        chat.began("a");
+        let named = chat.stretch();
+        assert!(unnamed.goes_on_in(&named));
+        chat.began("a");
+        assert!(named.goes_on_in(&chat.stretch()));
+        // The App went on in another conversation without a word.
+        chat.began("b");
+        assert!(!named.goes_on_in(&chat.stretch()));
+        let before = chat.stretch();
+        chat.compacted();
+        assert!(!before.goes_on_in(&chat.stretch()));
+        let before = chat.stretch();
+        chat.cleared(Some("b".into()));
+        assert!(!before.goes_on_in(&chat.stretch()));
     }
 
     #[test]

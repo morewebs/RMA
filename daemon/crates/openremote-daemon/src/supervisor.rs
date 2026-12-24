@@ -49,7 +49,9 @@ use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 pub use reading::ReadPage;
 mod team;
+mod tell;
 pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
+pub(crate) use tell::{Message, Told, Wake};
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -263,6 +265,8 @@ fn backend_resolution(
     }
 }
 
+type TurnListener = Box<dyn Fn(SessionId, TurnOutcome) + Send + Sync>;
+
 pub struct Supervisor {
     this: Weak<Self>,
     store: Arc<StdMutex<Store>>,
@@ -332,6 +336,13 @@ pub struct Supervisor {
     /// what is stored or shown - and what each chat has been told.
     ledger: Arc<Ledger>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    /// Told of every chat's turn ends (`set_turn_listener`).
+    turn_listener: std::sync::OnceLock<TurnListener>,
+    /// `shutdown_all` has begun.
+    leaving: AtomicBool,
+    /// Chats whose queued message is on its way out of the queue
+    /// (`queue_steer`): it is in no list then.
+    sending_on: StdMutex<Vec<SessionId>>,
     /// Tool results plugins put other words in the place of, until the App
     /// reports them.
     replaced: Replaced,
@@ -621,6 +632,9 @@ impl Supervisor {
             turn_hooks: Default::default(),
             gateway: Default::default(),
             sharing: Default::default(),
+            turn_listener: Default::default(),
+            leaving: AtomicBool::new(false),
+            sending_on: Default::default(),
             replaced: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
@@ -982,6 +996,13 @@ impl Supervisor {
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         crate::features::recap::record(self, id, events);
+        if let Some(listener) = self.turn_listener.get() {
+            for event in events {
+                if let EventPayload::TurnCompleted { coarse, .. } = &event.payload {
+                    listener(*id, *coarse);
+                }
+            }
+        }
         if let Some(hooks) = self.turn_hooks.get() {
             for event in events {
                 if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
@@ -3299,6 +3320,7 @@ impl Supervisor {
         images: &[ImageRef],
     ) -> Result<Option<oneshot::Receiver<()>>, SupervisorError> {
         self.require_no_question(id)?;
+        self.refuse_pointless(id, text)?;
         // The Working gate: a driver that runs one
         // process per prompt cannot take a second while a turn is open -
         // `send_prompt` would spawn a second process, replace the first
@@ -3390,6 +3412,7 @@ impl Supervisor {
     }
 
     async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
+        self.ledger.set_stopped(id, false);
         let turn_start_seq = self.with_store(|s| s.next_seq(id));
         let turn = self.with_store(|s| s.bump_turn(id))?;
         self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
@@ -3559,9 +3582,15 @@ impl Supervisor {
                 HookContext::Dropped => return Ok(()),
             },
         };
+        // A chat on a ChatGPT plan runs without RMA's tools.
+        let on_plan = self.session(id).is_ok_and(|s| {
+            let account = s.app_account_id.as_deref();
+            account.is_some_and(|account| self.is_plan_account(account))
+        });
+        let given = self.controls.get().is_some() && !self.integration_level().is_direct();
         let mut driver = entry.driver.lock().await;
         let takes = ledger::Takes {
-            tools: driver.rides_mcp() && self.controls.get().is_some(),
+            tools: driver.rides_mcp() && given && !on_plan,
             argv: driver.prompt_on_argv(),
         };
         // What the chat's agent has not been told goes around the words; the
@@ -3574,6 +3603,7 @@ impl Supervisor {
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         if sent.is_ok() {
+            self.ledger.owed_arrived(id, text);
             // Not while the turn is being closed: the two write the chat's
             // row, and whether the history it carried is spent, one by one.
             let _order = match message.carries() {
@@ -3716,8 +3746,8 @@ impl Supervisor {
         if restart {
             // Same conversation, new process. Resume passes the model
             // just stored. A stop that already settled is still resumable.
-            self.stop(id).await?;
-            return self.resume_here(id).await;
+            self.stop_for(id, StopFor::Restart).await?;
+            return self.resume_here(id, false).await;
         }
         Ok(updated)
     }
@@ -3878,6 +3908,7 @@ impl Supervisor {
         // until the user resumes it, instead of firing the next message.
         let order = entry.order.lock().await;
         self.hold_queue(id)?;
+        self.ledger.set_stopped(id, true);
         if let Some(ended) = self.drop_held(id, &entry).await? {
             drop(order);
             self.refuse_subagent_requests(id, false).await;
@@ -3902,21 +3933,21 @@ impl Supervisor {
     /// before the entry goes. Returns the session as it settled (stopped,
     /// or failed if the process died first).
     pub async fn stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
-        self.stop_driver(id, false).await
+        self.stop_driver(id, StopFor::Wish).await
     }
 
-    async fn stop_driver(
-        &self,
-        id: &SessionId,
-        for_app_switch: bool,
-    ) -> Result<Session, SupervisorError> {
+    async fn stop_driver(&self, id: &SessionId, why: StopFor) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        let for_app_switch = why == StopFor::AppSwitch;
         let entry = match self.entry(id).await {
             Ok(entry) => entry,
             Err(missing) => {
                 // A chat whose App is still starting has no process to stop
                 // yet: it is stopped now, and its App as soon as it is up.
                 if !for_app_switch && self.ask_start_to_stop(id) {
+                    if why == StopFor::Wish {
+                        self.ledger.set_stopped(id, true);
+                    }
                     if self.session(id)?.status.is_alive() {
                         self.emit_all(
                             id,
@@ -3945,6 +3976,9 @@ impl Supervisor {
             }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);
+            if why == StopFor::Wish {
+                self.ledger.set_stopped(id, true);
+            }
         }
         let (tx, rx) = oneshot::channel();
         {
@@ -3984,6 +4018,7 @@ impl Supervisor {
     /// retires pending decisions, and removes the live entry.
     pub async fn force_stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        self.ledger.set_stopped(id, true);
         let mut entry = self.entry(id).await.ok();
         // A chat whose App is still starting is settled below, and its App
         // stopped as soon as it is up; one whose start just ended has its
@@ -4295,6 +4330,7 @@ impl Supervisor {
     /// bounded too - the exit must not hang on a wedged drain, and the
     /// store's own reconcile heals whatever the bound cuts off.
     pub async fn shutdown_all(self: &Arc<Self>) {
+        self.leaving.store(true, AtomicOrdering::SeqCst);
         let ids: Vec<SessionId> = self.sessions.lock().await.keys().copied().collect();
         for id in ids {
             let entry = {
@@ -4336,19 +4372,28 @@ impl Supervisor {
     pub async fn resume(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
-        self.resume_here(id).await
+        self.resume_here(id, true).await
     }
 
-    /// The resume itself, for the move that holds the chat's move slot and
-    /// restarts it in the new folder.
-    async fn resume_here(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+    /// The resume itself, for whoever holds the chat's move slot. `goes_on`:
+    /// someone goes on with the chat. A restart with other settings or in a
+    /// new folder leaves it as stopped as it was.
+    async fn resume_here(
+        self: &Arc<Self>,
+        id: &SessionId,
+        goes_on: bool,
+    ) -> Result<Session, SupervisorError> {
         let this = Arc::clone(self);
         let id = *id;
-        outlive_the_caller(async move { this.start_again(&id).await }).await
+        outlive_the_caller(async move { this.start_again(&id, goes_on).await }).await
     }
 
     /// Start a stopped chat's App again on the conversation it had.
-    async fn start_again(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+    async fn start_again(
+        self: &Arc<Self>,
+        id: &SessionId,
+        goes_on: bool,
+    ) -> Result<Session, SupervisorError> {
         let session = self.session(id)?;
         if session.status.is_alive() {
             return Err(SupervisorError::Conflict(format!(
@@ -4404,6 +4449,9 @@ impl Supervisor {
             process.generation
         };
         self.sessions.lock().await.insert(*id, entry);
+        if goes_on {
+            self.ledger.set_stopped(id, false);
+        }
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
             reason: None,
@@ -4723,7 +4771,7 @@ impl Supervisor {
         let live = self.entry(id).await.is_ok();
         refuse_busy(&self.session(id)?, live)?;
         if live {
-            match self.stop(id).await {
+            match self.stop_for(id, StopFor::Restart).await {
                 // Stopped by someone else meanwhile: just as quiet.
                 Ok(_) | Err(SupervisorError::NotFound(_)) => {}
                 Err(err) => return Err(err),
@@ -4762,7 +4810,7 @@ impl Supervisor {
             ],
         )?;
         if live {
-            if let Err(err) = self.resume_here(id).await {
+            if let Err(err) = self.resume_here(id, false).await {
                 // The move stands: the chat says why it could not start in the
                 // new folder, and Resume tries again.
                 let _ = self.emit_all(
@@ -5031,7 +5079,8 @@ impl Supervisor {
                 None => None,
             };
             let session = self.session(id)?;
-            if session.queue.iter().any(|m| m.id == item) {
+            if let Some(message) = session.queue.iter().find(|m| m.id == item) {
+                self.ledger.owed_removed(id, &message.text);
                 let queue = session.queue.into_iter().filter(|m| m.id != item).collect();
                 self.emit_queue(id, queue, session.queue_paused)?;
             }
@@ -5216,6 +5265,7 @@ impl Supervisor {
         item: &str,
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
+        let _sending_on = tell::SendingOn::new(self, id);
         let message = {
             let order = self.order_of(id).await;
             let _guard = match &order {
@@ -5229,6 +5279,9 @@ impl Supervisor {
             };
             let queue = session.queue.into_iter().filter(|m| m.id != item).collect();
             self.emit_queue(id, queue, session.queue_paused)?;
+            if self.ledger.is_pointless(id, &message.text) {
+                return Ok(());
+            }
             message
         };
         if let Err(err) = self
@@ -5299,6 +5352,20 @@ impl Supervisor {
             return Ok(());
         }
         let mut queue = session.queue;
+        // What RMA had to say can lose its point while it waits.
+        let waiting = queue.len();
+        while queue
+            .first()
+            .is_some_and(|m| self.ledger.is_pointless(id, &m.text))
+        {
+            queue.remove(0);
+        }
+        if queue.is_empty() {
+            return self.emit_queue(id, queue, false);
+        }
+        if queue.len() != waiting {
+            self.emit_queue(id, queue.clone(), false)?;
+        }
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
@@ -5393,7 +5460,22 @@ impl Supervisor {
             return Ok(());
         }
         let pictures = self.harness_images(entry, &pending.images).await?;
+        self.go_on_with(id, entry, order, &pending.text, None, pictures)
+            .await
+    }
+
+    /// Start a turn for words the transcript already has.
+    async fn go_on_with(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        order: tokio::sync::MutexGuard<'_, ()>,
+        text: &str,
+        origin: Option<&Origin>,
+        pictures: Vec<openremote_harness::Image>,
+    ) -> Result<(), SupervisorError> {
         self.bind_prompt_permission(id, entry).await?;
+        self.refuse_pointless(id, text)?;
         let turn = self.begin_prompt_turn(id).await?;
         self.emit_all(
             id,
@@ -5408,11 +5490,11 @@ impl Supervisor {
         // This turn adds no message of its own; the hooks are told the
         // words it carries on with.
         if self.turn_hooks.get().is_some() {
-            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+            lock_recovering(&self.continued).insert((*id, turn), text.to_string());
         }
-        let held = self.hold_for_hooks(id, entry, &pending.text);
+        let held = self.hold_for_hooks(id, entry, text);
         drop(order);
-        self.send_prompt_text(id, entry, &pending.text, None, pictures, held)
+        self.send_prompt_text(id, entry, text, origin, pictures, held)
             .await
     }
 

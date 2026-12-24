@@ -104,5 +104,5 @@ pub use routines::{
     RoutineDraft, RoutineError, RoutineReadOutcome, RoutineRunRecord, RoutinesStore, RunOutcome,
     parse_routine_sentence,
 };
-pub use store::{BotRecord, BotStore, UndoMemoryResult, UpkeepError, UpkeepOutcome};
+pub use store::{BotRecord, BotStore, MemoryAppend, UndoMemoryResult, UpkeepError, UpkeepOutcome};
 pub use templates::{BotTemplate, find_template, starter_templates};

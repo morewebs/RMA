@@ -17,6 +17,11 @@ const ENTRY_TOOLS = [
   "agents_act",
   "agents_report",
   "rma_tool_schema",
+  // A bot's chat: what its brief tells it to use.
+  "ask_person",
+  "message_bot",
+  "bot_memory_append",
+  "bot_memory_read",
 ];
 
 /// Whether this Pi can leave a tool out until `tool_search` loads it. Pi has

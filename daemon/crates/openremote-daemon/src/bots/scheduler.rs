@@ -24,6 +24,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::connectors::{InboundGateResult, NormalizedInbound, gate_inbound};
+use super::loops::{On, Wait};
 use super::webhook::QueuedWebhook;
 use super::{BotActivityEntry, BotQuestion, BotsState, ScheduledTurnRequest, WebhookTurnRequest};
 
@@ -64,6 +65,22 @@ impl SchedulerTracker {
         self.last_fired_minute.insert(key, minute_bucket);
         true
     }
+}
+
+/// An upkeep turn still open after this long is stuck, and holds up no other.
+/// Should it end after all, what it wrote is saved only if the memory is still
+/// the one it read.
+const UPKEEP_STUCK_MS: i64 = 24 * 60 * 60 * 1_000;
+
+/// Whether an upkeep turn for this bot has anything to do, and none is still
+/// at it.
+fn upkeep_has_work(state: &BotsState, bot_id: &str) -> bool {
+    let at_it = |wait: &Wait| {
+        wait.bot_id == bot_id
+            && matches!(wait.on, On::Upkeep { .. })
+            && now_ms() - wait.since < UPKEEP_STUCK_MS
+    };
+    state.store.memory_upkeep_due(bot_id).unwrap_or(false) && !state.loops.waits().iter().any(at_it)
 }
 
 /// Reads the scheduler tick duration from `OPENREMOTE_BOT_SCHEDULER_TICK_MS`
@@ -191,6 +208,7 @@ pub async fn run_scheduler_tick(
                                         "Routine '{}' auto-paused after 10 consecutive failures ({err}). Resume it when ready?",
                                         routine.name
                                     ),
+                                    session_id: None,
                                     suggested_replies: vec![
                                         "Resume routine".to_string(),
                                         "Keep paused".to_string(),
@@ -280,6 +298,7 @@ pub async fn run_scheduler_tick(
                 if let Ok(sched) = CronSchedule::parse(expr) {
                     if sched.matches(dt)
                         && tracker.mark_fired(&bot.id, "memory_upkeep", minute_bucket)
+                        && upkeep_has_work(state, &bot.id)
                     {
                         let req = ScheduledTurnRequest {
                             bot_id: bot.id.clone(),
@@ -601,7 +620,10 @@ mod tests {
         let mut cfg = BotConfig::new("ops-bot", "Ops Bot", "ops", "claude").unwrap();
         cfg.look_around_cron = Some("30 9 * * *".to_string());
         cfg.memory_upkeep_cron = Some("30 9 * * *".to_string());
-        state.store.create_bot(&cfg, "# Ops", "").unwrap();
+        state
+            .store
+            .create_bot(&cfg, "# Ops", "- Deploys run at nine.\n")
+            .unwrap();
         state
             .store
             .write_automations(
@@ -711,6 +733,27 @@ mod tests {
         assert_eq!(report2.look_around_dispatched, 0);
         assert_eq!(report2.memory_upkeep_dispatched, 0);
         assert_eq!(report2.automations_dispatched, 0);
+
+        // Memory that has not changed since the last upkeep needs none, and
+        // neither does one an upkeep is still at.
+        let upkeeps = async |fresh: &str| {
+            state.store.write_memory("ops-bot", fresh).unwrap();
+            let mut tracker = SchedulerTracker::default();
+            let report = run_scheduler_tick(&state, &mut tracker, fire_ms).await;
+            report.memory_upkeep_dispatched
+        };
+        assert_eq!(upkeeps("").await, 0, "there is nothing to tidy");
+        assert_eq!(upkeeps("- New.").await, 1);
+        let worker = openremote_core::SessionId::new();
+        let wait = Wait::new(worker, "ops-bot", None, On::Upkeep { worker });
+        state.loops.wait_for(wait.clone()).unwrap();
+        assert_eq!(upkeeps("- Newer.").await, 0, "one is at it");
+        state.loops.done(&wait);
+        assert_eq!(upkeeps("- Newest.").await, 1);
+        let mut stuck = wait;
+        stuck.since -= UPKEEP_STUCK_MS + 1;
+        state.loops.wait_for(stuck).unwrap();
+        assert_eq!(upkeeps("- Newest yet.").await, 1, "that one is stuck");
     }
 
     #[tokio::test]

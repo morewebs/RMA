@@ -55,7 +55,7 @@ test('the Automations view lends its own Run now and takes it back on unmount', 
     1,
     'the run route is called in one place, not copied for the palette',
   )
-  assert.match(view, /if \(session\) onOpenChat\?\.\(session\.id\)/, 'and it opens the chat it started')
+  assert.match(view, /if \(session\?\.id\) onOpenChat\?\.\(session\.id\)/, 'and it opens the chat it started')
   // A refusal keeps the daemon's sentence, which is what the palette answers.
   assert.match(view, /lastFailure\.current = message/)
   assert.match(view, /error: lastFailure\.current \?\? null/)

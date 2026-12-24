@@ -100,7 +100,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
 
   const runNow = async (rule) => {
     const session = await run(() => runAutomation(rule.id), rule.id)
-    if (session) onOpenChat?.(session.id)
+    // Another device's answer does not say which chat it is when the chat is private.
+    if (session?.id) onOpenChat?.(session.id)
     return session ?? null
   }
   const stopRuleChat = (rule) => {

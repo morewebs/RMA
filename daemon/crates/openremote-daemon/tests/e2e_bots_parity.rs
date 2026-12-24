@@ -593,7 +593,7 @@ async fn e2e_live_handoff_bridge_hop_cap_and_needs_you_inbox() {
         !handoff_sid.is_empty(),
         "expected scratch session id: {handoff}"
     );
-    let reply = handoff["reply"].as_str().unwrap_or("");
+    let reply = handoff["note"].as_str().unwrap_or("");
     assert!(
         reply.contains("billing-bot"),
         "expected peer attribution in handoff reply, got: {handoff}"

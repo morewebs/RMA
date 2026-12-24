@@ -249,7 +249,7 @@ export default function NewChat({
   const [picker, setPicker] = useState(null)
   const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
   const harnessLeaving = exiting === 'harness'
-  const modelLeaving = exiting === 'model'
+  const modelClosing = exiting === 'model'
   const permissionLeaving = exiting === 'permission'
   const effortLeaving = exiting === 'effort'
   const [busy, setBusy] = useState(false)
@@ -1103,7 +1103,7 @@ export default function NewChat({
     setModel(next || null)
     setSource(from)
     setEffort(null)
-    leaveModel()
+    closeModel()
   }
   // Closing the connect screen lands back in the picker when it added a
   // source, so the new models are one press away.
@@ -1127,7 +1127,7 @@ export default function NewChat({
   }
   const leavePermission = () => dismiss('permission')
   const leaveEffort = () => dismiss('effort')
-  const leaveModel = () => dismiss('model')
+  const closeModel = () => dismiss('model')
   const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true) : null)
 
   const togglePicker = (kind) => (event) => {
@@ -1137,7 +1137,7 @@ export default function NewChat({
     return true
   }
   const openPermissionPicker = togglePicker('permission')
-  const openProjectPicker = togglePicker('project')
+  const toggleProject = togglePicker('project')
   const toggleEffort = togglePicker('effort')
   const openModelPicker = (event) => {
     setRevealYours(false)
@@ -1927,7 +1927,7 @@ export default function NewChat({
                     <span className="nc-control-label">{defaultLabel}</span>
                   </span>
                 )}
-                {(picker?.kind === 'model' || modelLeaving) && (
+                {(picker?.kind === 'model' || modelClosing) && (
                   <ModelPicker
                     app={currentHarness?.id}
                     appName={harnessLabel(currentHarness)}
@@ -1943,9 +1943,9 @@ export default function NewChat({
                       setPicker(null)
                       setConnecting(new Set((connections ?? []).map((entry) => entry.id)))
                     }}
-                    onClose={leaveModel}
+                    onClose={closeModel}
                     place={phone || compact ? 'above' : 'below'}
-                    leaving={modelLeaving}
+                    leaving={modelClosing}
                     opener={picker?.opener}
                     footer={
                       catalogCapturedAt ? (
@@ -2014,7 +2014,7 @@ export default function NewChat({
               aria-expanded={optionsOpen}
               onClick={() => {
                 // Keep an exiting menu's anchor until its animation retires it.
-                if (picker?.kind === 'model') leaveModel()
+                if (picker?.kind === 'model') closeModel()
                 else if (picker?.kind === 'harness') leaveHarness('close')
                 else if (picker?.kind === 'permission') leavePermission()
                 else if (picker?.kind === 'effort') leaveEffort()
@@ -2129,7 +2129,7 @@ export default function NewChat({
             <button
               type="button"
               className="nc-meta"
-              onClick={openProjectPicker}
+              onClick={toggleProject}
               data-picker="project"
               aria-haspopup="listbox"
               aria-expanded={picker?.kind === 'project'}

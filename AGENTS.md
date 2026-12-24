@@ -53,7 +53,7 @@ Daemon CLI subcommands: `openremote-daemon` (sidecar), `agent` (systemd service;
 - **Design & copy contracts**: Windows first (frameless, Segoe MDL2 titlebar, dark theme, Inter + Geist Mono). Respect both `@media (prefers-reduced-motion)` and `html[data-reduce-motion]`. Keep native harness vocabulary (models, efforts, approval words). No em dashes anywhere in code or copy; use spaced hyphens. Public-repo comments only (no internal process artifacts).
 - **Harness IDs**: `claude`, `codex`, `grok`, `pi`, `opencode`, `agy` are reserved (`src/harness-names.js`, `src/brand-marks.jsx` verbatim owner marks); plugin and ACP harnesses use distinct IDs.
 - **Version bumps**: bump `package.json`, `npm/package.json`, `src-tauri/tauri.conf.json` (and strictly increment `bundle.android.versionCode`, with `bundle.iOS.bundleVersion` in `src-tauri/tauri.ios.conf.json` set to the same number; `src/apple-config.test.js` guards it), and `src-tauri/Cargo.toml` together. Push `main` before tagging `v*`. `release.yml` alone creates releases for `v*` tags: they are immutable once published, so a release made any other way blocks its version (`docs/release-channels.md`).
-- **License**: FSL-1.1-ALv2 (core app and daemon; converts to Apache-2.0 two years after each release). `packages/sdk`, `npm/`, and `examples/` remain Apache-2.0 (or MIT where stated). RMA is not affiliated with harness vendors.
+- **License**: MPL-2.0 (core app and daemon). `packages/sdk`, `npm/`, and `examples/` remain Apache-2.0 (or MIT where stated). RMA is not affiliated with harness vendors.
 
 ## Deep References (Consult When Touching That Domain)
 

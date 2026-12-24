@@ -29,6 +29,7 @@ use openremote_bots::{
     cross_assistant_import_prompt, curated_memory_source_options, now_ms, parse_routine_sentence,
     sha256_hex, slugify_bot_id, translate_boundary, validate_bot_id,
 };
+use openremote_core::SessionId;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,6 +37,7 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 
 use super::agui::{allowed_hosts_from_env, test_remote_agui_connection_with_allowed};
+use super::loops::{On, Wait};
 use super::routes::{ApiError, ApiResult};
 use super::{
     BotActivityEntry, BotQuestion, BotsState, LearningSettingsPatch, ScheduledTurnRequest,
@@ -312,6 +314,7 @@ async fn respond_question(
         "question.answered",
         format!("Answered question {qid}"),
     ))?;
+    state.settle_waits();
     Ok(Json(json!({ "question": updated })))
 }
 
@@ -320,11 +323,15 @@ async fn dismiss_question(
     AxumPath((id, qid)): AxumPath<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let updated = state.dismiss_question(&id, &qid)?;
-    state.record_activity(&BotActivityEntry::new(
-        &id,
-        "question.dismissed",
-        format!("Dismissed question {qid}"),
-    ))?;
+    if updated.status == "dismissed" {
+        state.record_activity(&BotActivityEntry::new(
+            &id,
+            "question.dismissed",
+            format!("Dismissed question {qid}"),
+        ))?;
+        // Work that waited for it goes on without.
+        state.settle_waits();
+    }
     Ok(Json(json!({ "question": updated })))
 }
 
@@ -746,6 +753,7 @@ async fn ingest_callback(
             id: format!("q-{}", Uuid::new_v4().simple()),
             bot_id: id.clone(),
             question: question_text.to_string(),
+            session_id: None,
             suggested_replies: suggested,
             created_at: now_ms(),
             status: "open".to_string(),
@@ -1863,8 +1871,33 @@ async fn decide_approval(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<DecideApprovalBody>,
 ) -> ApiResult<Json<Value>> {
+    // An approval that lets nothing through was made by an older version,
+    // for a call nobody can make again.
+    let before = state.policy.approval(&id)?;
+    let asker = before
+        .filter(|a| a.arguments_sha256.is_some())
+        .filter(|a| {
+            a.status == "pending"
+                || (a.status == "allowed" && body.decision == ApprovalDecisionKind::Deny)
+        })
+        .and_then(|a| Some((SessionId::parse(&a.session_id)?, a.bot_id)));
+    // Nobody tells the chat of it before it is decided.
+    let deciding = state.loops.reserve(&id);
+    if let Some((chat, bot_id)) = &asker {
+        // First, so a decision that was saved is always brought.
+        let wait = Wait::new(&id, bot_id, Some(*chat), On::Approval);
+        state.loops.wait_for(wait)?;
+    }
     let approval = state.policy.decide_approval(&id, body.decision)?;
-    Ok(Json(json!({ "approval": approval })))
+    drop(deciding);
+    state.settle_waits();
+    // The console offers to carry on in the chat only when RMA does not.
+    let tells_chat = asker.is_some()
+        && state.runtime_bridge().is_some()
+        && super::loops::decision_text(&approval).is_some();
+    Ok(Json(
+        json!({ "approval": approval, "tells_chat": tells_chat }),
+    ))
 }
 
 async fn get_approval_preferences(State(state): State<BotsState>) -> ApiResult<Json<Value>> {
@@ -2788,6 +2821,7 @@ mod tests {
                 id: "q-1".to_string(),
                 bot_id: "alpha".to_string(),
                 question: "Ship now?".to_string(),
+                session_id: None,
                 suggested_replies: vec!["Yes".to_string()],
                 created_at: now_ms(),
                 status: "open".to_string(),
@@ -2799,6 +2833,7 @@ mod tests {
                 id: "q-2".to_string(),
                 bot_id: "alpha".to_string(),
                 question: "Archive old branch?".to_string(),
+                session_id: None,
                 suggested_replies: vec![],
                 created_at: now_ms(),
                 status: "open".to_string(),
@@ -2844,6 +2879,33 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(dis["question"]["status"], "dismissed");
+
+        // An answer on its way to the chat that asked is not lost to another
+        // window's Dismiss.
+        let chat = openremote_core::SessionId::new().to_string();
+        state
+            .record_question(&BotQuestion {
+                id: "q-3".to_string(),
+                bot_id: "alpha".to_string(),
+                question: "Which region?".to_string(),
+                session_id: Some(chat),
+                suggested_replies: vec![],
+                created_at: now_ms(),
+                status: "open".to_string(),
+                reply: None,
+            })
+            .unwrap();
+        for (what, body) in [
+            ("respond", Some(json!({ "reply": "Frankfurt" }))),
+            ("dismiss", None),
+        ] {
+            let path = format!("/bots/alpha/questions/q-3/{what}");
+            let (st, kept) = req_json(&app, Method::POST, &path, body).await;
+            assert_eq!(st, StatusCode::OK);
+            assert_eq!(kept["question"]["status"], "answered", "{what}");
+            assert_eq!(kept["question"]["reply"], "Frankfurt");
+        }
+        assert!(state.loops.waits().iter().any(|wait| wait.id == "q-3"));
 
         // Duplicate + Reset + Stop Handoff.
         let (st, dup) = req_json(

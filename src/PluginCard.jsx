@@ -14,7 +14,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
   // Waiting for a newer RMA is said in the plugin's details only.
   const blocked = needsNewerApp(entry) ? null : blockedUpdateNote(entry)
 
-  const displayName = pluginTitle(entry.display_name ?? entry.name ?? '')
+  const cardTitle = pluginTitle(entry.display_name ?? entry.name)
   const state = entryState(entry)
   const isNotSandboxed = Boolean(entry.not_sandboxed) || notSandboxed(entry)
   const source = showSource && (marketplaceName(entry.marketplace) || entry.from || entry.author)
@@ -37,9 +37,9 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
         aria-describedby={describedBy}
         onClick={() => onInspect?.(entry)}
       >
-        <PluginIcon name={displayName} id={entry.id} category={entry.category} icon={entry.icon_data_url} harness={installedAppId(plugins, entry.id)} size={36} />
+        <PluginIcon name={cardTitle} id={entry.id} category={entry.category} icon={entry.icon_data_url} harness={installedAppId(plugins, entry.id)} size={36} />
         <span className="pg-card-body">
-          <span className="pg-card-name" id={id}>{displayName}</span>
+          <span className="pg-card-name" id={id}>{cardTitle}</span>
           {entry.description && (
             <span className="pg-card-desc" id={`${id}-description`}>{entry.description}</span>
           )}
@@ -65,7 +65,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
           <button
             type="button"
             className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--install"
-            aria-label={`Install ${displayName}`}
+            aria-label={`Install ${cardTitle}`}
             onClick={() => onInstall?.(entry)}
           >
             <span>Install</span>
@@ -75,7 +75,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
           <button
             type="button"
             className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--update"
-            aria-label={`Update ${displayName}`}
+            aria-label={`Update ${cardTitle}`}
             onClick={() => onInstall?.(entry)}
           >
             Update
@@ -85,7 +85,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
           <Toggle
             variant="inline"
             checked={entry.installed.enabled}
-            label={`Enable ${displayName}${source ? ` (${source})` : ''}`}
+            label={`Enable ${cardTitle}${source ? ` (${source})` : ''}`}
             pending={Boolean(enablement?.pending)}
             onChange={() => enablement.set(entry.id, !entry.installed.enabled)}
           />

@@ -2,7 +2,7 @@
   "name": "rma-ui-desktop",
   "private": true,
   "version": "0.6.21",
-  "license": "FSL-1.1-ALv2",
+  "license": "MPL-2.0",
   "type": "module",
   "imports": {
     "#feature-manifests": {

@@ -30,7 +30,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 |---|---|
 | Sync | nothing. Any device of the account may copy synced chat logs, and the account's Global plugin records and copies. |
 | Machine | this computer must be a machine (`mesh().kind() == "machine"`), and its local `/cloud/trust` policy must consent to the calling peer (`peer_may_drive`). A phone may drive a machine when consented. |
-| Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
+| Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. Two Machine rows still reach a private chat of a bot's, without naming it: answering the bot's question and deciding its call (`/bots/{id}/questions/{qid}/respond`, `/approvals/{id}/decide`). |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
 | Machine MCP | the caller must be the account's hosted gateway: the one device the registry lists with kind `web` and created by `enrollment`, a pair no sign-in and no install code produces. It must not be in `denied_remote_peers`, and the owner must have Machine MCP on here, in the account this computer is in now. A request with no device behind it, or one the registry says nothing about, is refused. Then the handler checks that the call came through this computer's own link. This computer need not be a machine, and none of the rows above open. `allow_remote_control` and `allowed_remote_peers` do not apply: this tier has a switch of its own, off by default. |
 
@@ -149,11 +149,11 @@ sessions.
 | `DELETE /mcp-servers/{id}` | Machine | delete an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/enabled` | Machine | enable or disable an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/key` | Machine | acknowledge an MCP server's changed key or fingerprint | - |
-| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets |
+| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets, or learn the id of a private chat a run opened |
 | `POST /automations` | Machine | create or update an automation rule on this machine | - |
 | `DELETE /automations/{id}` | Machine | delete an automation rule on this machine | delete past chats created by the rule |
 | `POST /automations/{id}/enabled` | Machine | enable or disable an automation rule on this machine | - |
-| `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine | start overlapping runs for the same rule |
+| `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine. The chat it opens is private, so the answer is empty | start overlapping runs for the same rule, or learn the new chat's id or anything of its record |
 | `GET /agents/settings` | Machine | read agent delegation limits and settings on this machine | - |
 | `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
 | `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
@@ -177,15 +177,15 @@ sessions.
 | `GET /bots/{id}/connectors` | Machine | read a bot's connector configuration on this machine | read raw secrets rejected by the bot store |
 | `PUT /bots/{id}/connectors` | Machine | update a bot's connector configuration on this machine | store raw secret strings |
 | `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
-| `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | - |
+| `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | learn the id of a private chat: a line that names one says `private` |
 | `GET /bots/{id}/automations` | Machine | list a bot's saved automations on this machine | - |
 | `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
 | `PUT /bots/{id}/guard` | Machine | update a bot's Safety Guard rules on this machine | override hardcoded high-risk guards |
-| `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot | - |
-| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot | answer a question that does not exist |
-| `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | - |
-| `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings) | read private chats or secrets |
+| `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot, the ones its private chats asked included | learn the id of a private chat that asked (`session_id` is left out, `without_private_chats` in `http.rs`) |
+| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot; the answer is sent as a message to the chat that asked, which is started again if it was stopped, under its own permission word. This holds for a private chat too: the peer's words reach it as the owner's answer | answer a question that does not exist, change an answer a chat was given (409), learn the id of a private chat, or read what it does with the answer |
+| `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | take back an answer that was given (the question is returned as answered) |
+| `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings), what private chats of the bots ask included | read the chats themselves or secrets, or learn the id of a private chat |
 | `GET /bots/groups` | Machine | list multi-bot collaboration groups on this machine | - |
 | `POST /bots/groups` | Machine | create or update a multi-bot collaboration group | reference invalid bot IDs |
 | `DELETE /bots/groups/{group_id}` | Machine | delete a multi-bot collaboration group | delete the member bots |
@@ -197,14 +197,14 @@ sessions.
 | `PUT /bots/{id}/delegation` | Machine | update a bot's peer-bot delegation allowlist | delegate to itself or bypass 3-hop handoff limits |
 | `POST /bots/test-connection` | Machine | run an SSRF-checked connection test against a remote AG-UI endpoint | reach blocked loopback/private hosts or read back secrets |
 | `POST /bots/{id}/stop-handoff` | Machine | cancel an active scratch handoff session for a bot | stop unrelated chats |
-| `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | - |
+| `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | learn the id of a private chat a routine or goal goes to |
 | `POST /routines` | Machine | create a repeating routine on this machine | schedule below the 15-minute cadence floor or exceed the per-user cap |
 | `POST /routines/read` | Machine | parse a natural-language schedule sentence into a draft routine | execute a routine directly |
 | `DELETE /routines/{id}` | Machine | delete a scheduled routine | delete past chats created by the routine |
 | `POST /routines/{id}/pause` | Machine | pause a scheduled routine | - |
 | `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
-| `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks |
-| `GET /routines/{id}/runs` | Machine | list execution history records for a routine | - |
+| `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks, or learn the id of a private chat it ran in |
+| `GET /routines/{id}/runs` | Machine | list execution history records for a routine | learn the id of a private chat a run was in |
 | `GET /goals` | Machine | list outcome goals across bots on this machine | - |
 | `POST /goals` | Machine | create a goal for a bot on this machine | mix conflicting ends_when_met and recurring flags |
 | `POST /goals/{id}/pause` | Machine | pause an active goal | - |
@@ -235,22 +235,22 @@ sessions.
 | `DELETE /memory-sources/{id}` | Machine | remove a connected-app memory source | delete already-confirmed memories |
 | `GET /memory-imports/prompt` | Machine | fetch the standardized cross-assistant memory extraction prompt | mutate state |
 | `POST /memory-imports` | Machine | preview or import bullet-point facts into structured memory | duplicate existing normalized facts |
-| `GET /approvals` | Machine | list pending policy approval cards on this machine | - |
+| `GET /approvals` | Machine | list pending policy approval cards on this machine, those of private chats included | learn the id of a private chat |
 | `POST /approvals` | Machine | create a pending approval card for a bot action | auto-approve the action |
-| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself | decide an approval ID that does not exist |
+| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself; the decision is sent as a message to the chat that made the call, a private one too. An approval starts that chat again if it was stopped; a refusal does not | decide an approval ID that does not exist, put its own words in the chat, or learn the id of a private chat |
 | `GET /approval-preferences` | Machine | read approval preferences (such as Extra Vigilant mode) | - |
 | `PATCH /approval-preferences` | Machine | update approval preferences on this machine | disable hardcoded Safety Guard protections |
 | `PUT /approval-preferences` | Machine | replace approval preferences on this machine | disable hardcoded Safety Guard protections |
-| `GET /conversation-grants` | Machine | list active conversation-scoped tool grants | - |
+| `GET /conversation-grants` | Machine | list active conversation-scoped tool grants | learn the id of a private chat |
 | `DELETE /conversation-grants/{id}` | Machine | revoke a conversation-scoped tool grant | - |
 | `GET /boundaries` | Machine | list Cedar-style action boundary rules on this machine | - |
 | `PUT /boundaries` | Machine | validate and save Cedar-style action boundary rules | save invalid boundary actions (fail-closed) |
 | `POST /boundaries/translate` | Machine | translate a plain-English boundary description into a draft rule | activate the rule without saving |
-| `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries |
+| `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries, or learn the id of a private chat |
 | `POST /what-if/check` | Machine | simulate layered policy evaluation for a hypothetical action | execute the simulated tool |
 | `GET /what-if/explanations/{id}` | Machine | read a plain-language explanation of one recorded audit event | modify audit history |
-| `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events |
-| `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas |
+| `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events, or learn the id of a private chat |
+| `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas, or learn the id of a private chat |
 | `GET /artifacts` | Machine | list typed versioned artifacts on this machine | - |
 | `POST /artifacts` | Machine | create a strict typed artifact (document, slides, dashboard, sheet, diagram, page) | bypass schema validation |
 | `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content | - |
@@ -288,7 +288,7 @@ sessions.
 | `GET /push/policy` | Machine | read push notification trigger policy on this machine | - |
 | `PUT /push/policy` | Machine | update push notification trigger policy on this machine | - |
 | `POST /push/test` | Machine | prepare or send an encrypted test push notification on this machine | include plaintext prompt or code content |
-| `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state |
+| `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state, or read a private chat's id or record from the result |
 | `GET /diagnostics` | Machine | read redacted daemon version, schema, counts, and harness availability | read transcripts, paths, or secrets |
 | `POST /state/backup` | Machine | write a timestamped backup of the daemon store inside the daemon's own data folder | write to a caller-chosen path |
 
@@ -488,7 +488,15 @@ chat.
   key stops matching the pin.
 - Private chats stay private. They never leave the computer, are invisible to peers on every route
   above, and the answer is 404 rather than 403 so a peer cannot even learn one exists. The note
-  channel refuses them too (see One-way notes).
+  channel refuses them too (see One-way notes). The one exception is what a bot asks the owner from a
+  private chat: a consented device sees the question or the call in Needs You and can answer it, and
+  the answer goes to that chat. It is not told which chat that is. In every Machine answer but a
+  plugin's own, a private chat is known by its id, whatever the field is called: the field, list item
+  or key goes, and a private chat's own record goes whole (`without_private_chats` in `http.rs`). Where
+  RMA's own words name one (the activity and audit logs, the cards of calls and questions, receipts,
+  the reason something failed) they say `private` in its place. What a bot itself wrote (its memory, an
+  artifact's content) is not changed. The id of a chat that was deleted is known only by the name of
+  its field (`names_a_chat`), so an audit export can still hold one.
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
   be driven at all (409 `not_a_machine`), except by agents on its own Machine MCP link once its owner
   turns that on. A phone cannot run chats.

@@ -51,6 +51,10 @@ test('Pi 1.0.0 and later shows the entry tools and loads the rest on demand', as
       agents_act: 'direct',
       agents_report: 'direct',
       rma_tool_schema: 'direct',
+      ask_person: 'direct',
+      message_bot: 'direct',
+      bot_memory_append: 'direct',
+      bot_memory_read: 'direct',
     });
     // Pi cuts a longer line short.
     assert.ok(openremote.description.length <= 250);

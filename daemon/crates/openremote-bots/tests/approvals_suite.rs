@@ -319,6 +319,43 @@ fn a_high_risk_call_is_only_ever_allowed_once() {
     ask(&policy, &ctx, &args);
 }
 
+/// A yes for the conversation lets the call through on its own. What was asked
+/// for that call is done with then, so nobody has it made a second time.
+#[test]
+fn a_call_that_ran_on_a_standing_yes_leaves_nothing_to_repeat() {
+    let tmp = TempDir::new().unwrap();
+    let policy = vigilant(&tmp);
+    let ctx = call("create_routine");
+    let (one, two) = (json!({"name": "one"}), json!({"name": "two"}));
+    let first = ask(&policy, &ctx, &one);
+    let second = ask(&policy, &ctx, &two);
+    let status = |id: &str| policy.approval(id).unwrap().unwrap().status;
+    policy
+        .decide_approval(&first.id, ApprovalDecisionKind::AllowConversation)
+        .unwrap();
+    assert_eq!(status(&first.id), "allowed");
+    assert!(allowed(&policy, &ctx, &json!({"name": "three"})));
+    assert_eq!(status(&first.id), "allowed", "another call spends nothing");
+    assert!(allowed(&policy, &ctx, &one));
+    assert_eq!(status(&first.id), "used");
+    // One that still waited for an answer ran too.
+    assert!(allowed(&policy, &ctx, &two));
+    assert_eq!(status(&second.id), "used");
+    assert!(policy.list_pending_approvals(None).unwrap().is_empty());
+
+    // A no to the one that nobody answered changes nothing; a no to the
+    // standing yes ends it.
+    let deny = |id: &str| {
+        policy
+            .decide_approval(id, ApprovalDecisionKind::Deny)
+            .unwrap()
+    };
+    assert_eq!(deny(&second.id).status, "used");
+    assert!(allowed(&policy, &ctx, &one));
+    assert_eq!(deny(&first.id).status, "used");
+    ask(&policy, &ctx, &one);
+}
+
 #[test]
 fn a_password_step_stays_with_the_person_whatever_was_approved() {
     let tmp = TempDir::new().unwrap();

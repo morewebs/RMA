@@ -949,6 +949,7 @@ export default function BotHome({
                 <div className="bt-inline-meta">
                   <span className="bt-guard-badge bt-guard-badge--accent">Question</span>
                   {stamp && <span className="bt-time">{stamp}</span>}
+                  {q.session_id && <span className="bt-time">Your answer goes to the chat that asked</span>}
                 </div>
                 <div className="bt-quick-chips" role="group" aria-label="Suggested replies">
                   {replies.map((label) => (
