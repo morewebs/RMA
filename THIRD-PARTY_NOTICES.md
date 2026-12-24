@@ -7,12 +7,20 @@ RMA's artifacts, and carries their license texts at the end.
 
 Copyright 2026 moreweb
 
-SPDX-License-Identifier: FSL-1.1-ALv2
+SPDX-License-Identifier: MPL-2.0
 
-The [Functional Source License, Version 1.1, ALv2 Future License](LICENSE)
-is in LICENSE beside this file. Each version converts to Apache-2.0 two years
-after it is made available. Releases from v0.6.17 through v0.6.21 were
-Apache-2.0; releases up to v0.6.16 were AGPL-3.0-only.
+This Source Code Form is subject to the terms of the Mozilla Public License,
+v. 2.0. If a copy of the MPL was not distributed with this file, You can
+obtain one at https://mozilla.org/MPL/2.0/.
+
+That notice covers every RMA source file in this repository, except files that
+state another license and the directories named below. The full text is in
+[LICENSE](LICENSE) beside this file, and the source is at
+https://github.com/morewebs/RMA.
+
+Releases from v0.6.17 through v0.6.21 were Apache-2.0, and releases up to
+v0.6.16 were AGPL-3.0-only. Nightly builds made between v0.6.21 and the move
+to MPL-2.0 were FSL-1.1-ALv2.
 
 The SDK package (`packages/sdk`) and npm launcher packages (`npm/`) remain
 under Apache-2.0 (see their own `LICENSE` files).

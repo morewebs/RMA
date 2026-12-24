@@ -10,7 +10,7 @@
 <h1 align="center">One workspace for all your coding agents.</h1>
 
 <p align="center">
-  RMA is the source-available, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under FSL-1.1-ALv2 (Apache-2.0 after 2 years) on every machine you own.
+  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under MPL-2.0 on every machine you own.
 </p>
 
 <h3 align="center">Claude delegates. Codex reports. You approve.</h3>
@@ -22,7 +22,7 @@
 
 <p align="center">
   <b>$0 for RMA, and RMA never bills for AI.</b> Claude Code and Codex run on the Claude or ChatGPT plan you already pay for, or your own API key.<br>
-  Free to use on Windows, macOS, Linux and Android under FSL-1.1-ALv2 (converts to Apache-2.0 after 2 years).
+  Free and open source for Windows, macOS, Linux and Android.
 </p>
 
 <p align="center">
@@ -35,7 +35,7 @@
   <a href="https://github.com/morewebs/RMA/releases/latest"><img src="https://img.shields.io/github/v/release/morewebs/RMA?label=release&amp;style=flat-square&amp;labelColor=28323f&amp;color=3b5065" alt="Latest RMA release" height="20"></a>
   <a href="https://play.google.com/store/apps/details?id=space.moreweb.openremote"><img src="https://img.shields.io/badge/Google%20Play-28323f?style=flat-square" alt="Get RMA on Google Play" height="20"></a>
   <a href="#download"><img src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20Android-28323f?style=flat-square" alt="Windows, macOS, Linux and Android" height="20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/FSL--1.1--ALv2-28323f?style=flat-square" alt="FSL-1.1-ALv2 license" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/MPL--2.0-28323f?style=flat-square" alt="MPL-2.0 license" height="20"></a>
   <a href="docs/cloud-trust-model.md"><img src="https://img.shields.io/badge/end--to--end%20encrypted-28323f?style=flat-square" alt="End-to-end encrypted: read the trust model" height="20"></a>
 </p>
 
@@ -166,7 +166,7 @@ Claude Code, Codex and OpenCode chats get RMA's team tools over MCP, with delega
 
 Agent teams are tested with Claude Code, Codex and OpenCode as leads and workers.
 
-<sub>RMA is an independent source-available project by moreweb. It is not affiliated with or endorsed by Anthropic, OpenAI, xAI, Google or the maker of any other App it runs.</sub>
+<sub>RMA is an independent open-source project by moreweb. It is not affiliated with or endorsed by Anthropic, OpenAI, xAI, Google or the maker of any other App it runs.</sub>
 
 ## More in the box
 
@@ -231,7 +231,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 
 ## Cloud Machines and founding membership
 
-- RMA on your own machines (desktop, home server, VPS, browser and Android) is **$0** under FSL-1.1-ALv2.
+- RMA on your own machines (desktop, home server, VPS, browser and Android) is **$0** under MPL-2.0.
 - **Cloud Machines**, always-on Linux machines we run, are **coming** at $29 a month or $290 a year per machine. They don't get the end-to-end protection your own machines have from us.
 - A **founding membership** is $99 once, 500 numbered seats: first access to Cloud Machines, two months of one free, then 30% off for as long as you keep the plan. Checkout isn't open yet; reserve by email on the [pricing page](https://rma.sh/pricing#founding).
 
@@ -247,13 +247,13 @@ As lead and worker, yes. Claude Code briefs Codex and can send follow-ups or ste
 Yes, between turns. Your next message starts the other App with the earlier messages as context.
 
 **Is RMA made by Anthropic or OpenAI?**<br>
-No. RMA is an independent source-available project by [moreweb](https://moreweb.space). It is not affiliated with or endorsed by Anthropic, OpenAI or the maker of any App it runs.
+No. RMA is an independent open-source project by [moreweb](https://moreweb.space). It is not affiliated with or endorsed by Anthropic, OpenAI or the maker of any App it runs.
 
 **Do I need an API key?**<br>
 No. RMA runs the Claude Code and Codex you already have, signed in with your Claude or ChatGPT plan. An API key works too. RMA never charges for AI usage.
 
 **Is RMA free?**<br>
-Yes. Free to use, modify, and self-host for internal use under FSL-1.1-ALv2 (converts to Apache-2.0 two years after each release). Free includes Cloud for every machine you own and team accounts for up to 3 people. See [pricing](https://rma.sh/pricing).
+Yes. Free and open source under MPL-2.0. Free includes Cloud for every machine you own and team accounts for up to 3 people. See [pricing](https://rma.sh/pricing).
 
 **Can I approve Claude Code or Codex commands from my phone?**<br>
 For chats in Cloud mode, yes: on Android 8 or later, or in any browser, after a free moreweb sign-in. Without an account, [QR pairing](docs/guest-pairing.md) can read and send messages but can't approve. Following a whole team from the phone isn't verified yet.
@@ -272,7 +272,7 @@ Build and test from source with [docs/development.md](docs/development.md). See 
 
 ## License
 
-[FSL-1.1-ALv2](LICENSE) (Functional Source License, Version 1.1, ALv2 Future License) for releases after v0.6.21: free for internal use, modification, education, research, and self-hosting, blocking competing commercial products or hosted services for two years from each release date, after which that release converts to Apache-2.0. Releases v0.6.17 through v0.6.21 were Apache-2.0; releases up to v0.6.16 were AGPL-3.0-only. The SDK (`packages/sdk`) and npm launchers (`npm/`) remain Apache-2.0. See the [RMA license notice](THIRD-PARTY_NOTICES.md#rma-license-notice) for project-specific notices, including BORATECH SOLUTIONS LTD's commercial publishing permission.
+[MPL-2.0](LICENSE) (Mozilla Public License 2.0) for releases after v0.6.21. You can use, change, sell and self-host RMA. If you distribute changed versions of RMA's files, you share the source of those files under the same license; your own separate files can use any license. Releases v0.6.17 through v0.6.21 were Apache-2.0; nightly builds made between v0.6.21 and this change were FSL-1.1-ALv2; releases up to v0.6.16 were AGPL-3.0-only. The SDK (`packages/sdk`) and npm launchers (`npm/`) remain Apache-2.0. See the [RMA license notice](THIRD-PARTY_NOTICES.md#rma-license-notice) for project-specific notices, including BORATECH SOLUTIONS LTD's commercial publishing permission.
 
 <p align="center">
   <a href="https://rma.sh/">Website</a> ·
@@ -283,6 +283,6 @@ Build and test from source with [docs/development.md](docs/development.md). See 
 </p>
 
 <p align="center">
-  <sub>Built by <a href="https://moreweb.space">moreweb</a> · <a href="LICENSE">FSL-1.1-ALv2</a> · <a href="THIRD-PARTY_NOTICES.md">Third-party notices</a></sub><br>
+  <sub>Built by <a href="https://moreweb.space">moreweb</a> · <a href="LICENSE">MPL-2.0</a> · <a href="THIRD-PARTY_NOTICES.md">Third-party notices</a></sub><br>
   <sub>Claude Code, Codex and the other App names belong to their owners.</sub>
 </p>
