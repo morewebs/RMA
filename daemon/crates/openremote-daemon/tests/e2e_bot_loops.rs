@@ -582,6 +582,57 @@ async fn an_answer_the_app_never_took_is_brought_again() {
     assert_eq!(runs.lines().count(), 1, "and only once");
 }
 
+/// RMA gave up on a result the App never took, and the result reads otherwise
+/// by then. It waits in the queue once, in its new words.
+#[tokio::test]
+async fn a_result_given_up_on_is_queued_once_when_its_words_change() {
+    let daemon = start_daemon(&[]).await;
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    // The App that asked cannot start without its folder.
+    let root = workspace(None);
+    let ws = root.path().join("work");
+    std::fs::create_dir_all(&ws).unwrap();
+    let chat = bot_chat_on(&daemon, "ops-bot", "agy", &ws).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let worker = hand_on(&daemon, &chat, "pr-1").await;
+    until_status(&daemon, &worker, &["working"]).await;
+    let mut gone = false;
+    for _ in 0..50 {
+        // Windows keeps the folder while the last run still ends.
+        gone = std::fs::remove_dir_all(&ws).is_ok() || !ws.exists();
+        if gone {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone);
+    release(&scout);
+    until_heard(&daemon, &chat, "\"pr-1\"").await;
+    until_status(&daemon, &chat, &["failed"]).await;
+
+    let store = &daemon.app().bots.store;
+    let mut renamed = store.get_bot("scout-bot").unwrap();
+    renamed.handle = "ranger".into();
+    store.save_bot(&renamed).unwrap();
+    let loops = std::fs::read_to_string(daemon.data_dir().join("bot-loops.json")).unwrap();
+    let loops: Value = serde_json::from_str(&loops).unwrap();
+    let wait = &loops["waits"][0];
+    let key = format!("{}@{}", wait["id"].as_str().unwrap(), wait["since"]);
+    let id = SessionId::parse(&chat).unwrap();
+    let ledger = daemon.app().supervisor.ledger();
+    ledger.note_owed(&id, &key, |owed| owed.tried = 3);
+    assert!(ledger.owed(&id, &key).unwrap().given_up());
+
+    for _ in 0..4 {
+        look_now(&daemon).await;
+    }
+    let session = until_queued(&daemon, &chat, "@ranger").await;
+    assert_eq!(session["queue"].as_array().unwrap().len(), 1, "{session}");
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+}
+
 #[tokio::test]
 async fn an_answer_in_the_queue_outlives_a_restart() {
     let mut daemon = start_daemon(&[]).await;
@@ -676,6 +727,62 @@ async fn a_move_does_not_send_what_an_interrupted_chat_holds() {
     until_status(&daemon, &chat, &["idle"]).await;
     look_now(&daemon).await;
     assert_eq!(count(&daemon, &chat, "The blue one"), 1);
+}
+
+/// The App needs a moment to end a turn the owner cut short. What comes for
+/// the chat meanwhile waits like what waited already.
+#[tokio::test]
+async fn an_interrupt_holds_what_comes_before_the_turn_has_ended() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    be_careful(&daemon);
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let arguments = json!({"entry": "- one"});
+    let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
+    act(&daemon, &chat, "interrupt").await;
+    decide(&daemon, &asked, "deny").await;
+    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
+    assert_eq!(session["status"], "working", "{session}");
+    assert_eq!(session["queue_paused"], true, "{session}");
+    release(ws.path());
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The owner refused your call"), 0);
+
+    say(&daemon, &chat, "Go on, please").await;
+    until_heard(&daemon, &chat, "The owner refused your call").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The owner refused your call"), 1);
+}
+
+/// The owner cut the turn short and wrote what comes next. What RMA has to say
+/// goes in behind that and does not hold it.
+#[tokio::test]
+async fn what_the_owner_queues_after_an_interrupt_is_not_held() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    be_careful(&daemon);
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let arguments = json!({"entry": "- one"});
+    let asked = tool(&daemon, &chat, "bot_memory_append", arguments).await;
+    act(&daemon, &chat, "interrupt").await;
+    let body = json!({"request_id": uuid::Uuid::new_v4(), "text": "Do this instead"});
+    let path = format!("/sessions/{chat}/queue");
+    let queued = call(&daemon, "POST", &path, Some(body)).await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
+    decide(&daemon, &asked, "deny").await;
+    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
+    assert_ne!(session["queue_paused"], true, "{session}");
+    release(ws.path());
+    until_heard(&daemon, &chat, "Do this instead").await;
+    until_heard(&daemon, &chat, "The owner refused your call").await;
 }
 
 #[tokio::test]

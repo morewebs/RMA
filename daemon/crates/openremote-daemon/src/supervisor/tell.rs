@@ -7,7 +7,8 @@
 //! waits for and asks again.
 
 use openremote_core::{
-    EventPayload, MessageRole, Origin, QueuedMessage, SessionId, SessionStatus, TurnOutcome, now_ms,
+    EventPayload, MessageRole, Origin, QueuedMessage, Session, SessionId, SessionStatus,
+    TurnOutcome, now_ms,
 };
 use uuid::Uuid;
 
@@ -236,8 +237,19 @@ impl Supervisor {
             origin: message.origin.cloned(),
             images: Vec::new(),
         };
-        let queued = self.change_queue(id, held, |queue| queue.push(item)).await;
-        if let Err(e) = queued {
+        // A turn the owner cut short may still be ending. What comes meanwhile
+        // waits for them too, unless they have already said what comes next.
+        let held_now = |session: &Session| {
+            held || (message.wake != Wake::Owner
+                && session.queue.is_empty()
+                && self.ledger.is_stopped(id))
+        };
+        // It is known by these words from here on. Older ones may be in the
+        // transcript.
+        self.ledger
+            .note_owed(id, message.key, |owed| owed.says(message.text));
+        let queued = self.change_queue(id, held_now, |queue| queue.push(item));
+        if let Err(e) = queued.await {
             return Told::Later(e.to_string());
         }
         self.ledger
@@ -254,7 +266,7 @@ impl Supervisor {
     }
 
     async fn put_back(&self, id: &SessionId, item: QueuedMessage) -> Told {
-        let back = self.change_queue(id, true, |queue| queue.insert(0, item));
+        let back = self.change_queue(id, |_| true, |queue| queue.insert(0, item));
         match back.await {
             Ok(()) => Told::Queued,
             Err(e) => Told::Later(e.to_string()),
@@ -264,7 +276,7 @@ impl Supervisor {
     async fn change_queue(
         &self,
         id: &SessionId,
-        held: bool,
+        held: impl FnOnce(&Session) -> bool,
         change: impl FnOnce(&mut Vec<QueuedMessage>),
     ) -> Result<(), SupervisorError> {
         let order = self.order_of(id).await;
@@ -273,6 +285,7 @@ impl Supervisor {
             None => None,
         };
         let session = self.session(id)?;
+        let held = held(&session);
         let mut queue = session.queue;
         change(&mut queue);
         // A chat that is down sends nothing on until someone says so.
@@ -282,11 +295,15 @@ impl Supervisor {
 
     async fn take_from_queue(&self, id: &SessionId, item: &str) -> bool {
         let mut found = false;
-        let taken = self.change_queue(id, false, |queue| {
-            let before = queue.len();
-            queue.retain(|m| m.id != item);
-            found = queue.len() != before;
-        });
+        let taken = self.change_queue(
+            id,
+            |_| false,
+            |queue| {
+                let before = queue.len();
+                queue.retain(|m| m.id != item);
+                found = queue.len() != before;
+            },
+        );
         taken.await.is_ok() && found
     }
 
