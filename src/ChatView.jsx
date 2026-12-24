@@ -27,7 +27,7 @@ import { railItems } from './state/reducer.js'
 import { railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
 import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
@@ -2243,7 +2243,7 @@ export default function ChatView({
                 <span className="nc-app-name">{harnessText}</span>
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
-                items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
+                items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), tag: appTag(app.id), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
                 groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
                 note={appError ?? (appsOnExecutor ? appSwitch.note : null)}
                 renderIcon={app => <HarnessMark harness={app.id} size={16} />}

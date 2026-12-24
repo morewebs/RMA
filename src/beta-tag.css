@@ -1,0 +1,13 @@
+.app-tag {
+  flex: none;
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font: 600 10.5px/16px var(--font-sans);
+  letter-spacing: normal;
+  white-space: nowrap;
+  vertical-align: middle;
+}

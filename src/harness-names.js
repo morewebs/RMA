@@ -13,6 +13,16 @@ const NAMES = {
   freehand: 'Freehand',
 }
 
+// Apps RMA runs but does not call finished yet. Freehand has no Windows version
+// of its own, so RMA runs it through WSL there: it leaves this list when
+// Microsoft ships one. The name stays the App's own;
+// the tag is drawn beside it (BetaTag.jsx, and `tag` on a PickerMenu item).
+const BETA = new Set(['freehand'])
+
+export function appTag(id) {
+  return BETA.has(id) ? 'Beta' : null
+}
+
 export function harnessName(id) {
   return NAMES[id] ?? id
 }

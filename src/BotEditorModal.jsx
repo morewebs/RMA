@@ -68,7 +68,7 @@ import {
 } from './bots.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { useBack } from './use-back.js'
 import './devices.css'
@@ -225,6 +225,7 @@ export default function BotEditorModal({
     const items = list.map((app) => ({
       id: typeof app === 'string' ? app : app.id,
       name: harnessLabel(app, harnesses) || (typeof app === 'string' ? app : app.id),
+      tag: appTag(typeof app === 'string' ? app : app.id),
     }))
     if (draft?.config?.harness_id && !items.some((item) => item.id === draft.config.harness_id)) {
       items.unshift({

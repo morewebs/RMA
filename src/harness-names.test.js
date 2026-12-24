@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { harnessLabel, harnessName } = await import('./harness-names.js')
+const { appTag, harnessLabel, harnessName } = await import('./harness-names.js')
 
 const BUILT_IN = {
   claude: 'Claude Code',
@@ -17,7 +17,16 @@ const BUILT_IN = {
   opencode: 'OpenCode',
   agy: 'Antigravity',
   kilo: 'Kilo Code',
+  freehand: 'Freehand',
 }
+
+test('only Freehand is marked beta, and its name stays its own', () => {
+  for (const id of Object.keys(BUILT_IN)) {
+    assert.equal(appTag(id), id === 'freehand' ? 'Beta' : null, id)
+  }
+  assert.equal(appTag(undefined), null)
+  assert.equal(harnessLabel('freehand'), 'Freehand')
+})
 
 test('built-in names are exactly the product spellings', () => {
   for (const [id, name] of Object.entries(BUILT_IN)) {

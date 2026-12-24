@@ -10,7 +10,7 @@
 <h1 align="center">One workspace for all your coding agents.</h1>
 
 <p align="center">
-  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under MPL-2.0 on every machine you own.
+  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand (beta), or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under MPL-2.0 on every machine you own.
 </p>
 
 <h3 align="center">Claude delegates. Codex reports. You approve.</h3>
@@ -156,7 +156,7 @@ Claude Code, Codex and OpenCode chats get RMA's team tools over MCP, with delega
 
 ## Works with
 
-**8 built-in Apps:** Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, Kilo Code and Freehand. Add any ACP agent or a [plugin App](docs/harness-plugins.md). Missing one? RMA installs it with the vendor's own installer.
+**8 built-in Apps:** Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, Kilo Code and Freehand (beta). Add any ACP agent or a [plugin App](docs/harness-plugins.md). Missing one? RMA installs it with the vendor's own installer.
 
 **ACP presets:** Cursor Agent, GitHub Copilot and Hermes.
 

@@ -7,6 +7,8 @@ import { HarnessMark } from './brand-marks.jsx'
 import { appsInventoryFor, harnessRows, selectedApp } from './harness-manager.js'
 import { machinePickerItems } from './cloud.js'
 import { isMobile } from './platform.js'
+import BetaTag from './BetaTag.jsx'
+import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts from './AppAccounts.jsx'
@@ -329,7 +331,7 @@ export function AppsManager({
           {acpSelected ? <Plug size={listLayout ? 28 : 24} /> : <HarnessMark harness={app.id} size={listLayout ? 32 : 24} />}
         </span>
         <div className="dv-apps-app-title">
-          {listLayout && <h3>{app?.name ?? 'Custom ACP'}</h3>}
+          {listLayout && <h3>{app?.name ?? 'Custom ACP'}<BetaTag app={app?.id} /></h3>}
           <button
             type="button"
             className="dv-apps-app-picker"
@@ -340,6 +342,7 @@ export function AppsManager({
             onClick={() => togglePicker('app')}
           >
             <span>{app?.name ?? 'Custom ACP'}</span>
+            <BetaTag app={app?.id} />
             <CaretDown size={13} />
           </button>
           {app && <AppStatus
@@ -374,7 +377,7 @@ export function AppsManager({
           <PickerMenu
             label="Choose app"
             items={[
-              ...rows.map((row) => ({ id: row.id, name: row.name, detail: row.updateAvailable ? 'Update available' : row.statusLabel })),
+              ...rows.map((row) => ({ id: row.id, name: row.name, tag: appTag(row.id), detail: row.updateAvailable ? 'Update available' : row.statusLabel })),
               ...(canManageAcp ? [{ id: '__acp__', name: 'Custom ACP', detail: 'Local config' }] : []),
             ]}
             selectedId={acpSelected ? '__acp__' : app.id}
@@ -549,7 +552,7 @@ export function AppsManager({
                   >
                     <span className="dv-apps-nav-mark" aria-hidden="true"><HarnessMark harness={row.id} size={19} /></span>
                     <span className="dv-apps-nav-copy">
-                      <span>{row.name}</span>
+                      <span>{row.name}<BetaTag app={row.id} /></span>
                       {showStatus && <small>{status}</small>}
                     </span>
                   </button>

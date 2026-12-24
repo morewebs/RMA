@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CaretLeft } from '@phosphor-icons/react'
+import BetaTag from './BetaTag.jsx'
 import { useConsole } from './state/console.jsx'
 import { loadConnection } from './api/daemon.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -258,7 +259,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                     key={h.id}
                   >
                     <HarnessMark harness={h.id} size={16} />
-                    <span className="ob-harness-name">{harnessName(h.id)}</span>
+                    <span className="ob-harness-name">{harnessName(h.id)}<BetaTag app={h.id} /></span>
                     <span className="ob-harness-state">{state}</span>
                   </div>
                 )

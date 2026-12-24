@@ -19,7 +19,7 @@ import {
 } from './models/model-sections.js'
 import { NEEDS_NEWER_RMA } from './models/connections-cache.js'
 import { useConsole } from './state/console.jsx'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { EffortLabel, EffortSlider, effortLabel } from './EffortPicker.jsx'
@@ -1707,7 +1707,7 @@ export default function NewChat({
           place={phone ? 'above' : 'below'}
           searchPlaceholder="Search apps"
           leaving={harnessLeaving}
-          items={available.map((h) => ({ id: h.id, name: h.name }))}
+          items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
           renderIcon={(h) => <HarnessMark harness={h.id} size={16} />}
           groups={null}
           selectedId={currentHarness?.id ?? ''}

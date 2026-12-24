@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CalendarDots, CaretDown, Desktop, LinkSimple, NotePencil, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { modelMaker } from './model-maker.js'
@@ -545,7 +545,7 @@ export default function AutomationForm({ rule, onClose }) {
                   <PickerMenu
                     label="App"
                     searchPlaceholder="Search apps"
-                    items={available.map((h) => ({ id: h.id, name: h.name }))}
+                    items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
                     groups={null}
                     selectedId={harness ?? ''}
                     onChoose={(id) => {

@@ -8,6 +8,7 @@ import { filterPickerItems, pickerRows, pickerSections } from './picker-filter.j
 import MotionFold from './MotionFold.jsx'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
+import './beta-tag.css'
 import { useDialog } from './dialog-focus.js'
 
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
@@ -352,6 +353,7 @@ export default function PickerMenu({
           {/* an item marked veiled carries the user's own name for a thing
               (a project, a machine): privacy mode blurs it */}
           <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
+          {item.tag && <span className="app-tag">{item.tag}</span>}
           {/* the catalog's second fact about the row (a model's cost
               tier): ordered after the marks so it takes the full
               width under them, see nc-item-detail */}

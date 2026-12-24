@@ -48,7 +48,7 @@ import {
   updateBacklogCard,
 } from './board.js'
 import { pickable } from './harness-manager.js'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { folderless, projectName } from './projects.js'
 import { relativeTime } from './relative-time.js'
@@ -360,6 +360,7 @@ export default function BoardView({
       ...availableApps.map((app) => ({
         id: app.id,
         name: harnessLabel(app, allHarnesses),
+        tag: appTag(app.id),
       })),
     ],
     [availableApps, allHarnesses],

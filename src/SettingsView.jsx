@@ -60,7 +60,7 @@ import { signedIn, signOutNote } from './cloud.js'
 import { isIOS, isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { archivedSessions } from './archive.js'
-import { harnessName } from './harness-names.js'
+import { appTag, harnessName } from './harness-names.js'
 import { NATIVE_SETTINGS_HARNESSES, pickable } from './harness-manager.js'
 import { loadDefaults, saveDefaults } from './defaults.js'
 import { modelDisplayName, prettyModelName } from './model-display.js'
@@ -1053,7 +1053,7 @@ export default function SettingsView({
                   <PickerMenu
                     label="App"
                     searchPlaceholder="Search apps"
-                    items={available.map((h) => ({ id: h.id, name: h.name }))}
+                    items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
                     groups={null}
                     selectedId={defaultHarness?.id ?? ''}
                     onChoose={(id) => set({ harness: id, model: null })}

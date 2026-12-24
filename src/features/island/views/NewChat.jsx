@@ -9,7 +9,7 @@ import { loadDefaults } from '../../../defaults.js'
 import { takeFiles } from '../../../document-input.js'
 import { errorCopy } from '../../../error-copy.js'
 import { pickable } from '../../../harness-manager.js'
-import { harnessLabel } from '../../../harness-names.js'
+import { appTag, harnessLabel } from '../../../harness-names.js'
 import { t } from '../../../i18n/index.js'
 import { canPickFolder, pickFolder } from '../../../pick-folder.js'
 import { hasTauri } from '../../../platform.js'
@@ -217,7 +217,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
       </div>
       {menus.isOpen('app') && (
         <PickerMenu portal compact hideSearch className="isl-menu" label={t('App')} groups={null} selectedId={row?.id}
-          items={(apps ?? []).map((h) => ({ id: h.id, name: harnessLabel(h) }))}
+          items={(apps ?? []).map((h) => ({ id: h.id, name: harnessLabel(h), tag: appTag(h.id) }))}
           onChoose={(harness) => { onDraft({ harness }); menus.close() }} {...menus.menu} align="left" />
       )}
       {menus.isOpen('folder') && (

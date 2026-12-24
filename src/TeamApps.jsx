@@ -3,7 +3,7 @@ import PickerMenu from './PickerMenu.jsx'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowSquareOut, CaretDown, DotsThree, PencilSimple, Trash, X } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
-import { harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel } from './harness-names.js'
 import { openExternal } from './platform.js'
 import { seg } from './shape.js'
 import { APP_METHODS, guideRows, methodName, methodsFor, safeLink, stateWords } from './cloud-teams.js'
@@ -62,7 +62,7 @@ function GuideEditor({ guide, taken, harnesses, pending, onSave, onCancel }) {
             </button>
             {picking && (
               <PickerMenu label="App" searchPlaceholder="Search Apps" portal selectedId={app}
-                items={apps.map((each) => ({ id: each, name: harnessLabel(each, harnesses) }))}
+                items={apps.map((each) => ({ id: each, name: harnessLabel(each, harnesses), tag: appTag(each) }))}
                 renderIcon={(item) => <HarnessMark harness={item.id} size={16} />}
                 onClose={() => setPicking(false)} onChoose={(next) => { setApp(next); setPicking(false) }} />
             )}
