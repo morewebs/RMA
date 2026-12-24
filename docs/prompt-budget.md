@@ -341,7 +341,9 @@ the limit of three hops unless a person writes in between.
 (`bot_memory_search`, `manage_memory`, `create_routine`, `artifact_read`,
 `artifact_create`, `artifact_edit` and `artifact_patch`) are listed like the
 browser's: one sentence, the arguments by name with their choices and the
-fields of a list's items, and the same read mark. This holds for every App but
+fields of a list's items, and the same read mark. The sentence says what the
+names alone would get wrong: that a fact skips the owner's review only when
+`user_message` quotes their request, or that a browser wait's `gone` is a text. This holds for every App but
 a Pi that loads tools on demand, which gets them in full. `rma_tool_schema` is
 listed beside them and gives the whole schema. A call that leaves out an
 argument or has one the tool does not take is refused with the arguments it
@@ -428,7 +430,7 @@ marked read only are in its `--allow` list too.
 Tokens are chars / 4 of the JSON the server sends: the `tools/list` result,
 plus the `instructions` string. The test
 `mcp_chat::tests::what_a_chat_pays_per_request` prints them and fails if
-they grow past its bounds:
+they grow past its bounds, each about 2 percent above the figure:
 
 ```sh
 cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocapture
@@ -436,21 +438,21 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 596 | 547 | 1,403 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,097 | 2,048 | 1,403 |
-| Team lead (has workers, no browser) | 3,725 | 1,164 | 547 | 1,403 |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 596 | 547 | 1,409 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,113 | 2,064 | 1,409 |
+| Team lead (has workers, no browser) | 3,725 | 1,164 | 547 | 1,409 |
 | Worker (reports up, no browser) | - | 345 | 286 | - |
 | Worker with sibling messaging | - | 535 | 613 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 1,500 | 2,294 |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,514 | 2,314 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 All but the plugin row were computed from the source, counted as the test
 counts. The bot row is every tool such a chat lists: the 547 of a plain chat
-and 953 for the bot's own 16 and `rma_tool_schema`. Before its
+and 967 for the bot's own 16 and `rma_tool_schema`. Before its
 long tools were listed in short and the wording was tightened, it was 2,247.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,245
-tokens (its five entry tools, in full) out of the 2,745 its RMA server lists;
+tokens (its five entry tools, in full) out of the 2,761 its RMA server lists;
 Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on

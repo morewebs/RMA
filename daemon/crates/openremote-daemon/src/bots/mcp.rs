@@ -400,7 +400,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                 "properties": {
                     "target_bot_id": { "type": "string", "description": "Its id or @handle." },
                     "message": { "type": "string", "description": "The whole task: the bot knows nothing of this chat." },
-                    "item_id": { "type": "string" }
+                    "item_id": { "type": "string", "description": "What it is about, like a PR." }
                 },
                 "required": ["target_bot_id", "message"]
             }
@@ -410,13 +410,13 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if gates.enable_memory_v2 && constraints.allow_writes && constraints.memory_included {
         tools.push(json!({
             "name": "manage_memory",
-            "description": "Propose a lasting fact; the owner reviews it unless they asked for it. Then give their words in user_message.",
+            "description": "Propose a fact; the owner reviews it unless user_message quotes their request to remember it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "fact": { "type": "string", "description": "One fact." },
                     "user_message": { "type": "string", "description": "The owner's request to remember it, word for word." },
-                    "source_app_id": { "type": "string", "description": "The App the fact comes from." }
+                    "source_app_id": { "type": "string", "description": "Only for a fact from another App. The owner always reviews it." }
                 },
                 "required": ["fact"]
             }

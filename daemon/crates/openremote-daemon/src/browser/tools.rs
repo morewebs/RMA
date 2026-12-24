@@ -153,7 +153,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_type",
-        description: "Type text into a field. Saved passwords are never typed by you: ask the user to sign in.",
+        description: "Type over a field; clear false adds to it. Saved passwords are never typed by you: ask the user to sign in.",
         reads: false,
         schema: || {
             let mut props = target_props();
@@ -206,20 +206,23 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_wait",
-        description: "Wait for text, until gone, or ms (max 30000).",
+        description: "Wait for text to come, for gone to go, or ms. At most 30000 ms.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
             props.insert("tab".into(), tab_prop());
             props.insert("text".into(), json!({"type": "string"}));
-            props.insert("gone".into(), json!({"type": "string"}));
+            props.insert(
+                "gone".into(),
+                json!({"type": "string", "description": "Text that must go."}),
+            );
             props.insert("ms".into(), json!({"type": "integer"}));
             object(props, &[])
         },
     },
     Tool {
         name: "browser_logs",
-        description: "Console messages or network requests. Only those since the last read, problems first.",
+        description: "New console messages or network requests. Each is given once, problems first.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -427,7 +430,10 @@ pub fn checked(name: &str, args: &Value, renamed: bool) -> Result<Value, String>
             }
             return refuse(format!("{name} has no argument '{key}'."));
         };
-        let Some(value) = as_kind(value, prop["type"].as_str().unwrap_or("")) else {
+        // `gone: true` is no text to wait for: as text it would never go.
+        let no_text = name == "browser_wait" && value.is_boolean();
+        let value = as_kind(value, prop["type"].as_str().unwrap_or(""));
+        let Some(value) = value.filter(|_| !no_text) else {
             return refuse(format!("'{key}' is not of the kind {name} takes."));
         };
         let known = prop["enum"].as_array().is_none_or(|e| e.contains(&value));
@@ -560,15 +566,25 @@ pub fn to_call(name: &str, args: &Value, tab: String) -> Result<Call, String> {
             dx: args.get("dx").and_then(Value::as_f64).unwrap_or(0.0),
             dy: args.get("dy").and_then(Value::as_f64).unwrap_or(0.0),
         },
-        "browser_wait" => Call::Wait {
-            tab,
-            text: text(args, "text"),
-            gone: text(args, "gone"),
-            ms: args
-                .get("ms")
-                .and_then(Value::as_u64)
-                .map(|ms| ms.min(30_000)),
-        },
+        "browser_wait" => {
+            let said = |key: &str| text(args, key).filter(|t| !t.trim().is_empty());
+            let (come, go) = (said("text"), said("gone"));
+            if come.is_some() && go.is_some() {
+                return Err(format!(
+                    "give either 'text' or 'gone', not both. {}",
+                    takes("browser_wait")
+                ));
+            }
+            Call::Wait {
+                tab,
+                text: come,
+                gone: go,
+                ms: args
+                    .get("ms")
+                    .and_then(Value::as_u64)
+                    .map(|ms| ms.min(30_000)),
+            }
+        }
         "browser_logs" => match need(args, "kind")?.as_str() {
             "console" => Call::Console { tab },
             "network" => Call::Network { tab },
@@ -667,6 +683,33 @@ mod tests {
         assert!(word.contains("console | network"), "{word}");
         let still = to_call("browser_scroll", &json!({"tab": "1"}), "1".into()).unwrap_err();
         assert!(still.contains("'dy' or 'dx' is needed"), "{still}");
+    }
+
+    /// `gone` is the text that must go. Taken for a yes or no it would be
+    /// waited for as the word "true", or not at all beside `text`.
+    #[test]
+    fn a_wait_takes_the_text_that_must_go() {
+        let guess = json!({"text": "Loading", "gone": true});
+        let refused = checked("browser_wait", &guess, false).unwrap_err();
+        assert!(
+            refused.contains("gone (string): Text that must go"),
+            "{refused}"
+        );
+        let both = json!({"text": "Done", "gone": "Loading"});
+        let both = checked("browser_wait", &both, false).unwrap();
+        let refused = to_call("browser_wait", &both, "1".into()).unwrap_err();
+        assert!(refused.contains("not both"), "{refused}");
+        let one = json!({"text": "", "gone": "Loading", "ms": "5000"});
+        let one = checked("browser_wait", &one, false).unwrap();
+        assert_eq!(
+            to_call("browser_wait", &one, "1".into()).unwrap(),
+            Call::Wait {
+                tab: "1".into(),
+                text: None,
+                gone: Some("Loading".into()),
+                ms: Some(5000),
+            }
+        );
     }
 
     #[test]

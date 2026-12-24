@@ -680,7 +680,7 @@ fn compact_bot_tools(mut tools: Vec<Value>) -> (Vec<Value>, bool) {
     for tool in &mut tools {
         let name = tool["name"].as_str().unwrap_or("");
         if crate::bots::mcp::SHORT_TOOLS.contains(&name) {
-            *tool = in_short(tool, 80);
+            *tool = in_short(tool, 100);
             compressed_any = true;
         }
     }
@@ -1258,7 +1258,7 @@ mod tests {
     /// model request, as chars / 4 of the JSON the server sends. The numbers
     /// in docs/prompt-budget.md come from here (`cargo test -p
     /// openremote-daemon --lib what_a_chat_pays -- --nocapture`); the bounds
-    /// keep them from creeping back up.
+    /// keep them from creeping back up, with about 2 percent of room.
     #[test]
     fn what_a_chat_pays_per_request() {
         // `staged`: None for tools counted on top of a list.
@@ -1371,16 +1371,16 @@ mod tests {
             "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
-        assert!(unstaged <= 1_410, "{unstaged}");
-        assert!(plain <= 550, "{plain}");
-        assert!(browsing <= 2_060, "{browsing}");
-        assert!(lead <= 550, "{lead}");
-        assert!(worker <= 290, "{worker}");
-        assert!(worker_sideways <= 620, "{worker_sideways}");
-        assert!(bot_session <= 1_510, "{bot_session}");
-        assert!(compact_plugins_32 <= 1_860, "{compact_plugins_32}");
-        assert!(on_demand <= 1_255, "{on_demand}");
-        assert!(on_demand_all <= 2_760, "{on_demand_all}");
+        assert!(unstaged <= 1_433, "{unstaged}");
+        assert!(plain <= 558, "{plain}");
+        assert!(browsing <= 2_105, "{browsing}");
+        assert!(lead <= 558, "{lead}");
+        assert!(worker <= 292, "{worker}");
+        assert!(worker_sideways <= 625, "{worker_sideways}");
+        assert!(bot_session <= 1_545, "{bot_session}");
+        assert!(compact_plugins_32 <= 1_890, "{compact_plugins_32}");
+        assert!(on_demand <= 1_270, "{on_demand}");
+        assert!(on_demand_all <= 2_816, "{on_demand_all}");
     }
 
     #[test]
@@ -1719,6 +1719,16 @@ mod tests {
             let about = tool["description"].as_str().unwrap();
             assert!(!about.contains("..."), "{about}");
         }
+        // What the names alone would get wrong is said in it.
+        for (name, part) in [
+            ("browser_wait", "for gone to go"),
+            ("browser_type", "clear false adds to it"),
+            ("browser_logs", "New console messages"),
+        ] {
+            let tool = compact.iter().find(|t| t["name"] == name).unwrap();
+            let about = tool["description"].as_str().unwrap();
+            assert!(about.contains(part), "{about}");
+        }
         let snap = compact
             .iter()
             .find(|t| t["name"] == "browser_snapshot")
@@ -1849,6 +1859,8 @@ mod tests {
                 .ends_with("(artifact_id, if_version, edits: [{old_text, new_text}])")
         );
         assert!(about("artifact_create").contains("kind: document|slides|"));
+        // Without the owner's words a fact they asked for waits for a review.
+        assert!(about("manage_memory").contains("unless user_message quotes their request"));
         assert!(!compact_bot_tools(Vec::new()).1);
     }
 }
