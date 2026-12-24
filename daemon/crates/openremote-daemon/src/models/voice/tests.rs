@@ -94,6 +94,8 @@ fn connect(app: &App, id: &str, base: &str) {
         ],
         apps: Default::default(),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: 0,
         updated_at: 0,
     };

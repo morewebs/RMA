@@ -298,6 +298,37 @@ struct Place {
 }
 
 impl<'a> Checker<'a> {
+    fn new(http: &'a Http, check: &'a Check, target: &Target, kind: EndpointAuthKind) -> Self {
+        Self {
+            http,
+            check,
+            auth: Auth {
+                kind,
+                key: target.key.clone(),
+                open: target.auth_kind.is_none(),
+            },
+            list: target.list.clone(),
+        }
+    }
+
+    /// The models a saved server lists, without a message to any of them.
+    pub async fn models(
+        http: &'a Http,
+        saved: &Connection,
+        target: Target,
+    ) -> Option<Vec<ConnectionModel>> {
+        let check = Check::new(None);
+        let mut checker = Checker::new(http, &check, &target, saved.auth_kind);
+        let mut models = checker.find(&target).await.ok()?.models;
+        keep_what_is_known(&mut models, saved);
+        if let Some(id) = &saved.default_model {
+            if !models.iter().any(|model| model.id == *id) {
+                models.push(listing::unlisted(id));
+            }
+        }
+        Some(models)
+    }
+
     pub async fn server(http: &'a Http, check: &'a Check, target: Target) -> Outcome {
         let kind = match (&target.key, target.auth_kind) {
             (None, _) => EndpointAuthKind::None,
@@ -309,16 +340,7 @@ impl<'a> Checker<'a> {
                     .unwrap_or(EndpointAuthKind::Bearer)
             }
         };
-        let mut checker = Self {
-            http,
-            check,
-            auth: Auth {
-                kind,
-                key: target.key.clone(),
-                open: target.auth_kind.is_none(),
-            },
-            list: target.list.clone(),
-        };
+        let mut checker = Self::new(http, check, &target, kind);
         let mut connection = target.saved.clone().unwrap_or_else(|| Connection {
             id: String::new(),
             name: String::new(),
@@ -335,6 +357,8 @@ impl<'a> Checker<'a> {
             models: Vec::new(),
             apps: BTreeMap::new(),
             last_check: None,
+            tool_formats: Vec::new(),
+            address_from_peer: false,
             created_at: 0,
             updated_at: 0,
         });
@@ -409,10 +433,28 @@ impl<'a> Checker<'a> {
                 used.tools = Some(replies.values().any(|used_tool| *used_tool));
             }
         }
+        let tools: Vec<WireFormat> = replies
+            .iter()
+            .filter(|(_, used_tool)| **used_tool)
+            .map(|(format, _)| *format)
+            .collect();
+        if let Some(failure) = &failure {
+            if tools.is_empty() && worked_before(connection, &replies) {
+                // One model that fails says nothing about the server's others,
+                // which chats may be running on. A refused key does.
+                connection.formats.retain(|format| is_chat(*format));
+                connection.formats.extend(voice);
+                if failure.step == KEY {
+                    super::fail_apps(&mut connection.apps, false);
+                }
+                return Err(failure.clone());
+            }
+        }
         let mut answered: Vec<WireFormat> = replies.keys().copied().collect();
         // An App that speaks several takes the first, so tools count most.
-        answered.sort_by_key(|format| replies.get(format) != Some(&true));
+        answered.sort_by_key(|format| !tools.contains(format));
         answered.extend(voice);
+        connection.tool_formats = tools;
         self.settle(connection, &root, place.listed_at, answered, &replies);
         failure.map_or(Ok(()), Err)
     }
@@ -714,6 +756,20 @@ impl Trouble {
             Self::Said(error) => error.message.clone(),
         }
     }
+}
+
+fn is_chat(format: WireFormat) -> bool {
+    !matches!(format, WireFormat::Transcribe | WireFormat::Speech)
+}
+
+/// Whether an earlier check showed more of a saved server than this one did.
+fn worked_before(connection: &Connection, replies: &Replies) -> bool {
+    let formats = if replies.is_empty() {
+        &connection.formats
+    } else {
+        &connection.tool_formats
+    };
+    !connection.id.is_empty() && formats.iter().any(|format| is_chat(*format))
 }
 
 /// The model to test: the picked one, the connection's own, one that worked

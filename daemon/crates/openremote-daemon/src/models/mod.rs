@@ -1,9 +1,9 @@
 //! Model connections on this machine: checking them, listing them, and the
 //! ChatGPT plans that appear among them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use openremote_cloud::https::Http;
@@ -45,6 +45,8 @@ pub(crate) struct Models {
     checks: Arc<check::Checks>,
     pub(crate) sharing: Arc<sharing::Sharing>,
     plans: plans::Listed,
+    /// When a server whose models nobody listed yet may be asked again.
+    unchecked: StdMutex<HashMap<String, i64>>,
     /// One change at a time, so a repeated request finds the receipt of the
     /// first.
     changes: tokio::sync::Mutex<()>,
@@ -57,6 +59,7 @@ impl Models {
             checks: Arc::default(),
             sharing: Arc::new(sharing::Sharing::open(data_dir)),
             plans: plans::Listed::default(),
+            unchecked: StdMutex::default(),
             changes: tokio::sync::Mutex::default(),
         }
     }

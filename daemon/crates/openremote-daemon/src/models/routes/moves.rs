@@ -180,6 +180,8 @@ fn connection(name: String, kept: &Kept) -> Connection {
         models,
         apps: Default::default(),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: 0,
         updated_at: 0,
     };

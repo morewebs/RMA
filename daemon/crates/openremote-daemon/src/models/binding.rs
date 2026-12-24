@@ -4,8 +4,8 @@
 
 use openremote_core::address::ApiRoot;
 use openremote_core::{
-    AppState, Connection, ConnectionKind, ConnectionModel, EndpointAuthKind, EndpointSecret,
-    ModelType, WireFormat,
+    Connection, ConnectionKind, ConnectionModel, EndpointAuthKind, EndpointSecret, ModelType,
+    WireFormat,
 };
 use openremote_gateway::server::{Access, Grant, Speaks};
 use openremote_gateway::wire::ModelLimits;
@@ -58,10 +58,6 @@ pub(crate) fn route(app: &str, connection: &Connection) -> Result<Route, String>
         .copied()
         .filter(|format| CHAT_FORMATS.contains(format))
         .collect();
-    let translated = connection
-        .apps
-        .get(app)
-        .is_some_and(|used| used.state == AppState::Translated);
     let direct = |wire| {
         Ok(Route {
             wire,
@@ -116,6 +112,13 @@ pub(crate) fn route(app: &str, connection: &Connection) -> Result<Route, String>
         }
         _ => return direct(offers.first().copied().unwrap_or(WireFormat::Chat)),
     };
+    // The App's own format, unless tools are known to work only in another one.
+    let tools = &connection.tool_formats;
+    let translated = !tools.contains(&own)
+        && tools.iter().any(|format| match format {
+            WireFormat::Responses => own == WireFormat::Messages,
+            format => *format == WireFormat::Chat,
+        });
     // Nothing is known about a server nobody could check: try the App's own.
     if offers.is_empty() || (offers.contains(&own) && !translated) {
         return direct(own);
@@ -250,7 +253,6 @@ pub(crate) fn server_target(
 mod tests {
     use std::collections::BTreeMap;
 
-    use openremote_core::AppUse;
     use openremote_gateway::server::{Finding, Gateway, Upstreams};
 
     use super::*;
@@ -272,6 +274,8 @@ mod tests {
             models: vec![super::super::listing::unlisted("coder")],
             apps: BTreeMap::new(),
             last_check: None,
+            tool_formats: Vec::new(),
+            address_from_peer: false,
             created_at: 0,
             updated_at: 0,
         }
@@ -321,14 +325,13 @@ mod tests {
     #[test]
     fn a_format_whose_tools_failed_is_left_for_one_that_works() {
         let mut both = server(&[WireFormat::Chat, WireFormat::Messages]);
-        both.apps.insert(
-            "claude".into(),
-            AppUse {
-                state: AppState::Translated,
-                ..AppUse::default()
-            },
-        );
+        both.tool_formats = vec![WireFormat::Chat];
         assert_eq!(route("claude", &both).unwrap().through, Some(Speaks::Chat));
+        // A later check that found the server off does not change the way.
+        super::super::fail_apps(&mut both.apps, true);
+        assert_eq!(route("claude", &both).unwrap().through, Some(Speaks::Chat));
+        both.tool_formats.push(WireFormat::Messages);
+        assert_eq!(route("claude", &both).unwrap().through, None);
     }
 
     #[tokio::test]

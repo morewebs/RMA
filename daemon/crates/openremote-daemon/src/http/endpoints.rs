@@ -61,6 +61,7 @@ pub(super) fn default_true() -> bool {
 /// the answer - only the metadata view.
 pub(super) async fn save_model_endpoint(
     State(app): State<Arc<App>>,
+    peer: Option<axum::Extension<super::PeerRequest>>,
     Json(body): Json<SaveEndpointBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
@@ -106,7 +107,19 @@ pub(super) async fn save_model_endpoint(
             created_at,
             updated_at: openremote_core::now_ms(),
         };
-        store.put_model_endpoint(entry).map(|saved| saved.view())
+        let goes_to = |store: &openremote_core::Store, id: &str| {
+            let connection = store.connection(id).ok()?;
+            Some((connection.base_url.clone(), connection.models_path.clone()))
+        };
+        let before = goes_to(&store, &entry.id);
+        store.put_model_endpoint(entry).and_then(|saved| {
+            // An address from another device is not tested for that device
+            // before somebody tests it here (`models/routes.rs`, `begin`).
+            if goes_to(&store, &saved.id) != before {
+                store.hold_address(&saved.id, peer.is_some())?;
+            }
+            Ok(saved.view())
+        })
     };
     match outcome {
         Ok(view) => {
@@ -467,5 +480,35 @@ pub(super) async fn post_session_endpoint(
             app.supervisor.record_receipt(receipt.clone());
             supervisor_error(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_address_is_held_only_when_another_device_changed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::models::routes::tests::app(dir.path());
+        let save = async |peer: bool, request: &str, address: &str, name: &str| {
+            let body = json!({
+                "request_id": request, "id": "e-1", "harness": "claude", "name": name,
+                "base_url": address, "auth_kind": "none",
+            });
+            let peer = peer.then_some(axum::Extension(crate::http::PeerRequest));
+            let body = Json(serde_json::from_value(body).unwrap());
+            let answer = save_model_endpoint(State(Arc::clone(&app)), peer, body).await;
+            assert_eq!(answer.status(), StatusCode::CREATED);
+            crate::supervisor::lock_recovering(&app.store)
+                .connection("e-1")
+                .unwrap()
+                .address_from_peer
+        };
+        assert!(!save(false, "1", "http://127.0.0.1:9", "One").await);
+        assert!(!save(true, "2", "http://127.0.0.1:9", "Two").await);
+        assert!(save(true, "3", "http://127.0.0.1:8", "Two").await);
+        assert!(save(false, "4", "http://127.0.0.1:8", "Three").await);
+        assert!(!save(false, "5", "http://127.0.0.1:7", "Three").await);
     }
 }

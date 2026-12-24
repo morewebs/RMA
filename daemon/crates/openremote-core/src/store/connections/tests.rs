@@ -62,6 +62,8 @@ fn server(id: &str, name: &str, apps: &[&str]) -> Connection {
             })
             .collect(),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: 0,
         updated_at: 0,
     }
@@ -238,6 +240,56 @@ fn a_key_that_cannot_be_protected_leaves_the_old_record_and_moves_later() {
     let store = Store::open(dir.clone()).unwrap();
     assert_eq!(state_json(&dir)["model_endpoints"], json!({}));
     assert_eq!(saved_key(&store, "e-1").as_deref(), Some(KEY));
+}
+
+#[test]
+fn a_moved_key_leaves_the_backups_too() {
+    let dir = old_data(
+        &[old_endpoint("e-1", "claude", "One", true)],
+        &[],
+        // An older schema makes the upgrade keep its own copy.
+        &[("schema_version", json!(0))],
+    );
+    fs::copy(dir.join("state.json"), dir.join("state.json.bak")).unwrap();
+    fs::write(dir.join("state.json.bak-v0-1"), "not json").unwrap();
+    // While the key can't be sealed, the copy of its only record keeps it.
+    fs::write(dir.join("connections"), b"in the way").unwrap();
+    let store = Store::open(dir.clone()).unwrap();
+    let bak = || fs::read_to_string(dir.join("state.json.bak")).unwrap();
+    assert!(bak().contains(KEY));
+    // A new backup never holds one.
+    store.backup_state().unwrap();
+    assert!(bak().contains("e-1") && !bak().contains(KEY));
+    drop(store);
+
+    fs::remove_file(dir.join("connections")).unwrap();
+    let store = Store::open(dir.clone()).unwrap();
+    assert_eq!(saved_key(&store, "e-1").as_deref(), Some(KEY));
+    let mut copies = 0;
+    for file in fs::read_dir(&dir).unwrap().flatten() {
+        if file.file_name().to_string_lossy().starts_with("state.json") {
+            copies += 1;
+            let raw = fs::read_to_string(file.path()).unwrap();
+            assert!(!raw.contains(KEY), "{:?}", file.file_name());
+        }
+    }
+    assert!(copies >= 4, "the upgrade kept a copy of its own");
+}
+
+#[test]
+fn an_address_from_another_device_is_held_until_released() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    store
+        .put_connection(server("c-1", "One", &[]), None)
+        .unwrap();
+    store.hold_address("c-1", true).unwrap();
+    drop(store);
+    let mut store = Store::open(dir).unwrap();
+    assert!(store.connection("c-1").unwrap().address_from_peer);
+    store.hold_address("c-1", false).unwrap();
+    assert!(!store.connection("c-1").unwrap().address_from_peer);
+    assert!(store.hold_address("gone", true).is_err());
 }
 
 #[test]

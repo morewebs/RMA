@@ -1,8 +1,8 @@
 //! `/connections` and `/model-defaults`.
 //!
 //! Another of the user's devices may see and change the servers connected
-//! here. It cannot make this computer try an address, and ChatGPT connections
-//! do not exist for it.
+//! here. It cannot have an address tested that nobody tested on this computer,
+//! and ChatGPT connections do not exist for it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -30,6 +30,9 @@ use crate::http::PeerRequest;
 use crate::supervisor::{SupervisorError, lock_recovering};
 
 mod moves;
+
+/// How long a server that did not list its models is left alone.
+const LIST_RETRY_MS: i64 = 60 * 1000;
 
 type Peer = Option<Extension<PeerRequest>>;
 type Body = Result<Json<Value>, JsonRejection>;
@@ -159,6 +162,7 @@ fn put(app: &App, connection: Connection, key: Option<EndpointSecret>) -> Answer
 
 async fn list(State(app): State<Arc<App>>, peer: Peer) -> Response {
     let peer = peer.is_some();
+    list_unchecked(&app);
     let mut accounts = None;
     if !peer {
         plans::sync(&app);
@@ -278,6 +282,32 @@ fn begin(app: &Arc<App>, peer: bool, body: Body) -> Answer<String> {
         app.models.checks.start(check, work);
         return Ok(check_id);
     }
+    if saved.address_from_peer {
+        if peer {
+            return Err(Refusal(
+                StatusCode::FORBIDDEN,
+                "This address was entered on another device. Test it once on the computer that will use it."
+                    .to_string(),
+            ));
+        }
+        lock_recovering(&app.store).hold_address(&id, false)?;
+    }
+    // A key that is only being tried says nothing about the saved one.
+    let record = given.is_none();
+    let key = match given {
+        Some(key) => Some(key),
+        None => lock_recovering(&app.store).connection_key(&id)?,
+    };
+    let target = Target {
+        model,
+        auth_kind: body.auth_kind,
+        ..saved_target(saved, key)?
+    };
+    Ok(launch(app, target, record))
+}
+
+/// A saved server as something to check.
+fn saved_target(saved: Connection, key: Option<EndpointSecret>) -> Answer<Target> {
     let base = saved.base_url.clone().unwrap_or_default();
     let wrong = |error: address::AddressError| Refusal::conflict(error.to_string());
     let mut roots = vec![ApiRoot::saved(&base).map_err(wrong)?];
@@ -292,21 +322,68 @@ fn begin(app: &Arc<App>, peer: bool, body: Body) -> Answer<String> {
         .map(|path| address::models_url(&base, Some(path)))
         .transpose()
         .map_err(wrong)?;
-    // A key that is only being tried says nothing about the saved one.
-    let record = given.is_none();
-    let key = match given {
-        Some(key) => Some(key),
-        None => lock_recovering(&app.store).connection_key(&id)?,
-    };
-    let target = Target {
+    Ok(Target {
         roots,
         list,
-        auth_kind: body.auth_kind,
+        auth_kind: Some(saved.auth_kind),
         key,
-        model,
+        model: None,
         saved: Some(saved),
-    };
-    Ok(launch(app, target, record))
+    })
+}
+
+/// Lists the models of servers nobody checked since they came over from an
+/// older RMA, which asked them each time instead of keeping their list. It
+/// reads the list only. No model gets a message.
+fn list_unchecked(app: &Arc<App>) {
+    let waiting: Vec<Connection> = lock_recovering(&app.store)
+        .connections()
+        .into_iter()
+        .filter(|connection| is_unchecked(connection))
+        .cloned()
+        .collect();
+    for saved in waiting {
+        let now = openremote_core::now_ms();
+        {
+            let mut asked = lock_recovering(&app.models.unchecked);
+            if asked.get(&saved.id).is_some_and(|next| now < *next) {
+                continue;
+            }
+            asked.insert(saved.id.clone(), now + LIST_RETRY_MS);
+        }
+        let Ok(key) = lock_recovering(&app.store).connection_key(&saved.id) else {
+            continue;
+        };
+        let Ok(target) = saved_target(saved.clone(), key) else {
+            continue;
+        };
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            let Some(models) = Checker::models(&app.models.http, &saved, target).await else {
+                return;
+            };
+            // Once is enough, even where the list held nothing new.
+            lock_recovering(&app.models.unchecked).insert(saved.id.clone(), i64::MAX);
+            plans::change(&app, &saved.id, |now| {
+                if now.base_url == saved.base_url && is_unchecked(now) {
+                    now.models = models;
+                }
+            });
+        });
+    }
+}
+
+/// Whether RMA knows no more of a server's models than the name it was given.
+fn is_unchecked(connection: &Connection) -> bool {
+    let given = connection.default_model.as_deref();
+    connection.kind == ConnectionKind::Server
+        && connection.enabled
+        && connection.last_check.is_none()
+        && !connection.address_from_peer
+        && connection
+            .models
+            .iter()
+            .all(|model| Some(model.id.as_str()) == given)
 }
 
 fn launch(app: &Arc<App>, target: Target, record: bool) -> String {
@@ -366,6 +443,7 @@ fn settle(app: &App, before: &Connection, outcome: &Outcome) {
         }
     }
     now.formats = result.formats.clone();
+    now.tool_formats = result.tool_formats.clone();
     now.base_url = result.base_url.clone();
     now.models_path = result.models_path.clone();
     now.last_check = result.last_check.clone();
@@ -674,4 +752,4 @@ async fn set_default(State(app): State<Arc<App>>, body: Body) -> Response {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

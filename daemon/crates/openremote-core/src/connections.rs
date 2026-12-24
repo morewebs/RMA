@@ -137,6 +137,15 @@ pub struct Connection {
     pub apps: BTreeMap<String, AppUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_check: Option<LastCheck>,
+    /// The formats a model last used a tool in. An App whose own format is not
+    /// among them goes through RMA. A check that never got as far as the tools
+    /// leaves this as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_formats: Vec<WireFormat>,
+    /// Another device entered the address, and nobody has tested it on this
+    /// computer yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub address_from_peer: bool,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -326,6 +335,8 @@ mod tests {
             }],
             apps: BTreeMap::from([("claude".into(), AppUse::default())]),
             last_check: None,
+            tool_formats: Vec::new(),
+            address_from_peer: false,
             created_at: 1,
             updated_at: 2,
         };

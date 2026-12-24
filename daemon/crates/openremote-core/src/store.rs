@@ -337,8 +337,11 @@ impl Store {
 
     /// Write an atomic owner-only backup copy (`state.json.bak`) beside `state.json`.
     pub fn backup_state(&self) -> Result<PathBuf, StoreError> {
-        let json = serde_json::to_string_pretty(&self.state)
-            .map_err(|e| StoreError::BadState(e.to_string()))?;
+        let bad = |e: serde_json::Error| StoreError::BadState(e.to_string());
+        let mut state = serde_json::to_value(&self.state).map_err(bad)?;
+        // A key that still waits in state.json to be sealed stays only there.
+        connections::drop_keys(&mut state, |_| false);
+        let json = serde_json::to_string_pretty(&state).map_err(bad)?;
         let path = self.dir.join("state.json.bak");
         crate::fsx::write_private(&path, json.as_bytes())?;
         self.backup_connections()?;

@@ -112,6 +112,10 @@ async fn answer(
         let error = json!({"error": {"message": "model is required"}});
         return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
     }
+    if body["model"] == "broken" {
+        let error = json!({"error": {"message": "this model could not be loaded"}});
+        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(error)).into_response();
+    }
     let asks_tool = body["tools"].is_array();
     if asks_tool && kind.tools == Tools::Refused {
         let error = json!({"error": {"message": "this model does not support tools"}});
@@ -424,6 +428,51 @@ async fn a_connection_is_saved_once_changed_and_removed() {
         listed.body["chatgpt_sharing"],
         json!({"on": true, "reason": null})
     );
+}
+
+#[tokio::test]
+async fn one_failing_model_leaves_what_is_known_of_its_server() {
+    let daemon = start_daemon(&[]).await;
+    let (address, _) = server(Kind {
+        models: &["qwen-coder", "broken"],
+        ..PLAIN
+    })
+    .await;
+    let (id, _) = check(&daemon, json!({"address": address})).await;
+    let saved = save(&daemon, "s", &id, "Office", json!({})).await;
+    assert_eq!(saved.body["apps"]["claude"]["state"], "translated");
+    let body = json!({"connection_id": saved.body["id"], "model": "broken"});
+    let (_, answer) = check(&daemon, body).await;
+    assert_eq!(failed(&answer), Some("reply"), "{answer}");
+    let now = &answer["draft"];
+    assert_eq!(now["formats"], json!(["chat"]));
+    assert_eq!(now["apps"], saved.body["apps"]);
+    assert_eq!(now["last_check"]["failed_step"], "reply");
+    assert_eq!(now["models"][0]["tested"], true);
+    assert_eq!(now["models"][1]["tested"], false);
+}
+
+#[tokio::test]
+async fn an_older_endpoint_lists_its_models_without_a_test() {
+    let daemon = start_daemon(&[]).await;
+    let (address, seen) = server(PLAIN).await;
+    let body = json!({"request_id": "1", "id": "e-1", "harness": "claude", "name": "Office",
+        "base_url": format!("http://{address}"), "auth_kind": "none"});
+    let made = call(&daemon, "POST", "/model-endpoints", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    for _ in 0..100 {
+        let listed = call(&daemon, "GET", "/connections", None).await;
+        let entry = &listed.body["connections"][0];
+        if entry["models"].as_array().is_some_and(|m| m.len() == 2) {
+            assert!(entry.get("last_check").is_none(), "{entry}");
+            assert_eq!(entry["apps"]["claude"]["state"], "untested");
+            let seen = seen.lock().unwrap();
+            assert!(seen.iter().all(|(path, _)| path.ends_with("/models")));
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the models were never listed");
 }
 
 #[tokio::test]

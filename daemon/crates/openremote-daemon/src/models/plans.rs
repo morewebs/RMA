@@ -130,13 +130,15 @@ fn connection(id: &str, label: &str) -> Connection {
             },
         )]),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: 0,
         updated_at: 0,
     }
 }
 
 /// Changes the record, if it is still there.
-fn change(app: &App, id: &str, edit: impl FnOnce(&mut Connection)) {
+pub(super) fn change(app: &App, id: &str, edit: impl FnOnce(&mut Connection)) {
     let saved = {
         let mut store = lock_recovering(&app.store);
         let Ok(mut connection) = store.connection(id).cloned() else {
@@ -147,7 +149,7 @@ fn change(app: &App, id: &str, edit: impl FnOnce(&mut Connection)) {
     };
     match saved {
         Ok(_) => app.notify_data_changed("connections", None),
-        Err(e) => eprintln!("warning: a ChatGPT connection could not be saved: {e}"),
+        Err(e) => eprintln!("warning: a model connection could not be saved: {e}"),
     }
 }
 

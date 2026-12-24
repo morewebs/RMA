@@ -107,13 +107,13 @@ sessions.
 | `POST /projects` | Machine | add or update a project entry (store metadata only) | point a project at a folder that is not an absolute existing directory |
 | `DELETE /projects/{id}` | Machine | delete a project entry | delete the folder on disk |
 | `GET /model-endpoints` | Machine | list custom model endpoints: names, harnesses, base URLs, model ids | see their API keys: the store hands metadata only (`http.rs`, `list_model_endpoints`) |
-| `POST /model-endpoints` | Machine | add or update a custom model endpoint on this machine | read back stored API keys, or point a saved key at another address without entering it again |
+| `POST /model-endpoints` | Machine | add or update a custom model endpoint on this machine, at any address. Its model list can then be read (below) and chats can run on it | read back stored API keys, point a saved key at another address without entering it again, or have the new address checked (`POST /connections/checks`) before it was tested on this computer |
 | `POST /model-endpoints/default` | Machine | set or clear the default custom model endpoint for a harness on this machine | invent an endpoint that does not exist |
 | `DELETE /model-endpoints/{id}` | Machine | delete a custom model endpoint on this machine | affect chats on other machines |
 | `POST /model-endpoints/{id}/enabled` | Machine | enable or disable a custom model endpoint on this machine | read stored API keys |
 | `GET /model-endpoints/{id}/models` | Machine | make this machine fetch the endpoint's live model list (a network call with the stored key, the key is not returned) | read the key, or use it against another address |
 | `GET /connections` | Machine | list the model servers connected here: name, address, Apps, model ids, last check | see that a ChatGPT plan is connected, or read a key |
-| `POST /connections/checks` | Machine | make this machine check a server that is already connected, which can send up to two short test messages to it | name an address, or check a ChatGPT plan (`models/routes.rs`, `begin`) |
+| `POST /connections/checks` | Machine | make this machine check a server that is already connected, which can send up to two short test messages to it, and read what the server answered | name an address, check one that another device entered before it was tested on this computer (403), or check a ChatGPT plan (`models/routes.rs`, `begin`) |
 | `GET /connections/checks/{id}` | Machine | follow a check of a connected server | follow the check of a server being added on this computer (404) |
 | `PATCH /connections/{id}` | Machine | rename a connected server, turn it on or off here or for one App, make it an App's default, or correct a model's type | change its address, or touch a ChatGPT plan (404) |
 | `POST /connections/{id}/key` | Machine | replace a connected server's key | read the saved key, or send it to another address |

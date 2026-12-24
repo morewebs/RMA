@@ -168,6 +168,8 @@ fn from_endpoint(entry: &ModelEndpoint) -> Connection {
             },
         )]),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: entry.created_at,
         updated_at: entry.updated_at,
     }
@@ -281,6 +283,19 @@ impl Store {
             )));
         }
         self.write_connection(connection, key)
+    }
+
+    /// Records whether the connection's address waits for a test on this
+    /// computer, because another device entered it.
+    pub fn hold_address(&mut self, id: &str, held: bool) -> Result<(), StoreError> {
+        if self.connection(id)?.address_from_peer == held {
+            return Ok(());
+        }
+        let mut next = self.connections.clone();
+        if let Some(connection) = next.connections.get_mut(id) {
+            connection.address_from_peer = held;
+        }
+        self.save_connections(next)
     }
 
     fn write_connection(
@@ -710,6 +725,7 @@ impl Store {
                 let mut next = old.clone();
                 if next.base_url.as_deref() != Some(entry.base_url.as_str()) {
                     next.formats.clear();
+                    next.tool_formats.clear();
                     next.models.clear();
                     next.last_check = None;
                     for used in next.apps.values_mut() {
@@ -891,6 +907,7 @@ impl Store {
         for id in &moved {
             self.state.model_endpoints.remove(id);
         }
+        self.forget_keys_in_backups();
         Ok(changed || !moved.is_empty())
     }
 
@@ -939,6 +956,37 @@ impl Store {
         Ok(())
     }
 
+    /// Take the keys that are sealed now out of the copies of `state.json` that
+    /// were made while it still held them.
+    fn forget_keys_in_backups(&self) {
+        let Ok(files) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for file in files.flatten() {
+            let name = file.file_name();
+            if !name.to_string_lossy().starts_with("state.json.bak") {
+                continue;
+            }
+            let path = file.path();
+            let cleaned = fs::read(&path).and_then(|raw| {
+                // One that does not parse is no copy RMA could use or clean.
+                let mut state = serde_json::from_slice(&raw).unwrap_or_default();
+                let waiting = |id: &str| self.state.model_endpoints.contains_key(id);
+                if !drop_keys(&mut state, waiting) {
+                    return Ok(());
+                }
+                let json = serde_json::to_vec_pretty(&state)?;
+                crate::fsx::write_private(&path, &json)
+            });
+            if let Err(e) = cleaned {
+                eprintln!(
+                    "warning: {} may still hold a model key in plain text: {e}",
+                    path.display()
+                );
+            }
+        }
+    }
+
     fn key_path(&self, id: &str) -> PathBuf {
         self.dir.join("connections").join(key_file_name(id))
     }
@@ -964,6 +1012,25 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Remove the endpoint keys from a `state.json` value, except those `keep`
+/// names. Whether there were any.
+pub(super) fn drop_keys(state: &mut serde_json::Value, keep: impl Fn(&str) -> bool) -> bool {
+    let Some(entries) = state
+        .get_mut("model_endpoints")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    let mut dropped = false;
+    for (id, entry) in entries {
+        if !keep(id) {
+            let fields = entry.as_object_mut();
+            dropped |= fields.is_some_and(|fields| fields.remove("key").is_some());
+        }
+    }
+    dropped
 }
 
 fn remove_if_there(path: &Path) -> Result<(), StoreError> {

@@ -4,7 +4,7 @@ use axum::http::Request;
 use openremote_core::{AppUse, WireFormat};
 use tower::ServiceExt;
 
-pub(in crate::models) fn app(dir: &std::path::Path) -> Arc<App> {
+pub(crate) fn app(dir: &std::path::Path) -> Arc<App> {
     let store = Arc::new(std::sync::Mutex::new(
         openremote_core::Store::open(dir.to_path_buf()).unwrap(),
     ));
@@ -52,6 +52,8 @@ fn put(app: &App, id: &str, kind: ConnectionKind) {
             },
         )]),
         last_check: None,
+        tool_formats: Vec::new(),
+        address_from_peer: false,
         created_at: 0,
         updated_at: 0,
     };
@@ -146,6 +148,32 @@ async fn another_device_sees_servers_but_no_chatgpt_and_tries_no_address() {
     // A server can be managed from another device.
     let off = json!({"request_id": "p4", "enabled": false});
     let (status, _) = ask(&app, true, "PATCH", "/connections/server", off).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_address_from_another_device_is_tested_here_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app(dir.path());
+    put(&app, "server", ConnectionKind::Server);
+    let held = || {
+        lock_recovering(&app.store)
+            .connection("server")
+            .unwrap()
+            .address_from_peer
+    };
+    lock_recovering(&app.store)
+        .hold_address("server", true)
+        .unwrap();
+    let path = "/connections/checks";
+    let body = json!({"connection_id": "server"});
+    let (status, answer) = ask(&app, true, "POST", path, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(held());
+    let (status, _) = ask(&app, false, "POST", path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!held());
+    let (status, _) = ask(&app, true, "POST", path, body).await;
     assert_eq!(status, StatusCode::OK);
 }
 
