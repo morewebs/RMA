@@ -126,6 +126,11 @@ export default function PickerMenu({
   useBack(true, onClose)
   useDialog(panelRef, onClose, { open: actions && phone, esc: false })
 
+  // The newest onClose, without starting the effect below again: a chat that is
+  // replying renders all the time, and each run would pull the focus back to
+  // the search field, away from a question the menu is asking.
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
   useEffect(() => {
     // On a phone the keyboard would cover the list it's searching; the
     // search field is a tap away.
@@ -144,14 +149,15 @@ export default function PickerMenu({
       // press, so clicking the backdrop to dismiss this menu also closed the dialog
       // that hosted it. The menu takes the press and stops it here.
       e.stopPropagation()
-      onClose()
+      closeRef.current()
     }
     window.addEventListener('mousedown', close, true)
     return () => {
       window.removeEventListener('mousedown', close, true)
       if (returnTo?.isConnected) returnTo.focus?.({ preventScroll: true })
     }
-  }, [onClose])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     // With nothing selected a folding list starts on its first row, not on

@@ -49,6 +49,7 @@ import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
 import QuestionCard from './QuestionCard.jsx'
 import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
+import PickerAsk from './PickerAsk.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon from './PermissionIcon.jsx'
@@ -958,7 +959,8 @@ export default function ChatView({
   const appSwitch = appSwitchAvailability({
     reachable: canRefresh,
     supported: appsOnExecutor?.chat_app_switch === true,
-    busy: busy || savingPermission || turnOpen || Boolean(pendingDecision) || questions.length > 0,
+    busy: busy || savingPermission,
+    working: turnOpen || Boolean(pendingDecision) || questions.length > 0,
     queued: queue.length > 0,
   })
   // Only the executor's App row can decide what its driver carries.
@@ -990,7 +992,7 @@ export default function ChatView({
   const canChange = planAccount
     ? { model: true, effort: false, fast: false }
     : chat.running
-    ? live
+    ? { ...live, model: true }
     : { model: true, effort: true, fast: Boolean(harness?.fast_supported) }
   // The connections on the machine that runs this chat. A paired phone, a chat
   // on an App account and a machine whose RMA is too old have none here, and
@@ -1142,9 +1144,10 @@ export default function ChatView({
         app: chat.harness, appName: harnessText, sharing, inChat: true,
       }) : null
       if (typed?.problem) throw consoleError(typed.problem)
-      if (typed && connections && connectionOf(typed.source) !== sourceId) {
-        // Another source restarts the App and gets the whole conversation, so
-        // a typed one is asked about like a picked one.
+      if (typed && (modelStopsReply || (connections && connectionOf(typed.source) !== sourceId))) {
+        // Another source restarts the App and gets the whole conversation, and
+        // some changes stop the reply, so a typed one is asked about like a
+        // picked one.
         const to = connectionOf(typed.source)
         const row = to ? connectionRowId(to, typed.model) : typed.model
         if (!openModelPicker({ pending: row })()) throw consoleError('Choose this model in the model menu.')
@@ -1297,6 +1300,13 @@ export default function ChatView({
     return true
   }
   const toggleEffort = togglePicker('effort')
+  const appAskRef = useRef(null)
+  const appNameOf = (id) => harnessLabel(availableApps.find((app) => app.id === id) ?? id)
+  const cancelAppAsk = () => {
+    const search = appAskRef.current?.closest('.nc-menu')?.querySelector('.nc-search input')
+    setPicker((open) => open && { ...open, pending: null })
+    search?.focus({ preventScroll: true })
+  }
   const closeApps = () => {
     setManagingHarnesses(null)
     accountState.refresh()
@@ -1322,23 +1332,30 @@ export default function ChatView({
   const changeSettings = (settings) => saveChatOptions(settings, { finish: true })
 
   // Model and source move together in one request. The App restarts on the new
-  // source and reads the same conversation, so a working turn is never cut off.
+  // source and reads the same conversation.
   async function moveToSource({ model, source }) {
-    if (turnOpen) throw consoleError(`${harnessText} is still working. Wait for it to finish, or stop it first.`)
     // The daemon restarts an idle App itself. What it refuses stays refused: a
     // turn may have begun elsewhere, and stopping the chat would end it.
     await setChatEndpoint(chat.id, connectionOf(source) ?? APP_SOURCE, chatExecutor, model || null)
   }
 
-  const pickModel = async ({ model, source }) => {
+  // A running reply ends here only after the picker asked. Stopping waits for the
+  // App to quit and holds the queue, so nothing slips through to the old one. A
+  // reply that ended by itself meanwhile leaves nothing to stop, and what comes
+  // next says if the chat still cannot change.
+  const stopReply = () => stopChat(chat.id).catch(() => {})
+  const pickModel = async ({ model, source }, { stop = false } = {}) => {
     // An older machine's list has no sources: its pick is a model alone.
-    if (!connections || connectionOf(source) === sourceId) return changeSettings({ model })
+    const staysPut = !connections || connectionOf(source) === sourceId
+    if (staysPut && !stop) return changeSettings({ model })
     cancelExit()
     setPicker(null)
     setBusy(true)
     setError(null)
     try {
-      await moveToSource({ model, source })
+      if (stop) await stopReply()
+      if (staysPut) await updateChatSettings(chat.id, { model })
+      else await moveToSource({ model, source })
     } catch (err) {
       setError(errorCopy(err))
     } finally {
@@ -1367,10 +1384,22 @@ export default function ChatView({
       if (!run.signal.aborted) setRetrying(false)
     }
   }
+  // Some Apps take a new model in the middle of a reply. The rest, and any chat
+  // on a connection, have to stop it.
+  const modelStopsReply = turnOpen && !planAccount
+    && (Boolean(chat.endpointId) || harness?.settings_live === true || !LIVE_SETTINGS[chat.harness])
+  const switchApp = (id, { stop = false } = {}) => {
+    cancelExit()
+    setPicker(null)
+    void control(async () => {
+      if (stop) await stopReply()
+      await switchChatApp(chat.id, chat.harness, id)
+    })
+  }
   // The keyboard and the palette offer the App's own models. Leaving a
-  // connection for one asks first, in the picker.
+  // connection for one, or stopping a reply, asks first, in the picker.
   const chooseOwnModel = (id) => {
-    if (sourceId) return openModelPicker({ pending: id })()
+    if (sourceId || modelStopsReply) return openModelPicker({ pending: id })()
     return changeSettings({ model: id })
   }
 
@@ -2280,35 +2309,39 @@ export default function ChatView({
                   if (pickerLeaving) return
                   if (id === chat.harness) { hidePicker(); return }
                   if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
-                  cancelExit()
-                  setPicker(null)
-                  void control(() => switchChatApp(chat.id, chat.harness, id))
+                  if (appSwitch.stops) setPicker({ ...picker, pending: id })
+                  else switchApp(id)
                 }}
+                onBack={picker.pending ? cancelAppAsk : null}
+                overlay={picker.pending && (
+                  <PickerAsk
+                    label="Switch App"
+                    text={appSwitch.stops
+                      ? `Stop this reply and switch to ${appNameOf(picker.pending)}?`
+                      : `This reply has ended. Switch to ${appNameOf(picker.pending)}?`}
+                    confirm={appSwitch.stops ? 'Stop and switch' : 'Switch'}
+                    confirmRef={appAskRef}
+                    onConfirm={() => appSwitch.allowed && switchApp(picker.pending, { stop: appSwitch.stops })}
+                    onCancel={cancelAppAsk}
+                  />
+                )}
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
-              {canChange.model ? (
-                <button
-                  type="button"
-                  className="nc-meta nc-meta--picker"
-                  onClick={openModelPicker()}
-                  aria-haspopup="listbox"
-                  aria-expanded={picker?.kind === 'model'}
-                  data-picker="model"
-                  data-unset={!chat.model || undefined}
-                  title={hintModel(chatSource ? `Model from ${chatSource.name}` : 'Model - applies to the next turn')}
-                >
-                  <span className="nc-picker-value">
-                    <span className="nc-control-label">{runModel ?? 'Default model'}</span>
-                  </span>
-                </button>
-              ) : (
-                runModel && (
-                  <span className="nc-meta nc-static" title={`${runModel}${chatSource ? ` from ${chatSource.name}` : ''} - you can change it when this reply ends`}>
-                    <span className="nc-control-label">{runModel}</span>
-                  </span>
-                )
-              )}
+              <button
+                type="button"
+                className="nc-meta nc-meta--picker"
+                onClick={openModelPicker()}
+                aria-haspopup="listbox"
+                aria-expanded={picker?.kind === 'model'}
+                data-picker="model"
+                data-unset={!chat.model || undefined}
+                title={hintModel(chatSource ? `Model from ${chatSource.name}` : 'Model - applies to the next turn')}
+              >
+                <span className="nc-picker-value">
+                  <span className="nc-control-label">{runModel ?? 'Default model'}</span>
+                </span>
+              </button>
               {picker?.kind === 'model' && (
                 <ModelPicker
                   app={chat.harness}
@@ -2317,7 +2350,7 @@ export default function ChatView({
                   connections={connections}
                   sharing={sharing}
                   selected={{ model: chat.model, source: chat.endpointId }}
-                  chat={{ busy: turnOpen }}
+                  chat={{ busy: turnOpen, mustStop: modelStopsReply }}
                   pendingId={picker.pending ?? null}
                   revealYours={picker.reveal}
                   canConnect={!web && !elsewhere}

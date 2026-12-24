@@ -31,10 +31,12 @@ test('folding is eased by the shared fold, and the question covers rows instead 
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.mp-ask/)
 })
 
-test('a move to another source in a chat is asked about, and a working App is not cut off', () => {
+test('a move to another source in a chat is asked about, and so is a pick that stops a reply', () => {
   assert.match(menu, /Restarts \$\{appName\} and keeps the conversation/)
-  assert.match(menu, /if \(chat && groups && !sameSource\(pick\.source, selected\.source\)\) setAsking\(id\)/)
-  assert.match(menu, /is still working\. Wait for it to finish, or stop it first\./)
+  assert.match(menu, /const moves = groups && !sameSource\(pick\.source, selected\.source\)/)
+  assert.match(menu, /if \(chat && \(moves \|\| \(chat\.mustStop && id !== selectedId\)\)\) setAsking\(id\)/)
+  assert.match(menu, /confirm=\{busy \? 'Stop and change' : 'Restart'\}/)
+  assert.match(menu, /\{ stop: busy \}/, 'only the press that says so stops the reply')
 })
 
 test('both composers use the one model menu and open the Models tab from it', () => {
@@ -51,6 +53,18 @@ test('both composers use the one model menu and open the Models tab from it', ()
 test('what the connect window added is compared with the list from before it opened', () => {
   assert.match(read('../ChatView.jsx'), /setConnecting\(\{ known: new Set\(/)
   assert.match(read('../NewChat.jsx'), /setConnecting\(new Set\(/)
+})
+
+test('a switch or a model that needs it stops the reply before it changes anything', () => {
+  const view = read('../ChatView.jsx')
+  assert.match(view, /if \(stop\) await stopReply\(\)\s+await switchChatApp\(chat\.id, chat\.harness, id\)/)
+  assert.match(view, /if \(stop\) await stopReply\(\)\s+if \(staysPut\) await updateChatSettings/)
+  assert.match(view, /if \(appSwitch\.stops\) setPicker\(\{ \.\.\.picker, pending: id \}\)\s+else switchApp\(id\)/)
+})
+
+test('a menu takes the focus once, so a chat that is replying cannot pull it off a question', () => {
+  assert.match(picker, /closeRef\.current\(\)/)
+  assert.match(picker, /returnTo\.focus\?\.\(\{ preventScroll: true \}\)\s+\}\s+\/\/[^\n]*\s+\}, \[\]\)/)
 })
 
 test('a refused move never stops the chat', () => {
