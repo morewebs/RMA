@@ -357,3 +357,96 @@ impl Upstreams for Sources {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use openremote_core::{AppUse, EndpointAuthKind, Store};
+
+    use super::*;
+
+    const PLAN: &str = "plan-1";
+
+    fn plan() -> Connection {
+        let on = AppUse {
+            enabled: true,
+            ..AppUse::default()
+        };
+        Connection {
+            id: PLAN.into(),
+            name: "ChatGPT Work".into(),
+            kind: ConnectionKind::Chatgpt,
+            base_url: None,
+            models_path: None,
+            default_model: None,
+            auth_kind: EndpointAuthKind::None,
+            has_key: false,
+            account_id: Some(PLAN.into()),
+            account_label: Some("Work".into()),
+            enabled: true,
+            formats: Vec::new(),
+            models: Vec::new(),
+            apps: [("codex".to_string(), on.clone()), ("pi".to_string(), on)].into(),
+            last_check: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    fn supervisor(dir: &std::path::Path, sharing: bool) -> Arc<Supervisor> {
+        let state = serde_json::json!({"local_off": !sharing});
+        std::fs::write(dir.join("model-sharing.json"), state.to_string()).unwrap();
+        let store = Arc::new(std::sync::Mutex::new(Store::open(dir.into()).unwrap()));
+        let supervisor = Supervisor::new(store, crate::registry::HarnessRegistry::none());
+        supervisor.set_sharing(Arc::new(Sharing::open(dir)));
+        supervisor
+            .with_store(|s| s.put_connection(plan(), None))
+            .unwrap();
+        supervisor
+    }
+
+    #[tokio::test]
+    async fn new_plan_chats_go_through_rma_while_sharing_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let supervisor = supervisor(dir.path(), true);
+        let id = || Some(PLAN.to_string());
+        let mode = |app, source, account, synced| {
+            supervisor
+                .chatgpt_mode(app, source, account, synced)
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(mode("codex", id(), None, false), Ok((id(), None)));
+        assert_eq!(mode("codex", None, id(), false), Ok((id(), None)));
+        assert_eq!(mode("codex", None, None, false), Ok((None, None)));
+        // Its chats stay on this computer.
+        assert!(
+            mode("codex", id(), None, true)
+                .unwrap_err()
+                .contains("locally")
+        );
+        let bound = supervisor
+            .bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"))
+            .unwrap();
+        assert!(bound.grant.is_some());
+    }
+
+    #[tokio::test]
+    async fn with_sharing_off_codex_goes_direct_and_other_apps_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let supervisor = supervisor(dir.path(), false);
+        let id = || Some(PLAN.to_string());
+        let direct = supervisor.chatgpt_mode("codex", id(), None, false);
+        assert_eq!(direct.unwrap(), (None, id()));
+        assert!(supervisor.chatgpt_mode("pi", id(), None, false).is_err());
+        // A chat that was opened with tools says why it stopped.
+        let open = supervisor.bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"));
+        assert!(open.unwrap_err().to_string().contains("no tools"));
+        // Turned off in Models is off in both modes.
+        let mut off = plan();
+        off.enabled = false;
+        supervisor
+            .with_store(|s| s.put_connection(off, None))
+            .unwrap();
+        let refused = supervisor.chatgpt_mode("codex", id(), None, false);
+        assert!(refused.unwrap_err().to_string().contains("ChatGPT Work"));
+    }
+}

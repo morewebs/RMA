@@ -89,7 +89,42 @@ pub const SCENARIOS: &[&str] = &[
     "hold-start",
     "noisy-start",
     "late-init",
+    "model",
 ];
+
+/// One whole Messages request over plain HTTP, and the text of its answer.
+fn ask_model(base: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
+    use std::io::Read as _;
+    let host = base
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("no plain address in '{base}'"))?
+        .trim_end_matches('/');
+    let body = serde_json::json!({
+        "model": model,
+        "max_tokens": 64,
+        "messages": [{"role": "user", "content": prompt}]
+    })
+    .to_string();
+    let request = format!(
+        "POST /v1/messages HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {key}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut raw = String::new();
+    std::net::TcpStream::connect(host)
+        .and_then(|mut stream| {
+            stream.write_all(request.as_bytes())?;
+            stream.read_to_string(&mut raw)
+        })
+        .map_err(|error| error.to_string())?;
+    let answer = raw.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    let answer: serde_json::Value =
+        serde_json::from_str(answer).map_err(|error| format!("{error}: {raw}"))?;
+    match answer["content"][0]["text"].as_str() {
+        Some(text) => Ok(text.to_string()),
+        None => Err(answer.to_string()),
+    }
+}
 
 /// Hold a scenario's turn open until the e2e creates `fixture-release` in
 /// the workspace it handed the harness. A test that needs the turn still
@@ -642,6 +677,22 @@ impl FixtureAgent {
                 self.tool_result(&tool_id, "fixture", false);
                 self.assistant_text(&format!("done: {prompt}"));
                 self.result("success", &format!("done: {prompt}"), "completed");
+            }
+            // Asks the model server the daemon pointed this process at, and
+            // answers with its words. Where that was, and the key, go into
+            // `fixture-model` so the test can try them itself.
+            "model" => {
+                let base = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
+                let key = std::env::var("ANTHROPIC_AUTH_TOKEN").unwrap_or_default();
+                let model = std::env::var("ANTHROPIC_MODEL").unwrap_or_default();
+                record("fixture-model", &format!("{base} {key} {model}"));
+                match ask_model(&base, &key, &model, &prompt) {
+                    Ok(said) => {
+                        self.assistant_text(&said);
+                        self.result("success", &said, "completed");
+                    }
+                    Err(error) => self.result("error_during_execution", &error, "api_error"),
+                }
             }
             "fail" => {
                 self.assistant_text("the fixture is about to fail");

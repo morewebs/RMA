@@ -234,6 +234,8 @@ impl CodexFixture {
                     json!({
                         "thread": {"id": THREAD_ID, "path": "/fixture/thread-1"},
                         "model": model,
+                        "modelProvider": params.get("modelProvider").cloned()
+                            .unwrap_or_else(|| json!("openai")),
                         "approvalPolicy": approval
                     }),
                 );
@@ -269,6 +271,8 @@ impl CodexFixture {
                     json!({
                         "thread": {"id": resumed, "path": "/fixture/thread-1"},
                         "model": model,
+                        "modelProvider": params.get("modelProvider").cloned()
+                            .unwrap_or_else(|| json!("openai")),
                         "approvalPolicy": approval
                     }),
                 );
