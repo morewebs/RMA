@@ -253,6 +253,32 @@ impl AppAccounts {
         .await
     }
 
+    /// The access token for one request. The account's lock is taken only to
+    /// renew a token that is about to end.
+    pub(crate) async fn token(
+        &self,
+        account: &str,
+    ) -> Result<Option<openremote_core::EndpointSecret>, String> {
+        let id = account_id(account)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |age| age.as_secs());
+        // Another process may be replacing the file: the lease waits for it.
+        let fresh = self
+            .read_plan(id)
+            .ok()
+            .filter(|_| self.plan_exists(id))
+            .filter(Profile::connected)
+            .and_then(|profile| profile.tokens)
+            .filter(|tokens| tokens.expires_at > now + 180);
+        if let Some(tokens) = fresh {
+            return Ok(Some(openremote_core::EndpointSecret::new(
+                tokens.access_token,
+            )));
+        }
+        Ok(self.lease(account).await?.map(|lease| lease.token.clone()))
+    }
+
     async fn lease_with<F, Fut>(
         &self,
         account: &str,
@@ -483,6 +509,26 @@ mod tests {
                 .begin_sign_in(&id, &Uuid::new_v4().to_string())
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_token_waits_for_no_chat_that_holds_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppAccounts::open(dir.path());
+        let id = store.create("Plan").unwrap().id;
+        assert!(store.token(&id).await.unwrap().is_none());
+        let (_pending, epoch) = store.begin_plan(&id).unwrap();
+        store
+            .complete_plan(&id, epoch, registration(), tokens("live", u64::MAX))
+            .await
+            .unwrap();
+        let held = store.lease(&id).await.unwrap().unwrap();
+        let asked = tokio::time::timeout(Duration::from_secs(5), store.token(&id));
+        let token = asked.await.expect("no wait").unwrap().unwrap();
+        assert_eq!(token.expose_secret(), "live");
+        drop(held);
+        store.disconnect_plan(&id, None).await.unwrap();
+        assert!(store.token(&id).await.is_err());
     }
 
     #[tokio::test]

@@ -409,8 +409,9 @@ pub(super) struct SessionEndpointBody {
     model: Option<String>,
 }
 
-/// Point a stopped chat at another model source, and set its model with it.
-/// None and `app` are the App's own provider. Live chats refuse with 409.
+/// Point a chat at another model source, and set its model with it. None and
+/// `app` are the App's own provider. An idle chat's App is started again on
+/// the new source; a chat with a turn under way refuses with 409.
 pub(super) async fn post_session_endpoint(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,

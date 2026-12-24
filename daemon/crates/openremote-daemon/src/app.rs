@@ -714,6 +714,7 @@ impl App {
             shutdown_tx,
             sync: crate::sync::SyncState::default(),
         });
+        app.supervisor.set_sharing(Arc::clone(&app.models.sharing));
         // Wire live Bot runtime bridge (handoffs, scheduled routines, webhooks).
         app.bots
             .set_runtime_bridge(Arc::new(DaemonBotBridge::new(Arc::downgrade(&app))));

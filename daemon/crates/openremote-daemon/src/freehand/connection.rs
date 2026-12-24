@@ -21,7 +21,9 @@ pub(super) fn apply(endpoint: &EndpointBinding, in_wsl: bool) -> Result<LaunchPa
         _ => ("openai-chat", EndpointAuthKind::Bearer),
     };
     if endpoint.auth_kind != EndpointAuthKind::None && endpoint.auth_kind != sends {
-        return refuse(format!("Freehand can't send its key the way '{name}' takes it"));
+        return refuse(format!(
+            "Freehand can't send its key the way '{name}' takes it"
+        ));
     }
     let root = endpoint.root()?;
     if in_wsl && is_this_computer(&root) {
@@ -112,7 +114,11 @@ mod tests {
         let (name, listed) = &parts.env[1];
         assert_eq!(*name, "WSLENV");
         assert!(listed.ends_with("RMA_MODEL_KEY"));
-        for here in ["http://localhost:4000", "http://127.0.0.1:1", "http://[::1]:1"] {
+        for here in [
+            "http://localhost:4000",
+            "http://127.0.0.1:1",
+            "http://[::1]:1",
+        ] {
             binding.base_url = here.into();
             assert!(apply(&binding, true).is_err(), "{here}");
             assert!(apply(&binding, false).is_ok(), "{here}");

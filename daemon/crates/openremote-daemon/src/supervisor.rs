@@ -36,6 +36,7 @@ mod accounts;
 mod attention;
 mod carry;
 mod composer;
+mod connections;
 mod guards;
 mod switch_harness;
 mod usage;
@@ -231,7 +232,7 @@ impl Drop for StartMark {
 pub(crate) struct NewChat {
     pub(crate) id: SessionId,
     backend: Backend,
-    binding: Option<openremote_harness::EndpointBinding>,
+    binding: Option<crate::models::binding::Bound>,
     codex_home: Option<std::path::PathBuf>,
     plan: Option<crate::app_accounts::PlanLease>,
     mark: StartMark,
@@ -272,6 +273,10 @@ pub struct Supervisor {
     usage_cache: AsyncMutex<Option<(std::time::Instant, serde_json::Value)>>,
     claude_usage: AsyncMutex<Option<usage::ClaudeUsage>>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
+    /// The model gateway, started by the first chat that needs it.
+    gateway: StdMutex<Option<openremote_gateway::server::Gateway>>,
+    /// Whether a ChatGPT plan may be used through the gateway. Unset is no.
+    sharing: std::sync::OnceLock<Arc<crate::models::sharing::Sharing>>,
     pub(crate) account_mutations: StdMutex<()>,
     installing: StdMutex<HashSet<String>>,
     updating: StdMutex<HashSet<String>>,
@@ -374,6 +379,12 @@ pub trait PromptNotes: Send + Sync {
 /// ChatGPT plan runs without RMA's tools, and without this.
 pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
     !on_plan && matches!(harness, "claude" | "codex" | "grok" | "opencode" | "pi")
+}
+
+/// Whether the App's own word for its model is the chat's. On a connection the
+/// chat keeps the model the user chose: the App may know it by another name.
+fn takes_model_word(session: &Session) -> bool {
+    session.endpoint_id.is_none() || session.model.is_none()
 }
 
 /// The plugins that hear of a chat's turns (plugin_runtime/hooks.rs).
@@ -645,6 +656,8 @@ impl Supervisor {
             controls: std::sync::OnceLock::new(),
             prompt_note: std::sync::OnceLock::new(),
             turn_hooks: Default::default(),
+            gateway: Default::default(),
+            sharing: Default::default(),
             replaced: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
@@ -819,6 +832,7 @@ impl Supervisor {
             .app_account_id
             .as_deref()
             .is_some_and(|id| self.is_plan_account(id))
+            || self.on_chatgpt(&session)
         {
             return Err(SupervisorError::Conflict(
                 "ChatGPT plan chats stay on this computer.".into(),
@@ -2451,28 +2465,6 @@ impl Supervisor {
     /// even when the spawn fails - the failure is the session's first fact.
     /// A chat without a workspace (no project) runs in the home folder.
     #[allow(clippy::too_many_arguments)]
-    /// The resolved custom endpoint for one spawn: metadata plus the secret
-    /// for the harness child only. None means the harness's own provider.
-    fn endpoint_binding(
-        &self,
-        harness: &str,
-        endpoint_id: Option<&str>,
-    ) -> Result<Option<openremote_harness::EndpointBinding>, SupervisorError> {
-        let resolved = self
-            .with_store(|s| s.resolve_model_endpoint(harness, endpoint_id))
-            .map_err(store_error)?;
-        Ok(resolved.map(|entry| openremote_harness::EndpointBinding {
-            endpoint_id: entry.id.clone(),
-            harness: entry.harness.clone(),
-            endpoint_name: entry.name.clone(),
-            base_url: entry.base_url.clone(),
-            auth_kind: entry.auth_kind,
-            secret: entry.key.clone(),
-            wire: openremote_core::WireFormat::Messages,
-            model: None,
-        }))
-    }
-
     // Nine parameters, one per fact a caller decides when it starts a chat. A struct
     // would be the tidier signature and also a change to every caller and test; the
     // lint is a style rule, so it is allowed here with the reason rather than silenced.
@@ -2675,6 +2667,8 @@ impl Supervisor {
                 "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
             ));
         }
+        let (endpoint_id, app_account_id) =
+            self.chatgpt_mode(harness, endpoint_id, app_account_id, executor.is_some())?;
         let plan = self.plan_lease(app_account_id.as_deref()).await?;
         if let Some(plan) = &plan {
             let available = Self::plan_catalog(plan).await?;
@@ -2800,6 +2794,19 @@ impl Supervisor {
                 "harness '{harness}' is not available"
             )));
         };
+        let connection = if codex_home.is_some() {
+            None
+        } else {
+            self.new_chat_connection(harness, endpoint_id.as_deref())?
+        };
+        // Unpicked on a connection, it is the connection's first.
+        let model = model.or_else(|| {
+            let first = connection.as_ref()?.first_chat_model()?;
+            Some(first.to_string())
+        });
+        // Claude Code's own names can mean something to a server that lists no
+        // models. No other App's can.
+        let apps_own = connection.is_none() || harness == "claude";
         // A picked model is the user's; unpicked, the harness's own config
         // says what a fresh chat runs (grok's config.toml, agy's settings,
         // claude's priority chain) - its words, replaced by the wire's
@@ -2809,7 +2816,9 @@ impl Supervisor {
         // when given, the harness's own pairing otherwise.
         let (model, effort) = match (model, effort) {
             (Some(picked), user_effort) => (Some(picked), user_effort),
-            (None, user_effort) if codex_home.is_none() && !self.is_fixture(harness) => {
+            (None, user_effort)
+                if apps_own && codex_home.is_none() && !self.is_fixture(harness) =>
+            {
                 // The harness's own default pairing - a real backend's
                 // default_model() names its model, a fixture's absence
                 // leaves both unpicked.
@@ -2820,19 +2829,19 @@ impl Supervisor {
             }
             (None, user_effort) => (None, user_effort),
         };
-        let binding = if codex_home.is_some() {
-            None
-        } else {
-            self.endpoint_binding(harness, endpoint_id.as_deref())?
-        };
+        let id = SessionId::new();
+        let binding = connection
+            .as_ref()
+            .map(|connection| self.bind(&id, harness, connection, model.as_deref()))
+            .transpose()?;
         let session = Session {
-            id: SessionId::new(),
+            id,
             harness: harness.to_string(),
             app_account_id,
             workspace,
             status: SessionStatus::Starting,
             model,
-            endpoint_id: binding.as_ref().map(|b| b.endpoint_id.clone()),
+            endpoint_id: connection.map(|connection| connection.id),
             effort,
             permission_mode,
             harness_session_ref: None,
@@ -2855,7 +2864,6 @@ impl Supervisor {
             pinned: false,
             parent,
         };
-        let id = session.id;
         // Marked before it is recorded: a stop that finds the chat in the
         // list has somewhere to leave its word.
         let mark = StartMark::new(self, id);
@@ -2897,11 +2905,12 @@ impl Supervisor {
             )?;
         }
 
+        let (endpoint, grant) = binding.map_or((None, None), |b| (Some(b.endpoint), b.grant));
         let depth = current.parent.as_ref().map_or(0, |p| p.depth);
         let opts = openremote_harness::SpawnOptions {
             cwd: current.workspace.clone().unwrap_or_else(Self::home_dir),
             model: current.model.clone(),
-            endpoint: binding,
+            endpoint,
             effort: current.effort.clone(),
             permission_mode: current.permission_mode.clone(),
             resume: None,
@@ -2934,6 +2943,7 @@ impl Supervisor {
                         let mut process = lock_recovering(&entry.process);
                         process.plan_generation = plan.as_ref().map(|lease| lease.generation);
                         process.tool_hook = tool_hook;
+                        process.grant = grant;
                         process.generation
                     };
                     sessions.insert(id, entry);
@@ -3746,7 +3756,20 @@ impl Supervisor {
         // A start-time harness has no live wire. The stored word still
         // changes; an idle process is restarted onto it below so the
         // user does not have to stop and resume by hand.
-        let restart = if let Ok(entry) = self.entry(id).await {
+        let entry = self.entry(id).await;
+        let restart = if entry.is_ok() && session.endpoint_id.is_some() && settings.model.is_some()
+        {
+            // On a connection the process was set up for its one model.
+            if matches!(
+                session.status,
+                SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
+            ) {
+                return Err(SupervisorError::Conflict(
+                    "wait for this turn to finish, then change the model".into(),
+                ));
+            }
+            true
+        } else if let Ok(entry) = entry {
             // Strip the start-time field before the driver sees it: the
             // live wire carries only what a harness can apply now.
             let mut live = settings.clone();
@@ -3936,47 +3959,6 @@ impl Supervisor {
             }
             return Err(error.into());
         }
-        Ok(updated)
-    }
-
-    /// Point a stopped chat at another model source, with its model. A live
-    /// chat keeps the binding it started with - the switch lands on resume.
-    pub async fn set_session_endpoint(
-        &self,
-        id: &SessionId,
-        endpoint_id: Option<&str>,
-        model: Option<&str>,
-    ) -> Result<Session, SupervisorError> {
-        self.ensure_here(id)?;
-        let _change = Moving::reserve(id)?;
-        let cleaned = endpoint_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != openremote_core::APP_SOURCE);
-        if self.entry(id).await.is_ok()
-            || self
-                .session(id)
-                .map(|s| s.status.is_alive())
-                .unwrap_or(false)
-        {
-            return Err(SupervisorError::Conflict(
-                "stop the chat to change its endpoint - a live chat keeps the binding it started with"
-                    .into(),
-            ));
-        }
-        if cleaned.is_some() && self.session(id)?.app_account_id.is_some() {
-            return Err(SupervisorError::Conflict(
-                "this chat uses an App account. Start a new chat to use a custom endpoint.".into(),
-            ));
-        }
-        let updated = self
-            .with_store(|s| s.set_session_source(id, cleaned, model))
-            .map_err(store_error)?;
-        self.emit_all(
-            id,
-            vec![EventPayload::SessionUpdated {
-                session: updated.clone(),
-            }],
-        )?;
         Ok(updated)
     }
 
@@ -4419,7 +4401,7 @@ impl Supervisor {
         };
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
-        let (backend, opts) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
+        let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
@@ -4436,6 +4418,7 @@ impl Supervisor {
             let mut process = lock_recovering(&entry.process);
             process.plan_generation = plan.as_ref().map(|lease| lease.generation);
             process.tool_hook = tool_hook;
+            process.grant = grant;
             process.generation
         };
         self.sessions.lock().await.insert(*id, entry);
@@ -4458,7 +4441,14 @@ impl Supervisor {
         session: &Session,
         resume: Option<String>,
         plan: Option<&crate::app_accounts::PlanLease>,
-    ) -> Result<(Backend, openremote_harness::SpawnOptions), SupervisorError> {
+    ) -> Result<
+        (
+            Backend,
+            openremote_harness::SpawnOptions,
+            Option<openremote_gateway::server::Grant>,
+        ),
+        SupervisorError,
+    > {
         let backend = self.backend(&session.harness).ok_or_else(|| {
             SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
         })?;
@@ -4467,17 +4457,15 @@ impl Supervisor {
             session.app_account_id.as_deref(),
             session.endpoint_id.as_deref(),
         )?;
-        let endpoint = if codex_home.is_some() {
+        let connection = if codex_home.is_some() {
             None
         } else {
-            // A stored chat that names no source is on the App's own provider,
-            // whatever the App's default is now.
-            let source = session.endpoint_id.as_deref();
-            self.endpoint_binding(
-                &session.harness,
-                Some(source.unwrap_or(openremote_core::APP_SOURCE)),
-            )?
+            self.chat_connection(session)?
         };
+        let bound = connection
+            .map(|c| self.bind(&session.id, &session.harness, &c, session.model.as_deref()))
+            .transpose()?;
+        let (endpoint, grant) = bound.map_or((None, None), |b| (Some(b.endpoint), b.grant));
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
         Ok((
             backend,
@@ -4503,6 +4491,7 @@ impl Supervisor {
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
             },
+            grant,
         ))
     }
 
@@ -4526,6 +4515,11 @@ impl Supervisor {
             session.status,
             SessionStatus::Working | SessionStatus::Waiting
         );
+        // A source that was removed or turned off takes no more turns, even
+        // from an App that still knows its address.
+        if !busy {
+            self.chat_connection(&session)?;
+        }
         // Never interrupt an in-flight turn to rotate credentials. Before
         // the next turn, refresh once per account and resume at the saved
         // thread if the running app-server holds an older access token.
@@ -4598,7 +4592,8 @@ impl Supervisor {
             .harness_session_ref
             .clone()
             .filter(|_| session.next_turn > 0);
-        let (backend, opts) = self.relaunch_options(&session, conversation, plan.as_ref())?;
+        let (backend, opts, grant) =
+            self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
@@ -4625,6 +4620,7 @@ impl Supervisor {
             pending_steers: None,
             plan_generation: new_plan_generation,
             tool_hook,
+            grant,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
@@ -5487,6 +5483,7 @@ impl Supervisor {
                 let conversation = session_ref.clone();
                 let changed = self.with_store(|s| {
                     let session = s.session(id)?;
+                    let model = model.filter(|_| takes_model_word(session));
                     // This process may have started before the latest choice.
                     // Its echo may fill a missing default, but never undo a choice.
                     let permission_mode = if session.permission_mode.is_none() {
@@ -5530,7 +5527,11 @@ impl Supervisor {
                 // A mid-conversation model fact (opencode's step-start):
                 // fold it into the session and tell the console. A repeat
                 // of what the session already says is not an event.
-                if self.with_store(|s| s.note_session(id, None, Some(model), None))? {
+                let noted = self.with_store(|s| {
+                    let model = Some(model).filter(|_| s.session(id).is_ok_and(takes_model_word));
+                    s.note_session(id, None, model, None)
+                })?;
+                if noted {
                     if let Ok(session) = self.session(id) {
                         self.emit_all(id, vec![EventPayload::SessionUpdated { session }])?;
                     }
@@ -5691,10 +5692,11 @@ impl Supervisor {
             DriverEvent::TurnCompleted {
                 subtype,
                 coarse,
-                is_error: _,
+                is_error,
                 error_message,
             } => {
                 let turn = self.current_turn(id);
+                let replied = coarse == TurnOutcome::Completed && !is_error;
                 let failed = matches!(coarse, TurnOutcome::Failed);
                 let steering = {
                     let mut next = lock_recovering(&self.steer_next);
@@ -5729,6 +5731,9 @@ impl Supervisor {
                     payloads.extend(self.hold_payload(id));
                 }
                 self.emit_all(id, payloads)?;
+                if replied {
+                    self.note_model_replied(id);
+                }
                 self.spawn_post_turn_snapshot(*id, turn);
             }
             DriverEvent::ContextUsed { used, window } => {

@@ -12,12 +12,15 @@ use openremote_core::{AppState, AppUse, Connection, ConnectionKind, ConnectionVi
 use crate::app::App;
 use crate::supervisor::lock_recovering;
 
+pub(crate) mod binding;
 mod check;
 mod detect;
 pub(crate) mod listing;
 mod plans;
 pub(crate) mod routes;
-mod sharing;
+pub(crate) mod sharing;
+
+pub(crate) use plans::target as plan_target;
 
 /// The Apps that can run on a connection.
 const APPS: [(&str, &str); 6] = [
@@ -28,6 +31,9 @@ const APPS: [(&str, &str); 6] = [
     ("pi", "Pi"),
     ("freehand", "Freehand"),
 ];
+/// The other built-in Apps. Nothing RMA knows of points them at a model source.
+const NOT_YET_APPS: [&str; 2] = ["grok", "agy"];
+const NOT_YET: &str = "Not supported yet";
 const NOT_TESTED: &str = "Not tested yet";
 /// How often the background loop looks whether a day has passed.
 const SHARING_BEAT: Duration = Duration::from_secs(60 * 60);
@@ -36,7 +42,7 @@ const SHARING_BEAT: Duration = Duration::from_secs(60 * 60);
 pub(crate) struct Models {
     http: Http,
     checks: Arc<check::Checks>,
-    pub(crate) sharing: sharing::Sharing,
+    pub(crate) sharing: Arc<sharing::Sharing>,
     plans: plans::Listed,
     /// One change at a time, so a repeated request finds the receipt of the
     /// first.
@@ -48,7 +54,7 @@ impl Models {
         Self {
             http: Http::new(),
             checks: Arc::default(),
-            sharing: sharing::Sharing::open(data_dir),
+            sharing: Arc::new(sharing::Sharing::open(data_dir)),
             plans: plans::Listed::default(),
             changes: tokio::sync::Mutex::default(),
         }
@@ -195,7 +201,25 @@ fn server_view(connection: &Connection) -> ConnectionView {
             _ => {}
         }
     }
+    // A format the App speaks is not enough where it can't send the key.
+    for (id, _) in APPS {
+        if let (Some(used), Err(reason)) = (view.apps.get_mut(id), binding::route(id, connection)) {
+            if used.state != AppState::Unsupported {
+                used.state = AppState::Unsupported;
+                used.reason = Some(reason);
+            }
+        }
+    }
+    refuse_other_apps(&mut view);
     view
+}
+
+fn refuse_other_apps(view: &mut ConnectionView) {
+    for id in NOT_YET_APPS {
+        let used = view.apps.entry(id.to_string()).or_default();
+        used.state = AppState::Unsupported;
+        used.reason = Some(NOT_YET.to_string());
+    }
 }
 
 #[cfg(test)]

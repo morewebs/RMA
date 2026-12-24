@@ -136,16 +136,6 @@ fn unlisted_model(id: &str) -> ConnectionModel {
     }
 }
 
-/// The model a chat starts on when it names none.
-fn first_chat_model(connection: &Connection) -> Option<String> {
-    connection.default_model.clone().or_else(|| {
-        let mut models = connection.models.iter();
-        models
-            .find(|model| model.model_type == ModelType::Chat)
-            .map(|model| model.id.clone())
-    })
-}
-
 /// The connection an older endpoint record becomes: on for its own App only,
 /// so an old key reaches no App the user did not give it to.
 fn from_endpoint(entry: &ModelEndpoint) -> Connection {
@@ -513,8 +503,8 @@ impl Store {
         match (&resolved, model) {
             (_, Some(model)) => session.model = Some(model.to_string()),
             (Some(to), None) if !lists(to, current) => {
-                if let Some(first) = first_chat_model(to) {
-                    session.model = Some(first);
+                if let Some(first) = to.first_chat_model() {
+                    session.model = Some(first.to_string());
                 }
             }
             (None, None) if left.is_some_and(|left| lists(left, current)) => session.model = None,

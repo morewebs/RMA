@@ -410,6 +410,8 @@ impl<'a> Checker<'a> {
             }
         }
         let mut answered: Vec<WireFormat> = replies.keys().copied().collect();
+        // An App that speaks several takes the first, so tools count most.
+        answered.sort_by_key(|format| replies.get(format) != Some(&true));
         answered.extend(voice);
         self.settle(connection, &root, place.listed_at, answered, &replies);
         failure.map_or(Ok(()), Err)

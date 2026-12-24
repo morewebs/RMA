@@ -15,18 +15,34 @@ use openremote_core::{
 };
 use openremote_gateway::wire::{Format, plan, probe};
 
-use super::APPS;
 use super::check::{Check, Failure, last_check};
+use super::{APPS, NOT_YET};
 use crate::app::App;
 use crate::supervisor::{SupervisorError, lock_recovering};
 
 const PLAN_API: &str = "https://api.openai.com/v1";
-const NOT_YET: &str = "Not supported yet";
 const RETRY_MS: i64 = 60 * 1000;
 
 /// The Apps a plan works in. Codex signs in with the plan itself. Another App
 /// joins this list once its tools were seen to work through the gateway.
 const WORKS_IN: [(&str, AppState); 1] = [("codex", AppState::Ready)];
+
+/// Whether an App may run on a plan at all.
+pub(super) fn works_in(app: &str) -> bool {
+    WORKS_IN.into_iter().any(|(known, _)| known == app)
+}
+
+/// Where a plan's requests go.
+pub(crate) fn target(
+    token: &openremote_core::EndpointSecret,
+    path: &str,
+) -> Result<openremote_gateway::server::Target, String> {
+    let root = ApiRoot::saved(PLAN_API).map_err(|error| error.to_string())?;
+    Ok(openremote_gateway::server::Target {
+        url: root.url(path),
+        headers: vec![("authorization", format!("Bearer {}", token.expose_secret()))],
+    })
+}
 
 /// When each account's model list was last asked for.
 #[derive(Default)]
@@ -203,6 +219,7 @@ pub(super) fn view(
         used.state = state;
         used.reason = reason;
     }
+    super::refuse_other_apps(&mut view);
     view
 }
 

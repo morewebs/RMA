@@ -154,6 +154,16 @@ impl Connection {
         self.is_on_for(app) && self.apps.get(app).is_some_and(|used| used.is_default)
     }
 
+    /// The model a chat starts on when it names none.
+    pub fn first_chat_model(&self) -> Option<&str> {
+        self.default_model.as_deref().or_else(|| {
+            let mut models = self.models.iter();
+            models
+                .find(|model| model.model_type == ModelType::Chat)
+                .map(|model| model.id.as_str())
+        })
+    }
+
     pub fn view(&self) -> ConnectionView {
         ConnectionView {
             id: self.id.clone(),

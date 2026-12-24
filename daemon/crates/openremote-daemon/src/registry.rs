@@ -294,11 +294,17 @@ impl Backend {
         opts: SpawnOptions,
     ) -> Result<(SessionDriver, mpsc::Receiver<DriverEvent>), DriverError> {
         if let Some(endpoint) = opts.endpoint.as_ref() {
-            let supported = matches!(self, Backend::Claude(_)) && endpoint.harness == "claude";
-            if !supported {
-                return Err(DriverError::Harness(
-                    "custom endpoints are not available for this harness yet".to_string(),
-                ));
+            // Each driver refuses a connection made for another App, and an ACP
+            // App other than Kilo Code refuses them all.
+            let refuses = matches!(
+                self,
+                Backend::Grok(_) | Backend::Agy(_) | Backend::Plugin(_)
+            );
+            if refuses {
+                return Err(DriverError::Harness(format!(
+                    "this App can't use '{}' yet",
+                    endpoint.endpoint_name
+                )));
             }
         }
         match self {

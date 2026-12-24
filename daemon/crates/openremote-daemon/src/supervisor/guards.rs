@@ -393,6 +393,8 @@ pub(super) struct ProcessBinding {
     pub(super) plan_generation: Option<Uuid>,
     /// Whether this process tells plugins of its tool calls.
     pub(super) tool_hook: bool,
+    /// The process's way into the model gateway, closed when it goes.
+    pub(super) grant: Option<openremote_gateway::server::Grant>,
     pub(super) permission: Option<String>,
     pub(super) pending_steers: Option<super::Steered>,
 }
@@ -405,6 +407,7 @@ impl SessionEntry {
                 generation: Uuid::new_v4(),
                 plan_generation: None,
                 tool_hook: false,
+                grant: None,
                 permission,
                 pending_steers: None,
             })),

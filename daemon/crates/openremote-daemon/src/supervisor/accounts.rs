@@ -102,11 +102,11 @@ impl Supervisor {
         account: &str,
     ) -> Result<openremote_core::EndpointSecret, SupervisorError> {
         self.require_accounts("codex")?;
-        let lease = self
-            .plan_lease(Some(account))
-            .await?
-            .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))?;
-        Ok(lease.token.clone())
+        self.app_accounts
+            .token(account)
+            .await
+            .map_err(SupervisorError::Conflict)?
+            .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))
     }
 
     pub(crate) async fn plan_models(
@@ -162,7 +162,10 @@ impl Supervisor {
             .await
             .map_err(SupervisorError::Conflict)?;
         for session in self.sessions().into_iter().filter(|session| {
-            session.status.is_alive() && session.app_account_id.as_deref() == Some(id)
+            session.status.is_alive()
+                && [&session.app_account_id, &session.endpoint_id]
+                    .into_iter()
+                    .any(|source| source.as_deref() == Some(id))
         }) {
             let _ = self.stop_only(&session.id).await;
         }

@@ -314,7 +314,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/queue/{item}/steer` | Chat | move a queued message into the running turn | - |
 | `POST /sessions/{id}/steer` | Chat | inject a message straight into the running turn | - |
 | `POST /sessions/{id}/settings` | Chat | change model, effort, fast, and the harness's permission word. A permission change is saved immediately and applies to the next prompt, including a queued prompt | change the permission of a reply already in progress |
-| `POST /sessions/{id}/endpoint` | Chat | point a stopped chat at one of the custom endpoints already stored on this machine, or back at the harness's own provider | invent an endpoint or switch a chat bound to a managed account to an endpoint |
+| `POST /sessions/{id}/endpoint` | Chat | point a chat with no turn under way at one of the model connections already stored on this machine, or back at the App's own provider | invent an endpoint or switch a chat bound to a managed account to an endpoint |
 | `POST /sessions/{id}/interrupt` | Chat | interrupt the running turn, keeping the chat alive | - |
 | `POST /sessions/{id}/stop` | Chat | stop the chat's process | - |
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
