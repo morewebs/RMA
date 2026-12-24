@@ -50,6 +50,7 @@
 }
 
 .stg-panel .isl-slots-note {
+  max-inline-size: none;
   padding: var(--space-3) var(--space-4);
   border-block-start: 1px solid var(--line);
 }
