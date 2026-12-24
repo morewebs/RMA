@@ -278,8 +278,7 @@ async fn an_answer_whose_chat_is_gone_comes_with_the_next_brief_only() {
     let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
     let question = ask(&daemon, &chat, "Which region?").await;
     // Only a synced chat can be deleted: this one was, on another device.
-    call(&daemon, "POST", &format!("/sessions/{chat}/stop"), None).await;
-    until_status(&daemon, &chat, &["stopped"]).await;
+    stop(&daemon, &chat).await;
     let id = SessionId::parse(&chat).unwrap();
     let device = DeviceId::new();
     let app = daemon.app();
