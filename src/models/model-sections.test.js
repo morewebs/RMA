@@ -5,7 +5,7 @@ import { argItems, takeCommands } from '../composer-menus.js'
 import {
   APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, chatStart, connectedModelName, connectionRowId, defaultConnection,
   loadCollapsed, modelChoices, modelFromWord, modelSections, openingSections, pickedModel, saveCollapsed,
-  sourceProblem, startOffer, takesConnections, typedModel,
+  sourceProblem, startChange, startOffer, startRows, takesConnections, typedModel,
 } from './model-sections.js'
 
 const appModels = [{ id: 'opus', name: 'Opus 5.6' }, { id: 'sonnet', name: 'Sonnet 5.6' }]
@@ -47,8 +47,8 @@ test('a machine that cannot answer has the plain App list', () => {
 test('with nothing connected the second section is only the way to connect', () => {
   const result = sections({ connections: [] })
   assert.deepEqual(result.items.slice(2).map((item) => item.id), [CONNECT_ROW])
-  const remote = sections({ connections: [], canConnect: false, emptyLine: 'Connect models on Studio' })
-  assert.equal(remote.items.at(-1).name, 'Connect models on Studio')
+  const remote = sections({ connections: [], canConnect: false, emptyLine: 'Add models on Studio' })
+  assert.equal(remote.items.at(-1).name, 'Add models on Studio')
   assert.equal(remote.items.at(-1).disabled, true)
   assert.ok(!remote.items.some((item) => item.action))
 })
@@ -252,4 +252,31 @@ test('a connected model is named as its server names it', () => {
   assert.equal(connectedModelName([server()], 'c1', 'qwen-coder'), 'qwen-coder')
   assert.equal(connectedModelName([], 'c1', 'gone'), 'gone')
   assert.equal(connectedModelName([server()], 'c1', null), null)
+})
+
+test('each App says what its new chats run on, and what else they could', () => {
+  const box = (extra = {}) => ({
+    id: 'box', kind: 'server', name: 'Box', enabled: true, models: [{ id: 'm', type: 'chat' }],
+    apps: { claude: { enabled: true, state: 'ready' }, codex: { enabled: false, state: 'ready' }, pi: { state: 'unsupported' } }, ...extra,
+  })
+  const plan = { id: 'plan', kind: 'chatgpt', name: 'ChatGPT', enabled: true, models: [{ id: 'g' }], apps: { codex: { enabled: true, state: 'ready' } } }
+  const apps = [
+    { id: 'claude', name: 'Claude Code', installed: true }, { id: 'codex', name: 'Codex', installed: true },
+    { id: 'pi', name: 'Pi Agent', installed: true }, { id: 'opencode', name: 'OpenCode', installed: false },
+    { id: 'grok', name: 'Grok Build', installed: true },
+  ]
+  const rows = startRows({ apps, connections: [box(), plan] })
+  assert.deepEqual(rows.map((row) => [row.app, row.value]), [['claude', 'Its own models'], ['codex', 'Its own models'], ['pi', 'Its own models']])
+  const codex = rows[1]
+  // Off for Codex only: choosing it there turns it on. A plan is never a default.
+  assert.deepEqual(codex.choices.map((entry) => [entry.id, Boolean(entry.disabled)]), [['app', false], ['box', false], ['plan', true]])
+  assert.deepEqual(rows[2].choices.map((entry) => entry.id), ['app'])
+  assert.deepEqual(startChange(codex, 'box'), { id: 'box', app: { enabled: true, is_default: true } })
+  assert.equal(startChange(codex, 'app'), null)
+
+  const failing = box({ apps: { claude: { enabled: true, state: 'failed', is_default: true } }, last_check: { ok: false, failed_step: 'reach' } })
+  const [claude] = startRows({ apps, connections: [failing] })
+  assert.equal(claude.value, 'Box')
+  assert.match(claude.problem, /isn't answering/)
+  assert.deepEqual(startChange(claude, 'app'), { id: 'box', app: { is_default: false } })
 })

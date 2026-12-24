@@ -1,5 +1,5 @@
-/* The Models and Voice pages and their connect dialog. They borrow the Apps
-   window's tokens (apps-manager.css) and add only what a list of sources needs. */
+/* The Models page, one connection's page, and the dialog that adds one. They
+   borrow the Apps window's tokens (apps-manager.css). */
 
 .mdl-sr {
   position: absolute;
@@ -39,29 +39,16 @@
 }
 
 .mdl-page h3,
-.mdl-found h3 {
+.mdl-connect h3 {
   margin: 0;
   color: var(--text-1);
   font: 650 var(--type-section) var(--font-sans);
 }
 
-.mdl-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  min-height: 36px;
+.mdl-page section > h3 {
+  margin-bottom: 8px;
 }
 
-.mdl-head p {
-  max-width: 52ch;
-}
-
-.mdl-head p:focus {
-  outline: none;
-}
-
-.mdl-head p,
 .mdl-quiet {
   margin: 3px 0 0;
   color: var(--text-3);
@@ -69,12 +56,18 @@
   overflow-wrap: anywhere;
 }
 
-.mdl-head .dv-act {
-  flex: none;
+.mdl-page .mdl-under {
+  margin: -6px 0 10px;
 }
 
-.mdl-page section > h3 {
-  margin-bottom: 10px;
+.mdl-default-value[data-own] {
+  color: var(--text-3);
+}
+
+.mdl-lead {
+  margin: 0 0 14px;
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
 }
 
 .mdl-loading {
@@ -83,65 +76,157 @@
   background: var(--surface-control);
 }
 
-.mdl-start {
-  margin-top: 0;
-}
-
 .mdl-foot-note {
   margin-top: 14px;
 }
 
-.mdl-elsewhere {
-  margin: 0 0 12px;
-}
-
-/* ---- one connection ---- */
+/* ---- what was added ---- */
 
 .mdl-list {
   margin: 0;
   padding: 0;
-  border-block: 1px solid var(--line);
   list-style: none;
 }
 
-.mdl-row + .mdl-row {
-  border-top: 1px solid var(--line);
-}
-
-.mdl-row-head {
+.mdl-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.mdl-row-toggle {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  gap: 14px;
-  min-width: 0;
-  min-height: 84px;
-  margin-inline-start: -8px;
-  padding: 14px 8px;
+  gap: 12px;
+  width: calc(100% + 20px);
+  min-height: 48px;
+  margin-inline: -10px;
+  padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--text-1);
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
 
-.mdl-row-toggle:hover {
+.mdl-item:hover {
   background: var(--surface-hover);
 }
 
-.mdl-caret {
+.mdl-item > svg {
   flex: none;
-  color: var(--text-3);
 }
 
-.mdl-row[data-expanded] .mdl-caret {
-  rotate: 90deg;
+.mdl-item-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mdl-item-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdl-item-name strong {
+  flex: 0 1 auto;
+  color: var(--text-1);
+  font-weight: 550;
+}
+
+.mdl-item-name small {
+  flex: 0 4 auto;
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.mdl-item-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.mdl-item-status[data-tone='warn'] {
+  color: var(--attention);
+}
+
+.mdl-item-add,
+.mdl-item-add .mdl-mark {
+  color: var(--text-accent);
+  font-weight: 500;
+}
+
+/* ---- one connection ---- */
+
+.mdl-one {
+  display: grid;
+  gap: 22px;
+}
+
+.mdl-back-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 28px;
+  margin-bottom: -10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: 500 var(--type-ui) var(--font-sans);
+  cursor: pointer;
+}
+
+.mdl-back-link:hover {
+  color: var(--text-1);
+}
+
+.mdl-one-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+}
+
+.mdl-one-head > div {
+  min-width: 0;
+}
+
+.mdl-one-head h3 {
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.mdl-one-head .dv-act {
+  flex: none;
+}
+
+.mdl-one > .mdl-notice {
+  min-height: 60px;
+  margin-top: 0;
+}
+
+.mdl-notice strong > svg {
+  margin-right: 7px;
+  vertical-align: -2px;
+}
+
+.mdl-notice[data-tone='warn'] strong > svg {
+  color: var(--attention);
+}
+
+.mdl-one-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.mdl-remove {
+  margin-left: auto;
+  color: var(--red);
 }
 
 .mdl-mark {
@@ -152,95 +237,16 @@
   color: var(--text-2);
 }
 
-.mdl-row-text {
-  display: grid;
-  flex: 1;
-  gap: 3px;
-  min-width: 0;
-}
-
-.mdl-row-name {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 1px;
-}
-
-.mdl-row-name > .mdl-caret {
-  align-self: center;
-}
-
-.mdl-row-name > :is(strong, small) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mdl-row-name strong {
-  flex: 0 1 auto;
-  font: 600 var(--type-label) var(--font-sans);
-}
-
-.mdl-row-name small {
-  flex: 0 2 auto;
-  min-width: 0;
-}
-
 .mdl-app-name {
   display: grid;
   flex: 1;
   min-width: 0;
 }
 
-.mdl-row-name small,
 .mdl-app-name small,
 .mdl-default-name small {
   color: var(--text-3);
   font: 400 var(--type-caption) var(--font-sans);
-}
-
-.mdl-row-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 10px;
-  color: var(--text-2);
-  font: 400 var(--type-ui) var(--font-sans);
-  overflow-wrap: anywhere;
-}
-
-.mdl-row-line > svg {
-  flex: none;
-  margin-right: -4px;
-}
-
-.mdl-row-line > svg + span {
-  flex: 1;
-  min-width: 0;
-}
-
-.mdl-row-line[data-tone='quiet'] { color: var(--text-3); }
-.mdl-row-line[data-tone='warn'] { color: var(--attention); }
-
-.mdl-row-app {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.mdl-row-acts {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-
-.mdl-row-body {
-  display: grid;
-  gap: 20px;
-  padding: 4px 0 22px 38px;
 }
 
 .mdl-block h4,
@@ -290,8 +296,7 @@
   overflow-wrap: anywhere;
 }
 
-.mdl-app-name small[data-tone='warn'],
-.mdl-results small[data-tone='warn'] {
+.mdl-app-name small[data-tone='warn'] {
   color: var(--attention);
 }
 
@@ -381,10 +386,6 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
-.mdl-row-body > .mdl-notice {
-  margin-top: 0;
-}
-
 .mdl-notice[data-tone='warn'] {
   border-color: color-mix(in srgb, var(--attention) 40%, transparent);
 }
@@ -440,7 +441,7 @@
   margin: 0;
 }
 
-/* ---- the voice models in use ---- */
+/* ---- one thing and its choice: an App's start, a voice model ---- */
 
 .mdl-defaults .mdl-notice {
   margin-top: 16px;
@@ -451,7 +452,17 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
   align-items: center;
   gap: 16px;
-  min-height: 54px;
+  min-height: 48px;
+}
+
+.mdl-default-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 3px;
+  color: var(--text-1);
+  font: 500 var(--type-ui) var(--font-sans);
 }
 
 .mdl-default-name {
@@ -531,7 +542,7 @@
   display: flex;
   flex-direction: column;
   width: 480px;
-  height: min(600px, 100%);
+  height: min(620px, 100%);
   max-height: 100%;
   padding: 0;
   overflow: hidden;
@@ -557,13 +568,6 @@
   white-space: nowrap;
 }
 
-.mdl-connect-form {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
 .mdl-connect-body {
   flex: 1;
   min-height: 0;
@@ -585,16 +589,80 @@
   outline-offset: 1px;
 }
 
-/* Its line is always there: a problem replaces the hint in place. */
-.mdl-field-note {
-  min-height: 18px;
-  margin: 5px 0 0;
+.mdl-add-plan,
+.mdl-found-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  color: var(--text-2);
+}
+
+.mdl-add-plan {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mdl-add-plan > p,
+.mdl-found-row > p {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-add-plan strong,
+.mdl-found-row strong {
+  color: var(--text-1);
+  font: 600 var(--type-label) var(--font-sans);
+}
+
+.mdl-add-plan > .dv-act,
+.mdl-found-row > .dv-act {
+  flex: none;
+}
+
+.mdl-add-server {
+  padding-top: 18px;
+}
+
+.mdl-add-server > h3 {
+  margin-bottom: 4px;
+}
+
+.mdl-add-go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Room for a problem and its reason is kept, so neither moves what is below. */
+.mdl-add-status {
+  min-height: 62px;
+  padding-top: 10px;
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
 }
 
-.mdl-field-note[data-tone='error'] {
+.mdl-add-status > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mdl-add-status svg {
+  margin-right: 8px;
+  vertical-align: -2px;
+}
+
+.mdl-add-status strong {
+  display: block;
   color: var(--red);
+  font-weight: 550;
 }
 
 .mdl-options {
@@ -649,7 +717,8 @@
 }
 
 .mdl-found {
-  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .mdl-text-button {
@@ -668,148 +737,12 @@
   cursor: default;
 }
 
-.mdl-steps {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mdl-steps > li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  color: var(--text-1);
-  font: 400 var(--type-ui) var(--font-sans);
-}
-
-.mdl-steps > li:is([data-state='pending'], [data-state='skipped']) {
-  color: var(--text-3);
-}
-
-.mdl-steps small {
-  margin-left: auto;
-  color: var(--text-3);
-  font: inherit;
-}
-
-.mdl-step-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--surface-control);
-  color: var(--text-2);
-}
-
-[data-state='ok'] > .mdl-step-mark { color: var(--green); }
-[data-state='failed'] > .mdl-step-mark { color: var(--red); }
-
-.mdl-outcome {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--text-2);
-  font: 400 var(--type-ui) var(--font-sans);
-}
-
-.mdl-outcome strong {
-  color: var(--text-1);
-  font: 600 var(--type-label) var(--font-sans);
-}
-
-.mdl-outcome p {
-  margin: 3px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.mdl-outcome > .dv-host:first-child {
-  margin-top: 0;
-}
-
-.mdl-results {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mdl-results > li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  color: var(--text-1);
-}
-
-.mdl-results small {
-  margin-left: auto;
-  color: var(--text-3);
-  font: inherit;
-  text-align: right;
-}
-
-.mdl-connect-foot {
-  flex: none;
-  padding: 10px 20px 16px;
-  border-top: 1px solid var(--line);
-}
-
-.mdl-connect-foot > .mdl-quiet {
-  min-height: 18px;
-  margin: 0 0 10px;
-}
-
-.mdl-connect-foot > div {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.mdl-foot-back {
-  margin-right: auto;
-}
-
 /* ---- phone ---- */
 
 @media (max-width: 639px) {
   .mdl-page {
     gap: 26px;
     padding: 18px 14px 28px;
-  }
-
-  .mdl-head {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
-  }
-
-  .mdl-head .dv-act {
-    justify-content: center;
-  }
-
-  /* The button goes under the words it acts on, never beside a squeezed line. */
-  .mdl-row-head {
-    flex-wrap: wrap;
-    gap: 0 8px;
-    padding-bottom: 10px;
-  }
-
-  .mdl-row-toggle {
-    flex-basis: 100%;
-    gap: 11px;
-    min-height: 0;
-    padding-bottom: 8px;
-  }
-
-  .mdl-row-acts {
-    padding-left: 27px;
-  }
-
-  .mdl-row-body {
-    padding-left: 0;
   }
 
   .mdl-notice {
@@ -831,19 +764,23 @@
     padding-block: 7px;
   }
 
+  .mdl-item-name {
+    display: grid;
+    gap: 0;
+  }
+
+  .mdl-remove {
+    margin-left: 0;
+  }
+
   .mdl-type,
-  .mdl-text-button,
+  .mdl-back-link,
   .mdl-default-value.dv-select,
   .mdl-page .dv-act,
   .mdl-connect .dv-act,
   .mdl-connect-body .dv-host > input,
   .mdl-connect-body .dv-select {
     min-height: var(--control-touch);
-  }
-
-  .mdl-connect-foot > div > .dv-act {
-    flex: 1 1 auto;
-    justify-content: center;
   }
 
   .mdl-search,
@@ -857,17 +794,13 @@
 }
 
 .mdl-connect[data-phone-screen] > .dv-modal-head,
-.mdl-connect[data-phone-screen] :is(.mdl-connect-body, .mdl-connect-foot) {
+.mdl-connect[data-phone-screen] .mdl-connect-body {
   padding-inline: var(--space-4);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .mdl-caret {
-    transition: rotate var(--motion-feedback) var(--motion-out);
-  }
-
   /* What arrives late fades in where its room already was. */
-  html:not([data-reduce-motion]) :is(.mdl-outcome > *, .mdl-found .mdl-options) {
+  html:not([data-reduce-motion]) :is(.mdl-add-status > p, .mdl-found-row) {
     --motion-from: 0;
     animation: ui-settle var(--motion-view) var(--motion-out);
   }

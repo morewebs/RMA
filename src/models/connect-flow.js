@@ -109,6 +109,14 @@ export function suggestedName(draft, address) {
   return String(draft?.name ?? '').trim() || typedHost(address).toLowerCase() || 'My server'
 }
 
+/** That name, or the first free one after it: the machine refuses a second of the same. */
+export function freeName(name, connections) {
+  const taken = new Set((connections ?? []).map((entry) => String(entry.name).toLowerCase()))
+  let free = name
+  for (let n = 2; taken.has(free.toLowerCase()); n += 1) free = `${name} ${n}`
+  return free
+}
+
 /** Follow one check until it is done. `onBeat` sees every answer, the last too. */
 export async function followCheck(read, onBeat, { signal, wait = pause } = {}) {
   let misses = 0

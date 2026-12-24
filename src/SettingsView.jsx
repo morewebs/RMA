@@ -7,6 +7,7 @@ import {
   CaretLeft,
   CircleNotch,
   Cloud,
+  Cube,
   FolderSimple,
   GearSix,
   Globe,
@@ -103,6 +104,7 @@ const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
 const CATEGORY_ICONS = {
   chats: FolderSimple,
   preferences: GearSix,
+  models: Cube,
   integrations: PuzzlePiece,
   account: Cloud,
   browser: Globe,
@@ -1697,11 +1699,10 @@ export default function SettingsView({
         </section>
 
         <SettingsModelsSection
-          active={query ? null : active}
+          shown={active === 'models' && !query}
           web={web}
           machineId={web || isMobile ? machineId : null}
           headerSlot={machineControl}
-          onSection={(id) => selectSection(id)}
           onUseModel={onUseModel}
         />
 

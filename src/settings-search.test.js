@@ -113,16 +113,16 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'browser', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Chats', 'Preferences', 'Coding Apps', 'Cloud account', 'Browser', 'About RMA'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'browser', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Chats', 'Preferences', 'Models', 'Coding Apps', 'Cloud account', 'Browser', 'About RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'models', 'integrations', 'account', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
-  assert.equal(settingLocation('models'), 'Coding Apps / Models')
+  assert.equal(settingLocation('models'), 'Models')
   assert.equal(settingLocation('cloud'), 'Cloud account')
   assert.equal(settingLocation('browser'), 'Browser')
 })
@@ -249,17 +249,11 @@ test('a renamed source is findable by the new name and not the old', () => {
   assert.equal(searchSettings('my gateway', index).some((e) => e.key === 'connection-e1'), false)
 })
 
-test('with no sources only the section and its two actions are indexed', () => {
+test('with no sources only the section and its own rows are indexed', () => {
   for (const connections of [undefined, null, []]) {
     const rows = withData({ connections }).filter((e) => e.section === 'models')
-    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
+    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage', 'voice-servers'])
   }
-})
-
-test('a server with only voice models is found on the Voice page', () => {
-  const whisper = { ...CONNECTIONS[0], models: [{ id: 'whisper-1', type: 'speech_to_text' }] }
-  const found = searchSettings('my gateway', withData({ connections: [whisper] }))[0]
-  assert.deepEqual([found.key, found.section], ['connection-e1', 'voice'])
 })
 
 test('a host is read out of a base URL without trusting its shape', () => {

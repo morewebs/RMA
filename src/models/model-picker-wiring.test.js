@@ -37,20 +37,21 @@ test('a move to another source in a chat is asked about, and a working App is no
   assert.match(menu, /is still working\. Wait for it to finish, or stop it first\./)
 })
 
-test('both composers use the one model menu and open the Models page from it', () => {
+test('both composers use the one model menu and add models over the chat', () => {
   for (const file of ['../NewChat.jsx', '../ChatView.jsx']) {
     const view = read(file)
     assert.match(view, /<ModelPicker/, file)
-    assert.match(view, /initialTab="models"\s+initialConnect/, file)
+    assert.match(view, /<AddModels web=\{web\} onAdded=/, file)
+    assert.doesNotMatch(view, /initialConnect/, file)
     assert.doesNotMatch(view, /EndpointManager|Model provider|endpointModelsFor/, file)
     // A paired phone never asks a machine for its connections.
     assert.match(view, /const machineModels = paired/, file)
   }
 })
 
-test('what the connect window added is compared with the list from before it opened', () => {
-  assert.match(read('../ChatView.jsx'), /setConnecting\(\{ known: new Set\(/)
-  assert.match(read('../NewChat.jsx'), /setConnecting\(new Set\(/)
+test('what was added is picked in a new chat, and asked about in one that runs', () => {
+  assert.match(read('../NewChat.jsx'), /if \(works\.includes\(currentHarness\.id\)\) pickModel\(pick\)/)
+  assert.match(read('../ChatView.jsx'), /openModelPicker\(\{ reveal: true, pending: model && !problem \? connectionRowId/)
 })
 
 test('a refused move never stops the chat', () => {

@@ -60,7 +60,8 @@ import {
   APP_SOURCE, connectedModelName, connectionOf, connectionRowId, modelChoices, modelSections,
   sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
-import { ACTION_WORDS, hitPlanLimit, sourceRepair } from './models/connections.js'
+import AddModels from './models/AddModels.jsx'
+import { ACTION_WORDS, hitPlanLimit, openingModel, sourceRepair } from './models/connections.js'
 import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
@@ -1266,17 +1267,15 @@ export default function ChatView({
   const openModels = (at = null) => {
     cancelExit()
     setPicker(null)
-    setConnecting({ known: new Set((connections ?? []).map((entry) => entry.id)), at })
+    setConnecting({ at })
   }
-  // Closing the connect screen lands back in the picker when it added a
-  // source, so the new models are one press away.
-  const closeConnect = async () => {
-    // The window adds what it saves to the shared list at once, so the list
-    // to compare with is the one from before it opened.
-    const { known } = connecting
+  // What was just added opens in the menu, already asked about: moving a chat
+  // restarts its App, so that stays the person's own press.
+  const offerAdded = (added) => {
     setConnecting(null)
-    const after = await refreshConnections(chatExecutor).catch(() => null)
-    if (after?.some((entry) => !known.has(entry.id))) openModelPicker({ reveal: true })()
+    const model = openingModel(added)
+    const problem = sourceProblem({ app: chat.harness, appName: harnessText, connection: added, sharing, inChat: true })
+    openModelPicker({ reveal: true, pending: model && !problem ? connectionRowId(added.id, model) : null })()
   }
   // What the next reply runs on: the chat's own pick, else the model the App
   // says it uses by default.
@@ -2292,7 +2291,7 @@ export default function ChatView({
                   pendingId={picker.pending ?? null}
                   revealYours={picker.reveal}
                   canConnect={!web && !elsewhere}
-                  emptyLine={`Connect models on ${where}`}
+                  emptyLine={`Add models on ${where}`}
                   onPick={pickModel}
                   onConnect={() => openModels()}
                   {...composerMenu}
@@ -2475,15 +2474,20 @@ export default function ChatView({
             onClose={closeApps}
           />, document.body
         )}
-        {connecting && !paired && createPortal(
+        {connecting && !connecting.at && !paired && createPortal(
+          <AddModels web={web} onAdded={offerAdded} onClose={() => setConnecting(null)} />, document.body
+        )}
+        {connecting?.at && !paired && createPortal(
           <HarnessManagerModal
             web={web}
             initialDeviceId={chatExecutor}
             initialHarnessId={chat.harness}
             initialTab="models"
-            initialConnect={!connecting.at}
             initialConnection={connecting.at}
-            onClose={closeConnect}
+            onClose={() => {
+              setConnecting(null)
+              refreshConnections(chatExecutor).catch(() => {})
+            }}
           />, document.body
         )}
         {revertModal && !paired && createPortal(

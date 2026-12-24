@@ -110,3 +110,10 @@ test('a check nobody is watching stops reporting', async () => {
   assert.equal(result, null)
   assert.deepEqual(seen, [])
 })
+
+test('a second server gets a free name, because nobody is asked for one', () => {
+  assert.equal(freeName('Ollama', []), 'Ollama')
+  assert.equal(freeName('Ollama', [{ name: 'ollama' }]), 'Ollama 2')
+  assert.equal(freeName('Ollama', [{ name: 'Ollama' }, { name: 'Ollama 2' }]), 'Ollama 3')
+  assert.equal(freeName('Ollama', null), 'Ollama')
+})

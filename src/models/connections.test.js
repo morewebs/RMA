@@ -7,12 +7,11 @@ import {
   claudeIsBestEffort,
   connectionDetail,
   connectionFailure,
+  connectionStatus,
   connectionTrouble,
   failureCopy,
-  hasVoice,
   modelFacts,
   modelGroups,
-  modelNames,
   needsChatGptDisclosure,
   openingModel,
   planAccountName,
@@ -20,6 +19,7 @@ import {
   hitPlanLimit,
   modelsToCome,
   sourceRepair,
+  startingApp,
   unfinishedPlanAccount,
   usableApps,
   voiceChoices,
@@ -62,12 +62,32 @@ test('Apps keep one order, and one that is not installed is left out', () => {
   assert.deepEqual(appRows(server(), { apps }).map((row) => row.id), ['claude', 'codex'])
 })
 
-test('a row names its models and the Apps they work in', () => {
-  const many = Array.from({ length: 12 }, (_, n) => ({ id: `m${n}`, type: 'chat' }))
-  assert.equal(modelNames(server({ models: many })), 'm0, m1, m2 and 9 more')
-  assert.equal(modelNames(server({ models: many.slice(0, 4) })), 'm0, m1, m2, m3', 'one more is named, not counted')
-  assert.equal(modelNames(server()), 'qwen-coder')
-  assert.equal(modelNames(server(), 'speech_to_text'), 'whisper-1')
+test('a list says the state of each in a few words', () => {
+  const status = (extra) => connectionStatus(server(extra)).text
+  assert.equal(status({}), '2 models')
+  assert.equal(status({ models: [{ id: 'm' }] }), '1 model')
+  assert.equal(status({ enabled: false }), 'Off')
+  assert.equal(status({ last_check: { ok: false, failed_step: 'reach' } }), 'Not answering')
+  assert.equal(status({ last_check: { ok: false, failed_step: 'key' } }), 'Key refused')
+  assert.equal(status({ last_check: { ok: false, failed_step: 'tools' } }), 'Needs attention')
+  assert.equal(connectionStatus(server({ last_check: { ok: false, failed_step: 'reach' } })).tone, 'warn')
+  assert.equal(status({ models: [] }), 'Not tested')
+  assert.equal(status({ apps: { claude: { enabled: false, state: 'ready' } } }), 'Off in every App')
+  // Voice models serve plugins, so having no App is not worth a word.
+  assert.equal(status({ models: [{ id: 'w', type: 'speech_to_text' }], apps: {} }), '1 voice model')
+  const plan = chatgpt({ codex: { enabled: true, state: 'ready' } })
+  assert.equal(connectionStatus(plan).text, 'Finding models…')
+  assert.equal(connectionStatus({ ...plan, last_check: { ok: false, failed_step: 'key' } }).text, 'Sign in again')
+})
+
+test('a chat starts in an App that is made for the models', () => {
+  assert.equal(startingApp(server()), 'opencode', 'Claude Code is not the first choice for another maker')
+  assert.equal(startingApp(server({ models: [{ id: 'claude-opus', type: 'chat' }] })), 'claude')
+  assert.equal(startingApp(server({ apps: { claude: { enabled: true, state: 'ready' } } })), 'claude')
+  assert.equal(startingApp(server({ enabled: false })), null)
+})
+
+test('the Apps a chat can start in are the ones that are on and work', () => {
   assert.deepEqual(usableApps(server()).map((app) => app.id), ['claude', 'opencode'])
   // One that only waits for a test can be tried.
   assert.deepEqual(usableApps(server({ apps: { pi: { enabled: true, state: 'untested' } } })).map((app) => app.id), ['pi'])
@@ -96,12 +116,6 @@ test('a chat started from a row opens on a model that was tested', () => {
   assert.equal(openingModel(server({ models: [{ id: 'v', type: 'speech_to_text' }, { id: 'a' }, { id: 'b', tested: true, tools: true }] })), 'b')
   assert.equal(openingModel(server({ models: [{ id: 'a' }, { id: 'b', tested: true, tools: false }] })), 'a')
   assert.equal(openingModel(server({ models: [] })), null)
-})
-
-test('a server with chat and voice models belongs on both pages', () => {
-  assert.equal(hasVoice(server()), true)
-  assert.equal(voiceOnly(server()), false)
-  assert.equal(hasVoice(server({ models: [{ id: 'm' }] })), false)
 })
 
 test('a connection without models says whether they are coming', () => {

@@ -103,11 +103,6 @@ export function voiceOnly(connection) {
 
 const isChat = (model) => (model.type ?? 'chat') === 'chat'
 
-/** Whether it has a model for listening or speaking, so the Voice page lists it. */
-export function hasVoice(connection) {
-  return (connection?.models ?? []).some((model) => !isChat(model))
-}
-
 /** The Apps a chat can be started in on this connection, now. */
 export function usableApps(connection, options) {
   if (connection.enabled === false || connection.last_check?.ok === false) return []
@@ -121,14 +116,29 @@ export function openingModel(connection) {
   return (chat.find((model) => model.tested && model.tools !== false) ?? chat[0])?.id ?? null
 }
 
-/** Its models by name, as many as a line holds: "A, B, C and 9 more". `kind` is one of MODEL_TYPES. */
-export function modelNames(connection, kind = 'chat', most = 3) {
-  const names = (connection.models ?? [])
-    .filter((model) => (model.type ?? 'chat') === kind)
-    .map((model) => prettyModelName(model.name || model.id))
-  // "and 1 more" takes the room the name itself would.
-  const shown = names.length <= most + 1 ? names : names.slice(0, most)
-  return `${shown.join(', ')}${shown.length < names.length ? ` and ${names.length - shown.length} more` : ''}`
+/** The App a chat on it starts in: the first that is made for its models. */
+export function startingApp(connection, options) {
+  const usable = usableApps(connection, options)
+  return (usable.find((app) => app.id !== 'claude' || !claudeIsBestEffort(connection)) ?? usable[0])?.id ?? null
+}
+
+const SHORT_FAILURE = { reach: 'Not answering', key: 'Key refused', models: 'No models' }
+
+/** Its state in the few words a list has room for: { text, tone }. */
+export function connectionStatus(connection, options) {
+  if (connection.enabled === false) return { text: 'Off', tone: 'quiet' }
+  const check = connection.last_check
+  if (check?.ok === false) {
+    const text = isChatGpt(connection) && check.failed_step === 'key' ? 'Sign in again' : SHORT_FAILURE[check.failed_step]
+    return { text: text ?? 'Needs attention', tone: 'warn' }
+  }
+  const coming = modelsToCome(connection)
+  if (coming) return { text: coming === 'finding' ? 'Finding models…' : 'Not tested', tone: 'quiet' }
+  const count = connection.models?.length ?? 0
+  if (!count) return { text: 'No models', tone: 'quiet' }
+  if (voiceOnly(connection)) return { text: `${count} voice ${count === 1 ? 'model' : 'models'}`, tone: 'quiet' }
+  if (!usableApps(connection, options).length) return { text: 'Off in every App', tone: 'quiet' }
+  return { text: `${count} ${count === 1 ? 'model' : 'models'}`, tone: 'quiet' }
 }
 
 /**

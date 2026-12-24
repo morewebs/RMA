@@ -24,19 +24,20 @@ import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 
-// The window shows one of these. Apps can lead to the other two and back.
-const PAGES = { apps: 'Apps', models: 'Models', voice: 'Voice' }
+// The window shows one of these. Apps can lead to Models and back.
+const PAGES = { apps: 'Apps', models: 'Models' }
 
 export default function HarnessManagerModal({
   onClose,
   initialDeviceId = null,
   initialHarnessId = null,
-  // The page it opens on, and whether it goes straight to connecting.
+  // The page it opens on ('voice' is the voice part of Models), and whether it
+  // goes straight to adding.
   // `onConnected(connection)` hears about a source saved there.
   initialTab = 'apps',
   initialConnect = false,
   onConnected = null,
-  // The connection whose row starts open.
+  // The connection whose page is shown first.
   initialConnection = null,
   // Starts a chat on a connected model, or null where none can start.
   onUseModel = null,
@@ -95,8 +96,6 @@ export function AppsManager({
   initialConnection = null,
   onUseModel = null,
   onOpenModels = null,
-  // Embedded, the page around it changes instead: `onTab(id)`.
-  onTab = null,
   web = false,
   onClose = null,
   onBusyChange = null,
@@ -131,14 +130,13 @@ export function AppsManager({
       setDeviceId(null)
     }
   }, [embedded, initialDeviceId, remoteOnly, thisDevice])
-  const [tab, setTab] = useState(initialTab)
+  const [tab, setTab] = useState(initialTab === 'voice' ? 'models' : initialTab)
   const showModels = tab !== 'apps'
   // Where Back leads: the Apps page that opened this one, else out.
   const backToApps = initialTab === 'apps' && showModels
   const [connectAtOnce, setConnectAtOnce] = useState(initialConnect)
   const connectSeen = useCallback(() => setConnectAtOnce(false), [])
   const openModels = embedded ? onOpenModels : () => setTab('models')
-  const openPage = onTab ?? setTab
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
   useEffect(() => {
@@ -530,9 +528,8 @@ export function AppsManager({
         ) : showModels ? (
           <div className="mdl-panel">
             <ModelsManager
-              key={`${tab}:${deviceId ?? 'here'}`}
-              voice={tab === 'voice'}
-              onPage={openPage}
+              key={deviceId ?? 'here'}
+              voice={initialTab === 'voice'}
               onUseModel={onUseModel}
               deviceId={deviceId}
               machineName={target.name}

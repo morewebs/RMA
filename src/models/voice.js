@@ -9,7 +9,7 @@ export function voiceModelOf(connection, kind) {
 
 /**
  * Whether the way out is connecting a server. With a voice model already here,
- * or Dictation's old server waiting to move, the Voice page itself has it.
+ * or Dictation's old server waiting to move, the Models page itself has it.
  */
 export async function needsVoiceServer(api, kind, connectionsFor) {
   try {
@@ -62,7 +62,7 @@ export function voiceWindow(need, { api, refreshConnections }) {
 export function moveWords(offer, pluginName) {
   return {
     title: `${pluginName} has a voice server of its own`,
-    detail: `It uses ${offer.model} at ${offer.address}. Move it here and other plugins you let use speech can use the server${offer.has_key ? ' and its key' : ''} too. ${pluginName} keeps working as it does now.`,
+    detail: `It uses ${offer.model} at ${offer.address}. Move it here so other plugins you allow can use the server${offer.has_key ? ' and its key' : ''} too. Nothing changes for ${pluginName}.`,
     done: `${pluginName} now uses ${offer.model} from this page.`,
   }
 }

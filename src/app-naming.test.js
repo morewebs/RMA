@@ -29,7 +29,7 @@ test('the settings index says Apps, and keeps the old word searchable', () => {
 })
 
 test('the surfaces a person meets say App', () => {
-  assert.match(source('HarnessManagerModal.jsx'), /const PAGES = \{ apps: 'Apps', models: 'Models', voice: 'Voice' \}/)
+  assert.match(source('HarnessManagerModal.jsx'), /const PAGES = \{ apps: 'Apps', models: 'Models' \}/)
   assert.match(source('HarnessManagerModal.jsx'), /aria-label=\{PAGES\[tab\]\}/)
   assert.match(source('SettingsView.jsx'), /<h2 [^>]*id="stg-title-harnesses">Apps</)
   assert.match(source('PluginsView.jsx'), />App</)

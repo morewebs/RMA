@@ -3,7 +3,7 @@
 // what is off and why, and what a pick sets are tested without a DOM.
 
 import { prettyModelName } from '../model-display.js'
-import { connectionFailure, isChatGpt } from './connections.js'
+import { CONNECTABLE_APPS, connectionFailure, isChatGpt, voiceOnly } from './connections.js'
 
 /// The source word for "the App's own provider", as the daemon takes it.
 export const APP_SOURCE = 'app'
@@ -110,7 +110,7 @@ function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
 /// { [section]: true }. With `connections` null the App's rows come back alone
 /// and `groups` is null, which is the plain list.
 ///
-/// `canConnect` offers "Connect models"; without it (another machine, whose
+/// `canConnect` offers "Add models"; without it (another machine, whose
 /// connections are set up there) an empty section says `emptyLine`.
 export function modelSections({
   app, appName = app, appModels = [], connections = null, sharing = null, selected = {}, collapsed = {},
@@ -139,7 +139,7 @@ export function modelSections({
       model: selected.model ?? '',
     })
   }
-  if (canConnect) items.push({ id: CONNECT_ROW, name: 'Connect models', group: YOUR_SECTION, action: true })
+  if (canConnect) items.push({ id: CONNECT_ROW, name: 'Add models', group: YOUR_SECTION, action: true })
   else if (!yours) items.push({ id: '\nnone', name: emptyLine, group: YOUR_SECTION, disabled: true })
   return {
     items,
@@ -190,6 +190,49 @@ export function startOffer({ app, appName, source, connections, sharing = null }
   const connection = connections.find((entry) => entry.id === picked)
   if (!connection || isChatGpt(connection) || sourceProblem({ app, appName, connection, sharing })) return null
   return { connection: picked, from: now, name: connection.name }
+}
+
+/// The Models page's rows: each installed App that can take a connection, what
+/// its new chats run on, and what else they could. `apps` is the machine's list
+/// ({ id, name, installed }). The choice in use is always listed, so one that
+/// stopped working still says its name and its `problem`.
+export function startRows({ apps, connections, sharing = null }) {
+  return (apps ?? []).filter((app) => app.installed && CONNECTABLE_APPS.has(app.id)).map(({ id: app, name }) => {
+    const source = defaultConnection({ app, connections })?.source ?? null
+    const others = connections.filter((entry) => entry.id === source
+      || (entry.enabled !== false && !voiceOnly(entry) && entry.apps?.[app] && entry.apps[app].state !== 'unsupported'))
+    const choices = others.map((entry) => {
+      // Turned off for this App only: choosing it here turns it on.
+      const use = { ...entry.apps?.[app], enabled: true }
+      const problem = sourceProblem({ app, appName: name, connection: { ...entry, apps: { ...entry.apps, [app]: use } }, sharing })
+      const plan = isChatGpt(entry)
+      return {
+        id: entry.id,
+        name: entry.name,
+        detail: problem ?? (plan ? 'Pick it in each chat, so it never spends your plan unasked' : null),
+        disabled: Boolean(problem || plan),
+        problem,
+      }
+    })
+    const chosen = choices.find((entry) => entry.id === source)
+    return {
+      app,
+      name,
+      source,
+      value: chosen?.name ?? 'Its own models',
+      problem: chosen?.problem ?? null,
+      choices: [{ id: APP_SOURCE, name: 'Its own models' }, ...choices],
+    }
+  })
+}
+
+/// The update that makes a row of `startRows` start on `source`, as
+/// { id, app }: the connection to change and what to say about the App. Null
+/// when it already does.
+export function startChange(row, source) {
+  const next = connectionOf(source)
+  if (next === row.source) return null
+  return next ? { id: next, app: { enabled: true, is_default: true } } : { id: row.source, app: { is_default: false } }
 }
 
 /// What a new chat asks the machine for: { source, model? }. A machine reads a

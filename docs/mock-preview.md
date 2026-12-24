@@ -62,7 +62,7 @@ seconds, one step after another, and a word in the address decides the result:
 | Address contains | What the check finds |
 |---|---|
 | `offline` | Fails to reach the server |
-| `badkey` | The key is refused; it passes on Test again after Replace key |
+| `badkey` | The key is refused; it passes on Test after Replace key |
 | `nomodels` | An empty model list |
 | `noreply` | Models, but no reply |
 | `notools` | A reply, but no tools |
@@ -74,7 +74,7 @@ seconds, one step after another, and a word in the address decides the result:
 Nothing is contacted: the address is only read for these words. A pasted key is
 dropped at once.
 
-Continue with ChatGPT runs the real sign-in window. Its button opens a page of
+Sign in, under ChatGPT plan, runs the real sign-in window. Its button opens a page of
 the preview, never OpenAI's; choose Allow there, or wait eight seconds. Two
 sign-in lines differ from the app, both changed while Vite serves the files
 (`scripts/mock-preview.mjs`): signing in on this computer is offered in a
@@ -85,7 +85,7 @@ To see ChatGPT sharing turned off, reset with
 
 Dictation is installed in this scenario and runs from
 `examples/plugins/dictation`. Transcription answers a fixed sentence, and speech
-answers a short tone. Settings > Voice offers to move the server an older
+answers a short tone. Settings > Models offers to move the server an older
 Dictation kept in its settings; accepting adds one connection in memory.
 
 Send a message starting with `demo work` to watch a turn with steps, thinking

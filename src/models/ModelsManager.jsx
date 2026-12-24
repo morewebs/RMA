@@ -1,22 +1,30 @@
-// The Models and Voice pages of one machine: what is connected there, and one
-// press to use it.
+// The Models page of one machine. It answers, in this order: what new chats in
+// each App run on, what the person added, and what plugins listen and speak
+// with. Everything about one plan or server is behind its name.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CaretRight, HardDrives, Plus } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, HardDrives, Plus, Warning } from '@phosphor-icons/react'
 import { useConsole } from '../state/console.jsx'
 import { errorCopy } from '../error-copy.js'
-import { hasTauri, isMobile } from '../platform.js'
+import { isMobile } from '../platform.js'
 import SignInModal from '../SignInModal.jsx'
-import { CHATGPT_PLAN, codexSignInChoices } from '../app-accounts.js'
+import PickerMenu from '../PickerMenu.jsx'
+import { useAnchoredPicker } from '../use-anchored-picker.js'
+import { CHATGPT_PLAN } from '../app-accounts.js'
 import { harnessLabel } from '../harness-names.js'
+import { HarnessMark } from '../brand-marks.jsx'
 import { ModelMark } from '../model-marks.jsx'
-import ConnectionRow from './ConnectionRow.jsx'
+import ConnectionPage from './ConnectionPage.jsx'
 import ConnectionEditor from './ConnectionEditor.jsx'
-import ConnectModels from './ConnectModels.jsx'
+import ConnectModels, { chatGptHere } from './ConnectModels.jsx'
 import VoiceDefaults from './VoiceDefaults.jsx'
-import { hasVoice, isChatGpt, modelsToCome, needsChatGptDisclosure, openingModel, voiceOnly } from './connections.js'
+import {
+  connectionDetail, connectionStatus, isChatGpt, modelsToCome, needsChatGptDisclosure, openingModel, startingApp,
+} from './connections.js'
+import { followCheck, stepAnnouncement, testedModel } from './connect-flow.js'
 import { connectionsProblem } from './connections-cache.js'
+import { APP_SOURCE, startChange, startRows } from './model-sections.js'
 import './models.css'
 
 const ASK_AGAIN_MS = 1500
@@ -24,11 +32,10 @@ const MOST_ASKS = 8
 
 /**
  * `harnesses` is the machine's own App list, or null while it loads. With
- * `connectAtOnce` the connect dialog opens over the tab, once: `onConnectSeen`
- * tells the window not to ask again when this tab comes back. `onConnected`
- * hears about each connection saved there. `openAt` is the connection whose
- * row starts open. With `voice` it is the Voice page. `onPage(id)` goes to the
- * other of the two, and `onUseModel` starts a chat.
+ * `connectAtOnce` the add dialog opens over the page, once: `onConnectSeen`
+ * tells the window not to ask again. `onConnected` hears about each one added.
+ * `openAt` is the connection whose page is shown first. `voice` scrolls to the
+ * voice rows and adds voice servers. `onUseModel` starts a chat.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -40,7 +47,6 @@ export default function ModelsManager({
   onConnected = null,
   openAt = null,
   voice = false,
-  onPage = null,
   onUseModel = null,
 }) {
   const {
@@ -53,25 +59,28 @@ export default function ModelsManager({
   const api = useMemo(() => apiFor(deviceId), [apiFor, deviceId])
   const { connections, chatgptSharing, error: loadError } = connectionsState(deviceId)
   const [loading, setLoading] = useState(true)
-  const [expanded, setExpanded] = useState(null)
+  const [open, setOpen] = useState(openAt)
   const [pending, setPending] = useState(null)
-  const [rowError, setRowError] = useState(null)
+  const [testing, setTesting] = useState(null)
+  const [problem, setProblem] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [said, setSaid] = useState('')
-  const [arrived, setArrived] = useState(null)
-  // What was just connected but belongs on the other page: { name }.
-  const [elsewhere, setElsewhere] = useState(null)
-  // Dialogs open beside the manager's own panel, inside its layer.
+  // Dialogs open beside the window's own panel, inside its layer.
   const [host, setHost] = useState(null)
   const place = useCallback((node) => {
     if (node) setHost(node.closest('.dv-modal-backdrop') ?? document.body)
   }, [])
-  const listRef = useRef(null)
-  const headingRef = useRef(null)
+  const pageRef = useRef(null)
+  const oneRef = useRef(null)
+  const voiceRef = useRef(null)
   const alive = useRef(true)
+  const testRun = useRef(null)
   useEffect(() => {
     alive.current = true
-    return () => { alive.current = false }
+    return () => {
+      alive.current = false
+      testRun.current?.abort()
+    }
   }, [])
 
   // This computer, in the desktop app: the only place a key may be typed or a
@@ -82,10 +91,6 @@ export default function ModelsManager({
     name: harnessLabel(entry),
     installed: entry.available === true,
   })) ?? null, [harnesses])
-
-  // A server that only listens or speaks would be a dead end among chat models.
-  // One that has both is on both pages.
-  const belongs = (connection) => (voice ? hasVoice(connection) : !voiceOnly(connection))
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -98,15 +103,7 @@ export default function ModelsManager({
       if (alive.current) setLoading(false)
     }
   }, [deviceId, refreshConnections])
-
-  const opening = useRef(openAt)
-  useEffect(() => {
-    setExpanded(opening.current)
-    opening.current = null
-    setDialog(null)
-    setRowError(null)
-    void reload()
-  }, [reload])
+  useEffect(() => { void reload() }, [reload])
 
   // A plan's models, and those of a server from an older RMA, are listed after
   // the first answer. Another machine does not say when, so it is asked again
@@ -126,82 +123,116 @@ export default function ModelsManager({
     return () => clearTimeout(timer)
   }, [waiting, connections, deviceId, refreshConnections])
 
-  const openConnect = useCallback((view) => {
-    setElsewhere(null)
-    setDialog({ kind: 'connect', view: typeof view === 'string' ? view : undefined })
-  }, [])
   const autoConnect = useRef(connectAtOnce && here)
   useEffect(() => {
     if (!autoConnect.current || !host) return
     autoConnect.current = false
-    openConnect()
-  }, [host, openConnect])
+    setDialog({ kind: 'add', voice })
+  }, [host, voice])
   useEffect(() => {
     if (connectAtOnce) onConnectSeen?.()
   }, [connectAtOnce, onConnectSeen])
 
-  const codex = harnesses?.find((entry) => entry.id === 'codex')
-  const planHere = hasTauri && !isMobile && !web && here && codexSignInChoices(codex?.sign_in_methods, {
-    browserHere: true, named: false, newAccount: true, allowNamedAccounts: codex?.app_accounts_supported === true,
-  }).includes(CHATGPT_PLAN)
-  const chatgpt = {
-    available: planHere,
-    reason: harnesses && codex?.available !== true ? 'Install Codex first. RMA signs in to ChatGPT through it.'
-      : hasTauri ? 'Update Codex to sign in with a ChatGPT plan.'
-        : 'Sign in from the RMA desktop app on this computer.',
+  const ready = connections !== null
+  useEffect(() => {
+    if (voice && ready) voiceRef.current?.scrollIntoView({ block: 'start' })
+  }, [voice, ready])
+
+  const chatgpt = chatGptHere(harnesses, { here, web })
+  const one = connections?.find((entry) => entry.id === open) ?? null
+
+  // ---- moving between the page and one connection ----
+
+  const show = (id) => {
+    setOpen(id)
+    setProblem(null)
+    // What a finished test said was for the page it was on.
+    setTesting((now) => now?.done ? null : now)
   }
+  const leftFrom = useRef(null)
+  const leave = () => {
+    leftFrom.current = open
+    show(null)
+  }
+  const oneId = one?.id ?? null
+  useEffect(() => {
+    if (oneId) {
+      oneRef.current?.focus({ preventScroll: true })
+      const page = pageRef.current
+      ;(page?.closest('.stg-section') ?? page)?.scrollIntoView({ block: 'start' })
+    } else if (leftFrom.current) {
+      // Back where they were in the list.
+      pageRef.current?.querySelector(`[data-connection="${CSS.escape(leftFrom.current)}"]`)?.focus()
+      leftFrom.current = null
+    }
+  }, [oneId])
 
   // ---- changes ----
 
-  const change = async (connection, key, body) => {
+  const change = async (id, key, body) => {
     if (pending) return
-    setPending({ id: connection.id, key })
-    setRowError(null)
+    setPending(key)
+    setProblem(null)
     try {
-      const saved = await api.updateConnection(connection.id, body)
+      const saved = await api.updateConnection(id, body)
       if (saved?.id) applyConnection(deviceId, saved)
-      else await reload()
+      // The machine clears an earlier default itself, on another connection.
+      if (key.startsWith('start:') || !saved?.id) await reload()
     } catch (err) {
-      if (alive.current) {
-        setExpanded(connection.id)
-        setRowError({ id: connection.id, text: errorCopy(err) })
-      }
+      if (alive.current) setProblem(errorCopy(err))
     } finally {
       if (alive.current) setPending(null)
     }
   }
 
-  const turnApp = (connection, appId, on) => {
-    if (pending) return
-    if (needsChatGptDisclosure(connection, appId, on)) setDialog({ kind: 'disclosure', connection, appId })
-    else void change(connection, `app:${appId}`, { apps: { [appId]: { enabled: on } } })
+  const test = async (connection, model = null) => {
+    testRun.current?.abort()
+    const run = new AbortController()
+    testRun.current = run
+    setProblem(null)
+    setTesting({ id: connection.id, text: 'Testing…' })
+    try {
+      const started = await api.startConnectionCheck({ connectionId: connection.id, model: model ?? testedModel(connection)?.id ?? null })
+      if (!started?.check_id) throw new Error('The test did not start.')
+      await followCheck(
+        () => api.connectionCheck(started.check_id, { signal: run.signal }),
+        (answer) => setTesting({ id: connection.id, text: stepAnnouncement(answer) || 'Testing…' }),
+        { signal: run.signal },
+      )
+      if (run.signal.aborted) return
+      const list = await reload()
+      if (!alive.current || testRun.current !== run) return
+      const works = list?.find((entry) => entry.id === connection.id)?.last_check?.ok === true
+      setTesting(works ? { id: connection.id, text: 'It works.', done: true } : null)
+    } catch (err) {
+      if (run.signal.aborted) return
+      setTesting(null)
+      setProblem(errorCopy(err))
+    }
   }
 
   const signInAgain = async (connection) => {
-    setRowError(null)
+    setProblem(null)
     try {
       const reply = await api.appAccounts('codex')
       const account = reply?.accounts?.find((entry) => entry.id === connection.id)
         ?? reply?.accounts?.find((entry) => entry.auth_kind === CHATGPT_PLAN && entry.label === connection.account_label)
       if (!alive.current) return
       if (account) setDialog({ kind: 'signin', account })
-      else {
-        setExpanded(connection.id)
-        setRowError({ id: connection.id, text: 'Its account is no longer on this computer. Remove this connection, then connect ChatGPT again.' })
-      }
+      else setProblem('Its account is no longer on this computer. Remove it here, then add ChatGPT again.')
     } catch (err) {
-      if (!alive.current) return
-      setExpanded(connection.id)
-      setRowError({ id: connection.id, text: errorCopy(err) })
+      if (alive.current) setProblem(errorCopy(err))
     }
   }
 
   const act = (connection, kind) => {
-    if (kind === 'enabled') void change(connection, 'enabled', { enabled: connection.enabled === false })
+    if (kind === 'enabled') void change(connection.id, 'enabled', { enabled: connection.enabled === false })
     else if (kind === 'signin') void signInAgain(connection)
-    else if (kind === 'again') setDialog({ kind: 'test', connection, startAtOnce: true })
-    else if (kind === 'retry' || kind === 'model') setDialog({ kind: 'test', connection })
     else setDialog({ kind, connection })
+  }
+  const turnApp = (connection, appId, on) => {
+    if (needsChatGptDisclosure(connection, appId, on)) setDialog({ kind: 'disclosure', connection, appId })
+    else void change(connection.id, `app:${appId}`, { apps: { [appId]: { enabled: on } } })
   }
 
   const saveEditor = async (value) => {
@@ -211,9 +242,8 @@ export default function ModelsManager({
       await reload()
       if (!alive.current) return
       setSaid(`${connection.name} removed`)
-      setExpanded(null)
       setDialog(null)
-      setArrived({ id: null })
+      show(null)
       return
     }
     const saved = kind === 'rename' ? await api.updateConnection(connection.id, { name: value })
@@ -222,61 +252,37 @@ export default function ModelsManager({
     if (saved?.id) applyConnection(deviceId, saved)
     else await reload()
     if (!alive.current) return
-    setDialog(kind === 'key' ? { kind: 'test', connection: saved?.id ? saved : connection, startAtOnce: true } : null)
+    setDialog(null)
+    if (kind === 'key') void test(saved?.id ? saved : connection)
   }
 
-  const connected = (connection) => {
+  const added = (connection) => {
     applyConnection(deviceId, connection)
     setDialog(null)
-    setSaid(connection.last_check?.ok === false ? `${connection.name} saved for later` : `${connection.name} connected`)
+    setSaid(`${connection.name} added`)
     void reload()
     onConnected?.(connection)
-    if (belongs(connection)) setArrived({ id: connection.id })
-    else setElsewhere({ name: connection.name })
-  }
-  // The new row is the answer to what was just done, so it takes the keyboard,
-  // after the closing dialog has handed it back.
-  useEffect(() => {
-    if (!arrived) return
-    // A removed row leaves the keyboard at the top of the list it was in.
-    if (arrived.id === null) {
-      headingRef.current?.focus({ preventScroll: true })
-      return
-    }
-    const row = listRef.current?.querySelector(`[data-connection="${CSS.escape(arrived.id)}"]`)
-    row?.scrollIntoView({ block: 'nearest' })
-    row?.querySelector('.mdl-row-toggle')?.focus({ preventScroll: true })
-  }, [arrived])
-
-  // A test can end in another step: a new key, or signing in again.
-  const tested = (next = null) => {
-    if (next === 'key') setDialog((open) => open && { kind: 'key', connection: open.connection })
-    else if (next === 'signin') void signInAgain(dialog.connection)
-    else void reload()
+    // For a plugin the answer is the voice rows, which now have it.
+    if (!voice && !dialog?.voice) show(connection.id)
   }
 
-  const list = (connections ?? []).filter(belongs)
-  const others = (connections ?? []).length > list.length
-  const first = !connections && !loadError
+  // ---- what is on screen ----
+
+  const empty = here && connections?.length === 0
+  const starts = connections?.length ? startRows({ apps, connections, sharing: chatgptSharing }) : []
   const dialogs = dialog && (
-    dialog.kind === 'connect' || dialog.kind === 'test' ? (
+    dialog.kind === 'add' ? (
       <ConnectModels
-        key={`${dialog.kind}:${dialog.connection?.id ?? ''}`}
         api={api}
         deviceId={deviceId}
         machineName={machineName}
-        connection={dialog.connection ?? null}
-        startAtOnce={dialog.startAtOnce === true}
-        view={dialog.view}
-        voice={voice && dialog.kind === 'connect'}
+        voice={dialog.voice}
+        signInAtOnce={dialog.signIn}
         connections={connections}
-        apps={apps}
         chatgpt={chatgpt}
-        canDetect={here}
         web={web}
         refreshConnections={refreshConnections}
-        onSaved={connected}
-        onTested={tested}
+        onSaved={added}
         onClose={() => setDialog(null)}
       />
     ) : dialog.kind === 'signin' ? (
@@ -288,7 +294,7 @@ export default function ModelsManager({
         accountLabel={dialog.account.label}
         authKind={CHATGPT_PLAN}
         allowNamedAccounts
-        signInMethods={codex?.sign_in_methods}
+        signInMethods={harnesses?.find((entry) => entry.id === 'codex')?.sign_in_methods}
         web={web}
         onDone={() => {
           setDialog(null)
@@ -307,111 +313,176 @@ export default function ModelsManager({
     )
   )
 
-  const connectButton = here && (
-    <button type="button" className="dv-act dv-apps-primary" data-stg={voice ? undefined : 'models-connect'} onClick={openConnect}>
-      <Plus size={15} weight="bold" aria-hidden="true" />{voice ? 'Connect a server' : 'Connect models'}
-    </button>
-  )
-  const otherPage = voice ? 'models' : 'voice'
-  const otherName = voice ? 'Models' : 'Voice'
-  const choices = !voice && here && connections && list.length === 0
+  const startApp = one && onUseModel && here ? startingApp(one, { apps, chatgptSharing }) : null
 
   return (
     <div className="dv-apps-pane-scroll" ref={place}>
-      <div className="mdl-page">
-        <div className="mdl-head">
-          <p ref={headingRef} tabIndex={-1}>
-            {voice ? 'For plugins that listen or speak, like Dictation. Chats don\'t use these.'
-              : 'Your Apps come with their own models. Add your ChatGPT plan or your own server to use more.'}
-          </p>
-          {!choices && connectButton}
-        </div>
-
-        {voice && connections && (
-          <VoiceDefaults
-            api={api}
-            connections={connections}
-            plugins={plugins}
-            onConnect={here ? openConnect : null}
-            canMove={here}
-            onMoved={reload}
+      <div className="mdl-page" ref={pageRef}>
+        <span className="mdl-sr" role="status">{said}</span>
+        {!connections && !loadError ? (
+          <div className="mdl-loading" role="status"><span className="mdl-sr">Loading models…</span></div>
+        ) : !connections ? (
+          <div className="mdl-notice" data-tone="warn" role="alert">
+            <p><strong>These models could not be loaded.</strong><span>{connectionsProblem(loadError)}</span></p>
+            <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
+          </div>
+        ) : one ? (
+          <ConnectionPage
+            key={one.id}
+            connection={one}
+            headingRef={oneRef}
+            apps={apps}
+            chatgptSharing={chatgptSharing}
+            testing={testing?.id === one.id ? testing : null}
+            pending={pending}
+            error={problem}
+            readOnlyNote={!here && isChatGpt(one) ? `ChatGPT can only be changed in RMA on ${machineName ?? 'that machine'}.` : null}
+            canSignIn={chatgpt.available}
+            onBack={leave}
+            onStart={startApp && (() => onUseModel({ harness: startApp, model: openingModel(one), source: one.id }))}
+            onTest={(model) => test(one, model)}
+            onApp={(appId, on) => turnApp(one, appId, on)}
+            onModelType={(modelId, type) => change(one.id, `model:${modelId}`, { modelTypes: { [modelId]: type } })}
+            onAction={(kind) => act(one, kind)}
           />
+        ) : (
+          <>
+            {problem && <p className="mdl-line-error" role="alert">{problem}</p>}
+            {loadError && (
+              <div className="mdl-notice" data-tone="warn" role="alert">
+                <p><strong>This list may be out of date.</strong><span>{connectionsProblem(loadError)}</span></p>
+                <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
+              </div>
+            )}
+
+            {starts.length > 0 && (
+              <section aria-label="What new chats run on">
+                <h3>New chats run on</h3>
+                <p className="mdl-quiet mdl-under">You can still pick another model in any chat.</p>
+                <StartList
+                  rows={starts}
+                  pending={pending}
+                  onChoose={(row, source) => {
+                    const next = startChange(row, source)
+                    if (next) void change(next.id, `start:${row.app}`, { apps: { [row.app]: next.app } })
+                  }}
+                />
+              </section>
+            )}
+
+            <section aria-label="Models you added" data-stg="models-manage">
+              {empty ? (
+                <>
+                  <p className="mdl-lead">Your Apps already have their own models. You can add more:</p>
+                  <div className="mdl-options">
+                    <button type="button" className="mdl-option" data-stg="models-connect" disabled={!chatgpt.available} onClick={() => setDialog({ kind: 'add', signIn: true })}>
+                      <ModelMark maker="openai" size={22} />
+                      <span><strong>Use your ChatGPT plan</strong><small>{chatgpt.available ? "For Codex. Use counts as RMA in ChatGPT, against your plan's normal limits." : chatgpt.reason}</small></span>
+                      <CaretRight size={14} aria-hidden="true" />
+                    </button>
+                    <button type="button" className="mdl-option" onClick={() => setDialog({ kind: 'add' })}>
+                      <HardDrives size={22} aria-hidden="true" />
+                      <span><strong>Use your own server</strong><small>Ollama, LM Studio, or any address you have.</small></span>
+                      <CaretRight size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h3>Added by you</h3>
+                  <ul className="mdl-list">
+                    {connections.map((connection) => {
+                      const status = testing?.id === connection.id && !testing.done
+                        ? { text: 'Testing…', tone: 'quiet' }
+                        : connectionStatus(connection, { apps, chatgptSharing })
+                      return (
+                        <li key={connection.id} data-stg={`connection-${connection.id}`}>
+                          <button type="button" className="mdl-item" data-connection={connection.id} onClick={() => show(connection.id)}>
+                            <span className="mdl-mark" aria-hidden="true">
+                              {isChatGpt(connection) ? <ModelMark maker="openai" size={20} /> : <HardDrives size={20} />}
+                            </span>
+                            <span className="mdl-item-name pv">
+                              <strong>{connection.name}</strong>
+                              <small>{connectionDetail(connection)}</small>
+                            </span>
+                            <span className="mdl-item-status" data-tone={status.tone}>
+                              {status.tone === 'warn' && <Warning size={14} weight="fill" aria-hidden="true" />}
+                              {status.text}
+                            </span>
+                            <CaretRight size={13} aria-hidden="true" />
+                          </button>
+                        </li>
+                      )
+                    })}
+                    {here && (
+                      <li>
+                        <button type="button" className="mdl-item mdl-item-add" data-stg="models-connect" onClick={() => setDialog({ kind: 'add' })}>
+                          <span className="mdl-mark" aria-hidden="true"><Plus size={18} /></span>
+                          Add a ChatGPT plan or server
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                  {!here && <p className="mdl-quiet mdl-foot-note">To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
+                </>
+              )}
+            </section>
+
+            <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
+              <h3>Voice</h3>
+              <VoiceDefaults
+                api={api}
+                connections={connections}
+                plugins={plugins}
+                onConnect={here ? () => setDialog({ kind: 'add', voice: true }) : null}
+                canMove={here}
+                onMoved={reload}
+              />
+            </section>
+          </>
         )}
-
-        <section aria-label={voice ? 'Voice servers' : 'Your models'} data-stg={voice ? 'voice-servers' : 'models-manage'}>
-          {voice && <h3>Servers</h3>}
-          <span className="mdl-sr" role="status">{said}</span>
-          {elsewhere && (
-            <div className="mdl-notice mdl-elsewhere" role="status">
-              <p>{voice ? `${elsewhere.name} has no voice models. It is in Models.` : `${elsewhere.name} only has voice models. It is in Voice.`}</p>
-              <button type="button" className="dv-act" onClick={() => onPage(otherPage)}>Open {otherName}</button>
-            </div>
-          )}
-
-          {first ? (
-            <div className="mdl-loading" role="status"><span className="mdl-sr">Loading models…</span></div>
-          ) : !connections ? (
-            <div className="mdl-notice" data-tone="warn" role="alert">
-              <p><strong>These models could not be loaded.</strong><span>{connectionsProblem(loadError)}</span></p>
-              <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
-            </div>
-          ) : choices ? (
-            <div className="mdl-options mdl-start" role="group" aria-label="No models connected">
-              <button type="button" className="mdl-option" data-stg="models-connect" disabled={!chatgpt.available} onClick={() => openConnect('chatgpt')}>
-                <ModelMark maker="openai" size={22} />
-                <span><strong>Use your ChatGPT plan</strong><small>{chatgpt.available ? 'Sign in once, then pick its models in Codex.' : chatgpt.reason}</small></span>
-                <CaretRight size={14} aria-hidden="true" />
-              </button>
-              <button type="button" className="mdl-option" onClick={() => openConnect('choose')}>
-                <HardDrives size={22} aria-hidden="true" />
-                <span><strong>Use your own server</strong><small>Ollama, LM Studio, or any address you have.</small></span>
-                <CaretRight size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ) : list.length === 0 ? (
-            <p className="mdl-quiet">{voice ? 'No voice server connected.' : 'No models connected.'}</p>
-          ) : (
-            <ul className="mdl-list" ref={listRef}>
-              {list.map((connection) => {
-                const readOnly = !here && isChatGpt(connection)
-                return (
-                  <ConnectionRow
-                    key={connection.id}
-                    connection={connection}
-                    voice={voice}
-                    expanded={expanded === connection.id}
-                    onToggle={(open) => setExpanded((now) => open !== true && now === connection.id ? null : connection.id)}
-                    apps={apps}
-                    chatgptSharing={chatgptSharing}
-                    pending={pending?.id === connection.id ? pending.key : null}
-                    error={rowError?.id === connection.id ? rowError.text : null}
-                    readOnly={readOnly}
-                    readOnlyNote={readOnly ? `ChatGPT can only be changed in RMA on ${machineName ?? 'that machine'}.` : null}
-                    canSignIn={planHere}
-                    onUse={!voice && here && onUseModel ? (appId) => onUseModel({ harness: appId, model: openingModel(connection), source: connection.id }) : null}
-                    onApp={(appId, on) => turnApp(connection, appId, on)}
-                    onModelType={(modelId, type) => change(connection, `model:${modelId}`, { modelTypes: { [modelId]: type } })}
-                    onAction={(kind) => act(connection, kind)}
-                  />
-                )
-              })}
-            </ul>
-          )}
-          {connections && loadError && (
-            <div className="mdl-notice" data-tone="warn" role="alert">
-              <p><strong>This list may be out of date.</strong><span>{connectionsProblem(loadError)}</span></p>
-              <button type="button" className="dv-act" onClick={reload} disabled={loading}>Try again</button>
-            </div>
-          )}
-          {!here && <p className="mdl-quiet mdl-foot-note">To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
-          {!voice && others && !elsewhere && (
-            <p className="mdl-quiet mdl-foot-note">
-              Looking for speech to text? <button type="button" className="mdl-text-button" onClick={() => onPage('voice')}>Open Voice</button>
-            </p>
-          )}
-        </section>
       </div>
       {host && dialogs && createPortal(dialogs, host)}
+    </div>
+  )
+}
+
+/** Each App and the one thing to choose for it. */
+function StartList({ rows, pending, onChoose }) {
+  const menus = useAnchoredPicker('model-start')
+  return (
+    <div className="mdl-default-list">
+      {rows.map((row) => (
+        <div className="mdl-default" key={row.app}>
+          <span className="mdl-default-app"><HarnessMark harness={row.app} size={18} />{row.name}</span>
+          <button
+            type="button"
+            className="dv-select mdl-default-value"
+            aria-label={`New ${row.name} chats run on: ${row.value}${row.problem ? `. ${row.problem}` : ''}`}
+            aria-busy={pending === `start:${row.app}` || undefined}
+            data-own={!row.source || undefined}
+            title={row.problem ?? undefined}
+            {...menus.trigger(row.app)}
+          >
+            {row.problem && <Warning size={14} weight="fill" aria-hidden="true" />}
+            <span>{row.value}</span>
+            <CaretDown size={12} aria-hidden="true" />
+          </button>
+          {menus.isOpen(row.app) && (
+            <PickerMenu
+              label={`New ${row.name} chats run on`}
+              hideSearch
+              items={row.choices}
+              selectedId={row.source ?? APP_SOURCE}
+              onChoose={(id) => {
+                menus.close()
+                onChoose(row, id)
+              }}
+              {...menus.menu}
+            />
+          )}
+        </div>
+      ))}
     </div>
   )
 }

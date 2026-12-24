@@ -1,36 +1,28 @@
-// Settings > Models and Settings > Voice: the pages themselves, not a list
-// that points somewhere else. Both read the same connections; Models has the
-// ones Apps chat with, Voice the ones plugins listen and speak with.
+// Settings > Models: the page itself, not a list that points somewhere else.
 
 import { AppsManager } from './HarnessManagerModal.jsx'
 
-const PAGES = [
-  { id: 'models', title: 'Models' },
-  { id: 'voice', title: 'Voice' },
-]
-
 /**
- * `active` is the section on screen, or null while search results cover it.
+ * `shown` is false while another section, or a search, is on screen.
  * `onUseModel({ harness, model, source })` starts a chat; null where the
  * console cannot start one on this computer.
  */
-export default function SettingsModelsSection({ active, web = false, machineId = null, headerSlot = null, onSection, onUseModel = null }) {
-  return PAGES.map(({ id, title }) => (
-    <section key={id} className="stg-section" id={`stg-${id}`} aria-labelledby={`stg-title-${id}`} data-stg={id} hidden={active !== id}>
+export default function SettingsModelsSection({ shown, web = false, machineId = null, headerSlot = null, onUseModel = null }) {
+  return (
+    <section className="stg-section" id="stg-models" aria-labelledby="stg-title-models" data-stg="models" hidden={!shown}>
       <header className="stg-head">
-        <h2 className="stg-title" id={`stg-title-${id}`}>{title}</h2>
+        <h2 className="stg-title" id="stg-title-models">Models</h2>
       </header>
       {headerSlot}
-      {active === id && (
+      {shown && (
         <AppsManager
           embedded
-          initialTab={id}
+          initialTab="models"
           initialDeviceId={machineId}
           web={web}
-          onTab={onSection}
           onUseModel={onUseModel}
         />
       )}
     </section>
-  ))
+  )
 }

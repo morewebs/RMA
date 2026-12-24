@@ -277,7 +277,7 @@ is too old.
 | `models.transcribe({ audio, mime, language, prompt })` | `speech_to_text` | Answers `{ text, model }`. `audio` is a `Blob`, `File` or bytes, up to 25 MB, as WebM, Ogg, MP4, MP3, WAV or FLAC. `mime` is needed only for bytes. `language` is a two-letter code, `prompt` words to expect; both may be left out. |
 | `models.speak({ text, voice })` | `text_to_speech` | Answers `{ audio, mime, model }`, with `audio` a `Blob` of up to 25 MB. `voice` is the server's own name for one, and may be left out. |
 | `models.chosen(kind)` | the kind's | Answers `{ model }`, the model a call would use now. `kind` is `'speech_to_text'` or `'text_to_speech'`. Ask before you record, so nobody speaks to nothing. |
-| `ui.connectModels(kind)` | the kind's | Opens Voice, where the user chooses or connects one. |
+| `ui.connectModels(kind)` | the kind's | Opens Models, where the user chooses or connects one. |
 
 A call waits up to 300 seconds. Two failures carry a `code` beside their
 message: `no_model` when nothing is chosen, and `model_unavailable` when the

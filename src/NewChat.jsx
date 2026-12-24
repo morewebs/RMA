@@ -13,6 +13,8 @@ import SignInModal from './SignInModal.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
+import AddModels from './models/AddModels.jsx'
+import { isChatGpt, openingModel, startingApp, usableApps, voiceOnly } from './models/connections.js'
 import {
   APP_SOURCE, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
   sourceProblem, startOffer, takesConnections, typedModel,
@@ -273,10 +275,7 @@ export default function NewChat({
     sourceRef.current = next
     setSourceState(next)
   }
-  // The Models window: null, or the ids of the connections there were when it
-  // opened.
-  const [connecting, setConnecting] = useState(null)
-  const [revealYours, setRevealYours] = useState(false)
+  const [addingModels, setAddingModels] = useState(false)
   const [customDraft, setCustomDraft] = useState('')
   const [fast, setFast] = useState(false)
   // Start the chat in a new git worktree of its folder. Remembered on this
@@ -1141,17 +1140,21 @@ export default function NewChat({
       setStartSaving(false)
     }
   }
-  // Closing the connect screen lands back in the picker when it added a
-  // source, so the new models are one press away.
-  const closeConnect = async () => {
-    // The window adds what it saves to the shared list at once, so the list
-    // to compare with is the one from before it opened.
-    const known = connecting
-    setConnecting(null)
-    const after = await refreshConnections(target).catch(() => null)
-    if (!after?.some((entry) => !known.has(entry.id))) return
-    setRevealYours(true)
-    openPicker('model')()
+  // What was just added is what this chat runs on, in an App that can take it.
+  const takeAdded = (added) => {
+    setAddingModels(false)
+    if (voiceOnly(added)) return
+    const options = { apps: available.map((entry) => ({ id: entry.id, name: harnessLabel(entry), installed: true })), chatgptSharing: sharing }
+    // A plan's models are still on their way, but where it works is known.
+    const works = isChatGpt(added) ? ['codex'] : usableApps(added, options).map((entry) => entry.id)
+    const pick = { model: openingModel(added), source: added.id }
+    if (works.includes(currentHarness.id)) pickModel(pick)
+    else {
+      const app = isChatGpt(added) ? 'codex' : startingApp(added, options)
+      if (!available.some((entry) => entry.id === app)) return
+      pendingPreset.current = { harness: app, ...pick }
+      setHarness(app)
+    }
   }
 
   const openPicker = (kind) => (e) => {
@@ -1176,7 +1179,6 @@ export default function NewChat({
   const toggleProject = togglePicker('project')
   const toggleEffort = togglePicker('effort')
   const openModelPicker = (event) => {
-    setRevealYours(false)
     // A server can have gone since the last look; the list on hand shows
     // meanwhile.
     if (connections && picker?.kind !== 'model') refreshConnections(target).catch(() => {})
@@ -1973,13 +1975,12 @@ export default function NewChat({
                     connections={connections}
                     sharing={sharing}
                     selected={{ model, source }}
-                    revealYours={revealYours}
                     canConnect={connectHere}
-                    emptyLine={`Connect models on ${targetItem?.name ?? 'that computer'}`}
+                    emptyLine={`Add models on ${targetItem?.name ?? 'that computer'}`}
                     onPick={pickModel}
                     onConnect={() => {
                       setPicker(null)
-                      setConnecting(new Set((connections ?? []).map((entry) => entry.id)))
+                      setAddingModels(true)
                     }}
                     onClose={closeModel}
                     place={phone || compact ? 'above' : 'below'}
@@ -2395,15 +2396,8 @@ export default function NewChat({
             }}
           />, document.body
         )}
-        {connecting && currentHarness && createPortal(
-          <HarnessManagerModal
-            web={web}
-            initialDeviceId={target}
-            initialHarnessId={currentHarness.id}
-            initialTab="models"
-            initialConnect
-            onClose={closeConnect}
-          />, document.body
+        {addingModels && currentHarness && createPortal(
+          <AddModels web={web} onAdded={takeAdded} onClose={() => setAddingModels(false)} />, document.body
         )}
 
       </div>
