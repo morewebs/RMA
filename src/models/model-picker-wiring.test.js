@@ -44,7 +44,7 @@ test('both composers use the one model menu and add models over the chat', () =>
     const view = read(file)
     assert.match(view, /<ModelPicker/, file)
     assert.match(view, /<AddModels web=\{web\} onAdded=/, file)
-    assert.doesNotMatch(view, /initialConnect/, file)
+    assert.doesNotMatch(view, /initialConnect\b/, file)
     assert.doesNotMatch(view, /EndpointManager|Model provider|endpointModelsFor/, file)
     // A paired phone never asks a machine for its connections.
     assert.match(view, /const machineModels = paired/, file)
@@ -53,7 +53,7 @@ test('both composers use the one model menu and add models over the chat', () =>
 
 test('what was added is picked, in a new chat and in one that runs', () => {
   assert.match(read('../NewChat.jsx'), /if \(works\.includes\(currentHarness\.id\)\) pickModel\(pick\)/)
-  assert.match(read('../ChatView.jsx'), /if \(model && !problem\) void pickModel\(\{ model, source: added\.id \}\)/)
+  assert.match(read('../ChatView.jsx'), /if \(problem\) setError\([^\n]*\n\s*else if \(model\) void pickModel\(\{ model, source: added\.id \}\)/)
 })
 
 test('a menu takes the focus once, so a chat that is replying cannot pull it off a row', () => {

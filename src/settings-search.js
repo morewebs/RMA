@@ -25,16 +25,16 @@ import { buildSettingsRegistry, placeGroups, placeSections, row } from './featur
 // SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
 // Each group is one tab in the rail and one page: its sections stack under it.
 const OWN_GROUPS = [
-  { id: 'preferences', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabel: 'General' },
+  { id: 'preferences', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabels: ['General', 'App preferences'] },
   { id: 'window', label: 'Window & shortcuts', detail: 'Startup, the Island and keyboard shortcuts', phoneDetail: 'Startup and shortcuts' },
   { id: 'notifications', label: 'Notifications', detail: 'Cards, quiet hours and sounds', phoneDetail: 'Cards' },
-  { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabel: 'Chats & projects' },
-  { id: 'integrations', label: 'Apps', detail: 'Your Apps, integration mode and delegation', previousLabel: 'Coding Apps' },
+  { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabels: ['Chats & projects'] },
+  { id: 'integrations', label: 'Apps', detail: 'Your Apps, integration mode and delegation', previousLabels: ['Coding Apps', 'Apps & integrations'] },
   { id: 'models', label: 'Models', detail: 'What your Apps run on' },
   { id: 'extensions', label: 'Extensions', detail: 'Plugins, MCP servers and Machine MCP' },
-  { id: 'tools', label: 'Focus & recap', detail: 'Focus timer and weekly review', previousLabel: 'Tools' },
+  { id: 'tools', label: 'Focus & recap', detail: 'Focus timer and weekly review', previousLabels: ['Tools'] },
   { id: 'browser', label: 'Browser', detail: 'Search, privacy, site access and data' },
-  { id: 'support', label: 'Account & about', detail: 'Sign-in, version, updates and diagnostics', previousLabel: 'About RMA' },
+  { id: 'support', label: 'Account & about', detail: 'Sign-in, version, updates and diagnostics', previousLabels: ['About RMA'] },
 ]
 
 const OWN_SECTIONS = [
@@ -174,12 +174,12 @@ const KEYBOARD = CATALOG.map((a) =>
 // for what lives inside it are the section's too, so "cookies" reaches the
 // Browser tab before it reaches a row inside it.
 const SECTION_TERMS = {
-  cloud: ['cloud account', 'sign in'],
+  cloud: ['cloud account', 'account & devices', 'sign in'],
   'new-tasks': ['defaults', 'new tasks'],
   sidebar: ['navigation', 'shortcuts', 'inline search', 'sidebar tools', 'customize sidebar'],
   browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine', 'adblock', 'ad block', 'permissions', 'import'],
   'browser-data': ['browser', 'history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'cache', 'site data'],
-  'this-install': ['this install', 'about', 'build', 'update', 'first-run', 'onboarding'],
+  'this-install': ['this install', 'about', 'about & support', 'build', 'update', 'first-run', 'onboarding'],
   diagnostics: ['daemon', 'sidecar', 'background service', 'logs', 'backup'],
   confirmations: ['confirmations', 'move chat'],
   agents: ['agents', 'workers', 'subagents'],
@@ -216,9 +216,9 @@ const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.i
 
 // The section's own result points at the tab's element (data-stg="<id>").
 const SECTION_ROWS = SECTIONS.map((s) => {
-  const { label, previousLabel } = CATEGORY_BY_ID[s.group]
+  const { label, previousLabels = [] } = CATEGORY_BY_ID[s.group]
   const own = SECTION_TERMS[s.id] ?? FEATURE_SETTINGS.terms[s.id] ?? []
-  const terms = [s.id, label, previousLabel, ...own].filter(Boolean)
+  const terms = [s.id, label, ...previousLabels, ...own].filter(Boolean)
   return row(s.id, s.id, s.label, BLURBS[s.id] ?? FEATURE_SETTINGS.blurbs[s.id] ?? '', terms)
 })
 

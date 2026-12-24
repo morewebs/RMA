@@ -61,7 +61,7 @@ test('service controls live in Diagnostics, apart from version and updates', () 
     assert.ok(entry, `${key} is indexed`)
     assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
-  assert.equal(settingLocation('diagnostics'), 'About RMA / Diagnostics')
+  assert.equal(settingLocation('diagnostics'), 'Account & about / Diagnostics')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
@@ -146,6 +146,9 @@ test('previous category names still find their settings', () => {
   for (const [query, section] of [
     ['Chats & projects', 'new-tasks'],
     ['App preferences', 'appearance'],
+    ['General', 'appearance'],
+    ['Coding Apps', 'harnesses'],
+    ['Cloud account', 'cloud'],
     ['Apps & integrations', 'harnesses'],
     ['Account & devices', 'cloud'],
     ['About & support', 'this-install'],
