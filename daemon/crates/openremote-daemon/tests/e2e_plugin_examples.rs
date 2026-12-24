@@ -219,7 +219,8 @@ async fn dictation_installs_from_openremotes_catalog_and_uses_the_model_chosen_i
     )
     .unwrap();
     catalog["name"] = json!("openremote-local");
-    let entry = catalog["plugins"]
+    // `plugins` keeps the version an older RMA can still install.
+    let entry = catalog["newer_plugins"]
         .as_array()
         .unwrap()
         .iter()
