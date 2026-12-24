@@ -97,9 +97,7 @@ export function readCodexSignIn(lines, method) {
   const plan = method === 'chatgpt_plan'
   const address = method === 'browser_oauth' || plan
     ? prompts.find((prompt) => isCodexAuthorizeUrl(prompt, plan)) ?? null : null
-  // Codex itself opens the browser. Offer its authorization page manually if
-  // the system did not open it, but never open a second tab automatically.
-  return { address, autoAddress: null, deviceCode: null }
+  return { address, autoAddress: address, deviceCode: null }
 }
 
 function isCodexAuthorizeUrl(prompt, plan) {

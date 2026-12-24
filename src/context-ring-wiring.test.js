@@ -9,7 +9,7 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 
 test('no limit is guessed for an App that reported none', () => {
   const view = read('./ChatView.jsx')
-  assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} \/>/)
+  assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{addedTokens\(added\)\} \/>/)
   assert.doesNotMatch(view, /200_000/)
   const ring = read('./ContextRing.jsx')
   assert.match(ring, /const frac = known && limit \?/)
@@ -21,4 +21,10 @@ test('the ring reads as a meter: a number beside it, colour only when room runs 
   const css = read('./contextring.css')
   assert.match(css, /--ring: var\(--text-2\);/)
   assert.doesNotMatch(css, /rgba\(255, 255, 255/, 'it shows in the light theme too')
+})
+
+test('the card says what RMA itself added, and only when the daemon does', () => {
+  const ring = read('./ContextRing.jsx')
+  assert.match(ring, /added = null \}\) \{/)
+  assert.match(ring, /\{added != null && <Row name="Added by RMA"/)
 })

@@ -192,10 +192,31 @@ impl GuardRequest {
     }
 
     fn combined_target(&self) -> String {
-        if self.args.is_empty() {
-            return self.command_or_target.clone();
-        }
-        let mut out = self.command_or_target.clone();
+        self.combined_from(&self.command_or_target)
+    }
+
+    /// The call as each of its tool's names, for rules written for either.
+    fn rule_views(&self) -> Vec<(String, String)> {
+        let tool = self.tool.trim();
+        bot_tool_names(tool)
+            .into_iter()
+            .map(|name| {
+                // A call with no target of its own carries its tool's name there.
+                let target = if self.command_or_target.trim() == tool {
+                    name
+                } else {
+                    self.command_or_target.as_str()
+                };
+                (
+                    name.to_ascii_lowercase(),
+                    collapse_whitespace(&self.combined_from(target).to_ascii_lowercase()),
+                )
+            })
+            .collect()
+    }
+
+    fn combined_from(&self, target: &str) -> String {
+        let mut out = target.to_string();
         for arg in &self.args {
             if !arg.is_empty() {
                 if !out.is_empty() {
@@ -206,6 +227,34 @@ impl GuardRequest {
         }
         out
     }
+}
+
+/// Bot tools that were renamed, as `(current, old)`. The old name still works,
+/// and a rule, grant or approval written for one covers the other.
+const RENAMED_BOT_TOOLS: &[(&str, &str)] = &[
+    ("ask_person", "bot_ask_user"),
+    ("message_bot", "bot_handoff"),
+];
+
+/// The current name of a bot tool, whichever of its names was used.
+pub fn canonical_bot_tool(name: &str) -> &str {
+    RENAMED_BOT_TOOLS
+        .iter()
+        .find(|(_, old)| *old == name)
+        .map_or(name, |(current, _)| current)
+}
+
+/// Every name `name`'s tool goes by, starting with `name` itself.
+pub fn bot_tool_names(name: &str) -> Vec<&str> {
+    let mut names = vec![name];
+    for (current, old) in RENAMED_BOT_TOOLS {
+        if name == *current {
+            names.push(old);
+        } else if name == *old {
+            names.push(current);
+        }
+    }
+    names
 }
 
 /// Structured outcome from evaluating one [`GuardRequest`].
@@ -265,18 +314,30 @@ impl SafetyGuard {
     /// `ExplicitDeny > HardcodedHighRiskGuard (AlwaysAsk) > ExplicitAllow > DefaultAsk`,
     /// refusing to auto-approve `lasting_only` prompts.
     pub fn evaluate(&self, request: &GuardRequest) -> GuardDecision {
+        self.evaluate_call(request, None)
+    }
+
+    /// [`Self::evaluate`] for a call that is partly text to store, such as a
+    /// document body: the shell and SQL checks read only `command_text`. Deny
+    /// rules and the other high-risk checks still read the whole call.
+    pub fn evaluate_call(
+        &self,
+        request: &GuardRequest,
+        command_text: Option<&str>,
+    ) -> GuardDecision {
         let tool_lower = request.tool.trim().to_ascii_lowercase();
         let raw_combined = request.combined_target();
-        let combined_lower = collapse_whitespace(&raw_combined.to_ascii_lowercase());
-        let high_risk = detect_high_risk(&tool_lower, &raw_combined);
+        let views = request.rule_views();
+        let hits = |rule: &&GuardRule| views.iter().any(|(tool, text)| rule.matches(tool, text));
+        let high_risk = detect_high_risk(
+            &tool_lower,
+            &raw_combined,
+            command_text.unwrap_or(&raw_combined),
+        );
         let high_risk_ids: Vec<String> = high_risk.iter().map(|m| m.id.to_string()).collect();
 
         // 1. ExplicitDeny always wins.
-        if let Some(rule) = self
-            .deny_rules
-            .iter()
-            .find(|r| r.matches(&tool_lower, &combined_lower))
-        {
+        if let Some(rule) = self.deny_rules.iter().find(hits) {
             return GuardDecision {
                 action: GuardAction::Deny,
                 source: GuardSource::ExplicitDeny,
@@ -322,11 +383,7 @@ impl SafetyGuard {
         }
 
         // 4. ExplicitAllow for low-risk, non-lasting actions.
-        if let Some(rule) = self
-            .allow_rules
-            .iter()
-            .find(|r| r.matches(&tool_lower, &combined_lower))
-        {
+        if let Some(rule) = self.allow_rules.iter().find(hits) {
             return GuardDecision {
                 action: GuardAction::Allow,
                 source: GuardSource::ExplicitAllow,
@@ -383,41 +440,44 @@ struct HighRiskMatch {
 
 /// Evaluates all hardcoded high-risk checks in deterministic order.
 pub fn detect_high_risk_ids(tool: &str, command_or_target: &str) -> Vec<&'static str> {
-    detect_high_risk(&tool.trim().to_ascii_lowercase(), command_or_target)
+    let tool_lower = tool.trim().to_ascii_lowercase();
+    detect_high_risk(&tool_lower, command_or_target, command_or_target)
         .into_iter()
         .map(|m| m.id)
         .collect()
 }
 
-fn detect_high_risk(tool_lower: &str, raw: &str) -> Vec<HighRiskMatch> {
+/// `raw` is the whole call; `command_text` is the part that could be run.
+fn detect_high_risk(tool_lower: &str, raw: &str, command_text: &str) -> Vec<HighRiskMatch> {
+    let commands = expand_shell_payloads(command_text);
     let payloads = expand_shell_payloads(raw);
     let mut matches = Vec::new();
 
-    if payloads.iter().any(|p| has_privilege_escalation(p)) {
+    if commands.iter().any(|p| has_privilege_escalation(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.privilege_escalation",
             summary: "privilege escalation command (sudo/doas/su/runas)",
         });
     }
-    if payloads.iter().any(|p| has_recursive_force_delete(p)) {
+    if commands.iter().any(|p| has_recursive_force_delete(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.recursive_force_delete",
             summary: "recursive forced file deletion (rm -rf or equivalent)",
         });
     }
-    if payloads.iter().any(|p| has_git_force_push(p)) {
+    if commands.iter().any(|p| has_git_force_push(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.git_force_push",
             summary: "destructive git force push",
         });
     }
-    if payloads.iter().any(|p| has_remote_pipe_to_shell(p)) {
+    if commands.iter().any(|p| has_remote_pipe_to_shell(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.remote_pipe_to_shell",
             summary: "remote download piped directly into a shell or interpreter",
         });
     }
-    if payloads.iter().any(|p| has_powershell_eval(p)) {
+    if commands.iter().any(|p| has_powershell_eval(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.powershell_eval",
             summary: "PowerShell dynamic evaluation (Invoke-Expression / iex)",
@@ -429,7 +489,7 @@ fn detect_high_risk(tool_lower: &str, raw: &str) -> Vec<HighRiskMatch> {
             summary: "credential, private key, .env, or keychain access",
         });
     }
-    if payloads.iter().any(|p| has_destructive_sql(p)) {
+    if commands.iter().any(|p| has_destructive_sql(p)) {
         matches.push(HighRiskMatch {
             id: "high_risk.destructive_sql",
             summary: "destructive SQL statement (DROP/TRUNCATE)",

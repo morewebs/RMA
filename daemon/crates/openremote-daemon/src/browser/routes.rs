@@ -235,19 +235,10 @@ async fn set_settings(
     Json(body): Json<serde_json::Map<String, Value>>,
 ) -> Response {
     let mut store = lock(&app.browser.store);
-    let mut notify_gates = false;
     for (key, value) in body {
-        if key == "agent_tabs" {
-            notify_gates = true;
-        }
         store.set_setting(&key, value);
     }
-    let settings = store.settings();
-    drop(store);
-    if notify_gates {
-        app.gate_notify.notify_waiters();
-    }
-    Json(settings).into_response()
+    Json(store.settings()).into_response()
 }
 
 #[derive(Deserialize)]
@@ -482,10 +473,7 @@ async fn shared(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> 
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
     match crate::supervisor::lock_recovering(&app.store).note_browser_used(&session_id) {
-        Ok(()) => {
-            app.gate_notify.notify_waiters();
-            Json(json!({"shared": true})).into_response()
-        }
+        Ok(()) => Json(json!({"shared": true})).into_response(),
         Err(openremote_core::store::StoreError::NotFound(_)) => {
             bad(StatusCode::NOT_FOUND, "no such chat")
         }
@@ -541,9 +529,8 @@ async fn call_tool(
         .is_empty();
     if real {
         let kept = crate::supervisor::lock_recovering(&app.store).note_browser_used(&session_id);
-        match kept {
-            Ok(()) => app.gate_notify.notify_waiters(),
-            Err(e) => eprintln!("browser use not kept for {session_id}: {e}"),
+        if let Err(e) = kept {
+            eprintln!("browser use not kept for {session_id}: {e}");
         }
     }
     Json(

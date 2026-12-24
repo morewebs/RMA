@@ -40,6 +40,13 @@ const DEFAULT_APPROVAL_POLICY: &str = "on-request";
 /// would let it do more than its word says.
 const DEFAULT_SANDBOX: &str = "workspace-write";
 
+/// The id of RMA's own MCP server on a chat.
+const OWN_MCP_SERVER: &str = "openremote";
+/// How long Codex waits for one call to RMA's own server, in seconds. Longer
+/// than the server's longest wait, for a plugin tool, where Codex would
+/// otherwise give up after 300.
+const OWN_TOOL_TIMEOUT_SECS: u64 = 670;
+
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a start waits for Codex to list its config before going on
 /// without it.
@@ -143,7 +150,15 @@ struct Shared {
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
     chatgpt_plan: bool,
+    chat: ChatState,
+}
+
+/// What the notifications so far say about the chat's own thread and the
+/// threads of its subagents. Codex reports them all on the one connection.
+#[derive(Default)]
+struct ChatState {
     active_turn: StdMutex<ActiveTurn>,
+    threads: StdMutex<Threads>,
 }
 
 #[derive(Default)]
@@ -152,6 +167,49 @@ struct ActiveTurn {
     awaiting_start: bool,
     /// The turn's compaction was told of as an item.
     compacted: bool,
+}
+
+#[derive(Default)]
+struct Threads {
+    /// The chat's own thread, once it is known. Until then nothing has run,
+    /// so there is no other thread to tell it from.
+    own: Option<String>,
+    /// A subagent's thread, and the call that started it.
+    started_by: HashMap<String, String>,
+}
+
+impl Threads {
+    /// The thread a notification is about, when that is not the chat's own.
+    /// One that names no thread is the chat's.
+    fn other<'a>(&self, params: &'a Value) -> Option<&'a str> {
+        let thread = params.get("threadId").and_then(Value::as_str)?;
+        let own = self.own.as_deref()?;
+        (thread != own).then_some(thread)
+    }
+
+    /// Keeps which call started which subagent. Codex says it as a
+    /// `subAgentActivity` item, and older versions as the finished
+    /// `collabAgentToolCall`.
+    fn learn(&mut self, item: &Value) {
+        let text = |key: &str| item.get(key).and_then(Value::as_str);
+        let Some(call) = text("id") else {
+            return;
+        };
+        match (text("type"), text("kind"), text("tool")) {
+            (Some("subAgentActivity"), Some("started"), _) => {
+                if let Some(thread) = text("agentThreadId") {
+                    self.started_by.insert(thread.into(), call.into());
+                }
+            }
+            (Some("collabAgentToolCall"), _, Some("spawnAgent")) => {
+                let started = item.get("receiverThreadIds").and_then(Value::as_array);
+                for thread in started.into_iter().flatten().filter_map(Value::as_str) {
+                    self.started_by.insert(thread.into(), call.into());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct Driver {
@@ -255,7 +313,7 @@ impl Driver {
             pending: PendingCalls::new(),
             managed_account,
             chatgpt_plan,
-            active_turn: StdMutex::default(),
+            chat: ChatState::default(),
         });
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
@@ -325,6 +383,9 @@ impl Driver {
                     ask_before_tools_of(&mut params, &servers_left_to_codex(&config, &opts));
                 }
             }
+            if !thread_id.is_empty() {
+                shared.chat.threads.lock().unwrap().own = Some(thread_id.clone());
+            }
             let result = race_child_death(&shared, method, driver.call(method, params)).await?;
             if chatgpt_plan && result["modelProvider"] != chatgpt_plan::PROVIDER {
                 return Err(DriverError::Harness(
@@ -349,6 +410,7 @@ impl Driver {
                 .and_then(|m| m.as_str())
                 .map(String::from);
             driver.thread_id = id.clone();
+            shared.chat.threads.lock().unwrap().own = Some(id.clone());
             // The harness conversation is named: hand the supervisor its
             // session ref through the same channel the reader owns.
             let _ = tx
@@ -387,7 +449,7 @@ impl Driver {
             }
             items.extend(prompt.images.iter().map(image_item));
         }
-        let active = self.shared.active_turn.lock().unwrap().id.clone();
+        let active = self.shared.chat.active_turn.lock().unwrap().id.clone();
         if let Some(turn) = active {
             self.call(
                 "turn/steer",
@@ -404,7 +466,7 @@ impl Driver {
                 "clientUserMessageId": Uuid::new_v4().to_string(),
                 "input": input,
             });
-            self.shared.active_turn.lock().unwrap().awaiting_start = true;
+            self.shared.chat.active_turn.lock().unwrap().awaiting_start = true;
             let result = self.call("turn/start", params).await?;
             let turn = result
                 .pointer("/turn/id")
@@ -416,7 +478,7 @@ impl Driver {
                 })?;
             // Stop can arrive before turn/started. Conversely, the reader
             // may already have consumed turn/completed before we wake up.
-            let mut active = self.shared.active_turn.lock().unwrap();
+            let mut active = self.shared.chat.active_turn.lock().unwrap();
             if active.awaiting_start {
                 active.id = Some(turn.to_owned());
                 active.awaiting_start = false;
@@ -530,7 +592,7 @@ impl Driver {
 
     /// Interrupt the running turn. No active turn = nothing to do.
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
-        let active = self.shared.active_turn.lock().unwrap().id.clone();
+        let active = self.shared.chat.active_turn.lock().unwrap().id.clone();
         if let Some(turn) = active {
             self.call(
                 "turn/interrupt",
@@ -1170,6 +1232,10 @@ fn thread_params(opts: &SpawnOptions) -> Value {
     for server in &opts.mcp_servers {
         config[format!("mcp_servers.{}.command", server.id)] = json!(server.command);
         config[format!("mcp_servers.{}.args", server.id)] = json!(server.args);
+        if server.id == OWN_MCP_SERVER {
+            config[format!("mcp_servers.{}.tool_timeout_sec", server.id)] =
+                json!(OWN_TOOL_TIMEOUT_SECS);
+        }
     }
     // Tools that run without asking (OpenRemote's tools that only read):
     // codex's per-tool `approval_mode`, on the servers this chat starts.
@@ -1255,7 +1321,7 @@ async fn read_stdout(
             } else {
                 server_request(&method, &params, &request_id)
             };
-            match request {
+            match from_subagent(&shared.chat, &params, request) {
                 Incoming::Ask(event) => {
                     if tx.send(event).await.is_err() {
                         return;
@@ -1276,7 +1342,9 @@ async fn read_stdout(
         } else if has_method {
             let method = frame["method"].as_str().unwrap_or_default().to_string();
             let params = frame.get("params").cloned().unwrap_or(Value::Null);
-            if let Some(event) = notification(&method, &params, &shared) {
+            if let Some(event) =
+                notification(&method, &params, &shared.chat, shared.managed_account)
+            {
                 if tx.send(event).await.is_err() {
                     return;
                 }
@@ -1618,6 +1686,17 @@ fn ask(id: &Value, spec: DecisionSpec, request: Value) -> Incoming {
     })
 }
 
+/// Marks a request another thread than the chat's own made. A subagent can
+/// outlive the turn that started it, and its request with it.
+fn from_subagent(chat: &ChatState, params: &Value, mut incoming: Incoming) -> Incoming {
+    if let Incoming::Ask(DriverEvent::ApprovalRequested { approval }) = &mut incoming {
+        if chat.threads.lock().unwrap().other(params).is_some() {
+            approval.request["openremote_from_subagent"] = json!(true);
+        }
+    }
+    incoming
+}
+
 /// The request as the decision keeps it: Codex's params as they came, plus
 /// the wire name its answer needs and what the console reads off an
 /// approval (`tool_name`, `input`).
@@ -1688,9 +1767,63 @@ fn answer_result(choice: &str, request: &Value) -> Value {
     }
 }
 
-/// Notifications → driver events. Also tracks the active turn for
-/// interrupt/steer.
-fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverEvent> {
+/// Notifications → driver events, from every thread on the connection.
+///
+/// A subagent runs on a thread of its own. Its tool calls show in the chat,
+/// under the call that started it, and a request of its that closed is
+/// closed here too. Its turns, words, token counts and compactions are not
+/// the chat's: its turn end would close the chat's turn while that still runs.
+fn notification(
+    method: &str,
+    params: &Value,
+    chat: &ChatState,
+    managed_account: bool,
+) -> Option<DriverEvent> {
+    let item = params.get("item");
+    let mut parent = None;
+    {
+        let mut threads = chat.threads.lock().unwrap();
+        if let Some(item) = item {
+            threads.learn(item);
+        }
+        if let Some(thread) = threads.other(params) {
+            if method != "serverRequest/resolved" && !item.is_some_and(is_tool_item) {
+                return None;
+            }
+            parent = threads.started_by.get(thread).cloned();
+        }
+    }
+    let mut event = chat_event(method, params, chat, managed_account)?;
+    if let DriverEvent::ToolStarted { parent_call_id, .. }
+    | DriverEvent::ToolResult { parent_call_id, .. } = &mut event
+    {
+        *parent_call_id = parent;
+    }
+    Some(event)
+}
+
+/// The items that show as tool cards.
+fn is_tool_item(item: &Value) -> bool {
+    matches!(
+        item.get("type").and_then(Value::as_str),
+        Some(
+            "commandExecution"
+                | "fileChange"
+                | "mcpToolCall"
+                | "collabAgentToolCall"
+                | "subAgentActivity"
+        )
+    )
+}
+
+/// One notification as an event of the chat. Also tracks the active turn
+/// for interrupt/steer.
+fn chat_event(
+    method: &str,
+    params: &Value,
+    chat: &ChatState,
+    managed_account: bool,
+) -> Option<DriverEvent> {
     if let Some(event) = params
         .get("item")
         .and_then(|item| file_change_notification(method, item))
@@ -1706,7 +1839,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         }
         "turn/started" => {
             if let Some(turn) = params.pointer("/turn/id").and_then(Value::as_str) {
-                let mut active = shared.active_turn.lock().unwrap();
+                let mut active = chat.active_turn.lock().unwrap();
                 active.id = Some(turn.to_string());
                 active.awaiting_start = false;
                 active.compacted = false;
@@ -1714,14 +1847,14 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
             None
         }
         "turn/completed" => {
-            *shared.active_turn.lock().unwrap() = ActiveTurn::default();
+            *chat.active_turn.lock().unwrap() = ActiveTurn::default();
             let status = params
                 .pointer("/turn/status")
                 .and_then(Value::as_str)
                 .unwrap_or("failed")
                 .to_string();
             let is_error = params.pointer("/turn/error").is_some();
-            let error_message = if shared.managed_account {
+            let error_message = if managed_account {
                 is_error.then(|| {
                     "Codex reported a turn error. Check the account on this machine.".into()
                 })
@@ -1757,11 +1890,12 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         // (`aggregatedOutput`), which becomes the tool result of the card
         // that started it.
         "item/commandExecution/outputDelta" => None,
-        // The thread's own context numbers: total tokens against the
-        // model's window, both reported by the harness itself.
+        // How full the context is: the tokens of the newest request against
+        // the model's window. `total` beside it adds up every request the
+        // thread ever made, so it passes the window in any long chat.
         "thread/tokenUsage/updated" => {
             let used = params
-                .pointer("/tokenUsage/total/totalTokens")
+                .pointer("/tokenUsage/last/totalTokens")
                 .and_then(Value::as_u64)?;
             let window = params
                 .get("tokenUsage")
@@ -1772,7 +1906,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         // Codex once said this, and now sends an item. A version that does
         // both means one compaction.
         "thread/compacted" => {
-            let told = shared.active_turn.lock().unwrap().compacted;
+            let told = chat.active_turn.lock().unwrap().compacted;
             (!told).then_some(DriverEvent::Compacted)
         }
         "item/started" => {
@@ -1802,6 +1936,18 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                     input: item.get("arguments").cloned().unwrap_or(Value::Null),
                     parent_call_id: None,
                 }),
+                "collabAgentToolCall" => Some(DriverEvent::ToolStarted {
+                    tool_use_id: item_id(item),
+                    name: collab_tool_name(item),
+                    input: subagent_input(item),
+                    parent_call_id: None,
+                }),
+                "subAgentActivity" if starts_subagent(item) => Some(DriverEvent::ToolStarted {
+                    tool_use_id: item_id(item),
+                    name: SPAWN_TOOL.into(),
+                    input: subagent_input(item),
+                    parent_call_id: None,
+                }),
                 // Codex's own reasoning item, on models that emit them -
                 // its words, surfaced dim, never mixed into the reply.
                 "reasoning" => item
@@ -1818,7 +1964,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
             let item = params.get("item")?;
             match item.get("type").and_then(Value::as_str)? {
                 "contextCompaction" => {
-                    shared.active_turn.lock().unwrap().compacted = true;
+                    chat.active_turn.lock().unwrap().compacted = true;
                     Some(DriverEvent::Compacted)
                 }
                 "agentMessage" => item.get("text").and_then(Value::as_str).map(|text| {
@@ -1846,11 +1992,89 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                     })
                 }
                 "mcpToolCall" => Some(mcp_tool_result(item)),
+                "collabAgentToolCall" => Some(DriverEvent::ToolResult {
+                    tool_use_id: item_id(item),
+                    name: collab_tool_name(item),
+                    text: subagent_reports(item),
+                    is_error: item.get("status").and_then(Value::as_str) != Some("completed"),
+                    images: Vec::new(),
+                    parent_call_id: None,
+                }),
+                // The subagent is under way; its work follows.
+                "subAgentActivity" if starts_subagent(item) => Some(DriverEvent::ToolResult {
+                    tool_use_id: item_id(item),
+                    name: SPAWN_TOOL.into(),
+                    text: String::new(),
+                    is_error: false,
+                    images: Vec::new(),
+                    parent_call_id: None,
+                }),
                 _ => None,
             }
         }
         _ => None,
     }
+}
+
+/// The tool that starts a subagent, by the name Codex's model calls it.
+const SPAWN_TOOL: &str = "spawn_agent";
+
+fn item_id(item: &Value) -> String {
+    item.get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A call to one of Codex's subagent tools, named the way the model names
+/// its tools: the wire's `spawnAgent` is `spawn_agent`.
+fn collab_tool_name(item: &Value) -> String {
+    let wire = item.get("tool").and_then(Value::as_str).unwrap_or("agent");
+    let mut name = String::with_capacity(wire.len() + 2);
+    for c in wire.chars() {
+        if c.is_ascii_uppercase() {
+            name.push('_');
+        }
+        name.push(c.to_ascii_lowercase());
+    }
+    name
+}
+
+/// Codex reports a subagent's start, each message to it and its end as the
+/// same kind of item. Only the start is a card.
+fn starts_subagent(item: &Value) -> bool {
+    item.get("kind").and_then(Value::as_str) == Some("started")
+}
+
+/// What a subagent call was given, as far as Codex says.
+fn subagent_input(item: &Value) -> Value {
+    let given = |key: &str| item.get(key).filter(|v| !v.is_null()).cloned();
+    input_of([
+        ("prompt", given("prompt")),
+        ("agentPath", given("agentPath")),
+        ("model", given("model")),
+        ("reasoningEffort", given("reasoningEffort")),
+    ])
+}
+
+/// What the subagents of a finished call last said, or how they stand where
+/// they said nothing.
+fn subagent_reports(item: &Value) -> String {
+    let Some(agents) = item.get("agentsStates").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let said = |agent: &Value| {
+        ["message", "status"]
+            .into_iter()
+            .filter_map(|key| agent.get(key).and_then(Value::as_str))
+            .find(|text| !text.is_empty())
+            .map(String::from)
+    };
+    agents
+        .values()
+        .filter_map(said)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 // The completed item carries the final diff, which can differ from the
@@ -2047,6 +2271,270 @@ mod tests {
         }
         assert!(
             file_change_notification("item/started", &json!({"type":"agentMessage"})).is_none()
+        );
+    }
+
+    /// A chat on thread `main`, as it stands once its first turn began.
+    fn running_chat() -> ChatState {
+        let chat = ChatState::default();
+        chat.threads.lock().unwrap().own = Some("main".into());
+        assert!(
+            tell(
+                &chat,
+                "turn/started",
+                json!({"threadId": "main", "turn": {"id": "t1"}})
+            )
+            .is_none()
+        );
+        chat
+    }
+
+    fn tell(chat: &ChatState, method: &str, params: Value) -> Option<DriverEvent> {
+        notification(method, &params, chat, false)
+    }
+
+    fn turn_of(chat: &ChatState) -> Option<String> {
+        chat.active_turn.lock().unwrap().id.clone()
+    }
+
+    #[test]
+    fn the_context_figure_is_the_newest_request_not_the_threads_sum() {
+        let chat = running_chat();
+        let usage = |thread: Value| {
+            json!({"threadId": thread, "turnId": "t1", "tokenUsage": {
+                "total": {"totalTokens": 1_970_000, "inputTokens": 1_950_000},
+                "last": {"totalTokens": 29_600, "inputTokens": 29_000},
+                "modelContextWindow": 258_400
+            }})
+        };
+        let Some(DriverEvent::ContextUsed { used, window }) =
+            tell(&chat, "thread/tokenUsage/updated", usage(json!("main")))
+        else {
+            panic!("the chat's own usage");
+        };
+        assert_eq!((used, window), (29_600, Some(258_400)));
+        // A subagent has a context of its own.
+        assert!(tell(&chat, "thread/tokenUsage/updated", usage(json!("child"))).is_none());
+        // The sum is never a stand-in for the figure.
+        let sum_only = json!({"threadId": "main", "tokenUsage": {"total": {"totalTokens": 9}}});
+        assert!(tell(&chat, "thread/tokenUsage/updated", sum_only).is_none());
+    }
+
+    #[test]
+    fn a_subagents_turn_and_words_stay_out_of_the_chats() {
+        let chat = running_chat();
+        let child = |rest: Value| {
+            let mut params = json!({"threadId": "child", "turnId": "c1"});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            params
+        };
+        for (method, rest) in [
+            ("turn/started", json!({"turn": {"id": "c1"}})),
+            ("item/agentMessage/delta", json!({"delta": "child words"})),
+            (
+                "item/completed",
+                json!({"item": {"type": "agentMessage", "id": "m", "text": "child words"}}),
+            ),
+            (
+                "item/started",
+                json!({"item": {"type": "reasoning", "id": "r", "text": "child thought"}}),
+            ),
+            (
+                "item/completed",
+                json!({"item": {"type": "contextCompaction", "id": "k"}}),
+            ),
+            ("thread/compacted", json!({})),
+            (
+                "turn/completed",
+                json!({"turn": {"id": "c1", "status": "completed"}}),
+            ),
+        ] {
+            assert!(tell(&chat, method, child(rest)).is_none(), "{method}");
+            // Stop and steer still aim at the chat's own turn.
+            assert_eq!(turn_of(&chat).as_deref(), Some("t1"), "{method}");
+        }
+        assert!(!chat.active_turn.lock().unwrap().compacted);
+
+        // The chat's own turn goes on, and ends once.
+        assert!(matches!(
+            tell(&chat, "item/agentMessage/delta", json!({"threadId": "main", "delta": "mine"})),
+            Some(DriverEvent::TextDelta { text }) if text == "mine"
+        ));
+        assert!(matches!(
+            tell(
+                &chat,
+                "turn/completed",
+                json!({"threadId": "main", "turn": {"id": "t1", "status": "completed"}})
+            ),
+            Some(DriverEvent::TurnCompleted { .. })
+        ));
+        assert!(turn_of(&chat).is_none());
+    }
+
+    #[test]
+    fn a_notification_that_names_no_thread_is_the_chats() {
+        let chat = running_chat();
+        assert!(matches!(
+            tell(
+                &chat,
+                "turn/completed",
+                json!({"turn": {"id": "t1", "status": "completed"}})
+            ),
+            Some(DriverEvent::TurnCompleted { .. })
+        ));
+    }
+
+    #[test]
+    fn a_request_a_subagent_made_still_closes() {
+        let chat = running_chat();
+        assert!(matches!(
+            tell(&chat, "serverRequest/resolved", json!({"threadId": "child", "requestId": 4})),
+            Some(DriverEvent::DecisionClosed { harness_ref }) if harness_ref == "4"
+        ));
+    }
+
+    #[test]
+    fn a_request_says_when_a_subagent_made_it() {
+        let chat = running_chat();
+        for (thread, marked) in [("child", true), ("main", false)] {
+            let params = json!({"threadId": thread, "command": "npm test"});
+            let request =
+                server_request("item/commandExecution/requestApproval", &params, &json!(4));
+            let request = asked(from_subagent(&chat, &params, request)).request;
+            assert_eq!(
+                request["openremote_from_subagent"] == true,
+                marked,
+                "{thread}"
+            );
+        }
+    }
+
+    /// The name, call id and parent of a tool event.
+    fn card(event: Option<DriverEvent>) -> (String, String, Option<String>) {
+        match event {
+            Some(
+                DriverEvent::ToolStarted {
+                    name,
+                    tool_use_id,
+                    parent_call_id,
+                    ..
+                }
+                | DriverEvent::ToolResult {
+                    name,
+                    tool_use_id,
+                    parent_call_id,
+                    ..
+                },
+            ) => (name, tool_use_id, parent_call_id),
+            other => panic!("expected a tool event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_subagents_tools_show_under_the_call_that_started_it() {
+        // Both ways Codex tells of a start.
+        for start in [
+            json!({"type": "subAgentActivity", "id": "call-1", "kind": "started",
+                "agentThreadId": "child", "agentPath": "/root/tests", "model": "gpt-test"}),
+            json!({"type": "collabAgentToolCall", "id": "call-1", "tool": "spawnAgent",
+                "status": "completed", "senderThreadId": "main",
+                "receiverThreadIds": ["child"], "prompt": "Run the tests",
+                "agentsStates": {"child": {"status": "running", "message": null}}}),
+        ] {
+            let chat = running_chat();
+            for method in ["item/started", "item/completed"] {
+                let shown = card(tell(
+                    &chat,
+                    method,
+                    json!({"threadId": "main", "item": start}),
+                ));
+                assert_eq!(shown, ("spawn_agent".into(), "call-1".into(), None));
+            }
+            for item in [
+                json!({"type": "commandExecution", "id": "c", "command": "npm test"}),
+                json!({"type": "fileChange", "id": "c", "status": "completed", "changes": []}),
+                json!({"type": "mcpToolCall", "id": "c", "server": "s", "tool": "t"}),
+            ] {
+                for method in ["item/started", "item/completed"] {
+                    let from = |thread: &str| {
+                        card(tell(
+                            &chat,
+                            method,
+                            json!({"threadId": thread, "item": item}),
+                        ))
+                        .2
+                    };
+                    assert_eq!(from("child").as_deref(), Some("call-1"));
+                    assert_eq!(from("main"), None);
+                    // One whose start was never told of still shows.
+                    assert_eq!(from("stranger"), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn waiting_on_subagents_is_a_card_with_what_they_said() {
+        let chat = running_chat();
+        let waited = json!({"type": "collabAgentToolCall", "id": "w", "tool": "wait",
+            "status": "completed", "senderThreadId": "main", "receiverThreadIds": ["a", "b"],
+            "agentsStates": {"a": {"status": "completed", "message": "All green."},
+                             "b": {"status": "running", "message": null}}});
+        let Some(DriverEvent::ToolResult {
+            name,
+            text,
+            is_error,
+            ..
+        }) = tell(
+            &chat,
+            "item/completed",
+            json!({"threadId": "main", "item": waited}),
+        )
+        else {
+            panic!("a tool result");
+        };
+        assert_eq!((name.as_str(), is_error), ("wait", false));
+        assert_eq!(text, "All green.\n\nrunning");
+        // Waiting on a subagent is not what started it.
+        assert!(chat.threads.lock().unwrap().started_by.is_empty());
+        // Messages to a subagent, and its end, are not cards.
+        for kind in ["interacted", "completed", "interrupted"] {
+            let item = json!({"type": "subAgentActivity", "id": "x", "kind": kind,
+                "agentThreadId": "a", "agentPath": "/root/a"});
+            assert!(
+                tell(
+                    &chat,
+                    "item/completed",
+                    json!({"threadId": "main", "item": item})
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn codex_waits_out_the_longest_call_to_rmas_own_server_only() {
+        let server = |id: &str| openremote_harness::McpServer {
+            id: id.into(),
+            command: "x".into(),
+            args: Vec::new(),
+        };
+        let params = thread_params(&SpawnOptions {
+            cwd: PathBuf::from("/w"),
+            mcp_servers: vec![server("openremote"), server("github")],
+            ..Default::default()
+        });
+        assert_eq!(
+            params["config"]["mcp_servers.openremote.tool_timeout_sec"],
+            670
+        );
+        assert!(
+            params["config"]
+                .get("mcp_servers.github.tool_timeout_sec")
+                .is_none()
         );
     }
 

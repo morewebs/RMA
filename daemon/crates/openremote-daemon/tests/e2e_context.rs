@@ -42,11 +42,11 @@ async fn claude_reports_its_turns_context() {
         .iter()
         .find(|(_, p)| kind(p) == "context.used")
         .expect("claude's own usage rides the turn");
-    // The fixture's result usage: 10 input tokens, no cache fields.
+    // The fixture's one model call: 10 input tokens, no cache fields.
     assert_eq!(used.1["used"], json!(10));
     assert!(
         used.1.get("window").is_none(),
-        "claude's stream-json carries no window; events:\n{}",
+        "no window is guessed for a result that names none; events:\n{}",
         dump(&events)
     );
 
@@ -99,13 +99,15 @@ async fn claude_compaction_lands_as_the_transcripts_note() {
         "events:\n{}",
         dump(&events)
     );
-    // The compacted turn's context: 40 input + 12000 cache-read + 260
-    // cache-write - the SDK's own context math.
+    // The context after the compaction is what the next model call saw: 40
+    // input + 12000 cache-read + 260 cache-write. The result's own usage sums
+    // the turn's calls, and is far more.
     let used = events
         .iter()
         .find(|(_, p)| kind(p) == "context.used")
         .expect("usage after compaction");
     assert_eq!(used.1["used"], json!(12300));
+    assert_eq!(used.1["window"], json!(200000));
 }
 
 #[tokio::test]
@@ -143,7 +145,9 @@ async fn codex_reports_context_against_the_models_window() {
         .iter()
         .find(|(_, p)| kind(p) == "context.used")
         .expect("codex's tokenUsage rides the turn");
-    assert_eq!(used.1["used"], json!(1250));
+    // The newest request's tokens. The thread's sum, 1,250,000, is six times
+    // the window.
+    assert_eq!(used.1["used"], json!(300));
     assert_eq!(used.1["window"], json!(200000));
 }
 

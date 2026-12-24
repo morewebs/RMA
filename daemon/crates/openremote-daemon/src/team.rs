@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::supervisor::{Offer, SpawnRequest, Supervisor};
+use crate::supervisor::{DiffAsk, Offer, ReadPage, SpawnRequest, Supervisor};
 
 /// Which chats a tool is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,14 +115,15 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_read",
-        description: "What one of your workers did: its messages in order, each tool call as one line (long ones keep their end). tail 1 is its latest message, its report.",
+        description: "What one of your workers did: its newest message, and the number to pass as before for earlier ones. Each tool call is one line.",
         reads: true,
         group: Group::Manage,
         schema: || {
             object(
                 json!({
                     "agent": agent_prop(),
-                    "tail": {"type": "integer", "description": "Only its last this-many messages."},
+                    "tail": {"type": "integer", "description": "This many messages, whole; 0 for all that fit."},
+                    "before": {"type": "integer", "description": "The messages before this number."},
                 }),
                 &["agent"],
             )
@@ -130,13 +131,13 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_wait",
-        description: "Wait for a worker to finish or send a note (answers with its report), or for timeout_s seconds, then says where each stands. Reports also reach you by themselves, so wait only when you have nothing else to do.",
+        description: "Wait for a worker to finish or send a note (answers with its report), or for timeout_s seconds, then says what changed. A message for you ends it too. Reports also reach you by themselves, so ending your turn is as good.",
         reads: true,
         group: Group::Manage,
         schema: || {
             object(
                 json!({
-                    "timeout_s": {"type": "integer", "description": "1 to 40; default 30."},
+                    "timeout_s": {"type": "integer", "description": "Default and most: 240 on Codex, 110 on Claude Code, 40 on other Apps."},
                     "agent": {"type": "string", "description": "Only this worker's id."},
                     "wait_mode": {"type": "string", "enum": ["any", "all"]},
                 }),
@@ -217,7 +218,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     (
         "agents_query",
         "diff",
-        "A worker's git status and diff, against its worktree's base when it has one; stat gives the summary only.",
+        "A worker's changes against its worktree's base, or everything uncommitted in a folder it shares. A long diff starts with the list of files; page gives the next part, path one file or folder, stat the list only.",
     ),
     (
         "agents_query",
@@ -279,6 +280,15 @@ pub(crate) fn how_to(compact: bool, action: &str) -> Option<String> {
     Some(classic.into())
 }
 
+/// The same call with more arguments, in the words of the pair.
+pub(crate) fn how_to_with(compact: bool, action: &str, arguments: &str) -> Option<String> {
+    let call = how_to(compact, action)?;
+    Some(match call.strip_suffix(')') {
+        Some(open) => format!("{open}, {arguments})"),
+        None => format!("{call}({arguments})"),
+    })
+}
+
 pub const COMPACT_TOOLS: &[Tool] = &[
     Tool {
         name: "agents_query",
@@ -292,9 +302,12 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "harness": {"type": "string"},
                     "agent": {"type": "string"},
                     "tail": {"type": "integer"},
+                    "before": {"type": "integer"},
                     "timeout_s": {"type": "integer"},
                     "wait_mode": {"type": "string", "enum": ["any", "all"]},
                     "stat": {"type": "boolean"},
+                    "path": {"type": "string"},
+                    "page": {"type": "integer"},
                 }),
                 &["action"],
             )
@@ -401,42 +414,12 @@ pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
 /// gives it, each action says what it does, and the classic tools the pair
 /// stands for come after, each saying how to call it here.
 pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
-    let mut tools = listing_for(offer, compact);
     if !compact {
-        return tools;
+        return listing_for(offer, compact);
     }
-    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
-    for tool in TOOLS {
-        let schema = (tool.schema)();
-        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
-            if let Some(said) = prop.get("description") {
-                words.entry(key.clone()).or_insert_with(|| said.clone());
-            }
-        }
-    }
-    let classic = |name: &str| TOOLS.iter().find(|t| t.name == name);
+    let mut tools = listing_with_words(offer);
     for listed in &mut tools {
-        let name = listed["name"].as_str().unwrap_or_default().to_string();
-        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
-            for (key, prop) in props.iter_mut() {
-                if prop.get("description").is_none() {
-                    if let Some(said) = words.get(key) {
-                        prop["description"] = said.clone();
-                    }
-                }
-            }
-        }
-        let actions: serde_json::Map<String, Value> = ACTIONS
-            .iter()
-            .filter(|(tool, _, _)| *tool == name)
-            .map(|(_, action, what)| {
-                let what = match classic(what) {
-                    Some(tool) => format!("As {}: {}", tool.name, tool.description),
-                    None => what.to_string(),
-                };
-                (action.to_string(), json!(what))
-            })
-            .collect();
+        let actions = actions_of(listed["name"].as_str().unwrap_or_default());
         if !actions.is_empty() {
             listed["actions"] = Value::Object(actions);
         }
@@ -454,12 +437,101 @@ pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
     tools
 }
 
+/// The tools a chat is offered, each said in full in its own schema, for a
+/// list that has no schema lookup beside it. What an action does goes with
+/// the `action` argument: a client keeps only the fields MCP knows.
+pub fn full_listing(offer: Offer, compact: bool) -> Vec<Value> {
+    if !compact {
+        return listing_for(offer, compact);
+    }
+    let mut tools = listing_with_words(offer);
+    for listed in &mut tools {
+        let actions = actions_of(listed["name"].as_str().unwrap_or_default());
+        if !actions.is_empty() {
+            let said: Vec<String> = actions
+                .iter()
+                .map(|(action, what)| format!("{action}: {}", what.as_str().unwrap_or_default()))
+                .collect();
+            listed["inputSchema"]["properties"]["action"]["description"] = json!(said.join("\n"));
+        }
+    }
+    // The words name the classic tools, which this list does not have.
+    let mut words = Value::Array(tools).to_string();
+    for (tool, action, classic) in ACTIONS {
+        if *action != "report" && classic.starts_with("agents_") {
+            words = words.replace(classic, &format!("{tool} {action}"));
+        }
+    }
+    serde_json::from_str(&words).unwrap_or_default()
+}
+
+/// What each action of a tool of the compact pair does, in the pair's order.
+fn actions_of(name: &str) -> serde_json::Map<String, Value> {
+    ACTIONS
+        .iter()
+        .filter(|(tool, _, _)| *tool == name)
+        .map(|(_, action, what)| {
+            let what = TOOLS
+                .iter()
+                .find(|t| t.name == *what)
+                .map_or(*what, |t| t.description);
+            (action.to_string(), json!(what))
+        })
+        .collect()
+}
+
+/// The compact pair, each argument in the words its classic tool gives it.
+fn listing_with_words(offer: Offer) -> Vec<Value> {
+    let mut tools = listing_for(offer, true);
+    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
+    for tool in TOOLS {
+        let schema = (tool.schema)();
+        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
+            if let Some(said) = prop.get("description") {
+                words.entry(key.clone()).or_insert_with(|| said.clone());
+            }
+        }
+    }
+    for listed in &mut tools {
+        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
+            for (key, prop) in props.iter_mut() {
+                if prop.get("description").is_none() {
+                    if let Some(said) = words.get(key) {
+                        prop["description"] = said.clone();
+                    }
+                }
+            }
+        }
+    }
+    tools
+}
+
 fn text_result(text: String) -> Value {
     json!({"content": [{"type": "text", "text": text}]})
 }
 
 fn error_result(text: &str) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": true})
+}
+
+/// A whole number, also one an App sent as text or as `10.0`.
+pub(crate) fn number_arg(args: &Value, key: &str) -> Option<usize> {
+    let value = args.get(key)?;
+    if let Some(number) = value.as_u64() {
+        return Some(number as usize);
+    }
+    let number = match value.as_str() {
+        Some(text) => text.trim().parse().ok()?,
+        None => value.as_f64()?,
+    };
+    (number >= 0.0 && number.fract() == 0.0).then_some(number as usize)
+}
+
+fn page_arg(args: &Value) -> ReadPage {
+    ReadPage {
+        tail: number_arg(args, "tail"),
+        before: number_arg(args, "before"),
+    }
 }
 
 fn text_arg(args: &Value, key: &str) -> Option<String> {
@@ -470,13 +542,15 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 /// refusal is an error result the agent reads, never a failed request.
 ///
 /// `outside_turn` is for a call that is not the agent's own: one a script
-/// or a person at a terminal makes for the chat (`rma-cli team`).
+/// or a person at a terminal makes for the chat (`rma-cli team`). `holds_s` is
+/// how long the one asking keeps its request open, when it says.
 pub async fn call(
     supervisor: &Arc<Supervisor>,
     caller: &SessionId,
     name: &str,
     args: &Value,
     outside_turn: bool,
+    holds_s: Option<u64>,
 ) -> Value {
     if !supervisor.team_settings().tools {
         return error_result("Team tools are turned off in Settings > Agents.");
@@ -495,11 +569,7 @@ pub async fn call(
                 }
                 "list" => supervisor.team_list(caller),
                 "read" => match need("agent") {
-                    Ok(agent) => supervisor.team_read(
-                        caller,
-                        &agent,
-                        args.get("tail").and_then(Value::as_u64).map(|t| t as usize),
-                    ),
+                    Ok(agent) => supervisor.team_read(caller, &agent, page_arg(args)),
                     Err(e) => Err(e),
                 },
                 "wait" => {
@@ -508,7 +578,11 @@ pub async fn call(
                     supervisor
                         .team_wait(
                             caller,
-                            args.get("timeout_s").and_then(Value::as_u64),
+                            Some(supervisor.wait_seconds(
+                                caller,
+                                number_arg(args, "timeout_s").map(|n| n as u64),
+                                holds_s,
+                            )),
                             agent.as_deref(),
                             wait_mode.as_deref(),
                             outside_turn,
@@ -517,8 +591,12 @@ pub async fn call(
                 }
                 "diff" => match need("agent") {
                     Ok(agent) => {
-                        let stat = args.get("stat").and_then(Value::as_bool).unwrap_or(false);
-                        supervisor.team_diff(caller, &agent, stat).await
+                        let ask = DiffAsk {
+                            stat: args.get("stat").and_then(Value::as_bool).unwrap_or(false),
+                            path: text_arg(args, "path"),
+                            page: number_arg(args, "page"),
+                        };
+                        supervisor.team_diff(caller, &agent, ask).await
                     }
                     Err(e) => Err(e),
                 },
@@ -608,11 +686,7 @@ pub async fn call(
         }
         "agents_list" => supervisor.team_list(caller),
         "agents_read" => match need("agent") {
-            Ok(agent) => supervisor.team_read(
-                caller,
-                &agent,
-                args.get("tail").and_then(Value::as_u64).map(|t| t as usize),
-            ),
+            Ok(agent) => supervisor.team_read(caller, &agent, page_arg(args)),
             Err(e) => Err(e),
         },
         "agents_wait" => {
@@ -621,7 +695,11 @@ pub async fn call(
             supervisor
                 .team_wait(
                     caller,
-                    args.get("timeout_s").and_then(Value::as_u64),
+                    Some(supervisor.wait_seconds(
+                        caller,
+                        number_arg(args, "timeout_s").map(|n| n as u64),
+                        holds_s,
+                    )),
                     agent.as_deref(),
                     wait_mode.as_deref(),
                     outside_turn,
@@ -694,6 +772,10 @@ struct ToolListQuery {
     /// Everything the listing leaves out, for the schema lookup.
     #[serde(default)]
     detail: bool,
+    /// The same said in each tool's own schema, for a list whose tools cost
+    /// nothing until they are loaded.
+    #[serde(default)]
+    full: bool,
 }
 
 /// The team tools one chat's MCP server lists: none where the user turned
@@ -711,6 +793,8 @@ async fn tool_list(
     let offer = app.supervisor.team_offer(&session);
     let tools = if query.detail {
         detailed_listing(offer, compact)
+    } else if query.full {
+        full_listing(offer, compact)
     } else {
         listing_for(offer, compact)
     };
@@ -726,6 +810,10 @@ struct CallBody {
     /// a terminal or a script).
     #[serde(default)]
     outside_turn: bool,
+    /// How long, in seconds, the caller keeps this request open: a wait may
+    /// then take longer than one an older client would give up on.
+    #[serde(default)]
+    holds_s: Option<u64>,
 }
 
 /// One of a chat's team tools (OpenRemote's MCP server calls this for the
@@ -752,6 +840,7 @@ async fn call_tool(
             &body.name,
             &body.arguments,
             body.outside_turn,
+            body.holds_s,
         )
         .await,
     )
@@ -817,6 +906,10 @@ async fn stop_team(
 struct DiffQuery {
     #[serde(default)]
     stat: bool,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    page: Option<usize>,
 }
 
 async fn diff_worker(
@@ -827,7 +920,12 @@ async fn diff_worker(
     let (Some(lead), Some(worker)) = (SessionId::parse(&id), SessionId::parse(&worker_id)) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    match app.supervisor.worker_diff(&lead, &worker, query.stat).await {
+    let ask = DiffAsk {
+        stat: query.stat,
+        path: query.path,
+        page: query.page,
+    };
+    match app.supervisor.worker_diff(&lead, &worker, ask).await {
         Ok(value) => Json(value).into_response(),
         Err(err) => bad(StatusCode::CONFLICT, &err.to_string()),
     }
@@ -930,6 +1028,30 @@ pub(crate) mod tests {
             assert!(wait.get(key).is_some(), "agents_wait lists no {key}");
         }
         assert_eq!(wait["wait_mode"]["enum"], json!(["any", "all"]));
+    }
+
+    #[test]
+    fn a_number_is_read_however_an_app_sends_it() {
+        let read = |value: Value| number_arg(&json!({"timeout_s": value}), "timeout_s");
+        for value in [
+            json!(10),
+            json!(10.0),
+            json!("10"),
+            json!(" 10 "),
+            json!("10.0"),
+        ] {
+            assert_eq!(read(value.clone()), Some(10), "{value}");
+        }
+        for value in [
+            json!(10.5),
+            json!(-1),
+            json!("soon"),
+            json!("inf"),
+            json!(null),
+        ] {
+            assert_eq!(read(value.clone()), None, "{value}");
+        }
+        assert_eq!(number_arg(&json!({}), "timeout_s"), None);
     }
 
     #[test]
@@ -1053,6 +1175,19 @@ pub(crate) mod tests {
             .find(|t| t["name"] == "agents_spawn")
             .unwrap();
         assert_eq!(spawn["call_as"], "agents_act(action:\"spawn\")");
+        // Without the lookup, the same is in what MCP lists of a tool.
+        let full = full_listing(lead, true);
+        assert_eq!(full.len(), 2, "no tool the App cannot call");
+        for (tool, actions) in full.iter().zip([QUERY_ACTIONS, ACT_ACTIONS]) {
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            let said = props["action"]["description"].as_str().unwrap();
+            for action in actions {
+                assert!(said.lines().any(|l| l.starts_with(&format!("{action}: "))));
+            }
+            assert!(tool.get("actions").is_none());
+            let agent = props["agent"]["description"].as_str().unwrap();
+            assert!(agent.contains("agents_query list"), "{agent}");
+        }
         // The listing a request pays for stays as it was.
         assert_eq!(listing_for(lead, true).len(), 2);
         assert_eq!(detailed_listing(lead, false), listing_for(lead, false));

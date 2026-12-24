@@ -41,6 +41,7 @@ import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
+import { addedTokens, useAddedContext } from './added-context.js'
 import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
@@ -926,6 +927,7 @@ export default function ChatView({
   const canCompose = alive || Boolean(chat.resumable)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
+  const added = useAddedContext(chatApi, chat.id, turnOpen)
   const queue = chat.queue ?? []
   // What rides the next message besides its words: pictures, and elements
   // picked in the browser (attachments.js keeps them per composer).
@@ -2390,7 +2392,7 @@ export default function ChatView({
                   its place from the start. */}
               {(chat.context?.used != null || chat.harness === 'claude') && (
                 <ComponentBoundary label="Context usage" fallback={null}>
-                  <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} />
+                  <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={addedTokens(added)} />
                 </ComponentBoundary>
               )}
               <ChatSendActions
@@ -2440,7 +2442,7 @@ export default function ChatView({
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
           device={where} modelLabel={chatSource ? `${modelName(chat.model)} from ${chatSource.name}` : modelName(chat.model)}
-          permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
+          added={added} permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
           onClose={() => setSlashDialog(null)} />}
         {managingHarnesses && !paired && createPortal(
           <HarnessManagerModal

@@ -11,6 +11,24 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-23
+
+Unit tests and the `fixture-agent` e2e suites cover these. What was also seen
+against a real App is said so.
+
+| Item | Now |
+|---|---|
+| G11 (Claude Code context) | The context figure is what the chat's newest model call saw, not the result's sum over the turn, and a subagent's calls are left out. The window is real: the result's `modelUsage` gives it for the model that answered. After a compaction with no model call behind it, no figure is sent. |
+| Claude Code session grant | A request that suggests allow rules offers "Allow for this chat". Only those rules are sent back, for the session; a suggested mode change or folder never is. The chat lists the rule, and forgets it when the Claude Code process that held it is gone. Seen on Claude Code 2.1.346. |
+| Codex context and subagents | Context is the last call's tokens (`tokenUsage.last`), not the thread's running total. A subagent's turn, words, tokens and compactions stay out of the chat's; its tool cards carry `parent_call_id`. RMA's own server gets a 670 s tool time limit. |
+| OpenCode subagents | Permission, question and form requests of the sessions under a chat reach the chat and are answered on the session that asked. A request OpenCode settles itself is closed in the chat. Requests made while the event stream reconnects are still missed. Seen on OpenCode 2.5.1. |
+| G11 (OpenCode cost) | Cost and reasoning tokens are summed over the turn, each step once, and sent as a running sum. |
+| G3 (OpenCode `allowed_tools`) | Read, for the chat's own MCP servers, as allow rules after the mode's rules. Seen on OpenCode 2.5.1. |
+| G3 (Pi MCP) | Pi 1.0.0 and later is shown the entry tools and loads the rest on demand ([prompt budget](prompt-budget.md)). Seen on Pi 1.4.0. |
+| Requests of a subagent | A Codex or OpenCode subagent can go on after the turn that started it. Its request then stays answerable (`openremote_from_subagent` in the request) and the chat rests as Waiting; once settled, the chat is Working only if a turn is open, otherwise Idle. Stop turns such requests down, and the end of the App's process closes them. One that OpenCode no longer knows (404) is closed when it is answered. Claude Code's background agents are not marked this way. |
+
+---
+
 ## Status on 2026-12-22
 
 | Item | Now |

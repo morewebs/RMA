@@ -702,6 +702,30 @@ fn log_values(store: &Store, id: &SessionId) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// A reader who names no place to start is given the end of a long log, not
+/// the beginning of it.
+#[test]
+fn the_tail_of_a_log_is_its_newest_lines_in_order() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let s = session();
+    let mut payloads = vec![EventPayload::SessionCreated { session: s.clone() }];
+    payloads.extend((1..20).map(|turn| user_message(turn, "a message")));
+    store.append_batch(s.id, payloads).unwrap();
+    let seqs = |lines: Vec<String>| -> Vec<u64> {
+        lines
+            .iter()
+            .map(|l| serde_json::from_str::<SeqLine>(l).unwrap().seq)
+            .collect()
+    };
+    let (all, head) = store.raw_tail(&s.id, usize::MAX).unwrap();
+    let line = all.last().unwrap().len();
+    assert_eq!((seqs(all), head), ((0..20).collect(), 20));
+    let (newest, head) = store.raw_tail(&s.id, line * 2).unwrap();
+    assert_eq!((seqs(newest), head), (vec![18, 19], 20));
+    let (one, _) = store.raw_tail(&s.id, 1).unwrap();
+    assert_eq!(seqs(one), [19]);
+}
+
 #[test]
 fn a_batch_is_one_contiguous_dated_append_and_names_the_chat() {
     let mut store = Store::open(tempdir()).unwrap();
@@ -748,6 +772,7 @@ fn a_workers_report_does_not_name_its_leads_chat() {
         title: "calc".into(),
         report: true,
         note: false,
+        message: None,
     });
     store
         .append_batch(
@@ -2043,6 +2068,162 @@ fn rewind_before_turn_truncates_local_log_and_refuses_synced_chat() {
         reopened.rewind_session_before_turn(&synced_id, 0),
         Err(StoreError::Conflict(_))
     ));
+}
+
+/// A subagent goes on after the turn that started it, so what it asked does
+/// too. The end of the App's process ends both.
+#[test]
+fn a_subagents_request_outlives_the_turn_but_not_the_process() {
+    let dir = std::env::temp_dir().join(format!("or-subagent-{}", uuid::Uuid::new_v4()));
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    let sid = s.id;
+    let own = decision(&s);
+    let mut childs = decision(&s);
+    childs.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+    let (own_id, childs_id) = (own.id, childs.id);
+    let ended = EventPayload::TurnCompleted {
+        turn: 1,
+        outcome: "success".into(),
+        coarse: TurnOutcome::Completed,
+    };
+    store
+        .append_batch(
+            sid,
+            vec![
+                EventPayload::SessionCreated { session: s },
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Waiting,
+                    reason: None,
+                },
+                EventPayload::DecisionRequested { decision: own },
+                EventPayload::DecisionRequested { decision: childs },
+                ended,
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        store.decision(&own_id).unwrap().state,
+        DecisionState::Retired
+    );
+    assert_eq!(
+        store.decision(&childs_id).unwrap().state,
+        DecisionState::Pending
+    );
+    store
+        .append(
+            sid,
+            EventPayload::SessionStatusChanged {
+                status: SessionStatus::Stopped,
+                reason: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.decision(&childs_id).unwrap().state,
+        DecisionState::Retired
+    );
+
+    // The daemon died with one still open.
+    let mut again = decision(store.session(&sid).unwrap());
+    again.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+    let again_id = again.id;
+    store
+        .append_batch(
+            sid,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Waiting,
+                    reason: None,
+                },
+                EventPayload::DecisionRequested { decision: again },
+            ],
+        )
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(dir).unwrap();
+    assert_eq!(
+        reopened.decision(&again_id).unwrap().state,
+        DecisionState::Retired
+    );
+}
+
+/// A chat can wait for a subagent with its own turn over: that work is done,
+/// so a restart stops it. One that waited inside its turn lost work.
+#[test]
+fn a_restart_fails_a_waiting_chat_only_when_its_turn_was_open() {
+    for ended in [true, false] {
+        let dir = std::env::temp_dir().join(format!("or-waiting-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::open(dir.clone()).unwrap();
+        let s = session();
+        let sid = s.id;
+        let mut asked = decision(&s);
+        asked.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+        store
+            .append(sid, EventPayload::SessionCreated { session: s })
+            .unwrap();
+        let turn = store.bump_turn(&sid).unwrap();
+        let mut events = vec![
+            EventPayload::TurnStarted { turn },
+            EventPayload::DecisionRequested { decision: asked },
+        ];
+        if ended {
+            events.push(EventPayload::TurnCompleted {
+                turn,
+                outcome: "success".into(),
+                coarse: TurnOutcome::Completed,
+            });
+        }
+        events.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Waiting,
+            reason: None,
+        });
+        store.append_batch(sid, events).unwrap();
+        drop(store);
+        let status = Store::open(dir).unwrap().session(&sid).unwrap().status;
+        let wanted = if ended {
+            SessionStatus::Stopped
+        } else {
+            SessionStatus::Failed
+        };
+        assert_eq!(status, wanted, "turn ended: {ended}");
+    }
+}
+
+/// Claude Code keeps "allow for this chat" in its own process. Codex's word
+/// stays on the chat as before.
+#[test]
+fn claudes_grants_for_a_chat_end_with_its_process() {
+    for (harness, left) in [("claude", 0), ("codex", 1)] {
+        for restart in [false, true] {
+            let dir = std::env::temp_dir().join(format!("or-grants-{}", uuid::Uuid::new_v4()));
+            let mut store = Store::open(dir.clone()).unwrap();
+            let mut s = session();
+            s.harness = harness.into();
+            s.status = SessionStatus::Idle;
+            let sid = s.id;
+            store
+                .append(sid, EventPayload::SessionCreated { session: s })
+                .unwrap();
+            store.note_approved_tool(&sid, "Bash(ls *)").unwrap();
+            if restart {
+                drop(store);
+                store = Store::open(dir).unwrap();
+            } else {
+                store
+                    .append(
+                        sid,
+                        EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Stopped,
+                            reason: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            let kept = store.session(&sid).unwrap().approved_tools.len();
+            assert_eq!(kept, left, "{harness}, restart: {restart}");
+        }
+    }
 }
 
 #[test]

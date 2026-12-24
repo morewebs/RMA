@@ -2,8 +2,6 @@
 //! is called and takes, which only read (those never ask the user), and
 //! how a tool call becomes a call to the browser and its answer a result.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use openremote_browser::Call;
 use serde_json::{Value, json};
 
@@ -105,12 +103,20 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_snapshot",
-        description: "Read page text and controls with refs (e.g. e12) for actions. Continue a long snapshot with its returned cursor.",
+        description: "Read page text and controls, with refs like e12 for actions. A long one goes on with its returned cursor.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
             props.insert("tab".into(), tab_prop());
             props.insert("cursor".into(), json!({"type": "string"}));
+            props.insert(
+                "ref".into(),
+                json!({"type": "string", "description": "Only this element and what it holds."}),
+            );
+            props.insert(
+                "find".into(),
+                json!({"type": "string", "description": "Only lines with this text."}),
+            );
             object(props, &[])
         },
     },
@@ -215,7 +221,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "browser_logs",
-        description: "The page's console messages and errors, or its network requests (method, address, status), since the last read.",
+        description: "The page's console messages and errors, or its network requests (method, address, status), since the last read. Problems come first.",
         reads: true,
         schema: || {
             let mut props = serde_json::Map::new();
@@ -223,6 +229,10 @@ pub const TOOLS: &[Tool] = &[
             props.insert(
                 "kind".into(),
                 json!({"type": "string", "enum": ["console", "network"]}),
+            );
+            props.insert(
+                "filter".into(),
+                json!({"type": "string", "enum": ["errors", "all"], "description": "Only problems, or every line in order."}),
             );
             object(props, &["kind"])
         },
@@ -351,42 +361,122 @@ fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// Limit the model-facing page without changing the renderer's snapshot or
-/// refs. Prefer complete lines; an exceptionally long line still advances.
-const SNAPSHOT_PAGE_BYTES: usize = 8_000;
-
-/// Read from a fresh snapshot only if it matches the one that issued the
-/// cursor. A live page can change between calls; never skip text silently.
-pub fn snapshot_page<'a>(
-    tab: &str,
-    url: &str,
-    text: &'a str,
-    cursor: Option<&str>,
-) -> Result<(&'a str, Option<String>), String> {
-    let mut hash = DefaultHasher::new();
-    (tab, url, text).hash(&mut hash);
-    let revision = format!("{:016x}", hash.finish());
-    let offset = match cursor {
-        None => 0,
-        Some(cursor) => cursor.split_once(':')
-            .filter(|(key, _)| *key == revision)
-            .and_then(|(_, pos)| pos.parse::<usize>().ok())
-            .ok_or("The snapshot changed or its cursor is invalid. Call browser_snapshot without a cursor.")?,
+/// The arguments `name` takes, in words an agent can call it by.
+pub fn takes(name: &str) -> String {
+    let Some(tool) = find(name) else {
+        return String::new();
     };
-    let rest = text
-        .get(offset..)
-        .ok_or("Invalid snapshot cursor. Call browser_snapshot without it.")?;
-    if rest.len() <= SNAPSHOT_PAGE_BYTES {
-        return Ok((rest, None));
+    let schema = (tool.schema)();
+    let words: Vec<String> = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, prop)| {
+            let kind = match prop["enum"].as_array() {
+                Some(values) => values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                None if prop["type"] == "array" => "list of strings".into(),
+                None => prop["type"].as_str().unwrap_or("any").to_string(),
+            };
+            let needed = if is_required(&schema, key) {
+                ", required"
+            } else {
+                ""
+            };
+            let about = prop["description"]
+                .as_str()
+                .map(|d| format!(": {}", d.trim_end_matches('.')))
+                .unwrap_or_default();
+            format!("{key} ({kind}{needed}){about}")
+        })
+        .collect();
+    format!("{name} takes {}.", words.join("; "))
+}
+
+fn is_required(schema: &Value, key: &str) -> bool {
+    schema["required"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k == key))
+}
+
+/// A call's arguments held against the tool's own schema, so a guess made
+/// from its short listing is answered with what it takes instead of doing
+/// nothing quietly. A value of another kind that can only mean one thing
+/// (`3` for a tab's id) is read as that. `renamed`: the call came by an
+/// earlier release's name, whose own arguments may be left over.
+pub fn checked(name: &str, args: &Value, renamed: bool) -> Result<Value, String> {
+    let Some(tool) = find(name) else {
+        return Ok(args.clone());
+    };
+    let schema = (tool.schema)();
+    let refuse = |why: String| Err(format!("{why} {}", takes(name)));
+    let mut out = serde_json::Map::new();
+    for (key, value) in args.as_object().into_iter().flatten() {
+        if value.is_null() {
+            continue;
+        }
+        let Some(prop) = schema["properties"].get(key) else {
+            // Earlier releases asked for a label of the target in `element`.
+            if key == "element" || renamed {
+                continue;
+            }
+            return refuse(format!("{name} has no argument '{key}'."));
+        };
+        let Some(value) = as_kind(value, prop["type"].as_str().unwrap_or("")) else {
+            return refuse(format!("'{key}' is not of the kind {name} takes."));
+        };
+        let known = prop["enum"].as_array().is_none_or(|e| e.contains(&value));
+        if !known && value.as_str().is_some_and(|v| !v.trim().is_empty()) {
+            return refuse(format!("{value} is not a '{key}'."));
+        }
+        out.insert(key.clone(), value);
     }
-    let mut end = SNAPSHOT_PAGE_BYTES;
-    while !rest.is_char_boundary(end) {
-        end -= 1;
+    for key in schema["required"].as_array().into_iter().flatten() {
+        let key = key.as_str().unwrap_or("");
+        if !out.contains_key(key) {
+            return refuse(format!("'{key}' is needed."));
+        }
     }
-    if let Some(line_end) = rest[..end].rfind('\n') {
-        end = line_end + 1;
+    Ok(Value::Object(out))
+}
+
+fn as_kind(value: &Value, kind: &str) -> Option<Value> {
+    let parsed = |text: &str| serde_json::from_str::<Value>(text.trim()).ok();
+    match kind {
+        "string" => match value {
+            Value::String(_) => Some(value.clone()),
+            Value::Number(_) | Value::Bool(_) => Some(json!(value.to_string())),
+            _ => None,
+        },
+        "boolean" => match value {
+            Value::String(text) => parsed(text).filter(Value::is_boolean),
+            _ => Some(value.clone()).filter(Value::is_boolean),
+        },
+        "number" | "integer" => {
+            let number = match value {
+                Value::String(text) => parsed(text)?,
+                _ => value.clone(),
+            };
+            let float = number.as_f64()?;
+            if kind == "number" || number.is_i64() || number.is_u64() {
+                return Some(number);
+            }
+            (float.fract() == 0.0 && float.abs() < 1e15).then(|| json!(float as i64))
+        }
+        "array" => match value {
+            Value::String(_) => Some(json!([value])),
+            Value::Array(items) => items
+                .iter()
+                .map(|item| as_kind(item, "string"))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::Array),
+            _ => None,
+        },
+        _ => Some(value.clone()),
     }
-    Ok((&rest[..end], Some(format!("{revision}:{}", offset + end))))
 }
 
 /// A tool call as a browser call on `tab`. What the daemon answers itself
@@ -410,7 +500,12 @@ pub fn to_call(name: &str, args: &Value, tab: String) -> Result<Call, String> {
                 url: need(args, "url").map_err(|_| "'url' (or 'direction') is needed")?,
             },
         },
-        "browser_snapshot" => Call::Snapshot { tab },
+        "browser_snapshot" => Call::Snapshot {
+            tab,
+            target: text(args, "ref")
+                .map(|r| r.trim().trim_start_matches("ref=").to_string())
+                .filter(|r| !r.is_empty()),
+        },
         "browser_screenshot" => Call::Screenshot {
             tab,
             full_page: flag(args, "full_page"),
@@ -451,6 +546,12 @@ pub fn to_call(name: &str, args: &Value, tab: String) -> Result<Call, String> {
                 })
                 .unwrap_or_default(),
         },
+        "browser_scroll" if args.get("dx").is_none() && args.get("dy").is_none() => {
+            return Err(format!(
+                "'dy' or 'dx' is needed. {}",
+                takes("browser_scroll")
+            ));
+        }
         "browser_scroll" => Call::Scroll {
             tab,
             target: text(args, "ref"),
@@ -548,26 +649,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_pages_preserve_unicode_lines_and_make_progress() {
-        let text = format!("{}{}", "é🦋\n".repeat(1_500), "🌍".repeat(3_000));
-        let mut cursor = None;
-        let mut joined = String::new();
-        loop {
-            let (page, next) = snapshot_page("1", "/", &text, cursor.as_deref()).unwrap();
-            assert!(page.len() <= SNAPSHOT_PAGE_BYTES);
-            if cursor.is_none() {
-                assert!(page.ends_with('\n'));
-            }
-            assert!(!page.is_empty());
-            joined.push_str(page);
-            let Some(next) = next else { break };
-            assert!(snapshot_page("2", "/", &text, Some(&next)).is_err());
-            assert!(snapshot_page("1", "/new", &text, Some(&next)).is_err());
-            assert!(snapshot_page("1", "/", "changed", Some(&next)).is_err());
-            cursor = Some(next);
+    fn a_guessed_call_is_answered_with_what_the_tool_takes() {
+        let guess = checked("browser_scroll", &json!({"direction": "down"}), false).unwrap_err();
+        assert!(guess.contains("no argument 'direction'"), "{guess}");
+        assert!(guess.contains("dy (number)"), "{guess}");
+        let missing = checked("browser_select", &json!({"ref": "e1"}), false).unwrap_err();
+        assert!(missing.contains("'values' is needed"), "{missing}");
+        assert!(
+            missing.contains("values (list of strings, required)"),
+            "{missing}"
+        );
+        let kind = checked("browser_upload", &json!({"ref": "e1", "paths": {}}), false);
+        assert!(kind.unwrap_err().contains("paths (list of strings"));
+        let word = checked("browser_logs", &json!({"kind": "errors"}), false).unwrap_err();
+        assert!(word.contains("console | network"), "{word}");
+        let still = to_call("browser_scroll", &json!({"tab": "1"}), "1".into()).unwrap_err();
+        assert!(still.contains("'dy' or 'dx' is needed"), "{still}");
+    }
+
+    #[test]
+    fn a_value_that_can_mean_one_thing_is_read_as_that() {
+        let args = json!({"tab": 3, "ref": "e1", "values": "blue", "element": "the list"});
+        assert_eq!(
+            checked("browser_select", &args, false).unwrap(),
+            json!({"tab": "3", "ref": "e1", "values": ["blue"]})
+        );
+        assert_eq!(
+            checked(
+                "browser_viewport",
+                &json!({"width": "393", "height": 852.0, "reset": null}),
+                false
+            )
+            .unwrap(),
+            json!({"width": 393, "height": 852})
+        );
+        assert_eq!(
+            checked(
+                "browser_click",
+                &json!({"ref": "e1", "double": "true"}),
+                false
+            )
+            .unwrap(),
+            json!({"ref": "e1", "double": true})
+        );
+    }
+
+    #[test]
+    fn a_call_by_an_earlier_name_keeps_its_own_arguments() {
+        for (old, args) in [
+            ("browser_tab_select", json!({"tab": "3"})),
+            ("browser_downloads", json!({"limit": 5})),
+            ("browser_go", json!({"direction": "back"})),
+            ("browser_console", json!({"tab": "1"})),
+            ("browser_network", json!({})),
+        ] {
+            let (name, args) = current_name(old, &args);
+            assert!(checked(name, &args, name != old).is_ok(), "{old}");
         }
-        assert_eq!(joined, text);
-        assert!(snapshot_page("1", "/", &text, Some("garbled")).is_err());
+        // The tool of today is held to its own arguments.
+        assert!(checked("browser_tabs", &json!({"tab": "3"}), false).is_err());
     }
 
     #[test]

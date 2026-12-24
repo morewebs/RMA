@@ -65,10 +65,10 @@ test('a device code needs a verification prompt unless the managed flow already 
   assert.equal(appDeviceCode(['Paste the authorization code here:', 'WAITING'], false), null)
 })
 
-test('typed Codex browser handoff is manual and only accepts the provider authorize page', () => {
+test('typed Codex browser handoff only accepts the provider authorize page', () => {
   const [callback, , authorize, help] = codex
   assert.deepEqual(readCodexSignIn([callback, authorize, help], 'browser_oauth'), {
-    address: authorize, autoAddress: null, deviceCode: null,
+    address: authorize, autoAddress: authorize, deviceCode: null,
   })
   for (const rejected of [
     callback, help, authorize.replace('auth.openai.com', 'auth.openai.com.example.com'),
@@ -88,10 +88,10 @@ test('typed Codex device sign-in only opens the verification page and displays i
   assert.equal(readCodexSignIn([codex[2], 'TEST-1234'], 'device_code').address, null)
 })
 
-test('ChatGPT plan handoff only opens its dedicated authorize page on request', () => {
+test('ChatGPT plan handoff only offers its dedicated authorize page', () => {
   const address = codex[2].replace('/oauth/authorize', '/api/accounts/authorize')
   assert.deepEqual(readCodexSignIn([address, 'TEST-1234'], 'chatgpt_plan'), {
-    address, autoAddress: null, deviceCode: null,
+    address, autoAddress: address, deviceCode: null,
   })
   assert.equal(readCodexSignIn([address], 'browser_oauth').address, null)
   for (const rejected of [

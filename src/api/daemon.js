@@ -632,7 +632,7 @@ export class DaemonApi {
   // The daemon's cloud routes read what they know and ignore the rest.
 
   /** Starts a moreweb sign-in; `open` has the daemon open the browser. */
-  cloudSignIn({ open = true } = {}) {
+  cloudSignIn({ open = false } = {}) {
     return this.call('POST', '/cloud/signin', { request_id: newRequestId(), open })
   }
 
@@ -1523,6 +1523,21 @@ export class DaemonApi {
       label,
       disconnect,
     })
+  }
+
+  // First to last. An account left out keeps its place.
+  reorderAppAccounts(harnessId, accountIds) {
+    return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/order`, {
+      request_id: newRequestId(),
+      accounts: accountIds,
+    })
+  }
+
+  // Its chats stay readable. Revoking a plan can wait on the provider.
+  removeAppAccount(harnessId, accountId) {
+    return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/remove`, {
+      request_id: newRequestId(),
+    }, { timeoutMs: BOOT_TIMEOUT_MS })
   }
 
   startAppAccountSignIn(harnessId, accountId, { method } = {}) {

@@ -17,6 +17,7 @@ mod connection;
 pub mod driver;
 pub mod http;
 pub mod listen;
+mod reader;
 pub mod resolve;
 
 use std::path::Path;

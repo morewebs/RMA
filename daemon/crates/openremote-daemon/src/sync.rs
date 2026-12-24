@@ -331,8 +331,8 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
         return;
     }
     app.sync.forget(id);
-    // What its tabs note told it goes with it too.
-    app.supervisor.forget_prompt_note(&id);
+    // So does the record of what its agent was told.
+    app.supervisor.ledger().forget(&id);
     // A held live-settings change belongs to the chat; it goes with it.
     crate::supervisor::forget_live_settings(&id);
     // So does what the team machinery kept about it.

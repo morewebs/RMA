@@ -9,6 +9,8 @@
 //! Tier 2 (`--toolsets bots,automations,plugins,browser,github,ops` or `all`)
 //! optionally promotes additional domain tools directly into `tools/list`.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::client::{DaemonClient, SendMode, TurnWaitResult};
@@ -17,15 +19,24 @@ use crate::commands::{
     render_command_help,
 };
 use crate::config::EnvLookup;
-use crate::format::{OutputFormat, extract_primary_id, format_bounded_json};
+use crate::events::{assistant_text, newest_turn};
+use crate::format::{OutputFormat, extract_primary_id};
 use crate::resolve::{resolve_chat_id, resolve_device_id, resolve_project_id};
 
+use super::compact;
 use super::policy::{McpPolicy, Toolset};
 
 /// The longest a chat or prompt tool waits for a reply, kept under the
 /// one-minute tool limit some Apps hold calls to: a call they give up on is
 /// one they may make again. A longer turn is waited for with another call.
 const MAX_WAIT_SECONDS: u64 = 45;
+
+/// How long after a tool call began a wait for workers in it keeps its
+/// request open, whatever the call did before (`team spawn --wait` starts the
+/// worker first). The daemon answers 15 seconds before that, so within
+/// `MAX_WAIT_SECONDS` of the call: an answer that comes after the App gave up
+/// takes a worker's report with it.
+const TEAM_WAIT_HOLD: Duration = Duration::from_secs(MAX_WAIT_SECONDS + 15);
 
 /// Build the MCP `tools/list` array respecting active toolsets and policy.
 pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
@@ -66,7 +77,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
         if policy.allows_domain(Domain::Chats) && policy.has_scope("chats:read") {
             tools.push(tool(
                 "rma_list_chats",
-                "List local and synced RMA chats, optionally filtered by device, status, or harness.",
+                "List local and synced RMA chats, optionally filtered by device, status, or harness. 'total' counts every match.",
                 true,
                 json!({
                     "type": "object",
@@ -74,21 +85,22 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "device": { "type": "string", "description": "Optional Cloud device name, UUID, or 'local'." },
                         "status": { "type": "string", "description": "Optional status filter (working, waiting, idle, stopped, failed)." },
                         "harness": { "type": "string", "description": "Optional App/harness ID filter (e.g. claude, codex, opencode)." },
-                        "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Default 50." },
+                        "full": { "type": "boolean", "description": "Every field of each chat." }
                     },
                     "additionalProperties": false
                 }),
             ));
             tools.push(tool(
                 "rma_read_chat",
-                "Read a chat's status, recent condensed messages (or raw events), sequence cursor, and pending approvals/questions.",
+                "Read a chat's status, newest messages and steps (or raw events), and pending approvals/questions.",
                 true,
                 json!({
                     "type": "object",
                     "properties": {
                         "chat_id": { "type": "string", "description": "Chat UUID, prefix (>=4 chars), or exact title." },
-                        "from_seq": { "type": "integer", "minimum": 0, "description": "Optional 0-based event cursor." },
-                        "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Max trailing events (default 50)." },
+                        "from_seq": { "type": "integer", "minimum": 0, "description": "Read on from this event, like a previous next_seq or a message's seq. Default: the newest messages." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most messages and steps, or raw events (default 50)." },
                         "raw": { "type": "boolean", "description": "Return raw daemon events instead of condensed messages." }
                     },
                     "required": ["chat_id"],
@@ -137,6 +149,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "synced": { "type": "boolean" },
                         "device": { "type": "string", "description": "Optional target Cloud device name or UUID." },
                         "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "include_events": { "type": "boolean", "description": "Add a waited turn's raw events to its reply." },
                         "request_id": { "type": "string", "description": "Retry key: the same key never makes a second chat." }
                     },
                     "required": ["harness"],
@@ -158,6 +171,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "mode": { "type": "string", "enum": ["prompt", "queue", "steer"] },
                         "dismiss_questions": { "type": "boolean" },
                         "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "include_events": { "type": "boolean", "description": "Add a waited turn's raw events to its reply." },
                         "request_id": { "type": "string", "description": "Retry key: the same key never sends twice." }
                     },
                     "required": ["chat_id", "text"],
@@ -316,7 +330,8 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                     "repo": { "type": "string" },
                     "cwd": { "type": "string" },
                     "state": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "bodies": { "type": "boolean", "description": "Include issue texts." }
                 },
                 "required": ["kind"],
                 "additionalProperties": false
@@ -347,7 +362,7 @@ fn tool(name: &str, description: &str, read_only: bool, input_schema: Value) -> 
 }
 
 pub fn ok_result(value: &Value, policy: &McpPolicy) -> Value {
-    let text = format_bounded_json(value, policy.max_output_bytes);
+    let text = compact::fitted(value, policy.max_output_bytes);
     json!({
         "content": [{ "type": "text", "text": text }]
     })
@@ -561,8 +576,12 @@ async fn tool_list_chats(
         .and_then(Value::as_u64)
         .unwrap_or(50)
         .clamp(1, 200) as usize;
+    let total = rows.len();
     rows.truncate(limit);
-    Ok(json!({ "chats": rows, "count": rows.len() }))
+    if !flag(args, "full") {
+        rows = rows.iter().map(compact::chat_row).collect();
+    }
+    Ok(json!({ "chats": rows, "count": rows.len(), "total": total }))
 }
 
 async fn tool_read_chat(
@@ -595,7 +614,13 @@ async fn tool_read_chat(
     if raw {
         argv.push("--raw".into());
     }
-    Box::pin(run_in_process_cli(client, env, policy, &argv, None)).await
+    let mut read = Box::pin(run_in_process_cli(client, env, policy, &argv, None)).await?;
+    let key = if raw { "events" } else { "messages" };
+    if !raw {
+        read["session"] = compact::chat_head(&read["session"]);
+    }
+    compact::fit_history(&mut read, key, from_seq.is_some(), policy.max_output_bytes);
+    Ok(read)
 }
 
 async fn tool_create_chat(
@@ -657,7 +682,7 @@ async fn tool_create_chat(
             return Ok(json!({
                 "session": created,
                 "prompt": sent,
-                "wait": turn.to_json(),
+                "wait": compact::wait(&turn, flag(args, "include_events")),
             }));
         }
         let sent = scoped
@@ -713,7 +738,8 @@ async fn tool_send_prompt(
     if wait > 0 {
         let (sent, turn) =
             Box::pin(send_and_wait(client, &id, text, mode, dismiss, key, wait)).await?;
-        Ok(json!({ "sent": sent, "wait": turn.to_json() }))
+        let turn = compact::wait(&turn, flag(args, "include_events"));
+        Ok(json!({ "sent": sent, "wait": turn }))
     } else {
         let sent = client
             .send_message(&id, text, mode, &[], dismiss, key)
@@ -757,10 +783,18 @@ async fn send_and_wait(
             .send_message(id, text, mode, &[], dismiss, key)
             .await
             .map_err(|e| e.to_string())?;
-        let turn = client
+        let mut turn = client
             .wait_for_turn(id, None, wait)
             .await
             .map_err(|e| e.to_string())?;
+        // A turn that had ended before this wait began was not streamed: its
+        // words are read from the chat.
+        if turn.settled && turn.reply.is_empty() && turn.events.is_empty() {
+            if let Ok(chat) = client.read_chat_transcript(id, None, Some(50)).await {
+                let events = chat.get("events").and_then(Value::as_array);
+                turn.reply = assistant_text(newest_turn(events.map_or(&[], Vec::as_slice)));
+            }
+        }
         return Ok((sent, turn));
     }
     Box::pin(client.send_and_wait(id, text, mode, &[], dismiss, key, wait))
@@ -985,6 +1019,12 @@ async fn tool_github_query(
                 limit,
             )
             .await
+            .map(|mut issues| {
+                if !flag(args, "bodies") {
+                    compact::without_bodies(&mut issues);
+                }
+                issues
+            })
             .map_err(|e| e.to_string()),
         "prs" => client
             .github_prs(
@@ -1008,6 +1048,7 @@ async fn run_in_process_cli(
     argv: &[String],
     device_override: Option<&str>,
 ) -> Result<Value, String> {
+    let started = Instant::now();
     let parsed = match parse_cli_args("rma-cli", argv) {
         Ok(cli) => cli,
         Err(err) => {
@@ -1074,7 +1115,9 @@ async fn run_in_process_cli(
     policy.check_command(&meta, resolved_chat.as_deref())?;
 
     let dev_sel = device_override.or(parsed.globals.device.as_deref());
-    let scoped = scoped_client(client, policy, dev_sel).await?;
+    let scoped = scoped_client(client, policy, dev_sel)
+        .await?
+        .holding_team_waits_until(started + TEAM_WAIT_HOLD);
 
     let ctx = ExecContext {
         client: scoped,
@@ -1086,7 +1129,10 @@ async fn run_in_process_cli(
 
     let mut sink = Vec::<u8>::new();
     match Box::pin(execute_command(parsed.command, &ctx, &mut sink)).await {
-        Ok(Some(out)) => Ok(out.data),
+        Ok(Some(mut out)) => {
+            compact::without_echo(&mut out.data);
+            Ok(out.data)
+        }
         Ok(None) => {
             // Streaming command (`chat tail --limit N`) wrote NDJSON lines to `sink`.
             let text = String::from_utf8_lossy(&sink);
@@ -1140,6 +1186,10 @@ async fn find_decision_session(client: &DaemonClient, decision_id: &str) -> Opti
 
 fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     opt_str(args, key).ok_or_else(|| format!("missing required string argument '{key}'"))
+}
+
+fn flag(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {

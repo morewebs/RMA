@@ -154,7 +154,7 @@ impl AppAccounts {
         let _guard = self.lock()?;
         let id = account_id(id)?;
         let registry = self.load()?;
-        let row = registry.get(&id).ok_or("App account does not exist.")?;
+        let row = super::live(&registry, id)?;
         if row.provider_identity.is_some() || row.connected {
             return Err("Add a separate App account to use a ChatGPT plan.".into());
         }
@@ -330,6 +330,28 @@ impl AppAccounts {
             token: openremote_core::EndpointSecret::new(token),
             _hold: hold,
         }))
+    }
+
+    pub(super) async fn erase_plan(&self, id: Uuid) -> Result<Option<super::PlanGrant>, String> {
+        if !self.plan_exists(id) {
+            return Ok(None);
+        }
+        let _serial = self.plan_lock(id).await?;
+        // An unreadable profile has nothing left to revoke, and still goes.
+        let grant = self.read_plan(id).ok().and_then(|profile| {
+            let tokens = profile.tokens?;
+            (!tokens.refresh_token.is_empty())
+                .then_some((profile.registration?, tokens.refresh_token))
+        });
+        self.erase_plan_file(id)?;
+        Ok(grant)
+    }
+
+    pub(super) fn erase_plan_file(&self, id: Uuid) -> Result<(), String> {
+        match fs::remove_file(self.plan_path(id)) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(STORE_ERROR.into()),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) async fn disconnect_plan(
@@ -529,6 +551,30 @@ mod tests {
         drop(held);
         store.disconnect_plan(&id, None).await.unwrap();
         assert!(store.token(&id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_plan_account_hands_back_the_grant_to_revoke() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppAccounts::open(dir.path());
+        let id = store.create("Plan").unwrap().id;
+        let (_pending, epoch) = store.begin_plan(&id).unwrap();
+        store
+            .complete_plan(&id, epoch, registration(), tokens("live", u64::MAX))
+            .await
+            .unwrap();
+        assert_eq!(store.delete(&id).unwrap().auth_kind, Some("chatgpt_plan"));
+        let grant = store.erase_sign_in(&id).await.unwrap().unwrap();
+        assert_eq!(grant.1, "fixture-refresh");
+        assert!(!store.is_plan(&id));
+        assert!(store.begin_plan(&id).is_err());
+        assert!(
+            store
+                .complete_plan(&id, epoch, registration(), tokens("stale", u64::MAX))
+                .await
+                .is_err()
+        );
+        assert!(store.list().unwrap().is_empty());
     }
 
     #[tokio::test]

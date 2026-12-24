@@ -29,6 +29,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::images::NewImage;
+use crate::ledger::{self, Ledger};
 use crate::registry::{Backend, HarnessRegistry, SessionDriver};
 use crate::slash;
 
@@ -38,13 +39,16 @@ mod carry;
 mod composer;
 mod connections;
 mod guards;
+mod reading;
 mod switch_harness;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
+pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
+pub use reading::ReadPage;
 mod team;
-pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
+pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -323,10 +327,9 @@ pub struct Supervisor {
     /// binary in its `mcp-chat` mode, told the API's port. Unset, chats
     /// run without it (the e2e suites without a daemon binary).
     controls: std::sync::OnceLock<composer::Controls>,
-    /// A short note for the agent added to each message as the harness
-    /// receives it - never to what is stored or shown (the browser's open
-    /// tabs). Set once by whoever assembles the app.
-    prompt_note: std::sync::OnceLock<Arc<dyn PromptNotes>>,
+    /// What RMA adds to each message as the harness receives it - never to
+    /// what is stored or shown - and what each chat has been told.
+    ledger: Arc<Ledger>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
     /// Tool results plugins put other words in the place of, until the App
     /// reports them.
@@ -355,26 +358,6 @@ pub struct Supervisor {
     blobs: Arc<openremote_core::blobs::Blobs>,
 }
 
-/// Where the note riding a chat's delivered messages comes from (the
-/// browser's open tabs), and what it hears back: a note counts as told only
-/// once the message carrying it reached the harness.
-pub trait PromptNotes: Send + Sync {
-    /// The note for a chat's next message, if there is anything to tell it.
-    fn note(&self, id: &SessionId) -> Option<String>;
-    /// The message carrying the latest note was delivered, or was not.
-    fn settled(&self, id: &SessionId, delivered: bool);
-    /// The chat's conversation starts over (a fresh start, /clear) or the
-    /// chat is gone: it was told nothing.
-    fn forget(&self, id: &SessionId);
-    /// One-time Bot Brief for a bot-bound session (applies to every App, MCP or
-    /// not). Returns None for normal chats or once already delivered.
-    fn bot_brief(&self, _id: &SessionId) -> Option<String> {
-        None
-    }
-    /// Whether the prompt carrying the one-time Bot Brief reached the harness.
-    fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
-}
-
 /// Whether plugins hear of the tool calls in an App's chats. Codex on a
 /// ChatGPT plan runs without RMA's tools, and without this.
 pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
@@ -391,7 +374,8 @@ fn takes_model_word(session: &Session) -> bool {
 pub trait TurnHooks: Send + Sync {
     /// Whether any plugin wants to be asked before this chat's messages.
     fn wants_start(&self, id: &SessionId) -> bool;
-    /// What those plugins add to the message.
+    /// What those plugins add to the message. It counts as told once the
+    /// message has reached the App.
     fn start(
         &self,
         id: SessionId,
@@ -399,7 +383,7 @@ pub trait TurnHooks: Send + Sync {
         text: String,
         origin: Option<Origin>,
         room: HookRoom,
-    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+    ) -> futures_util::future::BoxFuture<'static, Vec<ledger::Part>>;
     /// A turn closed. Returns at once; the plugins are told on their own task.
     /// `continued` is what a turn with no message of its own was sent.
     fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
@@ -414,16 +398,6 @@ pub trait TurnHooks: Send + Sync {
         turn: u64,
         call: ToolMoment,
     ) -> futures_util::future::BoxFuture<'static, serde_json::Value>;
-    /// The App shortened the chat's conversation: what plugins told the agent
-    /// at its start may be gone from it.
-    fn compacted(&self, id: &SessionId);
-    /// Whether the message that carried what `start` gave reached the App.
-    fn settled(&self, id: &SessionId, delivered: bool);
-    /// The App said its own name for the chat's conversation.
-    fn began(&self, id: &SessionId, conversation: &str);
-    /// The chat goes on in a new conversation of the App's: the agent there
-    /// was told nothing.
-    fn forget(&self, id: &SessionId);
 }
 
 /// A tool call as the chat's App reports it, before it runs or after.
@@ -533,11 +507,6 @@ pub enum ToolPhase {
     End,
 }
 
-/// The room hooks' context has in one message, in characters; less for an
-/// App that takes its prompt on the command line.
-const HOOK_CONTEXT: usize = 8_000;
-const HOOK_CONTEXT_ARGV: usize = 4_000;
-
 /// What a message can take from the hooks.
 #[derive(Clone, Copy)]
 pub struct HookRoom {
@@ -548,7 +517,7 @@ pub struct HookRoom {
 }
 
 enum HookContext {
-    Send(Option<String>),
+    Send(Vec<ledger::Part>),
     Dropped,
 }
 
@@ -581,14 +550,6 @@ struct Steered {
 /// the better side of the trade against a dead API.
 pub(crate) fn lock_recovering<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// What a harness reads ahead of a message another agent sent: who it is
-/// from, and that it is not the user - a lead or a worker never takes an
-/// agent's words for the user's.
-fn origin_line(origin: &Origin) -> String {
-    let title = origin.title.replace('"', "'").replace(['\n', '\r'], " ");
-    format!("[Message from agent \"{title}\", not from the user]")
 }
 
 /// Configuration options for creating a Bot-bound session (local or synced).
@@ -626,6 +587,7 @@ impl Supervisor {
             crate::receipts::ReceiptPolicy::default(),
         )
         .expect("receipt WAL opens");
+        let ledger = Arc::new(Ledger::new(Arc::clone(&store)));
         let supervisor = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             store,
@@ -654,7 +616,7 @@ impl Supervisor {
             command_watch: std::sync::OnceLock::new(),
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
-            prompt_note: std::sync::OnceLock::new(),
+            ledger,
             turn_hooks: Default::default(),
             gateway: Default::default(),
             sharing: Default::default(),
@@ -811,6 +773,17 @@ impl Supervisor {
             .expect("registry lock")
             .backend(id)
             .cloned()
+    }
+
+    /// The version the last probe of this harness found; starts nothing.
+    pub(crate) fn harness_version(&self, id: &str) -> Option<String> {
+        self.registry
+            .read()
+            .expect("registry lock")
+            .harnesses()
+            .into_iter()
+            .find(|h| h.id == id)?
+            .version
     }
 
     /// Whether the harness slot is fixture-backed (e2e injection) - its
@@ -1063,7 +1036,9 @@ impl Supervisor {
         if self.session(id)?.status.is_alive()
             && self.with_store(|store| {
                 store.decisions(id).iter().any(|decision| {
+                    // A subagent's question holds up only the subagent.
                     decision.blocks_turn()
+                        && !decision.from_subagent()
                         && decision.kind == openremote_core::DecisionKind::Question
                 })
             })
@@ -1560,17 +1535,31 @@ impl Supervisor {
             // stop that lands before the reaper reaches its wait still
             // takes effect.
             let stop = reaper_run.stopped();
+            // Codex's server outlives the sign-in it runs, so its answer
+            // settles this one, not its exit.
+            let in_browser = method == Some(crate::signin::CodexSignInMethod::BrowserOauth);
             let timeout = if method.is_some() {
                 crate::signin::codex_timeout()
             } else {
                 crate::signin::timeout()
             };
             tokio::select! {
+                signed_in = reaper_run.codex_finished(), if in_browser => {
+                    openremote_harness::kill_tree(&mut child).await;
+                    if signed_in {
+                        supervisor.swap_in_fresh_registry().await;
+                    }
+                    reaper_run.finish_managed(if signed_in {
+                        Ok(())
+                    } else {
+                        Err(crate::signin::CodexSignInMethod::BrowserOauth.failure())
+                    });
+                }
                 _ = reaper_run.device_fallback(), if method == Some(crate::signin::CodexSignInMethod::DeviceCode) => {
                     let _ = child.kill().await;
                     reaper_run.finish_managed(Err(crate::signin::CodexSignInMethod::DeviceCode.failure()));
                 }
-                status = child.wait() => {
+                status = child.wait(), if !in_browser => {
                     if let Some(method) = method {
                         let result = if status.is_ok_and(|status| status.success()) {
                             supervisor.swap_in_fresh_registry().await;
@@ -1590,7 +1579,7 @@ impl Supervisor {
                     }
                 }
                 _ = stop => {
-                    let _ = child.kill().await;
+                    openremote_harness::kill_tree(&mut child).await;
                     if method.is_some() {
                         reaper_run.finish_managed(Err("Sign-in cancelled.".into()));
                     } else {
@@ -2979,9 +2968,9 @@ impl Supervisor {
         self.prompt_as(id, text, None, &[]).await
     }
 
-    /// Rebind a conversation to another Bot, clearing its cached Bot Brief flag
-    /// so the new Bot's brief is injected on the next turn and broadcasting
-    /// `session.updated` to live listeners.
+    /// Rebind a conversation to another Bot and broadcast `session.updated` to
+    /// live listeners. The next message carries the new Bot's brief, since it
+    /// is not the one the chat was told.
     pub fn set_session_bot(
         &self,
         id: &SessionId,
@@ -2990,7 +2979,6 @@ impl Supervisor {
         let updated = self
             .with_store(|s| s.set_session_bot(id, bot_id))
             .map_err(store_error)?;
-        self.forget_prompt_note(id);
         self.emit_all(
             id,
             vec![EventPayload::SessionUpdated {
@@ -3020,8 +3008,8 @@ impl Supervisor {
     }
 
     /// Update a Bot session's brief execution mode (`interactive`, `look_around`,
-    /// or `memory_upkeep`) and reset the one-time brief cache so the new mode's
-    /// brief lands cleanly on the next turn.
+    /// or `memory_upkeep`). The next message carries the new mode's brief; the
+    /// mode the chat already has changes nothing.
     pub fn set_session_brief_mode(
         &self,
         id: &SessionId,
@@ -3030,7 +3018,6 @@ impl Supervisor {
         let updated = self
             .with_store(|s| s.set_session_brief_mode(id, brief_mode))
             .map_err(store_error)?;
-        self.forget_prompt_note(id);
         self.emit_all(
             id,
             vec![EventPayload::SessionUpdated {
@@ -3125,10 +3112,7 @@ impl Supervisor {
         let steering = {
             let driver = entry.driver.lock().await;
             driver.steers_mid_turn()
-        } && matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        } && self.turn_running(id)?;
         let verdict = match origin {
             Some(_) => slash::Verdict::Send,
             None => self.slash_verdict(id, text, steering)?,
@@ -3144,7 +3128,7 @@ impl Supervisor {
             .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
-        match verdict {
+        let sent = match verdict {
             slash::Verdict::Driver { action, args } => {
                 self.run_command_turn(id, entry, action, &args).await
             }
@@ -3152,7 +3136,11 @@ impl Supervisor {
                 self.send_prompt_text(id, entry, text, origin, pictures, held)
                     .await
             }
+        };
+        if steering && sent.is_ok() {
+            self.end_waits_of(id);
         }
+        sent
     }
 
     /// How a message that starts with one of its App's own commands runs
@@ -3222,7 +3210,7 @@ impl Supervisor {
             .unwrap_or(false)
         {
             payloads.push(EventPayload::SessionStatusChanged {
-                status: SessionStatus::Idle,
+                status: self.resting_status(id),
                 reason: None,
             });
         }
@@ -3329,10 +3317,7 @@ impl Supervisor {
             let driver = entry.driver.lock().await;
             (driver.per_prompt_process(), driver.steers_mid_turn())
         };
-        let turn_open = matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let turn_open = self.turn_running(id)?;
         if per_prompt_process && turn_open {
             return Err(SupervisorError::Conflict(
                 "a turn is still running on this chat - this harness takes \
@@ -3423,87 +3408,14 @@ impl Supervisor {
             .unwrap_or_else(|| id.to_string())
     }
 
-    /// The note added to a chat's delivered messages, from here on.
-    pub fn set_prompt_notes(&self, notes: Arc<dyn PromptNotes>) {
-        let _ = self.prompt_note.set(notes);
+    /// What RMA adds to chats' messages, and what each has been told.
+    pub fn ledger(&self) -> &Arc<Ledger> {
+        &self.ledger
     }
 
     /// The plugins told of chats' turns, from here on.
     pub fn set_turn_hooks(&self, hooks: Arc<dyn TurnHooks>) {
         let _ = self.turn_hooks.set(hooks);
-    }
-
-    /// A chat's conversation starts over, or the chat is gone.
-    pub(crate) fn forget_prompt_note(&self, id: &SessionId) {
-        if let Some(notes) = self.prompt_note.get() {
-            notes.forget(id);
-        }
-    }
-
-    /// The chat goes on in a new conversation of its App's.
-    pub(crate) fn conversation_lost(&self, id: &SessionId) {
-        self.forget_prompt_note(id);
-        if let Some(hooks) = self.turn_hooks.get() {
-            hooks.forget(id);
-        }
-    }
-
-    /// Whether the message that carried a note (`noted`) reached the harness.
-    fn note_delivered(&self, id: &SessionId, noted: bool, delivered: bool) {
-        if !noted {
-            return;
-        }
-        if let Some(notes) = self.prompt_note.get() {
-            notes.settled(id, delivered);
-        }
-    }
-
-    /// A message as its harness receives it: the words, then the open-tabs
-    /// note where this harness has OpenRemote's tools, and whether a note
-    /// rode along. The note is never stored or shown, and a message that
-    /// starts with a / command goes without it, so it never becomes that
-    /// command's arguments; `/clear` starts the conversation over.
-    fn with_prompt_note(
-        &self,
-        id: &SessionId,
-        rides_mcp: bool,
-        text: &str,
-        origin: Option<&Origin>,
-    ) -> (String, bool, bool) {
-        // Another agent's message is read behind a line that says so: an
-        // agent must never take it for the user's word.
-        let mut words = match origin {
-            Some(origin) => format!("{}\n{text}", origin_line(origin)),
-            None => text.to_string(),
-        };
-        let mut noted = false;
-        let mut briefed = false;
-        let command = text.trim_start();
-        if command.starts_with('/') {
-            if command.split_whitespace().next() == Some("/clear") {
-                self.forget_prompt_note(id);
-            }
-            return (words, noted, briefed);
-        }
-        if let Some(brief) = self.prompt_note.get().and_then(|notes| notes.bot_brief(id)) {
-            words = if words.is_empty() {
-                brief
-            } else {
-                format!("{brief}\n\n{words}")
-            };
-            briefed = true;
-        }
-        if !rides_mcp || self.controls.get().is_none() {
-            return (words, noted, briefed);
-        }
-        if let Some(note) = self.prompt_note.get().and_then(|notes| notes.note(id)) {
-            if !words.is_empty() {
-                words.push_str("\n\n");
-            }
-            words.push_str(&note);
-            noted = true;
-        }
-        (words, noted, briefed)
     }
 
     /// What plugins say of a tool call the chat's agent is making or has made.
@@ -3569,7 +3481,7 @@ impl Supervisor {
         let ended = self.current_turn(id);
         let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
         payloads.push(EventPayload::SessionStatusChanged {
-            status: SessionStatus::Idle,
+            status: self.resting_status(id),
             reason: None,
         });
         self.capture_post_turn_for_payloads(id, &payloads).await;
@@ -3588,7 +3500,7 @@ impl Supervisor {
         origin: Option<&Origin>,
     ) -> HookContext {
         let Some(hooks) = self.turn_hooks.get() else {
-            return HookContext::Send(None);
+            return HookContext::Send(Vec::new());
         };
         // A chat that could not be started again with the hooks yet has no
         // plugin's tools either: words about them wait until it is.
@@ -3600,11 +3512,7 @@ impl Supervisor {
         let room = {
             let driver = entry.driver.lock().await;
             HookRoom {
-                budget: if driver.per_prompt_process() {
-                    HOOK_CONTEXT_ARGV
-                } else {
-                    HOOK_CONTEXT
-                },
+                budget: ledger::context_room(driver.prompt_on_argv()),
                 tools: driver.rides_mcp() && !without,
             }
         };
@@ -3642,9 +3550,8 @@ impl Supervisor {
         if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
             return Ok(());
         }
-        let asked = held.is_some();
         let context = match held {
-            None => None,
+            None => Vec::new(),
             Some(cancelled) => match self.hook_context(id, entry, cancelled, text, origin).await {
                 HookContext::Send(context) => context,
                 // Interrupted or stopped while the hooks ran: nothing is sent.
@@ -3652,30 +3559,30 @@ impl Supervisor {
             },
         };
         let mut driver = entry.driver.lock().await;
-        // The first plain message after a move the harness's conversation
-        // couldn't follow carries the chat so far (carry.rs); the
+        let takes = ledger::Takes {
+            tools: driver.rides_mcp() && self.controls.get().is_some(),
+            argv: driver.prompt_on_argv(),
+        };
+        // What the chat's agent has not been told goes around the words; the
         // transcript keeps the message as the user wrote it.
-        let carried = self.carried_prompt(id, text, driver.per_prompt_process());
-        let said = carried.as_deref().unwrap_or(text);
-        let (mut text, noted, briefed) =
-            self.with_prompt_note(id, driver.rides_mcp(), said, origin);
-        if let Some(context) = context {
-            text = format!("{text}\n\n{context}");
-        }
-        let prompt = openremote_harness::Prompt { text, images };
+        let mut message = self.ledger.compose(id, text, origin, takes, context);
+        let prompt = openremote_harness::Prompt {
+            text: std::mem::take(&mut message.text),
+            images,
+        };
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
-        self.note_delivered(id, noted, sent.is_ok());
-        if let Some(hooks) = self.turn_hooks.get().filter(|_| asked) {
-            hooks.settled(id, sent.is_ok());
-        }
-        if briefed {
-            if let Some(notes) = self.prompt_note.get() {
-                notes.bot_brief_settled(id, sent.is_ok());
+        if sent.is_ok() {
+            // Not while the turn is being closed: the two write the chat's
+            // row, and whether the history it carried is spent, one by one.
+            let _order = match message.carries() {
+                true => Some(entry.order.lock().await),
+                false => None,
+            };
+            let spent = self.ledger.delivered(id, message);
+            if spent {
+                self.settle_carry(id);
             }
-        }
-        if carried.is_some() && sent.is_ok() {
-            self.settle_carry(id);
         }
         if let Err(e) = sent {
             // The turn's existence is already durable: a write that
@@ -3972,6 +3879,7 @@ impl Supervisor {
         self.hold_queue(id)?;
         if let Some(ended) = self.drop_held(id, &entry).await? {
             drop(order);
+            self.refuse_subagent_requests(id, false).await;
             self.team_held_turn_interrupted(id, ended).await;
             self.after_turn(id, ended).await;
             return Ok(());
@@ -3983,6 +3891,8 @@ impl Supervisor {
         if let Some(pending) = lock_recovering(&entry.process).pending_steers.take() {
             lock_recovering(&self.steer_next).insert(*id, pending);
         }
+        drop(order);
+        self.refuse_subagent_requests(id, false).await;
         Ok(())
     }
 
@@ -4226,46 +4136,118 @@ impl Supervisor {
     }
 
     fn open_turn_boundary_with(&self, id: &SessionId, coarse: TurnOutcome) -> Vec<EventPayload> {
-        let boundary = self.with_store(|s| {
-            let Ok(session) = s.session(id) else {
-                return None;
-            };
-            let current = session.next_turn.saturating_sub(1);
-            if session.next_turn == 0 {
-                return None; // no turn was ever started
+        if self.current_turn_open(id) != Some(true) {
+            return Vec::new();
+        }
+        vec![EventPayload::TurnCompleted {
+            turn: self.current_turn(id),
+            outcome: if coarse == TurnOutcome::Interrupted {
+                "interrupted"
+            } else {
+                "failed"
             }
-            let events = s.events_after(id, None).ok()?;
-            // Scan back over everything to the last word on the current
-            // turn: messages, notes, status changes, and daemon errors
-            // all belong to a turn and never decide its state. The first
-            // turn-scoped event found (walking back) is that word.
-            let decided = events.iter().rev().find(|event| {
-                matches!(
-                    &event.payload,
-                    EventPayload::TurnStarted { turn, .. }
-                    | EventPayload::TurnCompleted { turn, .. }
-                        if *turn == current
-                )
-            });
-            let open = match decided {
-                // Its own start, with no boundary after, leaves it open.
-                Some(event) => matches!(&event.payload, EventPayload::TurnStarted { .. }),
-                // No word on the current turn at all (a heal, a torn
-                // write): no boundary - never a guess from silence.
-                None => return None,
+            .into(),
+            coarse,
+        }]
+    }
+
+    /// Whether the chat's current turn is still open, by the transcript.
+    /// `None` when it never says so.
+    fn current_turn_open(&self, id: &SessionId) -> Option<bool> {
+        self.with_store(|s| s.current_turn_open(id))
+    }
+
+    /// Whether a turn is running. A chat can also wait for a person with no
+    /// turn open: a subagent goes on after the turn that started it, and asks.
+    fn turn_running(&self, id: &SessionId) -> Result<bool, SupervisorError> {
+        Ok(match self.session(id)?.status {
+            SessionStatus::Working => true,
+            SessionStatus::Waiting => self.current_turn_open(id) != Some(false),
+            _ => false,
+        })
+    }
+
+    /// Where a chat rests once its turn is over: idle, unless a subagent it
+    /// left working still waits for an answer.
+    fn resting_status(&self, id: &SessionId) -> SessionStatus {
+        if self
+            .decisions(id)
+            .iter()
+            .any(|d| d.from_subagent() && d.blocks_turn())
+        {
+            SessionStatus::Waiting
+        } else {
+            SessionStatus::Idle
+        }
+    }
+
+    /// The status a chat goes back to when the last request it waited on is
+    /// settled.
+    fn settled_status(&self, id: &SessionId) -> SessionStatus {
+        if self.current_turn_open(id) == Some(false) {
+            SessionStatus::Idle
+        } else {
+            SessionStatus::Working
+        }
+    }
+
+    /// Say no to what the chat's subagents still ask, or only to their
+    /// questions, so none of them waits for an answer the user no longer means
+    /// to give. A request that cannot be turned down (its App has no word for
+    /// it, or no longer knows it) is closed here all the same: nothing else
+    /// would end it, and the chat would go on waiting.
+    async fn refuse_subagent_requests(&self, id: &SessionId, questions_only: bool) {
+        for decision in self.decisions(id) {
+            if !decision.from_subagent()
+                || decision.state != DecisionState::Pending
+                || (questions_only && decision.kind != openremote_core::DecisionKind::Question)
+            {
+                continue;
+            }
+            let refused = match guards::refusal(&decision) {
+                Some(no) => self.answer_decision(&decision.id, no).await.map(|_| ()),
+                None => Err(SupervisorError::Conflict("it takes no refusal".into())),
             };
-            open.then(|| EventPayload::TurnCompleted {
-                turn: current,
-                outcome: if coarse == TurnOutcome::Interrupted {
-                    "interrupted"
-                } else {
-                    "failed"
+            let Err(err) = refused else { continue };
+            eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            let order = self.order_of(id).await;
+            let _guard = match &order {
+                Some(o) => Some(o.lock().await),
+                None => None,
+            };
+            if let Some(harness_ref) = &decision.harness_ref {
+                if let Err(err) = self.close_request(id, harness_ref) {
+                    eprintln!("session {id}: could not close a subagent's request: {err}");
                 }
-                .into(),
-                coarse,
-            })
-        });
-        boundary.into_iter().collect()
+            }
+        }
+    }
+
+    /// Close a request nobody can answer any more. The last one a chat waited
+    /// on lets it go on. The caller holds the chat's order lock.
+    fn close_request(&self, id: &SessionId, harness_ref: &str) -> Result<(), SupervisorError> {
+        let decisions = self.decisions(id);
+        let Some(closed) = decisions.iter().rev().find(|decision| {
+            decision.state == DecisionState::Pending
+                && decision.harness_ref.as_deref() == Some(harness_ref)
+        }) else {
+            return Ok(());
+        };
+        let mut events = vec![EventPayload::DecisionRetired {
+            decision_id: closed.id,
+        }];
+        if closed.blocks_turn()
+            && !decisions
+                .iter()
+                .any(|other| other.id != closed.id && other.blocks_turn())
+            && self.session(id)?.status == SessionStatus::Waiting
+        {
+            events.push(EventPayload::SessionStatusChanged {
+                status: self.settled_status(id),
+                reason: None,
+            });
+        }
+        self.emit_all(id, events).map(|_| ())
     }
 
     /// Lazy eviction's gate: only a spawn whose io
@@ -4385,7 +4367,7 @@ impl Supervisor {
         let harness_ref = match session.carry_transcript {
             Some(_) => {
                 // A fresh conversation has been told nothing.
-                self.conversation_lost(id);
+                self.ledger.started_over(id);
                 None
             }
             // A chat stopped before its first message has nothing to go
@@ -4510,10 +4492,7 @@ impl Supervisor {
                 "the chat is no longer running".into(),
             ));
         }
-        let busy = matches!(
-            session.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let busy = self.turn_running(id)?;
         // A source that was removed or turned off takes no more turns, even
         // from an App that still knows its address.
         if !busy {
@@ -4559,10 +4538,7 @@ impl Supervisor {
             return Ok(());
         }
         let mut driver = entry.driver.lock().await;
-        if matches!(
-            session.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        ) {
+        if busy {
             // Steering belongs to the current turn. Opening any other
             // turn on this process would use the previous permission.
             if driver.steers_mid_turn() {
@@ -4623,7 +4599,49 @@ impl Supervisor {
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
-        supervisor.spawn_pump(*id, generation, rx);
+        supervisor.take_over(id, generation, rx)
+    }
+
+    /// Read the process that now runs the chat, then settle what the one
+    /// before it held. In that order: a failed write must not leave a live
+    /// process that nobody listens to. The caller holds the chat's order lock,
+    /// so nothing the new process says is applied before the old is settled.
+    fn take_over(
+        self: &Arc<Self>,
+        id: &SessionId,
+        generation: Uuid,
+        rx: mpsc::Receiver<DriverEvent>,
+    ) -> Result<(), SupervisorError> {
+        self.spawn_pump(*id, generation, rx);
+        self.forget_replaced_process(id)
+    }
+
+    /// What the process just replaced held went with it: its open requests can
+    /// no longer be answered, and Claude Code's grants for the chat are gone.
+    fn forget_replaced_process(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        let mut payloads: Vec<EventPayload> = self
+            .decisions(id)
+            .iter()
+            .filter(|d| d.state == DecisionState::Pending)
+            .map(|d| EventPayload::DecisionRetired { decision_id: d.id })
+            .collect();
+        let had_grants = !self.session(id)?.approved_tools.is_empty();
+        self.with_store(|s| s.retire_pending(id))?;
+        let session = self.session(id)?;
+        if had_grants && session.approved_tools.is_empty() {
+            payloads.push(EventPayload::SessionUpdated {
+                session: session.clone(),
+            });
+        }
+        if session.status == SessionStatus::Waiting {
+            payloads.push(EventPayload::SessionStatusChanged {
+                status: SessionStatus::Idle,
+                reason: None,
+            });
+        }
+        if !payloads.is_empty() {
+            self.emit_all(id, payloads)?;
+        }
         Ok(())
     }
 
@@ -4800,7 +4818,7 @@ impl Supervisor {
                 .iter()
                 .any(|decision| decision.id != *decision_id && decision.blocks_turn())
         });
-        let outcome = entry
+        let answered = entry
             .driver
             .lock()
             .await
@@ -4810,7 +4828,19 @@ impl Supervisor {
                 &decision.harness_request,
                 decision.tool_name.as_deref(),
             )
-            .await?;
+            .await;
+        let outcome = match answered {
+            // The App settled it and the word of that was lost. No turn's end
+            // closes a subagent's request, so it is closed here.
+            Err(openremote_harness::DriverError::NotFound(err)) if decision.from_subagent() => {
+                eprintln!("session {session_id}: a subagent's request is gone: {err}");
+                self.close_request(&session_id, &harness_ref)?;
+                return Err(SupervisorError::Conflict(
+                    "The App no longer waits for this answer, so the request is closed.".into(),
+                ));
+            }
+            answered => answered?,
+        };
         {
             let mut payloads = vec![EventPayload::DecisionResponded {
                 decision_id: *decision_id,
@@ -4828,13 +4858,14 @@ impl Supervisor {
             }
             // Choices that continue the turn move the session back to
             // working; interrupting choices let the boundary event settle it.
-            if !outcome.interrupts_turn
+            // A subagent's choice interrupts only the subagent's own turn.
+            if (!outcome.interrupts_turn || decision.from_subagent())
                 && decision.blocks_turn()
                 && !other_blocking
                 && self.session(&session_id)?.status == SessionStatus::Waiting
             {
                 payloads.push(EventPayload::SessionStatusChanged {
-                    status: SessionStatus::Working,
+                    status: self.settled_status(&session_id),
                     reason: None,
                 });
             }
@@ -4979,6 +5010,7 @@ impl Supervisor {
             });
             self.emit_queue(id, queue, session.queue_paused)?;
         }
+        self.wake_waits_of(id);
         self.drain_queue(id).await?;
         self.session(id)
     }
@@ -5058,6 +5090,11 @@ impl Supervisor {
             self.resume(id).await?;
         }
         let entry = self.entry(id).await?;
+        // A subagent's question holds up only the subagent, so dismissing it
+        // is no reason to cut the chat's own turn short.
+        if dismiss_questions {
+            self.refuse_subagent_requests(id, true).await;
+        }
         let order = entry.order.lock().await;
         if entry.stopping.load(AtomicOrdering::SeqCst) {
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
@@ -5071,20 +5108,20 @@ impl Supervisor {
         if per_prompt || !steers_mid_turn {
             self.drop_held(id, &entry).await?;
         }
-        let turn_open = matches!(
-            self.session(id)?.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let turn_open = self.turn_running(id)?;
         let dismiss = if dismiss_questions && turn_open {
             let decisions = self.decisions(id);
             let question = decisions.iter().any(|d| {
                 d.state == DecisionState::Pending
+                    && !d.from_subagent()
                     && d.kind == openremote_core::DecisionKind::Question
             });
             if question
-                && decisions
-                    .iter()
-                    .any(|d| d.blocks_turn() && d.kind != openremote_core::DecisionKind::Question)
+                && decisions.iter().any(|d| {
+                    d.blocks_turn()
+                        && !d.from_subagent()
+                        && d.kind != openremote_core::DecisionKind::Question
+                })
             {
                 return Err(SupervisorError::Conflict(
                     "Respond to the pending approval before sending now.".into(),
@@ -5255,10 +5292,8 @@ impl Supervisor {
             || entry.stopping.load(AtomicOrdering::SeqCst)
             || lock_recovering(&self.steer_next).contains_key(id)
             || session.queue.is_empty()
-            || !matches!(
-                session.status,
-                SessionStatus::Idle | SessionStatus::Starting
-            )
+            || !session.status.is_alive()
+            || self.turn_running(id)?
         {
             return Ok(());
         }
@@ -5266,10 +5301,9 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(
-                queue.drain(..reports).collect(),
-                self.team_settings().compact_tools,
-            )
+            team::one_turn_of(queue.drain(..reports).collect(), &|origin| {
+                self.whole_report(&origin.chat, origin.message)
+            })
         } else {
             queue.remove(0)
         };
@@ -5351,7 +5385,8 @@ impl Supervisor {
         pending: Steered,
     ) -> Result<(), SupervisorError> {
         if entry.stopping.load(AtomicOrdering::SeqCst)
-            || self.session(id)?.status != SessionStatus::Idle
+            || !self.session(id)?.status.is_alive()
+            || self.turn_running(id)?
             || self.current_turn(id) != pending.turn
         {
             return Ok(());
@@ -5473,7 +5508,20 @@ impl Supervisor {
         id: &SessionId,
         event: DriverEvent,
     ) -> Result<(), SupervisorError> {
+        // A subagent's words show in the chat like its own agent's, and say
+        // nothing about what that agent has read.
+        let event = match event {
+            DriverEvent::OfSubagent(event) => *event,
+            event => {
+                if event.is_words() {
+                    self.own_words(id);
+                }
+                event
+            }
+        };
         match event {
+            // Unwrapped above, and never one in another.
+            DriverEvent::OfSubagent(_) => {}
             DriverEvent::Initialized {
                 session_ref,
                 model,
@@ -5492,9 +5540,7 @@ impl Supervisor {
                     };
                     s.note_session(id, Some(session_ref), model, permission_mode)
                 })?;
-                if let Some(hooks) = self.turn_hooks.get() {
-                    hooks.began(id, &conversation);
-                }
+                self.ledger.began(id, &conversation);
                 // A slow-booting harness may deliver init after a prompt
                 // already moved the session to working - init only settles
                 // a session that is still starting.
@@ -5623,6 +5669,7 @@ impl Supervisor {
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
+                let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5635,6 +5682,9 @@ impl Supervisor {
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
+                if own {
+                    self.own_call_ended(id);
+                }
             }
             DriverEvent::ApprovalRequested { approval } => {
                 // The driver built the spec with the harness's own words.
@@ -5666,27 +5716,7 @@ impl Supervisor {
                 self.emit_all(id, events)?;
             }
             DriverEvent::DecisionClosed { harness_ref } => {
-                let decisions = self.decisions(id);
-                if let Some(closed) = decisions.iter().rev().find(|decision| {
-                    decision.state == DecisionState::Pending
-                        && decision.harness_ref.as_deref() == Some(&harness_ref)
-                }) {
-                    let mut events = vec![EventPayload::DecisionRetired {
-                        decision_id: closed.id,
-                    }];
-                    if closed.blocks_turn()
-                        && !decisions
-                            .iter()
-                            .any(|other| other.id != closed.id && other.blocks_turn())
-                        && self.session(id)?.status == SessionStatus::Waiting
-                    {
-                        events.push(EventPayload::SessionStatusChanged {
-                            status: SessionStatus::Working,
-                            reason: None,
-                        });
-                    }
-                    self.emit_all(id, events)?;
-                }
+                self.close_request(id, &harness_ref)?;
             }
             DriverEvent::TurnCompleted {
                 subtype,
@@ -5708,17 +5738,22 @@ impl Supervisor {
                     }
                     next.contains_key(id)
                 };
-                let mut payloads = vec![
+                // Ahead of the status below, which the chat in it still lacks.
+                let mut payloads = Vec::new();
+                if coarse != TurnOutcome::Completed {
+                    payloads.extend(self.conversation_never_began(id));
+                }
+                payloads.extend([
                     EventPayload::TurnCompleted {
                         turn,
                         outcome: subtype,
                         coarse,
                     },
                     EventPayload::SessionStatusChanged {
-                        status: SessionStatus::Idle,
+                        status: self.resting_status(id),
                         reason: None,
                     },
-                ];
+                ]);
                 // A failed turn explains itself: the harness's own message
                 // lands in the transcript as a note.
                 if let Some(message) = error_message {
@@ -5733,6 +5768,7 @@ impl Supervisor {
                 if replied {
                     self.note_model_replied(id);
                 }
+                self.steers_over(id);
                 self.spawn_post_turn_snapshot(*id, turn);
             }
             DriverEvent::ContextUsed { used, window } => {
@@ -5748,9 +5784,7 @@ impl Supervisor {
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the
                 // transcript says so where it happened.
-                if let Some(hooks) = self.turn_hooks.get() {
-                    hooks.compacted(id);
-                }
+                self.ledger.compacted(id);
                 self.emit_all(
                     id,
                     vec![EventPayload::NoteAdded {
@@ -6188,7 +6222,7 @@ impl Supervisor {
                     let (rewound_session, removed_events) = self
                         .with_store(|s| s.rewind_session_before_turn(id, turn))
                         .map_err(store_error)?;
-                    self.conversation_lost(id);
+                    self.ledger.started_over(id);
                     forget_live_settings(id);
                     Ok(crate::snapshots::RevertOutcome::Reverted {
                         report,

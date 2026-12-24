@@ -28,6 +28,9 @@ pub enum Frame {
         /// frame itself for a command it ran on the spot (`effort`,
         /// `model`): its `local_command_run.command`.
         local_command: Option<String>,
+        /// `message.usage`, verbatim: what this one model call read and
+        /// wrote. Absent where the CLI does not send it.
+        usage: Option<Value>,
     },
     /// `user` frame carrying tool results (tool results come back as user
     /// messages on stdout).
@@ -36,14 +39,17 @@ pub enum Frame {
         parent_tool_use_id: Option<String>,
     },
     /// `stream_event` with a text delta (only with
-    /// `--include-partial-messages`).
-    TextDelta { text: String },
+    /// `--include-partial-messages`). `subagent` when it names a parent call.
+    TextDelta { text: String, subagent: bool },
     /// `stream_event` with a thinking delta (same flag) - the model's own
     /// reasoning streaming, `delta.type: "thinking_delta"`.
-    ThinkingDelta { text: String },
+    ThinkingDelta { text: String, subagent: bool },
     /// `result` - the turn boundary. Never guess turn state before it.
     /// `usage` rides verbatim (the SDK's own fields: input_tokens,
-    /// cache_read_input_tokens, cache_creation_input_tokens, …).
+    /// cache_read_input_tokens, cache_creation_input_tokens, …). Claude
+    /// Code sums it over every model call of the turn.
+    /// `model_usage` is `modelUsage`, verbatim: one entry per model the
+    /// process has used, each with its `contextWindow`.
     /// `cost_usd` is the SDK's own `total_cost_usd`, a sibling of `usage`.
     Result {
         subtype: String,
@@ -51,6 +57,7 @@ pub enum Frame {
         is_error: bool,
         usage: Option<Value>,
         cost_usd: Option<f64>,
+        model_usage: Option<Value>,
     },
     /// `system` with `subtype: "compact_boundary"` - the conversation was
     /// compacted here (the SDK's own marker).
@@ -230,6 +237,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .pointer("/local_command_run/command")
                 .and_then(|c| c.as_str())
                 .map(String::from),
+            usage: raw.pointer("/message/usage").cloned(),
         }),
         "user" => {
             let content = raw
@@ -257,6 +265,10 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
         }
         "stream_event" => {
             let delta_type = raw.pointer("/event/delta/type").and_then(|t| t.as_str());
+            let subagent = raw
+                .get("parent_tool_use_id")
+                .and_then(|p| p.as_str())
+                .is_some_and(|p| !p.trim().is_empty());
             if delta_type == Some("text_delta") {
                 Some(Frame::TextDelta {
                     text: raw
@@ -264,6 +276,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                         .and_then(|t| t.as_str())
                         .unwrap_or_default()
                         .to_string(),
+                    subagent,
                 })
             } else if delta_type == Some("thinking_delta") {
                 Some(Frame::ThinkingDelta {
@@ -272,6 +285,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                         .and_then(|t| t.as_str())
                         .unwrap_or_default()
                         .to_string(),
+                    subagent,
                 })
             } else {
                 Some(Frame::Other { kind, raw })
@@ -293,6 +307,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .unwrap_or(false),
             usage: raw.get("usage").cloned(),
             cost_usd: raw.get("total_cost_usd").and_then(|c| c.as_f64()),
+            model_usage: raw.get("modelUsage").cloned(),
         }),
         "control_request" => Some(Frame::ControlRequest {
             request_id: raw.get("request_id").and_then(|r| r.as_str())?.to_string(),
@@ -397,9 +412,11 @@ pub fn can_use_tool_response(
     serde_json::to_string(&envelope).expect("envelope serializes")
 }
 
-/// The context a turn's usage says the model saw: the input fields together
-/// (the SDK's own semantics). None when the frame names no input at all -
-/// zero is a frame that did not report, not an empty conversation.
+/// The context a usage says the model saw: the input fields together (the
+/// SDK's own semantics). It is the conversation's size when the usage is of
+/// one model call, and a sum when it covers several. None when the frame
+/// names no input at all - zero is a frame that did not report, not an
+/// empty conversation.
 pub fn context_used(usage: Option<&Value>) -> Option<u64> {
     let usage = usage?;
     let field = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
@@ -476,7 +493,8 @@ mod tests {
                 terminal_reason: Some("aborted_tools".into()),
                 is_error: true,
                 usage: None,
-                cost_usd: None
+                cost_usd: None,
+                model_usage: None
             }
         );
         // The turn's own usage rides verbatim, and the compaction marker
@@ -494,7 +512,8 @@ mod tests {
                 usage: Some(
                     json!({"input_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5})
                 ),
-                cost_usd: None
+                cost_usd: None,
+                model_usage: None
             }
         );
         // The SDK's cost is a sibling of usage, parsed on its own.
@@ -515,7 +534,50 @@ mod tests {
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}"#,
         )
         .unwrap();
-        assert_eq!(delta, Frame::TextDelta { text: "Hel".into() });
+        assert_eq!(
+            delta,
+            Frame::TextDelta {
+                text: "Hel".into(),
+                subagent: false,
+            }
+        );
+        let delta = parse_frame(
+            r#"{"type":"stream_event","parent_tool_use_id":"task-42","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            delta,
+            Frame::ThinkingDelta {
+                text: "Hm".into(),
+                subagent: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_calls_own_usage_and_the_models_windows_ride_verbatim() {
+        let usage_of = |line: &str| match parse_frame(line).unwrap() {
+            Frame::Assistant { usage, .. } => usage,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(
+            usage_of(r#"{"type":"assistant","message":{"content":[],"usage":{"input_tokens":2}}}"#),
+            Some(json!({"input_tokens": 2}))
+        );
+        assert_eq!(
+            usage_of(r#"{"type":"assistant","message":{"content":[]}}"#),
+            None
+        );
+        match parse_frame(
+            r#"{"type":"result","subtype":"success","modelUsage":{"m":{"contextWindow":200000}}}"#,
+        )
+        .unwrap()
+        {
+            Frame::Result { model_usage, .. } => {
+                assert_eq!(model_usage, Some(json!({"m": {"contextWindow": 200000}})));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

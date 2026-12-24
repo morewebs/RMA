@@ -7,10 +7,12 @@
 //! - [`acl`] - fail-closed "Who can ask" per-connector allowlists and event filters.
 //! - [`brief`] - Bot Brief builder with prompt-injection guardrails, mode flags, memory envelopes, and transport attribution.
 //! - [`guard`] - deterministic Safety Guard rule engine (`ExplicitDeny > HardcodedHighRiskGuard > ExplicitAllow > DefaultAsk`).
+//! - [`inbound`] - short prompt text for webhook bodies, inside a wrapper they cannot close.
 //! - [`import`] - secret-stripping importer for Orca, PandaCode, OpenClaw, and plain Markdown bot folders.
 //! - [`templates`] - 12 curated starter templates.
 //! - [`routines`] - unified Routines, Goals, Proactive Checks, NL RoutineBox parser, safety floors/fatigue, and Chief of Staff.
 //! - [`memory`] - dual-tier Personal + Bot-scoped reviewed memory store, hybrid recall, `MEMORY.md` projection, and cross-assistant import.
+//! - [`memory_file`] - `MEMORY.md` in briefs and pages, partial-view checks, and Memory Upkeep replies.
 //! - [`policy`] - 6 semantic action kinds, session-created resource exemption, Cedar-style fail-closed Boundaries, What-If simulator, RunAssertion, and formula-safe CSV audit.
 //! - [`reliability`] - SSRF target guard, turn reliability loops, `SENSITIVE_FIELD` demonstration redactor, and skill tool narrowing / `search_tools` virtualization.
 //! - [`artifacts`] - 6 strict typed Artifact kinds, `if_version` locking, atomic exact edits, RFC 6902 patch, comments, sharing, and OOXML builders.
@@ -21,7 +23,9 @@ pub mod brief;
 pub mod guard;
 pub mod hash;
 pub mod import;
+pub mod inbound;
 pub mod memory;
+pub mod memory_file;
 pub mod model;
 pub mod policy;
 pub mod preferences;
@@ -38,21 +42,29 @@ pub use artifacts::{
 };
 pub use brief::{
     BotBrief, BotBriefInput, BriefConstraints, BriefMode, ExternalTriggerContext, build_bot_brief,
-    format_attributed_message, format_memory_context_envelope,
+    build_bot_brief_with_tools, format_attributed_message, format_memory_context_envelope,
 };
 pub use guard::{
     GuardAction, GuardAuditEntry, GuardDecision, GuardRequest, GuardRule, GuardRuleKind,
-    GuardSource, MatchMode, SafetyGuard, detect_high_risk_ids,
+    GuardSource, MatchMode, SafetyGuard, bot_tool_names, canonical_bot_tool, detect_high_risk_ids,
 };
 pub use hash::{constant_time_eq, hmac_sha256_bytes, hmac_sha256_hex, sha256_bytes, sha256_hex};
 pub use import::{
     ImportLayout, ImportOptions, ImportReport, ImportScan, SkipReason, SkippedItem,
     import_bot_folder, is_secret_dirname, is_secret_filename, scan_import_folder,
 };
+pub use inbound::{
+    MAX_WEBHOOK_PROMPT_BYTES, UNTRUSTED_PAYLOAD_TAG, WebhookPrompt, escape_wrapper_tag,
+    format_webhook_prompt, webhook_prompt_text, wrap_untrusted,
+};
 pub use memory::{
     MemoryImportCandidate, MemoryRecord, MemoryReviewState, MemoryScope, MemorySource,
     MemorySourceKind, MemorySourceOption, MemoryStore, cross_assistant_import_prompt,
     curated_memory_source_options, is_explicit_user_remember, normalize_memory_hash,
+};
+pub use memory_file::{
+    MAX_MEMORY_BYTES, MEMORY_PAGE_BYTES, MEMORY_READ_TOOL, MemoryPage, MemoryView, UpkeepRefusal,
+    may_replace_memory, memory_fingerprint, memory_fits_brief, memory_page, parse_upkeep_reply,
 };
 pub use model::{
     BotAutomationSpec, BotBackend, BotConfig, BotError, BotGroup, BotThreadStatus, BotVisibility,
@@ -64,12 +76,13 @@ pub use model::{
     validate_handle, validate_keychain_ref,
 };
 pub use policy::{
-    ActionClassifyInput, ApprovalDecisionKind, ApprovalPreferences, AuditEvent, AuditQuery,
-    BoundaryEffect, BoundaryReplayFlip, BoundaryRule, ConversationGrant, CredentialKind,
-    InitiatorKind, MAX_CSV_EXPORT_ROWS, PendingApproval, PolicyError, PolicyEvalContext,
-    PolicyStore, PolicyVerdict, RunAssertion, SemanticActionKind, SemanticClassification,
-    SessionCreationRecord, VALID_BOUNDARY_ACTIONS, WhatIfLayerResult, WhatIfResult,
-    classify_semantic_action, escape_formula_safe_csv_cell, translate_boundary,
+    APPROVAL_TTL_MS, ActionClassifyInput, ApprovalDecisionKind, ApprovalPreferences, AuditEvent,
+    AuditQuery, BoundaryEffect, BoundaryReplayFlip, BoundaryRule, CallAuthorization,
+    ConversationGrant, CredentialKind, InitiatorKind, MAX_CSV_EXPORT_ROWS, PendingApproval,
+    PolicyError, PolicyEvalContext, PolicyStore, PolicyVerdict, RunAssertion, SemanticActionKind,
+    SemanticClassification, SessionCreationRecord, VALID_BOUNDARY_ACTIONS, WhatIfLayerResult,
+    WhatIfResult, classify_semantic_action, escape_formula_safe_csv_cell, hash_arguments,
+    translate_boundary,
 };
 pub use preferences::{BotPreferencePatch, BotUserPreference, NotifyLevel, PreferencesStore};
 pub use reliability::{
@@ -91,5 +104,5 @@ pub use routines::{
     RoutineDraft, RoutineError, RoutineReadOutcome, RoutineRunRecord, RoutinesStore, RunOutcome,
     parse_routine_sentence,
 };
-pub use store::{BotRecord, BotStore, UndoMemoryResult};
+pub use store::{BotRecord, BotStore, UndoMemoryResult, UpkeepError, UpkeepOutcome};
 pub use templates::{BotTemplate, find_template, starter_templates};

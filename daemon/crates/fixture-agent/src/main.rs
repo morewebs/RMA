@@ -58,6 +58,10 @@ pub fn record(file: impl AsRef<std::path::Path>, line: &str) {
 pub const SCENARIOS: &[&str] = &[
     "plain",
     "approve",
+    "approve-rule",
+    "subagent",
+    "subagent-form",
+    "subagent-lost",
     "deny",
     "question",
     "question-form",
@@ -540,15 +544,25 @@ impl FixtureAgent {
     ) -> String {
         let request_id = format!("cr-{}", self.next_request_id);
         self.next_request_id += 1;
+        let mut request = serde_json::json!({
+            "subtype": "can_use_tool",
+            "tool_name": name,
+            "tool_use_id": tool_id,
+            "input": input
+        });
+        // What the real CLI suggests beside the question: a rule, and often a
+        // looser mode with it.
+        if self.scenario == "approve-rule" {
+            request["permission_suggestions"] = serde_json::json!([
+                {"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                 "rules": [{"toolName": "Bash", "ruleContent": "echo fixture *"}]},
+                {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+            ]);
+        }
         self.out(serde_json::json!({
             "type": "control_request",
             "request_id": request_id,
-            "request": {
-                "subtype": "can_use_tool",
-                "tool_name": name,
-                "tool_use_id": tool_id,
-                "input": input
-            }
+            "request": request
         }));
         request_id
     }
@@ -638,7 +652,7 @@ impl FixtureAgent {
             return;
         }
         match self.scenario.as_str() {
-            "approve" | "deny" => self.scenario_approve(&prompt),
+            "approve" | "approve-rule" | "deny" => self.scenario_approve(&prompt),
             "question" => self.scenario_question(&prompt),
             "steer" => self.scenario_steer(&prompt),
             // A turn that keeps working for a moment, then finishes on its
@@ -760,7 +774,21 @@ impl FixtureAgent {
                     "type": "system",
                     "subtype": "compact_boundary"
                 }));
-                self.assistant_text("the fixture compacted and continued");
+                // The next model call says what the conversation holds now.
+                // The result only sums the turn's calls.
+                self.out(serde_json::json!({
+                    "type": "assistant",
+                    "session_id": self.session_id,
+                    "parent_tool_use_id": null,
+                    "message": {
+                        "id": format!("msg_{}", self.prompt_count),
+                        "role": "assistant",
+                        "model": "fixture-sonnet",
+                        "content": [{"type": "text", "text": "the fixture compacted and continued"}],
+                        "usage": {"input_tokens": 40, "cache_read_input_tokens": 12000,
+                                  "cache_creation_input_tokens": 260, "output_tokens": 60}
+                    }
+                }));
                 self.out(serde_json::json!({
                     "type": "result",
                     "subtype": "success",
@@ -771,8 +799,9 @@ impl FixtureAgent {
                     "terminal_reason": "completed",
                     "duration_ms": 9,
                     "total_cost_usd": self.running_cost(0.0075),
-                    "usage": {"input_tokens": 40, "cache_read_input_tokens": 12000,
-                              "cache_creation_input_tokens": 260, "output_tokens": 60}
+                    "usage": {"input_tokens": 90, "cache_read_input_tokens": 150000,
+                              "cache_creation_input_tokens": 900, "output_tokens": 160},
+                    "modelUsage": {"fixture-sonnet": {"contextWindow": 200000}}
                 }));
             }
             // A runaway prelude: an 8 MiB blob of
@@ -877,6 +906,7 @@ impl FixtureAgent {
             return;
         };
         let response = &frame["response"]["response"];
+        record("fixture-claude-answers", &response.to_string());
         let behavior = response["behavior"].as_str().unwrap_or("deny");
         let allowed = behavior == "allow";
         // A structured question is answered on the SDK's own wire:

@@ -282,6 +282,20 @@ pub enum DecisionReply {
     Question(openremote_core::model::QuestionReply),
 }
 
+/// How to turn a request down in its App's own words, when it has a way to.
+/// `cancel` also ends the turn of the agent that asked, so it comes first.
+pub(super) fn refusal(decision: &Decision) -> Option<DecisionReply> {
+    if decision.harness_request["openremote_question_v2"] == true {
+        return Some(DecisionReply::Question(
+            openremote_core::model::QuestionReply::Skip,
+        ));
+    }
+    ["cancel", "decline", "deny", "reject"]
+        .into_iter()
+        .find(|no| decision.options.iter().any(|option| option.id == *no))
+        .map(|no| DecisionReply::Choice(no.into()))
+}
+
 impl DecisionReply {
     pub(super) fn for_decision(
         self,

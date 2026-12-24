@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { CHAT_APPS, Refusal, createMockModels } from './models.mjs'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
+import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -95,7 +96,9 @@ async function dictationPlugin(enabled) {
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
   let recap, bots, apps, dictation
+  let cloudSigningIn
   const models = createMockModels(timing)
+  const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
@@ -104,6 +107,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     apps = next === 'models' ? modelApps : harnesses
     dictation = { enabled: true, values: {} }
     models.reset(next, options)
+    machineMcp.reset(options.machineMcp)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
@@ -203,6 +207,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     }
     automations = []
     acpApps = []
+    cloudSigningIn = false
     appSettings = {
       opencode: { primary_path: 'opencode.json', settings: { model: 'openai/gpt-5', default_agent: 'build' } },
       pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
@@ -374,7 +379,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       if (path === '/__preview/reset' && method === 'POST') {
         if (!SCENARIOS.includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
-        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false })
+        if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
+        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp })
         return reply(res, { ok: true, scenario })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
@@ -501,6 +507,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         res.writeHead(204)
         return res.end()
       }
+      const machineAnswer = machineMcp.handle(method, path, url.searchParams, body)
+      if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }
@@ -516,8 +524,16 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         harnesses: apps, sessions: [], presence: [], installable: [],
       }])
       if (path === '/cloud') return reply(res, scenario === 'cloud'
-        ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
-        : { state: 'signed-out' })
+        ? { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
+        : { state: cloudSigningIn ? 'signing_in' : 'signed_out' })
+      if (path === '/cloud/signin' && method === 'POST') {
+        cloudSigningIn = true
+        return reply(res, { authorize_url: 'https://auth.example.test/authorize?state=preview', opened: false })
+      }
+      if (path === '/cloud/signin/cancel' && method === 'POST') {
+        cloudSigningIn = false
+        return reply(res, { ok: true })
+      }
       if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
         const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)
         const now = Date.now() / 1000

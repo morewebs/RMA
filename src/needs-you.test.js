@@ -128,6 +128,19 @@ test('live resolution removes a stale blocker without hiding the next one', () =
   })
 })
 
+test('a subagent that waits is listed while the chat works on its own turn', () => {
+  const childs = liveItem({ request: { question: 'Which database?', openremote_from_subagent: true } })
+  const working = (timeline) => ({ status: 'running', foldedAt: 21, timeline })
+  assert.equal(attentionForSession(snapshot, working([childs])).id, 'db')
+  assert.equal(attentionForSession({ ...snapshot, attention: null }, working([childs])).id, 'db')
+  assert.equal(attentionForSession(snapshot, working([liveItem()])), null, "the chat's own is settled")
+  assert.equal(attentionForSession(snapshot, { ...working([childs]), status: 'stopped' }), null)
+  // The transcript has not reached the request yet: the list says whose it is.
+  const listed = { ...question, from_subagent: true }
+  assert.equal(attentionForSession({ ...snapshot, attention: listed }, working([])), listed)
+  assert.equal(attentionForSession(snapshot, working([])), null)
+})
+
 test('event order beats wall time when a request resolves on the same tick', () => {
   const list = { ...snapshot, attention_head: 42 }
   const chat = { status: 'waiting', foldedAt: 20, foldedSeq: 42, timeline: [liveItem({ pending: false })] }

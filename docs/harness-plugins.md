@@ -57,6 +57,7 @@ my-harness/
     "mcp": true,
     "commands": true,
     "one_prompt_at_a_time": true,
+    "prompt_on_command_line": false,
     "steers_mid_turn": false,
     "attachments": false
   }
@@ -142,6 +143,13 @@ my-harness/
 - `one_prompt_at_a_time` is optional. Absent or `true`, a message sent while a
   turn runs is refused by the daemon before it reaches the driver. `false` says the driver takes a second `prompt` mid-turn on its
   own wire, which then opens a new turn.
+- `prompt_on_command_line` is optional. `true` says the driver hands the
+  prompt to its CLI on the command line, which Windows caps at 32,767
+  characters, so RMA adds less to each message: 12,000 bytes of carried
+  history instead of 40,000, and 4,000 characters of plugin context instead of
+  8,000. Absent, it is `true` for a driver that takes one prompt at a time and
+  `false` for one that takes more. Say `false` when the prompt goes to the CLI
+  in a file or on its input. A daemon older than this field ignores it.
 - `steers_mid_turn` is optional (default `false`). `true` says a message sent
   while a turn runs lands inside that turn, and the harness closes the whole
   run with one `turn_completed`; the daemon files it under the running turn.

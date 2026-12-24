@@ -257,7 +257,9 @@ function retireLiveItems(chat, turn) {
       chat.timeline[i] = { kind: 'message', id: item.id, role: 'agent', text: item.text, streamTurn: item.turn }
     } else if (item.kind === 'reasoning-stream') {
       chat.timeline[i] = settledReasoning(item, item)
-    } else if (item.kind === 'decision' && item.pending) {
+    } else if (item.kind === 'decision' && item.pending
+      // A subagent goes on after the turn that started it, and still waits.
+      && !(turn != null && item.request?.openremote_from_subagent === true)) {
       chat.timeline[i] = { ...item, pending: false, state: 'retired' }
     }
   }

@@ -176,7 +176,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     removed = new Map()
     connections = []
     defaults = { speech_to_text: null, text_to_speech: null, plugins: {} }
-    accounts = [{ id: 'work', label: 'Work', status: 'ready' }]
+    accounts = [{ id: 'work', label: 'Work', status: 'ready' }, { id: 'client', label: 'Client project', status: 'disconnected' }]
     sharing = chatgptSharing ? { on: true, reason: null } : { on: false, reason: 'Sharing ChatGPT across Apps is off right now.' }
     found = scenario === 'empty' ? [] : [{ name: 'Ollama', base_url: OLLAMA, model_count: OLLAMA_MODELS.length }]
     moves = []
@@ -584,11 +584,18 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       if (method === 'POST' && action === 'stop') return stopRun(run)
       return runView(run)
     }
-    m = path.match(/^\/harnesses\/codex\/accounts(?:\/([^/]+)(?:\/(models|signin)(?:\/([^/]+)(\/stop)?)?)?)?$/)
+    m = path.match(/^\/harnesses\/codex\/accounts(?:\/([^/]+)(?:\/(models|signin|remove)(?:\/([^/]+)(\/stop)?)?)?)?$/)
     if (!m) return undefined
     const [, id, action, runId, stop] = m
     const done = (account) => ({ request_id: body.request_id, status: 'completed', result: { ...account } })
-    if (!id && method === 'GET') return { accounts: structuredClone(accounts) }
+    if (!id && method === 'GET') return { accounts: structuredClone(accounts), actions: ['delete', 'reorder'] }
+    if (id === 'order' && !action && method === 'POST') {
+      // Named accounts swap places among themselves; the rest stay put.
+      const named = body.accounts.map((n) => accounts.find((a) => a.id === n)).filter(Boolean)
+      const next = [...named]
+      accounts = accounts.map((a) => (named.includes(a) ? next.shift() : a))
+      return { ...done(null), result: structuredClone(accounts) }
+    }
     if (!id && method === 'POST') {
       const label = String(body.label ?? '').trim()
       if (!label) throw new Refusal(400, 'Name this account.')
@@ -609,6 +616,11 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
         if (entry) drop(id)
       }
       return done(account)
+    }
+    if (action === 'remove' && method === 'POST') {
+      accounts = accounts.filter((a) => a.id !== id)
+      if (connections.some((c) => c.id === id)) drop(id)
+      return done({ ...account, status: 'deleted' })
     }
     if (action === 'models' && method === 'GET') {
       return PLAN_MODELS.map((m, i) => ({ model: m.id, display_name: m.name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'] }))

@@ -538,6 +538,8 @@ pub struct PluginDriver {
     /// The manifest's prompt rules, read by the supervisor's prompt gate.
     one_prompt_at_a_time: bool,
     steers_mid_turn: bool,
+    /// The manifest's `prompt_on_command_line`.
+    prompt_on_argv: bool,
     /// The manifest's `attachments`: the driver reads a prompt's pictures.
     attachments: bool,
     /// The driver's open asks, filled by the pump as each one arrives.
@@ -592,6 +594,7 @@ impl PluginDriver {
             mcp: spec.traits.takes_openremote_tools(),
             one_prompt_at_a_time: spec.traits.one_prompt_at_a_time,
             steers_mid_turn: spec.traits.steers_mid_turn,
+            prompt_on_argv: spec.traits.prompt_on_command_line,
             attachments: spec.traits.attachments,
             asks,
         };
@@ -674,6 +677,11 @@ impl PluginDriver {
     /// Whether a second message waits for the running turn.
     pub fn per_prompt_process(&self) -> bool {
         self.one_prompt_at_a_time
+    }
+
+    /// Whether the driver may hand a prompt to its CLI on the command line.
+    pub fn prompt_on_argv(&self) -> bool {
+        self.prompt_on_argv
     }
 
     /// Whether a message sent mid-turn lands inside that turn.

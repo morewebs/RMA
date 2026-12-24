@@ -121,7 +121,7 @@ class AgentHost(private val browser: Browser) {
       "back" -> history(tab, -1, out)
       "forward" -> history(tab, 1, out)
       "reload" -> reload(tab, out)
-      "snapshot" -> snapshot(tab, out)
+      "snapshot" -> snapshot(tab, call.text("target"), out)
       "click" -> click(tab, call, out)
       "hover" -> hover(tab, call, out)
       "type" -> type(tab, call, out)
@@ -299,13 +299,16 @@ class AgentHost(private val browser: Browser) {
 
   // ---- reading ----
 
-  private fun snapshot(tab: Tab, out: Once) {
+  private fun snapshot(tab: Tab, part: String?, out: Once) {
     val page = live(tab)
-    js(tab, page, "__openremote.snapshot()", out) { answer -> out.ok(result(tab, answer.optString("ok"))) }
+    js(tab, page, "__openremote.snapshot(${quote(part)})", out) { answer -> out.ok(result(tab, answer.optString("ok"))) }
   }
 
-  private fun lines(tab: Tab, lines: List<String>, out: Once) {
-    out.ok(result(tab).apply { put("lines", JSONArray(lines)) })
+  private fun lines(tab: Tab, taken: Ring.Taken, out: Once) {
+    out.ok(result(tab).apply {
+      put("lines", JSONArray(taken.lines))
+      put("lost", taken.lost)
+    })
   }
 
   private fun wait(tab: Tab, call: JSONObject, out: Once) {

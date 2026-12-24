@@ -10,13 +10,16 @@
 
 pub mod config;
 mod connection;
+mod context;
 pub mod conversations;
 pub mod driver;
+mod grant;
 pub mod resolve;
 
 pub use openremote_harness::anthropic_wire as frames;
 
 pub use driver::Driver;
+pub use grant::answer_outcome;
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
 
 use std::path::Path;

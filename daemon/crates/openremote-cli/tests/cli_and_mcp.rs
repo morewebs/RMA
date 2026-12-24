@@ -4,6 +4,7 @@
 //! and self-approval recursion protection).
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -14,9 +15,10 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 
+use openremote_cli::commands::{execute_command, parse_cli_args};
 use openremote_cli::config::{ENV_DATA_DIR, ENV_RMA_CHAT_ID, PORT_FILE, TOKEN_FILE};
 use openremote_cli::mcp::{McpArgs, serve_streams};
-use openremote_cli::{EnvLookup, run_cli};
+use openremote_cli::{CliConfig, DaemonClient, EnvLookup, ExecContext, OutputFormat, run_cli};
 
 const TEST_TOKEN: &str = "test-secret-token";
 const CHAT_1: &str = "1111aaaa-0000-0000-0000-000000000001";
@@ -31,6 +33,10 @@ struct MockState {
     answered: Mutex<Vec<(String, Value)>>,
     prompts: Mutex<Vec<(String, Value)>>,
     created: Mutex<Vec<Value>>,
+    /// What each team wait asked for and how long its caller holds it.
+    team_waits: Mutex<Vec<(Value, Value)>>,
+    /// How long starting a worker takes.
+    spawn_takes: Mutex<Duration>,
 }
 
 fn check_auth(headers: &HeaderMap) -> bool {
@@ -170,6 +176,16 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                 let tool_name = body["name"].as_str().unwrap_or("");
                 let action = body["arguments"]["action"].as_str().unwrap_or("");
                 st.calls.lock().unwrap().push(format!("POST /sessions/{id}/agents/call {tool_name}:{action}"));
+                if action == "wait" {
+                    st.team_waits.lock().unwrap().push((
+                        body["arguments"]["timeout_s"].clone(),
+                        body["holds_s"].clone(),
+                    ));
+                }
+                if action == "spawn" {
+                    let takes = *st.spawn_takes.lock().unwrap();
+                    tokio::time::sleep(takes).await;
+                }
                 let text = match (tool_name, action) {
                     ("agents_act", "spawn") => json!({
                         "agent": CHAT_2,
@@ -1054,6 +1070,9 @@ async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
         vec!["team", "harnesses"],
         vec!["team", "list"],
         vec!["team", "diff", CHAT_2, "--stat"],
+        vec!["team", "diff", CHAT_2, "--path", "src/a.rs", "--page", "2"],
+        vec!["team", "read", CHAT_2, "--before", "5", "--tail", "1"],
+        vec!["team", "wait", "--timeout", "240"],
         vec!["team", "clean", CHAT_2],
         vec!["team", "stop-all"],
     ] {
@@ -1078,6 +1097,129 @@ async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
         calls.iter().any(|c| c.contains("agents_act:stop_all")),
         "{calls:?}"
     );
+}
+
+/// An outside agent's App can give a tool call up after a minute, and the
+/// daemon answers a wait 15 seconds before its caller stops holding it.
+#[tokio::test]
+async fn a_team_wait_through_rma_mcp_is_held_for_less_than_one_in_a_terminal() {
+    let (port, state) = start_mock_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+    let wait = ["team", "wait", "--timeout", "240", "--chat", CHAT_1];
+    let spawn = [
+        "team",
+        "spawn",
+        "--harness",
+        "codex",
+        "--brief",
+        "hi",
+        "--wait",
+        "240",
+        "--chat",
+        CHAT_1,
+    ];
+    let input: String = [&wait[..], &spawn[..]]
+        .iter()
+        .enumerate()
+        .map(|(id, argv)| {
+            let call = json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "rma_cli_exec", "arguments": {"args": argv}},
+            });
+            format!("{call}\n")
+        })
+        .collect();
+    let mut output = Vec::new();
+    serve_streams(
+        BufReader::new(input.as_bytes()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    let said = String::from_utf8(output).unwrap();
+    let waits = state.team_waits.lock().unwrap().clone();
+    assert_eq!(waits.len(), 2, "{said}");
+    for (asked, held) in waits {
+        assert_eq!(asked, 240);
+        // A minute from the start of the call, less what the call did first.
+        assert!((46..=60).contains(&held.as_u64().unwrap()), "{held}");
+    }
+
+    let (code, _, stderr) = cli(port, &env, &wait).await;
+    assert_eq!(code, 0, "{stderr}");
+    let last = state.team_waits.lock().unwrap().last().cloned();
+    assert_eq!(last, Some((json!(240), json!(275))));
+}
+
+/// Starting the worker and waiting for it are one tool call to the App, so
+/// the wait gets the time the start left.
+#[tokio::test]
+async fn a_wait_after_a_slow_spawn_gets_only_the_time_that_is_left() {
+    let (port, state) = start_mock_daemon().await;
+    *state.spawn_takes.lock().unwrap() = Duration::from_millis(1_500);
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let config = CliConfig::resolve(
+        Some(&url),
+        Some(TEST_TOKEN),
+        Some(dir.path()),
+        &no_env(),
+        true,
+    )
+    .unwrap();
+    // Each call ends this many seconds from now.
+    let spawn = async |seconds: u64| {
+        let argv = s(&[
+            "team",
+            "spawn",
+            "--harness",
+            "codex",
+            "--brief",
+            "hi",
+            "--wait",
+            "240",
+            "--chat",
+            CHAT_1,
+        ]);
+        let until = Instant::now() + Duration::from_secs(seconds);
+        let ctx = ExecContext {
+            client: DaemonClient::new(config.clone()).holding_team_waits_until(until),
+            env: no_env(),
+            is_tty: false,
+            request_id: None,
+            output_format: OutputFormat::Json,
+        };
+        let command = parse_cli_args("rma-cli", &argv).unwrap().command;
+        let mut out = Vec::new();
+        Box::pin(execute_command(command, &ctx, &mut out))
+            .await
+            .unwrap()
+            .expect("an answer")
+            .data
+    };
+    spawn(60).await;
+    let held = state.team_waits.lock().unwrap().pop().expect("a wait").1;
+    let held = held.as_u64().expect("whole seconds");
+    assert!((21..=59).contains(&held), "{held}");
+    // With too little left the worker is started and not waited for: a
+    // report taken for a call the App gave up on would be lost.
+    let said = spawn(21).await;
+    assert_eq!(said["agent"], CHAT_2, "{said}");
+    let why = said["wait_output"].as_str().expect("a reason");
+    assert!(why.contains("team wait"), "{why}");
+    assert!(state.team_waits.lock().unwrap().is_empty());
 }
 
 /// Run one `rma-cli` invocation against the mock at `port` and return its
@@ -1872,6 +2014,66 @@ async fn mcp_a_retried_prompt_reads_the_turn_the_first_call_started() {
     assert_eq!(answer["wait"]["settled"], true, "{text}");
     assert_eq!(answer["wait"]["timed_out"], false, "{text}");
     assert_eq!(answer["wait"]["outcome"], "success", "{text}");
+    assert_eq!(answer["wait"]["reply"], "Done the thing.", "{text}");
+}
+
+/// A list names chats without their whole records, and a read opens with the
+/// chat's own few fields; both give everything when asked.
+#[tokio::test]
+async fn mcp_lists_and_reads_are_compact_and_full_on_request() {
+    let (port, _) = start_mock_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+    let calls = [
+        json!({"name": "rma_list_chats", "arguments": {"limit": 1}}),
+        json!({"name": "rma_read_chat", "arguments": {"chat_id": CHAT_1}}),
+        json!({"name": "rma_read_chat", "arguments": {"chat_id": CHAT_1, "raw": true}}),
+    ];
+    let input: String = calls
+        .iter()
+        .enumerate()
+        .map(|(id, call)| {
+            let request =
+                json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": call});
+            format!("{request}\n")
+        })
+        .collect();
+    let mut output = Vec::new();
+    serve_streams(
+        BufReader::new(input.as_bytes()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    let answers: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let reply: Value = serde_json::from_str(line).unwrap();
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(!text.contains('\n'), "compact JSON: {text}");
+            serde_json::from_str(text).unwrap()
+        })
+        .collect();
+    assert_eq!(answers[0]["count"], 1);
+    assert!(answers[0]["total"].as_u64().unwrap() > 1, "{}", answers[0]);
+    let row = answers[0]["chats"][0].as_object().unwrap();
+    assert!(row.contains_key("id") && row.contains_key("status"));
+    assert_eq!(answers[1]["session"]["id"], CHAT_1);
+    assert_eq!(answers[1]["messages"][1]["text"], "hello world");
+    assert_eq!(answers[1]["pending_decisions"][0]["id"], DECISION_1);
+    assert_eq!(answers[2]["events"].as_array().unwrap().len(), 7);
 }
 
 #[tokio::test]

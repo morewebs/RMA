@@ -22,7 +22,9 @@ function Row({ name, value }) {
   )
 }
 
-export default function ContextRing({ used = null, window = null }) {
+// `added`: about how many of the used tokens RMA itself put there, or null
+// when the daemon does not say.
+export default function ContextRing({ used = null, window = null, added = null }) {
   const known = Number.isFinite(used)
   const limit = window > 0 ? window : null
   const frac = known && limit ? Math.min(1, Math.max(0, used / limit)) : 0
@@ -66,6 +68,7 @@ export default function ContextRing({ used = null, window = null }) {
           <Row name="Remaining" value={formatTokens(Math.max(0, limit - used))} />
         </>}
         {known && !limit && <Row name="Limit" value="not reported" />}
+        {added != null && <Row name="Added by RMA" value={`~${formatTokens(added)}`} />}
       </div>
     </div>
   )

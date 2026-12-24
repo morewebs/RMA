@@ -7,15 +7,16 @@ fn the_trust_model_page_lists_every_peer_route() {
     let page = include_str!("../../../../../docs/cloud-trust-model.md");
     let count = |tier: Tier| PEER_ROUTES.iter().filter(|(_, _, t)| *t == tier).count();
     let line = format!(
-        "{} rows: {} Sync, {} Machine, {} Chat, {} Read.",
+        "{} rows: {} Sync, {} Machine, {} Chat, {} Read, {} Machine MCP.",
         PEER_ROUTES.len(),
         count(Tier::Sync),
         count(Tier::Machine),
         count(Tier::Chat),
         count(Tier::Read),
+        count(Tier::MachineMcp),
     );
     assert!(page.contains(&line), "the page should say: {line}");
-    assert!(page.contains("## The four tiers"));
+    assert!(page.contains("## The five tiers"));
     for (method, path, _) in PEER_ROUTES {
         let row = format!("| `{method} {path}` |");
         assert!(
@@ -66,10 +67,31 @@ fn local_only_routes_never_appear_in_peer_routes() {
                 && !path.contains("/agents/tools")
                 && !path.contains("/agents/call")
                 && !path.contains("/bots/tools")
-                && !path.contains("/bots/call"),
+                && !path.contains("/bots/call")
+                && !(*method == "POST" && path.contains("/added-context")),
             "{method} {path} must never be a peer route"
         );
     }
+}
+
+/// The switch, the link, the list and its undo are the owner's, on this
+/// computer. Another device has the three routes the gateway calls and no
+/// other, and those only behind the tier that checks who is calling.
+#[test]
+fn only_the_gateways_three_machine_mcp_routes_are_peer_routes() {
+    let rows: Vec<_> = PEER_ROUTES
+        .iter()
+        .filter(|(_, path, tier)| path.contains("machine-mcp") || *tier == Tier::MachineMcp)
+        .map(|(method, path, tier)| (*method, *path, *tier == Tier::MachineMcp))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("POST", "/machine-mcp/describe", true),
+            ("POST", "/machine-mcp/call", true),
+            ("POST", "/machine-mcp/cancel", true),
+        ]
+    );
 }
 
 #[tokio::test]

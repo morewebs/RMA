@@ -21,23 +21,31 @@ struct Attention {
     since: i64,
     count: usize,
     text: Option<String>,
+    // A subagent's request can wait while the chat's own turn runs, so the
+    // chat need not be Waiting for it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    from_subagent: bool,
 }
 
 pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
     let sessions = store.sessions();
-    let mut waiting: HashMap<_, Option<(&Decision, usize)>> = sessions
+    let mut live: HashMap<_, (SessionStatus, Option<(&Decision, usize)>)> = sessions
         .iter()
-        .filter(|session| session.status == SessionStatus::Waiting)
-        .map(|session| (session.id, None))
+        .filter(|session| session.status.is_alive())
+        .map(|session| (session.id, (session.status, None)))
         .collect();
 
-    // One pass, only while any chat is waiting. Closed and optional requests
-    // never enter the projection, nor do decisions for a stopped chat.
-    if !waiting.is_empty() {
+    // One pass, only while any chat is live. Closed and optional requests
+    // never enter the projection, nor do decisions for a stopped chat. A chat
+    // that is not Waiting can still have a subagent that is.
+    if !live.is_empty() {
         for decision in store.blocking_decisions() {
-            let Some(slot) = waiting.get_mut(&decision.session_id) else {
+            let Some((status, slot)) = live.get_mut(&decision.session_id) else {
                 continue;
             };
+            if *status != SessionStatus::Waiting && !decision.from_subagent() {
+                continue;
+            }
             let (oldest, count) = slot.unwrap_or((decision, 0));
             let first = if (decision.created_at, decision.id) < (oldest.created_at, oldest.id) {
                 decision
@@ -53,10 +61,8 @@ pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
         .map(|session| SessionIndexRow {
             session: session.clone(),
             attention_head: store.head(&session.id),
-            attention: waiting
-                .remove(&session.id)
-                .flatten()
-                .map(|(decision, count)| Attention {
+            attention: live.remove(&session.id).and_then(|(_, first)| first).map(
+                |(decision, count)| Attention {
                     id: decision.id,
                     kind: decision.kind,
                     since: decision.created_at,
@@ -64,7 +70,9 @@ pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
                     text: (decision.kind == DecisionKind::Question)
                         .then(|| question_preview(&decision.harness_request))
                         .flatten(),
-                }),
+                    from_subagent: decision.from_subagent(),
+                },
+            ),
         })
         .collect()
 }
@@ -173,6 +181,50 @@ mod tests {
         assert_eq!(next_attention.id, approval);
         assert_eq!(next_attention.count, 1);
         assert_eq!(next_attention.text, None);
+    }
+
+    #[test]
+    fn a_subagents_request_is_listed_while_the_chats_own_turn_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().to_path_buf()).unwrap();
+        let id = SessionId::new();
+        let session = serde_json::from_value(json!({
+            "id": id, "harness": "codex", "status": "working", "created_at": 0, "updated_at": 0
+        }))
+        .unwrap();
+        store
+            .append(id, EventPayload::SessionCreated { session })
+            .unwrap();
+        let mut ask = |since: i64, request: Value| {
+            let decision: Decision = serde_json::from_value(json!({
+                "id": DecisionId::new(), "session_id": id, "turn": 1, "kind": "approval",
+                "state": "pending", "harness_request": request, "options": [],
+                "created_at": since
+            }))
+            .unwrap();
+            let decision_id = decision.id;
+            store
+                .append(id, EventPayload::DecisionRequested { decision })
+                .unwrap();
+            decision_id
+        };
+        ask(10, json!({}));
+        let childs = ask(20, json!({"openremote_from_subagent": true}));
+
+        let attention = session_index(&store).pop().unwrap().attention.unwrap();
+        assert_eq!((attention.id, attention.count), (childs, 1));
+        assert!(attention.from_subagent);
+
+        store
+            .append(
+                id,
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Stopped,
+                    reason: None,
+                },
+            )
+            .unwrap();
+        assert!(session_index(&store).pop().unwrap().attention.is_none());
     }
 
     #[test]

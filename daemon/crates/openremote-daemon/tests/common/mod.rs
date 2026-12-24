@@ -70,14 +70,22 @@ pub fn fixture_agent() -> PathBuf {
 pub struct TestDaemon {
     pub token: String,
     pub addr: std::net::SocketAddr,
-    _data_dir: tempfile::TempDir,
+    /// Shared, so a daemon started again over the same data keeps it.
+    _data_dir: Arc<tempfile::TempDir>,
     _child: Option<Box<DaemonChild>>,
+    app: Option<Arc<App>>,
 }
 
 impl TestDaemon {
     /// The daemon's data folder - where it keeps its state and plugins.
     pub fn data_dir(&self) -> &std::path::Path {
         self._data_dir.path()
+    }
+
+    /// The app itself, for what no route does on its own (a message another
+    /// agent sends). Only a daemon that runs inside the test has one.
+    pub fn app(&self) -> &Arc<App> {
+        self.app.as_ref().expect("a daemon inside this test")
     }
 
     /// The address-and-token view over a daemon this test spawned and
@@ -91,8 +99,9 @@ impl TestDaemon {
         Self {
             token,
             addr,
-            _data_dir: data_dir,
+            _data_dir: data_dir.into(),
             _child: None,
+            app: None,
         }
     }
 }
@@ -206,8 +215,9 @@ pub async fn spawn_daemon_process(extra_env: &[(&str, String)]) -> TestDaemon {
     TestDaemon {
         token,
         addr,
-        _data_dir: data_dir,
+        _data_dir: data_dir.into(),
         _child: Some(Box::new(DaemonChild(child, stdin))),
+        app: None,
     }
 }
 
@@ -281,8 +291,9 @@ pub async fn start_pairing_daemon_over(
         TestDaemon {
             token,
             addr,
-            _data_dir: data_dir,
+            _data_dir: data_dir.into(),
             _child: None,
+            app: None,
         },
         app,
         host,
@@ -312,6 +323,23 @@ async fn start_daemon_over(
     cloud: Option<openremote_cloud::CloudConfig>,
     plugins: &[HarnessSpec],
 ) -> TestDaemon {
+    let data_dir = Arc::new(tempfile::tempdir().expect("temp data dir"));
+    start_daemon_in(data_dir, overrides, cloud, plugins).await
+}
+
+/// The daemon started again over the data `before` left on disk, as after a
+/// restart: everything the first one only remembered is gone. Stop its chats
+/// first, so two daemons never run one chat.
+pub async fn start_again(before: &TestDaemon) -> TestDaemon {
+    start_daemon_in(Arc::clone(&before._data_dir), &[], None, &[]).await
+}
+
+async fn start_daemon_in(
+    data_dir: Arc<tempfile::TempDir>,
+    overrides: &[(&str, PathBuf)],
+    cloud: Option<openremote_cloud::CloudConfig>,
+    plugins: &[HarnessSpec],
+) -> TestDaemon {
     // Every harness slot defaults to the fixture agent, so the registry's
     // probes stay hermetic and cheap (no real CLIs get spawned from a
     // suite); a suite overrides only the harness it drives. The
@@ -330,7 +358,6 @@ async fn start_daemon_over(
         .chain(filled.iter())
         .map(|(k, v)| ((*k).to_string(), v.clone()))
         .collect();
-    let data_dir = tempfile::tempdir().expect("temp data dir");
     let token = uuid::Uuid::new_v4().to_string();
     let store = Arc::new(StdMutex::new(
         Store::open(data_dir.path().to_path_buf()).expect("store"),
@@ -358,12 +385,13 @@ async fn start_daemon_over(
         PathBuf::from(env!("CARGO_BIN_EXE_openremote-daemon")),
         addr.port(),
     );
-    tokio::spawn(app::serve(app, listener));
+    tokio::spawn(app::serve(Arc::clone(&app), listener));
     TestDaemon {
         token,
         addr,
         _data_dir: data_dir,
         _child: None,
+        app: Some(app),
     }
 }
 
@@ -383,8 +411,9 @@ pub async fn start_embedded(cloud: openremote_cloud::CloudConfig) -> (TestDaemon
     let daemon = TestDaemon {
         token: embedded.token,
         addr,
-        _data_dir: data_dir,
+        _data_dir: data_dir.into(),
         _child: None,
+        app: None,
     };
     (daemon, embedded.app)
 }

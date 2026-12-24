@@ -182,10 +182,8 @@ impl SessionDriver {
         match self {
             SessionDriver::Claude(driver) => {
                 driver.answer(harness_ref, choice, request).await?;
-                // Claude's control protocol offers allow/deny per request
-                // only - its own session-scoped grants live in its TUI, not
-                // on this wire.
-                Ok(AnswerOutcome::default())
+                // A chat-wide yes is noted as the rules Claude Code was given.
+                Ok(openremote_claude::answer_outcome(choice, request))
             }
             SessionDriver::Codex(driver) => {
                 driver.answer(harness_ref, choice, request).await?;
@@ -263,6 +261,17 @@ impl SessionDriver {
             // A plugin's manifest says; one prompt at a time unless it says
             // otherwise.
             SessionDriver::Plugin(driver) => driver.per_prompt_process(),
+            _ => false,
+        }
+    }
+
+    /// Whether a prompt goes to the App on its command line, which the
+    /// system caps, so what RMA adds to it is held smaller. Grok reads its
+    /// prompt from a file and Antigravity from its input, though each runs
+    /// once per prompt. A plugin's manifest says.
+    pub fn prompt_on_argv(&self) -> bool {
+        match self {
+            SessionDriver::Plugin(driver) => driver.prompt_on_argv(),
             _ => false,
         }
     }
@@ -674,6 +683,18 @@ impl HarnessRegistry {
             entries: Vec::new(),
             overrides: HashMap::new(),
             node_version: None,
+        }
+    }
+
+    /// One harness, as if a probe had found it at `version`.
+    #[cfg(test)]
+    pub(crate) fn found(id: &str, version: Option<&str>) -> Self {
+        Self {
+            entries: vec![RegistryEntry {
+                harness: harness_from(id, id, &Resolution::Unavailable, version),
+                backend: None,
+            }],
+            ..Self::none()
         }
     }
 

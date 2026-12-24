@@ -13,9 +13,9 @@ these ways, and each is kept small because it is paid again and again:
    note is paid for the rest of the chat.
 
 3. **The bot brief** put in front of a bot chat's message (`app.rs`,
-   `bot_brief`), inside `<rma-bot-brief>`. It is sent again only after the
-   chat's brief is reset (a fresh conversation, another bot or brief mode),
-   and it stays in the conversation.
+   `bot_brief`), inside `<rma-bot-brief>`. It stays in the conversation, and
+   is sent again only when the conversation lost it or the brief itself
+   changed (another bot, brief mode, `SOUL.md` or connector).
 
 4. **Plugin turn-hook context** appended to a message that opens a turn
    (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
@@ -23,6 +23,9 @@ these ways, and each is kept small because it is paid again and again:
    grows with every turn a plugin adds to. `session_start` context goes the
    same way, once per conversation, and `tool_end` context beside a tool's
    result.
+
+5. **Carried history**, for a chat whose App starts a fresh conversation, and
+   **a line naming the sender** when another agent sent the message.
 
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
@@ -36,12 +39,61 @@ context do not depend on either. A Pi or Grok team worker is briefed with
 
 When a chat switches Apps, it keeps its RMA history but starts a fresh native
 conversation. The first plain message includes a marked excerpt of earlier
-messages and tool names, budgeted at 40,000 bytes (12,000 for Apps that pass a
-prompt on the command line). The new message is not shortened. Earlier
+messages and tool names, budgeted at 40,000 bytes. It keeps the message that
+began the chat (up to 6,000 bytes of it) and the newest messages, cuts between
+messages, and says how many it left out. A message with more than eight tool
+calls gets them as counts. The new message is not shortened. Earlier
 attachments, tool inputs, outputs and approvals are not part of the excerpt.
 Choosing an App does not start a turn or send the excerpt.
 
+An App that takes a prompt on its command line gets less, because Windows caps
+a command line at 32,767 characters: 12,000 bytes of history (down to 4,000
+beside a long bot brief) and 4,000 characters of plugin context. Of the built-in
+Apps none does: Grok reads its prompt from a file and Antigravity from its
+input. A plugin App says so with
+[`prompt_on_command_line`](harness-plugins.md).
+
+## One ledger for what a chat has been told
+
+`daemon/crates/openremote-daemon/src/ledger/` puts every message together and
+remembers what each chat's agent has. The order is: bot brief, carried history,
+the sender's line, the message, the tabs note, plugin context. The sender's
+line sits directly on the message, so carried history is never credited to
+another agent.
+
+The brief, the tabs note and each plugin's `session_start` words are told once.
+They are due again when they changed, when the conversation is a new one
+(`/clear`, another App, a move it could not follow, a rewind), or when the App
+compacted it. Carried history is not sent again after a compaction. Two things
+do not make a brief due: the bot writing its own memory, and setting the brief
+mode the chat already has, as each run of a routine bound to a chat does.
+
+A part counts as told only once the message carrying it reached the App, and
+the conversation it was written for is still the chat's. A turn that fails or
+is stopped before its App named a conversation (Grok stopped as it starts)
+told nothing, and the history it carried waits for the next message. Opening
+words that found no room in a message wait for the next one too. The record is `ledger.json` in the chat's own folder, so it outlives a restart; it
+is never synced and is deleted with the chat. One that is missing or cannot be
+read means everything is told again.
+
+The record holds sizes, part names, a digest of the brief and digests of tab
+addresses, never the text of a part. `GET /sessions/{id}/added-context` returns
+the characters added by part, for the last message, for the conversation since
+it began or was last compacted, and for the chat, with the size of RMA's tool
+list and tool results. The console shows the conversation's figure as "Added by
+RMA" in the context card and in `/status`, at four characters to a token. A
+chat's MCP server is another process, so it reports through `POST` on the same
+path (`{"tool_list": n}` or `{"tool_result": n}`, in characters). It does so
+after the App has its answer, for at most two seconds, and ignores a failure.
+Pictures are not counted, and for an App that loads tools on demand only the
+tools it shows from the start are.
+
 ## How each part is kept small
+
+**Every App is told in one line what the server holds** (MCP's
+`instructions`): the user's shared browser, chats they @-mention, worker
+agents and plugins. An App that keeps tools from the model until it searches
+for them, as current Codex and OpenCode do, has only that to go by.
 
 **Tools are listed as a chat comes to need them (Claude Code).** The server
 is started with `--staged` for Claude Code only
@@ -72,12 +124,14 @@ is started with `--staged` for Claude Code only
   not.
 - Plugin agent tools, as before.
 
-The daemon answers what is open at `GET /sessions/{id}/tools/gates` and wakes
-waiting staged servers via `GET /sessions/{id}/tools/gates/wait` (`App::gate_notify`).
-The server reads gates when it starts, when the client lists, after each tool
-call, and while idle on `wait` (bounded 25s long-poll) whenever a gate is still
-shut, sending `notifications/tools/list_changed` immediately when the user
-shares a browser tab or toggles `agent_tabs` — with no background polling timer.
+The daemon answers what is open at `GET /sessions/{id}/tools/gates`. The
+server reads that when it starts, when the client lists, and after each tool
+call while a gate is still shut, and sends `notifications/tools/list_changed`
+when one opened. Nothing runs on a timer or waits on the daemon in between:
+when the user shares a page or turns on `agent_tabs`, a running chat is listed
+the browser's tools after its next RMA tool call, and a chat that starts later
+has them from the start. A held request for every idle chat would save one step
+in those chats only.
 What the server has seen open stays open, so a tool a running chat has used is
 never taken away.
 
@@ -88,10 +142,23 @@ development" and off by default, and a plugin's App may ignore it. A tool
 those Apps could never be told about would be a lost feature, so they are
 listed everything from the start, at the shorter sizes below.
 
+**Pi 1.0.0 and later loads RMA's tools on demand.** RMA's extension
+(`openremote-pi/src/mcp-extension.js`) registers RMA's server as deferred.
+The model is shown `read_chat`, `browser_tabs`, `browser_tab_open`,
+`agents_query`, `agents_act` and `agents_report` (`ENTRY_TOOLS`), whichever
+the chat is offered, and finds the rest with Pi's own tool search, one extra
+step the first time. The user's own servers are deferred whole. The extension
+starts `mcp-chat` with `OPENREMOTE_MCP_ON_DEMAND=1`: a listed tool then costs
+nothing until Pi loads it, so every tool is listed with its full schema,
+plugins' included, and there is no `rma_tool_schema`. What each action of the
+team pair does is said in its `action` argument. A Pi older than 1.0.0, one
+whose version cannot be read, or one with tool search turned off shows every
+tool from the start.
+
 OpenRemote does not set `ENABLE_TOOL_SEARCH`. Claude Code already loads
-tool definitions on demand on Anthropic's own API by default; setting the
-variable would only change chats on a custom endpoint, Bedrock or Vertex,
-where it can break them.
+tool definitions on demand by default, on Bedrock and Google Cloud too, and
+since 2.1.304 behind a gateway. Setting the variable would only change chats
+behind a gateway on an older version, where it can break them.
 
 **Consolidated team tools and compressed unstaged browser schemas.** Team
 orchestration defaults (`compact_tools: true`) consolidate the 8 `agents_*`
@@ -104,11 +171,14 @@ all harnesses also get
 orchestration via `rma-cli team`. When `mcp-chat` runs unstaged (Codex,
 OpenCode, ACP, plugin Apps), `browser_tabs` and `browser_tab_open` keep their
 full schemas, the remaining 16 browser tools keep their exact names and
-read/write annotations with compact stubs, and `rma_tool_schema` returns any
-full schema on demand. For the team pair it also gives what their listing
+read/write annotations with compact stubs that name their arguments
+(`(ref, button?, double?)`), and `rma_tool_schema` returns any full schema on
+demand. A browser call with an argument the tool does not have, or without one
+it needs, is refused with the arguments it takes. The `element` label of
+earlier releases and what is left over from their tool names still pass. For the team pair it also gives what their listing
 leaves out, at no cost per request (`GET /sessions/{id}/agents/tools?detail=true`):
 what each argument means (`start_id` is the retry key, a wait's `timeout_s`
-runs 1 to 40), what each action does, and the classic tool of each action,
+has its limit), what each action does, and the classic tool of each action,
 asked for by its own name (`agents_spawn`). Refusals, reports and worker briefs name the tools the
 chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
 classic mode. A message's `mode` is `queue` (the default), `steer`, or
@@ -141,35 +211,108 @@ their worker permissions without fetching model catalogs. Pass a single
 `harness` for that App's model and effort catalog. A worker's first brief
 includes only the shared-workspace constraint and applicable team guidance.
 A final report pushed to the lead is at most 4,000 characters, keeping the
-sender and conclusion. Wait divides a 12,000-character excerpt budget
-among the reports it returns. Use `agents_read` for a condensed transcript
-or the worker's chat for the original. Progress notes accept up to 4,000
+sender and conclusion, and one cut short ends with the exact call that gives
+the whole message (`before` and `tail:1`). Wait divides a 12,000-character
+excerpt budget among the reports it returns. Progress notes accept up to 4,000
 characters; explicit `agents_message` handoffs retain their separate limit.
+
+**Waiting for workers costs one line.** A spawn answers that the report arrives
+as a message, so the lead can end its turn. A wait that comes back empty names
+only the workers whose state changed since the lead was last told, failed, or
+wait for the user, then counts the team in one line; `list` has everyone. It
+lasts up to 240 seconds on Codex (which is given 670 seconds for RMA's server),
+110 on Claude Code (which moves an MCP call to the background after 120) and 40
+on other Apps, by default as long as it may. A message queued for the lead ends
+one wait. One steered into its turn ends every wait that runs, and one that
+starts before the agent has read it: that is, before the agent writes or thinks
+something after a later tool result. RMA cannot see the reading itself, so a
+message ends at most two waits made one after the other
+(`supervisor/team.rs`, `Steers`), and a subagent's waits do not end again and
+again for a message meant for the lead. The
+server says how long it keeps the request open (`holds_s`); a chat still running
+an older server gets the 40 seconds that one can take. A wait made through
+`rma-mcp` ends within 45 of the start of its tool call, since its clients can
+give a call up after a minute: `team spawn --wait` waits for what the start of
+the worker left, and says so when that is too little to wait at all.
+
+**Reading a chat starts at its newest message.** `agents_query` `read` (and
+`agents_read`) gives the newest message, with the ones before it only while
+all fit in 2,000 bytes, and at most 8,000 bytes. `tail` asks for a number of
+messages in full, up to 40,000 bytes. `read_chat` gives up to 40,000 bytes as
+before. Both cut between messages, say which ones they gave, and name the
+`before` that gives earlier ones. A tool call is one line: its name with the
+file, the agent's own description of a command or else its program and
+subcommand, the host of an address, and whether it failed. Repeated calls are
+one line, and past ten different ones the earlier are counted. Arguments are
+never given whole, since they can hold secrets. Carried history and plugins
+that read chats get tool names only, as before.
+
+**A worker's diff starts with an overview.** One that fits 12,000 characters is
+given whole. A longer one opens with every changed file and its counts, then
+whole files that fit; `page` gives the next ones and `path` one file or folder
+inside the worker's. Lock files and minified files are only counted unless
+named. For a worker in a shared folder the answer says that it shows everything
+uncommitted there, whoever changed it, and which files the worker's own edit
+tools named.
 
 `browser_snapshot` delivers at most 8,000 UTF-8 bytes of page content
 at once, plus a tab header and untrusted-content wrapper. Pass its returned
-`cursor` for the next chunk on the same tab. If the snapshot changed, start
-again without the cursor. The underlying renderer's 60,000-character
-limit still applies, and refs are still the renderer's. `browser_logs` and
-`browser_evaluate` outputs are bounded at 16,000 UTF-8 bytes with an explicit
-truncation notice. Bot briefs (`openremote-bots`) cap `SOUL.md` at 6,000 bytes
-and `MEMORY.md` at 8,000 bytes.
+`cursor` for the next chunk on the same tab. The daemon keeps a long snapshot
+for five minutes after its last page was read, so a page that keeps changing is
+still read to its end; a later chunk says when the page has changed since. It
+is dropped when the tab goes to another address or closes. `ref` reads one
+element with what it holds, and the parts of a page (main, a table, a dialog, a
+form) have refs for that. `find` gives only the lines with some text, each
+under the lines it sits in. The underlying renderer's 60,000-character limit
+applies to the page or to the one element, and the cut says so.
+
+`browser_logs` gives at most 16,000 UTF-8 bytes at once. The browser hands over
+each line once, so the daemon keeps what did not fit, up to 1,000 lines for
+each chat, tab and kind, and says how many remain. Errors, warnings and failed
+requests come first, repeated lines are one line with a count, and loaded
+pictures, styles, scripts and fonts are only counted. `filter` asks for
+`errors` alone, or for `all` in order, those files included. Lines lost because
+the page wrote more than is kept are counted. `browser_evaluate` output is
+bounded at 16,000 UTF-8 bytes with an explicit truncation notice.
+
+**A plugin tool's answer is at most 32,000 characters.** A longer one is saved
+whole in the chat's own folder (`tool-results/`, the newest 20, deleted with
+the chat), and the agent gets the file's path and the beginning of the text.
+Claude Code may read that folder without asking. Structured data that is too
+long is saved and left out, never cut. Pictures and the error mark stay as they
+are, and an answer that cannot be saved is passed on whole.
+
+**`rma-mcp` answers outside agents briefly** (`openremote-cli/src/mcp/`).
+A wait returns the reply (up to 32,000 characters), how the turn ended, what is
+waiting for an answer, and the `from_seq` that reads the turn in full;
+`include_events` adds the raw events. `rma_read_chat` starts at the newest
+messages and counts messages and steps, not streamed pieces; `from_seq` reads
+on from a place, and `next_seq` is the next one. Lists carry the fields a chat
+is picked by (`full` for all) and the `total`, and issue texts only with
+`bodies`. Results are compact JSON. One past the server's limit loses whole
+rows and says how many.
+
+**Bot briefs are short.** A brief (`openremote-bots`, `brief.rs`) caps
+`SOUL.md` at 6,000 bytes and `MEMORY.md` at 8,000 bytes. A longer memory keeps
+its opening and its newest end, and says how many bytes are hidden; a Memory
+Upkeep brief carries the whole file. What RMA adds around them stays under
+1,700 bytes. The brief the daemon sends today names no tool and promises
+nothing the daemon does not yet do: an upkeep turn is asked to reply with a
+proposed version, because its reply is not saved.
 
 **The tabs note is change-only.** A chat without the browser in play gets no
 note. A chat with it gets every tab the first time (at most 5, then "and N
 more (browser_tabs lists them)"), then only the tabs opened, moved to
 another address (a new query counts), or closed since it was last told, and
-nothing when nothing changed. A note counts as told only once the message
-carrying it reached the harness: a failed send, a fresh conversation (a
-move the conversation could not follow, `/clear`) or a deleted chat leaves
-the chat told nothing, so its next note says it all. The note shows each
+nothing when nothing changed. A conversation that lost its notes is told
+every tab again. The note shows each
 address without its query and fragment, cut to 80 characters, and each
 title cut to 60, to keep it short. That is not a privacy boundary:
 `browser_tabs` gives the agent the whole address. Private tabs the user has
 not handed to agents never reach the daemon, so they are never in a note.
 
 **Hook context is capped per message.** Each plugin gets at most 4,000
-characters and all plugins together 8,000, or 4,000 for Apps that take the
+characters and all plugins together 8,000, or 4,000 for an App that takes its
 prompt on the command line; the block's own tags are not counted. Longer
 replies are cut. All plugins together have 8 seconds, and a late reply is
 dropped. A `/` command, a message steered into a running turn and the
@@ -187,9 +330,24 @@ the caps keeps working; the daemon notes on stderr that it is over.
 **Plugin-heavy chats get compact definitions.** If a chat's approved plugin
 definitions together exceed 8 KiB of serialized JSON, RMA lists up to 64
 original tools by name with a 48-byte description prefix and a generic argument
-object. `plugin_tool_info` reads the exact reviewed schema on demand, one
-tool at a time, in pages of at most 6 KiB. It can't run tools or read
-another project's catalog. The agent still calls the original tool name,
+object. A chat whose Claude Code loads tool definitions on demand is listed the
+tools past the 64th too, with the name and the description prefix alone. RMA
+decides this from the version it found installed, the model and the settings
+(`openremote-claude/src/config.rs`, `loads_tools_on_demand`), after
+[Claude Code's own rules](https://code.claude.com/docs/en/mcp#configure-tool-search):
+2.1.221 or later, or 2.1.304 behind a gateway where `ENABLE_TOOL_SEARCH` is not
+`true`; a Claude model of generation 4 or later, or 4.5 on Google Cloud; and not
+on Microsoft Foundry, where some deployments refuse it, nor with
+`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` on, `ENABLE_TOOL_SEARCH` at `false` or
+`auto`, or `ToolSearch` denied. Anything RMA cannot tell counts as no. Other
+Apps, and Claude Code in those cases, can send every listed tool with every
+request and some models take at most 128 of them, so they stop at 64: there the
+description of `plugin_tool_info` says how many
+are missing, and called without a name it lists those and says that turning off
+plugins makes room. It names no other way to run them: a call through a shell
+would pass by the rules the user set for the tool. `plugin_tool_info` reads the
+exact reviewed schema on demand, one tool at a time, in pages of at most 6 KiB.
+It can't run tools or read another project's catalog. The agent still calls the original tool name,
 so granting a call does not grant a gateway to other tools. Third-party MCP
 servers are not compressed by RMA.
 
@@ -198,6 +356,9 @@ team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
 `--allowedTools`, Grok through `--allow` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
+OpenCode gets an allow rule for each, after the rules of its permission mode
+(`openremote_read_chat`), in Manual, Accept edits and Plan; permissions the
+user wrote are left as they are.
 On Pi, RMA's extension does the asking: the same list, and any tool its server
 marks read only, runs without a question. Grok cannot ask, so plugins' tools
 marked read only are in its `--allow` list too.
@@ -205,7 +366,7 @@ marked read only are in its `--allow` list too.
 ## Measured cost per model request
 
 Tokens are chars / 4 of the JSON the server sends: the `tools/list` result,
-plus the `instructions` string where it is sent. The test
+plus the `instructions` string. The test
 `mcp_chat::tests::what_a_chat_pays_per_request` prints them and fails if
 they grow past its bounds:
 
@@ -215,13 +376,17 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 642 | 1,433 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,266 | 2,242 | 1,433 |
-| Team lead (has workers, no browser) | 3,725 | 1,190 | 642 | 1,433 |
-| Worker (reports up, no browser) | - | 428 | 366 | - |
-| Worker with sibling messaging | - | 603 | 712 | - |
-| Bot session (interactive) | - | - | 1,271 | - |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 711 | 707 | 1,570 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,377 | 2,373 | 1,570 |
+| Team lead (has workers, no browser) | 3,725 | 1,266 | 707 | 1,570 |
+| Worker (reports up, no browser) | - | 473 | 411 | - |
+| Worker with sibling messaging | - | 648 | 777 | - |
+| Bot session (interactive) | - | - | 1,336 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
+
+On Pi 1.0.0 and later a plain chat that can start workers is shown 1,456
+tokens (its five entry tools, in full) out of the 3,122 its RMA server lists;
+Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on
 Anthropic's API may keep some of it out of a given request; OpenRemote does
@@ -237,6 +402,21 @@ page, a dev server):
 | Later message, tabs unchanged | 220 | 0 |
 | Later message, one tab opened and one closed | 220 | 58 |
 | 50 messages, tabs unchanged | about 11,000 kept in history | 163 |
+
+The most RMA can add to one message, with every part at its cap (bot brief,
+carried history, sender's line, tabs note, plugin context). The test
+`ledger::tests::what_one_message_can_carry` puts such a message together,
+prints it and fails if it grows past its bounds:
+
+```sh
+cd daemon && cargo test -p openremote-daemon --lib what_one_message_can_carry -- --nocapture
+```
+
+| App | Bytes | About |
+|---|---|---|
+| Takes its prompt in a file or on its input | 65,297 | 16,300 tokens |
+| Takes its prompt on the command line | 25,085 | 6,300 tokens |
+| The next message, nothing changed | 0 | 0 |
 
 These estimates cover the built-in definitions, not the host App's own
 tools or actual provider token accounting. The plugin regression separately

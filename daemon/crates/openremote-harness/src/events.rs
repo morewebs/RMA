@@ -76,6 +76,9 @@ pub enum DriverEvent {
     ReasoningDelta {
         text: String,
     },
+    /// Words (one of the four above) of a native subagent, where the harness
+    /// shares them: shown in the chat, but not its own agent's.
+    OfSubagent(Box<DriverEvent>),
     /// The turn's thinking-token count, verbatim - claude's own
     /// `usage.output_tokens_details.thinking_tokens`.
     ThinkingTokens {
@@ -117,9 +120,10 @@ pub enum DriverEvent {
         error_message: Option<String>,
     },
     /// The harness reported the conversation's context size - its own
-    /// numbers (claude's result usage, codex `thread/tokenUsage/updated`).
-    /// `window` is only set where the harness reports it (codex's
-    /// `modelContextWindow`; claude's stream-json has no window field).
+    /// numbers for its latest model call (claude's assistant `usage`, codex
+    /// `thread/tokenUsage/updated`), never a sum over several.
+    /// `window` is only set where the harness reports it (claude's
+    /// `modelUsage[].contextWindow`, codex's `modelContextWindow`).
     ContextUsed {
         used: u64,
         window: Option<u64>,
@@ -140,6 +144,28 @@ pub enum DriverEvent {
     /// The session's process is gone (print-mode harnesses omit this per
     /// prompt; it only fires when the session itself is done).
     StdoutClosed,
+}
+
+impl DriverEvent {
+    /// Whether the model wrote or thought this.
+    pub fn is_words(&self) -> bool {
+        matches!(
+            self,
+            Self::AssistantText { .. }
+                | Self::TextDelta { .. }
+                | Self::ReasoningText { .. }
+                | Self::ReasoningDelta { .. }
+        )
+    }
+
+    /// These words, marked when a subagent said them.
+    pub fn of_subagent(self, subagent: bool) -> Self {
+        if subagent {
+            Self::OfSubagent(Box::new(self))
+        } else {
+            self
+        }
+    }
 }
 
 /// Hand one line of an App's stderr to the supervisor without ever waiting.

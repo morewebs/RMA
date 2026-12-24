@@ -288,11 +288,6 @@
   user-select: all;
 }
 
-.cm-copy {
-  flex: none;
-  margin-top: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cm-cloud,
   .cm-node,

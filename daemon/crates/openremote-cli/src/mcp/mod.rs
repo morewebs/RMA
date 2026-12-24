@@ -4,6 +4,7 @@
 //! Stdout carries strictly newline-delimited JSON-RPC 2.0 frames — never logs,
 //! warnings, or daemon startup banners. Any diagnostic output goes to stderr.
 
+pub mod compact;
 pub mod policy;
 pub mod tools;
 
@@ -396,7 +397,7 @@ async fn handle_message(
                         "contents": [{
                             "uri": uri,
                             "mimeType": "application/json",
-                            "text": crate::format::format_bounded_json(&val, policy.max_output_bytes),
+                            "text": compact::fitted(&val, policy.max_output_bytes),
                         }]
                     }),
                 )),

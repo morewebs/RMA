@@ -1,4 +1,5 @@
 import { chatQuestion } from './chat-question.js'
+import { isActive } from './status-words.js'
 
 /// The name a title falls back to when the document carries none.
 export const BASE_TITLE = 'RMA'
@@ -27,10 +28,13 @@ export function attentionForSession(session, chat) {
     ? chat.foldedSeq >= session.attention_head
     : stamp(chat?.foldedAt) > stamp(session.updated_at)
   if (modern && (!newer || !Array.isArray(chat?.timeline))) return snapshot
-  if (!isWaiting(chat?.status, session.status)) return null
+  // A subagent can wait for an answer while the chat's own turn runs.
+  const waiting = isWaiting(chat?.status, session.status)
+  if (!waiting && !isActive(chat?.status ?? session.status)) return null
   const timeline = chat?.timeline ?? []
   const pending = timeline.filter(item => item.kind === 'decision' && item.pending
-    && item.request?.openremote_nonblocking_question !== true)
+    && item.request?.openremote_nonblocking_question !== true
+    && (waiting || item.request?.openremote_from_subagent === true))
   if (pending.length) {
     const first = pending.reduce((oldest, item) =>
       byAge({ since: item.requestedAt, id: item.id }, { since: oldest.requestedAt, id: oldest.id }) < 0
@@ -43,6 +47,7 @@ export function attentionForSession(session, chat) {
     const text = letters.length > 240 ? letters.slice(0, 240).join('') + '…' : normalized || null
     return { id: first.id, kind, since: first.requestedAt ?? session.updated_at, count: pending.length, text }
   }
+  if (!waiting && snapshot?.from_subagent !== true) return null
   if (modern) {
     // A partial replay may not have reached the request yet. Only a known
     // retirement (or a new status above) can clear a modern snapshot.

@@ -1179,7 +1179,7 @@ mod tests {
 
     #[test]
     fn the_extension_rides_as_its_own_flag() {
-        let extension = std::path::Path::new("/data/rma-mcp.js");
+        let extension = std::path::Path::new("/data/rma-mcp.ts");
         let argv = build_args(
             &SpawnOptions::default(),
             std::path::Path::new("/data/sessions"),

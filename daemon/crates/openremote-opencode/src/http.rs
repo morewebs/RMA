@@ -97,13 +97,18 @@ impl HttpClient {
         }
         let _ = tx.shutdown().await;
         if status >= 400 {
-            return Err(DriverError::Harness(format!(
+            let message = format!(
                 "opencode {method} {path} → HTTP {status}: {}",
                 String::from_utf8_lossy(&body_bytes)
                     .chars()
                     .take(200)
                     .collect::<String>()
-            )));
+            );
+            return Err(if status == 404 {
+                DriverError::NotFound(message)
+            } else {
+                DriverError::Harness(message)
+            });
         }
         if body_bytes.is_empty() {
             Ok(Value::Null)

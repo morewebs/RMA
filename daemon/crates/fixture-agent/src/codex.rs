@@ -8,7 +8,9 @@
 //! Scenarios (via `FIXTURE_AGENT_SCENARIO` / `fixture-scenario`):
 //! `plain` completes without tools; `approve` asks before a
 //! `commandExecution` and reflects the decision (`cancel` interrupts the
-//! turn, `decline` continues it with a denied result); `boot-crash`
+//! turn, `decline` continues it with a denied result); `subagent` ends its
+//! turn while a subagent on a thread of its own still waits for an approval;
+//! `boot-crash`
 //! dies on stdin EOF before answering `initialize` - the broken-install
 //! shape whose exit status is available in the first second (harness
 //! audit F13); `slow-start` answers `thread/start` late, the shape of a
@@ -30,6 +32,9 @@ const THREAD_ID: &str = "thread-fixture-1";
 /// the collision the real app-server could produce against the old
 /// driver.
 const APPROVAL_REQUEST_ID: u64 = 3;
+/// The subagent's own thread, and the turn it runs there.
+const CHILD_THREAD: &str = "thread-child";
+const CHILD_TURN: &str = "child-turn-1";
 
 pub fn main_codex() {
     let mut server = CodexFixture::from_env();
@@ -62,20 +67,42 @@ pub fn login_fixture(argv: &[String]) {
         println!(" FIXT-URE8");
         std::io::stdout().flush().unwrap();
     } else {
-        eprintln!("Starting local login server on http://localhost:1455.");
-        eprintln!(
-            "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture"
-        );
-        eprintln!("diagnostic-that-must-not-be-relayed");
+        // The real one opens a browser, which is not RMA's to do.
+        panic!("browser sign-in must go through the app-server");
     }
+    assert!(wait_for_auth(&auth), "fixture auth was not written");
+}
+
+fn wait_for_auth(auth: &std::path::Path) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if auth.is_file() {
-            return;
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    panic!("fixture auth was not written");
+    false
+}
+
+/// The app-server's browser sign-in: it answers with the page and keeps
+/// serving, then says how the sign-in ended.
+fn serve_browser_login() {
+    let auth = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").expect("Codex home"))
+        .join("auth.json");
+    std::thread::spawn(move || {
+        let success = wait_for_auth(&auth);
+        write_frame(&json!({
+            "method": "account/login/completed",
+            "params": {"loginId": "fixture-login", "success": success, "error": null}
+        }));
+    });
+}
+
+fn write_frame(value: &Value) {
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, value).ok();
+    stdout.write_all(b"\n").ok();
+    stdout.flush().ok();
 }
 
 fn managed_home() -> std::path::PathBuf {
@@ -186,6 +213,18 @@ impl CodexFixture {
                 }),
             ),
             ("initialized", _) => {}
+            ("account/login/start", Some(id)) => {
+                assert_eq!(params["type"], "chatgpt");
+                self.respond(
+                    id,
+                    json!({
+                        "type": "chatgpt",
+                        "loginId": "fixture-login",
+                        "authUrl": "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture"
+                    }),
+                );
+                serve_browser_login();
+            }
             ("thread/start", Some(id)) => {
                 if self.scenario == "slow-start" {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -330,6 +369,14 @@ impl CodexFixture {
                         }),
                     );
                     self.finish_plain_turn(&prompt);
+                } else if self.scenario == "subagent" {
+                    self.start_subagent(&turn);
+                    self.finish_plain_turn(&prompt);
+                    if std::path::Path::new("fixture-release").is_file() {
+                        return false;
+                    }
+                    // Asked with the parent's turn already over.
+                    self.child_asks();
                 } else if self.scenario == "mcp-tool" {
                     self.mcp_tool_call();
                     self.finish_plain_turn(&prompt);
@@ -455,6 +502,10 @@ impl CodexFixture {
             .pointer("/result/decision")
             .and_then(Value::as_str)
             .unwrap_or("decline");
+        if self.scenario == "subagent" {
+            self.end_subagent(decision);
+            return;
+        }
         if id != APPROVAL_REQUEST_ID {
             eprintln!("fixture-codex: response to unknown request {id}");
             return;
@@ -565,6 +616,72 @@ impl CodexFixture {
         });
     }
 
+    /// A subagent at work on its own thread, as the app-server reports it on
+    /// the one connection: the call that started it, then its turn, a command,
+    /// its words, its own token count and the end of that first turn.
+    fn start_subagent(&mut self, turn: &str) {
+        let started = json!({"type": "subAgentActivity", "id": "call-1", "kind": "started",
+                             "agentThreadId": CHILD_THREAD, "agentPath": "/root/a"});
+        for method in ["item/started", "item/completed"] {
+            self.notify(
+                method,
+                json!({"threadId": self.thread(), "turnId": turn, "item": started}),
+            );
+        }
+        self.notify(
+            "turn/started",
+            json!({"threadId": CHILD_THREAD, "turn": {"id": CHILD_TURN}}),
+        );
+        for (method, output) in [
+            ("item/started", Value::Null),
+            ("item/completed", json!("child output")),
+        ] {
+            self.notify(
+                method,
+                json!({"threadId": CHILD_THREAD, "turnId": CHILD_TURN, "item": {
+                    "type": "commandExecution", "id": "child-item-1",
+                    "command": "echo child", "aggregatedOutput": output, "exitCode": 0}}),
+            );
+        }
+        self.notify(
+            "item/completed",
+            json!({"threadId": CHILD_THREAD, "turnId": CHILD_TURN,
+                   "item": {"type": "agentMessage", "id": "child-msg", "text": "child words"}}),
+        );
+        self.notify(
+            "thread/tokenUsage/updated",
+            json!({"threadId": CHILD_THREAD, "turnId": CHILD_TURN, "tokenUsage": {
+                "total": {"totalTokens": 999}, "last": {"totalTokens": 999},
+                "modelContextWindow": 200000}}),
+        );
+        self.end_child_turn("completed");
+    }
+
+    fn child_asks(&mut self) {
+        self.out(json!({
+            "id": APPROVAL_REQUEST_ID,
+            "method": "item/commandExecution/requestApproval",
+            "params": {"itemId": "child-item-2", "threadId": CHILD_THREAD, "turnId": CHILD_TURN,
+                       "command": "echo child again", "startedAtMs": 1}
+        }));
+    }
+
+    fn end_subagent(&mut self, decision: &str) {
+        crate::record("fixture-codex-calls", &format!("child {decision}"));
+        self.notify(
+            "serverRequest/resolved",
+            json!({"threadId": CHILD_THREAD, "requestId": APPROVAL_REQUEST_ID}),
+        );
+        self.end_child_turn("completed");
+    }
+
+    fn end_child_turn(&self, status: &str) {
+        self.notify(
+            "turn/completed",
+            json!({"threadId": CHILD_THREAD, "turn": {"id": CHILD_TURN, "status": status}}),
+        );
+    }
+
     /// One call to an MCP server's tool, as the app-server reports it: an
     /// `mcpToolCall` item started with its arguments, then completed with
     /// MCP content - words and a screenshot (a PNG by its signature).
@@ -605,15 +722,16 @@ impl CodexFixture {
                          "text": format!("done: {prompt} on {model}")}
             }),
         );
-        // The thread's own context numbers - the harness
-        // reports both the used tokens and the window.
+        // The thread's own context numbers. `last` is the newest request,
+        // so what the context holds; `total` counts every request the thread
+        // ever made, and is soon past the window.
         self.notify(
             "thread/tokenUsage/updated",
             json!({
                 "threadId": self.thread(),
                 "turnId": turn,
                 "tokenUsage": {
-                    "total": {"totalTokens": 1250, "inputTokens": 1000,
+                    "total": {"totalTokens": 1250000, "inputTokens": 1249750,
                               "cachedInputTokens": 200, "cacheWriteInputTokens": 50,
                               "outputTokens": 250, "reasoningOutputTokens": 0},
                     "last": {"totalTokens": 300, "inputTokens": 250,

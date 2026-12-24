@@ -204,6 +204,13 @@ pub struct Store {
     unsaved_delta_bytes: std::sync::atomic::AtomicUsize,
 }
 
+/// The folder of one chat's own files under the store's: its events, and
+/// whatever else belongs to this device's copy of it. Deleting the chat
+/// removes the folder.
+pub fn session_dir(store: &std::path::Path, id: &SessionId) -> PathBuf {
+    store.join("sessions").join(id.to_string())
+}
+
 impl Store {
     /// Open (or create) the store under `dir`; heals torn logs and
     /// reconciles chats that were running when the daemon died. An
@@ -396,7 +403,8 @@ impl Store {
 
     /// Chats that were running here when the daemon died: mid-turn deaths
     /// lose work (failed, reason recorded), quiet ones just need a resume
-    /// (stopped), and their pending decisions retire silently. A private
+    /// (stopped), and their pending decisions retire silently. A chat that
+    /// waited only for a subagent, its own turn over, is a quiet one. A private
     /// chat changes silently, as always; a synced one records the change as
     /// an event so the user's other devices learn of it. Copies of chats
     /// running on another device are that device's business.
@@ -409,7 +417,12 @@ impl Store {
             .map(|s| (s.id, s.status, s.executor.is_some()))
             .collect();
         for (id, was, synced) in &crashed {
-            let status = if matches!(was, SessionStatus::Working | SessionStatus::Waiting) {
+            let mid_turn = match was {
+                SessionStatus::Working => true,
+                SessionStatus::Waiting => self.current_turn_open(id) != Some(false),
+                _ => false,
+            };
+            let status = if mid_turn {
                 SessionStatus::Failed
             } else {
                 SessionStatus::Stopped
@@ -422,13 +435,29 @@ impl Store {
                 session.last_error = reason;
                 session.updated_at = crate::now_ms();
             }
-            for decision in self.state.decisions.values_mut() {
-                if decision.session_id == *id && decision.state == DecisionState::Pending {
-                    decision.state = DecisionState::Retired;
-                }
-            }
+            self.forget_process(id);
         }
         Ok(!crashed.is_empty())
+    }
+
+    /// A chat's App process is gone, and with it everything it held: nothing
+    /// can take an answer to what it asked, and what Claude Code was allowed
+    /// "for this chat" it kept only in that process. Returns how many
+    /// requests this closed.
+    fn forget_process(&mut self, id: &SessionId) -> usize {
+        if let Some(session) = self.state.sessions.get_mut(id) {
+            if session.harness == "claude" {
+                session.approved_tools.clear();
+            }
+        }
+        let mut retired = 0;
+        for decision in self.state.decisions.values_mut() {
+            if decision.session_id == *id && decision.state == DecisionState::Pending {
+                decision.state = DecisionState::Retired;
+                retired += 1;
+            }
+        }
+        retired
     }
 
     /// Chats from before titles were stored take theirs from the first
@@ -1314,14 +1343,13 @@ impl Store {
 
     /// Mark all pending decisions of a session retired - silently, by contract.
     pub fn retire_pending(&mut self, session_id: &SessionId) -> Result<usize, StoreError> {
-        let mut retired = 0;
-        for decision in self.state.decisions.values_mut() {
-            if decision.session_id == *session_id && decision.state == DecisionState::Pending {
-                decision.state = DecisionState::Retired;
-                retired += 1;
-            }
-        }
-        if retired > 0 {
+        let had_grants = self
+            .state
+            .sessions
+            .get(session_id)
+            .is_some_and(|s| !s.approved_tools.is_empty());
+        let retired = self.forget_process(session_id);
+        if retired > 0 || had_grants {
             self.persist()?;
         }
         Ok(retired)
@@ -1561,7 +1589,7 @@ impl Store {
             );
             lines.push('\n');
         }
-        let log_dir = self.dir.join("sessions").join(session_id.to_string());
+        let log_dir = session_dir(&self.dir, session_id);
         fs::create_dir_all(&log_dir)?;
         crate::fsx::write_private(&log_dir.join("events.jsonl"), lines.as_bytes())?;
 
@@ -1944,6 +1972,37 @@ impl Store {
         Ok((out, head))
     }
 
+    /// The newest raw log lines, about `max_bytes` of them (always at least
+    /// one when there is one), oldest first, and the head: what a reader who
+    /// names no place to start is given.
+    pub fn raw_tail(
+        &self,
+        session_id: &SessionId,
+        max_bytes: usize,
+    ) -> Result<(Vec<String>, u64), StoreError> {
+        self.session(session_id)?;
+        let head = self.state.next_seq.get(session_id).copied().unwrap_or(0);
+        let raw = match fs::read_to_string(self.event_log(session_id)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), head)),
+            Err(e) => return Err(e.into()),
+        };
+        let mut out = Vec::new();
+        let mut size = 0;
+        for line in raw.lines().rev() {
+            if serde_json::from_str::<SeqLine>(line).is_err() {
+                continue;
+            }
+            if !out.is_empty() && size + line.len() > max_bytes {
+                break;
+            }
+            size += line.len();
+            out.push(line.to_string());
+        }
+        out.reverse();
+        Ok((out, head))
+    }
+
     /// Where every synced chat stands, and which ones were deleted.
     pub fn summaries(&self) -> (Vec<SessionSummary>, Vec<(SessionId, Tombstone)>) {
         let sessions = self
@@ -2068,7 +2127,7 @@ impl Store {
         self.state
             .decisions
             .retain(|_, d| d.session_id != *session_id);
-        match fs::remove_dir_all(self.dir.join("sessions").join(session_id.to_string())) {
+        match fs::remove_dir_all(session_dir(&self.dir, session_id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -2099,7 +2158,7 @@ impl Store {
     }
 
     fn write_log(&self, session_id: &SessionId, lines: &str) -> Result<(), StoreError> {
-        let log_dir = self.dir.join("sessions").join(session_id.to_string());
+        let log_dir = session_dir(&self.dir, session_id);
         fs::create_dir_all(&log_dir)?;
         let mut log = fs::OpenOptions::new()
             .create(true)
@@ -2150,11 +2209,35 @@ impl Store {
         Ok(out)
     }
 
+    /// Whether the chat's current turn is still open, by the transcript.
+    /// `None` when it never says so.
+    pub fn current_turn_open(&self, id: &SessionId) -> Option<bool> {
+        let session = self.session(id).ok()?;
+        let current = session.next_turn.saturating_sub(1);
+        if session.next_turn == 0 {
+            return Some(false); // no turn was ever started
+        }
+        let events = self.events_after(id, None).ok()?;
+        // Scan back over everything to the last word on the current
+        // turn: messages, notes, status changes, and daemon errors
+        // all belong to a turn and never decide its state. The first
+        // turn-scoped event found (walking back) is that word.
+        let decided = events.iter().rev().find(|event| {
+            matches!(
+                &event.payload,
+                EventPayload::TurnStarted { turn, .. }
+                | EventPayload::TurnCompleted { turn, .. }
+                    if *turn == current
+            )
+        });
+        // Its own start, with no boundary after, leaves it open. No word
+        // on the current turn at all (a heal, a torn write) is no answer:
+        // never a guess from silence.
+        decided.map(|event| matches!(&event.payload, EventPayload::TurnStarted { .. }))
+    }
+
     fn event_log(&self, session_id: &SessionId) -> PathBuf {
-        self.dir
-            .join("sessions")
-            .join(session_id.to_string())
-            .join("events.jsonl")
+        session_dir(&self.dir, session_id).join("events.jsonl")
     }
 
     fn apply(&mut self, event: &Event) -> Result<(), StoreError> {
@@ -2219,6 +2302,9 @@ impl Store {
                 session.status = *status;
                 session.last_error = reason.clone();
                 session.updated_at = now;
+                if !status.is_alive() {
+                    self.forget_process(&event.session_id);
+                }
             }
             EventPayload::DecisionRequested { decision } => {
                 self.state.decisions.insert(decision.id, decision.clone());
@@ -2261,6 +2347,7 @@ impl Store {
                     if decision.session_id == event.session_id
                         && decision.turn == *turn
                         && decision.state == DecisionState::Pending
+                        && !decision.from_subagent()
                     {
                         decision.state = DecisionState::Retired;
                     }

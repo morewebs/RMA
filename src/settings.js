@@ -78,6 +78,9 @@ export function loadPrefs() {
     language: isLanguage(raw.language) ? raw.language : '',
     // The workers island shows beside a chat that has workers, until closed.
     show_workers: raw.show_workers !== false,
+    // Signing in to an App or to RMA offers the page as a link until this
+    // opens it in the default browser by itself.
+    open_sign_in_pages: raw.open_sign_in_pages === true,
   }
 }
 

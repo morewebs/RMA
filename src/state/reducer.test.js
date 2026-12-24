@@ -120,6 +120,34 @@ test('the timeline preserves event order: user, tools, decision, answer, agent',
   assert.equal(chat.pendingDecisionId, null)
 })
 
+test("a subagent's request stays answerable after the turn, until the process is gone", () => {
+  const ask = (id, extra) => ({
+    type: 'decision.requested',
+    decision: {
+      id,
+      turn: 0,
+      state: 'pending',
+      kind: 'approval',
+      harness_request: { tool_name: 'Bash', ...extra },
+      options: [{ id: 'allow', label: 'Allow' }],
+    },
+  })
+  let chat = chatFromSession(session())
+  for (const e of [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'go' } }),
+    event(2, ask('own', {})),
+    event(3, ask('child', { openremote_from_subagent: true })),
+    event(4, { type: 'turn.completed', turn: 0, outcome: 'success', coarse: 'completed' }),
+  ]) chat = foldEvent(chat, e)
+  const pending = () => chat.timeline.filter((item) => item.kind === 'decision' && item.pending).map((item) => item.id)
+  assert.deepEqual(pending(), ['child'])
+  assert.equal(chat.pendingDecisionId, 'child')
+
+  chat = foldEvent(chat, event(5, { type: 'session.status_changed', status: 'stopped', reason: null }))
+  assert.deepEqual(pending(), [])
+  assert.equal(chat.pendingDecisionId, null)
+})
+
 test('a pending decision marks the chat as waiting on the operator', () => {
   let chat = chatFromSession(session())
   chat = foldEvent(

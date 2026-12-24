@@ -148,6 +148,14 @@ test('restoreBootPrefs applies the persisted look before first paint', () => {
   assert.equal(loc.hash, '')
 })
 
+test('sign-in pages open by themselves only when a person turned that on', () => {
+  localStorage.setItem('openremote-prefs', JSON.stringify({ open_sign_in_pages: 'yes' }))
+  assert.equal(loadPrefs().open_sign_in_pages, false)
+  assert.equal(savePrefs({ open_sign_in_pages: true }), true)
+  assert.equal(loadPrefs().open_sign_in_pages, true)
+  localStorage.removeItem('openremote-prefs')
+})
+
 test('privacy mode is off unless saved as exactly true, and survives a restart', () => {
   localStorage.clear()
   assert.equal(loadPrefs().privacy_mode, false)
