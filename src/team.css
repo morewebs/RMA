@@ -474,18 +474,8 @@
 
 /* ---- Settings > Agents ---- */
 
-#stg-agents .stg-agents-heading {
-  margin-block-start: var(--space-6);
-  color: var(--text-1);
-  font: 600 var(--type-section) var(--font-sans);
-}
-
-#stg-agents .stg-agents-heading + .pn-list {
-  margin-block-start: var(--space-2);
-}
-
 @media (forced-colors: none) {
-  .stg-agents-master .tg-switch.on {
+  .stg-agents-master > .pn-row .tg-switch.on {
     --tg-track: var(--accent);
   }
 }

@@ -17,5 +17,5 @@ export const rows = [
 ]
 
 export const blurbs = {
-  'machine-mcp': 'Let an assistant you already use read files, edit them and run commands on this computer.',
+  'machine-mcp': 'Let an assistant you already use, like Claude’s free chat, read files, edit them and run commands on this computer. You copy one link; nothing else to install.',
 }

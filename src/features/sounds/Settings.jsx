@@ -3,6 +3,7 @@ import { Play } from '@phosphor-icons/react'
 import { errorCopy } from '../../error-copy.js'
 import { t } from '../../i18n/index.js'
 import Toggle from '../../Toggle.jsx'
+import { SettingsFold } from '../../settings-controls.jsx'
 import { CUES, CUE_EXTENSIONS } from './cues.js'
 import { soundFolder } from './folder.js'
 import { rows } from './settings.js'
@@ -55,12 +56,10 @@ function SoundSettings() {
             <output className="snd-percent">{percent}%</output>
           </div>
         </div>
-      </div>
-      <div className="snd-block" data-stg="sounds-cues">
-        <Words row={cuesRow} />
-        <ul className="pn-list pn-list--tight snd-cues">
+        <SettingsFold title={t(cuesRow.label)} data-stg="sounds-cues"
+          detail={t('{on} of {total} on.', { on: listed.filter((cue) => isCueOn(prefs, cue.name, { mac })).length, total: listed.length })}>
           {listed.map((cue) => (
-            <li className="pn-row" key={cue.name}>
+            <div className="pn-row snd-cue" key={cue.name}>
               <div className="pn-name">{t(cue.label)}</div>
               <div className="snd-actions">
                 <button type="button" className="snd-play" disabled={!audible}
@@ -70,11 +69,9 @@ function SoundSettings() {
                 <Toggle label={t(cue.label)} checked={isCueOn(prefs, cue.name, { mac })}
                   onChange={() => kept(soundStore.setCue(cue.name, !isCueOn(prefs, cue.name, { mac })))} />
               </div>
-            </li>
+            </div>
           ))}
-        </ul>
-      </div>
-      <div className="pn-list pn-list--tight">
+        </SettingsFold>
         <div className="pn-row" data-stg="sounds-own">
           <Words row={ownRow} />
           {soundFolder.available ? (

@@ -113,10 +113,6 @@ function MachineMcp() {
 
   return (
     <div className="mm-page" ref={root}>
-      <p className="pn-lead mm-lead">
-        Let an assistant you already use, like Claude’s free chat, work on this computer: read and edit files, run commands. You copy one link, and nothing else needs installing.
-      </p>
-
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="machine-mcp-on" data-keep="switch">
           <div>

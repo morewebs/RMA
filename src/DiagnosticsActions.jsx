@@ -5,8 +5,6 @@ import { errorCopy } from './error-copy.js'
 export default function DiagnosticsActions({ api, connection, sessionCount, appVersion }) {
   const [diagNote, setDiagNote] = useState(null)
   const [diagBusy, setDiagBusy] = useState(false)
-  const [backupNote, setBackupNote] = useState(null)
-  const [backupBusy, setBackupBusy] = useState(false)
 
   const collectReport = async () => {
     let daemon = null
@@ -64,6 +62,31 @@ export default function DiagnosticsActions({ api, connection, sessionCount, appV
     }
   }
 
+  return (
+    <div className="pn-row" data-stg="daemon-diagnostics">
+      <div>
+        <div className="pn-name">Support diagnostics</div>
+        <div className="pn-detail">
+          {diagNote ?? 'Redacted version, App status, and counts for bug reports (no tokens, keys, paths, or chats).'}
+        </div>
+      </div>
+      <div className="pn-actions">
+        <button type="button" className="pn-btn" onClick={copyDiagnostics} disabled={diagBusy}>
+          Copy
+        </button>
+        <button type="button" className="pn-btn" onClick={downloadDiagnostics} disabled={diagBusy}>
+          Download JSON
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// A copy of the service's own record, beside it in the data folder.
+export function BackupRow({ api, connection }) {
+  const [backupNote, setBackupNote] = useState(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+
   const runBackup = async () => {
     if (!api?.backupState) return
     setBackupBusy(true)
@@ -78,37 +101,18 @@ export default function DiagnosticsActions({ api, connection, sessionCount, appV
     }
   }
 
+  if (connection?.state !== 'connected' || !api?.backupState) return null
   return (
-    <>
-      <div className="pn-row" data-stg="daemon-diagnostics">
-        <div>
-          <div className="pn-name">Support diagnostics</div>
-          <div className="pn-detail">
-            {diagNote ?? 'Redacted version, App status, and counts for bug reports (no tokens, keys, paths, or chats).'}
-          </div>
-        </div>
-        <div className="pn-actions">
-          <button type="button" className="pn-btn" onClick={copyDiagnostics} disabled={diagBusy}>
-            Copy
-          </button>
-          <button type="button" className="pn-btn" onClick={downloadDiagnostics} disabled={diagBusy}>
-            Download JSON
-          </button>
+    <div className="pn-row" data-stg="daemon-backup">
+      <div>
+        <div className="pn-name">State backup</div>
+        <div className="pn-detail">
+          {backupNote ?? 'Write an atomic owner-only backup copy of state.json in the data folder.'}
         </div>
       </div>
-      {connection?.state === 'connected' && api?.backupState && (
-        <div className="pn-row" data-stg="daemon-backup">
-          <div>
-            <div className="pn-name">State backup</div>
-            <div className="pn-detail">
-              {backupNote ?? 'Write an atomic owner-only backup copy of state.json in the data folder.'}
-            </div>
-          </div>
-          <button type="button" className="pn-btn" onClick={runBackup} disabled={backupBusy}>
-            {backupBusy ? 'Saving...' : 'Back up'}
-          </button>
-        </div>
-      )}
-    </>
+      <button type="button" className="pn-btn" onClick={runBackup} disabled={backupBusy}>
+        {backupBusy ? 'Saving...' : 'Back up'}
+      </button>
+    </div>
   )
 }

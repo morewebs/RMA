@@ -89,7 +89,7 @@ const ROWS = [
   row('new-tasks-effort', 'new-tasks', 'Effort', 'How much reasoning the model does before answering.', ['reasoning', 'tier', 'thinking', 'depth']),
   row('new-tasks-permission', 'new-tasks', 'Permission', 'When the app must ask before taking an action.', ['approval', 'ask', 'mode']),
   row('appearance-theme', 'appearance', 'Color theme', 'Use light, dark or the device appearance.', ['system', 'light mode', 'dark mode', 'color scheme']),
-  row('appearance-density', 'appearance', 'Compact density', 'Pulls the rows and gutters in.', ['spacing', 'layout', 'comfortable']),
+  row('appearance-density', 'appearance', 'Density', 'How close rows sit in lists and the sidebar.', ['compact density', 'spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
   row('appearance-sidebar-search', 'sidebar', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
@@ -99,7 +99,7 @@ const ROWS = [
   row('new-tasks-projects', 'confirmations', 'Project folders', 'The folders whose chats group under their project.', ['folder', 'workspace', 'group', 'remove project', 'unregister', 'delete']),
   row('confirmations-move', 'confirmations', 'Ask before moving a chat', 'A move to another project asks first, with what changes.', ['move', 'project', 'confirm', 'dialog', "don't show", 'ask', 'folder', 'drag']),
 
-  row('startup-reopen', 'startup', 'Reopen', 'The view you left, or always New chat.', ['startup', 'last view', 'new chat', 'boot']),
+  row('startup-reopen', 'startup', 'Start with', 'The view you left, or always New chat.', ['reopen', 'startup', 'last view', 'new chat', 'boot']),
   row('startup-sign-in-pages', 'startup', 'Open sign-in pages automatically', 'Signing in opens your default browser without asking.', ['browser', 'account', 'sign in', 'login', 'link', 'copy', 'launch', 'oauth']),
   row('startup-launch', 'startup', 'Launch at login', 'Starts RMA when you sign in to this computer.', ['autostart', 'boot', 'windows']),
   row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
@@ -181,7 +181,7 @@ const SECTION_TERMS = {
   'this-install': ['this install', 'about', 'about & support', 'build', 'update', 'first-run', 'onboarding'],
   diagnostics: ['daemon', 'sidecar', 'background service', 'logs', 'backup'],
   confirmations: ['confirmations', 'move chat'],
-  agents: ['agents', 'workers', 'subagents'],
+  agents: ['agents', 'workers', 'subagents', 'team limits', 'worker levels', 'worker permissions', 'worktree'],
   harnesses: ['coding apps', 'harness'],
   models: ['model endpoints', 'custom models', 'custom endpoint'],
   plugins: ['plugins', 'plugin settings', 'extension', 'api key', 'secret'],
@@ -368,6 +368,12 @@ function scoreEntry(query, entry) {
   return scores.length ? Math.max(...scores) : null
 }
 
+// "auto fold" names "Auto-fold after" outright, however the letters score.
+function namesLabel(words, label) {
+  const parts = label.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+  return words.every((word) => parts.some((part) => part.startsWith(word.toLowerCase())))
+}
+
 export function searchSettings(query, entries = SETTINGS_ENTRIES) {
   const q = query.trim()
   if (!q) return []
@@ -385,10 +391,10 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
           ? each.reduce((sum, part) => sum + part, 0) / each.length
           : null
       }
-      return { entry, index, score }
+      return { entry, index, score, named: words.length > 1 && namesLabel(words, entry.label) }
     })
     .filter((r) => r.score !== null)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.named - a.named || b.score - a.score || a.index - b.index)
     .map((r) => r.entry)
 }
 

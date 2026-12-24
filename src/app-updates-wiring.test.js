@@ -25,10 +25,14 @@ test('HarnessManagerModal exports AppsManager with update checking, per-app upda
   assert.match(manager, /Check for updates/)
 })
 
-test('Settings > Apps selects Apps from one dropdown while the Apps window keeps its list', () => {
+test('Settings > Apps shows tiles, or one dropdown when narrow, while the Apps window keeps its list', () => {
   const manager = read('HarnessManagerModal.jsx')
   const css = read('apps-manager.css')
-  // Settings and phone screens: the dropdown in the details header.
+  // Settings with room: every App as a tile. The dropdown goes only there.
+  assert.match(read('SettingsView.jsx'), /tiles=\{!compact\}/)
+  assert.match(manager, /tiles \? \(\s*<>\s*<AppTiles/)
+  assert.match(css, /\.dv-apps--tiled \.dv-apps-app-picker\s*{\s*display:\s*none/)
+  // Narrow Settings and phone screens: the dropdown in the details header.
   assert.match(manager, /data-picker="app"/)
   assert.match(manager, /selectedId=\{acpSelected \? '__acp__' : app\.id\}/)
   assert.doesNotMatch(css, /^\.dv-apps-app-picker\s*{\s*display:\s*none/m)

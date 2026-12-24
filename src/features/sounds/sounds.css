@@ -1,19 +1,6 @@
-.snd {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.snd-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.snd-cues {
-  margin: 0;
-  padding-inline-start: 0;
-  list-style: none;
+.stg-panel .stg-fold-body > .snd-cue {
+  min-block-size: 40px;
+  padding-block: 4px;
 }
 
 .snd-volume,

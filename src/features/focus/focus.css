@@ -1,10 +1,7 @@
 .focus-card {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-raised);
+  padding: var(--space-3) var(--space-4);
 }
 
 .focus-card-reading {
@@ -65,14 +62,10 @@
 }
 
 .focus-feedback {
+  margin-block-start: var(--space-2);
   min-block-size: calc(2 * 1lh);
 }
 
 .focus-feedback .pn-btn {
   margin-block-start: var(--space-2);
-}
-
-/* Compact settings drop row padding; this row draws a border. */
-.settings--compact .stg-panel .pn-row.focus-card {
-  padding-inline: var(--space-3);
 }

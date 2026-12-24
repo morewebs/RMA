@@ -19,7 +19,7 @@
   opacity: 0.4;
 }
 
-.isl-settings-note {
+.stg-panel .isl-settings-note {
   min-block-size: 18px;
   margin-block-start: var(--space-2);
 }
@@ -49,9 +49,9 @@
   gap: var(--space-2);
 }
 
-.isl-used {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.stg-panel .isl-slots-note {
+  padding: var(--space-3) var(--space-4);
+  border-block-start: 1px solid var(--line);
 }
 
 .pn-row.isl-slot-row {
@@ -135,7 +135,8 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-4);
+  font: 400 var(--type-ui) var(--font-sans);
 }
 
 .isl-usage-apps span {

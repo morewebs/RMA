@@ -9,6 +9,7 @@ export function SettingsCategoryNav({
   query,
   focusNext,
   selectSection,
+  notes = {},
 }) {
   return (
     <nav ref={directoryRef} className="stg-nav" aria-label="Settings sections" hidden={compact && !!query}>
@@ -30,6 +31,9 @@ export function SettingsCategoryNav({
           >
             <Icon size={compact ? 18 : 15} className="stg-nav-icon" aria-hidden="true" />
             <span className="stg-nav-label">{category.label}</span>
+            {notes[category.id] && (
+              <span className="stg-nav-note" data-tone={notes[category.id].tone}>{notes[category.id].text}</span>
+            )}
             {compact && <CaretRight size={14} className="stg-nav-chevron" aria-hidden="true" />}
           </button>
         )
@@ -40,6 +44,7 @@ export function SettingsCategoryNav({
 
 export function SettingsCategoryHeader({
   compact,
+  label,
   backToDirectory,
 }) {
   if (!compact) return null
@@ -52,7 +57,7 @@ export function SettingsCategoryHeader({
         aria-label="Back to settings"
       >
         <CaretLeft size={18} aria-hidden="true" />
-        Settings
+        {label}
       </button>
     </header>
   )
