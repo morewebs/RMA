@@ -211,7 +211,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (210)
+    // Machine tier (213)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -299,6 +299,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/plugins/{id}/request", Tier::Machine),
     ("POST", "/plugins/{id}/fetch", Tier::Machine),
     ("POST", "/plugins/{id}/call", Tier::Machine),
+    ("GET", "/plugins/{id}/voice/{kind}", Tier::Machine),
+    ("POST", "/plugins/{id}/transcribe", Tier::Machine),
+    ("POST", "/plugins/{id}/speak", Tier::Machine),
     // MCP servers
     ("GET", "/mcp-servers", Tier::Machine),
     ("POST", "/mcp-servers", Tier::Machine),

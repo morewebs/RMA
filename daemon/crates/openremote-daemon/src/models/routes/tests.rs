@@ -4,7 +4,7 @@ use axum::http::Request;
 use openremote_core::{AppUse, WireFormat};
 use tower::ServiceExt;
 
-fn app(dir: &std::path::Path) -> Arc<App> {
+pub(in crate::models) fn app(dir: &std::path::Path) -> Arc<App> {
     let store = Arc::new(std::sync::Mutex::new(
         openremote_core::Store::open(dir.to_path_buf()).unwrap(),
     ));
@@ -209,4 +209,89 @@ async fn a_pasted_key_is_cleaned_and_a_broken_one_refused() {
         let (status, _) = ask(&app, false, "POST", "/connections/server/key", body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{key:?}");
     }
+}
+
+fn dictation(powers: &[&str], settings: Value) -> openremote_core::InstalledPlugin {
+    serde_json::from_value(json!({
+        "name": "dictation",
+        "marketplace": "openremote",
+        "runtime": "js",
+        "powers": powers,
+        "source": {"kind": "folder", "path": "dictation"},
+        "scope": "machine",
+        "contributes": {"settings": settings},
+        "installed_at": 0,
+        "updated_at": 0,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn dictations_server_moves_once_after_a_click_and_only_after_its_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app(dir.path());
+    let id = "dictation@openremote";
+    let old = json!([{"key": "base_url", "type": "string", "label": "Address"}]);
+    let before = dictation(&["network", "microphone"], old);
+    lock_recovering(&app.store)
+        .put_installed_plugin(before)
+        .unwrap();
+    let kept = json!({
+        "base_url": "http://127.0.0.1:8080/", "api_key": "sk-dictation",
+        "model": "whisper-large", "language": "de",
+    });
+    let settings = &app.plugin_runtime.settings;
+    settings.save(id, kept.as_object().unwrap()).unwrap();
+
+    let path = "/model-defaults/moves";
+    // The older version still uses its own server.
+    let (_, seen) = ask(&app, false, "GET", path, json!({})).await;
+    assert_eq!(seen["offers"], json!([]));
+    let after = dictation(&["microphone", "speech_to_text"], json!([]));
+    lock_recovering(&app.store)
+        .put_installed_plugin(after)
+        .unwrap();
+    let (_, seen) = ask(&app, false, "GET", path, json!({})).await;
+    assert_eq!(
+        seen["offers"],
+        json!([{"plugin": id, "address": "127.0.0.1:8080", "model": "whisper-large", "has_key": true}])
+    );
+    assert!(lock_recovering(&app.store).connections().is_empty());
+
+    let body = json!({"request_id": "m1", "plugin": id});
+    for method in ["GET", "POST"] {
+        let (status, _) = ask(&app, true, method, path, body.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+    let (status, moved) = ask(&app, false, "POST", path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let (_, again) = ask(&app, false, "POST", path, body).await;
+    assert_eq!(moved, again);
+
+    let made = moved["connection"]["id"].as_str().unwrap().to_string();
+    let store = lock_recovering(&app.store);
+    assert_eq!(store.connections().len(), 1);
+    let connection = store.connection(&made).unwrap();
+    // It answered below exactly this address, so no /v1 is added.
+    let root = ApiRoot::saved(connection.base_url.as_deref().unwrap()).unwrap();
+    assert_eq!(root.with_v1(), "http://127.0.0.1:8080");
+    let on = |used: &AppUse| used.enabled;
+    assert!(!connection.apps.values().any(on), "a key reaches no App");
+    let key = store.connection_key(&made).unwrap().unwrap();
+    assert_eq!(key.expose_secret(), "sk-dictation");
+    let chosen = store.resolve_model_default(ModelType::SpeechToText, Some(id));
+    assert_eq!(chosen.unwrap().unwrap().1, "whisper-large");
+    let others = store.resolve_model_default(ModelType::SpeechToText, None);
+    assert!(others.unwrap().is_none(), "only Dictation was moved");
+    drop(store);
+
+    assert_eq!(
+        Value::Object(app.plugin_runtime.settings.load(id)),
+        json!({"language": "de"})
+    );
+    let (_, seen) = ask(&app, false, "GET", path, json!({})).await;
+    assert_eq!(seen["offers"], json!([]));
+    let twice = json!({"request_id": "m2", "plugin": id});
+    let (status, _) = ask(&app, false, "POST", path, twice).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }

@@ -19,6 +19,7 @@ pub(crate) mod listing;
 mod plans;
 pub(crate) mod routes;
 pub(crate) mod sharing;
+pub(crate) mod voice;
 
 pub(crate) use plans::target as plan_target;
 

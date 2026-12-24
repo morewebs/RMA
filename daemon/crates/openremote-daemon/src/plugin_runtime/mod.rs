@@ -42,6 +42,7 @@ use openremote_core::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::models::voice::{self, Task, Why};
 use crate::plugins::{Manifest, PluginError};
 use crate::supervisor::{Supervisor, lock_recovering};
 use process::{RpcError, StartSpec};
@@ -586,6 +587,48 @@ impl PluginRuntime {
         }
     }
 
+    /// A program's use of the user's voice models. Smaller than a frame's:
+    /// one protocol line holds the whole recording.
+    async fn speech(
+        &self,
+        plugin: &InstalledPlugin,
+        asked: &str,
+        params: Value,
+    ) -> Result<Value, RpcError> {
+        let answer = match asked {
+            "transcribe" | "speak" => {
+                let task = if asked == "speak" {
+                    Task::Speak
+                } else {
+                    Task::Transcribe
+                };
+                voice::run(&self.store, plugin, task, params, voice::MOST_IN_A_LINE).await
+            }
+            "chosen" => {
+                let kind = params.get("kind").and_then(Value::as_str);
+                let task = kind.and_then(Task::named).ok_or_else(|| {
+                    RpcError::new(-32602, "name the kind: speech_to_text or text_to_speech")
+                })?;
+                voice::chosen(&self.store, plugin, task)
+            }
+            _ => {
+                return Err(RpcError::new(
+                    -32601,
+                    format!("OpenRemote offers no method models/{asked}"),
+                ));
+            }
+        };
+        answer.map_err(|refused| {
+            let code = match refused.why {
+                Why::NoPower => -32003,
+                Why::NoModel(_) => -32004,
+                Why::BadRequest | Why::TooLarge => -32602,
+                Why::Unusable | Why::Server | Why::Late => -32000,
+            };
+            RpcError::new(code, refused.message)
+        })
+    }
+
     /// A plugin's own call to OpenRemote: a process plugin's program over
     /// its pipe, a JavaScript plugin's frame through the console. Each
     /// method needs a power the user approved at install, read from the
@@ -606,6 +649,9 @@ impl PluginRuntime {
                 ))
             }
         };
+        if let Some(asked) = method.strip_prefix("models/") {
+            return self.speech(&plugin, asked, params).await;
+        }
         // Check the power before anything else, so a refusal says so
         // whatever else is wrong with the call.
         match method {

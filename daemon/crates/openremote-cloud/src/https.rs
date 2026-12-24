@@ -156,6 +156,22 @@ impl Http {
             .map_err(|_| HttpError::Timeout)?
     }
 
+    /// A request whose answer may be large, such as the audio of a reply read
+    /// aloud, with its own size cap and time limit. Never redirected.
+    pub async fn request_sized(
+        &self,
+        limit: Duration,
+        max_body: usize,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, Vec<u8>)>,
+    ) -> Result<Response, HttpError> {
+        tokio::time::timeout(limit, self.send(None, method, url, headers, body, max_body))
+            .await
+            .map_err(|_| HttpError::Timeout)?
+    }
+
     /// A request whose connection goes to `addr`, an address the caller
     /// already looked up for the url's host and vetted (a sandboxed
     /// plugin's request: public addresses only). Never redirected.

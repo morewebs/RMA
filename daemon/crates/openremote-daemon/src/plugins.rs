@@ -569,7 +569,7 @@ struct OpenRemoteManifest {
 }
 
 /// The feature words this host knows, as a plugin's `requires` names them.
-const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
+const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon", "voice_models"];
 
 /// Why a `requires` value (openremote.json's, or a catalog entry's
 /// `metadata.openremote.requires`) keeps a plugin off this host. None when
@@ -786,6 +786,8 @@ pub fn power(word: &str) -> Option<PluginPower> {
         "agent_tools" => PluginPower::AgentTools,
         "network" => PluginPower::Network,
         "microphone" => PluginPower::Microphone,
+        "speech_to_text" => PluginPower::SpeechToText,
+        "text_to_speech" => PluginPower::TextToSpeech,
         _ => return None,
     })
 }
@@ -904,10 +906,18 @@ pub fn read_manifest(dir: &Path, builtin_ids: &[String]) -> Result<Manifest, Plu
         for word in &o.powers {
             powers.push(power(word).ok_or_else(|| {
                 PluginError::Invalid(format!(
-                    "openremote.json asks for '{word}'; the powers are run_programs, read_chats, agent_tools, network and microphone"
+                    "openremote.json asks for '{word}'; the powers are run_programs, read_chats, agent_tools, network, microphone, speech_to_text and text_to_speech"
                 ))
             })?);
         }
+    }
+    let speech = [PluginPower::SpeechToText, PluginPower::TextToSpeech];
+    if matches!(runtime, PluginRuntime::Wasm | PluginRuntime::Content)
+        && powers.iter().any(|power| speech.contains(power))
+    {
+        return Err(PluginError::Invalid(
+            "speech_to_text and text_to_speech are for js and process plugins".into(),
+        ));
     }
     if runtime == PluginRuntime::Process || has_hooks || has_mcp || has_lsp {
         powers.push(PluginPower::RunPrograms);
@@ -2669,6 +2679,8 @@ fn power_word(power: PluginPower) -> &'static str {
         PluginPower::AgentTools => "agent tools",
         PluginPower::Network => "the network",
         PluginPower::Microphone => "the microphone",
+        PluginPower::SpeechToText => "turning speech into text",
+        PluginPower::TextToSpeech => "reading text aloud",
     }
 }
 
@@ -3104,6 +3116,27 @@ mod tests {
         assert_eq!(m.powers, vec![PluginPower::RunPrograms]);
         assert!(m.not_sandboxed);
         assert_eq!(m.version.as_deref(), Some("2.1.0"));
+    }
+
+    #[test]
+    fn speech_is_for_js_and_process_plugins_only() {
+        for (runtime, allowed) in [("js", true), ("process", true), ("content", false)] {
+            let manifest = format!(
+                r#"{{"api": 1, "name": "notes", "runtime": "{runtime}", "powers": ["speech_to_text", "text_to_speech"]}}"#
+            );
+            let dir = folder(&[("openremote.json", manifest.as_str())]);
+            match read_manifest(dir.path(), &builtins()) {
+                Ok(m) => {
+                    assert!(allowed, "{runtime}");
+                    assert!(m.powers.contains(&PluginPower::SpeechToText));
+                    assert!(m.powers.contains(&PluginPower::TextToSpeech));
+                }
+                Err(e) => {
+                    assert!(!allowed, "{runtime}: {e}");
+                    assert!(e.to_string().contains("js and process"), "{e}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -3964,6 +3997,7 @@ mod tests {
             r#"[]"#,
             r#"["turn_hooks"]"#,
             r#"["turn_hooks","tool_hooks","harness_icon"]"#,
+            r#"["voice_models"]"#,
         ] {
             read_manifest(requiring(requires).path(), &builtins()).expect(requires);
         }

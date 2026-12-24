@@ -58,7 +58,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-250 rows: 5 Sync, 210 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+253 rows: 5 Sync, 213 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -71,7 +71,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (210)
+### Machine tier (213)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -138,6 +138,9 @@ sessions.
 | `POST /plugins/{id}/request` | Machine | invoke a process plugin's declared UI request handler (`ui/request`) on this machine | call a disabled plugin or bypass plugin runtime checks |
 | `POST /plugins/{id}/fetch` | Machine | proxy an HTTP request through an enabled JS plugin on this machine with its declared secrets/hosts | exfiltrate secrets to undeclared hosts or bypass plugin powers |
 | `POST /plugins/{id}/call` | Machine | invoke a JS plugin's approved chat bridge call (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`) | bypass the plugin's approved powers or project scope |
+| `GET /plugins/{id}/voice/{kind}` | Machine | read the name of the voice model an enabled JS plugin would use, if it was given that speech power | read which server it is on, its address or its key |
+| `POST /plugins/{id}/transcribe` | Machine | send up to 25 MB of audio through an enabled JS plugin that was given `speech_to_text`, to the voice model chosen on this machine, and read the text back | choose another model or address in the request, use a ChatGPT plan, or read the server's address or key (`models/voice.rs`) |
+| `POST /plugins/{id}/speak` | Machine | have an enabled JS plugin that was given `text_to_speech` read text aloud with the voice model chosen on this machine, and get the audio back | the same limits as `transcribe` |
 | `GET /mcp-servers` | Machine | list configured MCP servers on this machine | - |
 | `POST /mcp-servers` | Machine | add or update an MCP server on this machine | - |
 | `DELETE /mcp-servers/{id}` | Machine | delete an MCP server on this machine | - |
@@ -484,6 +487,8 @@ refused on every path, route and note alike, is touching a private chat.
   `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
 - Adding a model server (`POST /connections`), looking for local ones (`POST /connections/detect`), and
   every read and change of a ChatGPT plan connection.
+- Moving a server saved in Dictation's settings to Models, or seeing that there is one to move
+  (`/model-defaults/moves`): it lets more plugins use the saved key.
 - Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
 
 ## Unverified on this page

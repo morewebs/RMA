@@ -21,7 +21,7 @@ use std::time::Duration;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use openremote_core::{
@@ -31,6 +31,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::app::App;
+use crate::models::voice::{self, Task, Why};
 
 /// A plugin's request arrives as base64 inside JSON: room for about 32 MB
 /// of bytes, past the 25 MB the common transcription services accept.
@@ -77,6 +78,12 @@ pub fn routes() -> Router<Arc<App>> {
             post(fetch).layer(DefaultBodyLimit::max(MAX_FETCH_BODY)),
         )
         .route("/plugins/{id}/call", post(call))
+        .route("/plugins/{id}/voice/{kind}", get(voice_model))
+        .route(
+            "/plugins/{id}/transcribe",
+            post(transcribe).layer(DefaultBodyLimit::max(MAX_FETCH_BODY)),
+        )
+        .route("/plugins/{id}/speak", post(speak))
 }
 
 fn bad(status: StatusCode, message: &str) -> Response {
@@ -161,6 +168,78 @@ async fn call(
             };
             bad(status, &e.message)
         }
+    }
+}
+
+// ---- speech: the user's voice models, for a plugin given them ----
+
+impl IntoResponse for voice::Refusal {
+    fn into_response(self) -> Response {
+        let status = match self.why {
+            Why::NoPower => StatusCode::FORBIDDEN,
+            Why::NoModel(_) | Why::Unusable => StatusCode::CONFLICT,
+            Why::BadRequest => StatusCode::BAD_REQUEST,
+            Why::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Why::Server => StatusCode::BAD_GATEWAY,
+            Why::Late => StatusCode::GATEWAY_TIMEOUT,
+        };
+        let mut body = json!({"error": self.message});
+        match self.why {
+            Why::NoModel(kind) => {
+                body["code"] = json!("no_model");
+                body["kind"] = json!(kind);
+            }
+            Why::Unusable => body["code"] = json!("model_unavailable"),
+            _ => {}
+        }
+        (status, Json(body)).into_response()
+    }
+}
+
+/// The model a call would use now, so a plugin can say what is missing
+/// before the user has spoken.
+async fn voice_model(
+    State(app): State<Arc<App>>,
+    AxumPath((id, kind)): AxumPath<(String, String)>,
+) -> Response {
+    let plugin = match js_plugin(&app, &id) {
+        Ok(plugin) => plugin,
+        Err(refused) => return *refused,
+    };
+    let Some(task) = Task::named(&kind) else {
+        return bad(
+            StatusCode::NOT_FOUND,
+            "the kinds are speech_to_text and text_to_speech",
+        );
+    };
+    match voice::chosen(&app.store, &plugin, task) {
+        Ok(model) => Json(model).into_response(),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+async fn transcribe(app: State<Arc<App>>, id: AxumPath<String>, body: Json<Value>) -> Response {
+    speech(app, id, body, Task::Transcribe).await
+}
+
+async fn speak(app: State<Arc<App>>, id: AxumPath<String>, body: Json<Value>) -> Response {
+    speech(app, id, body, Task::Speak).await
+}
+
+async fn speech(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+    task: Task,
+) -> Response {
+    let _use = app.plugin_runtime.using(&id).await;
+    let plugin = match js_plugin(&app, &id) {
+        Ok(plugin) => plugin,
+        Err(refused) => return *refused,
+    };
+    match voice::run(&app.store, &plugin, task, body, voice::MOST_IN_CONSOLE).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(refused) => refused.into_response(),
     }
 }
 

@@ -1554,6 +1554,23 @@ fn extension_paths() -> Value {
                 }
             }
         },
+        "/model-defaults/moves": {
+            "get": {
+                "operationId": "listVoiceMoves",
+                "summary": "Voice servers saved in Dictation's own settings that can move to Models (this computer only)",
+                "responses": {
+                    "200": json_response("What can move, by plugin", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "moveVoiceServer",
+                "summary": "Make a connection of a plugin's saved voice server and choose it for that plugin (this computer only)",
+                "requestBody": object_body(&["request_id", "plugin"]),
+                "responses": {
+                    "200": json_response("The connection and the voice models", json!({ "type": "object" }))
+                }
+            }
+        },
         "/model-endpoints": {
             "get": {
                 "operationId": "listModelEndpoints",

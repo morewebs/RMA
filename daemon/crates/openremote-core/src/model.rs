@@ -1092,6 +1092,10 @@ pub enum PluginPower {
     Network,
     /// Use the microphone.
     Microphone,
+    /// Turn speech into text with the user's voice models.
+    SpeechToText,
+    /// Read text aloud with the user's voice models.
+    TextToSpeech,
 }
 
 /// Where an installed plugin came from - what an update fetches again.

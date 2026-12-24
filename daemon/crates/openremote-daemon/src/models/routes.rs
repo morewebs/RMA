@@ -29,6 +29,8 @@ use crate::app::App;
 use crate::http::PeerRequest;
 use crate::supervisor::{SupervisorError, lock_recovering};
 
+mod moves;
+
 type Peer = Option<Extension<PeerRequest>>;
 type Body = Result<Json<Value>, JsonRejection>;
 
@@ -41,6 +43,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/connections/{id}", patch(change).delete(remove))
         .route("/connections/{id}/key", post(set_key))
         .route("/model-defaults", get(defaults).put(set_default))
+        .route(
+            "/model-defaults/moves",
+            get(moves::offers).post(moves::accept),
+        )
 }
 
 /// A request that is not carried out, in the words the user reads.
@@ -668,4 +674,4 @@ async fn set_default(State(app): State<Arc<App>>, body: Body) -> Response {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
