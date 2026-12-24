@@ -542,6 +542,17 @@
   padding: 6px;
 }
 
+/* The space under the box, taken from the composer's own bottom padding. */
+.cv-under {
+  display: flex;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  max-width: var(--cv-measure);
+  height: 20px;
+  margin: 4px auto -8px;
+  padding: 0 6px;
+}
+
 .cv-box textarea {
   display: block;
   box-sizing: border-box;

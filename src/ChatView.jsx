@@ -40,7 +40,7 @@ import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
-import ContextRing, { formatTokens } from './ContextRing.jsx'
+import ContextRing from './ContextRing.jsx'
 import { addedTokens, useAddedContext } from './added-context.js'
 import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
@@ -2358,8 +2358,6 @@ export default function ChatView({
                 ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
                 ...(permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
                 ...(canSwitchEndpoint ? [{ label: 'Model provider', hint: chatEndpointName ?? defaultEndpoint?.name ?? 'App provider', onSelect: togglePicker('endpoint') }] : []),
-                // Without a limit this is a count, not a meter: no place on the row.
-                ...(chat.context?.used != null && !(chat.context.window > 0) ? [{ label: 'Context used', hint: `${formatTokens(chat.context.used)} tokens`, disabled: true }] : []),
               ]}>
               <HarnessMark harness={chat.harness} size={16} />
               <span className="nc-control-label">{runModel ?? harnessText}</span>
@@ -2406,13 +2404,6 @@ export default function ChatView({
                   }
                 />
               )}
-              {/* Only what the App reported: a limit it never named is not
-                  guessed, and a bare token count says nothing at a glance. */}
-              {chat.context?.window > 0 && (
-                <ComponentBoundary label="Context usage" fallback={null}>
-                  <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={addedTokens(added)} />
-                </ComponentBoundary>
-              )}
               <ChatSendActions
                 runAction={runAction}
                 showSend={showSend}
@@ -2425,6 +2416,15 @@ export default function ChatView({
               />
             </div>
           </div>
+        </div>
+        {/* Only what the App reported: a limit it never named is not guessed.
+            The line keeps its height without it, so the box never moves. */}
+        <div className="cv-under">
+          {(chat.context?.used != null || chat.harness === 'claude') && (
+            <ComponentBoundary label="Context usage" fallback={null}>
+              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={addedTokens(added)} />
+            </ComponentBoundary>
+          )}
         </div>
         {bound && <p className="nc-bound" role="status">{bound}</p>}
         {(error || connection.state === 'error') && (

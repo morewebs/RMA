@@ -5,9 +5,7 @@
   justify-content: center;
   gap: 5px;
   box-sizing: border-box;
-  /* Room for three digits, so Send stays put as the number grows. */
-  min-width: 56px;
-  height: 28px;
+  height: 20px;
   padding: 0 4px;
   /* Neutral while there is room. Colour means it is running out. */
   --ring: var(--text-2);

@@ -4,7 +4,7 @@
 
 import './contextring.css'
 
-export function formatTokens(n) {
+function formatTokens(n) {
   if (n >= 1_000_000) {
     const m = n / 1_000_000
     return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`
@@ -36,7 +36,7 @@ export default function ContextRing({ used = null, window = null, added = null }
       : `Context: ${formatTokens(used)} tokens`
   return (
     <div className="nc-ring-wrap" role="img" aria-label={label} data-level={level}>
-      {known && !limit ? <span className="nc-ring-count">{formatTokens(used)}</span> : <>
+      {known && !limit ? <span className="nc-ring-count">{formatTokens(used)} tokens</span> : <>
         <svg className="nc-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <circle className="nc-ring-track" cx="8" cy="8" r="6" />
           {frac > 0 && (
