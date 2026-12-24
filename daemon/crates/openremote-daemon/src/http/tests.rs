@@ -403,3 +403,28 @@ fn an_absent_cursor_is_a_full_replay_and_a_garbage_one_is_invalid() {
     assert!(matches!(after_cursor("after=-1"), Cursor::Invalid));
     assert!(matches!(after_cursor("after=41x"), Cursor::Invalid));
 }
+
+/// What a peer reads of the bots names only chats it may know of.
+#[test]
+fn a_private_chats_id_is_taken_out_wherever_it_stands() {
+    let mut answer = json!({
+        "questions": [
+            {"id": "q-1", "session_id": "private"},
+            {"id": "q-2", "session_id": "synced"},
+            {"id": "q-3", "session_id": null},
+        ],
+        "approval": {"id": "apr-1", "session_id": "private", "summary": "s"},
+    });
+    hide_chats(&mut answer, &|id: &str| id == "synced");
+    assert_eq!(
+        answer,
+        json!({
+            "questions": [
+                {"id": "q-1"},
+                {"id": "q-2", "session_id": "synced"},
+                {"id": "q-3", "session_id": null},
+            ],
+            "approval": {"id": "apr-1", "summary": "s"},
+        })
+    );
+}

@@ -30,7 +30,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 |---|---|
 | Sync | nothing. Any device of the account may copy synced chat logs, and the account's Global plugin records and copies. |
 | Machine | this computer must be a machine (`mesh().kind() == "machine"`), and its local `/cloud/trust` policy must consent to the calling peer (`peer_may_drive`). A phone may drive a machine when consented. |
-| Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
+| Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. Two Machine rows still reach a private chat of a bot's, without naming it: answering the bot's question and deciding its call (`/bots/{id}/questions/{qid}/respond`, `/approvals/{id}/decide`). |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
 
 ## Plugin updates this computer takes by itself
@@ -168,10 +168,10 @@ sessions.
 | `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
 | `PUT /bots/{id}/guard` | Machine | update a bot's Safety Guard rules on this machine | override hardcoded high-risk guards |
-| `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot | - |
-| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot; the answer is sent as a message to the chat that asked, which is started again if it was stopped, under its own permission word | answer a question that does not exist, or change an answer a chat was given (409) |
-| `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | - |
-| `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings) | read private chats or secrets |
+| `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot, the ones its private chats asked included | learn the id of a private chat that asked (`session_id` is left out, `without_private_chats` in `http.rs`) |
+| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot; the answer is sent as a message to the chat that asked, which is started again if it was stopped, under its own permission word. This holds for a private chat too: the peer's words reach it as the owner's answer | answer a question that does not exist, change an answer a chat was given (409), learn the id of a private chat, or read what it does with the answer |
+| `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | take back an answer that was given (the question is returned as answered) |
+| `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings), what private chats of the bots ask included | read the chats themselves or secrets, or learn the id of a private chat |
 | `GET /bots/groups` | Machine | list multi-bot collaboration groups on this machine | - |
 | `POST /bots/groups` | Machine | create or update a multi-bot collaboration group | reference invalid bot IDs |
 | `DELETE /bots/groups/{group_id}` | Machine | delete a multi-bot collaboration group | delete the member bots |
@@ -221,13 +221,13 @@ sessions.
 | `DELETE /memory-sources/{id}` | Machine | remove a connected-app memory source | delete already-confirmed memories |
 | `GET /memory-imports/prompt` | Machine | fetch the standardized cross-assistant memory extraction prompt | mutate state |
 | `POST /memory-imports` | Machine | preview or import bullet-point facts into structured memory | duplicate existing normalized facts |
-| `GET /approvals` | Machine | list pending policy approval cards on this machine | - |
+| `GET /approvals` | Machine | list pending policy approval cards on this machine, those of private chats included | learn the id of a private chat |
 | `POST /approvals` | Machine | create a pending approval card for a bot action | auto-approve the action |
-| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself; the decision is sent as a message to the chat that made the call, as an answer is | decide an approval ID that does not exist |
+| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself; the decision is sent as a message to the chat that made the call, a private one too. An approval starts that chat again if it was stopped; a refusal does not | decide an approval ID that does not exist, put its own words in the chat, or learn the id of a private chat |
 | `GET /approval-preferences` | Machine | read approval preferences (such as Extra Vigilant mode) | - |
 | `PATCH /approval-preferences` | Machine | update approval preferences on this machine | disable hardcoded Safety Guard protections |
 | `PUT /approval-preferences` | Machine | replace approval preferences on this machine | disable hardcoded Safety Guard protections |
-| `GET /conversation-grants` | Machine | list active conversation-scoped tool grants | - |
+| `GET /conversation-grants` | Machine | list active conversation-scoped tool grants | learn the id of a private chat |
 | `DELETE /conversation-grants/{id}` | Machine | revoke a conversation-scoped tool grant | - |
 | `GET /boundaries` | Machine | list Cedar-style action boundary rules on this machine | - |
 | `PUT /boundaries` | Machine | validate and save Cedar-style action boundary rules | save invalid boundary actions (fail-closed) |
@@ -439,7 +439,9 @@ chat.
   key stops matching the pin.
 - Private chats stay private. They never leave the computer, are invisible to peers on every route
   above, and the answer is 404 rather than 403 so a peer cannot even learn one exists. The note
-  channel refuses them too (see One-way notes).
+  channel refuses them too (see One-way notes). The one exception is what a bot asks the owner from a
+  private chat: a consented device sees the question or the call in Needs You and can answer it, and
+  the answer goes to that chat. It is not told which chat that is.
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
   be driven at all (409 `not_a_machine`). A phone cannot run chats.
 - Local trust controls (`GET`/`PUT /cloud/trust`, console-only, never in `PEER_ROUTES`): this computer can disable remote control globally (`allow_remote_control`), restrict driving to an explicit peer allowlist (`allowed_remote_peers`), block specific peers (`denied_remote_peers`), opt out of `sync.browser` (`accept_browser_sync`), keep command-plugin auto-reruns disabled by default (`auto_rerun_plugin_commands: false`), and require SHA-256 pinning for marketplace plugins (`require_plugin_sha256`).

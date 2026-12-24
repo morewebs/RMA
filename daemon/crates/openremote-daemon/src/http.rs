@@ -555,7 +555,56 @@ async fn peer_gate(
     if *tier == Tier::Chat && !synced_here(&app, request.uri().path(), path) {
         return error(StatusCode::NOT_FOUND, "no such chat here");
     }
+    let names_chats = ["/bots", "/approvals", "/conversation-grants"];
+    if names_chats.iter().any(|root| path.starts_with(root)) {
+        return without_private_chats(&app, next.run(request).await).await;
+    }
     next.run(request).await
+}
+
+/// What a peer reads of the bots, without the ids of chats it may not know of.
+/// A bot's question or an approval names the chat it is from, private or not.
+async fn without_private_chats(app: &App, response: Response) -> Response {
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("application/json"));
+    if !is_json {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "the answer was cut off");
+    };
+    let Ok(mut answer) = serde_json::from_slice::<Value>(&bytes) else {
+        return Response::from_parts(parts, axum::body::Body::from(bytes));
+    };
+    {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        let shown = |id: &str| {
+            let session = SessionId::parse(id).and_then(|id| store.session(&id).ok());
+            session.is_some_and(|s| s.executor.is_some() && store.executes_here(s))
+        };
+        hide_chats(&mut answer, &shown);
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, axum::body::Body::from(answer.to_string()))
+}
+
+/// Take out every `session_id` that is not `shown`.
+fn hide_chats(value: &mut Value, shown: &impl Fn(&str) -> bool) {
+    match value {
+        Value::Object(fields) => {
+            let hidden = fields.get("session_id").and_then(Value::as_str);
+            if hidden.is_some_and(|id| !shown(id)) {
+                fields.remove("session_id");
+            }
+            fields.values_mut().for_each(|v| hide_chats(v, shown));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| hide_chats(v, shown)),
+        _ => {}
+    }
 }
 
 /// Whether the chat a peer's request names (by its own id, or by one of
