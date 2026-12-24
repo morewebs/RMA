@@ -244,7 +244,7 @@ export default function NewChat({
   const [picker, setPicker] = useState(null)
   const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
   const harnessLeaving = exiting === 'harness'
-  const modelLeaving = exiting === 'model'
+  const modelClosing = exiting === 'model'
   const permissionLeaving = exiting === 'permission'
   const effortLeaving = exiting === 'effort'
   const [busy, setBusy] = useState(false)
@@ -1106,7 +1106,7 @@ export default function NewChat({
       setEndpointId(null)
     }
     setEffort(null)
-    leaveModel()
+    closeModel()
   }
 
   const openPicker = (kind) => (e) => {
@@ -1118,7 +1118,7 @@ export default function NewChat({
   }
   const leavePermission = () => dismiss('permission')
   const leaveEffort = () => dismiss('effort')
-  const leaveModel = () => dismiss('model')
+  const closeModel = () => dismiss('model')
   const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true) : null)
 
   const togglePicker = (kind) => (event) => {
@@ -1128,9 +1128,9 @@ export default function NewChat({
     return true
   }
   const openPermissionPicker = togglePicker('permission')
-  const openProjectPicker = togglePicker('project')
+  const toggleProject = togglePicker('project')
   const toggleEffort = togglePicker('effort')
-  const openModelPicker = togglePicker('model')
+  const toggleModel = togglePicker('model')
 
   // The keyboard acts on the focused pane's composer (keyboard.jsx); a
   // picker that isn't on screen (no catalog, no permission words) lets
@@ -1265,7 +1265,7 @@ export default function NewChat({
     },
     focused,
   )
-  useShortcut('pick-model', () => modelItems.length ? openModelPicker() : false, focused)
+  useShortcut('pick-model', () => modelItems.length ? toggleModel() : false, focused)
   useShortcut('pick-effort', () => model && effortTiers.length ? toggleEffort() : false, focused)
   useShortcut('pick-permission', () => permissionItems.length ? openPermissionPicker() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
@@ -1848,7 +1848,7 @@ export default function NewChat({
                   <button
                     type="button"
                     className="nc-meta nc-meta--picker"
-                    onClick={openModelPicker}
+                    onClick={toggleModel}
                     aria-haspopup="listbox"
                     aria-expanded={picker?.kind === 'model'}
                     data-picker="model"
@@ -1870,19 +1870,19 @@ export default function NewChat({
                     <span className="nc-control-label">{defaultLabel}</span>
                   </span>
                 )}
-                {(picker?.kind === 'model' || modelLeaving) && (
+                {(picker?.kind === 'model' || modelClosing) && (
                   <PickerMenu
                     label="Model"
                     portal
                     place={phone || compact ? 'above' : 'below'}
                     searchPlaceholder="Search models"
                     compact
-                    leaving={modelLeaving}
+                    leaving={modelClosing}
                     items={modelItems}
                     groups={customItems.length > 0}
                     selectedId={model ?? ''}
                     onChoose={chooseModelId}
-                    onClose={leaveModel}
+                    onClose={closeModel}
                     opener={picker?.opener}
                     renderSubline={(m) =>
                       m.group ? <span className="nc-item-sub">via {m.group}</span> : null
@@ -1949,7 +1949,7 @@ export default function NewChat({
                     fastSupported={!planSelected && currentHarness?.fast_supported === true}
                     onEffort={setEffort}
                     onFast={() => setFast((v) => !v)}
-                    onPickModel={modelItems.length > 0 ? () => openModelPicker() : null}
+                    onPickModel={modelItems.length > 0 ? () => toggleModel() : null}
                     onClose={leaveEffort}
                   />
                 )}
@@ -2024,7 +2024,7 @@ export default function NewChat({
               aria-expanded={optionsOpen}
               onClick={() => {
                 // Keep an exiting menu's anchor until its animation retires it.
-                if (picker?.kind === 'model') leaveModel()
+                if (picker?.kind === 'model') closeModel()
                 else if (picker?.kind === 'harness') leaveHarness('close')
                 else if (picker?.kind === 'permission') leavePermission()
                 else if (picker?.kind === 'effort') leaveEffort()
@@ -2041,7 +2041,7 @@ export default function NewChat({
             label={`Chat options: ${[appName, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
             items={[
               { label: 'App', hint: appName, onSelect: togglePicker('harness') },
-              { label: 'Model', hint: runModel ?? 'App default', disabled: modelItems.length === 0, onSelect: openModelPicker },
+              { label: 'Model', hint: runModel ?? 'App default', disabled: modelItems.length === 0, onSelect: toggleModel },
               ...(effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
               ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
               ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
@@ -2140,7 +2140,7 @@ export default function NewChat({
             <button
               type="button"
               className="nc-meta"
-              onClick={openProjectPicker}
+              onClick={toggleProject}
               data-picker="project"
               aria-haspopup="listbox"
               aria-expanded={picker?.kind === 'project'}

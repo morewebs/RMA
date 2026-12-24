@@ -22,6 +22,9 @@ const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 // no caption buttons of its own there.
 const MAC = isMac && !isMobile
 
+// Back and Forward are drawn alike.
+const ARROW = { size: 16, weight: 'bold' }
+
 // Two bars, not three: the shorter menu mark, drawn a little heavier than
 // a hairline hamburger so it reads as a control at the phone's bar size.
 function MenuGlyph() {
@@ -123,7 +126,7 @@ export default function TitleBar({
           title="About RMA"
           aria-label="About RMA"
         >
-          <Info size={18} weight="duotone" />
+          <Info weight="duotone" size={18} />
         </button>
         {about && <AboutModal onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} api={api} />}
       </header>
@@ -139,14 +142,14 @@ export default function TitleBar({
             onClick={onToggleSidebar}
             title={hintSidebar(sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar')}
           >
-            <SidebarSimple size={16} weight="duotone" />
+            <SidebarSimple weight="duotone" size={16} />
           </button>
         )}
         <button className="tb-toggle" onClick={onBack} disabled={!canBack} title="Back">
-          <ArrowLeft size={16} weight="bold" />
+          <ArrowLeft {...ARROW} />
         </button>
         <button className="tb-toggle" onClick={onForward} disabled={!canForward} title="Forward">
-          <ArrowRight size={16} weight="bold" />
+          <ArrowRight {...ARROW} />
         </button>
       </div>
       <div className="tb-title" data-tauri-drag-region>

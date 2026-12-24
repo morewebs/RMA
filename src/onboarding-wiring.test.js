@@ -97,11 +97,10 @@ test('the ready screen can step back to the page before it', () => {
 })
 
 test('the keyed stage and centered progress keep a usable motion-off path', () => {
-  const view = source('Onboarding.jsx')
+  const [view, css] = ['Onboarding.jsx', 'onboarding.css'].map((file) => source(file))
   assert.match(view, /className="ob-stage" data-step=\{step\} key=\{step\}/)
   assert.match(view, /role="progressbar" aria-label="Setup progress"/)
   assert.match(view, /aria-valuemax=\{steps.length\} aria-valuenow=\{dotOn \+ 1\}/)
-  const css = source('onboarding.css')
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.ob-progress > span \{\s*transition: background-color/)
 })
 

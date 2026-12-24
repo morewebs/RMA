@@ -90,7 +90,7 @@ export default function McpServersSection() {
       <p className="pn-lead">
         Connect chats to tools through local commands or remote MCP endpoints.
       </p>
-      {installed.length > 0 && (
+      {Boolean(installed.length) && (
       <div className="pn-list pn-list--wide">
         {installed.map((p) => {
           const state = serverState(p)

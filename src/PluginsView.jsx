@@ -440,6 +440,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
           const orphaned = p.marketplace !== 'local' && !known.has(p.marketplace)
           const author = p.author ?? entry?.author
           const open = expanded === p.id
+          const shownName = pluginTitle(p.name)
           const scope = scopeLabel(p, nameOf(p.project))
           const appProblem = appNote(p, capabilities?.harnesses)
           return (
@@ -457,7 +458,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   />
                   <span className="pg-installed-copy">
                     <span className="pn-name">
-                      {pluginTitle(p.name)}
+                      {shownName}
                       {p.version && <span className="pg-version"> {p.version}</span>}
                       {/* The daemon lists this plugin's harness among the
                           installed plugins when the plugin declares one; the
@@ -479,7 +480,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   <Toggle
                     variant="inline"
                     checked={p.enabled}
-                    label={`Enable ${pluginTitle(p.name)} (${marketplaceName(p.marketplace)})`}
+                    label={`Enable ${shownName} (${marketplaceName(p.marketplace)})`}
                     pending={enablement.pending}
                     onChange={() => enablement.set(p.id, !p.enabled)}
                   />

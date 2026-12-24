@@ -12,9 +12,8 @@
     <path d="M82.2 173.89A76 76 0 0 1 60.34 164.83" stroke="#42C6FF"/>
     <path d="M35.17 139.66A76 76 0 0 1 26.11 117.8" stroke="#5983FC"/>
   </g>
-  <g>
-    <circle cx="26.85" cy="79.37" r="12" fill="#C65CE0"/>
-    <circle cx="46.26" cy="46.26" r="12" fill="#5983FC"/>
-    <circle cx="79.37" cy="26.85" r="12" fill="#42C6FF"/>
-  </g>
+  <!-- The three dots, clockwise, as src/Splash.jsx lists them. -->
+  <circle fill="#C65CE0" cx="26.85" cy="79.37" r="12"/>
+  <circle fill="#5983FC" cx="46.26" cy="46.26" r="12"/>
+  <circle fill="#42C6FF" cx="79.37" cy="26.85" r="12"/>
 </svg>

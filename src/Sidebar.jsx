@@ -5,7 +5,6 @@ import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
-  DotsThree,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -21,6 +20,7 @@ import {
   Cloud,
   Copy,
   Desktop,
+  DotsThree,
   FolderOpen,
   FolderSimple,
   GitBranch,
@@ -1488,11 +1488,11 @@ export default function Sidebar({
       )}
       <button
         type="button"
-        className="chat-more"
-        title={phone ? 'Chat actions' : 'Chat actions (Shift+F10)'}
-        aria-label={`Actions for ${row.title}`}
         aria-haspopup="menu"
         aria-expanded={menu?.chatId === row.id}
+        aria-label={`Actions for ${row.title}`}
+        className="chat-more"
+        title={phone ? 'Chat actions' : 'Chat actions (Shift+F10)'}
         tabIndex={-1}
         onClick={(e) => openChatMenu(row, e.currentTarget)}
       >
@@ -1569,7 +1569,7 @@ export default function Sidebar({
             if (!currentTarget.contains(relatedTarget)) setSearchFocused(false)
           }}
         >
-          <MagnifyingGlass size={16} weight="bold" className="search-icon" />
+          <MagnifyingGlass className="search-icon" size={16} weight="bold" />
           <input
             ref={searchRef}
             value={query}
@@ -1715,9 +1715,9 @@ export default function Sidebar({
             <button
               type="button"
               className="sb-section-add"
-              onClick={onAddProject}
-              title="Add a project"
               aria-label="Add a project"
+              title="Add a project"
+              onClick={onAddProject}
             >
               <Plus size={20} weight="bold" />
             </button>

@@ -199,10 +199,10 @@ button.nc-meta:not(:disabled) {
 }
 
 .brand-mark {
+  object-fit: contain;
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: contain;
   /* optical balancing: solid-ink marks scale down, airy marks scale up,
      so the ink reads equal across the set */
   transform: scale(var(--mark-scale, 1));

@@ -162,13 +162,13 @@
   overflow-wrap: anywhere;
 }
 
-.panel.stg-panel {
+.stg-panel.panel {
+  scrollbar-gutter: stable;
   min-height: 0;
   min-width: 0;
   align-items: stretch;
   padding: 30px clamp(24px, 4vw, 56px) 48px;
   overflow-x: hidden;
-  scrollbar-gutter: stable;
 }
 
 .stg-panel:focus {
@@ -302,7 +302,7 @@
 /* ── search results ── */
 
 .stg-results-view {
-  width: 100%;
+  inline-size: 100%;
 }
 
 .stg-result-list {
@@ -392,10 +392,10 @@
 /* ── the Keyboard tab's filter ── */
 
 .stg-kb-bar {
+  inline-size: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
 }
 
 .stg-kb-filter {

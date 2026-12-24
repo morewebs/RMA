@@ -275,8 +275,9 @@ export default function SettingsView({
       const stored = loadDefaults()
       const picked = selectCatalogModel(availableModels, stored.model)
       if (picked != null && picked !== stored.model) {
-        saveDefaults({ model: picked })
-        setDefaults(loadDefaults())
+        const next = { model: picked }
+        saveDefaults(next)
+        setDefaults({ ...stored, ...next })
       }
     }).catch(() => {
       // A list that did not load leaves the row as it was and the saved

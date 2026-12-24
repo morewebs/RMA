@@ -1007,9 +1007,9 @@
   align-items: center;
   min-height: 28px;
   padding-inline: 5px;
-  border: 0;
+  background: none;
+  border: none;
   border-radius: 4px;
-  background: transparent;
   color: var(--text-1);
   font: 12px var(--font-mono);
   cursor: pointer;

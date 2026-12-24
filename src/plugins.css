@@ -149,7 +149,7 @@
   margin: 20px 0 0;
 }
 
-.panel.pg-panel {
+.pg-panel.panel {
   --pg-icon-size: 36px;
   --pg-tool-height: var(--control-standard);
   width: 100%;
@@ -1213,8 +1213,8 @@
 
 .pg-icon-image {
   display: block;
-  width: 100%;
-  height: 100%;
+  inline-size: 100%;
+  block-size: 100%;
   object-fit: contain;
 }
 

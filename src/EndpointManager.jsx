@@ -298,8 +298,8 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
               No endpoints configured. {harnessName(harness)} uses its default provider.
             </p>
           )}
-          {endpoints.length > 0 && (
-          <div className="pn-list pn-list--wide" data-stg={`models-key-${harness}`}>
+          {Boolean(endpoints.length) && (
+          <div data-stg={`models-key-${harness}`} className="pn-list pn-list--wide">
           {endpoints.map((entry) => (
             <div key={entry.id} className="pn-row pn-row--stack" data-stg={`endpoint-${harness}-${entry.id}`}>
               <div className="pn-row-main">

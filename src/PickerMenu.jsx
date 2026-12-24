@@ -82,8 +82,8 @@ export default function PickerMenu({
   note, // one line under the search field, for a list the caller knows is stale
   hideSearch,
   leaving,
-  place = 'below',
   align = 'left',
+  place = 'below', // the side of the trigger it opens on when there is room
   presentation = 'picker',
   onBack = null,
 }) {

@@ -234,8 +234,8 @@
 }
 
 .cm-back.primary:active {
-  transform: none;
   background: #fff;
+  transform: initial;
 }
 
 .cm-actions .cm-back:not(.primary) {

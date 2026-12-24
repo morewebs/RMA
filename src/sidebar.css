@@ -118,7 +118,7 @@
   isolation: isolate;
   gap: var(--segment-gap);
   margin-bottom: var(--space-2);
-  padding: 3px;
+  padding: calc(var(--segment-gap) + 1px);
   border-radius: var(--radius-control);
   background: var(--surface-canvas);
 }
@@ -160,7 +160,7 @@
 }
 
 .mode-switch button.on {
-  background: transparent;
+  background: none;
   color: var(--text-1);
 }
 
@@ -444,8 +444,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-left: 8px;
-  padding-right: 2px;
+  padding-inline: var(--space-2) 2px;
 }
 
 .sb-projects-head {
@@ -481,8 +480,8 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   border-radius: 5px;
   background: transparent;
   color: var(--text-3);
+  box-shadow: unset;
   cursor: pointer;
-  box-shadow: none;
 }
 
 :is(.sb-section-add, .sb-project-organize, .sb-project-new, .sb-project-more, .chat-more) svg {
@@ -952,7 +951,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .sb-foot-tools {
@@ -1371,16 +1370,15 @@ html[data-reduce-motion] .app-frame .sidebar {
   }
 }
 
-.chat-more {
+/* Hidden until the row is hovered or focused. The auto margins centre it, so
+   the shared button:active transform cannot shift it. */
+button.chat-more {
   position: absolute;
-  /* Layout centering survives the shared button:active transform reset. */
-  top: 0;
-  bottom: 0;
+  inset-block: 0;
+  inset-inline-end: 2px;
   margin-block: auto;
-  right: 2px;
   opacity: 0;
   pointer-events: none;
-
 }
 
 .chat-item:is(:hover, :focus-within, [data-menu-open='true']) {

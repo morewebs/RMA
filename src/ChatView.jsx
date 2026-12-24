@@ -31,8 +31,8 @@ import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
-import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
+import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { CHATGPT_PLAN } from './app-accounts.js'
@@ -678,7 +678,8 @@ export default function ChatView({
   const [endpoints, setEndpoints] = useState([])
   const [endpointModels, setEndpointModels] = useState([])
   const [manageModels, setManageModels] = useState(false)
-  const [managingHarnesses, setManagingHarnesses] = useState(false)
+  // The Apps window: an App's id opens it there, true opens the list.
+  const [managingHarnesses, setManagingHarnesses] = useState(null)
   const [revertModal, setRevertModal] = useState(null)
   const [internalSideChatOpen, setInternalSideChatOpen] = useState(false)
   const sideChatOpen = controlledSideChatOpen !== undefined ? controlledSideChatOpen : internalSideChatOpen
@@ -1285,6 +1286,13 @@ export default function ChatView({
     return true
   }
   const toggleEffort = togglePicker('effort')
+  const toggleModel = togglePicker('model')
+  const toggleEndpoint = togglePicker('endpoint')
+  const closeApps = () => {
+    setManagingHarnesses(null)
+    accountState.refresh()
+    if (elsewhere) setAppAttempt((attempt) => attempt + 1)
+  }
 
   async function saveChatOptions(settings, { finish = false } = {}) {
     if (finish) {
@@ -1590,7 +1598,6 @@ export default function ChatView({
             items: models.map((m) => ({
               id: m.model,
               name: prettyModelName(m.display_name ?? m.model, chat.harness),
-              icon: null,
             })),
             selectedId: currentModel?.model ?? chat.model,
             choose: (id) => changeSettings({ model: id }),
@@ -2224,7 +2231,7 @@ export default function ChatView({
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
-                  onClick={togglePicker('model')}
+                  onClick={toggleModel}
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'model'}
                   data-picker="model"
@@ -2256,16 +2263,9 @@ export default function ChatView({
                   renderSubline={(m) =>
                     m.group ? <span className="nc-item-sub">via {m.group}</span> : null
                   }
-                  footer={
-                    customEndpoints ? (
-                      <button
-                        type="button"
-                        onClick={openModelSettings}
-                      >
-                        Manage models…
-                      </button>
-                    ) : null
-                  }
+                  footer={customEndpoints && (
+                    <button type="button" onClick={openModelSettings}>Manage models…</button>
+                  )}
                 />
               )}
               {canChange.effort && efforts.length > 0 && (
@@ -2306,7 +2306,7 @@ export default function ChatView({
                   <button
                     type="button"
                     className="nc-meta"
-                    onClick={togglePicker('endpoint')}
+                    onClick={toggleEndpoint}
                     aria-haspopup="listbox"
                     aria-expanded={picker?.kind === 'endpoint'}
                     data-picker="endpoint"
@@ -2468,11 +2468,7 @@ export default function ChatView({
             web={web}
             initialDeviceId={elsewhere ? chat.executor : null}
             initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
-            onClose={() => {
-              setManagingHarnesses(false)
-              accountState.refresh()
-              if (elsewhere) setAppAttempt((attempt) => attempt + 1)
-            }}
+            onClose={closeApps}
           />, document.body
         )}
         {manageModels && createPortal(

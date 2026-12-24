@@ -42,7 +42,7 @@
   min-height: 176px;
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: calc(var(--radius-panel) + 6px);
   background: rgb(var(--ink-rgb) / 4%);
   font: inherit;
   cursor: default;
@@ -69,7 +69,7 @@
   width: 40px;
   height: 40px;
   flex: none;
-  border-radius: 14px;
+  border-radius: calc(var(--radius-panel) + 2px);
   background: rgb(var(--ink-rgb) / 4.5%);
   color: var(--text-2);
 }
@@ -132,7 +132,7 @@
   min-height: 176px;
   padding: 24px;
   border: 1px dashed rgb(var(--ink-rgb) / 14%);
-  border-radius: 18px;
+  border-radius: calc(var(--radius-panel) + 6px);
   background: transparent;
   color: var(--text-1);
   font: inherit;
