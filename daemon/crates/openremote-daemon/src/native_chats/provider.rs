@@ -31,6 +31,13 @@ impl AppKind {
             Self::Claude => "claude",
         }
     }
+
+    /// The App whose logs these are, for the Apps whose logs can be read.
+    pub fn of(app_id: &str) -> Option<Self> {
+        [Self::Codex, Self::Claude]
+            .into_iter()
+            .find(|kind| kind.key() == app_id)
+    }
 }
 
 #[derive(Clone, Debug)]

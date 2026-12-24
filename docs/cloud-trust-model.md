@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-262 rows: 5 Sync, 215 Machine, 38 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+263 rows: 5 Sync, 216 Machine, 38 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,12 +72,12 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (215)
+### Machine tier (216)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses (with a plugin App's mark as an image), platforms, and what the daemon can do | change anything |
-| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | read credentials or raw billing responses, choose a destination, or run a model turn |
+| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | see local-only ChatGPT plan accounts, read credentials or raw billing responses, choose a destination, or run a model turn |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
@@ -98,9 +98,10 @@ sessions.
 | `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename or disconnect a managed account | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
 | `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |
 | `POST /harnesses/{id}/accounts/{account}/remove` | Machine | delete a managed account and erase its saved sign-in on this machine, stopping the chats running on it | delete its chats or transcripts, a ChatGPT plan account, or the App's own sign-in |
-| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization in a separate configuration | start a local browser or ChatGPT plan sign-in, complete provider approval, or reconnect to a different provider identity |
-| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching device run's provider verification link, one-time code and result | view a local browser sign-in, read the CLI's raw diagnostics, or read saved credentials |
-| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching device sign-in run | stop a local browser sign-in or a different or newer run |
+| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization, or another App's own login command, in a separate configuration | start a local Codex browser or ChatGPT plan sign-in, add a key (`PUT /harnesses/{id}/accounts/{account}/key` is not a peer route), complete provider approval, or reconnect to a different provider identity |
+| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's sign-in link, one-time code and result. For an App other than Codex these are the lines its login command prints | view a local Codex browser sign-in, get the page that returns to a server on this machine, read Codex's raw diagnostics, or read saved credentials |
+| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching sign-in run | stop a local Codex browser sign-in or a different or newer run |
+| `POST /harnesses/{id}/accounts/{account}/signin/{run}/input` | Machine | paste one line, such as a sign-in code, into the matching run of a named account, so that account ends up signed in as whoever the code belongs to | reach a run it cannot see, reconnect an account to a different provider identity where the App names one, read the line back (the receipt says only that it was delivered), or type into the App's existing sign-in here |
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
 | `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
 | `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |

@@ -19,12 +19,8 @@ fn supervisor() -> Arc<Supervisor> {
     supervisor
 }
 
-/// The move's quiet-chat rule, including the case a route test cannot
-/// catch: a spawn still under way. A chat whose harness is up and only
-/// waiting for its first message moves; one with no harness yet does not.
-#[test]
-fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
-    let session = |status: SessionStatus| Session {
+fn session(status: SessionStatus) -> Session {
+    Session {
         app_account_id: None,
         id: SessionId::new(),
         harness: "claude".into(),
@@ -54,7 +50,14 @@ fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
         imported_from: None,
         pinned: false,
         parent: None,
-    };
+    }
+}
+
+/// The move's quiet-chat rule, including the case a route test cannot
+/// catch: a spawn still under way. A chat whose harness is up and only
+/// waiting for its first message moves; one with no harness yet does not.
+#[test]
+fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
     // A spawn still under way is refused, and the word says why.
     let err = refuse_busy(&session(SessionStatus::Starting), false).unwrap_err();
     assert!(err.to_string().contains("this chat is starting"), "{err}");
@@ -1667,4 +1670,66 @@ async fn a_new_process_is_heard_even_when_settling_the_old_one_fails() {
     tokio::time::timeout(Duration::from_secs(10), heard)
         .await
         .expect("the new process is heard");
+}
+
+/// A chat with one message, and its copy from before that message.
+fn forked(supervisor: &Supervisor, session: Session) -> Session {
+    let id = session.id;
+    let message = serde_json::from_value(serde_json::json!({
+        "id": "m1", "turn": 0, "role": "user", "text": "hello", "at": 0
+    }))
+    .unwrap();
+    supervisor
+        .with_store(|store| {
+            store.append_batch(
+                id,
+                vec![
+                    EventPayload::SessionCreated { session },
+                    EventPayload::MessageAdded { message },
+                ],
+            )
+        })
+        .unwrap();
+    supervisor
+        .fork_chat_before_message(&id, "m1", true)
+        .unwrap()
+        .session
+}
+
+#[tokio::test]
+async fn a_copied_chat_drops_an_account_of_another_machine_and_says_so() {
+    let supervisor = supervisor();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.app_account_id = Some(Uuid::new_v4().to_string());
+    let copy = forked(&supervisor, chat);
+    assert_eq!(copy.app_account_id, None);
+    assert_eq!(supervisor.session(&copy.id).unwrap().app_account_id, None);
+    let events = supervisor
+        .with_store(|store| store.events_after(&copy.id, None))
+        .unwrap();
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        EventPayload::NoteAdded { text } if text.contains("account of another machine")
+    )));
+}
+
+/// Deleted here is not the same as never here: such a chat stops and says so
+/// instead of going on with another sign-in.
+#[tokio::test]
+async fn a_copied_chat_keeps_an_account_this_machine_had() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let accounts = supervisor.app_accounts.of(codex);
+    let account = accounts.create("Work").unwrap().id;
+    for deleted in [false, true] {
+        if deleted {
+            accounts.delete(&account).unwrap();
+        }
+        let mut chat = session(SessionStatus::Stopped);
+        chat.harness = "codex".into();
+        chat.app_account_id = Some(account.clone());
+        assert!(!supervisor.on_plan(&chat), "an ordinary account has tools");
+        let copy = forked(&supervisor, chat);
+        assert_eq!(copy.app_account_id.as_ref(), Some(&account));
+    }
 }

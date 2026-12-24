@@ -289,8 +289,8 @@ pub struct Supervisor {
     /// Live sign-in relays, one per harness: the console polls their view
     /// and feeds the human's answers through.
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
-    app_accounts: crate::app_accounts::AppAccounts,
-    usage_cache: AsyncMutex<Option<(std::time::Instant, serde_json::Value)>>,
+    app_accounts: crate::app_accounts::Stores,
+    usage_cache: AsyncMutex<Option<(std::time::Instant, Vec<usage::Usage>)>>,
     claude_usage: AsyncMutex<Option<usage::ClaudeUsage>>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
     /// The model gateway, started by the first chat that needs it.
@@ -624,7 +624,7 @@ impl Supervisor {
             evicted: StdMutex::new(Vec::new()),
             check_task: StdMutex::new(None),
             signins: StdMutex::new(HashMap::new()),
-            app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
+            app_accounts: crate::app_accounts::Stores::open(&data_dir),
             usage_cache: AsyncMutex::new(None),
             claude_usage: AsyncMutex::new(None),
             app_signins: StdMutex::new(HashMap::new()),
@@ -3530,7 +3530,7 @@ impl Supervisor {
         // plugin's tools either: words about them wait until it is.
         let without = !lock_recovering(&entry.process).tool_hook
             && self.session(id).is_ok_and(|s| {
-                let on_plan = s.app_account_id.is_some();
+                let on_plan = self.on_plan(&s);
                 self.tool_hook_for(id, &s.harness, on_plan).is_some()
             });
         let room = {
@@ -3583,10 +3583,7 @@ impl Supervisor {
             },
         };
         // A chat on a ChatGPT plan runs without RMA's tools.
-        let on_plan = self.session(id).is_ok_and(|s| {
-            let account = s.app_account_id.as_deref();
-            account.is_some_and(|account| self.is_plan_account(account))
-        });
+        let on_plan = self.session(id).is_ok_and(|s| self.on_plan(&s));
         let given = self.controls.get().is_some() && !self.integration_level().is_direct();
         let mut driver = entry.driver.lock().await;
         let takes = ledger::Takes {
@@ -4575,7 +4572,7 @@ impl Supervisor {
             && !lock_recovering(&entry.process).tool_hook
             && (session.harness_session_ref.is_some() || session.next_turn == 0))
             .then(|| {
-                let on_plan = session.app_account_id.is_some();
+                let on_plan = self.on_plan(&session);
                 self.tool_hook_for(id, &session.harness, on_plan)
             })
             .flatten()
@@ -6346,9 +6343,10 @@ impl Supervisor {
         before_message_id: &str,
         exclusive: bool,
     ) -> Result<openremote_core::store::ForkedSession, SupervisorError> {
-        let forked = self
+        let mut forked = self
             .with_store(|s| s.fork_chat_before_message(id, before_message_id, exclusive))
             .map_err(store_error)?;
+        self.drop_unknown_account(&mut forked.session)?;
         if let Ok(events) = self.with_store(|s| s.events_after(&forked.session.id, None)) {
             for event in &events {
                 if let Ok(raw) = serde_json::to_string(event) {
@@ -6357,6 +6355,31 @@ impl Supervisor {
             }
         }
         Ok(forked)
+    }
+
+    /// A copied chat may name an account of the machine the original runs on.
+    /// This one cannot run it, so the copy goes on without it and says so. A
+    /// deleted account stays named: the chat then stops and says why.
+    fn drop_unknown_account(&self, session: &mut Session) -> Result<(), SupervisorError> {
+        let unknown = session
+            .app_account_id
+            .as_deref()
+            .is_some_and(|account| !self.knows_account(&session.harness, account));
+        if !unknown {
+            return Ok(());
+        }
+        session.app_account_id = None;
+        let events = vec![
+            EventPayload::SessionUpdated {
+                session: session.clone(),
+            },
+            EventPayload::NoteAdded {
+                text: "The original chat runs on an account of another machine. This copy uses the App's existing sign-in here.".into(),
+            },
+        ];
+        self.with_store(|store| store.append_batch(session.id, events))
+            .map_err(store_error)?;
+        Ok(())
     }
 }
 

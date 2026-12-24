@@ -740,7 +740,7 @@ impl App {
         // it happens behind the user, never in front of them.
         let found = Found::look(&registry::env_overrides(), &plugins, &acp);
         let mut known = Checks::remembered(&options.data_dir);
-        known.has_accounts = crate::app_accounts::any(&options.data_dir);
+        known.has_accounts = crate::app_accounts::any(&options.data_dir, "codex");
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);
         app.supervisor.start_app_checks(found);

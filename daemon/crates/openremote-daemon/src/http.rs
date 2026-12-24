@@ -223,7 +223,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (215)
+    // Machine tier (216)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -264,6 +264,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/signin/{run}/stop",
+        Tier::Machine,
+    ),
+    (
+        "POST",
+        "/harnesses/{id}/accounts/{account}/signin/{run}/input",
         Tier::Machine,
     ),
     ("POST", "/machines/{id}/harnesses", Tier::Machine),
@@ -845,6 +850,14 @@ fn api_routes() -> Router<Arc<App>> {
             "/harnesses/{id}/accounts/{account}/signin/{run}/stop",
             post(stop_app_account_sign_in),
         )
+        .route(
+            "/harnesses/{id}/accounts/{account}/signin/{run}/input",
+            post(app_account_sign_in_input),
+        )
+        .route(
+            "/harnesses/{id}/accounts/{account}/key",
+            axum::routing::put(put_app_account_key),
+        )
         .route("/machines", get(list_machines).post(create_machine))
         .route("/machines/{id}", get(get_machine).delete(remove_machine))
         .route("/machines/{id}/harnesses", post(install_harness))
@@ -1019,8 +1032,8 @@ async fn auth(State(app): State<Arc<App>>, request: Request, next: Next) -> Resp
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
 }
 
-async fn app_usage(State(app): State<Arc<App>>) -> Response {
-    Json(app.supervisor.app_usage().await).into_response()
+async fn app_usage(State(app): State<Arc<App>>, peer: Option<Extension<PeerRequest>>) -> Response {
+    Json(app.supervisor.app_usage(peer.is_none()).await).into_response()
 }
 
 async fn capabilities(
@@ -1775,13 +1788,7 @@ async fn start_app_account_sign_in(
     Json(body): Json<SignInBody>,
 ) -> Response {
     let method = match sign_in_method(&id, body.method, peer.is_none()) {
-        Ok(Some(method)) => method,
-        Ok(None) => {
-            return error(
-                StatusCode::CONFLICT,
-                "Managed accounts are unavailable for this App.",
-            );
-        }
+        Ok(method) => method,
         Err((status, text)) => return error(status, text),
     };
     match app.supervisor.start_app_account_sign_in(
@@ -1810,6 +1817,47 @@ async fn stop_app_account_sign_in(
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
     account_sign_in_response(&app, &id, &account, &run, true, peer.is_none())
+}
+
+#[derive(Deserialize)]
+struct AccountInputBody {
+    request_id: String,
+    line: String,
+}
+
+/// Hands a pasted code to the App's login prompt. The receipt only says that
+/// a line was delivered.
+async fn app_account_sign_in_input(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account, run)): AxumPath<(String, String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<AccountInputBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        app.supervisor
+            .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
+            .map(|()| json!({ "delivered": true }))
+    })
+}
+
+#[derive(Deserialize)]
+struct AccountKeyBody {
+    request_id: String,
+    key: String,
+    extra: Option<String>,
+}
+
+/// Saves the key an account runs on. For this machine's own console only: no
+/// peer route leads here. The receipt holds the account's row.
+async fn put_app_account_key(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    Json(body): Json<AccountKeyBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        app.supervisor
+            .save_app_account_key(&id, &account, &body.key, body.extra.as_deref())
+    })
 }
 
 fn account_sign_in_response(

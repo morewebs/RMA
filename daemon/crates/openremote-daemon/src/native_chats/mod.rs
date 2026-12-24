@@ -119,8 +119,10 @@ impl NativeChats {
         if let Some(path) = openremote_claude::conversations::config_dir() {
             sources.push(Source::new(AppKind::Claude, path, None));
         }
-        for (home, id, label) in crate::app_accounts::AppAccounts::open(data).history_homes() {
-            sources.push(Source::new(AppKind::Codex, home, Some((id, label))));
+        for (app, home, id, label) in crate::app_accounts::histories(data) {
+            if let Some(kind) = AppKind::of(&app) {
+                sources.push(Source::new(kind, home, Some((id, label))));
+            }
         }
         Self::open(data, sources)
     }
@@ -474,7 +476,7 @@ impl NativeChats {
             });
         for row in &mut page.rows {
             let entry = &row.entry;
-            if entry.app != AppKind::Codex || entry.conflict {
+            if entry.conflict {
                 continue;
             }
             let Some((id, _)) = self
@@ -487,7 +489,7 @@ impl NativeChats {
             if let Some(session) = matches
                 .get(&(id.as_str(), entry.native_id.as_str()))
                 .and_then(Option::as_ref)
-                .filter(|session| session.harness == "codex")
+                .filter(|session| session.harness == entry.app.key())
             {
                 row.rma_session_id = Some(session.id);
             }

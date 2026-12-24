@@ -1,23 +1,29 @@
-//! Machine-local Codex accounts. The steady home keeps transcripts and
-//! settings; a sign-in writes credentials in a separate home until its
-//! provider identity has been checked.
+//! Machine-local App accounts, one store per App. The steady home keeps
+//! transcripts and settings; a staged sign-in writes credentials in a separate
+//! home until its provider identity has been checked. What differs between
+//! Apps is in `apps`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use openremote_core::fsx::{create_private_dir, write_private};
+use openremote_harness::AccountLaunch;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub(crate) mod apps;
+pub(crate) mod keys;
 mod plan;
+pub(crate) mod setup;
+use apps::{AccountApp, Custody, Identity};
+use keys::AccountKey;
 pub(crate) use plan::PlanLease;
 
 const MAX_AUTH_BYTES: u64 = 128 * 1024;
-const AUTH_FILE: &str = "auth.json";
 const STALE_SIGN_IN_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, Serialize)]
@@ -45,39 +51,86 @@ struct AccountRecord {
     deleted: bool,
 }
 
-type Registry = BTreeMap<Uuid, AccountRecord>;
-
-fn root(data_dir: &Path) -> PathBuf {
-    data_dir.join("app-accounts").join("codex")
+impl AccountRecord {
+    fn connect(&mut self, identity: Identity) {
+        if let Identity::Known(identity) = identity {
+            self.provider_identity = Some(identity);
+        }
+        self.connected = true;
+    }
 }
 
-/// Whether this machine has ever saved an App account. Only looks for the
-/// file; what is in it stays with [`AppAccounts`].
-pub(crate) fn any(data_dir: &Path) -> bool {
-    root(data_dir).join("registry.json").is_file()
+type Registry = BTreeMap<Uuid, AccountRecord>;
+
+fn root(data_dir: &Path, app_id: &str) -> PathBuf {
+    data_dir.join("app-accounts").join(app_id)
+}
+
+/// Whether this machine has ever saved an account of the App. Only looks for
+/// the file; what is in it stays with [`AppAccounts`].
+pub(crate) fn any(data_dir: &Path, app_id: &str) -> bool {
+    root(data_dir, app_id).join("registry.json").is_file()
+}
+
+/// The accounts of every App on this machine.
+pub(crate) struct Stores {
+    data_dir: PathBuf,
+    open: Mutex<BTreeMap<String, Arc<AppAccounts>>>,
+}
+
+impl Stores {
+    /// Opens what is saved already, so a sign-in that was cut short is
+    /// cleaned up at the start. The rest opens on first use.
+    pub fn open(data_dir: &Path) -> Self {
+        let stores = Self {
+            data_dir: data_dir.to_path_buf(),
+            open: Mutex::default(),
+        };
+        for app in apps::offered().filter(|app| any(data_dir, app.id())) {
+            stores.of(app);
+        }
+        stores
+    }
+
+    pub fn of(&self, app: Arc<dyn AccountApp>) -> Arc<AppAccounts> {
+        let mut open = self.open.lock().unwrap_or_else(|err| err.into_inner());
+        open.entry(app.id().to_owned())
+            .or_insert_with(|| Arc::new(AppAccounts::open(&self.data_dir, app)))
+            .clone()
+    }
+
+    /// Whether this machine ever had the account, deleted ones included.
+    pub fn has(&self, app_id: &str, id: &str) -> bool {
+        apps::adapter(app_id).is_some_and(|app| any(&self.data_dir, app_id) && self.of(app).has(id))
+    }
+}
+
+/// Where the chats of added accounts are kept, by App: its ID, and each
+/// account's home, ID and label.
+pub(crate) fn histories(data_dir: &Path) -> Vec<(String, PathBuf, String, String)> {
+    apps::offered()
+        .flat_map(|app| {
+            let accounts = AppAccounts::at(data_dir, app);
+            let app_id = accounts.app.id().to_owned();
+            accounts
+                .history_homes()
+                .into_iter()
+                .map(move |(home, id, label)| (app_id.clone(), home, id, label))
+        })
+        .collect()
 }
 
 /// The registration and refresh token to revoke at the provider.
 pub(crate) type PlanGrant = (crate::siwc::Registration, String);
 
-fn live(registry: &Registry, id: Uuid) -> Result<&AccountRecord, String> {
-    let row = registry.get(&id).ok_or("App account does not exist.")?;
-    if row.deleted {
-        return Err(deleted_account(&row.label));
+/// Whether a login may take the place of the one saved before. A login that
+/// names nobody cannot stand in for one that did.
+fn same_person(before: Option<&str>, now: &Identity) -> bool {
+    match (before, now) {
+        (None, _) => true,
+        (Some(before), Identity::Known(now)) => before == now,
+        (Some(_), Identity::Unavailable) => false,
     }
-    Ok(row)
-}
-
-fn live_mut(registry: &mut Registry, id: Uuid) -> Result<&mut AccountRecord, String> {
-    let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
-    if row.deleted {
-        return Err(deleted_account(&row.label));
-    }
-    Ok(row)
-}
-
-fn deleted_account(label: &str) -> String {
-    format!("The Codex account ‘{label}’ was deleted.")
 }
 
 /// Accounts as the person arranged them, then new ones by name.
@@ -91,24 +144,71 @@ fn arranged(registry: &Registry) -> Vec<Uuid> {
 }
 
 pub struct AppAccounts {
+    app: Arc<dyn AccountApp>,
     root: PathBuf,
     lock: Mutex<()>,
 }
 
 impl AppAccounts {
-    pub fn open(data_dir: &Path) -> Self {
-        let accounts = Self {
-            root: root(data_dir),
-            lock: Mutex::new(()),
-        };
+    pub fn open(data_dir: &Path, app: Arc<dyn AccountApp>) -> Self {
+        let accounts = Self::at(data_dir, app);
         accounts.cleanup_stale_sign_ins(SystemTime::now());
-        accounts.cleanup_deleted();
+        accounts.cleanup_leftovers();
         accounts
+    }
+
+    fn at(data_dir: &Path, app: Arc<dyn AccountApp>) -> Self {
+        Self {
+            root: root(data_dir, app.id()),
+            app,
+            lock: Mutex::new(()),
+        }
+    }
+
+    pub(crate) fn app(&self) -> &dyn AccountApp {
+        self.app.as_ref()
+    }
+
+    fn live<'a>(&self, registry: &'a Registry, id: Uuid) -> Result<&'a AccountRecord, String> {
+        let row = registry.get(&id).ok_or("App account does not exist.")?;
+        if row.deleted {
+            return Err(self.deleted_account(&row.label));
+        }
+        Ok(row)
+    }
+
+    fn live_mut<'a>(
+        &self,
+        registry: &'a mut Registry,
+        id: Uuid,
+    ) -> Result<&'a mut AccountRecord, String> {
+        let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+        if row.deleted {
+            return Err(self.deleted_account(&row.label));
+        }
+        Ok(row)
+    }
+
+    fn deleted_account(&self, label: &str) -> String {
+        format!("The {} account ‘{label}’ was deleted.", self.app.name())
+    }
+
+    fn has(&self, id: &str) -> bool {
+        account_id(id).is_ok_and(|id| self.load().is_ok_and(|rows| rows.contains_key(&id)))
     }
 
     pub fn list(&self) -> Result<Vec<AppAccountView>, String> {
         let _lock = self.lock()?;
         Ok(self.views(&self.load()?))
+    }
+
+    fn make_home(&self, id: Uuid) -> Result<PathBuf, String> {
+        let home = self.home(id);
+        for directory in [&self.homes(), &home] {
+            create_private_dir(directory)
+                .map_err(|_| format!("Couldn't save the {} sign-in.", self.app.name()))?;
+        }
+        Ok(home)
     }
 
     fn views(&self, registry: &Registry) -> Vec<AppAccountView> {
@@ -139,7 +239,7 @@ impl AppAccounts {
             }
         }
         for (position, id) in order.iter().enumerate() {
-            live_mut(&mut registry, *id)?.position = Some(position);
+            self.live_mut(&mut registry, *id)?.position = Some(position);
         }
         self.save(&registry)?;
         Ok(self.views(&registry))
@@ -151,7 +251,7 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let mut registry = self.load()?;
-        let row = live_mut(&mut registry, id)?;
+        let row = self.live_mut(&mut registry, id)?;
         row.deleted = true;
         row.connected = false;
         row.position = None;
@@ -176,25 +276,33 @@ impl AppAccounts {
     }
 
     fn erase_auth(&self, id: Uuid) -> Result<(), String> {
-        match fs::remove_file(self.home(id).join(AUTH_FILE)) {
-            Err(err) if err.kind() != ErrorKind::NotFound => {
-                Err("The account's local credentials could not be cleared.".into())
+        let home = self.home(id);
+        let mut erased = Ok(());
+        // A path through a link is not the account's own file.
+        let files = self.app.credential_files().iter();
+        for file in files.filter_map(|name| setup::inside(&home, name)) {
+            if fs::remove_file(file).is_err_and(|err| err.kind() != ErrorKind::NotFound) {
+                erased = Err("The account's local credentials could not be cleared.".to_string());
             }
-            _ => Ok(()),
         }
+        if self.app.custody() == Custody::Key {
+            keys::erase(&self.root, id)?;
+        }
+        erased
     }
 
     // A delete that was cut short, or a provider process that wrote its
-    // credentials back while stopping, must not leave a sign-in behind.
-    fn cleanup_deleted(&self) {
-        for (id, _) in self
-            .load()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, row)| row.deleted)
-        {
-            let _ = self.erase_auth(id);
-            let _ = self.erase_plan_file(id);
+    // credentials back while stopping, must not leave a sign-in behind. Nor
+    // must a sign-in in the account's own folder that never finished.
+    fn cleanup_leftovers(&self) {
+        let in_place = self.app.custody() == Custody::InPlace;
+        for (id, row) in self.load().unwrap_or_default() {
+            if row.deleted || (in_place && !row.connected) {
+                let _ = self.erase_auth(id);
+            }
+            if row.deleted {
+                let _ = self.erase_plan_file(id);
+            }
         }
     }
 
@@ -224,9 +332,12 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let mut registry = self.load()?;
-        let row = live_mut(&mut registry, id)?;
+        let row = self.live_mut(&mut registry, id)?;
         if disconnect && self.plan_exists(id) {
-            return Err("Disconnect this account on the machine hosting Codex.".into());
+            return Err(format!(
+                "Disconnect this account on the machine hosting {}.",
+                self.app.name()
+            ));
         }
         if let Some(label) = label {
             row.label = valid_label(label)?;
@@ -248,34 +359,76 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let registry = self.load()?;
-        let row = live(&registry, id).map_err(|gone| {
+        let row = self.live(&registry, id).map_err(|gone| {
             format!("{gone} Its chats stay readable. Start a new chat to continue.")
         })?;
         if !self.is_ready(id, row) {
             return Err(format!(
-                "Reconnect the Codex account ‘{}’ to continue.",
+                "Reconnect the {} account ‘{}’ to continue.",
+                self.app.name(),
                 row.label
             ));
         }
         Ok(self.home(id))
     }
 
+    /// How a chat starts on this account, and on nothing else.
+    pub fn launch(&self, id: &str) -> Result<AccountLaunch, String> {
+        let home = self.resolve(id)?;
+        let _lock = self.lock()?;
+        let key = if self.app.custody() == Custody::Key {
+            Some(keys::read(&self.root, account_id(id)?)?)
+        } else {
+            None
+        };
+        self.app.prepare(&home)?;
+        self.app.launch(&home, key)
+    }
+
+    /// Saves the key an account runs on, in place of the one before.
+    pub fn save_key(&self, id: &str, key: &AccountKey) -> Result<AppAccountView, String> {
+        let _lock = self.lock()?;
+        let id = account_id(id)?;
+        let mut registry = self.load()?;
+        let row = self.live_mut(&mut registry, id)?;
+        if self.app.custody() != Custody::Key {
+            return Err(format!("{} signs in without a key.", self.app.name()));
+        }
+        self.make_home(id)?;
+        keys::save(&self.root, id, key)?;
+        row.connected = true;
+        let view = self.view(id, row);
+        self.save(&registry)?;
+        Ok(view)
+    }
+
+    /// The folder the App signs in to: a temporary one, or the account's own.
     pub fn begin_sign_in(&self, id: &str, run_id: &str) -> Result<PathBuf, String> {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let run = Uuid::parse_str(run_id).map_err(|_| "Invalid sign-in ID.")?;
-        live(&self.load()?, id)?;
+        self.live(&self.load()?, id)?;
         if self.plan_exists(id) {
             return Err("Reconnect this account with Continue with ChatGPT.".into());
         }
+        match self.app.custody() {
+            Custody::Staged => {}
+            Custody::InPlace => {
+                let home = self.make_home(id)?;
+                self.app.prepare(&home)?;
+                return Ok(home);
+            }
+            Custody::Key => return Err("Add a key to this account instead.".into()),
+        }
+        let failed = || format!("Couldn't prepare {} sign-in.", self.app.name());
         let parent = self.staging().join(id.to_string());
         let stage = parent.join(run.to_string());
         // Make the parents private before the provider can write its credentials.
         for directory in [&self.staging(), &parent] {
-            create_private_dir(directory).map_err(|_| "Couldn't prepare Codex sign-in.")?;
+            create_private_dir(directory).map_err(|_| failed())?;
         }
-        fs::create_dir(&stage).map_err(|_| "Couldn't prepare Codex sign-in.")?;
-        create_private_dir(&stage).map_err(|_| "Couldn't prepare Codex sign-in.")?;
+        fs::create_dir(&stage).map_err(|_| failed())?;
+        create_private_dir(&stage).map_err(|_| failed())?;
         Ok(stage)
     }
 
@@ -286,30 +439,92 @@ impl AppAccounts {
             return Err("This sign-in belongs to a different App account.".to_string());
         }
         let mut registry = self.load()?;
-        let row = live_mut(&mut registry, id)?;
+        let row = self.live_mut(&mut registry, id)?;
+        let name = self.app.name();
+        let failed = || format!("Couldn't save the {name} sign-in.");
+        let files = self.app.credential_files();
+        let login = files
+            .iter()
+            .map(|file| (*file, read_login_file(stage, file)))
+            .collect::<Vec<_>>();
+        if login.iter().all(|(_, bytes)| bytes.is_none()) {
+            return Err(format!("{name} didn't save sign-in credentials."));
+        }
         // Validate the same snapshot that will replace the live credentials.
-        let bytes = read_auth(stage).ok_or("Codex didn't save sign-in credentials.")?;
-        let identity = openremote_codex::managed_identity_from_auth(&bytes)
-            .ok_or("Couldn't verify the Codex identity. Try signing in again.")?;
-        if row
-            .provider_identity
-            .as_ref()
-            .is_some_and(|existing| existing != &identity)
-        {
-            return Err(
-                "Sign in with the original Codex account to reconnect. Use Add account for a different sign-in."
-                    .to_string(),
-            );
+        let checked = stage.join(format!("checked-{}", Uuid::new_v4()));
+        create_private_dir(&checked).map_err(|_| failed())?;
+        write_login(&checked, &login).ok_or_else(failed)?;
+        let identity = self.app.identity(&checked)?;
+        if !same_person(row.provider_identity.as_deref(), &identity) {
+            return Err(format!(
+                "Sign in with the original {name} account to reconnect. Use Add account for a different sign-in."
+            ));
         }
-        let home = self.home(id);
-        for directory in [&self.homes(), &home] {
-            create_private_dir(directory).map_err(|_| "Couldn't save the Codex sign-in.")?;
-        }
-        write_private(&home.join(AUTH_FILE), &bytes)
-            .map_err(|_| "Couldn't save the Codex sign-in.")?;
-        row.provider_identity = Some(identity);
-        row.connected = true;
+        let home = self.make_home(id)?;
+        write_login(&home, &login).ok_or_else(failed)?;
+        row.connect(identity);
         self.save(&registry)
+    }
+
+    /// Ends a sign-in that `begin_sign_in` started, whichever way it went.
+    /// Nothing half done is left behind.
+    pub fn finish_sign_in(
+        &self,
+        id: &str,
+        place: &Path,
+        outcome: Result<(), String>,
+    ) -> Result<(), String> {
+        if self.app.custody() == Custody::InPlace {
+            return self.finish_in_place(id, outcome);
+        }
+        let result = outcome.and_then(|()| self.complete_sign_in(id, place));
+        self.discard_sign_in(place);
+        result
+    }
+
+    /// The App wrote to the account's own folder, so its login may have
+    /// changed even when the sign-in failed or was cancelled.
+    fn finish_in_place(&self, id: &str, outcome: Result<(), String>) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let id = account_id(id)?;
+        let mut registry = self.load()?;
+        let row = match self.live_mut(&mut registry, id) {
+            Ok(row) => row,
+            Err(gone) => {
+                let _ = self.erase_auth(id);
+                return Err(gone);
+            }
+        };
+        let identity = self.app.identity(&self.home(id));
+        if let Ok(now) = &identity {
+            if !same_person(row.provider_identity.as_deref(), now) {
+                row.connected = false;
+                self.save(&registry)?;
+                let _ = self.erase_auth(id);
+                let name = self.app.name();
+                let why = match now {
+                    Identity::Known(_) => format!("{name} signed in to a different account"),
+                    Identity::Unavailable => {
+                        format!("{name} didn't say which account signed in")
+                    }
+                };
+                return Err(format!(
+                    "{why}, so this account is disconnected. Sign in with the original account to reconnect. Use Add account for a different sign-in."
+                ));
+            }
+        }
+        match outcome.and(identity) {
+            Ok(identity) => {
+                row.connect(identity);
+                self.save(&registry)
+            }
+            Err(error) => {
+                if !row.connected {
+                    let _ = self.erase_auth(id);
+                }
+                Err(error)
+            }
+        }
     }
 
     pub fn discard_sign_in(&self, stage: &Path) {
@@ -413,13 +628,15 @@ impl AppAccounts {
         if self.plan_exists(id) {
             return self.read_plan(id).is_ok_and(|profile| profile.connected());
         }
-        row.connected
-            && row.provider_identity.as_ref().is_some_and(|identity| {
-                read_auth(&self.home(id))
-                    .and_then(|bytes| openremote_codex::managed_identity_from_auth(&bytes))
-                    .as_ref()
-                    == Some(identity)
-            })
+        if !row.connected {
+            return false;
+        }
+        if self.app.custody() == Custody::Key {
+            return keys::read(&self.root, id).is_ok();
+        }
+        self.app
+            .identity(&self.home(id))
+            .is_ok_and(|now| same_person(row.provider_identity.as_deref(), &now))
     }
 
     // Enumerate steady homes without checking or opening provider credentials.
@@ -449,7 +666,7 @@ impl AppAccounts {
         let root = self.root.canonicalize().ok()?;
         // The configured data directory may itself be a link. The paths
         // we append must remain under its resolved location.
-        (root == data.join("app-accounts").join("codex")).then_some(root)
+        (root == data.join("app-accounts").join(self.app.id())).then_some(root)
     }
 
     fn stage_account(&self, stage: &Path) -> Option<Uuid> {
@@ -481,8 +698,10 @@ fn valid_label(label: &str) -> Result<String, String> {
     Ok(label.to_string())
 }
 
-fn read_auth(home: &Path) -> Option<Vec<u8>> {
-    let path = home.join(AUTH_FILE);
+/// A login file under `home`: a plain file of a sane size, and never one
+/// reached through a link.
+fn read_login_file(home: &Path, name: &str) -> Option<Vec<u8>> {
+    let path = setup::inside(home, name)?;
     let metadata = fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_AUTH_BYTES {
         return None;
@@ -496,13 +715,41 @@ fn read_auth(home: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= MAX_AUTH_BYTES).then_some(bytes)
 }
 
+/// Writes a whole login. A file this one does not have goes, so two logins
+/// never mix.
+fn write_login(home: &Path, login: &[(&str, Option<Vec<u8>>)]) -> Option<()> {
+    for (name, bytes) in login {
+        let path = setup::inside(home, name)?;
+        match bytes {
+            Some(bytes) => {
+                create_private_dir(path.parent()?).ok()?;
+                write_private(&path, bytes).ok()?;
+            }
+            None => match fs::remove_file(path) {
+                Err(err) if err.kind() != ErrorKind::NotFound => return None,
+                _ => {}
+            },
+        }
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::AppAccounts;
+    use super::apps::{self, fixture};
+    use super::{AccountKey, AppAccounts, Stores};
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::json;
     use std::path::{Path, PathBuf};
+
+    fn open(data_dir: &Path) -> AppAccounts {
+        open_app(data_dir, "codex")
+    }
+
+    fn open_app(data_dir: &Path, app_id: &str) -> AppAccounts {
+        AppAccounts::open(data_dir, apps::adapter(app_id).unwrap())
+    }
 
     fn auth(home: &Path, user: &str, workspace: &str, token: &str) {
         let claims = json!({
@@ -533,7 +780,7 @@ mod tests {
     #[test]
     fn accounts_support_custom_names_and_more_than_two_sign_ins() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let label = "研究 / Team #3 ✨".repeat(20);
         let named = accounts.create(&label).unwrap();
         for number in 1..=20 {
@@ -541,7 +788,7 @@ mod tests {
         }
         let renamed = format!("{label} (archive)");
         accounts.update(&named.id, Some(&renamed), false).unwrap();
-        let saved = AppAccounts::open(data.path()).list().unwrap();
+        let saved = open(data.path()).list().unwrap();
         assert_eq!(saved.len(), 21);
         assert!(
             saved
@@ -558,14 +805,14 @@ mod tests {
     #[test]
     fn accounts_keep_the_order_a_person_gives_them_and_new_ones_go_last() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let [a, b, c] = ["Alpha", "Beta", "Gamma"].map(|name| accounts.create(name).unwrap().id);
         assert_eq!(labels(&accounts), ["Alpha", "Beta", "Gamma"]);
         accounts
             .reorder(&[c.clone(), a.clone(), b.clone()])
             .unwrap();
         accounts.create("Aardvark").unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         assert_eq!(labels(&accounts), ["Gamma", "Alpha", "Beta", "Aardvark"]);
 
         // A caller that knows only some accounts moves only those, and a
@@ -585,7 +832,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_an_account_erases_its_sign_in_and_keeps_its_chats() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let account = accounts.create("Work").unwrap();
         let signed_in = stage(&accounts, &account.id, "user-1", "workspace-1");
         accounts.complete_sign_in(&account.id, &signed_in).unwrap();
@@ -607,7 +854,7 @@ mod tests {
         // A provider process that was still stopping can write its sign-in
         // back. The next start clears it and still lists the chats' home.
         std::fs::copy(late.join("auth.json"), home.join("auth.json")).unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         assert!(!home.join("auth.json").exists());
         assert_eq!(accounts.history_homes()[0].0, home);
         assert!(chat.exists());
@@ -616,7 +863,7 @@ mod tests {
     #[test]
     fn account_homes_and_labels_survive_restart_without_sharing_credentials() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let work = accounts.create(" Work ").unwrap();
         let personal = accounts.create("Personal").unwrap();
         assert_eq!(work.label, "Work");
@@ -629,7 +876,7 @@ mod tests {
             assert!(!stage.exists());
         }
 
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let work_home = accounts.resolve(&work.id).unwrap();
         let personal_home = accounts.resolve(&personal.id).unwrap();
         assert_ne!(work_home, personal_home);
@@ -646,17 +893,13 @@ mod tests {
             ])
         );
         let other_machine = tempfile::tempdir().unwrap();
-        assert!(
-            AppAccounts::open(other_machine.path())
-                .resolve(&work.id)
-                .is_err()
-        );
+        assert!(open(other_machine.path()).resolve(&work.id).is_err());
     }
 
     #[test]
     fn reconnect_rejects_another_provider_user_or_workspace_and_keeps_chat_home() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let account = accounts.create("Work").unwrap();
         let first = stage(&accounts, &account.id, "user-1", "workspace-1");
         accounts.complete_sign_in(&account.id, &first).unwrap();
@@ -696,7 +939,7 @@ mod tests {
     #[test]
     fn rejects_foreign_stages_and_unrecognized_or_replaced_credentials() {
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let first = accounts.create("First").unwrap();
         let second = accounts.create("Second").unwrap();
         let stage = stage(&accounts, &first.id, "user-1", "workspace-1");
@@ -726,7 +969,7 @@ mod tests {
         use std::time::{Duration, SystemTime};
 
         let data = tempfile::tempdir().unwrap();
-        let accounts = AppAccounts::open(data.path());
+        let accounts = open(data.path());
         let row = accounts.create("Work").unwrap();
         let completed = stage(&accounts, &row.id, "user-1", "workspace-1");
         accounts.complete_sign_in(&row.id, &completed).unwrap();
@@ -734,11 +977,167 @@ mod tests {
         let unrelated = completed.with_file_name("keep-this");
         std::fs::create_dir(&unrelated).unwrap();
 
-        let reopened = AppAccounts::open(data.path());
+        let reopened = open(data.path());
         assert!(completed.exists());
         reopened.cleanup_stale_sign_ins(SystemTime::now() + Duration::from_secs(3601));
         assert!(!completed.exists());
         assert!(unrelated.exists());
         assert_eq!(reopened.resolve(&row.id).unwrap(), durable);
+    }
+
+    fn begin(accounts: &AppAccounts, id: &str) -> PathBuf {
+        let run = uuid::Uuid::new_v4().to_string();
+        accounts.begin_sign_in(id, &run).unwrap()
+    }
+
+    #[test]
+    fn a_staged_login_is_saved_whole_and_never_mixed_with_the_one_before() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::STAGED);
+        let id = accounts.create("Work").unwrap().id;
+        let place = begin(&accounts, &id);
+        let missing = accounts.finish_sign_in(&id, &place, Ok(())).unwrap_err();
+        assert_eq!(missing, "Fixture didn't save sign-in credentials.");
+        assert!(!place.exists());
+
+        let place = begin(&accounts, &id);
+        fixture::sign_in(&place, Some("one"));
+        std::fs::create_dir(place.join("nested")).unwrap();
+        std::fs::write(place.join(fixture::EXTRA_FILE), "first").unwrap();
+        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        let home = accounts.launch(&id).unwrap().home;
+        assert!(home.starts_with(data.path().join("app-accounts").join(fixture::STAGED)));
+        assert!(home.join("prepared").exists());
+        assert!(home.join(fixture::EXTRA_FILE).exists());
+
+        // Someone else, or a login that names nobody, changes nothing.
+        for who in [Some("two"), None] {
+            let place = begin(&accounts, &id);
+            fixture::sign_in(&place, who);
+            let refused = accounts.finish_sign_in(&id, &place, Ok(())).unwrap_err();
+            assert!(refused.contains("original Fixture account"), "{refused}");
+            assert!(accounts.launch(&id).is_ok());
+            assert!(home.join(fixture::EXTRA_FILE).exists());
+        }
+        let place = begin(&accounts, &id);
+        fixture::sign_in(&place, Some("one"));
+        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        assert!(!home.join(fixture::EXTRA_FILE).exists());
+    }
+
+    #[test]
+    fn a_login_in_place_by_someone_else_disconnects_the_account() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::IN_PLACE);
+        let id = accounts.create("Work").unwrap().id;
+        let home = begin(&accounts, &id);
+        let login = home.join(fixture::LOGIN_FILE);
+
+        // Cancelled, or cut short by a restart: no half login stays.
+        fixture::sign_in(&home, Some("one"));
+        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()));
+        assert_eq!(cancelled.unwrap_err(), "Cancelled.");
+        assert!(!login.exists());
+        fixture::sign_in(&home, Some("one"));
+        let accounts = open_app(data.path(), fixture::IN_PLACE);
+        assert!(!login.exists());
+        assert!(accounts.launch(&id).is_err());
+
+        begin(&accounts, &id);
+        fixture::sign_in(&home, Some("one"));
+        accounts.finish_sign_in(&id, &home, Ok(())).unwrap();
+        // Cancelling a reconnect that changed nothing keeps the account.
+        begin(&accounts, &id);
+        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()));
+        assert!(cancelled.is_err());
+        assert_eq!(accounts.launch(&id).unwrap().home, home);
+
+        // Another person's login is there even if RMA stopped right then.
+        begin(&accounts, &id);
+        fixture::sign_in(&home, Some("two"));
+        let accounts = open_app(data.path(), fixture::IN_PLACE);
+        assert!(accounts.launch(&id).is_err());
+        let refused = accounts.finish_sign_in(&id, &home, Ok(())).unwrap_err();
+        assert!(refused.contains("a different account"), "{refused}");
+        assert!(refused.contains("is disconnected"), "{refused}");
+        assert_eq!(accounts.list().unwrap()[0].status, "disconnected");
+        assert!(!login.exists());
+
+        begin(&accounts, &id);
+        fixture::sign_in(&home, Some("one"));
+        accounts.finish_sign_in(&id, &home, Ok(())).unwrap();
+        assert_eq!(accounts.list().unwrap()[0].status, "ready");
+    }
+
+    #[test]
+    fn an_app_that_names_nobody_still_connects() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::STAGED);
+        let id = accounts.create("Work").unwrap().id;
+        let place = begin(&accounts, &id);
+        fixture::sign_in(&place, None);
+        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        assert!(accounts.launch(&id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_key_account_runs_on_its_own_key_or_not_at_all() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::KEY);
+        let id = accounts.create("Work").unwrap().id;
+        let run = uuid::Uuid::new_v4().to_string();
+        assert!(accounts.begin_sign_in(&id, &run).is_err());
+        let refused = accounts.launch(&id).unwrap_err();
+        assert!(refused.contains("Reconnect the Fixture account"));
+
+        let key = AccountKey::typed("made-up-key", Some("team")).unwrap();
+        assert_eq!(accounts.save_key(&id, &key).unwrap().status, "ready");
+        let launch = open_app(data.path(), fixture::KEY).launch(&id).unwrap();
+        assert!(!format!("{launch:?}").contains("made-up-key"));
+        let (name, secret) = launch.secret.unwrap();
+        assert_eq!(name, "FIXTURE_KEY");
+        assert_eq!(secret.expose_secret(), "made-up-key");
+        assert_eq!(launch.env[1], ("FIXTURE_TEAM".into(), "team".into()));
+
+        accounts.update(&id, None, true).unwrap();
+        assert!(accounts.launch(&id).is_err());
+        accounts.save_key(&id, &key).unwrap();
+        accounts.delete(&id).unwrap();
+        accounts.erase_sign_in(&id).await.unwrap();
+        assert!(accounts.save_key(&id, &key).is_err());
+        let keys = data
+            .path()
+            .join("app-accounts")
+            .join(fixture::KEY)
+            .join("keys");
+        assert_eq!(std::fs::read_dir(keys).unwrap().count(), 0);
+
+        let codex = open(data.path());
+        let id = codex.create("Work").unwrap().id;
+        assert!(codex.save_key(&id, &key).is_err());
+    }
+
+    #[test]
+    fn each_app_has_its_own_accounts() {
+        let data = tempfile::tempdir().unwrap();
+        let stores = Stores::open(data.path());
+        let of = |id: &str| stores.of(apps::adapter(id).unwrap());
+        let codex = of("codex").create("Work").unwrap().id;
+        let other = of(fixture::STAGED).create("Work").unwrap().id;
+        assert!(std::sync::Arc::ptr_eq(&of("codex"), &of("codex")));
+        assert!(stores.has("codex", &codex) && stores.has(fixture::STAGED, &other));
+        assert!(!stores.has("codex", &other) && !stores.has("claude", &codex));
+        assert!(of(fixture::STAGED).launch(&codex).is_err());
+        of("codex").delete(&codex).unwrap();
+        assert!(
+            stores.has("codex", &codex),
+            "a deleted account is still known"
+        );
+        let homes = super::histories(data.path());
+        assert_eq!(homes.len(), 1);
+        assert_eq!(
+            (homes[0].0.as_str(), homes[0].2.as_str()),
+            ("codex", &*codex)
+        );
     }
 }

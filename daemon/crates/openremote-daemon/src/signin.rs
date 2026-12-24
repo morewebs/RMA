@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use openremote_core::fsx::{create_private_dir, write_private};
-use openremote_harness::Resolution;
+use openremote_harness::{AccountLaunch, Resolution};
 use sha2::{Digest as _, Sha256};
 
 const PI_AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -225,13 +225,20 @@ impl SignInRun {
     }
 
     pub fn finish_managed(&self, result: Result<(), String>) {
+        self.finish_account("Codex", result);
+    }
+
+    /// Settles an account's run. The App's words go: they may hold a link or
+    /// a code that is nobody's any more.
+    pub fn finish_account(&self, app: &str, result: Result<(), String>) {
         let mut state = self.state.lock().expect("signin state lock");
         state.lines.clear();
+        state.page = None;
         state.running = false;
         state.done = Some(match result {
             Ok(()) => SignInDone {
                 ok: true,
-                text: "Signed in to Codex.".into(),
+                text: format!("Signed in to {app}."),
             },
             Err(text) => SignInDone { ok: false, text },
         });
@@ -594,6 +601,42 @@ pub async fn spawn_login(
     Ok((run, child))
 }
 
+/// Runs an App's own login command on one added account: started like the
+/// account's chats, so it can only write the login where they read it.
+pub fn spawn_account_login(
+    name: &str,
+    resolution: &Resolution,
+    launch: &AccountLaunch,
+    args: &[String],
+    opens_own_page: bool,
+    pastes_code: bool,
+) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
+    let mut command = match resolution {
+        Resolution::Executable(path) => tokio::process::Command::new(path),
+        Resolution::NodeScript { node, script } => {
+            let mut command = tokio::process::Command::new(node);
+            command.arg(script);
+            command
+        }
+        Resolution::Unavailable => {
+            return Err(format!("{name} is not installed on this machine."));
+        }
+    };
+    command.args(&launch.args).args(args).kill_on_drop(true);
+    let catcher = (!opens_own_page)
+        .then(|| PageCatcher::install(&mut command))
+        .flatten();
+    launch.apply(&mut command);
+    // The page caught returns by itself, so it is the better one to show.
+    let page_wait = (catcher.is_some() && pastes_code).then_some(PAGE_WAIT);
+    let (run, child) = spawn_piped_command(command, page_wait)
+        .map_err(|_| format!("{name} could not start its sign-in command."))?;
+    if let Some(catcher) = catcher {
+        tokio::spawn(catcher.watch(run.clone()));
+    }
+    Ok((run, child))
+}
+
 /// Spawn Freehand's `login --no-browser` command (native or WSL2).
 pub fn spawn_freehand_login(
     target: &crate::freehand::FreehandTarget,
@@ -721,6 +764,69 @@ where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
+    pi_chatgpt_login(
+        authorize_base,
+        token_url,
+        bind_addr,
+        agent_dir,
+        timeout_dur,
+        move |run, result| {
+            let ok = result.is_ok();
+            {
+                let mut s = run.state.lock().expect("signin state lock");
+                s.running = false;
+                s.done = Some(match result {
+                    Ok(()) => SignInDone {
+                        ok: true,
+                        text: "Signed in to Pi Agent with ChatGPT.".to_string(),
+                    },
+                    Err(text) => SignInDone { ok: false, text },
+                });
+            }
+            async move {
+                if ok {
+                    on_settled().await;
+                }
+            }
+        },
+    )
+}
+
+/// The same sign-in for one added account. It writes to `home`, and `finish`
+/// decides what becomes of it.
+pub fn spawn_pi_account_login(
+    home: PathBuf,
+    finish: impl FnOnce(Result<(), String>) -> Result<(), String> + Send + 'static,
+) -> Result<std::sync::Arc<SignInRun>, String> {
+    pi_chatgpt_login(
+        PI_AUTHORIZE_URL,
+        PI_TOKEN_URL,
+        PI_CALLBACK_ADDR.parse().expect("valid callback addr"),
+        home,
+        TIMEOUT,
+        move |run, result| {
+            let result = result.map_err(|error| match error.as_str() {
+                "stopped" => "Sign-in cancelled.".into(),
+                _ => error,
+            });
+            run.finish_account("Pi Agent", finish(result));
+            std::future::ready(())
+        },
+    )
+}
+
+fn pi_chatgpt_login<F, Fut>(
+    authorize_base: &str,
+    token_url: &str,
+    bind_addr: SocketAddr,
+    agent_dir: PathBuf,
+    timeout_dur: Duration,
+    settle: F,
+) -> Result<std::sync::Arc<SignInRun>, String>
+where
+    F: FnOnce(std::sync::Arc<SignInRun>, Result<(), String>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
     let device_id = ensure_pi_device_id(&agent_dir);
     let verifier = random_base64url(32)?;
     let state_token = random_base64url(16)?;
@@ -733,7 +839,7 @@ where
     // Bind loopback callback server before building redirect_uri so test runs
     // on port 0 get their actual ephemeral port. In production on port 1455,
     // if another process holds 1455, keep going using the redirect-URL paste fallback.
-    let (listener, redirect_uri, port_busy_note) = match tokio::net::TcpListener::bind(bind_addr).await {
+    let (listener, redirect_uri, port_busy_note) = match listen(bind_addr) {
         Ok(l) => {
             let port = l
                 .local_addr()
@@ -903,27 +1009,16 @@ where
             let _ = tx.send(());
         }
 
-        let ok = result.is_ok();
-        {
-            let mut s = run_task.state.lock().expect("signin state lock");
-            s.running = false;
-            s.done = Some(match &result {
-                Ok(()) => SignInDone {
-                    ok: true,
-                    text: "Signed in to Pi Agent with ChatGPT.".to_string(),
-                },
-                Err(msg) => SignInDone {
-                    ok: false,
-                    text: msg.clone(),
-                },
-            });
-        }
-        if ok {
-            on_settled().await;
-        }
+        settle(run_task, result).await;
     });
 
     Ok(run)
+}
+
+fn listen(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let listener = std::net::TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
+    tokio::net::TcpListener::from_std(listener)
 }
 
 fn random_base64url(len: usize) -> Result<String, String> {

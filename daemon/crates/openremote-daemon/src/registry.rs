@@ -13,6 +13,7 @@ use openremote_harness::{
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use crate::app_accounts::apps::{self, AccountApp};
 use crate::app_checks::{self, Checks, Found, NODE};
 use crate::plugin_driver::PluginDriver;
 use crate::plugins::HarnessSpec;
@@ -687,6 +688,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         honors: honors(id, version),
         signed_in: None,
         app_accounts_supported: false,
+        app_accounts: None,
         using_api_key: false,
         default_model: None,
         default_effort: None,
@@ -740,6 +742,16 @@ impl HarnessRegistry {
     pub(crate) fn offered_for_test(mut self) -> Self {
         for entry in &mut self.entries {
             entry.harness.available = true;
+        }
+        self.describe_accounts();
+        self
+    }
+
+    /// The same App, run by `program`.
+    #[cfg(test)]
+    pub(crate) fn run_by_for_test(mut self, program: PathBuf) -> Self {
+        for entry in &mut self.entries {
+            entry.backend = Some(Backend::Claude(Resolution::Executable(program.clone())));
         }
         self
     }
@@ -921,6 +933,7 @@ impl HarnessRegistry {
                     honors: plugin_honors(spec),
                     signed_in: answer.signed_in,
                     app_accounts_supported: false,
+                    app_accounts: None,
                     using_api_key: false,
                     default_model: spec.default_model.clone(),
                     default_effort: None,
@@ -981,6 +994,7 @@ impl HarnessRegistry {
                     honors: acp_honors(),
                     signed_in: None,
                     app_accounts_supported: false,
+                    app_accounts: None,
                     using_api_key: false,
                     default_model: None,
                     default_effort: None,
@@ -1004,7 +1018,7 @@ impl HarnessRegistry {
             });
         }
 
-        Self {
+        let mut registry = Self {
             entries,
             overrides: overrides.clone(),
             node_version: node.and_then(|node| node.version),
@@ -1012,7 +1026,35 @@ impl HarnessRegistry {
             accounts_unknown: found.codex.is_available() && codex_accounts.is_none(),
             checks: checks.clone(),
             stamp: 0,
+        };
+        registry.describe_accounts();
+        registry
+    }
+
+    /// Fills in each row's added accounts.
+    fn describe_accounts(&mut self) {
+        for index in 0..self.entries.len() {
+            let harness = &self.entries[index].harness;
+            let described = apps::adapter(&harness.id)
+                .filter(|app| harness.available && apps::is_offered(app.as_ref()))
+                .map(|app| {
+                    let reason = self.no_accounts(app.as_ref(), harness);
+                    // A Codex nobody asked yet is not promised to a console.
+                    let supported =
+                        reason.is_none() && (app.id() != "codex" || harness.app_accounts_supported);
+                    apps::describe(app.as_ref(), supported, reason)
+                });
+            self.entries[index].harness.app_accounts = described;
         }
+    }
+
+    /// Why the installed App cannot have added accounts. A known no only,
+    /// never a not yet.
+    fn no_accounts(&self, app: &dyn AccountApp, harness: &Harness) -> Option<String> {
+        if app.id() == "codex" && !harness.app_accounts_supported && !self.accounts_unknown {
+            return Some("Update Codex to add accounts.".into());
+        }
+        app.unsupported(harness.version.as_deref())
     }
 
     /// Whether this App was never asked about itself: a chat that needs it
@@ -1033,13 +1075,21 @@ impl HarnessRegistry {
                 .all(|e| !e.harness.available || e.harness.version.is_some())
     }
 
-    /// Managed accounts are refused on a known no, never on a not yet.
-    pub(crate) fn may_have_accounts(&self) -> bool {
-        self.entries.iter().any(|e| {
-            e.harness.id == "codex"
-                && e.harness.available
-                && (e.harness.app_accounts_supported || self.accounts_unknown)
-        })
+    /// Whether the App can have added accounts here, or the reason to give.
+    pub(crate) fn may_have_accounts(&self, app: &dyn AccountApp) -> Result<(), String> {
+        let unavailable = "managed accounts are unavailable for this App on this machine";
+        let harness = self
+            .entries
+            .iter()
+            .map(|entry| &entry.harness)
+            .find(|harness| harness.id == app.id() && harness.available)
+            .filter(|_| apps::is_offered(app))
+            .ok_or(unavailable)?;
+        match self.no_accounts(app, harness) {
+            Some(_) if app.id() == "codex" => Err(unavailable.into()),
+            Some(reason) => Err(reason),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn checks(&self) -> &Checks {
@@ -1061,6 +1111,7 @@ impl HarnessRegistry {
         for entry in &mut self.entries {
             if entry.harness.id == id {
                 entry.harness.available = false;
+                entry.harness.app_accounts = None;
                 entry.backend = None;
             }
         }
@@ -1687,5 +1738,42 @@ mod tests {
                 "{refusal}"
             );
         }
+    }
+
+    #[test]
+    fn a_row_says_what_accounts_the_app_can_have_and_an_unproven_app_says_nothing() {
+        use crate::app_accounts::apps::fixture;
+        use openremote_core::model::AccountSignIn;
+
+        let row = |id: &str, version: &str| {
+            let registry = HarnessRegistry::found(id, Some(version)).offered_for_test();
+            let answer = apps::adapter(id).map(|app| registry.may_have_accounts(app.as_ref()));
+            (registry.harnesses().remove(0), answer)
+        };
+        let (key, answer) = row(fixture::KEY, "2.0.0");
+        assert_eq!(answer, Some(Ok(())));
+        assert!(!key.app_accounts_supported, "older consoles read this one");
+        let accounts = key.app_accounts.unwrap();
+        assert!(accounts.supported && !accounts.preview && !accounts.identity_checked);
+        assert_eq!(accounts.sign_in, AccountSignIn::Key);
+        assert_eq!(accounts.key.unwrap().label, "Fixture key");
+
+        let (old, answer) = row(fixture::IN_PLACE, "1.0.0");
+        let accounts = serde_json::to_value(old.app_accounts.unwrap()).unwrap();
+        assert_eq!(accounts["supported"], false);
+        assert_eq!(accounts["reason"], "Update Fixture to 2 or later.");
+        assert_eq!(accounts["sign_in"], "paste");
+        assert!(accounts["key"].is_null());
+        assert!(answer.unwrap().unwrap_err().starts_with("Update Fixture"));
+
+        let (unproven, answer) = row(fixture::UNPROVEN, "2.0.0");
+        assert!(unproven.app_accounts.is_none());
+        assert!(answer.unwrap().unwrap_err().contains("unavailable"));
+        assert!(row("grok", "2.0.0").0.app_accounts.is_none());
+
+        // Codex answers for itself, not by its version.
+        let (codex, answer) = row("codex", "9.9.9");
+        assert!(!codex.app_accounts.unwrap().supported);
+        assert!(answer.unwrap().is_err());
     }
 }

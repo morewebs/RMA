@@ -521,6 +521,7 @@ mod tests {
             honors: Default::default(),
             signed_in: Some(true),
             app_accounts_supported: true,
+            app_accounts: None,
             using_api_key: false,
             default_model: None,
             default_effort: None,
