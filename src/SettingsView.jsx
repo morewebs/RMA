@@ -559,6 +559,9 @@ export default function SettingsView({
   useEscLayer(!embedded && phone && inSection, backToDirectory)
   const [shortcutQuery, setShortcutQuery] = useState('')
   const [flash, setFlash] = useState(null)
+  // Appearance and Sidebar share a page and the save-failed line: it is drawn
+  // under whichever of the two was last in use.
+  const [noteAt, setNoteAt] = useState('appearance')
   // The project waiting on a "remove?" answer. Removing one keeps its chats
   // and never touches the folder, but there is no undo, so the chip arms the
   // row first. row-confirm.js owns the rule (one armed row at a time, no id,
@@ -1209,6 +1212,7 @@ export default function SettingsView({
         <section
           className="stg-section"
           id="stg-appearance"
+          onFocusCapture={() => setNoteAt('appearance')}
           aria-labelledby="stg-title-appearance"
           data-stg="appearance"
           hidden={off('appearance')}
@@ -1261,7 +1265,7 @@ export default function SettingsView({
           {/* The same line as the Startup rows', where a preference's own press
               happens: the storage can refuse a write on this tab too, and a
               sentence on another tab would be no sentence at all. */}
-          {startupNote && (
+          {startupNote && noteAt !== 'sidebar' && (
             <p className="pn-error" role="status">
               {startupNote}
             </p>
@@ -1272,6 +1276,7 @@ export default function SettingsView({
         <section
           className="stg-section"
           id="stg-sidebar"
+          onFocusCapture={() => setNoteAt('sidebar')}
           aria-labelledby="stg-title-sidebar"
           data-stg="sidebar"
           hidden={off('sidebar')}
@@ -1290,7 +1295,7 @@ export default function SettingsView({
             onSidebarToolsChange?.(tools)
             return true
           }} />
-          {startupNote && (
+          {startupNote && noteAt === 'sidebar' && (
             <p className="pn-error" role="status">
               {startupNote}
             </p>
@@ -1540,7 +1545,6 @@ export default function SettingsView({
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
           </header>
-          {machineControl}
           {(!embedded || !off('agents')) && <AgentsSection />}
         </section>
 
@@ -1994,7 +1998,6 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
             <p className="stg-lead">Manage the folders that organize your chats and what happens when chats move.</p>
           </header>
-          {machineControl}
           <div className="pn-list pn-list--tight" data-stg="new-tasks-projects">
               <h3 className="stg-list-heading">Project folders</h3>
               {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
