@@ -1,7 +1,7 @@
 //! Claude Code on a model connection: its own environment variables, for this
 //! process only.
 
-use openremote_core::EndpointAuthKind;
+use openremote_core::{ConnectionModel, EndpointAuthKind};
 use openremote_harness::connection::LaunchParts;
 use openremote_harness::{DriverError, EndpointBinding};
 
@@ -19,14 +19,29 @@ const MODEL_NAMES: [&str; 7] = [
 
 /// Set in the user's shell, these would send the login or headers of another
 /// provider to the server, or go to another provider altogether.
-const NOT_INHERITED: [&str; 6] = [
+const NOT_INHERITED: [&str; 9] = [
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_UNIX_SOCKET",
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
 ];
+
+/// For a model whose server states no size. Claude Code would take such a
+/// model for one of 1M tokens and never compact in time. Few models offered
+/// for coding take less than this.
+const UNKNOWN_CONTEXT: u64 = 128_000;
+
+/// The size Claude Code compacts for. None leaves it to Claude Code, which
+/// knows its own models.
+fn context(model: &ConnectionModel) -> Option<u64> {
+    let own = model.id.to_ascii_lowercase().contains("claude");
+    model.context.or((!own).then_some(UNKNOWN_CONTEXT))
+}
 
 pub(crate) fn apply(endpoint: &EndpointBinding) -> Result<LaunchParts, DriverError> {
     if endpoint.harness != "claude" {
@@ -55,7 +70,7 @@ pub(crate) fn apply(endpoint: &EndpointBinding) -> Result<LaunchParts, DriverErr
         parts
             .env
             .extend(MODEL_NAMES.map(|name| (name, model.id.clone())));
-        if let Some(context) = model.context {
+        if let Some(context) = context(model) {
             parts
                 .env
                 .push(("CLAUDE_CODE_MAX_CONTEXT_TOKENS", context.to_string()));
@@ -99,7 +114,15 @@ mod tests {
             ]
         );
         assert!(parts.env_remove.contains(&"ANTHROPIC_API_KEY"));
-        assert!(parts.env_remove.contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
+        for other in [
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+            "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+            "CLAUDE_CODE_USE_MANTLE",
+        ] {
+            assert!(parts.env_remove.contains(&other), "{other}");
+        }
         assert!(parts.args.is_empty());
     }
 
@@ -147,6 +170,21 @@ mod tests {
         // The user's own Claude names stay theirs on a server that has them.
         let own = apply(&binding("http://h:1", Bearer)).unwrap();
         assert!(value(&own, "ANTHROPIC_DEFAULT_OPUS_MODEL").is_none());
+    }
+
+    #[test]
+    fn a_model_of_unknown_size_is_not_taken_for_a_million_tokens() {
+        let size = |id: &str| {
+            let mut binding = fixture_binding("claude", WireFormat::Messages);
+            let model = binding.model.as_mut().unwrap();
+            model.id = id.into();
+            model.context = None;
+            let parts = apply(&binding).unwrap();
+            value(&parts, "CLAUDE_CODE_MAX_CONTEXT_TOKENS").map(str::to_string)
+        };
+        assert_eq!(size("qwen/coder:7b").as_deref(), Some("128000"));
+        // Claude Code knows the size of a Claude model.
+        assert_eq!(size("anthropic/claude-opus-5-6"), None);
     }
 
     #[test]
