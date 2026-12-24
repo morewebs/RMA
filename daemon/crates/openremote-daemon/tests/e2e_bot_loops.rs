@@ -7,26 +7,125 @@ mod common;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{TestDaemon, call, start_again, start_daemon, until_status, workspace};
+use common::{TestDaemon, call, cloud, start_again, start_daemon, until_status, workspace};
 use openremote_bots::{BriefMode, ConnectorKind, InitiatorKind};
 use openremote_core::{EventPayload, MessageRole, Origin, SessionId};
 use openremote_daemon::bots::{ScheduledTurnRequest, WebhookTurnRequest};
 use serde_json::{Value, json};
 
 async fn make_bot(daemon: &TestDaemon, id: &str) {
-    let body = json!({"id": id, "name": id, "harness_id": "claude"});
+    make_bot_on(daemon, id, "claude").await;
+}
+
+async fn make_bot_on(daemon: &TestDaemon, id: &str, app: &str) {
+    let body = json!({"id": id, "name": id, "harness_id": app});
     let made = call(daemon, "POST", "/bots", Some(body)).await;
     assert_eq!(made.status, 201, "{}", made.raw);
 }
 
 async fn bot_chat(daemon: &TestDaemon, bot: &str, dir: &Path) -> String {
-    let body = json!({"request_id": uuid::Uuid::new_v4(), "harness": "claude",
+    bot_chat_on(daemon, bot, "claude", dir).await
+}
+
+async fn bot_chat_on(daemon: &TestDaemon, bot: &str, app: &str, dir: &Path) -> String {
+    let body = json!({"request_id": uuid::Uuid::new_v4(), "harness": app,
                       "workspace": dir, "bot_id": bot});
     let made = call(daemon, "POST", "/sessions", Some(body)).await;
     assert_eq!(made.status, 201, "{}", made.raw);
     let id = made.body["id"].as_str().unwrap().to_string();
-    until_status(daemon, &id, &["idle"]).await;
+    // Some Apps are at rest only once they had a message.
+    let rest: &[&str] = match app {
+        "claude" => &["idle"],
+        _ => &["idle", "starting"],
+    };
+    until_status(daemon, &id, rest).await;
     id
+}
+
+/// Look at what waits now, not at the next round, and let that end.
+async fn look_now(daemon: &TestDaemon) {
+    daemon.app().bots.settle_waits();
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+}
+
+/// Wait for a message in the chat's queue with these words.
+async fn until_queued(daemon: &TestDaemon, chat: &str, part: &str) -> Value {
+    let mut session = Value::Null;
+    for _ in 0..300 {
+        session = call(daemon, "GET", &format!("/sessions/{chat}"), None)
+            .await
+            .body;
+        if session["queue"].to_string().contains(part) {
+            return session;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never queued {part:?}: {session}");
+}
+
+async fn stop(daemon: &TestDaemon, chat: &str) {
+    act(daemon, chat, "stop").await;
+    until_status(daemon, chat, &["stopped"]).await;
+}
+
+async fn act(daemon: &TestDaemon, chat: &str, what: &str) {
+    let body = json!({"request_id": uuid::Uuid::new_v4()});
+    let done = call(
+        daemon,
+        "POST",
+        &format!("/sessions/{chat}/{what}"),
+        Some(body),
+    )
+    .await;
+    assert!(done.status < 300, "{}", done.raw);
+}
+
+fn release(dir: &Path) {
+    std::fs::write(dir.join("fixture-release"), "").unwrap();
+}
+
+fn be_careful(daemon: &TestDaemon) {
+    let careful = openremote_bots::ApprovalPreferences {
+        extra_vigilant: true,
+        reviewer_guidance: None,
+    };
+    let policy = &daemon.app().bots.policy;
+    policy.update_preferences(careful).unwrap();
+}
+
+async fn decide(daemon: &TestDaemon, asked: &Value, decision: &str) {
+    let id = asked["approval_id"].as_str().unwrap();
+    let body = json!({"decision": decision});
+    let decided = call(
+        daemon,
+        "POST",
+        &format!("/approvals/{id}/decide"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(decided.body["tells_chat"], true, "{}", decided.raw);
+}
+
+/// Two bots, the first of which may hand work to the second, and the folder
+/// the second works in.
+async fn a_bot_and_its_scout(daemon: &TestDaemon, scenario: &str) -> std::path::PathBuf {
+    make_bot(daemon, "ops-bot").await;
+    make_bot(daemon, "scout-bot").await;
+    let grant = json!({"delegation_bot_ids": ["scout-bot"]});
+    let granted = call(daemon, "PUT", "/bots/ops-bot/delegation", Some(grant)).await;
+    assert_eq!(granted.status, 200, "{}", granted.raw);
+    let scout = daemon.app().bots.store.load_bot("scout-bot").unwrap();
+    std::fs::create_dir_all(&scout.workspace_dir).unwrap();
+    std::fs::write(scout.workspace_dir.join("fixture-scenario"), scenario).unwrap();
+    scout.workspace_dir
+}
+
+/// Hand work to the scout; the chat that does it.
+async fn hand_on(daemon: &TestDaemon, chat: &str, item: &str) -> String {
+    let work = json!({"target_bot_id": "scout-bot", "item_id": item, "message": "Look at it"});
+    let sent = tool(daemon, chat, "message_bot", work).await;
+    assert_eq!(sent["dispatched"], true, "{sent}");
+    sent["session_id"].as_str().unwrap().to_string()
 }
 
 async fn say(daemon: &TestDaemon, chat: &str, text: &str) {
@@ -211,12 +310,7 @@ async fn a_decision_on_a_call_reaches_the_chat_that_made_it() {
     assert!(argv.contains("mcp__openremote__artifact_read"), "{argv}");
     assert!(!argv.contains("mcp__openremote__artifact_edit"), "{argv}");
 
-    let careful = openremote_bots::ApprovalPreferences {
-        extra_vigilant: true,
-        reviewer_guidance: None,
-    };
-    let policy = &daemon.app().bots.policy;
-    policy.update_preferences(careful).unwrap();
+    be_careful(&daemon);
 
     for (entry, decision, said) in [
         ("- one", "allow_once", "The owner allowed your call"),
@@ -425,4 +519,352 @@ async fn a_webhook_is_delivered_whether_or_not_its_body_can_be_saved() {
     let chat = bridge.trigger_webhook_turn(request("d-2")).await.unwrap();
     let (text, _) = until_heard(&daemon, &chat, "red").await;
     assert!(!text.contains("The full body"), "{text}");
+}
+
+/// A chat's App can be gone by the time the answer comes. The turn opened for
+/// it fails, and the answer is brought again, without saying it twice.
+#[tokio::test]
+async fn an_answer_the_app_never_took_is_brought_again() {
+    let daemon = start_daemon(&[]).await;
+    // This App runs once per message, in the chat's folder: without that
+    // folder it cannot start.
+    let root = workspace(None);
+    let ws = root.path().join("work");
+    std::fs::create_dir_all(&ws).unwrap();
+    make_bot_on(&daemon, "ops-bot", "agy").await;
+    let chat = bot_chat_on(&daemon, "ops-bot", "agy", &ws).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let question = ask(&daemon, &chat, "Which region?").await;
+
+    let mut gone = false;
+    for _ in 0..50 {
+        // Windows keeps the folder while the last run still ends.
+        gone = std::fs::remove_dir_all(&ws).is_ok() || !ws.exists();
+        if gone {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone);
+    assert_eq!(
+        answer(&daemon, "ops-bot", &question, "Frankfurt").await,
+        200
+    );
+    until_heard(&daemon, &chat, "Frankfurt").await;
+    until_status(&daemon, &chat, &["failed"]).await;
+    let waits = std::fs::read_to_string(daemon.data_dir().join("bot-loops.json")).unwrap();
+    assert!(waits.contains(&question), "it is still owed: {waits}");
+
+    std::fs::create_dir_all(&ws).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    look_now(&daemon).await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let runs = std::fs::read_to_string(ws.join("fixture-agy-runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "the App has it now");
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "Frankfurt"), 1);
+    let runs = std::fs::read_to_string(ws.join("fixture-agy-runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "and only once");
+}
+
+#[tokio::test]
+async fn an_answer_in_the_queue_outlives_a_restart() {
+    let mut daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let question = ask(&daemon, &chat, "Which one?").await;
+    assert_eq!(
+        answer(&daemon, "ops-bot", &question, "The blue one").await,
+        200
+    );
+    until_queued(&daemon, &chat, "The blue one").await;
+    daemon.app().supervisor.shutdown_all().await;
+    assert_eq!(count(&daemon, &chat, "The blue one"), 0);
+
+    release(ws.path());
+    daemon = start_again(&daemon).await;
+    until_heard(&daemon, &chat, "The blue one").await;
+    let session = until_status(&daemon, &chat, &["idle"]).await;
+    assert!(!session["queue"].to_string().contains("The blue one"));
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The blue one"), 1);
+}
+
+/// A stop after the answer was queued is the owner's last word: the answer
+/// waits until they go on with the chat.
+#[tokio::test]
+async fn a_queued_answer_does_not_start_a_chat_the_owner_stopped() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let question = ask(&daemon, &chat, "Which one?").await;
+    assert_eq!(
+        answer(&daemon, "ops-bot", &question, "The blue one").await,
+        200
+    );
+    until_queued(&daemon, &chat, "The blue one").await;
+    stop(&daemon, &chat).await;
+    look_now(&daemon).await;
+    let session = until_queued(&daemon, &chat, "The blue one").await;
+    assert_eq!(session["status"], "stopped");
+
+    release(ws.path());
+    act(&daemon, &chat, "resume").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    until_heard(&daemon, &chat, "The blue one").await;
+    assert_eq!(count(&daemon, &chat, "The blue one"), 1);
+}
+
+#[tokio::test]
+async fn an_answer_the_owner_took_out_of_the_queue_stays_out() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let question = ask(&daemon, &chat, "Which one?").await;
+    assert_eq!(
+        answer(&daemon, "ops-bot", &question, "The blue one").await,
+        200
+    );
+    let session = until_queued(&daemon, &chat, "The blue one").await;
+    let item = session["queue"][0]["id"].as_str().unwrap();
+    act(&daemon, &chat, &format!("queue/{item}/remove")).await;
+    look_now(&daemon).await;
+    release(ws.path());
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The blue one"), 0);
+    let waits = std::fs::read_to_string(daemon.data_dir().join("bot-loops.json")).unwrap();
+    assert!(!waits.contains(&question), "nothing is owed: {waits}");
+}
+
+/// The owner said yes for the whole chat while the bot was at work, and the
+/// bot made the call again in the same turn. It is not told to make it once
+/// more.
+#[tokio::test]
+async fn a_call_that_has_run_meanwhile_is_not_asked_for_again() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("hold"));
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    be_careful(&daemon);
+    say(&daemon, &chat, "start").await;
+    until_status(&daemon, &chat, &["working"]).await;
+    let arguments = json!({"entry": "- one"});
+    let asked = tool(&daemon, &chat, "bot_memory_append", arguments.clone()).await;
+    decide(&daemon, &asked, "allow_conversation").await;
+    until_queued(&daemon, &chat, "The owner allowed your call").await;
+    let ran = tool(&daemon, &chat, "bot_memory_append", arguments).await;
+    assert_eq!(ran["ok"], true, "{ran}");
+    release(ws.path());
+    let session = until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "The owner allowed your call"), 0);
+    let now = call(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+    let queue = now.body["queue"].as_array().cloned().unwrap_or_default();
+    assert!(queue.is_empty(), "{session}");
+}
+
+/// Saying no starts nothing.
+#[tokio::test]
+async fn a_refusal_leaves_a_stopped_chat_stopped() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    make_bot(&daemon, "ops-bot").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    be_careful(&daemon);
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let asked = tool(
+        &daemon,
+        &chat,
+        "bot_memory_append",
+        json!({"entry": "- one"}),
+    )
+    .await;
+    stop(&daemon, &chat).await;
+    decide(&daemon, &asked, "deny").await;
+    until_queued(&daemon, &chat, "The owner refused your call").await;
+    look_now(&daemon).await;
+    let session = until_queued(&daemon, &chat, "The owner refused your call").await;
+    assert_eq!(session["status"], "stopped");
+    assert_eq!(count(&daemon, &chat, "The owner refused your call"), 0);
+}
+
+/// The chat had ended its turn when the owner stopped it: a result is not a
+/// reason to start it again.
+#[tokio::test]
+async fn a_result_waits_in_a_chat_the_owner_stopped_at_rest() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    hand_on(&daemon, &chat, "pr-1").await;
+    stop(&daemon, &chat).await;
+    release(&scout);
+    until_queued(&daemon, &chat, "pr-1").await;
+    look_now(&daemon).await;
+    let session = until_queued(&daemon, &chat, "pr-1").await;
+    assert_eq!(session["status"], "stopped");
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 0);
+
+    act(&daemon, &chat, "resume").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    look_now(&daemon).await;
+    until_heard(&daemon, &chat, "\"pr-1\"").await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+}
+
+/// A bot that ends its turn to wait for the owner has not done its work yet.
+#[tokio::test]
+async fn work_that_waits_for_the_owner_is_reported_when_it_is_done() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    let worker = hand_on(&daemon, &chat, "pr-1").await;
+    until_status(&daemon, &worker, &["working"]).await;
+    let question = ask(&daemon, &worker, "Which region?").await;
+    release(&scout);
+    until_status(&daemon, &worker, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 0, "it only waits");
+
+    assert_eq!(
+        answer(&daemon, "scout-bot", &question, "Frankfurt").await,
+        200
+    );
+    until_heard(&daemon, &worker, "Frankfurt").await;
+    let (text, _) = until_heard(&daemon, &chat, "\"pr-1\"").await;
+    assert!(text.contains("it finished."), "{text}");
+    assert!(text.contains("Frankfurt"), "the last turn's words: {text}");
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 1);
+}
+
+/// The same, when the owner has nothing to say to it.
+#[tokio::test]
+async fn work_whose_question_is_dismissed_ends_where_it_was() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let scout = a_bot_and_its_scout(&daemon, "hold").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    let worker = hand_on(&daemon, &chat, "pr-1").await;
+    until_status(&daemon, &worker, &["working"]).await;
+    let question = ask(&daemon, &worker, "Which region?").await;
+    release(&scout);
+    until_status(&daemon, &worker, &["idle"]).await;
+    look_now(&daemon).await;
+    assert_eq!(count(&daemon, &chat, "\"pr-1\""), 0);
+    let path = format!("/bots/scout-bot/questions/{question}/dismiss");
+    assert_eq!(call(&daemon, "POST", &path, None).await.status, 200);
+    let (text, _) = until_heard(&daemon, &chat, "\"pr-1\"").await;
+    assert!(text.contains("it finished."), "{text}");
+}
+
+/// Results start turns, and turns hand on work. Without a person that comes
+/// to an end.
+#[tokio::test]
+async fn two_bots_cannot_answer_each_other_forever() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    a_bot_and_its_scout(&daemon, "plain").await;
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    for item in ["pr-1", "pr-2", "pr-3"] {
+        hand_on(&daemon, &chat, item).await;
+        until_heard(&daemon, &chat, &format!("\"{item}\"")).await;
+        until_status(&daemon, &chat, &["idle"]).await;
+    }
+    let work = json!({"target_bot_id": "scout-bot", "item_id": "pr-4", "message": "Again"});
+    let refused = tool_answer(&daemon, &chat, "message_bot", work).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+
+    say(&daemon, &chat, "Go on, please").await;
+    until_heard(&daemon, &chat, "Go on, please").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    hand_on(&daemon, &chat, "pr-5").await;
+}
+
+/// Another of the user's devices may answer a bot, as the owner does. It does
+/// not learn which private chat asked.
+#[tokio::test]
+async fn a_peer_answers_a_private_chat_without_learning_its_id() {
+    use openremote_cloud::rpc::Request;
+    let account = fake_cloud::FakeCloud::start().await;
+    let (desk, _) = cloud::device(&account, "desk").await;
+    let (machine, machine_id) = cloud::device(&account, "box").await;
+    cloud::make_machine(&desk, &machine, &machine_id).await;
+    cloud::until("the desk sees the machine online", || {
+        cloud::sees(&desk, &machine_id, "online", json!(true))
+    })
+    .await;
+    let ws = workspace(None);
+    make_bot(&machine, "ops-bot").await;
+    let chat = bot_chat(&machine, "ops-bot", ws.path()).await;
+    let question = ask(&machine, &chat, "Which region?").await;
+    be_careful(&machine);
+    let asked = tool(
+        &machine,
+        &chat,
+        "bot_memory_append",
+        json!({"entry": "- one"}),
+    )
+    .await;
+
+    let mesh = desk.app().cloud.mesh().expect("the desk is on the mesh");
+    let peer = openremote_core::DeviceId::parse(&machine_id).unwrap();
+    let request = async |method: &str, path: String, body: Value| {
+        let request = Request {
+            method: method.into(),
+            path,
+            content_type: Some("application/json".into()),
+            body: match body {
+                Value::Null => Vec::new(),
+                body => body.to_string().into_bytes(),
+            },
+        };
+        let answer = mesh
+            .request(peer, request, Duration::from_secs(10))
+            .await
+            .expect("the machine answers");
+        (answer.status, String::from_utf8(answer.body).unwrap())
+    };
+    let prompt = json!({"request_id": uuid::Uuid::new_v4(), "text": "hi"});
+    let (status, _) = request("POST", format!("/sessions/{chat}/prompts"), prompt).await;
+    assert_eq!(status, 404, "the chat is private");
+
+    for path in ["/bots/ops-bot/questions", "/bots/attention", "/approvals"] {
+        let (status, body) = request("GET", path.into(), Value::Null).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(body.contains("\"id\""), "{path} lists something: {body}");
+        assert!(!body.contains(&chat), "{path} names the chat: {body}");
+        let own = call(&machine, "GET", path, None).await;
+        assert!(own.raw.contains(&chat), "the console reads it: {}", own.raw);
+    }
+    let path = format!("/bots/ops-bot/questions/{question}/respond");
+    let (status, body) = request("POST", path, json!({"reply": "Frankfurt"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(&chat), "{body}");
+    until_heard(&machine, &chat, "Frankfurt").await;
+    let id = asked["approval_id"].as_str().unwrap();
+    let deny = json!({"decision": "deny"});
+    let (status, body) = request("POST", format!("/approvals/{id}/decide"), deny).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(&chat), "{body}");
+    until_heard(&machine, &chat, "The owner refused your call").await;
 }

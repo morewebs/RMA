@@ -11,6 +11,10 @@ struct Desk {
     answers: Mutex<Option<String>>,
     /// The parts it heard had reached the agent.
     reached: Mutex<Vec<&'static str>>,
+    /// The parts it heard had not.
+    lost: Mutex<Vec<&'static str>>,
+    /// The messages owed that have lost their point.
+    pointless: Mutex<Vec<String>>,
 }
 
 impl Sources for Desk {
@@ -27,6 +31,14 @@ impl Sources for Desk {
 
     fn delivered(&self, _: &SessionId, kind: &Kind, _: &Value) {
         self.reached.lock().unwrap().push(kind.name().0);
+    }
+
+    fn undelivered(&self, _: &SessionId, kind: &Kind) {
+        self.lost.lock().unwrap().push(kind.name().0);
+    }
+
+    fn still_owed(&self, key: &str) -> bool {
+        !self.pointless.lock().unwrap().iter().any(|k| k == key)
     }
 }
 
@@ -157,6 +169,54 @@ fn late_answers_come_with_a_brief() {
     assert_eq!(chat.send("more"), lost.text, "the first never arrived");
     let reached = chat.desk.reached.lock().unwrap().clone();
     assert_eq!(reached, ["bot_brief", "bot_answers", "browser_tabs"]);
+}
+
+/// Whoever wrote a part hears once what became of the message with it.
+#[test]
+fn a_writer_hears_that_its_part_did_not_arrive() {
+    let chat = fixture();
+    let lost = || std::mem::take(&mut *chat.desk.lost.lock().unwrap());
+    drop(chat.compose("hi"));
+    assert_eq!(lost(), ["bot_brief", "browser_tabs"]);
+    chat.send("hi");
+    assert!(lost().is_empty());
+    drop(chat.compose("nothing new in it"));
+    assert!(lost().is_empty());
+}
+
+#[test]
+fn what_a_chat_is_owed_is_known_again_after_a_restart() {
+    let mut chat = fixture();
+    let id = chat.id;
+    assert!(!chat.ledger.owe(&id, "q@1", "the answer").arrived);
+    chat.ledger.owe(&id, "q@2", "another");
+    chat.ledger.owed_arrived(&id, "something else");
+    chat.ledger.owed_arrived(&id, "the answer");
+    chat.ledger.owed_removed(&id, "another");
+    chat.ledger.set_stopped(&id, true);
+    chat.restart();
+    // What it is called with later does not change what it is.
+    let first = chat.ledger.owe(&id, "q@1", "in other words");
+    assert!(first.arrived && first.is("the answer"));
+    let second = chat.ledger.owed(&id, "q@2").unwrap();
+    assert!(second.removed && !second.arrived);
+    assert!(chat.ledger.is_stopped(&id));
+    let kept = std::fs::read_to_string(chat.file()).unwrap();
+    assert!(!kept.contains("the answer"), "no text is kept: {kept}");
+    chat.ledger.settled(&id, "q@1");
+    assert!(chat.ledger.owed(&id, "q@1").is_none());
+}
+
+#[test]
+fn a_message_loses_its_point_only_while_it_waits() {
+    let chat = fixture();
+    chat.ledger.owe(&chat.id, "a@1", "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
+    chat.desk.pointless.lock().unwrap().push("a@1".into());
+    assert!(chat.ledger.is_pointless(&chat.id, "make it again"));
+    assert!(!chat.ledger.is_pointless(&chat.id, "the user's own words"));
+    chat.ledger.owed_arrived(&chat.id, "make it again");
+    assert!(!chat.ledger.is_pointless(&chat.id, "make it again"));
 }
 
 const FULL: &str = "BRIEF\n\nhi\n\nTABS";

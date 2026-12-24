@@ -938,6 +938,16 @@ pub async fn dispatch_tool_async(
                 Some(handed) => (handed.hops, parsed.chain),
                 None => (0, parsed.chain),
             };
+            // Work done on another bot's result is as far down the line as
+            // that bot was, until a person writes. Two bots that answer each
+            // other come to an end that way.
+            let bridge = state.runtime_bridge();
+            let heard = match (&bridge, &parent) {
+                (Some(bridge), Some(chat)) => bridge.heard_since_a_person(chat),
+                _ => Vec::new(),
+            };
+            let heard = heard.iter().filter_map(|from| state.loops.hops(from));
+            let hops = heard.map(|from| from.hops).fold(hops, u8::max);
             let envelope = build_handoff_envelope(
                 &config.handle,
                 &target.handle,
@@ -947,7 +957,7 @@ pub async fn dispatch_tool_async(
                 &chain,
             )?;
 
-            if let Some(bridge) = state.runtime_bridge() {
+            if let Some(bridge) = bridge {
                 let req = HandoffDispatchRequest {
                     source_bot_id: ctx.bot_id.clone(),
                     target_bot_id: target.id.clone(),

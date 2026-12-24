@@ -238,8 +238,19 @@ that asked, queued when that chat is busy (`bots/loops.rs`, `bots/settle.rs`):
 the owner's answer to a question, with the question cut to 200 characters; the
 owner's decision on a call, a few sentences; and the result of work handed to
 another bot, its last message, capped at 4,000 characters like a worker's
-report. An answer whose chat is gone goes with the brief of the bot's next chat
-instead, in `<rma-owner-answers>`, to one chat only.
+report. When the work failed, the reason comes first inside the same
+`<handoff-result>` wrapper: it can be a provider's words. An answer whose chat is
+gone goes with the brief of the bot's next chat instead, in
+`<rma-owner-answers>`, to one chat only.
+
+A message counts as told once the App took it (`supervisor/tell.rs`,
+`ledger/owed.rs`); until then it is tried again, at most three times, and then
+waits in the chat's queue. A decision is dropped from the queue when its call has
+run meanwhile. Work handed on is reported by the first turn that does not end
+only to wait for an answer, a decision or a result. A refusal never starts a
+stopped chat, and a result never starts one somebody stopped. A handoff made on
+another bot's result counts from that bot's place in the line, so two bots reach
+the limit of three hops unless a person writes in between.
 
 **Bot tools answer briefly.** A question returns its id, a write to an artifact
 its id, kind, title and version. `artifact_read` gives at most 32,000 characters

@@ -10,7 +10,7 @@ use openremote_core::{Event, Origin, SessionId, TurnOutcome};
 use super::BotActivityEntry;
 use super::loops::{self, CUT_SHORT_MS, End, LateAnswer, Now, On, Wait};
 use crate::app::App;
-use crate::supervisor::Told;
+use crate::supervisor::{Message, Told, Wake};
 
 /// The first look after a start, once the app is up, and the ones after it.
 const FIRST: Duration = Duration::from_secs(2);
@@ -50,7 +50,7 @@ fn turn_ended(app: &Weak<App>, chat: SessionId, outcome: TurnOutcome) {
             tokio::time::sleep(Duration::from_millis(grace)).await;
         }
         if let Some(app) = app.upgrade() {
-            app.settle_worker(&chat).await;
+            app.settle_chat(&chat, outcome).await;
         }
     });
 }
@@ -63,11 +63,22 @@ impl App {
         }
     }
 
-    /// Deal with what waits for this chat's turn.
-    pub(crate) async fn settle_worker(self: &Arc<Self>, chat: &SessionId) {
-        for wait in self.bots.loops.waits() {
-            if wait.worker().as_ref() == Some(chat) {
-                self.settle(&wait).await;
+    /// Deal with what waits for this chat, now that its turn has ended. What
+    /// the chat itself is owed comes first: until that is done, the work it
+    /// was handed goes on. After a turn that broke or was cut short, what it
+    /// is owed waits for the next round: tries at once would all fail alike.
+    async fn settle_chat(self: &Arc<Self>, chat: &SessionId, outcome: TurnOutcome) {
+        let goes_on = outcome == TurnOutcome::Completed;
+        let (owed, rest): (Vec<_>, Vec<_>) = self
+            .bots
+            .loops
+            .waits()
+            .into_iter()
+            .partition(|wait| wait.chat.as_ref() == Some(chat));
+        for wait in owed.iter().chain(&rest) {
+            let owed = goes_on && wait.chat.as_ref() == Some(chat);
+            if owed || wait.worker().as_ref() == Some(chat) {
+                self.settle(wait).await;
             }
         }
     }
@@ -86,15 +97,42 @@ impl App {
                 worker,
                 target_bot_id,
                 item_id,
+                after,
             } => {
-                self.settle_handoff(wait, worker, target_bot_id, item_id)
+                self.settle_handoff(wait, worker, target_bot_id, item_id, *after)
                     .await
             }
             On::Upkeep { worker } => self.settle_upkeep(wait, worker),
         };
         if over {
             self.bots.loops.done(wait);
+            // While the wait is still on disk, so is what became of it.
+            if let Some(chat) = &wait.chat {
+                if !self.bots.loops.waits().contains(wait) {
+                    self.supervisor.ledger().settled(chat, &wait.key());
+                }
+            }
         }
+    }
+
+    async fn tell(
+        self: &Arc<Self>,
+        wait: &Wait,
+        text: &str,
+        origin: Option<&Origin>,
+        wake: Wake,
+    ) -> Told {
+        let Some(chat) = &wait.chat else {
+            return Told::Gone;
+        };
+        let message = Message {
+            key: &wait.key(),
+            text,
+            origin,
+            since: wait.since,
+            wake,
+        };
+        self.supervisor.tell_chat(chat, &message).await
     }
 
     async fn settle_answer(self: &Arc<Self>, wait: &Wait) -> bool {
@@ -116,18 +154,16 @@ impl App {
             _ => return true,
         }
         let text = loops::answer_text(question);
-        let told = match &wait.chat {
-            Some(chat) => {
-                self.supervisor
-                    .tell_chat(chat, &text, None, wait.since, true)
-                    .await
-            }
-            None => Told::Gone,
-        };
-        match told {
+        match self.tell(wait, &text, None, Wake::Owner).await {
             Told::There => {
                 self.note(&wait.bot_id, "question.answer_delivered", || {
                     format!("Told the chat that asked the answer to {}", wait.id)
+                });
+                true
+            }
+            Told::Removed => {
+                self.note(&wait.bot_id, "question.answer_removed", || {
+                    format!("The answer to {} was taken out of the queue", wait.id)
                 });
                 true
             }
@@ -145,7 +181,7 @@ impl App {
                 }
                 kept.is_ok()
             }
-            Told::Later(_) => false,
+            Told::Queued | Told::Later(_) => false,
         }
     }
 
@@ -161,14 +197,22 @@ impl App {
         if approval.status == "pending" {
             return false;
         }
-        let (Some(text), Some(chat)) = (loops::decision_text(&approval), &wait.chat) else {
+        let Some(text) = loops::decision_text(&approval) else {
+            // The call has run meanwhile: what waits in the queue would have
+            // it made again.
+            if let Some(chat) = &wait.chat {
+                self.supervisor.withdraw(chat, &wait.key()).await;
+            }
             return true;
         };
-        let told = self
-            .supervisor
-            .tell_chat(chat, &text, None, wait.since, true)
-            .await;
-        !matches!(told, Told::Later(_))
+        let wake = match approval.status.as_str() {
+            "allowed" => Wake::Owner,
+            // Saying no is no reason to set a chat to work.
+            "denied" => Wake::Never,
+            _ => Wake::News,
+        };
+        let told = self.tell(wait, &text, None, wake).await;
+        !matches!(told, Told::Queued | Told::Later(_))
     }
 
     async fn settle_handoff(
@@ -177,9 +221,23 @@ impl App {
         worker: &SessionId,
         target_bot_id: &str,
         item_id: &str,
+        after: Option<u64>,
     ) -> bool {
-        let (end, said) = match self.work_of(worker) {
+        // Asked before the chat is looked at: what is brought to it opens its
+        // turn before it is no longer waited for.
+        let waits = self.waits_for_something(target_bot_id, worker);
+        let (end, said) = match self.work_of(worker, after) {
             Work::GoesOn => return false,
+            Work::Ended(End::Finished { turn }, _) if waits => {
+                if after != Some(turn) {
+                    let mut further = wait.clone();
+                    if let On::Handoff { after, .. } = &mut further.on {
+                        *after = Some(turn);
+                    }
+                    self.bots.loops.replace(wait, further);
+                }
+                return false;
+            }
             Work::Gone => (None, String::new()),
             Work::Ended(end, events) => {
                 // The last message is the answer; the ones before it say
@@ -193,25 +251,19 @@ impl App {
             Err(_) => target_bot_id.to_string(),
         };
         let text = loops::result_text(&handle, item_id, worker, end.as_ref(), &said);
-        let told = match &wait.chat {
-            Some(chat) => {
-                let origin = Origin {
-                    kind: "agent".into(),
-                    chat: *worker,
-                    title: format!("@{handle}"),
-                    report: false,
-                    note: false,
-                };
-                // A chat somebody stopped is not started again for this.
-                let wake = self.supervisor.rested(chat);
-                self.supervisor
-                    .tell_chat(chat, &text, Some(&origin), wait.since, wake)
-                    .await
-            }
-            None => Told::Gone,
+        let origin = Origin {
+            kind: "agent".into(),
+            chat: *worker,
+            title: format!("@{handle}"),
+            report: false,
+            note: false,
         };
+        let told = self.tell(wait, &text, Some(&origin), Wake::News).await;
         let summary = match told {
-            Told::Later(_) => return false,
+            Told::Queued | Told::Later(_) => return false,
+            Told::Removed => {
+                format!("The result of '{item_id}' (session {worker}) was taken out of the queue")
+            }
             Told::There => format!("@{handle} is done with '{item_id}' (session {worker})"),
             Told::Gone => format!(
                 "@{handle} is done with '{item_id}' (session {worker}); the chat that asked is gone"
@@ -224,7 +276,7 @@ impl App {
 
     /// Save the memory an upkeep turn wrote.
     fn settle_upkeep(&self, wait: &Wait, worker: &SessionId) -> bool {
-        let (action, summary) = match self.work_of(worker) {
+        let (action, summary) = match self.work_of(worker, None) {
             Work::GoesOn => return false,
             Work::Ended(End::Finished { turn }, events) => {
                 let reply = loops::said_in(&events, turn).join("\n\n");
@@ -264,7 +316,54 @@ impl App {
             .record_activity(&BotActivityEntry::new(bot_id, action, summary()));
     }
 
-    fn work_of(&self, worker: &SessionId) -> Work {
+    /// Whether a bot's chat waits for something RMA will bring it: an answer,
+    /// a decision on a call, the result of work it handed on.
+    fn waits_for_something(&self, bot_id: &str, chat: &SessionId) -> bool {
+        let id = chat.to_string();
+        // In this order: what is answered is among the waits before it is no
+        // longer open.
+        let questions = self.bots.list_open_questions(bot_id).unwrap_or_default();
+        if questions
+            .iter()
+            .any(|q| q.session_id.as_deref() == Some(&*id))
+        {
+            return true;
+        }
+        let approvals = self.bots.policy.list_pending_approvals(Some(bot_id));
+        let approvals = approvals.unwrap_or_default();
+        if approvals
+            .iter()
+            .any(|a| a.session_id == id && a.arguments_sha256.is_some())
+        {
+            return true;
+        }
+        let waits = self.bots.loops.waits();
+        waits
+            .iter()
+            .any(|wait| wait.chat.as_ref() == Some(chat) && !self.is_held(wait, chat))
+    }
+
+    /// Whether what a chat is owed lies in the queue of a chat that is down
+    /// and that RMA will not start for it. Only the user moves it then.
+    fn is_held(&self, wait: &Wait, chat: &SessionId) -> bool {
+        let ledger = self.supervisor.ledger();
+        let queued = ledger.owed(chat, &wait.key()).is_some_and(|o| o.waited);
+        let down = self
+            .supervisor
+            .session(chat)
+            .is_ok_and(|s| !s.status.is_alive());
+        let wakes = match wait.on {
+            On::Answer => true,
+            On::Approval => {
+                let approval = self.bots.policy.approval(&wait.id);
+                approval.is_ok_and(|a| a.is_some_and(|a| a.status == "allowed"))
+            }
+            On::Handoff { .. } | On::Upkeep { .. } => false,
+        };
+        queued && down && (ledger.is_stopped(chat) || !wakes)
+    }
+
+    fn work_of(&self, worker: &SessionId, after: Option<u64>) -> Work {
         // Asked first: a message on its way while the rest is read makes the
         // chat look busy, never at rest.
         let steered = self.supervisor.steer_waits(worker);
@@ -280,7 +379,7 @@ impl App {
             at: now_ms(),
         };
         let events = self.supervisor.turn_events(worker);
-        match loops::end_of_work(&events, now) {
+        match loops::end_after(&events, after, now) {
             Some(end) => Work::Ended(end, events),
             None => Work::GoesOn,
         }

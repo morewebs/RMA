@@ -194,6 +194,12 @@ pub trait BotRuntimeBridge: Send + Sync {
     /// Something a bot waits for may have come (`loops.rs`): look now, not
     /// at the next round. Returns at once.
     fn settle_waits(&self) {}
+
+    /// The chats whose agents have sent this one something since a person
+    /// last did.
+    fn heard_since_a_person(&self, _chat: &SessionId) -> Vec<SessionId> {
+        Vec::new()
+    }
 }
 
 // ---- Teach-a-Bot Recordings & Local Automatic Learning Store ----
@@ -727,7 +733,9 @@ impl BotsState {
         Ok(updated)
     }
 
-    /// Marks question `qid` on `bot_id` as `"dismissed"`.
+    /// Marks question `qid` on `bot_id` as `"dismissed"`. An answer that is
+    /// on its way to the chat that asked stands: the question is returned as
+    /// it is.
     pub fn dismiss_question(&self, bot_id: &str, qid: &str) -> Result<BotQuestion, BotError> {
         let dir = self.existing_bot_dir(bot_id)?;
         let path = dir.join(QUESTIONS_JSON);
@@ -737,6 +745,9 @@ impl BotsState {
             .iter_mut()
             .find(|q| q.id == qid)
             .ok_or_else(|| BotError::NotFound(format!("question '{qid}'")))?;
+        if target.session_id.is_some() && target.status == "answered" {
+            return Ok(target.clone());
+        }
         target.status = "dismissed".to_string();
         let updated = target.clone();
         write_json_private(&path, &items)?;

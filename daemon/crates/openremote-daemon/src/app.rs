@@ -143,6 +143,27 @@ impl Sources for ChatSources {
             _ => {}
         }
     }
+
+    fn undelivered(&self, id: &SessionId, kind: &Kind) {
+        if let (Kind::BotAnswers, Some(app)) = (kind, self.0.upgrade()) {
+            app.bots.loops.release_late(id);
+        }
+    }
+
+    /// A decision on a call has no point once the call has run, or once the
+    /// owner has decided otherwise.
+    fn still_owed(&self, key: &str) -> bool {
+        let (Some(app), Some((id, since))) = (self.0.upgrade(), key.rsplit_once('@')) else {
+            return true;
+        };
+        let Ok(Some(approval)) = app.bots.policy.approval(id) else {
+            return true;
+        };
+        let outdated = since
+            .parse()
+            .is_ok_and(|since| app.bots.loops.is_outdated(id, since));
+        !outdated && crate::bots::loops::decision_text(&approval).is_some()
+    }
 }
 
 impl App {
@@ -156,7 +177,11 @@ impl App {
         let late = self.bots.loops.late_for(&session.bot_id?, id);
         let ids: Vec<&str> = late.iter().map(|l| l.id.as_str()).collect();
         let mark = Value::from(ids);
-        (!late.is_empty() && told != Some(&mark)).then(|| Fresh {
+        if late.is_empty() || told == Some(&mark) {
+            self.bots.loops.release_late(id);
+            return None;
+        }
+        Some(Fresh {
             text: crate::bots::loops::late_text(&late),
             mark,
         })
@@ -338,6 +363,7 @@ impl BotRuntimeBridge for DaemonBotBridge {
                     worker: session.id,
                     target_bot_id: req.target_bot_id.clone(),
                     item_id: req.item_id.clone(),
+                    after: None,
                 },
             );
             let hops = Hops {
@@ -652,6 +678,12 @@ impl BotRuntimeBridge for DaemonBotBridge {
             return;
         };
         runtime.spawn(async move { app.settle_waits().await });
+    }
+
+    fn heard_since_a_person(&self, chat: &SessionId) -> Vec<SessionId> {
+        let app = self.app.upgrade();
+        app.map(|app| app.supervisor.heard_since_a_person(chat))
+            .unwrap_or_default()
     }
 }
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Stretch;
+use super::owed::Owed;
 use super::parts::Part;
 
 /// Why a part is to be told (again). The words are the ones plugins hear.
@@ -50,6 +51,11 @@ pub(super) struct Record {
     /// What each part last told, by its key.
     told: BTreeMap<String, Told>,
     pub(super) sizes: Sizes,
+    /// The messages RMA itself owes the chat (`owed.rs`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) owed: BTreeMap<String, Owed>,
+    /// Someone stopped the chat or its turn, and it has not gone on since.
+    pub(super) stopped: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

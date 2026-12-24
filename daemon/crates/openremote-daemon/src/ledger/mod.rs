@@ -23,10 +23,12 @@ use serde_json::Value;
 use crate::supervisor::lock_recovering;
 
 mod history;
+mod owed;
 mod parts;
 mod record;
 pub mod routes;
 
+pub use owed::Owed;
 pub use parts::{Due, Kind, Part, inside};
 pub use record::Reason;
 use record::Record;
@@ -64,6 +66,14 @@ pub trait Sources: Send + Sync {
 
     /// A part this wrote reached the chat's agent.
     fn delivered(&self, _id: &SessionId, _kind: &Kind, _mark: &Value) {}
+
+    /// The message with a part this wrote did not reach the chat's agent.
+    fn undelivered(&self, _id: &SessionId, _kind: &Kind) {}
+
+    /// Whether the message RMA owes a chat under this key still has a point.
+    fn still_owed(&self, _key: &str) -> bool {
+        true
+    }
 }
 
 /// How far a chat's conversation has come without its agent losing any of it.
@@ -105,6 +115,23 @@ pub struct Outgoing {
     /// How often the conversation had started over when it was written.
     starts: u64,
     parts: Vec<Part>,
+    /// Tells the parts' writers when the message goes no further.
+    on_its_way: OnItsWay,
+}
+
+/// The parts of a message whose writers wait to hear whether it arrived. One
+/// that is dropped before it did tells them so, however it came to that.
+#[derive(Default)]
+struct OnItsWay(Option<(Arc<dyn Sources>, SessionId, Vec<Kind>)>);
+
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        if let Some((sources, id, kinds)) = self.0.take() {
+            for kind in &kinds {
+                sources.undelivered(&id, kind);
+            }
+        }
+    }
 }
 
 impl Outgoing {
@@ -225,6 +252,7 @@ impl Ledger {
                 carried: None,
                 starts,
                 parts: Vec::new(),
+                on_its_way: OnItsWay::default(),
             };
         }
         let mut parts = Vec::new();
@@ -242,7 +270,11 @@ impl Ledger {
             parts.extend(self.source(id, Kind::BrowserTabs, takes));
         }
         parts.extend(context);
+        let written = parts.iter().filter(|part| part.due.is_some());
+        let written: Vec<Kind> = written.map(|part| part.kind.clone()).collect();
+        let sources = self.sources.get().map(Arc::clone);
         Outgoing {
+            on_its_way: OnItsWay(sources.map(|sources| (sources, *id, written))),
             text: parts::assemble(words, &parts),
             carried,
             starts,
@@ -253,8 +285,9 @@ impl Ledger {
     /// The message reached its App: the agent has been told its parts. One
     /// that did not is simply dropped, and its parts are still due. Whether
     /// the chat's waiting history went with it, and is spent.
-    pub fn delivered(&self, id: &SessionId, sent: Outgoing) -> bool {
+    pub fn delivered(&self, id: &SessionId, mut sent: Outgoing) -> bool {
         self.settle(id, &sent.parts, true);
+        sent.on_its_way.0 = None;
         if let Some(sources) = self.sources.get() {
             for part in &sent.parts {
                 if let Some(due) = &part.due {

@@ -323,11 +323,15 @@ async fn dismiss_question(
     AxumPath((id, qid)): AxumPath<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let updated = state.dismiss_question(&id, &qid)?;
-    state.record_activity(&BotActivityEntry::new(
-        &id,
-        "question.dismissed",
-        format!("Dismissed question {qid}"),
-    ))?;
+    if updated.status == "dismissed" {
+        state.record_activity(&BotActivityEntry::new(
+            &id,
+            "question.dismissed",
+            format!("Dismissed question {qid}"),
+        ))?;
+        // Work that waited for it goes on without.
+        state.settle_waits();
+    }
     Ok(Json(json!({ "question": updated })))
 }
 
@@ -1877,12 +1881,15 @@ async fn decide_approval(
                 || (a.status == "allowed" && body.decision == ApprovalDecisionKind::Deny)
         })
         .and_then(|a| Some((SessionId::parse(&a.session_id)?, a.bot_id)));
+    // Nobody tells the chat of it before it is decided.
+    let deciding = state.loops.reserve(&id);
     if let Some((chat, bot_id)) = &asker {
         // First, so a decision that was saved is always brought.
         let wait = Wait::new(&id, bot_id, Some(*chat), On::Approval);
         state.loops.wait_for(wait)?;
     }
     let approval = state.policy.decide_approval(&id, body.decision)?;
+    drop(deciding);
     state.settle_waits();
     // The console offers to carry on in the chat only when RMA does not.
     let tells_chat = asker.is_some()
@@ -2872,6 +2879,33 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(dis["question"]["status"], "dismissed");
+
+        // An answer on its way to the chat that asked is not lost to another
+        // window's Dismiss.
+        let chat = openremote_core::SessionId::new().to_string();
+        state
+            .record_question(&BotQuestion {
+                id: "q-3".to_string(),
+                bot_id: "alpha".to_string(),
+                question: "Which region?".to_string(),
+                session_id: Some(chat),
+                suggested_replies: vec![],
+                created_at: now_ms(),
+                status: "open".to_string(),
+                reply: None,
+            })
+            .unwrap();
+        for (what, body) in [
+            ("respond", Some(json!({ "reply": "Frankfurt" }))),
+            ("dismiss", None),
+        ] {
+            let path = format!("/bots/alpha/questions/q-3/{what}");
+            let (st, kept) = req_json(&app, Method::POST, &path, body).await;
+            assert_eq!(st, StatusCode::OK);
+            assert_eq!(kept["question"]["status"], "answered", "{what}");
+            assert_eq!(kept["question"]["reply"], "Frankfurt");
+        }
+        assert!(state.loops.waits().iter().any(|wait| wait.id == "q-3"));
 
         // Duplicate + Reset + Stop Handoff.
         let (st, dup) = req_json(

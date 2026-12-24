@@ -47,7 +47,7 @@ pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settin
 mod team;
 mod tell;
 pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
-pub(crate) use tell::Told;
+pub(crate) use tell::{Message, Told, Wake};
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -332,6 +332,9 @@ pub struct Supervisor {
     turn_listener: std::sync::OnceLock<TurnListener>,
     /// `shutdown_all` has begun.
     leaving: AtomicBool,
+    /// Chats whose queued message is on its way out of the queue
+    /// (`queue_steer`): it is in no list then.
+    sending_on: StdMutex<Vec<SessionId>>,
     /// Tool results plugins put other words in the place of, until the App
     /// reports them.
     replaced: Replaced,
@@ -615,6 +618,7 @@ impl Supervisor {
             turn_hooks: Default::default(),
             turn_listener: Default::default(),
             leaving: AtomicBool::new(false),
+            sending_on: Default::default(),
             replaced: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
@@ -3362,6 +3366,7 @@ impl Supervisor {
     }
 
     async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
+        self.ledger.set_stopped(id, false);
         let turn_start_seq = self.with_store(|s| s.next_seq(id));
         let turn = self.with_store(|s| s.bump_turn(id))?;
         self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
@@ -3552,6 +3557,7 @@ impl Supervisor {
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         if sent.is_ok() {
+            self.ledger.owed_arrived(id, text);
             // Not while the turn is being closed: the two write the chat's
             // row, and whether the history it carried is spent, one by one.
             let _order = match message.carries() {
@@ -3881,6 +3887,7 @@ impl Supervisor {
         // until the user resumes it, instead of firing the next message.
         let order = entry.order.lock().await;
         self.hold_queue(id)?;
+        self.ledger.set_stopped(id, true);
         if let Some(ended) = self.drop_held(id, &entry).await? {
             drop(order);
             self.refuse_subagent_requests(id, false).await;
@@ -3920,6 +3927,7 @@ impl Supervisor {
                 // A chat whose App is still starting has no process to stop
                 // yet: it is stopped now, and its App as soon as it is up.
                 if !for_app_switch && self.ask_start_to_stop(id) {
+                    self.ledger.set_stopped(id, true);
                     if self.session(id)?.status.is_alive() {
                         self.emit_all(
                             id,
@@ -3948,6 +3956,9 @@ impl Supervisor {
             }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);
+            if !for_app_switch {
+                self.ledger.set_stopped(id, true);
+            }
         }
         let (tx, rx) = oneshot::channel();
         {
@@ -3987,6 +3998,7 @@ impl Supervisor {
     /// retires pending decisions, and removes the live entry.
     pub async fn force_stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        self.ledger.set_stopped(id, true);
         let mut entry = self.entry(id).await.ok();
         // A chat whose App is still starting is settled below, and its App
         // stopped as soon as it is up; one whose start just ended has its
@@ -4407,6 +4419,7 @@ impl Supervisor {
             process.generation
         };
         self.sessions.lock().await.insert(*id, entry);
+        self.ledger.set_stopped(id, false);
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
             reason: None,
@@ -5014,7 +5027,8 @@ impl Supervisor {
                 None => None,
             };
             let session = self.session(id)?;
-            if session.queue.iter().any(|m| m.id == item) {
+            if let Some(message) = session.queue.iter().find(|m| m.id == item) {
+                self.ledger.owed_removed(id, &message.text);
                 let queue = session.queue.into_iter().filter(|m| m.id != item).collect();
                 self.emit_queue(id, queue, session.queue_paused)?;
             }
@@ -5199,6 +5213,7 @@ impl Supervisor {
         item: &str,
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
+        let _sending_on = tell::SendingOn::new(self, id);
         let message = {
             let order = self.order_of(id).await;
             let _guard = match &order {
@@ -5212,6 +5227,9 @@ impl Supervisor {
             };
             let queue = session.queue.into_iter().filter(|m| m.id != item).collect();
             self.emit_queue(id, queue, session.queue_paused)?;
+            if self.ledger.is_pointless(id, &message.text) {
+                return Ok(());
+            }
             message
         };
         if let Err(err) = self
@@ -5282,6 +5300,20 @@ impl Supervisor {
             return Ok(());
         }
         let mut queue = session.queue;
+        // What RMA had to say can lose its point while it waits.
+        let waiting = queue.len();
+        while queue
+            .first()
+            .is_some_and(|m| self.ledger.is_pointless(id, &m.text))
+        {
+            queue.remove(0);
+        }
+        if queue.is_empty() {
+            return self.emit_queue(id, queue, false);
+        }
+        if queue.len() != waiting {
+            self.emit_queue(id, queue.clone(), false)?;
+        }
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
@@ -5377,6 +5409,20 @@ impl Supervisor {
             return Ok(());
         }
         let pictures = self.harness_images(entry, &pending.images).await?;
+        self.go_on_with(id, entry, order, &pending.text, None, pictures)
+            .await
+    }
+
+    /// Start a turn for words the transcript already has.
+    async fn go_on_with(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        order: tokio::sync::MutexGuard<'_, ()>,
+        text: &str,
+        origin: Option<&Origin>,
+        pictures: Vec<openremote_harness::Image>,
+    ) -> Result<(), SupervisorError> {
         self.bind_prompt_permission(id, entry).await?;
         let turn = self.begin_prompt_turn(id).await?;
         self.emit_all(
@@ -5392,11 +5438,11 @@ impl Supervisor {
         // This turn adds no message of its own; the hooks are told the
         // words it carries on with.
         if self.turn_hooks.get().is_some() {
-            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+            lock_recovering(&self.continued).insert((*id, turn), text.to_string());
         }
-        let held = self.hold_for_hooks(id, entry, &pending.text);
+        let held = self.hold_for_hooks(id, entry, text);
         drop(order);
-        self.send_prompt_text(id, entry, &pending.text, None, pictures, held)
+        self.send_prompt_text(id, entry, text, origin, pictures, held)
             .await
     }
 
