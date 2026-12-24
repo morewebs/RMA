@@ -1391,12 +1391,13 @@ export default function ChatView({
   }, [focused, searchMessage, rail, onSearchMessageRevealed])
 
   const resumeForSend = async () => {
-    if (alive || !chat.resumable) return
-    try {
-      await resumeChat(chat.id)
-    } catch (err) {
-      // Another device may have resumed the chat just before this send.
-      if (!/already running/i.test(err?.message ?? '')) throw err
+    if (!alive && chat.resumable) {
+      try {
+        await resumeChat(chat.id)
+      } catch (err) {
+        // Another device may have resumed the chat just before this send.
+        if (!/already running/i.test(err?.message ?? '')) throw err
+      }
     }
   }
 

@@ -9,6 +9,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { addedTokens } from './added-context.js'
 import { AUTO_COMPACT_SIZES } from './context-usage.js'
+import { errorCopy } from './error-copy.js'
 import { useEscLayer } from './esc-layer.js'
 import './contextring.css'
 
@@ -84,7 +85,7 @@ function AutoCompact({ auto, app, wait, onChange }) {
     if (saving !== undefined || tokens === auto.chosen) return
     setSaving(tokens)
     setFailed(null)
-    try { await onChange(tokens) } catch (err) { setFailed(err?.message ?? String(err)) } finally { setSaving(undefined) }
+    try { await onChange(tokens) } catch (err) { setFailed(errorCopy(err)) } finally { setSaving(undefined) }
   }
   // A size set in the App itself is shown beside the usual ones.
   const sizes = auto.chosen == null || AUTO_COMPACT_SIZES.includes(auto.chosen) ? AUTO_COMPACT_SIZES
