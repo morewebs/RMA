@@ -31,9 +31,10 @@ What you can count on:
 - **Your setup comes along** where the App allows it: settings, skills,
   instructions and MCP servers. Logins never do, and neither do settings that
   would send the App to another service or use another key. The sign-ins of your
-  MCP servers stay behind too, so a server may ask again. A change you make in
-  your own setup reaches the account at the next chat start. What the App changed
-  in the account itself stays.
+  MCP servers stay behind too, so a server may ask again. Cursor and Kilo Code
+  share those with your existing sign-in. A change you make in your own setup
+  reaches the account at the next chat start. What the App changed in the account
+  itself stays.
 - **Reconnect** signs the same account in again. When the App can say who signed
   in and it is somebody else, RMA refuses. When it can't, the console says so
   before you start.
@@ -63,6 +64,7 @@ code can't choose accounts.
 | **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
 | **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | Existing sign-in's | Not shown |
 | **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | Existing sign-in's | Not shown |
+| **Kilo Code** | An API key you paste, and an organization ID if you use one | `KILO_API_KEY`, `KILO_DB`, a provider of RMA's own | Can't be checked | Own list | Not shown |
 | **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | Existing sign-in's | Not shown |
 | **Plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
 
@@ -105,8 +107,13 @@ An App that is not in this table has its existing sign-in only.
   reads or changes the login on the computer. Cursor reads MCP servers, skills
   and plugins from your own `.cursor` folder, whichever account runs, so accounts
   share the sign-ins of your MCP servers.
-- **Kilo Code** is designed to take a key for each account
-  instead of a login. The console offers this once the App's row says so.
+- **Kilo Code** since 7.9 takes only the login on the computer for its own
+  provider, and no key. So an account runs on a provider that RMA sets up for the
+  same service, with Kilo's own one and all others turned off. It looks the same
+  in the model list. RMA reads that list from Kilo's public address about once a
+  day and sends no key there. Kilo reads your settings where they are, but not a
+  file that you named in `KILO_CONFIG`, and accounts share the sign-ins of your
+  MCP servers. A new chat without a model of its own starts on Kilo's Auto Free.
 
 ## Where things are kept
 

@@ -24,6 +24,7 @@ pub(crate) mod fixture;
 mod freehand;
 mod grok;
 mod hermes;
+mod kilo;
 mod opencode;
 mod pi;
 mod plugin;
@@ -163,6 +164,7 @@ const APPS: &[&str] = &[
     "hermes",
     "copilot",
     "cursor-agent",
+    "kilo",
 ];
 #[cfg(test)]
 const APPS: &[&str] = &[
@@ -176,6 +178,7 @@ const APPS: &[&str] = &[
     "hermes",
     "copilot",
     "cursor-agent",
+    "kilo",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -202,6 +205,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "hermes" => Some(Arc::new(hermes::Hermes)),
         "copilot" => Some(Arc::new(copilot::Copilot)),
         "cursor-agent" => Some(Arc::new(cursor::Cursor)),
+        "kilo" => Some(Arc::new(kilo::Kilo)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]

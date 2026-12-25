@@ -46,6 +46,11 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
     if let Some(home) = home_dir().filter(|home| home.is_absolute() && home.is_dir()) {
         command.current_dir(home);
     }
+    listed_by(command).await
+}
+
+/// What the CLI that `command` starts lists. It has no arguments yet.
+pub(crate) async fn listed_by(mut command: Command) -> Result<Vec<ModelDescriptor>, DriverError> {
     command
         .args(["models", "--verbose"])
         .stdin(Stdio::null())
