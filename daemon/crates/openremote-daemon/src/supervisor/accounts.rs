@@ -18,6 +18,8 @@ const MAX_INPUT: usize = 8 * 1024;
 /// signed out anyway.
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 
+const NO_SUCH_ACCOUNT: &str = "That App account is not on this machine. Choose another one.";
+
 pub(super) struct AccountLogin {
     app: String,
     id: String,
@@ -87,6 +89,68 @@ impl Supervisor {
         self.app_accounts
             .has(harness, id)
             .map_err(SupervisorError::Conflict)
+    }
+
+    /// What an account a person picks is called. An error means the App has no
+    /// such account here, or that it was deleted.
+    pub(super) fn account_label(&self, harness: &str, id: &str) -> Result<String, SupervisorError> {
+        let rows = self
+            .accounts_of(harness)?
+            .list()
+            .map_err(SupervisorError::Conflict)?;
+        rows.into_iter()
+            .find(|row| row.id == id)
+            .map(|row| row.label)
+            .ok_or_else(|| SupervisorError::Conflict(NO_SUCH_ACCOUNT.into()))
+    }
+
+    /// The label of an account a chat can start on now, or why it can't.
+    pub(super) fn ready_account(&self, harness: &str, id: &str) -> Result<String, SupervisorError> {
+        let label = self.account_label(harness, id)?;
+        self.accounts_of(harness)?
+            .resolve(id)
+            .map_err(SupervisorError::Conflict)?;
+        Ok(label)
+    }
+
+    /// Whether a bot may be given this account. ChatGPT plans stay with the
+    /// person at this machine, so another device is told there is none.
+    pub(crate) fn may_choose_account(
+        &self,
+        harness: &str,
+        id: &str,
+        peer: bool,
+    ) -> Result<(), SupervisorError> {
+        if peer && self.is_plan_account(id) {
+            return Err(SupervisorError::Conflict(NO_SUCH_ACCOUNT.into()));
+        }
+        self.account_label(harness, id).map(|_| ())
+    }
+
+    /// Why a bot or an automation could not run. When its account is what
+    /// stopped it, the reason says so without the account's name, because
+    /// other devices read these reasons too.
+    pub(crate) fn unattended_failure(
+        &self,
+        harness: &str,
+        account: Option<&str>,
+        error: SupervisorError,
+    ) -> SupervisorError {
+        let Some((id, app)) = account.zip(apps::adapter(harness)) else {
+            return error;
+        };
+        let accounts = self.app_accounts.of(app);
+        if accounts.resolve(id).is_ok() {
+            return error;
+        }
+        let name = accounts.app().name();
+        SupervisorError::Conflict(match accounts.list() {
+            Ok(rows) if rows.iter().any(|row| row.id == id) => {
+                format!("The {name} account this runs on is signed out. Reconnect it to continue.")
+            }
+            Ok(_) => format!("The {name} account this runs on was deleted. Choose another one."),
+            Err(why) => why,
+        })
     }
 
     /// The App's own program, for commands about one account.

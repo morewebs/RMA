@@ -1130,6 +1130,7 @@ impl Store {
                 finished_at: None,
                 chat: None,
                 cost_usd: None,
+                error: None,
             },
         );
         rule.runs.truncate(AUTOMATION_HISTORY_LIMIT);
@@ -1162,9 +1163,17 @@ impl Store {
         self.persist()
     }
 
-    pub fn fail_rule_run(&mut self, id: &RuleId, run_id: uuid::Uuid) -> Result<(), StoreError> {
+    pub fn fail_rule_run(
+        &mut self,
+        id: &RuleId,
+        run_id: uuid::Uuid,
+        why: &str,
+    ) -> Result<(), StoreError> {
         if let Some(rule) = self.state.rules.get_mut(id) {
             if Self::finish_rule_run(rule, run_id, AutomationRunStatus::Failed, crate::now_ms()) {
+                if let Some(run) = rule.runs.first_mut() {
+                    run.error = Some(why.to_owned());
+                }
                 self.persist()?;
             }
         }
@@ -1234,6 +1243,13 @@ impl Store {
             } if cost_usd.is_finite() && *cost_usd >= 0.0 => (None, Some(*cost_usd)),
             _ => return,
         };
+        let why = match &event.payload {
+            EventPayload::SessionStatusChanged {
+                status: SessionStatus::Failed,
+                reason,
+            } => reason.as_deref(),
+            _ => None,
+        };
         for rule in self.state.rules.values_mut() {
             if let Some(run) = rule
                 .runs
@@ -1244,7 +1260,11 @@ impl Store {
                     run.cost_usd = Some(cost);
                 } else if let Some(status) = status {
                     let id = run.id;
-                    Self::finish_rule_run(rule, id, status, at);
+                    if Self::finish_rule_run(rule, id, status, at) {
+                        if let Some(run) = rule.runs.first_mut() {
+                            run.error = why.map(str::to_owned);
+                        }
+                    }
                 }
                 break;
             }

@@ -2108,6 +2108,20 @@ impl Supervisor {
                 "the workspace must be an absolute path to an existing directory".into(),
             ));
         }
+        // A newly chosen account must be here. One the rule already had may be
+        // gone by now, which its next run says; the rule can still be edited.
+        if let Some(account) = &rule.app_account_id {
+            let kept = existing.is_some_and(|id| {
+                self.with_store(|s| {
+                    s.rule(&id).is_ok_and(|old| {
+                        old.harness == rule.harness && old.app_account_id.as_ref() == Some(account)
+                    })
+                })
+            });
+            if !kept && rule.machine == self.this_machine {
+                self.account_label(&rule.harness, account)?;
+            }
+        }
         match rule.trigger.kind {
             TriggerKind::Schedule => {
                 match (
@@ -2365,7 +2379,8 @@ impl Supervisor {
         {
             Ok(result) => result,
             Err(err) => {
-                let _ = self.with_store(|s| s.fail_rule_run(&rule.id, run_id));
+                let why = "the automation could not start";
+                let _ = self.with_store(|s| s.fail_rule_run(&rule.id, run_id, why));
                 eprintln!(
                     "automation {}: launch task ended unexpectedly: {err}",
                     rule.id
@@ -2393,21 +2408,31 @@ impl Supervisor {
                     false,
                     None,
                     None,
-                    None,
+                    rule.app_account_id.clone(),
                 )
                 .await?;
             self.with_store(|s| s.attach_rule_chat(&rule.id, run_id, session.id))
                 .map_err(store_error)?;
+            // The chat says why its App could not start, better than a
+            // message to it would.
+            if session.status == SessionStatus::Failed {
+                if let Some(why) = &session.last_error {
+                    return Err(SupervisorError::Conflict(why.clone()));
+                }
+            }
             self.prompt(&session.id, rule.task.trim()).await?;
             Ok(session)
         }
         .await;
-        if result.is_err() {
-            if let Err(err) = self.with_store(|s| s.fail_rule_run(&rule.id, run_id)) {
+        result.map_err(|err| {
+            let account = rule.app_account_id.as_deref();
+            let err = self.unattended_failure(&rule.harness, account, err);
+            let why = err.to_string();
+            if let Err(err) = self.with_store(|s| s.fail_rule_run(&rule.id, run_id, &why)) {
                 eprintln!("automation {}: could not record failed run: {err}", rule.id);
             }
-        }
-        result
+            err
+        })
     }
 
     /// The clock: the rule's stored run anchors its interval and prevents

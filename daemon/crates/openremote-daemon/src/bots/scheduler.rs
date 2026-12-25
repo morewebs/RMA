@@ -282,13 +282,22 @@ pub async fn run_scheduler_tick(
                             target_session_id: None,
                             max_steps: MAX_UNATTENDED_STEPS,
                         };
-                        if let Ok(session_id) = rt_bridge.trigger_scheduled_turn(req).await {
-                            let _ = state.record_activity(&BotActivityEntry::new(
-                                &bot.id,
-                                "schedule.look_around",
-                                format!("Started read-only Look Around session {session_id}"),
-                            ));
-                            report.look_around_dispatched += 1;
+                        match rt_bridge.trigger_scheduled_turn(req).await {
+                            Ok(session_id) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "schedule.look_around",
+                                    format!("Started read-only Look Around session {session_id}"),
+                                ));
+                                report.look_around_dispatched += 1;
+                            }
+                            Err(err) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "schedule.look_around_failed",
+                                    format!("Look Around could not start: {err}"),
+                                ));
+                            }
                         }
                     }
                 }
@@ -309,13 +318,22 @@ pub async fn run_scheduler_tick(
                             target_session_id: None,
                             max_steps: MAX_UNATTENDED_STEPS,
                         };
-                        if let Ok(session_id) = rt_bridge.trigger_scheduled_turn(req).await {
-                            let _ = state.record_activity(&BotActivityEntry::new(
-                                &bot.id,
-                                "schedule.memory_upkeep",
-                                format!("Started tool-free Memory Upkeep session {session_id}"),
-                            ));
-                            report.memory_upkeep_dispatched += 1;
+                        match rt_bridge.trigger_scheduled_turn(req).await {
+                            Ok(session_id) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "schedule.memory_upkeep",
+                                    format!("Started tool-free Memory Upkeep session {session_id}"),
+                                ));
+                                report.memory_upkeep_dispatched += 1;
+                            }
+                            Err(err) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "schedule.memory_upkeep_failed",
+                                    format!("Memory Upkeep could not start: {err}"),
+                                ));
+                            }
                         }
                     }
                 }
@@ -340,30 +358,42 @@ pub async fn run_scheduler_tick(
                             target_session_id: None,
                             max_steps: MAX_UNATTENDED_STEPS,
                         };
-                        if let Ok(session_id) = rt_bridge.trigger_scheduled_turn(req).await {
-                            let _ = state.record_activity(&BotActivityEntry::new(
-                                &bot.id,
-                                "automation.triggered",
-                                format!("Automation '{}' started session {session_id}", auto.name),
-                            ));
-                            let _ = state.policy.record_audit(&AuditEvent {
-                                id: format!("aud-{}", Uuid::new_v4().simple()),
-                                timestamp_ms: now_ms_val,
-                                outcome: "allowed".to_string(),
-                                dry_run: false,
-                                actor_id: owner.clone(),
-                                bot_id: Some(bot.id.clone()),
-                                session_id: Some(session_id),
-                                run_id: None,
-                                initiator_kind: InitiatorKind::Routine,
-                                initiator_id: Some(auto.id.clone()),
-                                credential_kind: CredentialKind::Session,
-                                surface: "app".to_string(),
-                                action: "automation.run".to_string(),
-                                target_summary: auto.name.clone(),
-                                matched_rule_id: None,
-                            });
-                            report.automations_dispatched += 1;
+                        match rt_bridge.trigger_scheduled_turn(req).await {
+                            Ok(session_id) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "automation.triggered",
+                                    format!(
+                                        "Automation '{}' started session {session_id}",
+                                        auto.name
+                                    ),
+                                ));
+                                let _ = state.policy.record_audit(&AuditEvent {
+                                    id: format!("aud-{}", Uuid::new_v4().simple()),
+                                    timestamp_ms: now_ms_val,
+                                    outcome: "allowed".to_string(),
+                                    dry_run: false,
+                                    actor_id: owner.clone(),
+                                    bot_id: Some(bot.id.clone()),
+                                    session_id: Some(session_id),
+                                    run_id: None,
+                                    initiator_kind: InitiatorKind::Routine,
+                                    initiator_id: Some(auto.id.clone()),
+                                    credential_kind: CredentialKind::Session,
+                                    surface: "app".to_string(),
+                                    action: "automation.run".to_string(),
+                                    target_summary: auto.name.clone(),
+                                    matched_rule_id: None,
+                                });
+                                report.automations_dispatched += 1;
+                            }
+                            Err(err) => {
+                                let _ = state.record_activity(&BotActivityEntry::new(
+                                    &bot.id,
+                                    "automation.failed",
+                                    format!("Automation '{}' could not start: {err}", auto.name),
+                                ));
+                            }
                         }
                     }
                 }

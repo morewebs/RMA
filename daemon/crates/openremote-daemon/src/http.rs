@@ -514,6 +514,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
     ("POST", "/sessions/{id}/app", Tier::Chat),
     ("POST", "/sessions/{id}/next-app", Tier::Chat),
+    ("POST", "/sessions/{id}/app/with-app-account", Tier::Chat),
+    (
+        "POST",
+        "/sessions/{id}/next-app/with-app-account",
+        Tier::Chat,
+    ),
     ("POST", "/sessions/{id}/team/stop", Tier::Chat),
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
@@ -960,6 +966,14 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/workspace", post(post_workspace))
         .route("/sessions/{id}/app", post(post_session_app))
         .route("/sessions/{id}/next-app", post(post_session_next_app))
+        .route(
+            "/sessions/{id}/app/with-app-account",
+            post(post_session_account_app),
+        )
+        .route(
+            "/sessions/{id}/next-app/with-app-account",
+            post(post_session_next_account_app),
+        )
         .route("/sessions/{id}/interrupt", post(post_interrupt))
         .route("/sessions/{id}/stop", post(post_stop))
         .route("/sessions/{id}/resume", post(post_resume))
@@ -1049,6 +1063,8 @@ async fn capabilities(
         "chat_app_switch": integration_level.allows_app_switch(),
         // A chat keeps an App or model picked during a reply for its next message.
         "chat_next_app": true,
+        // App switches, bots and automations take an `app_account_id`.
+        "app_account_choice": true,
         "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
@@ -1253,6 +1269,26 @@ struct NextAppBody {
     endpoint_id: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    app_account_id: Option<String>,
+}
+
+fn given(word: Option<String>) -> Option<String> {
+    word.filter(|word| !word.trim().is_empty())
+}
+
+/// Older daemons drop an account they do not know of and would go on with the
+/// existing sign-in, so a switch to an account has its own route there too.
+async fn post_session_next_account_app(
+    state: State<Arc<App>>,
+    id: AxumPath<String>,
+    Json(mut body): Json<NextAppBody>,
+) -> Response {
+    body.app_account_id = given(body.app_account_id);
+    if body.app_account_id.is_none() {
+        return error(StatusCode::BAD_REQUEST, "choose an App account");
+    }
+    post_session_next_app(state, id, Json(body)).await
 }
 
 async fn post_session_next_app(
@@ -1261,14 +1297,20 @@ async fn post_session_next_app(
     Json(body): Json<NextAppBody>,
 ) -> Response {
     let payload_hash = crate::receipts::hash_payload(
-        &serde_json::to_vec(&("next_app", &body.harness, &body.endpoint_id, &body.model))
-            .expect("string tuple serializes"),
+        &serde_json::to_vec(&(
+            "next_app",
+            &body.harness,
+            &body.endpoint_id,
+            &body.model,
+            &body.app_account_id,
+        ))
+        .expect("string tuple serializes"),
     );
-    let given = |word: Option<String>| word.filter(|word| !word.trim().is_empty());
     let next = given(body.harness).map(|harness| openremote_core::NextApp {
         harness,
         endpoint_id: given(body.endpoint_id),
         model: given(body.model),
+        app_account_id: given(body.app_account_id),
     });
     let sup = Arc::clone(&app.supervisor);
     receipted(
@@ -1290,6 +1332,21 @@ struct SessionAppBody {
     request_id: String,
     expected_harness: String,
     harness: String,
+    /// The added account to go on with. None is the App's existing sign-in.
+    #[serde(default)]
+    app_account_id: Option<String>,
+}
+
+async fn post_session_account_app(
+    state: State<Arc<App>>,
+    id: AxumPath<String>,
+    Json(mut body): Json<SessionAppBody>,
+) -> Response {
+    body.app_account_id = given(body.app_account_id);
+    if body.app_account_id.is_none() {
+        return error(StatusCode::BAD_REQUEST, "choose an App account");
+    }
+    post_session_app(state, id, Json(body)).await
 }
 
 async fn post_session_app(
@@ -1298,9 +1355,15 @@ async fn post_session_app(
     Json(body): Json<SessionAppBody>,
 ) -> Response {
     let payload_hash = crate::receipts::hash_payload(
-        &serde_json::to_vec(&("switch_app", &body.expected_harness, &body.harness))
-            .expect("string tuple serializes"),
+        &serde_json::to_vec(&(
+            "switch_app",
+            &body.expected_harness,
+            &body.harness,
+            &body.app_account_id,
+        ))
+        .expect("string tuple serializes"),
     );
+    let account = given(body.app_account_id);
     let sup = Arc::clone(&app.supervisor);
     receipted(
         &app,
@@ -1312,7 +1375,12 @@ async fn post_session_app(
             // This is the newer pick.
             sup.set_next_app(&sid, None).await?;
             let session = sup
-                .switch_harness(&sid, &body.expected_harness, &body.harness)
+                .switch_harness(
+                    &sid,
+                    &body.expected_harness,
+                    &body.harness,
+                    account.as_deref(),
+                )
                 .await?;
             Ok(serde_json::to_value(session).unwrap_or(Value::Null))
         },
@@ -3298,6 +3366,16 @@ async fn create_session(
                 }
             }
         }
+        // The bot's own account, unless the chat names another or a model
+        // source that takes its place.
+        let own_source = body
+            .endpoint_id
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|source| source.is_empty() || source == openremote_core::APP_SOURCE);
+        let bots_account = cfg
+            .app_account_id
+            .filter(|_| own_source && cfg.harness_id == body.harness);
         let effective_perm = caller_perm
             .or_else(|| Some(cfg.permission_mode.to_canonical_session_word().to_string()));
         app.supervisor
@@ -3310,7 +3388,7 @@ async fn create_session(
                 fast: body.fast,
                 executor,
                 endpoint_id: body.endpoint_id.clone(),
-                app_account_id: body.app_account_id.clone(),
+                app_account_id: given(body.app_account_id.clone()).or(bots_account),
                 bot_id: bid,
                 participant_bot_ids,
                 brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),

@@ -40,6 +40,61 @@ fn an_unfinished_automation_is_not_replayed_after_restart() {
     assert!(reopened.begin_rule_run(&id).is_err());
 }
 
+/// A rule and a pick saved before accounts reached them load as they were,
+/// and an old build is never shown a field it did not write.
+#[test]
+fn records_saved_before_accounts_still_load() {
+    let old = serde_json::json!({
+        "id": RuleId::new(),
+        "name": "Digest",
+        "trigger": {"kind": "schedule", "time": "09:00"},
+        "harness": "codex",
+        "workspace": "/tmp/w",
+        "machine": MachineId::new(),
+        "task": "Summarize.",
+        "runs": [{"id": uuid::Uuid::new_v4(), "status": "failed", "started_at": 1}],
+        "created_at": 1,
+        "updated_at": 1
+    });
+    let rule: AutomationRule = serde_json::from_value(old).unwrap();
+    assert_eq!(rule.app_account_id, None);
+    assert_eq!(rule.runs[0].error, None);
+    let saved = serde_json::to_value(&rule).unwrap();
+    assert!(saved.get("app_account_id").is_none(), "{saved}");
+    assert!(saved["runs"][0].get("error").is_none(), "{saved}");
+
+    let next = serde_json::json!({"harness": "codex", "model": "a"});
+    let next: crate::NextApp = serde_json::from_value(next).unwrap();
+    assert_eq!(next.app_account_id, None);
+}
+
+#[test]
+fn a_run_that_could_not_start_keeps_the_reason() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let id = RuleId::new();
+    let machine = store.ensure_this_machine();
+    let rule: AutomationRule = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": "Digest",
+        "trigger": {"kind": "schedule", "time": "09:00"},
+        "harness": "codex",
+        "app_account_id": "work",
+        "workspace": "/tmp/w",
+        "machine": machine,
+        "task": "Summarize.",
+        "created_at": 1,
+        "updated_at": 1
+    }))
+    .unwrap();
+    store.save_rule(rule).unwrap();
+    let run = store.begin_rule_run(&id).unwrap();
+    store.fail_rule_run(&id, run, "It is signed out.").unwrap();
+    let rule = store.rule(&id).unwrap();
+    assert_eq!(rule.app_account_id.as_deref(), Some("work"));
+    assert_eq!(rule.runs[0].status, AutomationRunStatus::Failed);
+    assert_eq!(rule.runs[0].error.as_deref(), Some("It is signed out."));
+}
+
 pub(super) fn session() -> Session {
     Session {
         app_account_id: None,

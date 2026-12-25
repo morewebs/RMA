@@ -125,6 +125,11 @@ async fn start_fixture_daemon(workspace: &Path) -> (TestDaemon, PathBuf) {
         ("CODEX_HOME", default_env.clone()),
         ("CODEX_SQLITE_HOME", default_env),
         ("OPENAI_API_KEY", "fixture-default-key".into()),
+        // Another App to switch from, never this computer's own.
+        (
+            "OPENREMOTE_CLAUDE_PATH",
+            fixture_agent().to_str().unwrap().into(),
+        ),
     ];
     (spawn_daemon_process(&env).await, default_home)
 }
@@ -583,4 +588,241 @@ fn profile_calls(home: PathBuf) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// An idle chat in Claude Code that has had one reply.
+async fn claude_chat(daemon: &TestDaemon, workspace: &Path, request_id: &str) -> String {
+    let body = json!({ "request_id": request_id, "harness": "claude", "workspace": workspace });
+    let created = request(daemon, "POST", "/sessions", Some(body)).await;
+    let chat = created["id"].as_str().unwrap().to_owned();
+    let say = json!({ "request_id": format!("say-{request_id}"), "text": "hello" });
+    let prompts = format!("/sessions/{chat}/prompts");
+    request(daemon, "POST", &prompts, Some(say)).await;
+    let events = format!("/sessions/{chat}/events");
+    common::until_count(daemon, &events, "turn.completed", 1).await;
+    until_status(daemon, &chat, &["idle"]).await;
+    chat
+}
+
+/// What the notes of a chat that switched Apps twice say, in order.
+async fn switch_notes(daemon: &TestDaemon, chat: &str) -> String {
+    let path = format!("/sessions/{chat}/events");
+    let events = common::until_count(daemon, &path, "note.added", 2).await;
+    events
+        .iter()
+        .filter(|(_, event)| common::kind(event) == "note.added")
+        .map(|(_, event)| event["text"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The chosen account is the one the App starts in, the switch refuses an
+/// account that cannot run before it changes anything, and going on without
+/// one says so.
+#[tokio::test]
+async fn a_switch_keeps_the_chosen_account_and_starts_the_app_in_it() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let empty = json!({ "request_id": "create-empty", "label": "Empty" });
+    let empty = request(&daemon, "POST", ACCOUNTS, Some(empty)).await;
+    let chat = claude_chat(&daemon, workspace.path(), "from-claude").await;
+    let app = format!("/sessions/{chat}/app");
+    let on_account = format!("{app}/with-app-account");
+    let to = |name: &str, account: Value| {
+        json!({
+            "request_id": name, "expected_harness": "claude", "harness": "codex",
+            "app_account_id": account,
+        })
+    };
+
+    let unnamed = call(&daemon, "POST", &on_account, Some(to("none", Value::Null))).await;
+    assert_eq!(unnamed.status, 400, "{}", unnamed.raw);
+    for (name, account) in [
+        ("signed-out", empty["result"]["id"].clone()),
+        ("unknown", json!("8c533a58-03c9-4025-a823-0cf59702942a")),
+    ] {
+        let refused = call(&daemon, "POST", &on_account, Some(to(name, account))).await;
+        assert_eq!(refused.status, 409, "{}", refused.raw);
+    }
+    let before = request(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+    assert_eq!(before["harness"], "claude");
+
+    let body = Some(to("to-work", json!(work)));
+    let switched = request(&daemon, "POST", &on_account, body).await;
+    assert_eq!(switched["result"]["harness"], "codex");
+    assert_eq!(switched["result"]["app_account_id"], json!(work));
+    let resume = json!({ "request_id": "resume" });
+    let path = format!("/sessions/{chat}/resume");
+    request(&daemon, "POST", &path, Some(resume)).await;
+    let row = until_status(&daemon, &chat, &["idle"]).await;
+    assert_eq!(row["app_account_id"], json!(work));
+    let home = root.join("homes").join(&work);
+    assert_eq!(profile_calls(home), ["thread/start"]);
+
+    let back = json!({
+        "request_id": "back", "expected_harness": "codex", "harness": "claude",
+    });
+    let back = request(&daemon, "POST", &app, Some(back)).await;
+    assert!(back["result"]["app_account_id"].is_null(), "{back}");
+    let notes = switch_notes(&daemon, &chat).await;
+    assert!(notes.contains("on the account ‘Work’"), "{notes}");
+    assert!(notes.contains("on its existing sign-in"), "{notes}");
+}
+
+/// The pick made for the next message goes through the same account checks.
+#[tokio::test]
+async fn the_next_app_takes_an_account_too() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let chat = claude_chat(&daemon, workspace.path(), "next-from-claude").await;
+    let route = format!("/sessions/{chat}/next-app/with-app-account");
+    let body = json!({
+        "request_id": "next-unknown", "harness": "codex",
+        "app_account_id": "8c533a58-03c9-4025-a823-0cf59702942a",
+    });
+    let refused = call(&daemon, "POST", &route, Some(body)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    let body = json!({ "request_id": "next-work", "harness": "codex", "app_account_id": work });
+    let picked = request(&daemon, "POST", &route, Some(body)).await;
+    let next = &picked["result"]["next_app"];
+    assert_eq!(next["app_account_id"], json!(work), "{picked}");
+    // With no reply running the chat moves at once, and its App starts.
+    let home = root.join("homes").join(&work);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !home.join("fixture-managed-calls").exists() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the picked App starts in the account");
+    let row = until_status(&daemon, &chat, &["idle"]).await;
+    assert_eq!(row["harness"], "codex", "{row}");
+    assert_eq!(row["app_account_id"], json!(work));
+}
+
+/// An automation runs on its account, keeps it when an older console edits
+/// the rule, and fails with the reason once the account is gone.
+#[tokio::test]
+async fn an_automation_runs_on_its_account_or_says_why_not() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let machines = request(&daemon, "GET", "/machines", None).await;
+    let mut machines = machines.as_array().unwrap().iter();
+    let here = machines
+        .find(|entry| entry["machine"]["this_machine"] == true)
+        .unwrap()["machine"]["id"]
+        .clone();
+    let rule = |name: &str| {
+        json!({
+            "request_id": name, "name": name, "harness": "codex",
+            "trigger": { "kind": "schedule", "time": "09:00" },
+            "workspace": workspace.path(), "machine": here, "task": "hello",
+        })
+    };
+    let mut body = rule("unknown");
+    body["app_account_id"] = json!("8c533a58-03c9-4025-a823-0cf59702942a");
+    let refused = call(&daemon, "POST", "/automations", Some(body)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+
+    let mut body = rule("first");
+    body["app_account_id"] = json!(work);
+    let saved = request(&daemon, "POST", "/automations", Some(body)).await;
+    assert_eq!(saved["app_account_id"], json!(work));
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let mut body = rule("renamed");
+    body["id"] = json!(id);
+    let saved = request(&daemon, "POST", "/automations", Some(body)).await;
+    assert_eq!(saved["app_account_id"], json!(work), "left out keeps it");
+
+    let run = format!("/automations/{id}/run");
+    let ran = request(&daemon, "POST", &run, Some(json!({ "request_id": "run" }))).await;
+    assert_eq!(ran["app_account_id"], json!(work));
+    until_status(&daemon, ran["id"].as_str().unwrap(), &["idle"]).await;
+    let home = root.join("homes").join(&work);
+    assert_eq!(profile_calls(home.clone()), ["thread/start"]);
+
+    let gone = json!({ "request_id": "remove" });
+    let remove = format!("{ACCOUNTS}/{work}/remove");
+    request(&daemon, "POST", &remove, Some(gone)).await;
+    let again = Some(json!({ "request_id": "run-again" }));
+    let failed = call(&daemon, "POST", &run, again).await;
+    assert_eq!(failed.status, 409, "{}", failed.raw);
+    let rules = request(&daemon, "GET", "/automations", None).await;
+    let last = &rules[0]["runs"][0];
+    assert_eq!(last["status"], "failed", "{rules}");
+    let why = last["error"].as_str().unwrap();
+    assert!(
+        why.contains("Codex account this runs on was deleted"),
+        "{why}"
+    );
+    assert_eq!(
+        profile_calls(home),
+        ["thread/start"],
+        "nothing else started"
+    );
+    assert!(!default_home.join("fixture-managed-calls").exists());
+
+    let mut body = rule("existing");
+    body["id"] = json!(id);
+    body["app_account_id"] = Value::Null;
+    let saved = request(&daemon, "POST", "/automations", Some(body)).await;
+    assert!(saved["app_account_id"].is_null(), "null clears it: {saved}");
+}
+
+/// A bot whose account was deleted fails with the reason and starts no chat
+/// on another sign-in.
+#[tokio::test]
+async fn a_bot_with_a_deleted_account_says_so_instead_of_running() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let bot = |account: &str| {
+        json!({
+            "id": "ops-bot", "template_id": "pr-reviewer", "harness_id": "codex",
+            "app_account_id": account,
+        })
+    };
+    let unknown = Some(bot("8c533a58-03c9-4025-a823-0cf59702942a"));
+    let refused = call(&daemon, "POST", "/bots", unknown).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    request(&daemon, "POST", "/bots", Some(bot(&work))).await;
+    let saved = call(&daemon, "GET", "/bots/ops-bot", None).await;
+    assert!(saved.raw.contains(&work), "{}", saved.raw);
+
+    let routine = json!({
+        "bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+        "cron_5": "0 * * * *",
+    });
+    let routine = request(&daemon, "POST", "/routines", Some(routine)).await;
+    let run = format!(
+        "/routines/{}/run",
+        routine["routine"]["id"].as_str().unwrap()
+    );
+    let gone = json!({ "request_id": "remove" });
+    let remove = format!("{ACCOUNTS}/{work}/remove");
+    request(&daemon, "POST", &remove, Some(gone)).await;
+    let ran = request(&daemon, "POST", &run, Some(json!({}))).await;
+    assert_eq!(ran["dispatched"], false, "{ran}");
+    let why = ran["error"].as_str().unwrap();
+    assert!(
+        why.contains("Codex account this runs on was deleted"),
+        "{why}"
+    );
+    assert!(!default_home.join("fixture-managed-calls").exists());
+    let sessions = request(&daemon, "GET", "/sessions", None).await;
+    assert!(sessions.as_array().unwrap().is_empty(), "{sessions}");
+
+    // An account belongs to one App, so a bot that changes App lets go of it.
+    let other = json!({ "harness_id": "claude" });
+    let saved = call(&daemon, "PATCH", "/bots/ops-bot", Some(other)).await;
+    assert!(saved.status < 300, "{}", saved.raw);
+    let saved = call(&daemon, "GET", "/bots/ops-bot", None).await;
+    assert!(!saved.raw.contains(&work), "{}", saved.raw);
 }

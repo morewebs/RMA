@@ -10,6 +10,14 @@ use crate::resolve::{resolve_automation_id, resolve_bot_id};
 
 use super::{AccessKind, CommandMeta, Domain, ExecContext, ExecError};
 
+/// The JSON body with the account given beside it.
+fn on_account(mut body: Value, account: Option<String>) -> Value {
+    if let (Some(account), Some(fields)) = (account, body.as_object_mut()) {
+        fields.insert("app_account_id".into(), Value::String(account));
+    }
+    body
+}
+
 // ---- Bots ----
 
 #[derive(Subcommand, Debug, Clone)]
@@ -30,6 +38,10 @@ pub enum BotCommand {
         json_body: Option<String>,
         #[arg(long)]
         file: Option<String>,
+        /// Run on this added App account ID. An empty value goes back to the
+        /// App's existing sign-in.
+        #[arg(long)]
+        app_account_id: Option<String>,
     },
     /// Patch a bot's configuration from JSON.
     Update {
@@ -38,6 +50,10 @@ pub enum BotCommand {
         json_body: Option<String>,
         #[arg(long)]
         file: Option<String>,
+        /// Run on this added App account ID. An empty value goes back to the
+        /// App's existing sign-in.
+        #[arg(long)]
+        app_account_id: Option<String>,
     },
     /// Delete a bot.
     Delete { bot: String },
@@ -201,21 +217,28 @@ pub async fn run_bot(cmd: BotCommand, ctx: &ExecContext) -> Result<CommandOutput
             let id = resolve_bot_id(&ctx.client, &bot).await?;
             Ok(CommandOutput::new(ctx.client.get_bot(&id).await?))
         }
-        BotCommand::Create { json_body, file } => {
+        BotCommand::Create {
+            json_body,
+            file,
+            app_account_id,
+        } => {
             let body = load_json_input(json_body.as_deref(), file.as_deref())
                 .map_err(ExecError::Usage)?
                 .ok_or_else(|| ExecError::Usage("provide --json-body or --file".into()))?;
+            let body = on_account(body, app_account_id);
             Ok(CommandOutput::new(ctx.client.create_bot(body).await?))
         }
         BotCommand::Update {
             bot,
             json_body,
             file,
+            app_account_id,
         } => {
             let id = resolve_bot_id(&ctx.client, &bot).await?;
             let body = load_json_input(json_body.as_deref(), file.as_deref())
                 .map_err(ExecError::Usage)?
                 .ok_or_else(|| ExecError::Usage("provide --json-body or --file".into()))?;
+            let body = on_account(body, app_account_id);
             Ok(CommandOutput::new(ctx.client.update_bot(&id, body).await?))
         }
         BotCommand::Delete { bot } => {
@@ -358,6 +381,10 @@ pub enum AutomationCommand {
         json_body: Option<String>,
         #[arg(long)]
         file: Option<String>,
+        /// Run on this added App account ID. An empty value goes back to the
+        /// App's existing sign-in.
+        #[arg(long)]
+        app_account_id: Option<String>,
     },
     /// Delete an automation rule.
     Delete { rule: String },
@@ -425,10 +452,15 @@ pub async fn run_automation(
             let human = render_table(&["ID", "STATE", "NAME"], &rows, ctx.is_tty);
             Ok(CommandOutput::new(val).with_human(human))
         }
-        AutomationCommand::Create { json_body, file } => {
+        AutomationCommand::Create {
+            json_body,
+            file,
+            app_account_id,
+        } => {
             let body = load_json_input(json_body.as_deref(), file.as_deref())
                 .map_err(ExecError::Usage)?
                 .ok_or_else(|| ExecError::Usage("provide --json-body or --file".into()))?;
+            let body = on_account(body, app_account_id);
             Ok(CommandOutput::new(
                 ctx.client
                     .save_automation(body, ctx.request_id.as_deref())
@@ -489,5 +521,20 @@ pub async fn run_automation(
                 ctx.client.trigger_webhook(&hook_id, &key, payload).await?,
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_is_added_only_when_one_is_named() {
+        let body = json!({ "harness_id": "codex" });
+        assert_eq!(on_account(body.clone(), None), body);
+        let named = on_account(body.clone(), Some("work".into()));
+        assert_eq!(named["app_account_id"], "work");
+        let back = on_account(named, Some(String::new()));
+        assert_eq!(back["app_account_id"], "");
     }
 }

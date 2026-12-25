@@ -94,6 +94,10 @@ fn bot_config_defaults_and_memory_mode_json() {
     assert_eq!(parsed.memory_mode, MemoryMode::Openremote);
     assert!(parsed.enabled);
     assert!(!parsed.paused);
+    // Saved before bots could have an account: the existing sign-in.
+    assert_eq!(parsed.app_account_id, None);
+    let saved = serde_json::to_value(&parsed).unwrap();
+    assert!(saved.get("app_account_id").is_none(), "{saved}");
 
     assert_eq!(
         serde_json::to_string(&MemoryMode::Openremote).unwrap(),

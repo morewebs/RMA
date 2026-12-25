@@ -115,6 +115,10 @@ fn core_schemas() -> Value {
                 "plugins_rev": { "type": "integer", "minimum": 0 },
                 "chat_app_switch": { "type": "boolean" },
                 "chat_next_app": { "type": "boolean" },
+                "app_account_choice": {
+                    "type": "boolean",
+                    "description": "App switches, bots and automations on this machine take app_account_id. Absent on versions that would ignore it"
+                },
                 "integration_level": {
                     "type": "string",
                     "enum": ["direct", "standard", "ultra"]
@@ -314,7 +318,19 @@ fn extension_schemas() -> Value {
             "properties": {
                 "id": { "type": "string" },
                 "name": { "type": "string" },
-                "enabled": { "type": "boolean" }
+                "app_account_id": { "type": "string", "description": "The added account its chats run on. Absent for the App's existing sign-in" },
+                "enabled": { "type": "boolean" },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "status": { "type": "string", "enum": ["running", "completed", "failed", "interrupted", "unknown"] },
+                            "error": { "type": "string", "description": "Why the run failed, when RMA knows" }
+                        }
+                    }
+                }
             }
         },
         "EnabledBody": {
@@ -333,6 +349,7 @@ fn extension_schemas() -> Value {
                 "name": { "type": "string" },
                 "handle": { "type": ["string", "null"] },
                 "harness_id": { "type": "string" },
+                "app_account_id": { "type": "string", "description": "The added account the bot runs on. Absent for the App's existing sign-in" },
                 "memory_mode": {
                     "type": "string",
                     "enum": ["openremote", "harness_native"]
@@ -604,6 +621,7 @@ fn array_of(name: &str) -> Value {
 fn paths() -> Value {
     merge_objects(vec![
         session_paths(),
+        session_account_paths(),
         harness_settings_paths(),
         harness_update_paths(),
         extension_paths(),
@@ -893,6 +911,33 @@ fn bot_parity_paths() -> Value {
     })
 }
 
+fn session_account_paths() -> Value {
+    json!({
+        "/sessions/{id}/app/with-app-account": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "switchSessionAppAccount",
+                "summary": "Switch the App on an added account. Takes the body of /sessions/{id}/app and requires app_account_id, so a machine that does not know of accounts answers 404 instead of ignoring it",
+                "responses": {
+                    "200": json_response("Switch recorded", ref_schema("Receipt")),
+                    "409": { "description": "The chat, App or account is not ready" }
+                }
+            }
+        },
+        "/sessions/{id}/next-app/with-app-account": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "setSessionNextAppAccount",
+                "summary": "Pick the App and added account the chat goes on with after the running reply. Takes the body of /sessions/{id}/next-app and requires app_account_id",
+                "responses": {
+                    "200": json_response("Pick kept", ref_schema("Receipt")),
+                    "409": { "description": "The App or account is not ready" }
+                }
+            }
+        }
+    })
+}
+
 fn session_paths() -> Value {
     json!({
         "/healthz": {
@@ -1087,7 +1132,8 @@ fn session_paths() -> Value {
                         "properties": {
                             "request_id": { "type": "string" },
                             "expected_harness": { "type": "string", "description": "The chat's current App ID" },
-                            "harness": { "type": "string", "description": "The new App ID" }
+                            "harness": { "type": "string", "description": "The new App ID" },
+                            "app_account_id": { "type": "string", "description": "An added account of the new App. Leave it out for the App's existing sign-in" }
                         }
                     } } }
                 },
@@ -1111,7 +1157,8 @@ fn session_paths() -> Value {
                             "request_id": { "type": "string" },
                             "harness": { "type": "string", "description": "The App ID. Leave it out to forget the pick" },
                             "endpoint_id": { "type": "string", "description": "The model connection. Leave it out for the App's own models" },
-                            "model": { "type": "string" }
+                            "model": { "type": "string" },
+                            "app_account_id": { "type": "string", "description": "An added account of that App. Leave it out for the App's existing sign-in" }
                         }
                     } } }
                 },

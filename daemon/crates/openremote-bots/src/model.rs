@@ -398,6 +398,10 @@ pub struct BotConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
     pub harness_id: String,
+    /// The added account of that App this bot runs on. None is the App's
+    /// existing sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BotBackend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,6 +460,7 @@ impl BotConfig {
             avatar: None,
             machine_id: None,
             harness_id: harness_id.into().trim().to_string(),
+            app_account_id: None,
             backend: None,
             model: None,
             effort: None,

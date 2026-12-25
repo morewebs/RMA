@@ -1,13 +1,105 @@
+use openremote_core::APP_SOURCE;
+
 use super::*;
 
+/// How a chat starts in the App it switches to, when an account was chosen.
+#[derive(Default)]
+struct OnAccount {
+    label: Option<String>,
+    app_account_id: Option<String>,
+    endpoint_id: Option<String>,
+    model: Option<String>,
+    permission_mode: Option<String>,
+}
+
+/// Whether the chat runs on the account. A ChatGPT plan can also be reached
+/// as a model source, which has the account's ID.
+fn runs_on(session: &Session, account: &str) -> bool {
+    [&session.app_account_id, &session.endpoint_id]
+        .into_iter()
+        .any(|source| source.as_deref() == Some(account))
+}
+
 impl Supervisor {
+    /// Whether the chat may go on in this App with this account: one that is
+    /// signed in here, and only when the App changes too. Answers its label.
+    pub(super) fn check_switch_account(
+        &self,
+        session: &Session,
+        harness: &str,
+        account: &str,
+        endpoint: Option<&str>,
+    ) -> Result<Option<String>, SupervisorError> {
+        if endpoint.is_some_and(|source| source != APP_SOURCE) {
+            return Err(SupervisorError::Conflict(
+                "choose an App account or a custom endpoint for this chat".into(),
+            ));
+        }
+        if session.harness == harness {
+            if runs_on(session, account) {
+                return Ok(None);
+            }
+            return Err(SupervisorError::Conflict(
+                "A chat keeps its account. Start a new chat to use another one.".into(),
+            ));
+        }
+        if session.executor.is_some() && self.is_plan_account(account) {
+            return Err(SupervisorError::Conflict(
+                "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
+            ));
+        }
+        // Signed in, as far as RMA knows. The App is asked when it starts.
+        self.ready_account(harness, account).map(Some)
+    }
+
+    async fn on_account(
+        &self,
+        session: &Session,
+        harness: &str,
+        account: Option<&str>,
+    ) -> Result<OnAccount, SupervisorError> {
+        let Some(account) = account else {
+            return Ok(OnAccount::default());
+        };
+        let label = self.check_switch_account(session, harness, account, None)?;
+        // From here on as for a new chat.
+        let (endpoint_id, app_account_id) = self.chatgpt_mode(
+            harness,
+            None,
+            Some(account.to_owned()),
+            session.executor.is_some(),
+        )?;
+        let mut model = None;
+        let mut permission_mode = None;
+        if endpoint_id.is_some() {
+            model = self
+                .new_chat_connection(harness, endpoint_id.as_deref())?
+                .and_then(|connection| connection.first_chat_model().map(str::to_owned));
+        } else if let Some(plan) = self.plan_lease(app_account_id.as_deref()).await? {
+            let first = Self::plan_catalog(&plan).await?.into_iter().next();
+            model = Some(first.map(|entry| entry.model).ok_or_else(|| {
+                SupervisorError::Conflict("This ChatGPT plan has no models right now.".into())
+            })?);
+            permission_mode = Some("plan".into());
+        }
+        Ok(OnAccount {
+            label,
+            app_account_id,
+            endpoint_id,
+            model,
+            permission_mode,
+        })
+    }
+
     /// Change the binding, not the chat. Only the next explicit send opens
     /// the new App's native conversation and carries earlier messages.
+    /// Without an account the chat goes on with the App's existing sign-in.
     pub(crate) async fn switch_harness(
         &self,
         id: &SessionId,
         expected: &str,
         target: &str,
+        account: Option<&str>,
     ) -> Result<Session, SupervisorError> {
         if !self.integration_level().allows_app_switch() {
             return Err(SupervisorError::Conflict(
@@ -24,6 +116,9 @@ impl Supervisor {
             ));
         }
         if before.harness == target {
+            if let Some(account) = account {
+                self.check_switch_account(&before, target, account, None)?;
+            }
             return Ok(before);
         }
         self.app_needed(target).await?;
@@ -45,6 +140,19 @@ impl Supervisor {
                 "Wait for the revert to finish before switching Apps.".into(),
             ));
         }
+        // Everything that can refuse the account does so before the App stops.
+        let chosen = self.on_account(&before, target, account).await?;
+        let sign_in = match &chosen.label {
+            // The chat may go to other devices, which never hear of plans.
+            Some(_) if account.is_some_and(|id| self.is_plan_account(id)) => {
+                " on your ChatGPT plan".into()
+            }
+            Some(label) => format!(" on the account ‘{label}’"),
+            None if before.app_account_id.is_some() => {
+                " on its existing sign-in, not the account this chat used before".into()
+            }
+            None => String::new(),
+        };
         let live = self.entry(id).await.is_ok();
         self.ensure_app_switch_is_quiet(id, live)?;
         if live {
@@ -65,12 +173,12 @@ impl Supervisor {
             }
             session.harness = target.into();
             session.harness_session_ref = None;
-            session.app_account_id = None;
-            session.endpoint_id = None;
-            session.model = None;
+            session.app_account_id = chosen.app_account_id;
+            session.endpoint_id = chosen.endpoint_id;
+            session.model = chosen.model;
             session.effort = None;
             session.fast = false;
-            session.permission_mode = None;
+            session.permission_mode = chosen.permission_mode;
             session.approved_tools.clear();
             // Even a chat with no messages needs a fresh launch rather than
             // an attempt to resume a native ID the new App cannot own.
@@ -80,7 +188,7 @@ impl Supervisor {
             session.updated_at = now_ms();
             events.push(EventPayload::SessionUpdated { session: session.clone() });
             events.push(EventPayload::NoteAdded {
-                text: format!("Switched from {from} to {}. Your next message starts a fresh App session with earlier messages as context.", to.name),
+                text: format!("Switched from {from} to {}{sign_in}. Your next message starts a fresh App session with earlier messages as context.", to.name),
             });
             Ok((session, store.append_batch(*id, events)?))
         })?;

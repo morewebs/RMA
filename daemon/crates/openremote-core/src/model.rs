@@ -508,6 +508,9 @@ pub struct NextApp {
     /// None leaves the model to the App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The added account there; none for the App's existing sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
 }
 
 /// One conversation with one harness in one workspace.
@@ -1275,6 +1278,9 @@ pub struct AutomationRun {
     pub chat: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Why the run failed, when RMA knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One automation: when a trigger fires, a chat opens on the rule's
@@ -1285,6 +1291,9 @@ pub struct AutomationRule {
     pub name: String,
     pub trigger: Trigger,
     pub harness: String,
+    /// The added account its chats run on; none for the App's existing sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The harness's own effort word the rule's chat opens with, carried

@@ -617,6 +617,9 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
     }
 }
 
+/// What a machine whose RMA does not know of App accounts yet comes to.
+const UPDATE_FOR_ACCOUNTS: &str = "Update OpenRemote on that machine to use an App account.";
+
 /// A new chat on another of the user's devices: created there (it runs
 /// there), then copied here so it opens at once.
 pub async fn create_remote(
@@ -650,10 +653,7 @@ pub async fn create_remote(
         .await;
     if let Ok(response) = &result {
         if managed && matches!(response.status, 403 | 404) {
-            return json_error(
-                StatusCode::CONFLICT,
-                "Update OpenRemote on that machine to use an App account.",
-            );
+            return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
         }
         if response.status == 201 {
             let created: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
@@ -683,6 +683,8 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/workspace",
     "/sessions/{id}/app",
     "/sessions/{id}/next-app",
+    "/sessions/{id}/app/with-app-account",
+    "/sessions/{id}/next-app/with-app-account",
     "/decisions/{id}/answer",
 ];
 
@@ -734,13 +736,24 @@ pub async fn forward_remote(
     let Ok(body) = axum::body::to_bytes(body, openremote_cloud::rpc::MAX_REQUEST).await else {
         return json_error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
     };
+    let on_account = path.ends_with("/with-app-account");
+    let names_account = matches!(path, "/sessions/{id}/app" | "/sessions/{id}/next-app")
+        && serde_json::from_slice::<Value>(&body).is_ok_and(|body| {
+            body["app_account_id"]
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty())
+        });
     let forwarded = openremote_cloud::rpc::Request {
         method: "POST".into(),
-        path: parts
-            .uri
-            .path_and_query()
-            .map(|p| p.as_str().to_string())
-            .unwrap_or_default(),
+        path: if names_account {
+            format!("{}/with-app-account", parts.uri.path())
+        } else {
+            parts
+                .uri
+                .path_and_query()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_default()
+        },
         content_type: parts
             .headers
             .get(header::CONTENT_TYPE)
@@ -748,10 +761,18 @@ pub async fn forward_remote(
             .map(str::to_string),
         body: body.to_vec(),
     };
-    mesh_response(
-        mesh.request(executor, forwarded, std::time::Duration::from_secs(30))
-            .await,
-    )
+    let result = mesh
+        .request(executor, forwarded, std::time::Duration::from_secs(30))
+        .await;
+    // A machine that knows the route says in JSON what it could not find.
+    let no_route = |response: &openremote_cloud::rpc::Response| {
+        matches!(response.status, 404 | 405)
+            && serde_json::from_slice::<Value>(&response.body).is_err()
+    };
+    if (on_account || names_account) && result.as_ref().is_ok_and(no_route) {
+        return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
+    }
+    mesh_response(result)
 }
 
 /// A one-time install command that adds a machine (Linux for now) to the

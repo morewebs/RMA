@@ -10,7 +10,7 @@ use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use openremote_bots::{
     AccessRequest, ArtifactError, BotAcl, BotBackend, BotConfig, BotError, BotVisibility,
     ConnectorConfig, ConnectorKind, ConnectorsConfig, GuardAction, GuardRequest, GuardRule,
@@ -247,6 +247,8 @@ struct CreateBotRequest {
     machine_id: Option<String>,
     harness_id: String,
     #[serde(default)]
+    app_account_id: Option<String>,
+    #[serde(default)]
     backend: Option<BotBackend>,
     #[serde(default)]
     model: Option<String>,
@@ -280,7 +282,10 @@ struct CreateBotRequest {
     memory_md: Option<String>,
 }
 
-fn deserialize_explicit_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+/// A field that was left out is None, one that is null is `Some(None)`.
+pub(crate) fn deserialize_explicit_option<'de, T, D>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,
@@ -302,6 +307,8 @@ struct UpdateBotRequest {
     machine_id: Option<Option<String>>,
     #[serde(default)]
     harness_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    app_account_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     backend: Option<Option<BotBackend>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
@@ -490,12 +497,61 @@ async fn list_templates() -> Json<Value> {
     Json(json!({ "templates": starter_templates() }))
 }
 
+/// The account a request names. A blank one is the App's existing sign-in.
+fn named_account(account: Option<String>) -> Option<String> {
+    let account = account?;
+    let account = account.trim();
+    (!account.is_empty()).then(|| account.to_owned())
+}
+
+/// Refuses an account the App does not have here, before a bot is saved with
+/// it. Later on its runs say what became of it.
+fn check_account(
+    state: &BotsState,
+    harness: &str,
+    account: &str,
+    peer: bool,
+) -> Result<(), ApiError> {
+    let Some(bridge) = state.runtime_bridge() else {
+        return Ok(());
+    };
+    bridge
+        .check_account(harness, account, peer)
+        .map_err(|message| ApiError {
+            status: StatusCode::CONFLICT,
+            message,
+        })
+}
+
+/// An account and a custom endpoint are two answers to one question.
+fn check_one_source(account: Option<&str>, connection: Option<&str>) -> Result<(), ApiError> {
+    let custom = connection.is_some_and(|id| {
+        let id = id.trim();
+        !id.is_empty() && id != openremote_core::APP_SOURCE
+    });
+    if custom && account.is_some() {
+        return Err(ApiError::bad_request(
+            "choose an App account or a custom endpoint for this bot",
+        ));
+    }
+    Ok(())
+}
+
 async fn create_bot(
     State(state): State<BotsState>,
+    peer: Option<Extension<crate::http::PeerRequest>>,
     Json(req): Json<CreateBotRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     if req.harness_id.trim().is_empty() {
         return Err(ApiError::bad_request("selected App id cannot be empty"));
+    }
+    let app_account_id = named_account(req.app_account_id);
+    check_one_source(
+        app_account_id.as_deref(),
+        req.default_model_connection_id.as_deref(),
+    )?;
+    if let Some(account) = &app_account_id {
+        check_account(&state, req.harness_id.trim(), account, peer.is_some())?;
     }
 
     let record = if let Some(ref template_id) = req.template_id {
@@ -527,6 +583,10 @@ async fn create_bot(
         }
         if let Some(machine_id) = req.machine_id {
             rec.config.machine_id = Some(machine_id);
+            updated = true;
+        }
+        if app_account_id.is_some() {
+            rec.config.app_account_id = app_account_id;
             updated = true;
         }
         if let Some(backend) = req.backend {
@@ -600,6 +660,7 @@ async fn create_bot(
         config.title = req.title;
         config.avatar = req.avatar;
         config.machine_id = req.machine_id;
+        config.app_account_id = app_account_id;
         config.backend = req.backend;
         config.model = req.model;
         config.effort = req.effort;
@@ -740,6 +801,7 @@ async fn get_bot(
 async fn update_bot(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<crate::http::PeerRequest>>,
     Json(req): Json<UpdateBotRequest>,
 ) -> ApiResult<Json<Value>> {
     let mut cfg = state.store.get_bot(&id)?;
@@ -767,7 +829,21 @@ async fn update_bot(
         if trimmed.is_empty() {
             return Err(ApiError::bad_request("selected App id cannot be empty"));
         }
+        if cfg.harness_id != trimmed {
+            // An account belongs to one App.
+            cfg.app_account_id = None;
+        }
         cfg.harness_id = trimmed.to_string();
+    }
+    if let Some(account) = req.app_account_id {
+        let account = named_account(account);
+        if let Some(chosen) = account
+            .as_deref()
+            .filter(|chosen| cfg.app_account_id.as_deref() != Some(*chosen))
+        {
+            check_account(&state, &cfg.harness_id, chosen, peer.is_some())?;
+        }
+        cfg.app_account_id = account;
     }
     if let Some(backend) = req.backend {
         cfg.backend = backend;
@@ -799,6 +875,10 @@ async fn update_bot(
     if let Some(conn_id) = req.default_model_connection_id {
         cfg.default_model_connection_id = conn_id;
     }
+    check_one_source(
+        cfg.app_account_id.as_deref(),
+        cfg.default_model_connection_id.as_deref(),
+    )?;
     if let Some(cron) = req.look_around_cron {
         cfg.look_around_cron = cron;
     }

@@ -14,6 +14,13 @@ pub(super) struct SaveRuleBody {
     name: String,
     trigger: openremote_core::Trigger,
     harness: String,
+    /// Left out, an edit keeps the account the rule has, so a console that
+    /// does not know of accounts never drops it. Null is the existing sign-in.
+    #[serde(
+        default,
+        deserialize_with = "crate::bots::routes::deserialize_explicit_option"
+    )]
+    app_account_id: Option<Option<String>>,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
@@ -33,6 +40,7 @@ pub(super) struct SaveRuleBody {
 
 pub(super) async fn save_rule(
     State(app): State<Arc<App>>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SaveRuleBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
@@ -44,11 +52,34 @@ pub(super) async fn save_rule(
     ) else {
         return error(StatusCode::BAD_REQUEST, "bad machine id");
     };
+    let saved_account = existing
+        .and_then(|id| {
+            app.supervisor
+                .rules()
+                .into_iter()
+                .find(|rule| rule.id == id)
+        })
+        .filter(|rule| rule.harness == body.harness && rule.machine == machine_id)
+        .and_then(|rule| rule.app_account_id);
+    let app_account_id = match body.app_account_id {
+        Some(account) => given(account),
+        None => saved_account.clone(),
+    };
+    // A ChatGPT plan stays with the person at this machine.
+    if peer.is_some()
+        && app_account_id != saved_account
+        && app_account_id
+            .as_deref()
+            .is_some_and(|account| app.supervisor.is_plan_account(account))
+    {
+        return error(StatusCode::NOT_FOUND, "App account does not exist.");
+    }
     let rule = openremote_core::AutomationRule {
         id: existing.unwrap_or_default(),
         name: body.name,
         trigger: body.trigger,
         harness: body.harness,
+        app_account_id,
         model: body.model,
         effort: body.effort,
         permission_mode: body.permission_mode,

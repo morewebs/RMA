@@ -98,6 +98,7 @@ async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
             key: None,
         },
         harness: "claude".into(),
+        app_account_id: None,
         model: None,
         effort: None,
         permission_mode: None,
@@ -132,6 +133,7 @@ fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> Automati
             key: None,
         },
         harness: "claude".into(),
+        app_account_id: None,
         model: None,
         effort: None,
         permission_mode: None,
@@ -1757,4 +1759,71 @@ async fn a_chat_is_not_copied_while_its_accounts_cannot_be_read() {
         "{why}"
     );
     assert_eq!(supervisor.sessions().len(), 1);
+}
+
+/// A rule is saved only with an account this machine has. One it already runs
+/// on may be deleted later, and the rule can still be edited.
+#[tokio::test]
+async fn a_rule_is_given_only_an_account_this_machine_has() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let accounts = supervisor.app_accounts.of(codex);
+    let account = accounts.create("Work").unwrap().id;
+    let mut rule = interval_rule(60, None, 0);
+    rule.harness = "codex".into();
+    rule.machine = supervisor.this_machine;
+    rule.app_account_id = Some(Uuid::new_v4().to_string());
+    let refused = supervisor.save_rule(rule.clone(), None, None).unwrap_err();
+    assert!(
+        refused.to_string().contains("not on this machine"),
+        "{refused}"
+    );
+
+    rule.app_account_id = Some(account.clone());
+    let saved = supervisor.save_rule(rule, None, None).unwrap();
+    accounts.delete(&account).unwrap();
+    let mut edited = saved.clone();
+    edited.name = "Another name".into();
+    let edited = supervisor.save_rule(edited, Some(saved.id), None).unwrap();
+    assert_eq!(edited.app_account_id, Some(account));
+}
+
+/// Other devices read why an unattended run failed, so the reason leaves out
+/// what the account is called.
+#[tokio::test]
+async fn an_unattended_failure_names_the_app_and_not_the_account() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let accounts = supervisor.app_accounts.of(codex);
+    let account = accounts.create("Private label").unwrap().id;
+    let why = |account: Option<&str>| {
+        let error = SupervisorError::Conflict("the first reason".into());
+        supervisor
+            .unattended_failure("codex", account, error)
+            .to_string()
+    };
+    assert!(why(None).contains("the first reason"));
+    let signed_out = why(Some(&account));
+    assert!(signed_out.contains("is signed out"), "{signed_out}");
+    assert!(!signed_out.contains("Private label"), "{signed_out}");
+    accounts.delete(&account).unwrap();
+    let deleted = why(Some(&account));
+    assert!(deleted.contains("was deleted"), "{deleted}");
+}
+
+/// Changing the account is a new chat; only a change of App may bring one.
+#[tokio::test]
+async fn a_chat_keeps_the_account_it_has_in_its_app() {
+    let supervisor = supervisor();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.harness = "codex".into();
+    chat.app_account_id = Some("mine".into());
+    let ask = |account: &str, endpoint: Option<&str>| {
+        supervisor.check_switch_account(&chat, "codex", account, endpoint)
+    };
+    assert!(ask("mine", None).is_ok());
+    let other = ask("other", None).unwrap_err().to_string();
+    assert!(other.contains("A chat keeps its account"), "{other}");
+    let both = ask("mine", Some("my-endpoint")).unwrap_err().to_string();
+    assert!(both.contains("or a custom endpoint"), "{both}");
 }

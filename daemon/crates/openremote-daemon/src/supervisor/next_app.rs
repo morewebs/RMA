@@ -33,6 +33,10 @@ impl Supervisor {
         self.ensure_here(id)?;
         let session = self.session(id)?;
         if let Some(next) = &next {
+            if let Some(account) = &next.app_account_id {
+                let endpoint = next.endpoint_id.as_deref();
+                self.check_switch_account(&session, &next.harness, account, endpoint)?;
+            }
             if next.harness != session.harness {
                 if !self.integration_level().allows_app_switch() {
                     return Err(SupervisorError::Conflict(
@@ -127,11 +131,17 @@ impl Supervisor {
         live: bool,
     ) -> Result<(), SupervisorError> {
         if before.harness != next.harness {
-            self.switch_harness(id, &before.harness, &next.harness)
+            let account = next.app_account_id.as_deref();
+            self.switch_harness(id, &before.harness, &next.harness, account)
                 .await?;
         }
         if next.model.is_some() || next.endpoint_id.is_some() {
-            self.set_session_endpoint(id, next.endpoint_id.as_deref(), next.model.as_deref())
+            // An account can bring its own model source, which it keeps.
+            let source = match &next.app_account_id {
+                Some(_) => self.session(id)?.endpoint_id,
+                None => next.endpoint_id.clone(),
+            };
+            self.set_session_endpoint(id, source.as_deref(), next.model.as_deref())
                 .await?;
         }
         if live && !self.session(id)?.status.is_alive() {
