@@ -15,12 +15,19 @@ if one of them behaves differently.
 
 **Add one.** Open the App under Settings > Apps and choose **Add account**. Give
 it a name and sign in. The names are yours: RMA does not show the address an
-account belongs to.
+account belongs to. Two accounts of one App can't have the same name.
+
+**From another device.** You can also add an account to an App on another of your
+computers. The sign-in pages of Pi, OpenCode and Freehand end on an address that
+only the App's own computer can open, so the browser shows an error. Copy that
+address and paste it into RMA, which hands it to the App. RMA takes only the
+address the App is waiting for.
 
 **Pick one.** A new chat, an App switch, a bot and an automation can each name an
 account. **Existing sign-in** is the login the App already has on the computer.
 It stays first, and an added account never changes it, except where the table
-below says so.
+below says so. An automation or preset made from a chat takes the chat's account
+along on the computer that holds it, and says so when it can't.
 
 What you can count on:
 
@@ -39,16 +46,21 @@ What you can count on:
   reaches the account at the next chat start. What the App changed in the account
   itself stays.
 - **Reconnect** signs the same account in again. When the App can say who signed
-  in and it is somebody else, RMA refuses. When it can't, the console says so
-  before you start. An App that signs in to the account's own folder changes the
+  in and it is somebody else, RMA refuses. When it can't, for the App or for
+  this one account, the console says so before you start. An App that signs in to the account's own folder changes the
   login under its chats, so they stop first. Continue them when you are done.
 - **Disconnect** signs the account out and stops the chats that run on it. They
   stay readable.
 - **Delete** does the same, takes the account off the list and removes the copy of
   your setup that came along. Its chats stay too.
-- **Models and limits** are the account's own where the App can report them.
-  Elsewhere the console says that the model list comes from the existing sign-in,
-  or that there are no limits to show.
+- **An App that is gone** or too old keeps its accounts listed under Settings >
+  Apps, where you can still disconnect and delete them. For an App that came with
+  a plugin, install the plugin again first.
+- **Models and limits** are the account's own where the App can report them, also
+  from another of your devices. Elsewhere, and on a machine with an older RMA, the
+  model picker says that its list comes from the existing sign-in. RMA then sends
+  no model unless you pick one, so the App uses its default. Where there are no
+  limits to show, the console says so.
 
 Accounts live on the computer they were added on. A chat you start from another
 of your devices can use the accounts of the machine it runs on. If that machine
@@ -64,8 +76,8 @@ code can't choose accounts.
 | **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Not shown |
 | **Grok Build** | A page Grok opens itself | `GROK_HOME` | Checked: person or team | Own list | Shown |
 | **Pi Agent** | ChatGPT, in the browser. You may have to paste the address you land on | `PI_CODING_AGENT_DIR` | Checked | Own list | Not shown |
-| **OpenCode** | ChatGPT, on a page | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | Checked if OpenCode names an email or organization | Own list | Not shown |
-| **Freehand** | ChatGPT, on a page | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
+| **OpenCode** | ChatGPT, on a page. From another device you paste the address you land on | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | Checked if OpenCode names an organization, or an email, which it does from 2.4.3 | Own list | Not shown |
+| **Freehand** | ChatGPT, on a page. From another device you paste the address you land on | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
 | **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
 | **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | Existing sign-in's | Not shown |
 | **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | Existing sign-in's | Not shown |
@@ -179,7 +191,11 @@ An adapter says:
 - **`models`** with **`reports_models`**, and **`reports_usage`**: what the account can
   report about itself. The console reads
   `GET /harnesses/{id}/accounts/{account}/models` when the App's row says
-  `app_accounts.models`. The route is for this computer only.
+  `app_accounts.models`. The person's other devices can ask too, except about a
+  ChatGPT plan. A paired phone can't.
+- **`returns_here`**: the sign-in page ends on an address of the App's own computer.
+  RMA then takes that address from the person and requests it there, if its port,
+  path and `state` are those of the page the App printed.
 
 Rules that hold for all of them:
 
