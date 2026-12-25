@@ -1925,8 +1925,7 @@ export default function ChatView({
 
   const drawRailItem = (item) => {
     if (item.kind === 'work') {
-      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id}
-        atWork={atWork.has(item.id)} chat={chat} />
+      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} atWork={atWork.has(item.id)} chat={chat} />
     }
     if (item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
       // A turn can report usage for more than one thought block.
