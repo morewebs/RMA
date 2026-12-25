@@ -563,8 +563,13 @@ async fn codex_describes_its_accounts_and_older_consoles_still_find_them() {
         if codex {
             assert_eq!(row["app_accounts"]["supported"], true);
             assert_eq!(row["app_accounts"]["sign_in"], "codex");
+            assert_eq!(row["app_accounts"]["models"], true);
         }
     }
+    let listed = request(&daemon, "GET", &format!("{ACCOUNTS}/{id}/models"), None).await;
+    assert_eq!(listed[0]["model"], "gpt-5.1-codex", "{listed}");
+    let home = root.join("homes").join(&id);
+    assert!(home.join("fixture-managed-calls").is_file(), "asked there");
 
     let key = json!({ "request_id": "key", "key": "made-up-key" });
     let path = format!("{ACCOUNTS}/{id}/key");

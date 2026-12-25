@@ -46,6 +46,30 @@ pub fn record(file: impl AsRef<std::path::Path>, line: &str) {
     }
 }
 
+/// On an added account, say in its folder what was started there, and which of
+/// the machine's own keys came along.
+fn record_account(argv: &[String]) {
+    let homes = std::ffi::OsStr::new("homes");
+    let home = ["GROK_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_DB"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find_map(|path| {
+            std::path::Path::new(&path)
+                .ancestors()
+                .find(|folder| folder.parent().and_then(|all| all.file_name()) == Some(homes))
+                .map(std::path::Path::to_path_buf)
+        });
+    let Some(home) = home else { return };
+    let keys = ["XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .collect::<Vec<_>>();
+    let run = serde_json::json!({
+        "argv": argv, "keys": keys, "config": std::env::var("OPENCODE_CONFIG_CONTENT").ok(),
+    });
+    record(home.join("fixture-account-runs"), &run.to_string());
+}
+
 /// Every scenario name the fixtures here implement, one per behaviour, all
 /// protocols included. The e2e harness asks for this list (`--scenarios`) and
 /// refuses to drive a scenario the binary on disk does not know, because
@@ -211,6 +235,14 @@ fn main() {
         for name in SCENARIOS {
             println!("{name}");
         }
+        return;
+    }
+    record_account(&argv);
+    // OpenCode's word on who is signed in, which it has in its database. Here
+    // that file is the answer itself.
+    if argv.starts_with(&["auth".into(), "export".into()]) {
+        let logins = std::env::var_os("OPENCODE_DB").map(std::fs::read_to_string);
+        print!("{}", logins.and_then(Result::ok).unwrap_or_default());
         return;
     }
     // Not a harness: the desktop app's side of the daemon sidecar.

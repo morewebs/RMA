@@ -224,6 +224,14 @@ impl Server {
                     let gone = json!({"name": "NotFoundError"});
                     respond_json(&mut stream, 404, gone)?;
                 }
+                // An added account has a database of its own.
+                ("GET", "/model" | "/api/model") if std::env::var_os("OPENCODE_DB").is_some() => {
+                    let models = json!({"data": [
+                        {"id": "opencode-account-model", "providerID": "openai", "enabled": true},
+                        {"id": "free-model", "providerID": "opencode", "enabled": true}
+                    ]});
+                    respond_json(&mut stream, 200, models)?;
+                }
                 ("GET", "/event") => {
                     let (tx, rx) = channel::<Value>();
                     // What a real server sends a new subscriber first, then
