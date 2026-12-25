@@ -5823,7 +5823,11 @@ async fn get_recovery(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String
         {
             Some(candidate.to_path_buf())
         } else if session.harness == "claude" {
-            openremote_claude::conversations::config_dir().and_then(|cfg| {
+            let config = match app.supervisor.chat_home(&session) {
+                Ok(None) => openremote_claude::conversations::config_dir(),
+                account => account.ok().flatten(),
+            };
+            config.and_then(|cfg| {
                 openremote_claude::conversations::find(&cfg, trimmed, session.workspace.as_deref())
             })
         } else {

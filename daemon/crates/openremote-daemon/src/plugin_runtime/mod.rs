@@ -413,10 +413,22 @@ impl PluginRuntime {
         if session.harness != "claude" {
             return false;
         }
-        let version = self
-            .supervisor
-            .upgrade()
+        let supervisor = self.supervisor.upgrade();
+        let version = supervisor
+            .as_ref()
             .and_then(|s| s.harness_version(&session.harness));
+        if session.app_account_id.is_some() {
+            // An account's chat runs on its own login, never on an endpoint.
+            let home = supervisor.and_then(|s| s.chat_home(session).ok().flatten());
+            return home.is_some_and(|home| {
+                openremote_claude::config::loads_tools_on_demand(
+                    version.as_deref(),
+                    session.model.as_deref(),
+                    None,
+                    Some(&home),
+                )
+            });
+        }
         // The endpoint a start of this chat gets, the machine's default
         // included. Nothing is known of one that cannot be read.
         let endpoint = lock_recovering(&self.store)
@@ -430,6 +442,7 @@ impl PluginRuntime {
                     .as_deref()
                     .or_else(|| endpoint?.default_model.as_deref()),
                 endpoint.map(|e| e.base_url.as_str()),
+                None,
             )
         })
     }

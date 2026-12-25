@@ -32,10 +32,15 @@ impl Supervisor {
         let Some(backend) = self.backend(&session.harness) else {
             return false;
         };
+        let Ok(account) = self.chat_home(session) else {
+            return false;
+        };
         let folder: PathBuf = target.map(Path::to_path_buf).unwrap_or_else(Self::home_dir);
-        tokio::task::spawn_blocking(move || backend.follow_conversation(&conversation, &folder))
-            .await
-            .unwrap_or(false)
+        tokio::task::spawn_blocking(move || {
+            backend.follow_conversation(&conversation, &folder, account.as_deref())
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// The sentence a move note adds when the conversation stays behind -

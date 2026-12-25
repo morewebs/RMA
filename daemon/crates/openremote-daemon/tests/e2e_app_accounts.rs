@@ -61,7 +61,7 @@ async fn a_managed_account_request_never_falls_back_to_the_default() {
     )
     .await;
     assert_eq!(wrong_app.status, 409, "{}", wrong_app.raw);
-    assert!(wrong_app.raw.contains("accounts"), "{}", wrong_app.raw);
+    assert!(wrong_app.raw.contains("account"), "{}", wrong_app.raw);
 
     let sessions = call(&daemon, "GET", "/sessions", None).await;
     assert!(sessions.body.as_array().unwrap().is_empty());
@@ -76,7 +76,7 @@ async fn an_app_without_accounts_refuses_every_account_route() {
         body["request_id"] = json!("request");
         Some(body)
     };
-    for app in ["claude", "no-such-app"] {
+    for app in ["my-acp-app", "no-such-app"] {
         let accounts = format!("/harnesses/{app}/accounts");
         let one = format!("{accounts}/{account}");
         for (method, path, body) in [
@@ -96,7 +96,7 @@ async fn an_app_without_accounts_refuses_every_account_route() {
     let caps = call(&daemon, "GET", "/capabilities", None).await;
     for row in caps.body["harnesses"].as_array().unwrap() {
         let id = row["id"].as_str().unwrap();
-        if !["codex", "grok", "pi", "opencode", "agy"].contains(&id) {
+        if !["codex", "claude", "grok", "pi", "opencode", "agy"].contains(&id) {
             assert!(row["app_accounts"].is_null(), "{row}");
         }
     }
@@ -106,12 +106,17 @@ async fn an_app_without_accounts_refuses_every_account_route() {
 #[tokio::test]
 async fn a_signed_out_account_does_not_start_on_the_machines_key() {
     let agent = fixture_agent().to_str().unwrap().to_owned();
-    let mut env = ["GROK", "PI", "OPENCODE", "AGY"]
+    let mut env = ["CLAUDE", "GROK", "PI", "OPENCODE", "AGY"]
         .map(|app| (format!("OPENREMOTE_{app}_PATH"), agent.clone()))
         .to_vec();
     env.extend(
-        ["XAI_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
-            .map(|name| (name.to_owned(), "made-up".to_owned())),
+        [
+            "ANTHROPIC_API_KEY",
+            "XAI_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+        ]
+        .map(|name| (name.to_owned(), "made-up".to_owned())),
     );
     let env = env
         .iter()
@@ -119,7 +124,7 @@ async fn a_signed_out_account_does_not_start_on_the_machines_key() {
         .collect::<Vec<_>>();
     let daemon = spawn_daemon_process(&env).await;
     let workspace = tempfile::tempdir().unwrap();
-    for app in ["grok", "pi", "opencode", "agy"] {
+    for app in ["claude", "grok", "pi", "opencode", "agy"] {
         let accounts = format!("/harnesses/{app}/accounts");
         // The Apps are looked for once the daemon is up.
         tokio::time::timeout(std::time::Duration::from_secs(20), async {

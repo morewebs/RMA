@@ -156,6 +156,13 @@ impl Stores {
         };
         Ok(load(&root(&self.data_dir, app_id))?.contains_key(&id))
     }
+
+    /// The folder of an account this machine knows, signed in or not. A
+    /// deleted one keeps its chats there.
+    pub fn home(&self, app_id: &str, id: &str) -> Option<PathBuf> {
+        let known = self.has(app_id, id).is_ok_and(|known| known);
+        known.then(|| root(&self.data_dir, app_id).join("homes").join(id))
+    }
 }
 
 /// Where the chats of added accounts are kept, by App: its ID, and each

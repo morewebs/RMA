@@ -439,14 +439,23 @@ impl Backend {
     /// Make the harness's own conversation `conversation` resumable from
     /// `folder`, the chat's new folder, where the harness can follow it
     /// there. `false` means it can't: the chat starts a fresh conversation
-    /// in the new folder, seeded with the chat so far. Reads and copies
-    /// files - run it off the async threads.
-    pub fn follow_conversation(&self, conversation: &str, folder: &std::path::Path) -> bool {
+    /// in the new folder, seeded with the chat so far. `account` is the
+    /// folder of the added account the chat runs on (none: the existing
+    /// sign-in). Reads and copies files - run it off the async threads.
+    pub fn follow_conversation(
+        &self,
+        conversation: &str,
+        folder: &std::path::Path,
+        account: Option<&std::path::Path>,
+    ) -> bool {
         match self {
             // claude files conversations under the folder they ran in; a
             // copy in the new folder's directory is what `--resume` finds.
             Backend::Claude(_) => {
-                openremote_claude::conversations::config_dir().is_some_and(|config| {
+                let config = account
+                    .map(std::path::Path::to_path_buf)
+                    .or_else(openremote_claude::conversations::config_dir);
+                config.is_some_and(|config| {
                     openremote_claude::conversations::carry(&config, conversation, folder).is_ok()
                 })
             }
@@ -507,7 +516,13 @@ impl Backend {
     /// The model a fresh chat on this harness will run, from the harness's
     /// own config - its words, replaced by the wire's first-turn truth.
     /// `None` = nothing honest to say pre-send (the slot stays reserved).
-    pub fn default_model(&self) -> Option<(String, Option<String>)> {
+    /// `account` is the folder of the added account the chat runs on. Only
+    /// Claude Code's own settings there are read. Another App says nothing,
+    /// because its config here is the existing sign-in's.
+    pub fn default_model(
+        &self,
+        account: Option<&std::path::Path>,
+    ) -> Option<(String, Option<String>)> {
         match self {
             // Claude's own priority chain (pick → env → settings.json →
             // default env), verified against its docs; the wire names the
@@ -516,9 +531,9 @@ impl Backend {
             // `default` alias is the fact - the console holds that catalog
             // and pins it as the create-time pick (a probe per create
             // would price every chat).
-            Backend::Claude(_) => {
-                openremote_claude::config::configured_model(None).map(|model| (model, None))
-            }
+            Backend::Claude(_) => openremote_claude::config::configured_model(None, account)
+                .map(|model| (model, None)),
+            _ if account.is_some() => None,
             Backend::Codex(_) => None, // the thread/start echo at create is the fact
             // Grok's config.toml [models] table: default + its own effort.
             Backend::Grok(_) => openremote_grok::config::default_model(),
@@ -904,7 +919,7 @@ impl HarnessRegistry {
             // harness; its slots stay silent).
             if !overrides.contains_key(&entry.harness.id) {
                 if let Some(backend) = entry.backend.as_ref() {
-                    if let Some((model, effort)) = backend.default_model() {
+                    if let Some((model, effort)) = backend.default_model(None) {
                         entry.harness.default_model = Some(model);
                         entry.harness.default_effort = effort;
                     }
@@ -1751,26 +1766,45 @@ mod tests {
     /// stops before any program starts.
     #[tokio::test]
     async fn a_driver_without_account_support_refuses_one_before_it_starts() {
-        let gone = Resolution::Unavailable;
         let mut config = crate::kilo::config();
         config.command = "my-agent".into();
-        let acp = AcpBackend {
+        let backend = Backend::Acp(Box::new(AcpBackend {
             config,
-            resolution: gone.clone(),
+            resolution: Resolution::Unavailable,
+        }));
+        let opts = SpawnOptions {
+            account: Some(openremote_harness::AccountLaunch::default()),
+            ..Default::default()
         };
-        for backend in [Backend::Claude(gone.clone()), Backend::Acp(Box::new(acp))] {
-            let opts = SpawnOptions {
-                account: Some(openremote_harness::AccountLaunch::default()),
-                ..Default::default()
-            };
-            let Err(refusal) = backend.spawn(opts).await else {
-                panic!("an account was ignored");
-            };
-            assert!(
-                refusal.to_string().contains("can't use added accounts yet"),
-                "{refusal}"
-            );
+        let Err(refusal) = backend.spawn(opts).await else {
+            panic!("an account was ignored");
+        };
+        assert!(
+            refusal.to_string().contains("can't use added accounts yet"),
+            "{refusal}"
+        );
+    }
+
+    /// A chat that moves takes its conversation along inside its account's
+    /// folder, never from or to the person's own.
+    #[test]
+    fn a_claude_conversation_follows_its_chat_in_the_accounts_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let [home, other, folder] = ["home", "other", "work"].map(|name| dir.path().join(name));
+        let old = home.join("projects").join("-old");
+        for made in [&old, &other, &folder] {
+            std::fs::create_dir_all(made).unwrap();
         }
+        let chat = "0b5f2c1e-1111-2222-3333-444455556666";
+        std::fs::write(old.join(format!("{chat}.jsonl")), "{}\n").unwrap();
+        let claude = Backend::Claude(Resolution::Unavailable);
+        assert!(!claude.follow_conversation(chat, &folder, Some(&other)));
+        assert!(claude.follow_conversation(chat, &folder, Some(&home)));
+        let found = openremote_claude::conversations::find(&home, chat, Some(&folder));
+        assert!(found.is_some_and(|file| !file.starts_with(&old)));
+        // Another App has nothing to say of an account's default model.
+        let pi = Backend::Pi(Resolution::Unavailable);
+        assert_eq!(pi.default_model(Some(&home)), None);
     }
 
     #[test]
@@ -1883,7 +1917,12 @@ mod tests {
             warned.caution.as_deref(),
             Some("This may sign you out elsewhere.")
         );
-        assert!(row("claude", "2.0.0").0.app_accounts.is_none());
+        assert!(row("no-accounts", "2.0.0").0.app_accounts.is_none());
+        let claude = row("claude", "2.1.326").0.app_accounts.unwrap();
+        assert!(claude.supported && claude.identity_checked && !claude.usage);
+        assert_eq!(claude.sign_in, AccountSignIn::Paste);
+        let old = row("claude", "2.1.325").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update Claude Code"));
         let grok = row("grok", "2.0.0").0.app_accounts.unwrap();
         assert!(grok.supported && grok.usage && grok.identity_checked);
         assert_eq!(grok.sign_in, AccountSignIn::OwnPage);

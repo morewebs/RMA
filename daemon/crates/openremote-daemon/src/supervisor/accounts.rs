@@ -131,6 +131,20 @@ impl Supervisor {
             .map_err(SupervisorError::Conflict)
     }
 
+    /// The App's folder for a chat: its account's own, or none for the App's
+    /// existing sign-in. An error is an account this machine does not have.
+    pub(crate) fn chat_home(
+        &self,
+        session: &openremote_core::Session,
+    ) -> Result<Option<PathBuf>, SupervisorError> {
+        let Some(id) = session.app_account_id.as_deref() else {
+            return Ok(None);
+        };
+        let home = self.app_accounts.home(&session.harness, id);
+        home.map(Some)
+            .ok_or_else(|| SupervisorError::Conflict(NO_SUCH_ACCOUNT.into()))
+    }
+
     /// What an account a person picks is called. An error means the App has no
     /// such account here, or that it was deleted.
     pub(super) fn account_label(&self, harness: &str, id: &str) -> Result<String, SupervisorError> {
@@ -1050,8 +1064,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_app_without_accounts_is_refused_everywhere() {
-        let (_dir, supervisor) = machine("claude");
-        for app in ["claude", fixture::STAGED, "../codex"] {
+        let (_dir, supervisor) = machine("no-accounts");
+        for app in ["no-accounts", fixture::STAGED, "../codex"] {
             let answers = [
                 refusal(supervisor.app_accounts(app)),
                 refusal(supervisor.create_app_account(app, "Work")),

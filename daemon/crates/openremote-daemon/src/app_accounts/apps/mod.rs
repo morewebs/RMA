@@ -15,6 +15,7 @@ use super::program::Program;
 use crate::plugins::HarnessSpec;
 
 mod agy;
+mod claude;
 mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -146,10 +147,13 @@ pub(crate) trait AccountApp: Send + Sync {
 
 /// The Apps with an adapter.
 #[cfg(not(test))]
-const APPS: &[&str] = &["codex", "grok", "pi", "opencode", "agy", "freehand"];
+const APPS: &[&str] = &[
+    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand",
+];
 #[cfg(test)]
 const APPS: &[&str] = &[
     "codex",
+    "claude",
     "grok",
     "pi",
     "opencode",
@@ -172,6 +176,7 @@ pub(crate) fn of_plugin(spec: &HarnessSpec) -> Option<Arc<dyn AccountApp>> {
 pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     match app_id {
         "codex" => Some(Arc::new(codex::Codex)),
+        "claude" => Some(Arc::new(claude::Claude)),
         "grok" => Some(Arc::new(grok::Grok)),
         "pi" => Some(Arc::new(pi::Pi)),
         "opencode" => Some(Arc::new(opencode::OpenCode)),

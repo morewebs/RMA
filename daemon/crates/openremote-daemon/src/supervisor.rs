@@ -2859,11 +2859,11 @@ impl Supervisor {
         // when given, the harness's own pairing otherwise.
         let (model, effort) = match (model, effort) {
             (Some(picked), user_effort) => (Some(picked), user_effort),
-            (None, user_effort) if apps_own && account.is_none() && !self.is_fixture(harness) => {
+            (None, user_effort) if apps_own && !self.is_fixture(harness) => {
                 // The harness's own default pairing - a real backend's
                 // default_model() names its model, a fixture's absence
                 // leaves both unpicked.
-                match backend.default_model() {
+                match backend.default_model(account.as_ref().map(|a| a.home.as_path())) {
                     Some((dm, de)) => (Some(dm), user_effort.or(de)),
                     None => (None, user_effort),
                 }

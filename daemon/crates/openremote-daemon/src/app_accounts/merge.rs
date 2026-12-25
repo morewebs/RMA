@@ -103,6 +103,19 @@ pub(super) fn bring_json(
     name: &str,
     clean: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
 ) -> Result<(), String> {
+    bring_json_as(own, home, name, |file| file, clean, |file| file)
+}
+
+/// The same for a file with deeper tables that have to be merged entry by
+/// entry: `spread` puts them at the top, and `gather` puts them back.
+pub(super) fn bring_json_as(
+    own: &Path,
+    home: &Path,
+    name: &str,
+    spread: impl Fn(serde_json::Value) -> serde_json::Value,
+    clean: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+    gather: impl FnOnce(serde_json::Value) -> serde_json::Value,
+) -> Result<(), String> {
     bring(
         own,
         home,
@@ -114,13 +127,14 @@ pub(super) fn bring_json(
             serde_json::from_str(text)
                 .ok()
                 .filter(serde_json::Value::is_object)
+                .map(&spread)
         },
         |file| {
             if let Some(object) = file.as_object_mut() {
                 clean(object);
             }
         },
-        |file| serde_json::to_string_pretty(file).ok(),
+        |file| serde_json::to_string_pretty(&gather(file.clone())).ok(),
     )
 }
 
