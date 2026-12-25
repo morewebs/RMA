@@ -2292,6 +2292,12 @@ impl Supervisor {
         })
     }
 
+    /// Every chat under this one, workers of workers included.
+    pub(super) fn chats_under(&self, id: &SessionId) -> Vec<Session> {
+        let tree = Tree::new(self.sessions());
+        tree.descendants(id).into_iter().cloned().collect()
+    }
+
     /// Stop every running worker under the caller without stopping the caller.
     pub async fn team_stop_all(&self, caller: &SessionId) -> Result<String, String> {
         self.live_caller(caller)?;
@@ -3007,8 +3013,24 @@ impl Supervisor {
         let Some(base) = worker.parent.as_ref().and_then(|p| p.worktree_base.clone()) else {
             return false;
         };
+        self.remove_unused_worktree(&worker, Some(&base)).await
+    }
+
+    /// A deleted chat's worktree goes with it, as nothing in RMA can reach it
+    /// any more. Its commits stay on their branch, and a folder with changes no
+    /// commit holds stays where it is.
+    pub(crate) fn clean_deleted_soon(&self, worker: Session) {
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        tokio::spawn(async move { supervisor.remove_unused_worktree(&worker, None).await });
+    }
+
+    /// Remove a worktree no live chat works in and that holds no unsaved
+    /// work, nor, with `base`, any commit past it.
+    async fn remove_unused_worktree(&self, worker: &Session, base: Option<&str>) -> bool {
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let Ok(place) = worker_worktree(&data_dir, &worker) else {
+        let Ok(place) = worker_worktree(&data_dir, worker) else {
             return false;
         };
         if !place.top.is_dir() || live_in(&self.sessions(), &place.top).is_some() {
@@ -3021,13 +3043,12 @@ impl Supervisor {
             return false;
         }
         // Commits on its branch are work the lead may want to look at there.
-        let ahead = run_git_in_worktree(
-            &place.top,
-            &["rev-list", "--count", &format!("{base}..HEAD")],
-        )
-        .await;
-        if !ahead.is_ok_and(|count| count.trim() == "0") {
-            return false;
+        if let Some(base) = base {
+            let range = format!("{base}..HEAD");
+            let ahead = run_git_in_worktree(&place.top, &["rev-list", "--count", &range]).await;
+            if !ahead.is_ok_and(|count| count.trim() == "0") {
+                return false;
+            }
         }
         // Nothing may have come back to the folder while git read it.
         if live_in(&self.sessions(), &place.top).is_some() {

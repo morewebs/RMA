@@ -320,15 +320,23 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
     }
     let applied = {
         let mut store = lock_recovering(&app.store);
-        if running_here {
+        let ran_here = store
+            .session(&id)
+            .ok()
+            .filter(|s| store.executes_here(s))
+            .cloned();
+        let applied = if running_here {
             store.tombstone_checked_after_stop(id, stone)
         } else {
             store.tombstone_checked(id, stone)
-        }
-    }
-    .unwrap_or(false);
-    if !applied {
+        };
+        applied.unwrap_or(false).then_some(ran_here)
+    };
+    let Some(ran_here) = applied else {
         return;
+    };
+    if let Some(worker) = ran_here {
+        app.supervisor.clean_deleted_soon(worker);
     }
     app.sync.forget(id);
     // So does the record of what its agent was told.

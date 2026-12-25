@@ -861,7 +861,10 @@ impl Supervisor {
             ));
         }
         match session.executor {
-            Some(runner) if runner == me => return Ok(session),
+            Some(runner) if runner == me => {
+                self.sync_workers_of(id, me)?;
+                return Ok(session);
+            }
             Some(_) => {
                 return Err(SupervisorError::Conflict(
                     "this chat runs on another device".into(),
@@ -871,7 +874,31 @@ impl Supervisor {
         }
         session.executor = Some(me);
         self.emit_all(id, vec![EventPayload::SessionUpdated { session }])?;
+        self.sync_workers_of(id, me)?;
         self.session(id)
+    }
+
+    /// A synced chat's workers sync with it, those it started before too. One
+    /// on a ChatGPT plan stays on this computer, as any such chat does.
+    fn sync_workers_of(
+        &self,
+        lead: &SessionId,
+        me: openremote_core::DeviceId,
+    ) -> Result<(), SupervisorError> {
+        for mut worker in self.chats_under(lead) {
+            let on_plan = worker
+                .app_account_id
+                .as_deref()
+                .is_some_and(|id| self.is_plan_account(id))
+                || self.on_chatgpt(&worker);
+            if worker.executor.is_some() || on_plan {
+                continue;
+            }
+            worker.executor = Some(me);
+            let id = worker.id;
+            self.emit_all(&id, vec![EventPayload::SessionUpdated { session: worker }])?;
+        }
+        Ok(())
     }
 
     /// Tells live listeners about an event that arrived from another

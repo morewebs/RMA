@@ -5037,17 +5037,24 @@ async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
     let Some(id) = SessionId::parse(&id) else {
         return error(StatusCode::NOT_FOUND, "no such chat");
     };
-    let synced = crate::supervisor::lock_recovering(&app.store)
+    let runner = crate::supervisor::lock_recovering(&app.store)
         .session(&id)
-        .map(|s| s.executor.is_some());
-    match synced {
+        .map(|s| s.executor);
+    let runner = match runner {
         Err(_) => return error(StatusCode::NOT_FOUND, "no such chat"),
-        Ok(false) => return error(StatusCode::CONFLICT, "only synced chats can be deleted"),
-        Ok(true) => {}
-    }
+        Ok(None) => return error(StatusCode::CONFLICT, "only synced chats can be deleted"),
+        Ok(Some(runner)) => runner,
+    };
     let Some(me) = app.cloud.device_id() else {
         return error(StatusCode::CONFLICT, "sign in to OpenRemote Cloud first");
     };
+    // The computer it runs on deletes it first: only that one can stop its App,
+    // and a delete it learns of later loses to the work done since.
+    if runner != me {
+        if let Some(refused) = crate::cloud_http::delete_there(&app, runner, id).await {
+            return refused;
+        }
+    }
     let stone = openremote_core::store::Tombstone {
         at: openremote_core::now_ms(),
         by: me,

@@ -616,7 +616,8 @@ export class DaemonApi {
    *  error: those are things the user has to hear. */
   async deleteSession(id) {
     try {
-      return await this.call('DELETE', `/sessions/${seg(id)}`)
+      // The computer it runs on ends its App first.
+      return await this.call('DELETE', `/sessions/${seg(id)}`, undefined, { timeoutMs: 50_000 })
     } catch (err) {
       if (err?.status === 404) return null
       throw err

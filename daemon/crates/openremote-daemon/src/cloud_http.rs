@@ -700,6 +700,33 @@ pub async fn create_remote(
     mesh_response(result)
 }
 
+/// Delete a chat on the computer it runs on. The answer to give when that
+/// computer refused; `None` when the chat is gone there, or when the computer
+/// is away or too old to be asked and learns of the delete the next time it
+/// syncs.
+pub async fn delete_there(
+    app: &Arc<App>,
+    runner: DeviceId,
+    id: openremote_core::SessionId,
+) -> Option<Response> {
+    let mesh = app.cloud.mesh()?;
+    check_device(&mesh, runner).ok()?;
+    let request = openremote_cloud::rpc::Request {
+        method: "DELETE".into(),
+        path: format!("/sessions/{id}"),
+        content_type: None,
+        body: Vec::new(),
+    };
+    let result = mesh
+        .request(runner, request, std::time::Duration::from_secs(40))
+        .await;
+    match &result {
+        Ok(answer) if answer.status < 400 || answer.status == 404 => None,
+        Ok(answer) if lacks_route(answer) => None,
+        _ => Some(mesh_response(result)),
+    }
+}
+
 const FORWARDED: &[&str] = &[
     "/sessions/{id}/prompts",
     "/sessions/{id}/queue",
