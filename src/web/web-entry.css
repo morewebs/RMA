@@ -73,9 +73,6 @@
 }
 .rma-entry-panel > .web-signin-primary { background: var(--entry-signal); color: #1c1206; }
 .rma-entry-panel > .web-signin-primary:hover:not(:disabled) { background: #ffd6ae; border-color: transparent; }
-.rma-entry-other { margin-block-start: 8px; background: transparent; color: var(--entry-cloud); }
-.rma-entry-other:hover:not(:disabled) { background: #1b2a47; }
-.rma-entry-other:disabled { opacity: .65; cursor: default; }
 .rma-entry-panel > .rma-entry-new { margin: 16px 0 0; text-align: center; }
 .rma-entry-new a { color: var(--entry-signal); text-underline-offset: 4px; }
 .rma-entry-panel > .web-signin-problem { width: 100%; margin: 0 0 20px; color: #ffc7ce; border-color: #7d4552; background: #3a1f2a; font-size: 15px; overflow-wrap: anywhere; }

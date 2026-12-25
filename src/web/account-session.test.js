@@ -148,3 +148,25 @@ test('a signed-out session never sends account requests', async () => {
   const session = setup(async () => assert.fail('must not send a request'), null)
   await assert.rejects(session.request(target, '/devices'), { code: 'session_expired' })
 })
+
+test('a sign-out elsewhere on moreweb ends the sign-in here; being offline does not', async () => {
+  const live = { access: 'live', refresh: 'refresh-live', expiresAt: 3700000 }
+  const answer = (userinfo, renewal) => async (url, init) => {
+    if (!url.endsWith('/oauth/userinfo')) return renewal()
+    assert.equal(init.headers.Authorization, 'Bearer live')
+    return userinfo()
+  }
+  const refused = () => Response.json({ error: 'invalid_grant' }, { status: 400 })
+  const no = () => new Response('', { status: 401 })
+  const offline = () => { throw new TypeError('offline') }
+
+  const ended = setup(answer(no, refused), live)
+  assert.equal(await ended.verify(target), false)
+  assert.equal(ended.saved(), null)
+
+  for (const [userinfo, renewal] of [[() => Response.json({ sub: 'a' }), refused], [offline, refused], [no, offline], [no, renewed]]) {
+    const kept = setup(answer(userinfo, renewal), live)
+    assert.equal(await kept.verify(target), true)
+    assert.notEqual(kept.saved(), null)
+  }
+})

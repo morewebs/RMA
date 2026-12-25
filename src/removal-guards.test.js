@@ -83,7 +83,7 @@ test('Settings: signing out puts Cancel first and says what stays', () => {
   assert.match(signOutNote('computer'), /Synced chats stay on this computer/)
   assert.match(signOutNote('phone', true), /Synced chats stay on this phone.*drafts.*deleted/)
   assert.doesNotMatch(signOutNote('phone'), /deleted/)
-  assert.match(signOutNote('browser'), /disconnects this browser/)
+  assert.match(signOutNote('browser'), /all of its products in this browser/)
 })
 
 test('Settings: Reset every shortcut is one press and says what it clears', () => {

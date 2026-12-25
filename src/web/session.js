@@ -50,18 +50,47 @@ export function saveTokens(tokens) {
   return write(TOKENS, tokens)
 }
 
+const signedOut = new Set()
+
 export function clearTokens() {
   markSignInSeen()
-  return write(TOKENS, null)
+  const cleared = write(TOKENS, null)
+  for (const tell of signedOut) tell()
+  return cleared
+}
+
+/// Calls back when this page's sign-in ends: here, or in another tab.
+export function onSignedOut(callback) {
+  const other = (event) => {
+    if ((event.key !== namespace + TOKENS && event.key !== null) || loadTokens()) return
+    // The other tab is on its way to moreweb. This one waits for a click.
+    markSignInSeen()
+    callback()
+  }
+  signedOut.add(callback)
+  globalThis.addEventListener?.('storage', other)
+  return () => {
+    signedOut.delete(callback)
+    globalThis.removeEventListener?.('storage', other)
+  }
+}
+
+/// Drops this browser's sign-in on the way to moreweb's sign-out page. Coming
+/// back may go straight on: moreweb asks who is signing in once the person
+/// signed out there, and still knows them if they chose to stay.
+export function leaveForSignOut() {
+  write(TOKENS, null)
+  write(DEVICE, null)
+  seenHere = false
+  try { sessionStorage.removeItem(SEEN) } catch { /* nothing was kept */ }
 }
 
 // Kept beside the stored mark, for a browser that refuses to store it.
 let seenHere = false
 
 /// Whether this tab may go straight to the account page. Arriving signed out
-/// does so once. After that, and after signing out, the sign-in screen waits
-/// for a click: otherwise Back would loop, and signing out would sign the same
-/// person straight back in.
+/// does so once. After that, and when a sign-in ended by itself, the sign-in
+/// screen waits for a click: otherwise Back would loop.
 export function signInSeen() {
   if (seenHere) return true
   try { return sessionStorage.getItem(SEEN) === '1' } catch { return true }

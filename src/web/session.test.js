@@ -17,9 +17,10 @@ const tab = new Map()
 globalThis.sessionStorage = {
   getItem: (key) => tab.get(key) ?? null,
   setItem: (key, value) => tab.set(key, String(value)),
+  removeItem: (key) => tab.delete(key),
 }
 
-const { clearPending, clearTokens, loadPending, markSignInSeen, savePending, signInSeen } = await import('./session.js')
+const { clearPending, clearTokens, leaveForSignOut, loadPending, loadTokens, markSignInSeen, onSignedOut, savePending, saveTokens, signInSeen } = await import('./session.js')
 
 const pending = (state, verifier = `v-${state}`) => ({
   state,
@@ -76,7 +77,7 @@ test('storage that refuses the write says so instead of pretending', () => {
 // A second copy of the module is the same page after a reload.
 const reload = (name) => import(`./session.js?${name}`)
 
-test('a tab goes straight to the account page once, and never after signing out', async () => {
+test('a tab goes straight to the account page once, and waits after a sign-in ended', async () => {
   tab.clear()
   assert.equal(signInSeen(), false)
   assert.equal(markSignInSeen(), true)
@@ -84,7 +85,25 @@ test('a tab goes straight to the account page once, and never after signing out'
   assert.equal((await reload('arrived')).signInSeen(), true)
   tab.clear()
   clearTokens()
-  assert.equal((await reload('signed-out')).signInSeen(), true, 'signing out must not sign the same person back in')
+  assert.equal((await reload('signed-out')).signInSeen(), true, 'a sign-in that ended waits for a click')
+})
+
+test('leaving to sign out on moreweb drops the sign-in, and coming back goes straight on', () => {
+  saveTokens({ access: 'a', refresh: 'r', expiresAt: 0 })
+  markSignInSeen()
+  leaveForSignOut()
+  assert.equal(loadTokens(), null)
+  assert.equal(signInSeen(), false)
+})
+
+test('a page hears that its sign-in ended, until it stops listening', () => {
+  let heard = 0
+  const stop = onSignedOut(() => { heard += 1 })
+  clearTokens()
+  assert.equal(heard, 1)
+  stop()
+  clearTokens()
+  assert.equal(heard, 1)
 })
 
 test('a browser that will not keep the mark is never sent on by itself', async () => {
@@ -95,7 +114,7 @@ test('a browser that will not keep the mark is never sent on by itself', async (
     const page = await reload('denied')
     assert.equal(page.signInSeen(), false)
     page.clearTokens()
-    assert.equal(page.signInSeen(), true, 'signing out still waits for a click')
+    assert.equal(page.signInSeen(), true, 'it still waits for a click')
     assert.equal(page.markSignInSeen(), false, 'and the page can tell that a reload would forget')
   } finally { globalThis.sessionStorage.setItem = setItem }
 })

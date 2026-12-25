@@ -101,13 +101,16 @@ export function authorizeUrl({ issuer, redirect, state, challenge }) {
 }
 
 /**
- * The same sign-in, asking who is signing in. It ends the browser's moreweb
- * sign-in first; without that the account page continues as the same person.
+ * Where a person signs out. moreweb asks there, because its sign-in covers
+ * every moreweb product in this browser, and signing in again leads back here.
  */
-export function otherAccountUrl(issuer, authorize) {
-  const { pathname, search } = new URL(authorize)
-  return `${issuer.replace(/\/+$/, '')}/logout?${new URLSearchParams({ return_to: pathname + search })}`
+export function signOutUrl(issuer) {
+  return `${issuer.replace(/\/+$/, '')}/logout?product=rma`
 }
+
+/// Whether this page is one of the console's own addresses, which share the
+/// browser's moreweb sign-in. A preview on this computer does not.
+export const isConsoleOrigin = (origin) => CONSOLE_ORIGINS.has(origin)
 
 /** The token endpoint a browser exchanges its code at. */
 export function tokenUrl(issuer) {
