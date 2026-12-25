@@ -17,6 +17,11 @@ mod connection;
 pub mod driver;
 pub mod protocol;
 
+/// The provider an added Kilo Code account's models are served by. Kilo's own,
+/// `kilo`, uses the login Kilo keeps for the whole machine, whatever key it is
+/// given.
+pub const KILO_ACCOUNT_PROVIDER: &str = "rma-kilo";
+
 pub use config::{
     ACP_HARNESSES_FILE, AcpHarnessConfig, ConfigError, RESERVED_HARNESS_IDS, builtin_presets,
     config_path, find_preset, is_reserved_id, load_from_data_dir, load_from_path, resolve_command,

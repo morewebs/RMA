@@ -113,6 +113,20 @@ impl AcpHarnessConfig {
     pub fn resolve(&self, override_path: Option<&Path>) -> Resolution {
         resolve_command(&self.command, override_path)
     }
+
+    /// Whether this is an App RMA knows: a preset, or built in. An entry the
+    /// person wrote may use any ID, so its command and arguments count too.
+    /// Where the command is on this machine does not matter.
+    pub fn is_known_app(&self) -> bool {
+        let same = |command: &str, args: &[String]| {
+            let name = Path::new(&self.command).file_stem();
+            name.is_some_and(|name| name == command) && self.args == args
+        };
+        if self.id == "kilo" {
+            return same("kilo", &["acp".to_string()]);
+        }
+        find_preset(&self.id).is_some_and(|preset| same(&preset.command, &preset.args))
+    }
 }
 
 /// Path to `acp-harnesses.json` inside `data_dir`.
@@ -491,6 +505,33 @@ mod tests {
             env: BTreeMap::new(),
             icon: Some("terminal".to_string()),
         }
+    }
+
+    #[test]
+    fn an_app_is_known_by_its_command_and_not_only_by_its_id() {
+        let hermes = find_preset("hermes").unwrap();
+        assert!(hermes.is_known_app());
+        let mut elsewhere = hermes.clone();
+        elsewhere.command = if cfg!(windows) {
+            r"C:\tools\hermes.exe".into()
+        } else {
+            "/opt/tools/hermes".into()
+        };
+        elsewhere.env.insert("COLOR".into(), "off".into());
+        assert!(elsewhere.is_known_app(), "the same App, somewhere else");
+        let mut other = hermes.clone();
+        other.command = "my-agent".into();
+        assert!(!other.is_known_app());
+        let mut other = hermes;
+        other.args.push("--profile=work".into());
+        assert!(!other.is_known_app());
+
+        let mut kilo = sample("kilo");
+        assert!(!kilo.is_known_app());
+        kilo.command = "kilo".into();
+        kilo.args = vec!["acp".into()];
+        assert!(kilo.is_known_app());
+        assert!(!sample("my-agent").is_known_app());
     }
 
     #[test]

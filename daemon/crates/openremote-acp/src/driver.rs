@@ -159,6 +159,50 @@ pub struct Driver {
     capabilities: AgentCapabilities,
     available_models: Vec<ModelDescriptor>,
     config: SessionConfig,
+    models: ModelNames,
+}
+
+/// Kilo Code's own provider, as its models are listed everywhere in RMA.
+const KILO_LISTED: &str = "kilo/";
+
+/// How a chat's models are called by the App, where that is not what RMA
+/// lists. Kilo Code on an added account has them under
+/// [`crate::KILO_ACCOUNT_PROVIDER`].
+#[derive(Clone, Copy, Debug, Default)]
+struct ModelNames {
+    kilo_account: bool,
+}
+
+impl ModelNames {
+    fn of(config: &AcpHarnessConfig, opts: &SpawnOptions) -> Self {
+        Self {
+            kilo_account: config.id == "kilo" && opts.account.is_some(),
+        }
+    }
+
+    fn for_app(self, model: &str) -> String {
+        match model.strip_prefix(KILO_LISTED) {
+            Some(name) if self.kilo_account => format!("{}/{name}", crate::KILO_ACCOUNT_PROVIDER),
+            _ => model.to_owned(),
+        }
+    }
+
+    fn listed(self, model: String) -> String {
+        let name = model
+            .strip_prefix(crate::KILO_ACCOUNT_PROVIDER)
+            .and_then(|name| name.strip_prefix('/'));
+        match name {
+            Some(name) if self.kilo_account => format!("{KILO_LISTED}{name}"),
+            _ => model,
+        }
+    }
+
+    fn listed_all(self, mut models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
+        for row in &mut models {
+            row.model = self.listed(std::mem::take(&mut row.model));
+        }
+        models
+    }
 }
 
 impl Driver {
@@ -172,7 +216,11 @@ impl Driver {
         config
             .validate()
             .map_err(|e| DriverError::Spawn(e.to_string()))?;
-        opts.refuse_account()?;
+        // An entry the person added is an App RMA knows nothing about, so it
+        // cannot say how that one is given an account.
+        if !config.is_known_app() {
+            opts.refuse_account()?;
+        }
         let connection = opts
             .endpoint
             .take()
@@ -198,27 +246,49 @@ impl Driver {
         };
 
         let mut command = Command::new(&program);
+        command.args(&prefix);
+        if let Some(account) = &opts.account {
+            command.args(&account.args);
+        }
         command
-            .args(&prefix)
             .args(&config.args)
             .envs(&config.env)
             .current_dir(&opts.cwd);
         connection.set_env(&mut command);
 
-        Self::spawn_command_with(&config.label, command, opts, None, false).await
+        let models = ModelNames::of(config, &opts);
+        Self::start(&config.label, command, opts, None, false, models).await
     }
 
     /// Spawn a pre-configured ACP [`Command`] directly (used by built-in
-    /// wrappers such as Freehand, including WSL2 bridging on Windows).
+    /// wrappers such as Freehand, including WSL2 bridging on Windows). For an
+    /// added account the caller has placed its arguments, and has told WSL of
+    /// its variables.
     pub async fn spawn_command_with(
+        label: &str,
+        command: Command,
+        opts: SpawnOptions,
+        acp_cwd: Option<PathBuf>,
+        cli_applied_settings: bool,
+    ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        let models = ModelNames::default();
+        Self::start(label, command, opts, acp_cwd, cli_applied_settings, models).await
+    }
+
+    async fn start(
         label: &str,
         mut command: Command,
         opts: SpawnOptions,
         acp_cwd: Option<PathBuf>,
         cli_applied_settings: bool,
+        models: ModelNames,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
         validate_spawn_options(label, &opts)?;
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        // Last, so that nothing set before it points at another credential.
+        if let Some(account) = &opts.account {
+            account.apply(&mut command);
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -271,6 +341,7 @@ impl Driver {
             capabilities: AgentCapabilities::default(),
             available_models: Vec::new(),
             config: SessionConfig::default(),
+            models,
         };
 
         let boot_result = race_child_death(
@@ -302,6 +373,8 @@ impl Driver {
         W: AsyncWrite + Send + Unpin + 'static,
     {
         let label = label.into();
+        // There is no process here to give an account to.
+        opts.refuse_account()?;
         validate_spawn_options(&label, &opts)?;
 
         let (tx, rx) = mpsc::channel(256);
@@ -327,6 +400,7 @@ impl Driver {
             capabilities: AgentCapabilities::default(),
             available_models: Vec::new(),
             config: SessionConfig::default(),
+            models: ModelNames::default(),
         };
         driver.handshake(&opts, &tx, None, false).await?;
         Ok((driver, rx))
@@ -424,7 +498,8 @@ impl Driver {
             .get(ConfigCategory::Effort)
             .map(|option| option.current.clone());
         if let Some(model) = &settings.model {
-            self.set_model(model).await?;
+            let model = self.models.for_app(model);
+            self.set_model(&model).await?;
         }
         if let Some(effort) = &settings.effort {
             let error = match self.set_config(ConfigCategory::Effort, effort).await {
@@ -485,7 +560,7 @@ impl Driver {
             DriverError::Protocol("ACP session/set_config_option returned no configOptions".into())
         })?;
         if let Some(models) = self.config.models() {
-            self.available_models = models;
+            self.available_models = self.models.listed_all(models);
         }
         if self
             .config
@@ -589,7 +664,7 @@ impl Driver {
             .unwrap_or_else(|e| e.into_inner()) = Some(session.session_id.clone());
 
         self.session_id = session.session_id.clone();
-        self.available_models = session.available_models;
+        self.available_models = self.models.listed_all(session.available_models);
         self.config = session.config;
 
         // The mode can change the default model, and the model determines
@@ -599,15 +674,16 @@ impl Driver {
             mode_applied = self.set_config(ConfigCategory::Mode, mode).await?;
         }
         if let Some(model) = opts.model.as_deref() {
+            let model = self.models.for_app(model);
             if cli_applied_settings {
                 if session.model.is_none() {
-                    session.model = Some(model.to_string());
+                    session.model = Some(model);
                 }
             } else if self.config.get(ConfigCategory::Model).is_some()
-                || session.model.as_deref() != Some(model)
+                || session.model.as_deref() != Some(model.as_str())
             {
-                self.set_model(model).await?;
-                session.model = Some(model.to_string());
+                self.set_model(&model).await?;
+                session.model = Some(model);
             }
         }
         if let Some(mode) = opts.permission_mode.as_deref() {
@@ -637,7 +713,8 @@ impl Driver {
                     .config
                     .get(ConfigCategory::Model)
                     .map(|option| option.current.clone())
-                    .or(session.model),
+                    .or(session.model)
+                    .map(|model| self.models.listed(model)),
                 permission_mode: self
                     .config
                     .get(ConfigCategory::Mode)
@@ -680,7 +757,6 @@ impl Driver {
 }
 
 fn validate_spawn_options(label: &str, opts: &SpawnOptions) -> Result<(), DriverError> {
-    opts.refuse_account()?;
     // Whoever starts the process has applied and taken it by now.
     if opts.endpoint.is_some() {
         return Err(DriverError::Harness(
@@ -987,6 +1063,28 @@ mod tests {
     use openremote_harness::{Image, McpServer};
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    #[test]
+    fn kilo_models_keep_their_names_on_an_account() {
+        let mut config = crate::find_preset("hermes").unwrap();
+        config.id = "kilo".into();
+        let mut opts = SpawnOptions::default();
+        let own = ModelNames::of(&config, &opts);
+        assert_eq!(own.for_app("kilo/vendor/model"), "kilo/vendor/model");
+
+        opts.account = Some(openremote_harness::AccountLaunch::default());
+        let added = ModelNames::of(&config, &opts);
+        let asked = added.for_app("kilo/vendor/model");
+        assert_eq!(asked, "rma-kilo/vendor/model");
+        assert_eq!(added.listed(asked), "kilo/vendor/model");
+        // Another provider's model stays one, which the account does not have.
+        assert_eq!(added.for_app("vendor/model"), "vendor/model");
+        assert_eq!(added.listed("rma-kilo2/model".into()), "rma-kilo2/model");
+
+        config.id = "hermes".into();
+        let other = ModelNames::of(&config, &opts);
+        assert_eq!(other.for_app("kilo/vendor/model"), "kilo/vendor/model");
+    }
 
     async fn read_json_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Value {
         let mut line = String::new();

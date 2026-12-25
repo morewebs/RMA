@@ -559,6 +559,13 @@ pub struct HarnessRegistry {
     /// When the check behind this began (see `Supervisor::put_registry`).
     pub(crate) stamp: u64,
 }
+
+/// Whether the row is an ACP App of the person's own, which has no accounts,
+/// under whatever ID they gave it.
+fn added_by_hand(entry: &RegistryEntry) -> bool {
+    matches!(&entry.backend, Some(Backend::Acp(acp)) if !acp.config.is_known_app())
+}
+
 /// What each built-in driver actually reads. Fast is the version's fact;
 /// the rest are the driver's own code paths, not a guess from the console.
 /// Attachments are pictures sent with a message: claude takes base64 image
@@ -1034,9 +1041,10 @@ impl HarnessRegistry {
     /// Fills in each row's added accounts.
     fn describe_accounts(&mut self) {
         for index in 0..self.entries.len() {
-            let harness = &self.entries[index].harness;
+            let entry = &self.entries[index];
+            let harness = &entry.harness;
             let described = apps::adapter(&harness.id)
-                .filter(|_| harness.available)
+                .filter(|_| harness.available && !added_by_hand(entry))
                 .map(|app| {
                     let reason = self.no_accounts(app.as_ref(), harness);
                     // A Codex nobody asked yet is not promised to a console.
@@ -1081,6 +1089,7 @@ impl HarnessRegistry {
         let harness = self
             .entries
             .iter()
+            .filter(|entry| !added_by_hand(entry))
             .map(|entry| &entry.harness)
             .find(|harness| harness.id == app.id() && harness.available)
             .ok_or(unavailable)?;
@@ -1713,14 +1722,13 @@ mod tests {
     #[tokio::test]
     async fn a_driver_without_account_support_refuses_one_before_it_starts() {
         let gone = Resolution::Unavailable;
+        let mut config = crate::kilo::config();
+        config.command = "my-agent".into();
         let acp = AcpBackend {
-            config: crate::kilo::config(),
+            config,
             resolution: gone.clone(),
         };
-        for backend in [
-            Backend::Claude(gone.clone()),
-            Backend::Acp(Box::new(acp)),
-        ] {
+        for backend in [Backend::Claude(gone.clone()), Backend::Acp(Box::new(acp))] {
             let opts = SpawnOptions {
                 account: Some(openremote_harness::AccountLaunch::default()),
                 ..Default::default()
@@ -1733,6 +1741,25 @@ mod tests {
                 "{refusal}"
             );
         }
+    }
+
+    #[test]
+    fn an_acp_app_the_person_added_has_no_accounts_under_any_id() {
+        let app = apps::adapter(crate::app_accounts::apps::fixture::KEY).unwrap();
+        let answer = |command: &str| {
+            let mut registry = HarnessRegistry::found(app.id(), None);
+            let mut config = crate::kilo::config();
+            config.command = command.into();
+            registry.entries[0].backend = Some(Backend::Acp(Box::new(AcpBackend {
+                config,
+                resolution: Resolution::Unavailable,
+            })));
+            let registry = registry.offered_for_test();
+            let described = registry.harnesses().remove(0).app_accounts.is_some();
+            (described, registry.may_have_accounts(app.as_ref()).is_ok())
+        };
+        assert_eq!(answer("kilo"), (true, true));
+        assert_eq!(answer("my-agent"), (false, false));
     }
 
     #[test]
