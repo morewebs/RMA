@@ -150,6 +150,10 @@ impl AccountApp for Freehand {
         }
     }
 
+    fn returns_here(&self) -> bool {
+        true
+    }
+
     fn unsupported(&self, _version: Option<&str>) -> Option<String> {
         None
     }

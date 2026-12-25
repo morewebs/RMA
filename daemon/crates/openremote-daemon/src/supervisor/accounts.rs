@@ -947,8 +947,9 @@ impl Supervisor {
                 accounts.finish_sign_in(&id, &place, outcome, answer)
             }
         };
+        let returns_here = accounts.app().returns_here();
         let pastes = match &login {
-            Login::Command { pastes_code, .. } => *pastes_code,
+            Login::Command { pastes_code, .. } => *pastes_code || returns_here,
             Login::PiChatGpt => true,
             Login::Codex | Login::Key(_) => false,
         };
@@ -968,8 +969,14 @@ impl Supervisor {
                 .and_then(|program| {
                     let launch = accounts.app().sign_in_launch(&place)?;
                     let command = program.command(&launch, &args)?;
-                    crate::signin::spawn_account_login(&name, command, opens_own_page, pastes_code)
-                        .map(|started| (program, started))
+                    crate::signin::spawn_account_login(
+                        &name,
+                        command,
+                        opens_own_page,
+                        pastes_code,
+                        returns_here,
+                    )
+                    .map(|started| (program, started))
                 })
                 .map(|(program, (run, child))| {
                     let watched = run.clone();
@@ -1037,8 +1044,9 @@ impl Supervisor {
         Ok(view)
     }
 
-    /// Hands one line, such as a pasted code, to the App's login prompt.
-    pub(crate) fn feed_app_account_sign_in(
+    /// Hands one line, such as a pasted code or the address a sign-in page
+    /// ended on, to the App's login. An error says what to paste instead.
+    pub(crate) async fn feed_app_account_sign_in(
         &self,
         harness: &str,
         id: &str,
@@ -1052,14 +1060,17 @@ impl Supervisor {
                 "Paste the code from the sign-in page.".into(),
             ));
         }
-        let signins = lock_recovering(&self.app_signins);
-        let login = visible_login(&signins, harness, id, run_id, allow_browser)?;
-        if !login.pastes || login.run.feed(line).is_err() {
+        let run = {
+            let signins = lock_recovering(&self.app_signins);
+            let login = visible_login(&signins, harness, id, run_id, allow_browser)?;
+            login.pastes.then(|| login.run.clone())
+        };
+        let Some(run) = run else {
             return Err(SupervisorError::Conflict(
                 "This sign-in is not waiting for a code.".into(),
             ));
-        }
-        Ok(())
+        };
+        run.give(line).await.map_err(SupervisorError::Conflict)
     }
 
     /// Saves the key an account runs on. When it takes the place of another
@@ -1302,9 +1313,10 @@ mod tests {
 
         // A run is found under its own App only, and takes no more words.
         let late = supervisor.feed_app_account_sign_in(app, &id, &run, "code", false);
-        assert!(refusal(late).contains("not waiting for a code"));
+        assert!(refusal(late.await).contains("not waiting for a code"));
         for (app, line) in [(app, " "), (app, "a\nb"), ("codex", "code")] {
-            refusal(supervisor.feed_app_account_sign_in(app, &id, &run, line, true));
+            let fed = supervisor.feed_app_account_sign_in(app, &id, &run, line, true);
+            refusal(fed.await);
         }
 
         fixture::sign_in(&place, Some("b"));

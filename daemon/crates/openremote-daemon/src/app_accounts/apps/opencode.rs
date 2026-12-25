@@ -184,6 +184,10 @@ impl AccountApp for OpenCode {
         }
     }
 
+    fn returns_here(&self) -> bool {
+        true
+    }
+
     /// The first version that signs in with ChatGPT and can say who did.
     fn unsupported(&self, version: Option<&str>) -> Option<String> {
         version

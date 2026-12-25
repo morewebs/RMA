@@ -1666,7 +1666,7 @@ impl Supervisor {
 
     /// Feed one line to the harness's own login prompt (claude's pasted
     /// code). The words the CLI prints back arrive through the view.
-    pub fn feed_sign_in(&self, harness_id: &str, line: &str) -> Result<(), SupervisorError> {
+    pub async fn feed_sign_in(&self, harness_id: &str, line: &str) -> Result<(), SupervisorError> {
         let run = self
             .signins
             .lock()
@@ -1676,7 +1676,7 @@ impl Supervisor {
             .ok_or_else(|| {
                 SupervisorError::Conflict(format!("no sign-in is running for '{harness_id}'"))
             })?;
-        run.feed(line).map_err(SupervisorError::Harness)
+        run.give(line).await.map_err(SupervisorError::Conflict)
     }
 
     /// Stop a running sign-in relay - a human who abandoned the browser

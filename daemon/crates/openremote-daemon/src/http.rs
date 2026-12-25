@@ -1553,7 +1553,7 @@ async fn sign_in_input(
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
-    match app.supervisor.feed_sign_in(&id, &body.text) {
+    match app.supervisor.feed_sign_in(&id, &body.text).await {
         Ok(()) => {
             let receipt = Receipt {
                 request_id: body.request_id,
@@ -1921,18 +1921,23 @@ struct AccountInputBody {
     line: String,
 }
 
-/// Hands a pasted code to the App's login prompt. The receipt only says that
-/// a line was delivered.
+/// Hands a pasted code to the App's login, or the address its page ended on.
+/// The receipt only says that a line was delivered.
 async fn app_account_sign_in_input(
     State(app): State<Arc<App>>,
     AxumPath((id, account, run)): AxumPath<(String, String, String)>,
     peer: Option<Extension<PeerRequest>>,
     Json(body): Json<AccountInputBody>,
 ) -> Response {
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let fed = app
+        .supervisor
+        .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
+        .await;
     app_account_mutation(&app, body.request_id, || {
-        app.supervisor
-            .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
-            .map(|()| json!({ "delivered": true }))
+        fed.map(|()| json!({ "delivered": true }))
     })
 }
 
