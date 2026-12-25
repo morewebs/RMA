@@ -768,18 +768,28 @@ mod tests {
                 .handle(&packet(&id, &phone_key, json!({"op":"run"})))
                 .is_none()
         );
-        for (path, expected) in [
-            ("/sessions", 200),
-            ("/cloud/devices", 403),
-            ("/fs/dirs", 403),
-            ("/machine-mcp", 403),
-            ("/features/machine-mcp/v1/describe", 403),
+        // A paired phone never chooses an App account.
+        let chat = Uuid::new_v4();
+        let switch = format!("/sessions/{chat}/app");
+        let switch_account = format!("/sessions/{chat}/app/with-app-account");
+        let next = format!("/sessions/{chat}/next-app");
+        for (method, path, expected) in [
+            ("GET", "/sessions", 200),
+            ("GET", "/cloud/devices", 403),
+            ("GET", "/fs/dirs", 403),
+            ("GET", "/machine-mcp", 403),
+            ("GET", "/features/machine-mcp/v1/describe", 403),
+            ("GET", "/harnesses/codex/accounts", 403),
+            ("POST", "/sessions/with-app-account", 403),
+            ("POST", &switch, 403),
+            ("POST", &switch_account, 403),
+            ("POST", &next, 403),
         ] {
             let request = packet(
                 &id,
                 &phone_key,
                 json!({
-                    "op": "workspace", "method": "GET", "path": path, "body": null, "issued_at": now_ms(),
+                    "op": "workspace", "method": method, "path": path, "body": null, "issued_at": now_ms(),
                 }),
             );
             let response = reload.handle_web(&request).await.unwrap();
