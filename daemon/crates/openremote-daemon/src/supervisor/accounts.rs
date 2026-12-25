@@ -249,13 +249,8 @@ impl Supervisor {
             return Ok(());
         };
         let accounts = self.app_accounts.of(app);
-        if accounts.app().custody() == Custody::InPlace && self.signing_in(id) {
-            return Err(SupervisorError::Conflict(
-                "Finish the sign-in for this account first.".into(),
-            ));
-        }
-        let program = self.account_program(harness);
-        let confirmed = accounts.confirm(id, program.as_ref()).await;
+        self.not_signing_in(&accounts, id)?;
+        let confirmed = self.ask_account(&accounts, id).await;
         if confirmed.is_err() && accounts.resolve(id).is_err() {
             self.stop_account_chats(id).await;
             let gate = self.account_gate(id);
@@ -264,7 +259,63 @@ impl Supervisor {
                 let _ = self.sign_out_account(&accounts, id).await;
             }
         }
-        confirmed.map_err(SupervisorError::Conflict)
+        confirmed
+    }
+
+    /// Refuses while someone signs in to the account's own folder.
+    fn not_signing_in(&self, accounts: &AppAccounts, id: &str) -> Result<(), SupervisorError> {
+        if accounts.app().custody() == Custody::InPlace && self.signing_in(id) {
+            return Err(SupervisorError::Conflict(
+                "Finish the sign-in for this account first.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn ask_account(&self, accounts: &AppAccounts, id: &str) -> Result<(), SupervisorError> {
+        let program = self.account_program(accounts.app().id());
+        accounts
+            .confirm(id, program.as_ref())
+            .await
+            .map_err(SupervisorError::Conflict)
+    }
+
+    /// Whether someone may be signing in to the chat's account right now, or
+    /// did without RMA hearing who.
+    pub(super) fn account_in_doubt(&self, session: &openremote_core::Session) -> bool {
+        let id = session.app_account_id.as_deref();
+        let Some((id, app)) = id.zip(self.account_app(&session.harness)) else {
+            return false;
+        };
+        app.custody() == Custody::InPlace
+            && (self.signing_in(id) || self.app_accounts.of(app).is_unsettled(id))
+    }
+
+    /// `confirm_account` for a chat that is up, under its own locks: when the
+    /// account is lost, its chats stop once this one has let go.
+    pub(super) async fn recheck_account(
+        &self,
+        session: &openremote_core::Session,
+    ) -> Result<(), SupervisorError> {
+        let id = session.app_account_id.as_deref();
+        let Some((id, app)) = id.zip(self.account_app(&session.harness)) else {
+            return Ok(());
+        };
+        let accounts = self.app_accounts.of(app);
+        self.not_signing_in(&accounts, id)?;
+        let confirmed = self.ask_account(&accounts, id).await;
+        if confirmed.is_err() && accounts.resolve(id).is_err() {
+            self.confirm_account_behind(session.harness.clone(), id.to_owned());
+        }
+        confirmed
+    }
+
+    fn confirm_account_behind(&self, harness: String, id: String) {
+        if let Some(supervisor) = self.this.upgrade() {
+            tokio::spawn(async move {
+                let _ = supervisor.confirm_account(&harness, Some(&id)).await;
+            });
+        }
     }
 
     /// Why a chat may not go on with the account it runs on, if it may not.
@@ -290,6 +341,10 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         let session = self.session(id)?;
         let lost = match self.account_lost(&session).await {
+            // Its sign-in began when the App was on its way up.
+            None if self.account_in_doubt(&session) => self
+                .account_app(&session.harness)
+                .map(|app| signed_in_again(app.name())),
             None => self.key_replaced(&session, started),
             lost => lost,
         };
@@ -327,7 +382,8 @@ impl Supervisor {
         accounts.sign_out(id, program.as_ref()).await
     }
 
-    /// Finishes the sign-outs an earlier run could not.
+    /// Finishes the sign-outs an earlier run could not, and finds out who is
+    /// signed in where it was stopped in the middle of a sign-in.
     pub(crate) async fn finish_account_sign_outs(&self) {
         let plugins = self
             .registry
@@ -337,6 +393,9 @@ impl Supervisor {
         let mut stores = self.app_accounts.saved();
         stores.extend(plugins.into_iter().map(|app| self.app_accounts.of(app)));
         for accounts in stores {
+            for id in accounts.unsettled() {
+                let _ = self.confirm_account(accounts.app().id(), Some(&id)).await;
+            }
             for id in accounts.sign_outs_due() {
                 let gate = self.account_gate(&id);
                 let _change = gate.lock().await;
@@ -682,6 +741,14 @@ impl Supervisor {
         chats
     }
 
+    /// Stops the chats on an account that has another login by now, or is
+    /// about to.
+    async fn stop_chats_on(&self, id: &str, why: &str) {
+        for session in self.chats_on(id) {
+            self.stop_for_account(&session.id, why).await;
+        }
+    }
+
     async fn stop_account_chats(&self, id: &str) {
         let why = |session: &openremote_core::Session| {
             session.app_account_id.as_deref().filter(|own| *own == id)?;
@@ -909,8 +976,16 @@ impl Supervisor {
                     let (supervisor, accounts) = (self.clone(), accounts.clone());
                     let (id, place) = (id.to_owned(), place.clone());
                     tokio::spawn(async move {
-                        let outcome = login_outcome(&name, &watched, child).await;
                         let in_place = accounts.app().custody() == Custody::InPlace;
+                        // The login they run on is about to change under them.
+                        let stopping = async {
+                            if in_place {
+                                let why = signed_in_again(&name);
+                                supervisor.stop_chats_on(&id, &why).await;
+                            }
+                        };
+                        let login = login_outcome(&name, &watched, child);
+                        let (outcome, ()) = tokio::join!(login, stopping);
                         // Given up before there ever was a login: whatever is
                         // there now goes, so nobody has to say whose it is.
                         let answer =
@@ -1036,14 +1111,18 @@ impl Supervisor {
             };
             if replaced {
                 let why = old_key(accounts.app().name());
-                for session in supervisor.chats_on(&id) {
-                    supervisor.stop_for_account(&session.id, &why).await;
-                }
+                supervisor.stop_chats_on(&id, &why).await;
             }
             Ok(view)
         })
         .await
     }
+}
+
+fn signed_in_again(app: &str) -> String {
+    format!(
+        "Someone is signing in to its {app} account again. Continue the chat when that is done."
+    )
 }
 
 fn old_key(app: &str) -> String {
@@ -1499,6 +1578,71 @@ mod tests {
         assert!(place.join(fixture::SIGNED_OUT_FILE).exists());
         assert!(!place.join(fixture::LOGIN_FILE).exists());
         assert!(accounts.sign_outs_due().is_empty());
+    }
+
+    /// Signs a new account in, and answers its ID and its folder.
+    async fn signed_in(dir: &Path, supervisor: &Arc<Supervisor>, app: &str) -> (String, PathBuf) {
+        let id = supervisor.create_app_account(app, "Work").unwrap().id;
+        let place = home(dir, app, &id);
+        std::fs::create_dir_all(&place).unwrap();
+        fixture::sign_in(&place, Some("a"));
+        let run = start(supervisor, app, &id, "first");
+        assert_eq!(settled(supervisor, app, &id, &run).await["ok"], true);
+        (id, place)
+    }
+
+    #[tokio::test]
+    async fn no_chat_goes_on_while_its_account_is_signed_in_again() {
+        let app = fixture::ASKED;
+        let (dir, supervisor) = machine(app);
+        let (id, place) = signed_in(dir.path(), &supervisor, app).await;
+        let chat = chat_on(&supervisor, app, &id);
+        supervisor.leave_lost_account(&chat.id, None).await.unwrap();
+        let run = start(&supervisor, app, &id, "second");
+        assert_eq!(settled(&supervisor, app, &id, &run).await["ok"], true);
+        let session = supervisor.session(&chat.id).unwrap();
+        assert_eq!(session.status, SessionStatus::Stopped);
+        let said = notes(&supervisor, &chat.id);
+        assert!(said[0].contains("signing in to its"), "{said:?}");
+        assert!(!supervisor.account_in_doubt(&session));
+
+        // One that comes up just then stops too, and one that is up takes no
+        // turn before the App has said who is signed in.
+        let accounts = supervisor.accounts_of(app).unwrap();
+        let begin = || accounts.begin_sign_in(&id, &Uuid::new_v4().to_string());
+        begin().unwrap();
+        let late = chat_on(&supervisor, app, &id);
+        refusal(supervisor.leave_lost_account(&late.id, None).await);
+        let session = supervisor.session(&late.id).unwrap();
+        assert_eq!(session.status, SessionStatus::Stopped);
+        assert!(supervisor.account_in_doubt(&session));
+        supervisor.recheck_account(&session).await.unwrap();
+        assert!(!supervisor.account_in_doubt(&session));
+
+        begin().unwrap();
+        fixture::sign_in(&place, Some("b"));
+        let lost = refusal(supervisor.recheck_account(&session).await);
+        assert!(lost.contains("Reconnect the Fixture account"), "{lost}");
+        assert!(supervisor.account_launch(app, Some(&id), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_that_was_cut_short_is_settled_at_the_next_start() {
+        for app in [fixture::ASKED, fixture::IN_PLACE] {
+            let (dir, supervisor) = machine(app);
+            let (id, place) = signed_in(dir.path(), &supervisor, app).await;
+            let accounts = supervisor.accounts_of(app).unwrap();
+            for (who, status) in [("a", "ready"), ("b", "disconnected")] {
+                accounts
+                    .begin_sign_in(&id, &Uuid::new_v4().to_string())
+                    .unwrap();
+                fixture::sign_in(&place, Some(who));
+                supervisor.finish_account_sign_outs().await;
+                assert_eq!(accounts.list().unwrap()[0].status, status, "{app}");
+                assert!(accounts.unsettled().is_empty());
+            }
+            assert!(!place.join(fixture::LOGIN_FILE).exists(), "{app}");
+        }
     }
 
     #[test]

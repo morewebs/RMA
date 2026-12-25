@@ -4675,6 +4675,9 @@ impl Supervisor {
             if let Some(why) = self.account_lost(&session).await {
                 return Err(SupervisorError::Conflict(why));
             }
+            if self.account_in_doubt(&session) {
+                self.recheck_account(&session).await?;
+            }
         }
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
@@ -4737,6 +4740,10 @@ impl Supervisor {
         // this App yet. What the App named at its start holds nothing, and it
         // refuses to go back to it. The next message carries the chat so far.
         let starts_fresh = session.carry_transcript.is_some();
+        // As before any start on an added account.
+        if plan.is_none() {
+            self.recheck_account(&session).await?;
+        }
         if starts_fresh {
             self.ledger.started_over(id);
         }

@@ -67,6 +67,10 @@ struct AccountRecord {
     /// sign out. Kept until it did, a restart included.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sign_out_due: bool,
+    /// Someone began to sign in again in the account's own folder, and nobody
+    /// has said yet who is signed in there now. Kept over a restart too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsettled: bool,
 }
 
 impl AccountRecord {
@@ -76,6 +80,7 @@ impl AccountRecord {
         }
         self.connected = true;
         self.sign_out_due = false;
+        self.unsettled = false;
     }
 
     /// Whether RMA knows who signed in. `None` when nobody did yet.
@@ -89,6 +94,7 @@ impl AccountRecord {
         self.nameless = self.identity_known() == Some(false);
         self.connected = false;
         self.sign_out_due = custody == Custody::InPlace;
+        self.unsettled = false;
     }
 }
 
@@ -418,9 +424,16 @@ impl AppAccounts {
     /// Checks with the App, right before a chat starts, that the account is
     /// still signed in as the same person. If it is not, it is disconnected.
     pub(crate) async fn confirm(&self, id: &str, program: Option<&Program>) -> Result<(), String> {
-        let home = self.resolve(id)?;
+        let unsettled = self.is_unsettled(id);
+        let home = match self.resolve(id) {
+            Ok(home) => home,
+            Err(lost) => {
+                self.settle(id, false)?;
+                return Err(lost);
+            }
+        };
         let Some(answer) = self.ask(&home, program).await else {
-            return Ok(());
+            return self.settle(id, true);
         };
         let _lock = self.lock()?;
         let id = account_id(id)?;
@@ -433,6 +446,10 @@ impl AppAccounts {
                 row.label
             )),
             Ok(Status::SignedIn(now)) if same_person(row.provider_identity.as_deref(), &now) => {
+                if unsettled && row.unsettled {
+                    row.unsettled = false;
+                    self.save(&registry)?;
+                }
                 Ok(())
             }
             Ok(_) => {
@@ -444,10 +461,41 @@ impl AppAccounts {
         }
     }
 
+    /// Ends the doubt of an unsettled account whose own files say who is
+    /// signed in: `same` when it is who it was.
+    fn settle(&self, id: &str, same: bool) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let mut registry = self.load()?;
+        let row = registry.get_mut(&account_id(id)?);
+        let Some(row) = row.filter(|row| row.unsettled) else {
+            return Ok(());
+        };
+        if same {
+            row.unsettled = false;
+        } else {
+            row.disconnect(self.app.custody());
+        }
+        self.save(&registry)
+    }
+
     /// The accounts whose folder may still hold a login nobody uses.
     pub(crate) fn sign_outs_due(&self) -> Vec<String> {
+        self.ids_of(|row| row.sign_out_due)
+    }
+
+    /// The accounts that a sign-in without an end may have left to someone
+    /// else. `confirm` settles them.
+    pub(crate) fn unsettled(&self) -> Vec<String> {
+        self.ids_of(|row| row.unsettled)
+    }
+
+    pub(crate) fn is_unsettled(&self, id: &str) -> bool {
+        self.unsettled().iter().any(|open| open == id)
+    }
+
+    fn ids_of(&self, wanted: impl Fn(&AccountRecord) -> bool) -> Vec<String> {
         let rows = self.load().unwrap_or_default().into_iter();
-        rows.filter(|(_, row)| row.sign_out_due)
+        rows.filter(|(_, row)| wanted(row))
             .map(|(id, _)| id.to_string())
             .collect()
     }
@@ -498,6 +546,7 @@ impl AppAccounts {
             position: None,
             deleted: false,
             sign_out_due: false,
+            unsettled: false,
         };
         let view = self.view(id, &row);
         registry.insert(id, row);
@@ -644,11 +693,14 @@ impl AppAccounts {
             Custody::InPlace => {
                 let home = self.make_home(id)?;
                 self.app.prepare(&home)?;
-                if !row.connected {
-                    // Until it finishes, whatever it leaves is nobody's.
+                // Until it finishes, whatever it leaves is nobody's, or may
+                // be someone else's.
+                if row.connected {
+                    row.unsettled = true;
+                } else {
                     row.sign_out_due = true;
-                    self.save(&registry)?;
                 }
+                self.save(&registry)?;
                 return Ok(home);
             }
             Custody::Key => return Err("Add a key to this account instead.".into()),
@@ -751,7 +803,13 @@ impl AppAccounts {
             }
             (Err(error), Ok(Status::SignedOut)) => error,
             // The login that was there, or one `confirm` looks at first.
-            (Err(error), _) => return Err(error),
+            (Err(error), found) => {
+                if matches!(found, Ok(Status::SignedIn(now)) if now != Identity::AskApp) {
+                    row.unsettled = false;
+                    self.save(&registry)?;
+                }
+                return Err(error);
+            }
             (Ok(()), Ok(Status::SignedOut)) => format!("{name} isn't signed in. Try again."),
             (Ok(()), Err(_) | Ok(Status::SignedIn(Identity::AskApp))) => {
                 format!("Couldn't check who signed in to {name}. Try again.")
@@ -1295,10 +1353,11 @@ mod tests {
         accounts.finish_sign_in(&id, &home, Ok(()), None).unwrap();
         // Cancelling a reconnect that changed nothing keeps the account.
         begin(&accounts, &id);
+        assert_eq!(accounts.unsettled(), std::slice::from_ref(&id));
         let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()), None);
         assert!(cancelled.is_err());
         assert_eq!(accounts.launch(&id).unwrap().home, home);
-        assert!(accounts.sign_outs_due().is_empty());
+        assert!(accounts.sign_outs_due().is_empty() && accounts.unsettled().is_empty());
 
         // Another person's login is there even if RMA stopped right then.
         begin(&accounts, &id);
@@ -1365,6 +1424,41 @@ mod tests {
         fixture::sign_in(&home, Some("two"));
         assert!(accounts.confirm(&id, Some(&program)).await.is_err());
         assert!(accounts.launch(&id).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_without_an_answer_is_open_until_the_app_is_asked() {
+        for (app, asked) in [(fixture::IN_PLACE, false), (fixture::ASKED, true)] {
+            let data = tempfile::tempdir().unwrap();
+            let accounts = open_app(data.path(), app);
+            let id = accounts.create("Work").unwrap().id;
+            let program = program();
+            let home = begin(&accounts, &id);
+            fixture::sign_in(&home, Some("one"));
+            let answer = accounts.ask(&home, Some(&program)).await;
+            accounts.finish_sign_in(&id, &home, Ok(()), answer).unwrap();
+            assert!(accounts.unsettled().is_empty());
+
+            // Cut short: the next run of RMA still knows.
+            begin(&accounts, &id);
+            let accounts = open_app(data.path(), app);
+            assert_eq!(accounts.unsettled(), std::slice::from_ref(&id));
+            if asked {
+                assert!(accounts.confirm(&id, None).await.is_err());
+                let cancelled = Err("Cancelled.".into());
+                let _ = accounts.finish_sign_in(&id, &home, cancelled, None);
+                assert!(accounts.is_unsettled(&id), "nobody said who it is");
+            }
+            accounts.confirm(&id, Some(&program)).await.unwrap();
+            assert!(accounts.unsettled().is_empty());
+
+            begin(&accounts, &id);
+            fixture::sign_in(&home, Some("two"));
+            assert!(accounts.confirm(&id, Some(&program)).await.is_err());
+            assert_eq!(accounts.list().unwrap()[0].status, "disconnected");
+            assert!(accounts.unsettled().is_empty());
+            assert_eq!(accounts.sign_outs_due(), std::slice::from_ref(&id));
+        }
     }
 
     #[tokio::test]

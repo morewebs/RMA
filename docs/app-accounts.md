@@ -37,7 +37,8 @@ What you can count on:
   itself stays.
 - **Reconnect** signs the same account in again. When the App can say who signed
   in and it is somebody else, RMA refuses. When it can't, the console says so
-  before you start.
+  before you start. An App that signs in to the account's own folder changes the
+  login under its chats, so they stop first. Continue them when you are done.
 - **Disconnect** signs the account out and stops the chats that run on it. They
   stay readable.
 - **Delete** does the same and takes the account off the list. Its chats stay too.
