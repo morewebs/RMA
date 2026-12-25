@@ -7,6 +7,7 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { isMobile } from './platform.js'
+import { hasTauri } from './platform.js'
 import {
   CONNECT_OFFER_MS,
   SLOW_BOOT_MS,
@@ -68,6 +69,8 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   // The harness manager, opened where the person already is. It installs
   // through its own chain; the wizard only opens it and takes the answer.
   const [managing, setManaging] = useState(false)
+  const [slow, setSlow] = useState(false)
+  const startsItself = hasTauri && !isMobile
 
   const offer = installOffer(capabilities)
   const installed = installedHarnesses(capabilities)
@@ -82,7 +85,9 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   }
 
   // The quiet setup beat: advance the moment the daemon answers; offer
-  // the manual form only if it truly can't (an error, or a slow boot).
+  // the manual form only if it truly can't (an error, or, where nothing
+  // here starts it, no answer). The app starts its own and says when that
+  // failed: until then a slow start is only slow.
   useEffect(() => {
     if (step !== 'setup') return
     if (connection.state === 'connected') {
@@ -94,7 +99,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
       return
     }
     const offerSoon = setTimeout(() => setOffered(true), CONNECT_OFFER_MS)
-    const slowBoot = setTimeout(() => setManual(true), SLOW_BOOT_MS)
+    const slowBoot = setTimeout(() => (startsItself ? setSlow(true) : setManual(true)), SLOW_BOOT_MS)
     return () => {
       clearTimeout(offerSoon)
       clearTimeout(slowBoot)
@@ -155,7 +160,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
         {step === 'setup' && !manual && (
           <>
             <h1 className="ob-title">Getting RMA ready</h1>
-            <p className="ob-sub">This only takes a moment.</p>
+            <p className="ob-sub">{slow ? 'Still starting. The first time can take a minute or two.' : 'This only takes a moment.'}</p>
             {/* A phone has no service of its own to point at, so the offer
                 is for a computer only, as on the waiting screen. */}
             {!isMobile && (

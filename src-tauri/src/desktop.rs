@@ -59,6 +59,8 @@ struct Sidecar {
     lifecycle: tokio::sync::Mutex<()>,
     quitting: AtomicBool,
     quit_ready: AtomicBool,
+    /// RMA was opened again while it was quitting.
+    reopen: AtomicBool,
 }
 
 struct RunningDaemon {
@@ -239,7 +241,14 @@ pub fn run() {
     // First, so a second launch is answered before anything else starts.
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        tray::show_main(app);
+        let sidecar = app.state::<Sidecar>();
+        if sidecar.quitting.load(Ordering::SeqCst) {
+            // Its window is gone and this process is only waiting for the
+            // daemon to stop: it starts again once that is done.
+            sidecar.reopen.store(true, Ordering::SeqCst);
+        } else {
+            tray::show_main(app);
+        }
     }));
     // Windows has its own notifications, which can be pressed (system_notify.rs).
     #[cfg(not(windows))]
@@ -441,10 +450,13 @@ pub fn run() {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     stop_daemon(&app).await;
-                    app.state::<Sidecar>()
-                        .quit_ready
-                        .store(true, Ordering::SeqCst);
-                    app.exit(code.unwrap_or(0));
+                    let sidecar = app.state::<Sidecar>();
+                    sidecar.quit_ready.store(true, Ordering::SeqCst);
+                    if sidecar.reopen.load(Ordering::SeqCst) {
+                        app.request_restart();
+                    } else {
+                        app.exit(code.unwrap_or(0));
+                    }
                 });
             }
         });

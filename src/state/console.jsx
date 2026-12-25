@@ -915,10 +915,10 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, worktree = false, requestId = null } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, participantBotIds = null, worktree = false, requestId = null } = {},
     ) => {
       const session = await api.createSession({
-        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, worktree, requestId,
+        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId,
       })
       ensureChat(session)
       // Return a live chat ID before waiting on prompt delivery. The error

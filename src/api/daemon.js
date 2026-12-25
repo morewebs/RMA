@@ -526,7 +526,7 @@ export class DaemonApi {
   // back (`requestId`), so the daemon answers from its receipt instead of
   // starting a second chat. A create on another device (`deviceId`) keeps
   // its receipt on that device, so this daemon is not asked for it.
-  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, worktree, requestId = null }) {
+  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId = null }) {
     const id = requestId ?? newRequestId()
     const asked = this.call(
       'POST',
@@ -544,6 +544,7 @@ export class DaemonApi {
         ...(deviceId ? { device_id: deviceId } : {}),
         ...(synced ? { synced: true } : {}),
         ...(botId ? { bot_id: botId } : {}),
+        ...(participantBotIds?.length ? { participant_bot_ids: participantBotIds } : {}),
         // A new git worktree of the folder, on a branch of its own.
         ...(worktree && workspace ? { worktree: true } : {}),
       },

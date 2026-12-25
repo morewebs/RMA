@@ -1097,6 +1097,16 @@ impl Supervisor {
         self.with_store(|s| s.sessions().into_iter().cloned().collect())
     }
 
+    /// Whether a chat works on this computer. One that waits for its user can
+    /// go on waiting while the computer sleeps.
+    pub(crate) async fn works_here(&self) -> bool {
+        let running: Vec<_> = self.sessions.lock().await.keys().copied().collect();
+        running.iter().any(|id| {
+            self.session(id)
+                .is_ok_and(|session| session.status == SessionStatus::Working)
+        })
+    }
+
     pub(crate) fn session_index(&self) -> Vec<attention::SessionIndexRow> {
         self.with_store(|store| attention::session_index(store))
     }

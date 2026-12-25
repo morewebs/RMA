@@ -1385,7 +1385,11 @@ pub(crate) async fn probe_opencode_signed_in(resolution: &Resolution) -> Option<
 }
 
 fn parse_opencode_auth_list_json(text: &str) -> Option<bool> {
-    let entries = serde_json::from_str::<Vec<Value>>(text.trim()).ok()?;
+    let from = text.find('[')?;
+    let entries: Vec<Value> = serde_json::Deserializer::from_str(&text[from..])
+        .into_iter()
+        .next()?
+        .ok()?;
     Some(entries.iter().any(|entry| {
         entry
             .get("connections")
@@ -1486,11 +1490,17 @@ pub(crate) fn takes_native_permission(id: &str, word: &str) -> bool {
 
 fn parse_signed_in(text: &str) -> Option<bool> {
     let lower = text.to_ascii_lowercase();
-    if let Some(value) = serde_json::from_str::<serde_json::Value>(text.trim())
-        .ok()
-        .and_then(|v| v.get("loggedIn").and_then(|b| b.as_bool()))
-    {
-        return Some(value);
+    // The answer, with whatever the CLI warned about on stderr around it.
+    let said = text.match_indices('{').find_map(|(at, _)| {
+        serde_json::Deserializer::from_str(&text[at..])
+            .into_iter::<Value>()
+            .next()?
+            .ok()?
+            .get("loggedIn")?
+            .as_bool()
+    });
+    if said.is_some() {
+        return said;
     }
     if lower.contains("not logged in") {
         return Some(false);
@@ -1558,6 +1568,11 @@ mod tests {
     fn sign_in_uses_the_harnesss_own_words() {
         assert_eq!(parse_signed_in(r#"{"loggedIn": true}"#), Some(true));
         assert_eq!(parse_signed_in(r#"{"loggedIn": false}"#), Some(false));
+        assert_eq!(
+            parse_signed_in("{\n  \"loggedIn\": false\n}\nWarning: {odd} settings ignored\n"),
+            Some(false),
+            "a warning beside the answer does not hide it"
+        );
         assert_eq!(parse_signed_in("Logged in using ChatGPT"), Some(true));
         assert_eq!(parse_signed_in("Not logged in\n"), Some(false));
         assert_eq!(parse_signed_in("└  8 credentials\n"), Some(true));
