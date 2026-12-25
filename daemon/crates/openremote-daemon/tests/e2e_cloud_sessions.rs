@@ -296,3 +296,124 @@ async fn a_private_chat_can_be_synced_later_whole() {
     let again = call(&desk, "POST", &format!("/sessions/{id}/sync"), None).await;
     assert_eq!(again.status, 200, "syncing twice is fine");
 }
+
+/// Deleted from another device, a chat ends where it runs before the delete
+/// is answered. Told of it afterwards, that computer could have done newer
+/// work by then, and kept the chat.
+#[tokio::test]
+async fn a_chat_deleted_from_another_device_is_gone_where_it_runs() {
+    let cloud = FakeCloud::start().await;
+    let (desk, desk_id) = device(&cloud, "desk").await;
+    let (machine, machine_id) = device(&cloud, "box").await;
+    make_machine(&desk, &machine, &machine_id).await;
+    let _ = desk_id;
+    until("the desk sees the machine online", || {
+        common::cloud::sees(&desk, &machine_id, "online", json!(true))
+    })
+    .await;
+    let ws = workspace(Some("hold"));
+    let created = call(
+        &desk,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": rid(), "harness": "claude", "workspace": ws.path(), "device_id": machine_id})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().unwrap().to_string();
+    let prompt = call(
+        &desk,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": rid(), "text": "keep going"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    common::until_status(&machine, &id, &["working"]).await;
+
+    let deleted = call(&desk, "DELETE", &format!("/sessions/{id}"), None).await;
+    assert_eq!(deleted.status, 204, "{}", deleted.raw);
+    for (name, daemon) in [("machine", &machine), ("desk", &desk)] {
+        let left = sessions(daemon).await;
+        assert!(
+            !left.iter().any(|s| s["id"] == id.as_str()),
+            "still on the {name}: {left:?}"
+        );
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A chat's workers come along when it is synced, and a deleted worker takes
+/// its worktree with it.
+#[tokio::test]
+async fn workers_sync_with_their_lead_and_leave_no_worktree_behind() {
+    let cloud = FakeCloud::start().await;
+    let (desk, desk_id) = device(&cloud, "desk").await;
+    let repo = workspace(None);
+    git(repo.path(), &["init", "-q"]);
+    std::fs::write(repo.path().join("README.md"), "base\n").unwrap();
+    git(repo.path(), &["add", "README.md"]);
+    git(repo.path(), &["commit", "-q", "-m", "initial"]);
+    let created = call(
+        &desk,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": rid(), "harness": "claude", "workspace": repo.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    common::until_status(&desk, &lead, &["idle"]).await;
+    let spawned = call(
+        &desk,
+        "POST",
+        &format!("/sessions/{lead}/agents/call"),
+        Some(json!({"name": "agents_act", "arguments": {
+            "action": "spawn", "harness": "claude", "workspace": "worktree",
+            "brief": "look around", "title": "Scout",
+        }})),
+    )
+    .await;
+    assert_ne!(spawned.body["isError"], json!(true), "{}", spawned.raw);
+    let worker = until("the worker", || async {
+        sessions(&desk)
+            .await
+            .into_iter()
+            .find(|s| s["parent"]["chat"] == lead.as_str())
+    })
+    .await;
+    let worker = worker["id"].as_str().unwrap().to_string();
+    common::until_status(&desk, &worker, &["idle"]).await;
+
+    let synced = call(&desk, "POST", &format!("/sessions/{lead}/sync"), None).await;
+    assert_eq!(synced.status, 200, "{}", synced.raw);
+    let along = call(&desk, "GET", &format!("/sessions/{worker}"), None).await;
+    assert_eq!(along.body["executor"], desk_id.as_str(), "{}", along.raw);
+
+    let worktrees = || {
+        std::fs::read_dir(desk.data_dir().join("worktrees"))
+            .map(|entries| entries.flatten().count())
+            .unwrap_or_default()
+    };
+    assert_eq!(worktrees(), 1);
+    let deleted = call(&desk, "DELETE", &format!("/sessions/{worker}"), None).await;
+    assert_eq!(deleted.status, 204, "{}", deleted.raw);
+    until("the worktree to go", || async {
+        (worktrees() == 0).then_some(())
+    })
+    .await;
+}

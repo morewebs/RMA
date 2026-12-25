@@ -60,7 +60,9 @@ test('the forms and New chat wait for a choice instead of going on without the a
   assert.match(read('BotEditorModal.jsx'), /if \(accountChoice\?\.lost\) \{[\s\S]{0,160}setError\('Choose an App account for this bot\.'\)/)
   const newchat = read('NewChat.jsx')
   assert.match(newchat, /const accountsBlocked = Boolean\(accountLost\)/)
-  assert.match(newchat, /&& !needsSignIn && !accountsBlocked/)
+  assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)
+  const canSend = newchat.slice(newchat.indexOf('const canSend ='), newchat.indexOf('const sendWhy ='))
+  assert.doesNotMatch(canSend, /needsSignIn|looksSignedOut/, 'an App with a key of its own reads as signed out, and still works')
   assert.match(newchat, /holdsAccountSlot \? \(\s*<div className="nc-account-slot">\s*\{appAccountPicker\}/)
 })
 

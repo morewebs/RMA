@@ -7,6 +7,7 @@ import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon,
 import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, rowFromSession, titleFrom, vanishedChatIds } from './reducer.js'
 import { attachWorkspaceStream, createBeatLoop } from './beat.js'
 import { scheduleFold } from './fold-clock.js'
+import { createChatStreams } from '../api/chat-streams.js'
 import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
@@ -16,6 +17,7 @@ import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
 import { descendantsOf } from '../team.js'
+import { isActive } from '../status-words.js'
 import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
@@ -34,6 +36,9 @@ const dial = (url, token, prefix = '') => new DaemonApi(url, token, prefix, webF
 // When to enable the waiting state's recovery poll on a slow startup.
 // Both states show the same startup indicator, not a failure.
 const BOOT_GRACE_MS = 2500
+
+// How often a chat whose stream the daemon refuses is asked for again.
+const REFUSED_RETRY_MS = 30000
 
 export function ConsoleProvider({ children }) {
   const [api, setApi] = useState(() => {
@@ -716,6 +721,7 @@ export function ConsoleProvider({ children }) {
   // cursor is the fold's (`foldedSeq`), never a separate transport count: an
   // event that arrived while the chat had no record was not folded, and a
   // transport cursor would move past it and into a permanent gap.
+  const chatStreams = useMemo(() => createChatStreams(api), [api])
   const openStream = useCallback(
     (id) => {
       const stream = { cancelled: false, stop: null, retry: null, retryDelay: 0 }
@@ -730,11 +736,13 @@ export function ConsoleProvider({ children }) {
         queueEvent(id, event)
       }
       const follow = (after) => {
-        stream.stop = api.events(id, {
+        stream.stop = chatStreams.events(id, {
           after,
           onEvent: apply,
           onOpen: () => {
-            if (!stream.cancelled) markReconnecting(id, false)
+            if (stream.cancelled) return
+            stream.refused = false
+            markReconnecting(id, false)
           },
           onClose: (_cursor, err) => {
             if (stream.cancelled) return
@@ -758,6 +766,13 @@ export function ConsoleProvider({ children }) {
               err.status !== 429
             if (refused) {
               markReconnecting(id, false)
+              // What refuses now can pass later (a token that changed, a
+              // sign-in): ask again now and then, and say it once.
+              stream.retry = setTimeout(() => {
+                if (!stream.cancelled) follow(chatsRef.current[id]?.foldedSeq ?? null)
+              }, REFUSED_RETRY_MS)
+              if (stream.refused) return
+              stream.refused = true
               // Written by the console, so it carries its own id and no seq: a
               // synthesized seq would move the fold cursor and a synthesized `at` would
               // outrank the poll beat.
@@ -805,14 +820,17 @@ export function ConsoleProvider({ children }) {
         // Events the frame had not folded yet are dropped with the stream: the
         // chat is not watched any more, and the cursor still sits at the last
         // folded seq, so a later open asks for them again and folds them once.
-        pendingRef.current.delete(id)
+        // A note the console wrote itself has no seq and comes only once.
+        const notes = (pendingRef.current.get(id) ?? []).filter((event) => event.seq == null && event.id != null)
+        if (notes.length) pendingRef.current.set(id, notes)
+        else pendingRef.current.delete(id)
         // A closed stream is not backing off, whatever it was doing: the row
         // and the header stop saying so with it.
         markReconnecting(id, false)
       }
       return stream
     },
-    [api, queueEvent, markReconnecting],
+    [api, chatStreams, queueEvent, markReconnecting],
   )
 
   // A new connection (or none) drops every stream; the next effect reopens
@@ -822,8 +840,7 @@ export function ConsoleProvider({ children }) {
     return () => {
       for (const stream of streams.values()) stream.close()
       streams.clear()
-      pendingRef.current.clear()
-      if (frameRef.current !== null) {
+      if (frameRef.current !== null && !pendingRef.current.size) {
         frameRef.current()
         frameRef.current = null
       }
@@ -899,10 +916,10 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, worktree = false, requestId = null } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, participantBotIds = null, worktree = false, requestId = null } = {},
     ) => {
       const session = await api.createSession({
-        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, worktree, requestId,
+        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId,
       })
       ensureChat(session)
       // Return a live chat ID before waiting on prompt delivery. The error
@@ -1238,6 +1255,16 @@ export function ConsoleProvider({ children }) {
     })()
   }, [thisKind])
 
+  // The shell asks before it closes on chats at work here.
+  const workingHere = sessions.filter((s) =>
+    isActive(s.status) && !runsElsewhere(s.executor, cloud?.device?.id ?? null)).length
+  useEffect(() => {
+    if (!hasTauri || isMobile) return
+    import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke('set_working_chats', { count: workingHere }))
+      .catch(() => { /* an older shell */ })
+  }, [workingHere])
+
   // A private chat joins Cloud: every device copies it, transcript and
   // tool output included; it keeps running here.
   const syncChat = useCallback(
@@ -1388,14 +1415,16 @@ export function ConsoleProvider({ children }) {
   // its own request id, so the daemon answers from its receipt rather than
   // saying it twice. A chat another device runs keeps that receipt there:
   // this daemon only passes the prompt on, so it is not asked for one.
+  const runsAway = useCallback((chatId) => {
+    const thisDevice = cloud?.device?.id ?? null
+    const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+    return Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
+  }, [cloud])
   const sendPrompt = useCallback(
     async (chatId, text, mentionedChats = [], attachments = [], options = {}) => {
-      const thisDevice = cloud?.device?.id ?? null
-      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
-      const elsewhere = Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
-      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere })
+      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) })
     },
-    [api, cloud],
+    [api, runsAway],
   )
 
   // Model, effort, or fast on a live chat. The session.updated event folds
@@ -1439,16 +1468,16 @@ export function ConsoleProvider({ children }) {
   // a message sent while a turn is working waits and runs when the turn
   // ends. Steer puts one into the running turn now.
   const queueMessage = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = []) =>
-      api.queue(chatId, text.trim(), mentionedChats, attachments),
-    [api],
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) =>
+      api.queue(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) }),
+    [api, runsAway],
   )
   const removeQueued = useCallback(async (chatId, itemId) => api.queueRemove(chatId, itemId), [api])
   const steerQueued = useCallback(async (chatId, itemId) => api.queueSteer(chatId, itemId), [api])
   const steerMessage = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = [], options) =>
-      api.steer(chatId, text.trim(), mentionedChats, attachments, options),
-    [api],
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) =>
+      api.steer(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) }),
+    [api, runsAway],
   )
   const resumeQueue = useCallback(async (chatId) => api.queueResume(chatId), [api])
 

@@ -55,6 +55,9 @@ pub enum MeshError {
     Unknown,
     #[error("{0} is offline")]
     Offline(String),
+    /// This device lost the relay, so nothing is known about the others.
+    #[error("this device is offline")]
+    CutOff,
     #[error("{0} doesn't answer")]
     Unreachable(String),
     #[error("{0}'s key changed - remove it and add it again")]
@@ -154,6 +157,9 @@ struct State {
     /// the list is still loading meets its peers only on the next periodic
     /// compare, minutes later.
     unlisted_online: std::collections::HashSet<DeviceId>,
+    /// The relay could not be reached again after the link to it was lost:
+    /// `online` is empty because this device is away, not the others.
+    cut_off: bool,
 }
 
 pub struct Mesh {
@@ -496,6 +502,7 @@ impl Mesh {
 
     fn set_online(&self, ids: &[DeviceId]) {
         let mut st = self.state();
+        st.cut_off = false;
         st.online = ids.iter().copied().collect();
         let unlisted: Vec<DeviceId> = ids
             .iter()
@@ -527,6 +534,21 @@ impl Mesh {
         for id in ids {
             fail_peer(&mut st, id, "relay reconnected");
         }
+    }
+
+    /// The relay can't be reached: whoever was online when it last spoke may
+    /// be gone, and none of them can be reached from here either way. Not said
+    /// for a link that comes straight back, which a request waits through.
+    fn lose_relay(&self) {
+        let mut st = self.state();
+        st.cut_off = true;
+        st.online.clear();
+        st.unlisted_online.clear();
+    }
+
+    /// Whether it is this device that is offline, rather than the others.
+    pub fn is_cut_off(&self) -> bool {
+        self.state().cut_off
     }
 
     fn send_sealed(&self, st: &mut State, peer: DeviceId, plaintext: &[u8]) -> bool {
@@ -566,6 +588,9 @@ impl Mesh {
                 let info = st.peers.get(&peer).cloned().ok_or(MeshError::Unknown)?;
                 if info.problem.is_some() {
                     return Err(MeshError::KeyChanged(info.name));
+                }
+                if st.cut_off {
+                    return Err(MeshError::CutOff);
                 }
                 if !st.online.contains(&peer) {
                     return Err(MeshError::Offline(info.name));
@@ -1227,6 +1252,7 @@ async fn relay_loop(
             handshake_failures = 0;
         } else {
             handshake_failures = handshake_failures.saturating_add(1);
+            mesh.lose_relay();
         }
         if let Some((at, notice)) = retry_notice(
             was_online,
@@ -2598,6 +2624,24 @@ mod tests {
         low.drop_links();
         assert!(answers(&low, high.me).await, "and the other way around");
         assert!(answers(&high, low.me).await);
+    }
+
+    /// The devices it last heard of are not offline because it is.
+    #[tokio::test]
+    async fn a_device_that_cannot_reach_the_relay_says_it_is_the_one_offline() {
+        let (low, high) = wired(|_| false);
+        assert!(answers(&low, high.me).await, "linked to begin with");
+        low.drop_links();
+        low.lose_relay();
+        assert!(low.online().is_empty(), "nobody is reachable from here");
+        assert!(matches!(
+            low.ensure_link(high.me).await,
+            Err(MeshError::CutOff)
+        ));
+
+        low.set_online(&[low.me, high.me]);
+        assert!(!low.is_cut_off());
+        assert!(answers(&low, high.me).await, "back on the relay");
     }
 
     /// The side that still believes in the link may be the first to speak.

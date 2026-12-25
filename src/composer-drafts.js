@@ -51,7 +51,12 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
     read, write, setAccount,
     snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0, accountSession }),
     acknowledge: (key, sent) => {
-      if (accountSession === sent.accountSession && read(key) === sent.text && (revisions.get(key) ?? 0) === sent.revision) write(key, '')
+      if (accountSession !== sent.accountSession) return
+      const now = read(key)
+      if (now === sent.text && (revisions.get(key) ?? 0) === sent.revision) return write(key, '')
+      // Typed on while it was being sent: what went out must not go again.
+      const more = sent.text && now.startsWith(sent.text) ? now.slice(sent.text.length) : ''
+      if (/^\s/.test(more) && more.trim()) write(key, more.trimStart())
     },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
   }

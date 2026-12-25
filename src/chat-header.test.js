@@ -68,6 +68,17 @@ test('a failed chat reports the stop without painting the terminal log across th
   })
 })
 
+test('a chat that was cut off when RMA closed or restarted says so, and how to go on', () => {
+  for (const [lastError, start] of [
+    ['RMA was closed while this chat was working. Send a message to go on.', 'RMA was closed'],
+    ['daemon restart', 'RMA restarted'],
+  ]) {
+    const [row] = notices({ status: 'failed', lastError }, {})
+    assert.ok(row.text.startsWith(start) && row.text.endsWith('Send a message to go on.'), row.text)
+    assert.equal(row.details, '')
+  }
+})
+
 test('a waiting chat says the same words in its header as on its question card', async () => {
   const { questionOutcome } = await import('./chat-question.js')
   assert.equal(statusLine('waiting').label, questionOutcome({ pending: true }).label)

@@ -153,7 +153,8 @@ jobs:
       - name: runtime MCP prompt token budget
         if: runner.os == 'Linux'
         run: cargo test --locked -p openremote-daemon --lib what_a_chat_pays -- --nocapture
-      - run: cargo test --locked
+      # Every failure in one run, not only those of the first crate that has one.
+      - run: cargo test --locked --no-fail-fast
 
   # The SSH example plugin is its own crate (examples/plugins/ssh/program,
   # its own workspace and lock), and its tests are what pin its security

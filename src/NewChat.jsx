@@ -67,6 +67,7 @@ import { HelpModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
+import { noteUnanswered, sendOnce } from './send-again.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import ComposerOptions from './ComposerOptions.jsx'
@@ -579,6 +580,20 @@ export default function NewChat({
     || (providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked))
   // A connected model answers without the App's own sign-in.
   const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId && !sourceId
+  // Signed in from a terminal meanwhile: ask again when the user comes back.
+  const looksSignedOut = Boolean(needsSignIn) && !paired && (!target || target === thisDevice)
+  useEffect(() => {
+    if (!looksSignedOut) return undefined
+    let asked = 0
+    const ask = () => {
+      if (Date.now() - asked < 10_000) return
+      asked = Date.now()
+      // An older RMA does not know the question; the notice then stays.
+      apiFor(null)?.checkApps?.().catch(() => {})
+    }
+    window.addEventListener('focus', ask)
+    return () => window.removeEventListener('focus', ask)
+  }, [looksSignedOut, apiFor])
   const reloadAppSetup = () => {
     accountState.refresh()
     if (target) setTargetRevision((revision) => revision + 1)
@@ -896,7 +911,7 @@ export default function NewChat({
   const bound = outgoing(text, attached, { images: takesImages, app: harnessLabel(currentHarness) ?? 'This App', remote: Boolean(target) && target !== thisDevice }).error
   const canSend =
     (text.trim().length > 0 || attached.length > 0) && !busy && currentHarness && connection.state === 'connected'
-    && !needsSignIn && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
+    && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
   // A disabled send says why, the way the rule composer's does; the enabled one
   // names the key.
   const sendWhy = !currentHarness
@@ -908,8 +923,6 @@ export default function NewChat({
           ? 'Choose an App account first.' : 'Check the App account first.'
       : planModelsBlocked
         ? modelsPending ? 'Wait for models available to this ChatGPT plan.' : 'No models are available with this ChatGPT plan.'
-        : needsSignIn
-        ? `Sign in to ${harnessLabel(currentHarness)} first.`
         : targetOffline
           ? 'That machine is offline.'
           : missingMachine
@@ -1381,7 +1394,7 @@ export default function NewChat({
     enabled: takesImages,
     onError: setError,
     refuse: currentHarness && !takesImages ? takesNoPictures(harnessLabel(currentHarness)) : null,
-    disabled: busy || !currentHarness || connection.state !== 'connected' || needsSignIn || targetOffline,
+    disabled: busy || !currentHarness || connection.state !== 'connected' || targetOffline,
     inputRef, setText, workspace,
     projectId: chosenProject?.id ?? null, deviceId: target || thisDevice,
     onReference: () => menus.begin('@'),
@@ -1610,42 +1623,52 @@ export default function NewChat({
       const selectedModel = planSelected
         ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
         : requestedModel
-      const created = await createChat(
-        payload.text,
+      const pointed = mentionedChats(message, chats)
+      const setup = [
         planSelected ? null : workspace,
         currentHarness.id,
         selectedModel ?? undefined,
         fastPicked || undefined,
         picked.effort ?? chosenEffort ?? undefined,
         planSelected ? undefined : picked.permissions ?? chosenPermission ?? undefined,
-        {
-          deviceId: planSelected ? null : target,
-          synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
-          mentionedChats: mentionedChats(message, chats),
-          // Said in as many words, so an App whose default is a connection does
-          // not take over a chat the person put on the App's own models. An
-          // App account already says it.
-          endpointId: startEndpoint,
-          appAccountId: connectionOf(startEndpoint) ? null : managedAccountId,
+      ]
+      const place = {
+        deviceId: planSelected ? null : target,
+        synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
+        // Said in as many words, so an App whose default is a connection does
+        // not take over a chat the person put on the App's own models. An
+        // App account already says it.
+        endpointId: startEndpoint,
+        appAccountId: connectionOf(startEndpoint) ? null : managedAccountId,
+        botId: resolvedBotId,
+        ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
+        ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
+      }
+      const created = await sendOnce(composerKey, [setup, place], 'create', (_way, requestId) =>
+        createChat(payload.text, ...setup, {
+          ...place,
+          mentionedChats: pointed,
           attachments: payload.attachments,
-          botId: resolvedBotId,
-          ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
-          ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
           returnDelivery: true,
-        },
-      )
+          requestId,
+        }))
       const id = typeof created === 'string' ? created : created.id
       if (providerAccounts && chosenAccount.selected) {
         rememberAppAccount(accountKey, chosenAccount.selected.id)
       }
-      created.delivery?.catch(() => recoverDraft(scopedComposerKey(id, composerScope), message, sent))
+      created.delivery?.catch((err) => {
+        const chatKey = scopedComposerKey(id, composerScope)
+        noteUnanswered(chatKey, [payload.text.trim(), pointed, payload.attachments], 'prompt', err)
+        recoverDraft(chatKey, message, sent)
+      })
       // A page or element shared from the browser before the chat existed.
       chatMade(id, tellDaemon, composerKey)
       // What was sent leaves; anything added meanwhile follows the message
       // into its chat's composer.
       for (const item of sent) removeAttachment(composerKey, item.id)
       moveAttachments(composerKey, scopedComposerKey(id, composerScope))
-      if (picked.rename) await renameChat(id, picked.rename)
+      // The chat is there: a name that failed must not send the message again.
+      if (picked.rename) await renameChat(id, picked.rename).catch(() => {})
       rememberComposer(boxRef.current, id)
       clearSentDraft()
       onOpen(id)
@@ -2262,7 +2285,7 @@ export default function NewChat({
             <p className="nc-auth-note">
               <span className="nc-auth-name">{harnessLabel(currentHarness)}</span>
               {SIGNIN_HARNESSES.has(currentHarness.id) ? (
-                <> isn’t signed in on {targetItem?.name ?? 'this computer'}.</>
+                <> isn’t signed in on {targetItem?.name ?? 'this computer'}. Send anyway if it uses its own key or a local model.</>
               ) : (
                 <> isn’t signed in - it signs in through its own setup.</>
               )}

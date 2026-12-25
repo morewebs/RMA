@@ -4,10 +4,10 @@
 //! `node` - the layout the 0.1.x TS SDK itself spawned.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use openremote_harness::Resolution;
-use openremote_harness::paths::{home_dir, which};
+use openremote_harness::paths::{home_dir, npm_packages, which};
 
 pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     // An override is authoritative: an injected daemon never leaks to the
@@ -42,12 +42,7 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     }
     // Windows npm layouts, newest first: the 2.x package ships a native
     // binary under bin/; the older layout ran cli.js through node.
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let package = Path::new(&appdata)
-            .join("npm")
-            .join("node_modules")
-            .join("@anthropic-ai")
-            .join("claude-code");
+    for package in npm_packages("@anthropic-ai/claude-code") {
         let native = package.join("bin").join("claude.exe");
         if native.is_file() {
             return Resolution::Executable(native);

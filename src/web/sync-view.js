@@ -362,6 +362,40 @@ export function foldPage(before, row, events, folded = -1) {
   return { session: syncedSession(row, fresh, before), folded: advanceCursor(folded, { events: fresh }) }
 }
 
+/// How long a round of asking every computer waits for the slow ones.
+export const SUMMARY_GRACE_MS = 2500
+
+/// Asks every computer for its chats without letting one that does not answer
+/// hold up the others. A round waits a moment for all of them, then goes on
+/// with what it has: a computer still being asked, or one that just failed,
+/// keeps the rows it sent last. It is not asked again before it answered.
+/// Only the very first round waits longer, until some computer has answered
+/// or all have failed. Gives one `{ machine, payload, failed }` for each
+/// computer heard from so far.
+export function createSummarySources({ grace = SUMMARY_GRACE_MS, setTimeout: later = globalThis.setTimeout } = {}) {
+  const answers = new Map()
+  const asking = new Map()
+  const ask = (id, read) => {
+    if (asking.has(id)) return
+    const settle = (answer) => {
+      asking.delete(id)
+      answers.set(id, answer)
+    }
+    asking.set(id, Promise.resolve().then(() => read(id)).then(
+      (payload) => settle({ payload, failed: false }),
+      () => settle({ payload: answers.get(id)?.payload ?? null, failed: true }),
+    ))
+  }
+  return async (ids, read) => {
+    for (const id of answers.keys()) if (!ids.includes(id)) answers.delete(id)
+    for (const id of ids) ask(id, read)
+    const pending = () => ids.map((id) => asking.get(id)).filter(Boolean)
+    await Promise.race([Promise.all(pending()), new Promise((resolve) => { later(resolve, grace) })])
+    while (!ids.some((id) => answers.get(id)?.payload) && pending().length) await Promise.race(pending())
+    return ids.filter((id) => answers.has(id)).map((id) => ({ machine: id, ...answers.get(id) }))
+  }
+}
+
 /// The machine summaries merged into one list of chats, newest first. A chat
 /// can have a copy on every device that holds it; the row with the newest
 /// stamp wins, and a tombstone removes the chat everywhere.

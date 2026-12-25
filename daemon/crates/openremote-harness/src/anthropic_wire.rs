@@ -58,16 +58,96 @@ pub enum Frame {
         usage: Option<Value>,
         cost_usd: Option<f64>,
         model_usage: Option<Value>,
+        /// Why the turn failed, where the CLI says.
+        error: Option<String>,
     },
     /// `system` with `subtype: "compact_boundary"` - the conversation was
     /// compacted here (the SDK's own marker).
     CompactBoundary,
+    /// `system` with `subtype: "api_retry"` - a call to the model failed and
+    /// the CLI waits before the next one.
+    Retry {
+        reason: String,
+        wait_ms: Option<u64>,
+    },
     /// CLI → host control request, e.g. `can_use_tool`.
     ControlRequest { request_id: String, request: Value },
     /// host ↔ CLI control response (ours out; theirs in for interrupts).
     ControlResponse { response: Value },
     /// Something else (`keep_alive`, hidden lifecycle frames, future types).
     Other { kind: String, raw: Value },
+}
+
+/// What a failed `result` says went wrong. Grok wraps its server's answer in
+/// JSON, with the model and its settings listed below the sentence.
+fn failure(raw: &Value) -> Option<String> {
+    let errors = raw.get("errors").and_then(Value::as_array)?;
+    let mut told: Vec<String> = Vec::new();
+    for error in errors.iter().filter_map(Value::as_str) {
+        // Claude Code's notes to its own developers.
+        if error.starts_with("[ede_diagnostic]") {
+            continue;
+        }
+        let inner = error
+            .find('{')
+            .and_then(|at| serde_json::from_str::<Value>(&error[at..]).ok())
+            .and_then(|inner| inner.get("message")?.as_str().map(String::from));
+        let text = inner.unwrap_or_else(|| error.to_string());
+        let text = text.split("\n\n").next().unwrap_or_default().trim();
+        if !text.is_empty() && !told.iter().any(|known| known == text) {
+            told.push(text.to_string());
+        }
+    }
+    (!told.is_empty()).then(|| told.join("\n"))
+}
+
+/// How a `result` frame's run ended. A model call that failed for good (a
+/// usage limit, a lost sign-in) ends as a `success` that `is_error`.
+pub fn run_outcome(
+    subtype: &str,
+    terminal_reason: Option<&str>,
+    is_error: bool,
+) -> openremote_core::TurnOutcome {
+    use openremote_core::TurnOutcome;
+    if subtype == "success" && !is_error {
+        TurnOutcome::Completed
+    } else if terminal_reason.is_some_and(|reason| reason.starts_with("aborted")) {
+        TurnOutcome::Interrupted
+    } else {
+        TurnOutcome::Failed
+    }
+}
+
+/// The word for that end: a failure is never called a success.
+pub fn outcome_word(
+    subtype: String,
+    terminal_reason: Option<String>,
+    outcome: openremote_core::TurnOutcome,
+) -> String {
+    if outcome == openremote_core::TurnOutcome::Failed && subtype == "success" {
+        terminal_reason
+            .filter(|reason| !reason.is_empty() && reason != "completed")
+            .unwrap_or_else(|| "error".into())
+    } else {
+        subtype
+    }
+}
+
+/// Why a model call is tried again: the CLI's word for it (`rate_limit`,
+/// `overloaded`) and the HTTP status it got.
+fn retry_reason(raw: &Value) -> String {
+    let word = raw
+        .get("error")
+        .and_then(|e| e.as_str())
+        .filter(|word| !word.is_empty() && *word != "unknown")
+        .map(|word| word.replace('_', " "));
+    let status = raw.get("error_status").and_then(|s| s.as_u64());
+    match (word, status) {
+        (Some(word), Some(status)) => format!("{word} (HTTP {status})"),
+        (Some(word), None) => word,
+        (None, Some(status)) => format!("HTTP {status}"),
+        (None, None) => "no connection".into(),
+    }
 }
 
 /// Content block helpers shared by assistant/user frames.
@@ -215,6 +295,13 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                     .unwrap_or_default(),
             }),
             Some("compact_boundary") => Some(Frame::CompactBoundary),
+            Some("api_retry") => Some(Frame::Retry {
+                reason: retry_reason(&raw),
+                wait_ms: raw
+                    .get("retry_delay_ms")
+                    .and_then(|ms| ms.as_f64())
+                    .map(|ms| ms as u64),
+            }),
             _ => Some(Frame::Other { kind, raw }),
         },
         "assistant" => Some(Frame::Assistant {
@@ -306,6 +393,7 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .and_then(|e| e.as_bool())
                 .unwrap_or(false),
             usage: raw.get("usage").cloned(),
+            error: failure(&raw),
             cost_usd: raw.get("total_cost_usd").and_then(|c| c.as_f64()),
             model_usage: raw.get("modelUsage").cloned(),
         }),
@@ -505,7 +593,8 @@ mod tests {
                 is_error: true,
                 usage: None,
                 cost_usd: None,
-                model_usage: None
+                model_usage: None,
+                error: None
             }
         );
         // The turn's own usage rides verbatim, and the compaction marker
@@ -524,7 +613,8 @@ mod tests {
                     json!({"input_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5})
                 ),
                 cost_usd: None,
-                model_usage: None
+                model_usage: None,
+                error: None
             }
         );
         // The SDK's cost is a sibling of usage, parsed on its own.
@@ -541,6 +631,16 @@ mod tests {
         ));
         let boundary = parse_frame(r#"{"type":"system","subtype":"compact_boundary"}"#).unwrap();
         assert_eq!(boundary, Frame::CompactBoundary);
+        let retry = parse_frame(
+            r#"{"type":"system","subtype":"api_retry","attempt":3,"max_retries":10,"retry_delay_ms":4200.5,"error_status":429,"error":"rate_limit"}"#,
+        );
+        assert_eq!(
+            retry.unwrap(),
+            Frame::Retry {
+                reason: "rate limit (HTTP 429)".into(),
+                wait_ms: Some(4200),
+            }
+        );
         let delta = parse_frame(
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}"#,
         )
@@ -589,6 +689,29 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_failed_result_says_why() {
+        let error = |errors: Value| match parse_frame(
+            &json!({"type": "result", "subtype": "error_during_execution", "errors": errors})
+                .to_string(),
+        ) {
+            Some(Frame::Result { error, .. }) => error,
+            other => panic!("{other:?}"),
+        };
+        // Grok 1.0.77, word for word but for the address.
+        let grok = "Internal error: {\n  \"message\": \"Unauthorized (401) from https://example.test: \
+                    incorrect API key provided\\n\\n  Model:     m\\n  Auth:      ApiKey\",\n  \
+                    \"http_status\": 401\n}";
+        assert_eq!(
+            error(json!([grok])).as_deref(),
+            Some("Unauthorized (401) from https://example.test: incorrect API key provided")
+        );
+        let model = "Couldn't set model 'x': Invalid params: \"unknown model id\".";
+        assert_eq!(error(json!([model, model])).as_deref(), Some(model));
+        assert_eq!(error(json!(["[ede_diagnostic] result_type=user"])), None);
+        assert_eq!(error(json!([])), None);
     }
 
     #[test]

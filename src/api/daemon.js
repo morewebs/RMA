@@ -174,6 +174,48 @@ export function parseSseFrame(lines) {
   }
 }
 
+// Reads one chat's frames: hands each event on and keeps the place to resume
+// from. A garbage `after` is deliberately no place: one clean full replay
+// rather than a resume that can never find its position.
+export function chatFrames(id, after, onEvent) {
+  let cursor = parseCursor(after)
+  let skipped = 0
+  return {
+    cursor: () => cursor,
+    read: (text) => {
+      const parsed = parseSseFrame(text)
+      if (!parsed) return
+      if (parsed.event) {
+        // A read frame ends the run of skips: the next unreadable frame
+        // is a new hole and gets its own note.
+        skipped = 0
+        // The event's own seq when it carries a sane one; the frame's
+        // id line otherwise. Either way the cursor only moves
+        // forward to a real position.
+        cursor = parseCursor(parsed.event.seq) ?? parsed.seq ?? cursor
+        onEvent(parsed.event)
+        return
+      }
+      if (parsed.malformed) {
+        // A frame the console cannot read is skipped, not fatal: its
+        // seq arrived with the frame, so the cursor still moves past
+        // it and a reconnect never replays into the same bad line
+        // forever.
+        skipped += 1
+        if (skipped === 1 || skipped === 10) {
+          console.error(`RMA: skipped ${skipped} unreadable event frames in session ${id}`)
+        }
+        // The transcript hears about the hole once per run: the reducer
+        // turns this into one note, so the gap is visible instead of
+        // silent.
+        if (skipped === 1) onEvent({ type: 'stream_gap' })
+        cursor = parsed.seq ?? cursor
+      }
+      // An id with no data behind it is not a frame: the cursor stays.
+    },
+  }
+}
+
 // Whether a stream close means the session itself is gone: the daemon
 // answered 404 ("no such session"), a chat deleted here or on another
 // device. No retry can outlive that - every other close (a dropped
@@ -484,7 +526,7 @@ export class DaemonApi {
   // back (`requestId`), so the daemon answers from its receipt instead of
   // starting a second chat. A create on another device (`deviceId`) keeps
   // its receipt on that device, so this daemon is not asked for it.
-  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, worktree, requestId = null }) {
+  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId = null }) {
     const id = requestId ?? newRequestId()
     const asked = this.call(
       'POST',
@@ -502,6 +544,7 @@ export class DaemonApi {
         ...(deviceId ? { device_id: deviceId } : {}),
         ...(synced ? { synced: true } : {}),
         ...(botId ? { bot_id: botId } : {}),
+        ...(participantBotIds?.length ? { participant_bot_ids: participantBotIds } : {}),
         // A new git worktree of the folder, on a branch of its own.
         ...(worktree && workspace ? { worktree: true } : {}),
       },
@@ -616,7 +659,8 @@ export class DaemonApi {
    *  error: those are things the user has to hear. */
   async deleteSession(id) {
     try {
-      return await this.call('DELETE', `/sessions/${seg(id)}`)
+      // The computer it runs on ends its App first.
+      return await this.call('DELETE', `/sessions/${seg(id)}`, undefined, { timeoutMs: 50_000 })
     } catch (err) {
       if (err?.status === 404) return null
       throw err
@@ -899,11 +943,19 @@ export class DaemonApi {
 
   // The chat's queue - the daemon keeps it, so every device sees the same
   // one. A queued message runs as its own turn when the running one ends.
-  queue(id, text, mentionedChats = [], attachments = []) {
-    return this.sendMessage(
+  // An answer that never came is asked about as for `prompt`.
+  queue(id, text, mentionedChats = [], attachments = [], { requestId = null, elsewhere = false } = {}) {
+    const body = this.messageBody(text, mentionedChats, attachments, requestId)
+    const asked = this.sendMessage(
       `/sessions/${seg(id)}/queue`,
-      this.messageBody(text, mentionedChats, attachments),
+      body,
       attachments.length ? UPLOAD_TIMEOUT_MS : CALL_TIMEOUT_MS,
+    )
+    return this.settled(
+      body.request_id,
+      asked,
+      (receipt) => (receipt.status === 'completed' ? receipt : null),
+      { ask: !elsewhere },
     )
   }
 
@@ -926,11 +978,18 @@ export class DaemonApi {
   }
 
   // A message straight into the running turn, never through the queue.
-  steer(id, text, mentionedChats = [], attachments = [], { dismissQuestions = false } = {}) {
-    return this.sendMessage(
+  steer(id, text, mentionedChats = [], attachments = [], { dismissQuestions = false, requestId = null, elsewhere = false } = {}) {
+    const body = this.messageBody(text, mentionedChats, attachments, requestId)
+    const asked = this.sendMessage(
       `/sessions/${seg(id)}/steer`,
-      { ...this.messageBody(text, mentionedChats, attachments), ...(dismissQuestions && { dismiss_questions: true }) },
+      { ...body, ...(dismissQuestions && { dismiss_questions: true }) },
       BOOT_TIMEOUT_MS,
+    )
+    return this.settled(
+      body.request_id,
+      asked,
+      (receipt) => (receipt.status === 'completed' ? receipt : null),
+      { ask: !elsewhere },
     )
   }
 
@@ -1347,6 +1406,12 @@ export class DaemonApi {
     return reply?.result ?? reply
   }
 
+  /** Ask every App about itself again: the user may have signed in to one in a
+      terminal. The next capabilities have the answer. */
+  checkApps() {
+    return this.call('POST', '/harnesses/check', undefined, { timeoutMs: 45_000 })
+  }
+
   harnessSettings(harnessId) {
     return this.call('GET', `/harnesses/${seg(harnessId)}/settings`)
   }
@@ -1645,12 +1710,22 @@ export class DaemonApi {
   // data must not claim that seq, or the resume steps over an event the
   // console never folded and it is lost for good. Returns a stop function.
   events(id, { after = null, onEvent, onOpen, onClose, idleMs = STREAM_IDLE_MS }) {
+    const reader = chatFrames(id, after, onEvent)
+    const query = reader.cursor() == null ? '' : `?after=${reader.cursor()}`
+    return this.follow(`/sessions/${seg(id)}/events${query}`, {
+      idleMs,
+      onOpen,
+      onFrame: reader.read,
+      onEnd: (...err) => onClose?.(reader.cursor(), ...err),
+    })
+  }
+
+  // One SSE request, read until it ends: `onFrame` gets the lines of every
+  // finished frame, `onEnd` the error that ended the stream, if one did. The
+  // returned function stops it, and then `onEnd` is not called.
+  follow(path, { onOpen, onFrame, onEnd, idleMs = STREAM_IDLE_MS }) {
     const controller = new AbortController()
     const run = async () => {
-      // A garbage cursor is deliberately absent: one clean full replay
-      // rather than a resume that can never find its position.
-      let cursor = parseCursor(after)
-      let skipped = 0
       // The watchdog. Every chunk restarts it and nothing else does: silence
       // past the deadline is a half-open socket, and waiting on a body that
       // will never speak again is the frozen chat. The wait is raced here
@@ -1661,7 +1736,7 @@ export class DaemonApi {
       // a real fetch fails the pending read with an AbortError at once, so
       // that error, not this one, is the one that settles the race below.
       let idleError = null
-      const readOrQuiet = async (reader) => {
+      const orQuiet = async (answer) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the event stream went quiet')
@@ -1672,20 +1747,20 @@ export class DaemonApi {
           }, idleMs)
         })
         try {
-          return await Promise.race([reader.read(), deadline])
+          return await Promise.race([answer, deadline])
         } finally {
           clearTimeout(quiet)
         }
       }
       let reader = null
       try {
-        const query = cursor == null ? '' : `?after=${cursor}`
-        const response = await this.fetch(`${this.url}${this.prefix}/sessions/${seg(id)}/events${query}`, {
+        // No limit on the whole request: its lifetime is the stream itself
+        // (the stop handle and the poll decide when it ends). The first
+        // answer has the same limit as every later word.
+        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}${path}`, {
           headers: { Authorization: `Bearer ${this.token}` },
-          // No timeout: this connection's lifetime is the stream itself
-          // (the stop handle and the poll decide when it ends).
           signal: controller.signal,
-        })
+        }))
         if (!response.ok || !response.body) {
           // The status rides the error (the same shape as call()): the
           // close callback must be able to tell a dead session from a
@@ -1703,39 +1778,8 @@ export class DaemonApi {
         // half written - which is why a frame still open when the stream
         // dies is dropped rather than parsed.
         let frame = ''
-        const fold = (text) => {
-          const parsed = parseSseFrame(text)
-          if (!parsed) return
-          if (parsed.event) {
-            // A read frame ends the run of skips: the next unreadable frame
-            // is a new hole and gets its own note.
-            skipped = 0
-            // The event's own seq when it carries a sane one; the frame's
-            // id line otherwise. Either way the cursor only moves
-            // forward to a real position.
-            cursor = parseCursor(parsed.event.seq) ?? parsed.seq ?? cursor
-            onEvent(parsed.event)
-            return
-          }
-          if (parsed.malformed) {
-            // A frame the console cannot read is skipped, not fatal: its
-            // seq arrived with the frame, so the cursor still moves past
-            // it and a reconnect never replays into the same bad line
-            // forever.
-            skipped += 1
-            if (skipped === 1 || skipped === 10) {
-              console.error(`RMA: skipped ${skipped} unreadable event frames in session ${id}`)
-            }
-            // The transcript hears about the hole once per run: the reducer
-            // turns this into one note, so the gap is visible instead of
-            // silent.
-            if (skipped === 1) onEvent({ type: 'stream_gap' })
-            cursor = parsed.seq ?? cursor
-          }
-          // An id with no data behind it is not a frame: the cursor stays.
-        }
         while (true) {
-          const { done, value } = await readOrQuiet(reader)
+          const { done, value } = await orQuiet(reader.read())
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           let index
@@ -1743,27 +1787,25 @@ export class DaemonApi {
             const line = buffer.slice(0, index).replace(/\r$/, '')
             buffer = buffer.slice(index + 1)
             if (line === '') {
-              fold(frame)
+              onFrame(frame)
               frame = ''
             } else {
               frame += (frame ? '\n' : '') + line
             }
           }
         }
-        onClose?.(cursor)
+        onEnd?.()
       } catch (err) {
         if (idleError || err?.idle) {
           // The watchdog's own close: the caller must see it, or the chat
           // never re-dials and never says anything again. Whichever error
           // won the race, the idle one is the reason.
           reader?.cancel?.().catch(() => {})
-          onClose?.(cursor, idleError ?? err)
+          onEnd?.(idleError ?? err)
         } else if (err?.name !== 'AbortError') {
-          // Anything that is not this handle's stop reports the last
-          // cursor, and the error itself rides along as the second
-          // argument so the caller can stop retrying when the session is
-          // gone.
-          onClose?.(cursor, err)
+          // Anything that is not this handle's stop reports its error, so
+          // the caller can stop retrying when the session is gone.
+          onEnd?.(err)
         }
       } finally {
         clearTimeout(quiet)
@@ -1785,7 +1827,7 @@ export class DaemonApi {
       // As in events(): the abort fails the read first, so the catch needs
       // the watchdog's own error to know this close was the watchdog's.
       let idleError = null
-      const readOrQuiet = async (reader) => {
+      const orQuiet = async (answer) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the workspace stream went quiet')
@@ -1796,7 +1838,7 @@ export class DaemonApi {
           }, idleMs)
         })
         try {
-          return await Promise.race([reader.read(), deadline])
+          return await Promise.race([answer, deadline])
         } finally {
           clearTimeout(quiet)
         }
@@ -1804,10 +1846,10 @@ export class DaemonApi {
       let reader = null
       let lastRev = null
       try {
-        const response = await this.fetch(`${this.url}${this.prefix}${path}`, {
+        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}${path}`, {
           headers: { Authorization: `Bearer ${this.token}` },
           signal: controller.signal,
-        })
+        }))
         if (!response.ok || !response.body) {
           const error = new Error(`SSE HTTP ${response.status}`)
           error.status = response.status
@@ -1837,7 +1879,7 @@ export class DaemonApi {
           }
         }
         while (true) {
-          const { done, value } = await readOrQuiet(reader)
+          const { done, value } = await orQuiet(reader.read())
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           let index

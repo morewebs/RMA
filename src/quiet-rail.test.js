@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { activitySummary, deniedAnswer, quietRail, railActivity, reasoningLabel, toolApprovals, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
+import { activitySummary, deniedAnswer, groupsAtWork, quietRail, railActivity, reasoningLabel, toolApprovals, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
 
 const prompt = { kind: 'message', id: 'prompt', role: 'user' }
 const activeStep = { kind: 'tool', id: 'step', name: 'Read', result: null }
@@ -29,11 +29,26 @@ test('thinking keeps a quiet row and a separate wait line until the next step', 
   assert.deepEqual(currentActivity('running', [prompt, thinking, preamble, activeStep]), { workId: 'work-step' })
 })
 
-test('a reply, a decision, or an inactive or unreachable chat needs no wait line', () => {
+test('a reply that does not end the turn is followed by a line after a while', () => {
+  const said = { kind: 'message', id: 'said', role: 'agent' }
+  const after = { label: 'Still working', waitKey: 'after-said', later: true }
+  assert.deepEqual(currentActivity('working', [prompt, activeStep, said]), after)
+  assert.deepEqual(currentActivity('working', [prompt, said]), after)
+  assert.equal(currentActivity('idle', [prompt, said]), null)
+})
+
+test('steps without a result still run while their turn goes on, also behind a reply', () => {
+  const said = { kind: 'message', id: 'said', role: 'agent' }
+  const rail = quietRail([{ ...activeStep, id: 'old' }, prompt, activeStep, said])
+  assert.deepEqual([...groupsAtWork(rail, 'working')], ['work-step'], 'not the ones of an earlier turn')
+  assert.equal(groupsAtWork(rail, 'idle').size, 0)
+  assert.equal(groupsAtWork(rail, 'working', { reachable: false }).size, 0)
+})
+
+test('a reply being written, a decision, or an inactive or unreachable chat needs no wait line', () => {
   const stream = { kind: 'stream', id: 'reply' }
   assert.equal(currentActivity('working', [prompt, stream, activeStep]), null)
   const settled = { kind: 'message', id: 'settled', role: 'agent' }
-  assert.equal(currentActivity('working', [prompt, activeStep, settled]), null)
   assert.ok(currentActivity('working', [settled, prompt])?.label, 'the next prompt gets a wait line')
   assert.equal(currentActivity('working', [prompt, activeStep, { kind: 'decision', pending: true }]), null)
   for (const status of ['waiting', 'idle', 'stopped', 'failed']) {

@@ -280,22 +280,23 @@ struct Pending {
 
 impl Pending {
     /// Whether this report, newer and still unread, takes the place of an
-    /// earlier one from `from`. A final report stands for everything its
-    /// worker sent before it; a note stands only for an earlier note, so a
-    /// final report is never lost to a note sent after it.
-    fn replaces(&self, from: &SessionId, note: bool) -> bool {
-        self.from == *from && (!self.note || note)
+    /// earlier one from `from`. Any report stands for the notes sent before
+    /// it. A final report is one task's result: only a report made from the
+    /// same message takes its place, never the result of the next task.
+    fn replaces(&self, from: &SessionId, note: bool, message: Option<usize>) -> bool {
+        self.from == *from
+            && (note || (!self.note && self.message.is_some() && self.message == message))
     }
 
     fn replaces_pending(&self, older: &Pending) -> bool {
-        self.replaces(&older.from, older.note)
+        self.replaces(&older.from, older.note, older.message)
     }
 
     fn replaces_queued(&self, older: &QueuedMessage) -> bool {
         older
             .origin
             .as_ref()
-            .is_some_and(|o| o.report && self.replaces(&o.chat, o.note))
+            .is_some_and(|o| o.report && self.replaces(&o.chat, o.note, o.message))
     }
 }
 
@@ -800,12 +801,20 @@ fn name_of(session: &Session) -> String {
         .to_string()
 }
 
-/// The word for where an agent stands. A worker whose approval is pending
-/// is waiting for the user, not for its lead.
+/// A worker whose approval is pending waits for the user, not for its lead.
+const WAITS_FOR_USER: &str = "waiting for the user";
+
+/// How long closing RMA waits for reports still being put together.
+const PUT_AWAY_WAIT: Duration = Duration::from_secs(3);
+
+/// How long a worker waits for the user before its lead's wait ends to say so.
+const WAITS_FOR_USER_GRACE: Duration = Duration::from_secs(2);
+
+/// The word for where an agent stands.
 pub fn state_word(status: SessionStatus) -> &'static str {
     match status {
         SessionStatus::Starting | SessionStatus::Working => "working",
-        SessionStatus::Waiting => "waiting for you",
+        SessionStatus::Waiting => WAITS_FOR_USER,
         SessionStatus::Idle => "idle",
         SessionStatus::Failed => "failed",
         SessionStatus::Stopped => "stopped",
@@ -876,6 +885,8 @@ pub(super) enum End {
     Died { turn: u64, reason: String },
     /// The chat was stopped under an open turn.
     Stopped { turn: u64 },
+    /// What it was to do next never reached its App.
+    Unsent { turn: u64, reason: String },
 }
 
 /// What a stop of a branch did to one of its members.
@@ -1161,8 +1172,8 @@ impl Supervisor {
     }
 
     /// A start has ended. One that failed is forgotten, so asking again
-    /// tries again. A failure after its worker was recorded that no caller
-    /// heard of (it gave up, or was answered while the App still started)
+    /// tries again. A failure that no caller heard of (it gave up, or was
+    /// answered while the start still waited its turn or its App started)
     /// reaches the lead as a report.
     async fn end_start(
         &self,
@@ -1196,6 +1207,43 @@ impl Supervisor {
         }
     }
 
+    /// The refusal of one more agent in a team that has as many as the user
+    /// allows. An agent that finished still counts until it is stopped, so the
+    /// caller is told which of its own are idle, not to wait for them.
+    fn team_limit(
+        &self,
+        tree: &Tree,
+        caller: &SessionId,
+        running: u32,
+        settings: &TeamSettings,
+    ) -> String {
+        let how = |action| crate::team::how_to(settings.compact_tools, action).unwrap_or_default();
+        let idle: Vec<String> = tree
+            .descendants(caller)
+            .into_iter()
+            .filter(|s| self.word_for(s) == state_word(SessionStatus::Idle))
+            .take(5)
+            .map(|s| format!("\"{}\" ({})", name_of(s), s.id))
+            .collect();
+        let next = if idle.is_empty() {
+            format!(
+                "Wait for your own workers to finish and stop them ({}), do the work yourself, or say in your report what is left.",
+                how("stop")
+            )
+        } else {
+            format!(
+                "These of yours are idle and still count: {}. Give one the work ({}), or stop it ({}).",
+                idle.join(", "),
+                how("message"),
+                how("stop")
+            )
+        };
+        format!(
+            "This team already has {running} agents open, which is the limit ({}). {next}",
+            settings.max_live
+        )
+    }
+
     /// The answer for a start asked for again whose worker already exists.
     fn replay_answer(&self, existing: &Session) -> String {
         let mode = existing
@@ -1209,7 +1257,7 @@ impl Supervisor {
             "harness": existing.harness,
             "workspace_mode": mode,
             "replayed": true,
-            "status": state_word(existing.status),
+            "status": self.word_for(existing),
         });
         // A retry must not read as a fresh start when the worker it
         // already started has stopped, failed, or never got its brief.
@@ -1231,7 +1279,7 @@ impl Supervisor {
             answer["note"] = json!(format!(
                 "This start already started \"{}\", which is {}, but its brief never reached it, so it has no task. {send} use a new start_id to start another worker.",
                 name_of(existing),
-                state_word(existing.status)
+                self.word_for(existing)
             ));
         } else if existing.status.is_alive() {
             if existing.status != SessionStatus::Idle {
@@ -1246,7 +1294,7 @@ impl Supervisor {
             answer["note"] = json!(format!(
                 "This start already started \"{}\", which is {}. {resume} a new start_id to start another worker.",
                 name_of(existing),
-                state_word(existing.status)
+                self.word_for(existing)
             ));
         }
         if let Some(ws) = existing.workspace.as_ref() {
@@ -1276,7 +1324,10 @@ impl Supervisor {
         let begun = match self.begin_start(caller, &request, start_id, began).await {
             Ok(Begun::Replayed(worker, answer)) => return (Some(worker), Ok(answer)),
             Ok(Begun::Recorded(begun)) => *begun,
-            Err(refused) => return (None, Err(refused)),
+            Err(refused) => {
+                start.report_failure(self.refusal_report(caller, &request, &refused));
+                return (None, Err(refused));
+            }
         };
         let Recorded {
             new,
@@ -1400,6 +1451,26 @@ impl Supervisor {
             return (Some(worker_id), Err(why));
         }
         (Some(worker_id), Ok(answer.to_string()))
+    }
+
+    /// What the lead hears of a start that was refused after its call had been
+    /// answered. There is no worker to report, so it comes from the lead's own
+    /// chat.
+    fn refusal_report(&self, lead: &SessionId, request: &SpawnRequest, why: &str) -> Pending {
+        let title = request
+            .title
+            .as_deref()
+            .map(|t| one_line(t, 60))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| title_from(&request.brief));
+        Pending {
+            from: *lead,
+            text: format!("The worker \"{title}\" was not started. {why}"),
+            title,
+            queueable: true,
+            note: false,
+            message: None,
+        }
     }
 
     /// What the lead hears of a start that failed once its worker existed,
@@ -1558,7 +1629,7 @@ impl Supervisor {
         let root = tree.root(caller);
         let running = tree.descendants(&root).into_iter().filter(alive).count() as u32;
         if running >= settings.max_live {
-            return Err(team_limit(running, &settings));
+            return Err(self.team_limit(&tree, caller, running, &settings));
         }
         // A worker runs with the word the user set for its harness, else with
         // what the user gave its lead; a lead can name it but never change it.
@@ -1695,7 +1766,7 @@ impl Supervisor {
                 parent.id,
                 name_of(parent),
                 self.harness_name(&parent.harness),
-                state_word(parent.status)
+                self.word_for(parent)
             ));
             if settings.sideways {
                 let siblings: Vec<_> = tree
@@ -1748,7 +1819,7 @@ impl Supervisor {
             "{} - {}
 {}",
             self.harness_name(&member.harness),
-            state_word(member.status),
+            self.word_for(member),
             super::reading::page(member, &events, page, true)
         ))
     }
@@ -1827,11 +1898,12 @@ impl Supervisor {
             self.any_report_due(&team)
                 || team.iter().any(|id| {
                     tree.get(id).is_some_and(|s| {
-                        s.status == SessionStatus::Starting
+                        (s.status == SessionStatus::Starting && !self.awaits_words(s))
                             || self.turn_running(id).unwrap_or(false)
                     })
                 })
         };
+        let mut user_wanted_since: Option<Instant> = None;
         // A wait the lead's agent makes runs inside its turn, and ends with
         // it. One from outside a turn (a script, or `rma-cli team` in a
         // terminal) has no turn to end: it waits for the report itself. The
@@ -1921,6 +1993,17 @@ impl Supervisor {
                     .is_empty()
                     .then(|| "None of your targeted workers has a turn running any more.".into());
                 return Ok(self.wait_answer(caller, guard.hand_over(), note));
+            }
+            // Nor is it left to wait for what only the user can give. Each
+            // worker ends one wait for this, not every wait after it.
+            if self.newly_waits_for_user(caller, &team) {
+                let since = user_wanted_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= WAITS_FOR_USER_GRACE {
+                    let note = "This wait ended early: a worker needs the user's approval or answer before it goes on. Tell the user, or wait again.";
+                    return Ok(self.wait_answer(caller, guard.hand_over(), Some(note.into())));
+                }
+            } else {
+                user_wanted_since = None;
             }
             // A message for the lead is not kept waiting behind its own wait.
             if in_a_turn {
@@ -2101,7 +2184,7 @@ impl Supervisor {
             };
             return Err(format!(
                 "\"{name}\" is {} and takes no messages; {next}.",
-                state_word(target.status)
+                self.word_for(&target)
             ));
         }
         if release && !own {
@@ -2209,6 +2292,12 @@ impl Supervisor {
         })
     }
 
+    /// Every chat under this one, workers of workers included.
+    pub(super) fn chats_under(&self, id: &SessionId) -> Vec<Session> {
+        let tree = Tree::new(self.sessions());
+        tree.descendants(id).into_iter().cloned().collect()
+    }
+
     /// Stop every running worker under the caller without stopping the caller.
     pub async fn team_stop_all(&self, caller: &SessionId) -> Result<String, String> {
         self.live_caller(caller)?;
@@ -2273,7 +2362,7 @@ impl Supervisor {
             return Ok(format!(
                 "\"{}\" is already {} ({}).",
                 name_of(&target),
-                state_word(target.status),
+                self.word_for(&target),
                 target.id
             ));
         }
@@ -2298,12 +2387,20 @@ impl Supervisor {
             .resume(&target.id)
             .await
             .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(&target)))?;
+        let next = if resumed.queue.is_empty() {
+            let message = crate::team::how_to(settings.compact_tools, "message");
+            format!(
+                " It does nothing until it gets a message: say what to go on with ({}).",
+                message.unwrap_or_default()
+            )
+        } else {
+            self.held_note(&resumed.id)
+        };
         Ok(format!(
-            "Resumed \"{}\" ({}, {}).{}",
+            "Resumed \"{}\" ({}, {}).{next}",
             name_of(&resumed),
             self.harness_name(&resumed.harness),
-            state_word(resumed.status),
-            self.held_note(&resumed.id)
+            self.word_for(&resumed),
         ))
     }
 
@@ -2362,7 +2459,7 @@ impl Supervisor {
             .filter(alive)
             .count() as u32;
         if running >= settings.max_live {
-            return Err(team_limit(running, settings));
+            return Err(self.team_limit(tree, caller, running, settings));
         }
         if let Some(word) = self.worker_permission(&harness, settings) {
             let had = target.permission_mode.as_deref();
@@ -2485,7 +2582,7 @@ impl Supervisor {
             return Err(CleanError::Refused(format!(
                 "\"{}\" is {} in that worktree; stop it before cleaning.",
                 name_of(user),
-                state_word(user.status)
+                self.word_for(user)
             )));
         }
         let removal = remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
@@ -2572,7 +2669,7 @@ impl Supervisor {
             };
             return Err(CleanError::Refused(format!(
                 "{who} still {}; stop or wait for it before cleaning its worktree.",
-                state_word(busy.status)
+                self.word_for(busy)
             )));
         }
         let outside: Vec<Session> = sessions
@@ -2583,7 +2680,7 @@ impl Supervisor {
             return Err(CleanError::Refused(format!(
                 "\"{}\" also works in \"{name}\"'s worktree and is {}; stop it before cleaning.",
                 name_of(user),
-                state_word(user.status)
+                self.word_for(user)
             )));
         }
         Ok(branch
@@ -2819,9 +2916,12 @@ impl Supervisor {
             self.report_due(id);
         }
         let stopped = self.stop_driver(id, why).await;
+        // It starts again at once with other settings or in another folder,
+        // and its workers go on meanwhile.
+        let over = why != super::StopFor::Restart;
         // The team goes before the lead's own report is put together (that
         // reads its worktree), and goes too when the lead was down already.
-        if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
+        if over && self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
             self.stop_tree(id, false).await;
         }
         match &stopped {
@@ -2829,7 +2929,9 @@ impl Supervisor {
             Err(_) if working => self.report_made(id),
             _ => {}
         }
-        self.auto_clean_soon(id);
+        if over {
+            self.auto_clean_soon(id);
+        }
         stopped
     }
 
@@ -2911,8 +3013,24 @@ impl Supervisor {
         let Some(base) = worker.parent.as_ref().and_then(|p| p.worktree_base.clone()) else {
             return false;
         };
+        self.remove_unused_worktree(&worker, Some(&base)).await
+    }
+
+    /// A deleted chat's worktree goes with it, as nothing in RMA can reach it
+    /// any more. Its commits stay on their branch, and a folder with changes no
+    /// commit holds stays where it is.
+    pub(crate) fn clean_deleted_soon(&self, worker: Session) {
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        tokio::spawn(async move { supervisor.remove_unused_worktree(&worker, None).await });
+    }
+
+    /// Remove a worktree no live chat works in and that holds no unsaved
+    /// work, nor, with `base`, any commit past it.
+    async fn remove_unused_worktree(&self, worker: &Session, base: Option<&str>) -> bool {
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let Ok(place) = worker_worktree(&data_dir, &worker) else {
+        let Ok(place) = worker_worktree(&data_dir, worker) else {
             return false;
         };
         if !place.top.is_dir() || live_in(&self.sessions(), &place.top).is_some() {
@@ -2925,13 +3043,12 @@ impl Supervisor {
             return false;
         }
         // Commits on its branch are work the lead may want to look at there.
-        let ahead = run_git_in_worktree(
-            &place.top,
-            &["rev-list", "--count", &format!("{base}..HEAD")],
-        )
-        .await;
-        if !ahead.is_ok_and(|count| count.trim() == "0") {
-            return false;
+        if let Some(base) = base {
+            let range = format!("{base}..HEAD");
+            let ahead = run_git_in_worktree(&place.top, &["rev-list", "--count", &range]).await;
+            if !ahead.is_ok_and(|count| count.trim() == "0") {
+                return false;
+            }
         }
         // Nothing may have come back to the folder while git read it.
         if live_in(&self.sessions(), &place.top).is_some() {
@@ -3030,6 +3147,115 @@ impl Supervisor {
         .await;
     }
 
+    /// The word for where a worker stands. One whose App is up and names its
+    /// conversation only with its next message (Claude Code, Grok) reads as
+    /// starting until then, but it is idle: nothing happens without a message.
+    fn word_for(&self, member: &Session) -> &'static str {
+        if self.awaits_words(member) {
+            return state_word(SessionStatus::Idle);
+        }
+        state_word(member.status)
+    }
+
+    /// Whether a chat reads as starting only because nobody has written to it
+    /// since its App came back. One that never had a turn is still to get its
+    /// brief.
+    fn awaits_words(&self, member: &Session) -> bool {
+        member.status == SessionStatus::Starting
+            && member.next_turn > 0
+            && !self.is_starting(&member.id)
+    }
+
+    /// Whether one of these workers waits for the user and its lead has not
+    /// been told yet.
+    fn newly_waits_for_user(&self, lead: &SessionId, team: &HashSet<SessionId>) -> bool {
+        let waiting: Vec<SessionId> = team
+            .iter()
+            .filter(|id| {
+                self.session(id)
+                    .is_ok_and(|s| s.status == SessionStatus::Waiting)
+            })
+            .copied()
+            .collect();
+        let book = lock_recovering(&self.team.book);
+        let told = book.told.get(lead);
+        waiting
+            .iter()
+            .any(|id| told.and_then(|told| told.get(id)).copied() != Some(WAITS_FOR_USER))
+    }
+
+    /// What a worker was to do next did not reach its App, and nobody who
+    /// could tell its lead was there to hear it. `ended` is the turn before.
+    pub(super) async fn team_unsent(&self, id: &SessionId, ended: u64, why: &str) {
+        if self.session(id).map_or(true, |s| s.parent.is_none()) {
+            return;
+        }
+        let turn = self.current_turn(id);
+        {
+            let mut book = lock_recovering(&self.team.book);
+            // Its App went down with the message, and that is reported.
+            if turn != ended && book.closed.get(id) == Some(&turn) {
+                return;
+            }
+            book.closed.insert(*id, turn);
+        }
+        self.report_due(id);
+        let reason = why.to_string();
+        self.team_turn_ended(id, End::Unsent { turn, reason }).await;
+    }
+
+    /// How many workers under this one are still at it, or about to report.
+    fn at_work_under(&self, id: &SessionId) -> usize {
+        Tree::new(self.sessions())
+            .descendants(id)
+            .into_iter()
+            .filter(|s| {
+                self.turn_running(&s.id).unwrap_or(false)
+                    || self.is_starting(&s.id)
+                    || self.any_report_due(&HashSet::from([s.id]))
+            })
+            .count()
+    }
+
+    /// Before RMA closes: every report on its way gets to its lead's queue,
+    /// which is saved, and is there when RMA opens again.
+    pub(super) async fn put_reports_away(&self) {
+        let deadline = Instant::now() + PUT_AWAY_WAIT;
+        loop {
+            let (busy, leads) = {
+                let book = lock_recovering(&self.team.book);
+                for notify in book.notifiers.values() {
+                    notify.notify_waiters();
+                }
+                let leads: Vec<SessionId> = book
+                    .mailbox
+                    .keys()
+                    .chain(book.coalesce_queue.keys())
+                    .copied()
+                    .collect();
+                let busy =
+                    !book.reports_due.is_empty() || book.waiting.values().any(|count| *count > 0);
+                (busy, leads)
+            };
+            if !busy && leads.is_empty() {
+                return;
+            }
+            let late = Instant::now() >= deadline;
+            if !busy || late {
+                for lead in leads {
+                    let mut reports = self.take_mailbox(&lead);
+                    let burst = lock_recovering(&self.team.book)
+                        .coalesce_queue
+                        .remove(&lead);
+                    reports.extend(burst.unwrap_or_default());
+                    self.queue_reports_as(&lead, reports, true).await;
+                }
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// A report for this worker is about to be made: `team_turn_ended`
     /// takes the mark back when it has handed the report over.
     fn report_due(&self, id: &SessionId) {
@@ -3072,7 +3298,10 @@ impl Supervisor {
             return;
         };
         let turn = match &end {
-            End::Turn { turn, .. } | End::Died { turn, .. } | End::Stopped { turn } => *turn,
+            End::Turn { turn, .. }
+            | End::Died { turn, .. }
+            | End::Stopped { turn }
+            | End::Unsent { turn, .. } => *turn,
         };
         // The App closed this turn itself just before the stop landed: its
         // own end is the report.
@@ -3097,9 +3326,18 @@ impl Supervisor {
             End::Turn { reason, .. } => ("failed".to_string(), reason.clone(), true),
             End::Died { reason, .. } => ("failed".to_string(), Some(reason.clone()), true),
             End::Stopped { .. } => ("was stopped before it finished".to_string(), None, false),
+            End::Unsent { reason, .. } => (
+                "did not get the next message it was sent".to_string(),
+                Some(reason.clone()),
+                true,
+            ),
         };
         let compact = self.team_settings().compact_tools;
-        let last = self.last_reply(id, Some(turn));
+        // Its last words answer the task before the one it never got.
+        let last = match &end {
+            End::Unsent { .. } => None,
+            _ => self.last_reply(id, Some(turn)),
+        };
         let mut head = format!(
             "Report from your worker \"{}\" ({}, id {}): {word}",
             name_of(&worker),
@@ -3114,6 +3352,13 @@ impl Supervisor {
         head.push('.');
         if failed {
             head.push_str(" Investigate the failure or ask the user rather than blindly retrying.");
+        }
+        let under = self.at_work_under(id);
+        if under > 0 && worker.status.is_alive() {
+            head.push_str(&format!(
+                " {under} of the workers it started {} still at work, so this is not its last word: it reports again after them.",
+                if under == 1 { "is" } else { "are" }
+            ));
         }
         let body = last
             .as_ref()
@@ -3433,7 +3678,8 @@ impl Supervisor {
         let mut taken = Vec::new();
         let mut kept = Vec::new();
         for item in list.drain(..) {
-            if team.contains(&item.from) {
+            // A start that was refused has no worker to come from.
+            if team.contains(&item.from) || item.from == *lead {
                 taken.push(item);
             } else {
                 kept.push(item);
@@ -3520,7 +3766,7 @@ impl Supervisor {
     fn states_told(&self, lead: &SessionId, team: &[&Session]) {
         let states = team
             .iter()
-            .map(|member| (member.id, state_word(member.status)))
+            .map(|member| (member.id, self.word_for(member)))
             .collect();
         lock_recovering(&self.team.book).told.insert(*lead, states);
     }
@@ -3550,7 +3796,7 @@ impl Supervisor {
         let mut counts: Vec<(&str, usize)> = Vec::new();
         let mut news = Vec::new();
         for member in &team {
-            let word = state_word(member.status);
+            let word = self.word_for(member);
             match counts.iter_mut().find(|(counted, _)| *counted == word) {
                 Some((_, n)) => *n += 1,
                 None => counts.push((word, 1)),
@@ -3702,7 +3948,7 @@ impl Supervisor {
             member.id,
             name_of(member),
             self.harness_name(&member.harness),
-            state_word(member.status),
+            self.word_for(member),
         )
     }
 
@@ -4233,18 +4479,6 @@ fn children_limit(mine: u32, settings: &TeamSettings) -> String {
         settings.max_children,
         how("stop"),
         how("message")
-    )
-}
-
-/// The refusal of one more running agent in a team that has as many as
-/// the user allows.
-fn team_limit(running: u32, settings: &TeamSettings) -> String {
-    let how = |action| crate::team::how_to(settings.compact_tools, action).unwrap_or_default();
-    format!(
-        "This team already has {running} agents running, which is the limit ({}). Wait for some to finish ({}), or stop one you are done with ({}).",
-        settings.max_live,
-        how("wait"),
-        how("stop")
     )
 }
 
@@ -5049,9 +5283,15 @@ Do the thing."
                 compact_tools: compact,
                 ..TeamSettings::default()
             };
+            let supervisor = a_supervisor();
+            let alone = a_chat(&supervisor, "Alone", "working", None);
+            let leads = a_chat(&supervisor, "Leads", "working", None);
+            a_chat(&supervisor, "Done", "idle", Some(leads));
+            let tree = Tree::new(supervisor.sessions());
             let refusals = [
                 children_limit(4, &settings),
-                team_limit(8, &settings),
+                supervisor.team_limit(&tree, &alone, 8, &settings),
+                supervisor.team_limit(&tree, &leads, 8, &settings),
                 read_hint(compact, &SessionId::new(), Some(3)),
             ];
             for (text, offer) in
@@ -5857,6 +6097,117 @@ Do the thing."
         );
     }
 
+    #[tokio::test]
+    async fn a_lead_hears_of_a_message_its_worker_never_got() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "stopped", None);
+        let worker = a_chat(&supervisor, "Worker", "failed", Some(lead));
+        supervisor.team_unsent(&worker, 0, "the key is gone").await;
+        let told = queued(&supervisor, &lead);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("did not get the next message"), "{told:?}");
+        assert!(told[0].contains("the key is gone"), "{told:?}");
+        // A chat the user started has nobody to tell.
+        supervisor.team_unsent(&lead, 0, "the key is gone").await;
+        assert_eq!(queued(&supervisor, &lead).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_nobody_heard_reaches_the_lead() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "stopped", None);
+        let request = SpawnRequest {
+            brief: "look into it".into(),
+            title: Some("Scout".into()),
+            ..SpawnRequest::default()
+        };
+        let (start, _) = supervisor.find_or_begin_start(&lead, "id:scout");
+        start.report_failure(supervisor.refusal_report(&lead, &request, "No room."));
+        supervisor
+            .end_start(&lead, "id:scout", &start, None, Err("No room.".into()))
+            .await;
+        assert_eq!(
+            queued(&supervisor, &lead),
+            ["The worker \"Scout\" was not started. No room."]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worker_whose_app_waits_for_its_first_words_reads_as_idle() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        let worker = a_chat(&supervisor, "Worker", "starting", Some(lead));
+        let word = || supervisor.word_for(&supervisor.session(&worker).expect("the worker"));
+        assert_eq!(word(), "working", "its brief is still on its way");
+        supervisor
+            .with_store(|s| s.bump_turn(&worker))
+            .expect("a turn it had");
+        assert_eq!(word(), "idle");
+        let said = supervisor
+            .team_wait(&lead, Some(25), None, None, false)
+            .await
+            .expect("an answer");
+        assert!(said.contains("nothing to wait for"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_ends_once_for_a_worker_that_needs_the_user() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Worker", "waiting", Some(lead));
+        let began = Instant::now();
+        let said = supervisor
+            .team_wait(&lead, Some(20), None, None, false)
+            .await
+            .expect("an answer");
+        assert!(said.contains("needs the user's approval"), "{said}");
+        assert!(said.contains("1 waiting for the user"), "{said}");
+        assert!(began.elapsed() < Duration::from_secs(10));
+        // It has been told: the next wait waits.
+        let said = supervisor
+            .team_wait(&lead, Some(4), None, None, false)
+            .await
+            .expect("an answer");
+        assert!(said.contains("Nothing new in 4 seconds"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_report_says_when_its_own_workers_go_on() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "stopped", None);
+        let middle = a_chat(&supervisor, "Middle", "idle", Some(lead));
+        let leaf = a_chat(&supervisor, "Leaf", "working", Some(middle));
+        let end = || End::Turn {
+            turn: 0,
+            coarse: TurnOutcome::Completed,
+            reason: None,
+        };
+        supervisor.report_turn_end(&middle, end()).await;
+        let told = queued(&supervisor, &lead);
+        assert!(
+            told[0].contains("1 of the workers it started is still"),
+            "{told:?}"
+        );
+        set_status(&supervisor, &leaf, SessionStatus::Idle);
+        supervisor.report_turn_end(&middle, end()).await;
+        let told = queued(&supervisor, &lead);
+        assert!(!told[1].contains("still at work"), "{told:?}");
+    }
+
+    #[tokio::test]
+    async fn closing_puts_what_waits_for_a_lead_in_its_saved_queue() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "stopped", None);
+        let worker = a_chat(&supervisor, "Worker", "stopped", Some(lead));
+        lock_recovering(&supervisor.team.book)
+            .mailbox
+            .insert(lead, vec![report(worker, "Worker", "the findings")]);
+        supervisor.put_reports_away().await;
+        let told = queued(&supervisor, &lead);
+        assert!(told[0].contains("the findings"), "{told:?}");
+        assert!(supervisor.session(&lead).expect("the lead").queue_paused);
+    }
+
     #[test]
     fn a_final_report_replaces_what_its_worker_sent_before_and_a_note_only_a_note() {
         let worker = SessionId::new();
@@ -5866,7 +6217,17 @@ Do the thing."
             ..report(worker, "W", "half way")
         };
         assert!(done.replaces_pending(&note));
-        assert!(done.replaces_pending(&report(worker, "W", "an earlier turn")));
+        let told = Pending {
+            message: Some(4),
+            ..report(worker, "W", "done")
+        };
+        assert!(told.replaces_pending(&told.clone()), "one message, once");
+        let next = Pending {
+            message: Some(6),
+            ..report(worker, "W", "the next task")
+        };
+        assert!(!next.replaces_pending(&told), "each task has its result");
+        assert!(!done.replaces_pending(&report(worker, "W", "an earlier turn")));
         assert!(note.replaces_pending(&note.clone()));
         assert!(!note.replaces_pending(&done));
         assert!(!done.replaces_pending(&report(SessionId::new(), "O", "done")));

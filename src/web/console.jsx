@@ -22,11 +22,11 @@ import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
-import { advanceCursor, createPairedRange, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
+import { advanceCursor, createPairedRange, createSummarySources, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
-import { startPolling } from './poll.js'
+import { staleWatch, startPolling } from './poll.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
@@ -105,6 +105,9 @@ export function WebConsoleProvider({
   const [machineAttempt, setMachineAttempt] = useState(0)
   const retryMachine = useCallback(() => setMachineAttempt((value) => value + 1), [])
   const [chatLoads, setChatLoads] = useState({})
+  // The open chats that stopped getting answers, by id.
+  const [reconnecting, setReconnecting] = useState({})
+  const [readSummaries] = useState(() => createSummarySources())
   const capsInFlight = useRef(new Map())
   const initialMachineChecked = useRef(Boolean(pairedMachine))
 
@@ -120,6 +123,7 @@ export function WebConsoleProvider({
   const pairedRange = useMemo(createPairedRange, [peer, pairedMachine])
   const cursors = useRef(new Map())
   const chatPolls = useRef(new Map())
+  const staleChats = useRef(new Set())
   const summaryInFlight = useRef(false)
   const warmInFlight = useRef(false)
   const chatsRef = useRef(chats)
@@ -154,9 +158,9 @@ export function WebConsoleProvider({
 
   const api = useMemo(() => apiFor(machineId), [apiFor, machineId])
 
-  const readChatPage = useCallback((executor, id, from, { warm = false } = {}) => {
+  const readChatPage = useCallback((executor, id, from, { warm = false, signal = null } = {}) => {
     const read = (seq) => apiFor(executor).call(
-      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000 },
+      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000, signal: from === 0 ? null : signal },
     )
     const load = () => (pairedMachine ? pairedRange(read, from) : read(from))
     return from === 0 ? chatPages.read(executor, id, load, { warm }) : load()
@@ -288,24 +292,15 @@ export function WebConsoleProvider({
       }
       const sources = machineList(devices).filter((device) => !deviceScope || device.id === deviceScope)
       const onlineMachines = sources.filter((device) => device.online !== false)
-      const payloads = await Promise.all(
-        onlineMachines.map(async (machine) => {
-          try {
-            const payload = await apiFor(machine.id).call('GET', '/sync/summary', null, {
-              timeoutMs: 15000,
-            })
-            return { machine: machine.id, payload }
-          } catch {
-            return null
-          }
-        }),
-      )
+      const answers = await readSummaries(onlineMachines.map((machine) => machine.id), (id) =>
+        apiFor(id).call('GET', '/sync/summary', null, { timeoutMs: 15000 }))
       if (!alive.current) return
-      setMissingSources(sources.length - payloads.filter(Boolean).length)
-      if (onlineMachines.length && payloads.every((payload) => !payload)) {
+      const failed = answers.filter((answer) => answer.failed).length
+      setMissingSources(sources.length - onlineMachines.length + failed)
+      if (onlineMachines.length && failed === onlineMachines.length) {
         throw new Error('Your computers could not be reached.')
       }
-      const rows = workspaceSummaries(mergeSyncedSummaries(payloads.filter(Boolean)), deviceScope)
+      const rows = workspaceSummaries(mergeSyncedSummaries(answers.filter((answer) => answer.payload)), deviceScope)
       const cachedSession = (row) => {
         const session = hydrated.current.get(row.id)
         return session?.executor === row.executor ? session : null
@@ -395,7 +390,7 @@ export function WebConsoleProvider({
     } finally {
       summaryInFlight.current = false
     }
-  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope])
+  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope, readSummaries])
 
   useEffect(() => {
     return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
@@ -410,17 +405,27 @@ export function WebConsoleProvider({
   useEffect(() => {
     let cancelled = false
     const polls = chatPolls.current
-    const tick = async (id) => {
+    const watches = new Map()
+    const late = staleChats.current
+    const setStale = (id, stale) => {
+      if (stale) late.add(id)
+      else late.delete(id)
+      setReconnecting(Object.fromEntries([...late].map((chat) => [chat, true])))
+    }
+    const tick = async (id, signal) => {
       const chat = chatsRef.current[id]
       if (!chat?.executor) return
+      const watch = watches.get(id)
+      watch?.asked()
       try {
         let cursor = cursors.current.get(id) ?? -1
         // Drain a backlog without making it wait a full poll per page.
         // Publish each page before asking for the next so a slow continuation
         // cannot keep the pane on its loading screen or discard earlier pages.
         for (let n = 0; n < 8; n++) {
-          const page = await readChatPage(chat.executor, id, cursor + 1)
+          const page = await readChatPage(chat.executor, id, cursor + 1, { signal })
           if (cancelled || !alive.current || !polls.has(id)) return
+          watch?.answered()
           const events = Array.isArray(page?.events) ? page.events : []
           const next = advanceCursor(cursor, page)
           // The chat's row in the list takes its status from these pages
@@ -454,14 +459,15 @@ export function WebConsoleProvider({
           if (!(cursor + 1 < page.head)) break
         }
       } catch (error) {
-        if (!cancelled && alive.current && polls.has(id)) {
+        if (!cancelled && !signal.aborted && alive.current && polls.has(id)) {
           setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'error' }))
         }
         throw error
       }
     }
     for (const id of watched) {
-      polls.set(id, startPolling(() => tick(id)))
+      watches.set(id, staleWatch((stale) => setStale(id, stale)))
+      polls.set(id, startPolling((signal) => tick(id, signal)))
       // Load pending decisions once when opening a chat in Account mode.
       if (!pairedMachine) {
         const chat = chatsRef.current[id]
@@ -482,13 +488,17 @@ export function WebConsoleProvider({
       cancelled = true
       for (const { stop } of polls.values()) stop()
       polls.clear()
+      for (const { stop } of watches.values()) stop()
+      late.clear()
+      setReconnecting({})
     }
   }, [watched, apiFor, pairedMachine, readChatPage, foldIntoRow])
 
   const refreshChat = useCallback(async (id) => {
     const poll = chatPolls.current.get(id)
     if (!poll) throw new Error('This chat is not connected.')
-    await poll.refresh()
+    // What a late chat still waits for will not come.
+    await (staleChats.current.has(id) ? poll.restart() : poll.refresh())
   }, [])
 
   const catchUpChat = useCallback((id) => chatPolls.current.get(id)?.nudge(), [])
@@ -835,8 +845,8 @@ export function WebConsoleProvider({
   )
   const resumeChat = useCallback((chatId) => chatAction(chatId, (client) => client.resume(chatId)), [chatAction])
   const queueMessage = useCallback(
-    (chatId, text, mentioned = [], attachments = []) =>
-      chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments)),
+    (chatId, text, mentioned = [], attachments = [], options) =>
+      chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments, options)),
     [chatAction],
   )
   const removeQueued = useCallback(
@@ -1467,7 +1477,7 @@ export function WebConsoleProvider({
       retryMachine,
       chatLoads,
       chats,
-      reconnecting: false,
+      reconnecting,
       watchChats,
       connect: NOOP,
       disconnect: NOOP,
@@ -1587,6 +1597,7 @@ export function WebConsoleProvider({
       machineError,
       retryMachine,
       chatLoads,
+      reconnecting,
       chats,
       watchChats,
       ensureChat,

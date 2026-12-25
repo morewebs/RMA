@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -37,10 +38,10 @@ use crate::protocol::{
     AgentCapabilities, ConfigCategory, HOST_CALL_ID_BASE, IncomingFrame, METHOD_NOT_FOUND_CODE,
     SessionConfig, SessionStreamState, classify_frame, decode_request_id, error_response_frame,
     format_rpc_error, initialize_params, notification_frame, parse_initialize_result,
-    parse_session_load_result, parse_session_new_result, permission_selected_result,
-    prompt_response_events, request_frame, result_response_frame, session_cancel_params,
-    session_load_params, session_new_params, session_prompt_params, session_set_mode_params,
-    session_set_model_params, validate_permission_choice,
+    parse_session_load_result, parse_session_new_result, permission_cancelled_result,
+    permission_selected_result, prompt_response_events, request_frame, result_response_frame,
+    session_cancel_params, session_load_params, session_new_params, session_prompt_params,
+    session_set_mode_params, session_set_model_params, validate_permission_choice,
 };
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -134,12 +135,31 @@ struct Shared {
     pending: PendingCalls,
     /// Open `session/prompt` request ids whose responses mark turn boundaries.
     in_flight_prompts: StdMutex<HashSet<u64>>,
+    /// Whether this process was ever sent a message. What it tells before
+    /// that is an old conversation read back.
+    prompted: AtomicBool,
+    /// The permission requests nobody has answered yet, by request id.
+    open_permissions: StdMutex<Vec<Value>>,
     /// Active ACP `sessionId` used to drop notifications for unrelated sessions.
     session_id: StdMutex<Option<String>>,
     label: String,
 }
 
 impl Shared {
+    fn has_prompt(&self) -> bool {
+        !self
+            .in_flight_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    fn open_permissions(&self) -> std::sync::MutexGuard<'_, Vec<Value>> {
+        self.open_permissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     async fn write_frame(&self, value: &Value) -> Result<(), DriverError> {
         let mut line = serde_json::to_string(value)
             .map_err(|e| DriverError::Protocol(format!("failed to serialize ACP frame: {e}")))?;
@@ -322,6 +342,8 @@ impl Driver {
             stdin: AsyncMutex::new(Box::new(stdin)),
             pending: PendingCalls::new(),
             in_flight_prompts: StdMutex::new(HashSet::new()),
+            prompted: AtomicBool::new(false),
+            open_permissions: StdMutex::default(),
             session_id: StdMutex::new(None),
             label: label.to_string(),
         });
@@ -385,6 +407,8 @@ impl Driver {
             stdin: AsyncMutex::new(Box::new(writer)),
             pending: PendingCalls::new(),
             in_flight_prompts: StdMutex::new(HashSet::new()),
+            prompted: AtomicBool::new(false),
+            open_permissions: StdMutex::default(),
             session_id: StdMutex::new(None),
             label,
         });
@@ -445,6 +469,7 @@ impl Driver {
             }
             active.insert(id);
         }
+        self.shared.prompted.store(true, Ordering::SeqCst);
         let frame = request_frame(
             id,
             "session/prompt",
@@ -581,7 +606,15 @@ impl Driver {
     /// Request cancellation of the running turn via `session/cancel`.
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
         let frame = notification_frame("session/cancel", session_cancel_params(&self.session_id));
-        self.shared.write_frame(&frame).await
+        self.shared.write_frame(&frame).await?;
+        // ACP has the client answer what the agent still asks. An agent that
+        // waits for that answer would never end the turn.
+        let open = std::mem::take(&mut *self.shared.open_permissions());
+        for id in open {
+            let frame = result_response_frame(id, permission_cancelled_result());
+            self.shared.write_frame(&frame).await?;
+        }
+        Ok(())
     }
 
     /// Answer an agent `session/request_permission` prompt using one of the
@@ -594,6 +627,15 @@ impl Driver {
     ) -> Result<(), DriverError> {
         let id = decode_request_id(harness_ref)?;
         validate_permission_choice(choice, request)?;
+        {
+            let mut open = self.shared.open_permissions();
+            let Some(at) = open.iter().position(|waiting| *waiting == id) else {
+                return Err(DriverError::Harness(
+                    "this request was closed when the turn was stopped".into(),
+                ));
+            };
+            open.remove(at);
+        }
         let frame = result_response_frame(id, permission_selected_result(choice));
         self.shared.write_frame(&frame).await
     }
@@ -795,6 +837,10 @@ fn validate_rpc_word(field: &str, value: &str) -> Result<(), DriverError> {
     Ok(())
 }
 
+/// How long after its last words an agent that speaks outside a turn is taken
+/// to have finished.
+const LATE_WORDS_PAUSE: Duration = Duration::from_secs(1);
+
 async fn read_stdout<R>(
     mut reader: LineReader<BufReader<R>>,
     tx: mpsc::Sender<DriverEvent>,
@@ -805,7 +851,25 @@ async fn read_stdout<R>(
     let mut state = SessionStreamState::default();
     let mut reply = String::new();
     loop {
-        let line = match reader.next_line().await {
+        // Words that come with no turn open have no end to wait for: a short
+        // silence ends them.
+        let read = if reply.is_empty() || shared.has_prompt() {
+            reader.next_line().await
+        } else {
+            match tokio::time::timeout(LATE_WORDS_PAUSE, reader.next_line()).await {
+                Ok(read) => read,
+                Err(_) => {
+                    if let Some(event) = take_reply(&mut reply) {
+                        if tx.send(event).await.is_err() {
+                            shared.pending.clear();
+                            return;
+                        }
+                    }
+                    continue;
+                }
+            }
+        };
+        let line = match read {
             Ok(None) => break,
             Ok(Some(line)) => line,
             Err(err) => {
@@ -854,13 +918,10 @@ async fn read_stdout<R>(
             IncomingFrame::Notification { method, params } => {
                 if method == "session/update" {
                     // session/load can replay old reasoning and tool calls
-                    // as well as text. Keep metadata, not transcript items.
-                    let active = !shared
-                        .in_flight_prompts
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .is_empty();
-                    if !active
+                    // as well as text, some of it after its answer. Keep
+                    // metadata, not transcript items. Once the chat has sent
+                    // a message, what arrives is new, turn or no turn.
+                    if !shared.prompted.load(Ordering::SeqCst)
                         && matches!(
                             params
                                 .pointer("/update/sessionUpdate")
@@ -909,6 +970,7 @@ async fn read_stdout<R>(
                 if method == "session/request_permission" {
                     match state.on_permission_request(&id, &frame, expected_session.as_deref()) {
                         Some(event) => {
+                            shared.open_permissions().push(id.clone());
                             if tx.send(event).await.is_err() {
                                 shared.pending.clear();
                                 return;
@@ -1380,6 +1442,101 @@ mod tests {
         server.await.unwrap();
         assert!(driver.shared.pending.is_empty());
         driver.shutdown().await.unwrap();
+    }
+
+    /// Plays an agent that has asked for permission and waits for the answer.
+    #[tokio::test]
+    async fn stop_answers_what_the_agent_still_asks_and_late_words_show() {
+        let (client_read, mut server_write) = tokio::io::duplex(16 * 1024);
+        let (mut server_read, client_write) = tokio::io::duplex(16 * 1024);
+        let server = tokio::spawn(async move {
+            let mut reader = BufReader::new(&mut server_read);
+            let init = read_json_line(&mut reader).await;
+            write_json_line(
+                &mut server_write,
+                &json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}}),
+            )
+            .await;
+            let session = read_json_line(&mut reader).await;
+            write_json_line(
+                &mut server_write,
+                &json!({"jsonrpc":"2.0","id":session["id"],"result":{"sessionId":"s-1"}}),
+            )
+            .await;
+            let words = |text: &str| {
+                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1",
+                    "update":{"sessionUpdate":"agent_message_chunk",
+                              "content":{"type":"text","text":text}}}})
+            };
+            // Read back from an old conversation: nothing for the chat.
+            write_json_line(&mut server_write, &words("Old words.")).await;
+            let prompt = read_json_line(&mut reader).await;
+            write_json_line(
+                &mut server_write,
+                &json!({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{
+                    "sessionId":"s-1","toolCall":{"toolCallId":"t-1","title":"Run"},
+                    "options":[{"optionId":"yes","name":"Yes","kind":"allow_once"}]}}),
+            )
+            .await;
+            let cancel = read_json_line(&mut reader).await;
+            assert_eq!(cancel["method"], "session/cancel");
+            let answer = read_json_line(&mut reader).await;
+            assert_eq!(answer["id"], 7);
+            assert_eq!(answer["result"]["outcome"]["outcome"], "cancelled");
+            write_json_line(
+                &mut server_write,
+                &json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"cancelled"}}),
+            )
+            .await;
+            write_json_line(&mut server_write, &words("Said later.")).await;
+            // Held open: the words must not wait for the process to end.
+            let _ = reader.read_line(&mut String::new()).await;
+        });
+        let (mut driver, mut rx) = Driver::from_streams(
+            "Mock ACP",
+            client_read,
+            client_write,
+            MAX_LINE_BYTES,
+            SpawnOptions::default(),
+        )
+        .await
+        .expect("handshake succeeds");
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            DriverEvent::Initialized { .. }
+        ));
+        // Let the old words pass before the first message makes any new.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        driver.send_prompt(&Prompt::text("go")).await.unwrap();
+        let approval = match rx.recv().await.unwrap() {
+            DriverEvent::ApprovalRequested { approval } => approval,
+            other => panic!("expected ApprovalRequested, got {other:?}"),
+        };
+        driver.interrupt().await.expect("stops");
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            DriverEvent::TurnCompleted {
+                coarse: TurnOutcome::Interrupted,
+                ..
+            }
+        ));
+        assert!(
+            driver
+                .answer(&approval.harness_ref, "yes", &approval.request)
+                .await
+                .is_err(),
+            "answered already"
+        );
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            DriverEvent::TextDelta { ref text } if text == "Said later."
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            DriverEvent::AssistantText { ref text } if text == "Said later."
+        ));
+        driver.shutdown().await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]

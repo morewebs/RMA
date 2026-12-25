@@ -36,10 +36,54 @@ export function visibilityAction(state) {
   return state === 'hidden' ? 'pause' : 'catch-up'
 }
 
+/// How long an open chat may go without an answer before the screen says so.
+/// Shorter than one request's own time limit: a request that hangs is the
+/// usual way a phone loses its computer.
+export const STALE_MS = 8000
+
+export const STALE_NOTE = 'Not up to date. Reconnecting...'
+
+/// Watches whether an open chat still gets answers, and calls `onChange(true)`
+/// once it has waited too long for one, `onChange(false)` with the next answer.
+/// The wait starts with the first request after an answer and does not start
+/// over when that request fails. A hidden tab asks nothing, so it is not late.
+export function staleWatch(onChange, {
+  after = STALE_MS,
+  document: page = globalThis.document,
+  setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
+} = {}) {
+  let timer = null
+  let stale = false
+  const clear = () => {
+    if (timer !== null) cancel(timer)
+    timer = null
+  }
+  return {
+    asked() {
+      if (stale || timer !== null) return
+      timer = later(() => {
+        timer = null
+        if (page?.visibilityState === 'hidden') return
+        stale = true
+        onChange(true)
+      }, after)
+    },
+    answered() {
+      clear()
+      if (!stale) return
+      stale = false
+      onChange(false)
+    },
+    stop: clear,
+  }
+}
+
 // Completion-based scheduling prevents slow links from accumulating requests.
+// The task gets an AbortSignal: `restart` gives up on a request that hangs.
 export function startPolling(task, {
   interval = POLL_MS, maxDelay = POLL_MAX_MS,
   document: page = globalThis.document,
+  window: net = globalThis.window,
   setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
 } = {}) {
   let stopped = false
@@ -47,6 +91,7 @@ export function startPolling(task, {
   let timer = null
   let failures = 0
   let catchUp = false
+  let request = null
   const visible = () => page?.visibilityState !== 'hidden'
   const refresh = () => {
     if (inFlight) return inFlight
@@ -55,7 +100,8 @@ export function startPolling(task, {
     timer = null
     catchUp = false
     let result
-    try { result = task() } catch (error) { result = Promise.reject(error) }
+    request = new AbortController()
+    try { result = task(request.signal) } catch (error) { result = Promise.reject(error) }
     inFlight = (async () => {
       try {
         await result
@@ -85,12 +131,24 @@ export function startPolling(task, {
     cancel(timer)
     if (visible()) tick()
   }
+  // Asks again now. A request still under way may hang until its time limit,
+  // as one does that went out over a network that is gone, so it is given up.
+  const restart = () => {
+    if (!inFlight) return refresh()
+    const old = inFlight
+    request.abort()
+    return old.then(() => {}, () => {}).then(refresh)
+  }
+  // A phone back on a network does not wait out the backoff either.
+  const online = () => { void restart().catch(() => {}) }
   page?.addEventListener('visibilitychange', visibility)
+  net?.addEventListener?.('online', online)
   tick()
   const stop = () => {
     stopped = true
     cancel(timer)
     page?.removeEventListener('visibilitychange', visibility)
+    net?.removeEventListener?.('online', online)
   }
-  return { stop, refresh, nudge }
+  return { stop, refresh, restart, nudge }
 }

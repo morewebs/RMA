@@ -682,6 +682,99 @@ fn a_crashed_session_fails_on_reopen_and_its_decisions_retire() {
     );
 }
 
+/// A lead waits for its workers' reports, and one cut off by a crash sends
+/// none.
+#[test]
+fn a_restart_tells_a_lead_which_workers_it_cut_off() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let lead = session();
+    let worker_of = |title: &str| {
+        let mut worker = session();
+        worker.title = Some(title.into());
+        worker.parent = Some(
+            serde_json::from_value(serde_json::json!({
+                "chat": lead.id, "depth": 1, "brief": "work", "spawned_at": 1
+            }))
+            .unwrap(),
+        );
+        worker
+    };
+    let (busy, idle) = (worker_of("Busy"), worker_of("Idle"));
+    for (chat, status) in [
+        (&lead, SessionStatus::Idle),
+        (&busy, SessionStatus::Working),
+        (&idle, SessionStatus::Idle),
+    ] {
+        let created = EventPayload::SessionCreated {
+            session: chat.clone(),
+        };
+        let now = EventPayload::SessionStatusChanged {
+            status,
+            reason: None,
+        };
+        store.append_batch(chat.id, vec![created, now]).unwrap();
+    }
+    drop(store);
+
+    let store = Store::open(dir.clone()).unwrap();
+    let told = store.session(&lead.id).unwrap();
+    assert!(told.queue_paused);
+    assert_eq!(told.queue.len(), 1, "{:?}", told.queue);
+    assert!(told.queue[0].text.contains("\"Busy\""), "{:?}", told.queue);
+    assert_eq!(told.queue[0].origin.as_ref().unwrap().chat, busy.id);
+    drop(store);
+    let again = Store::open(dir).unwrap();
+    assert_eq!(again.session(&lead.id).unwrap().queue.len(), 1, "said once");
+}
+
+/// No turn of a chat that is down will end and send its queue on. Held, the
+/// chat offers to.
+#[test]
+fn a_restart_holds_the_queue_of_every_chat_that_is_down() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let waiting = |text: &str| crate::model::QueuedMessage {
+        id: text.into(),
+        text: text.into(),
+        at: 1,
+        origin: None,
+        images: Vec::new(),
+    };
+    let mut ids = Vec::new();
+    for status in [
+        SessionStatus::Working,
+        SessionStatus::Idle,
+        SessionStatus::Stopped,
+    ] {
+        let s = session();
+        ids.push(s.id);
+        let queue = vec![waiting("next")];
+        for payload in [
+            EventPayload::SessionCreated { session: s.clone() },
+            EventPayload::QueueChanged {
+                queue,
+                paused: false,
+            },
+            EventPayload::SessionStatusChanged {
+                status,
+                reason: None,
+            },
+        ] {
+            store.append(s.id, payload).unwrap();
+        }
+    }
+    drop(store);
+
+    let reopened = Store::open(dir).unwrap();
+    for id in ids {
+        let chat = reopened.session(&id).unwrap();
+        assert!(!chat.status.is_alive());
+        assert_eq!(chat.queue.len(), 1);
+        assert!(chat.queue_paused, "{:?}", chat.status);
+    }
+}
+
 #[test]
 fn a_chats_pictures_reload_by_hash_and_go_when_the_chat_does() {
     let dir = tempdir();
@@ -2445,4 +2538,131 @@ fn pure_streaming_deltas_coalesce_state_writes_and_survive_crash_reopen() {
     let events = reopened.events_after(&sid, None).unwrap();
     assert_eq!(events.len(), 6);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Make the next saves of `state.json` fail, on every system: nothing can be
+/// renamed over a directory.
+fn block_state(dir: &std::path::Path) {
+    fs::remove_file(dir.join("state.json")).unwrap();
+    fs::create_dir(dir.join("state.json")).unwrap();
+}
+
+fn unblock_state(dir: &std::path::Path) {
+    fs::remove_dir(dir.join("state.json")).unwrap();
+}
+
+#[test]
+fn a_failed_save_of_the_state_never_hides_an_event() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    block_state(&dir);
+    let said = store
+        .append(s.id, user_message(1, "Still here"))
+        .expect("the event is in the log, so whoever watches the chat is told");
+    assert_eq!(said.seq, 1);
+    let next = store.append(s.id, user_message(2, "And here")).unwrap();
+    assert_eq!(next.seq, 2);
+    unblock_state(&dir);
+    drop(store);
+
+    let store = Store::open(dir).unwrap();
+    assert_eq!(store.head(&s.id), 3);
+    assert_eq!(store.events_after(&s.id, None).unwrap().len(), 3);
+}
+
+#[test]
+fn a_failed_write_of_the_log_leaves_no_gap_in_it() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    let log = store.event_log(&s.id);
+    let aside = log.with_extension("aside");
+    fs::rename(&log, &aside).unwrap();
+    fs::create_dir(&log).unwrap();
+    assert!(store.append(s.id, user_message(1, "Not written")).is_err());
+    assert!(
+        store.session(&s.id).unwrap().title.is_none(),
+        "what the log does not hold did not happen"
+    );
+    fs::remove_dir(&log).unwrap();
+    fs::rename(&aside, &log).unwrap();
+
+    let next = store.append(s.id, user_message(1, "Written")).unwrap();
+    assert_eq!(next.seq, 1, "the number of the lost event is used again");
+    let seqs: Vec<u64> = store
+        .events_after(&s.id, None)
+        .unwrap()
+        .iter()
+        .map(|event| event.seq)
+        .collect();
+    assert_eq!(seqs, vec![0, 1]);
+}
+
+#[test]
+fn a_state_far_behind_its_log_replays_all_of_what_it_missed() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    let old = fs::read(dir.join("state.json")).unwrap();
+    // The first event the state missed is further back than the end of the
+    // log that a start looks at.
+    let mut switched = store.session(&s.id).unwrap().clone();
+    switched.model = Some("sonnet".into());
+    store
+        .append(s.id, EventPayload::SessionUpdated { session: switched })
+        .unwrap();
+    for n in 2..60 {
+        store
+            .append(s.id, user_message(n, &"x".repeat(3000)))
+            .unwrap();
+    }
+    drop(store);
+    fs::write(dir.join("state.json"), old).unwrap();
+
+    let store = Store::open(dir).unwrap();
+    assert_eq!(store.head(&s.id), 60);
+    assert_eq!(
+        store.session(&s.id).unwrap().model.as_deref(),
+        Some("sonnet")
+    );
+}
+
+#[test]
+fn a_failed_save_is_tried_again_without_another_event() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    block_state(&dir);
+    store.append(s.id, user_message(1, "Keep me")).unwrap();
+    unblock_state(&dir);
+    store.save_if_behind();
+    assert!(
+        !dir.join("state.json").exists(),
+        "not at once: a save that fails is slow, and the chats wait for it"
+    );
+    store
+        .save_again_at
+        .store(crate::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+    store.save_if_behind();
+    let saved = fs::read_to_string(dir.join("state.json")).unwrap();
+    assert!(saved.contains("Keep me"));
+    fs::remove_file(dir.join("state.json")).unwrap();
+    store.save_if_behind();
+    assert!(
+        !dir.join("state.json").exists(),
+        "nothing is due after a save that worked"
+    );
 }

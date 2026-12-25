@@ -205,11 +205,13 @@ export function permissionModeItems(rawModes) {
   }
   return CANONICAL_PERMISSION_MODES.filter((mode) => buckets.has(mode.id)).map((mode) => {
     const bucket = buckets.get(mode.id)
+    // What this App does in the mode, where it differs: some cannot ask.
+    const own = rows.find((row) => rowWord(row) === mode.id)?.d
     return {
       id: bucket.bestWord,
       canonical: mode.id,
       name: mode.label,
-      detail: mode.description,
+      detail: (typeof own === 'string' && own.trim()) || mode.description,
       wireWords: bucket.wireWords,
     }
   })

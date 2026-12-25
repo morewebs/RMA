@@ -123,9 +123,12 @@ test('the access key is typed into a masked field', () => {
 
 test('the setup beat offers the connect form early, in a slot that is always there', () => {
   const view = source('Onboarding.jsx')
-  // Two timers: the offer, and the unchanged wait that opens the form by itself.
+  // Two timers: the offer, and the wait that opens the form by itself. The app,
+  // which starts the service, says it is still starting instead: closing RMA
+  // then would only begin the wait again.
   assert.match(view, /setTimeout\(\(\) => setOffered\(true\), CONNECT_OFFER_MS\)/)
-  assert.match(view, /setTimeout\(\(\) => setManual\(true\), SLOW_BOOT_MS\)/)
+  assert.match(view, /setTimeout\(\(\) => \(startsItself \? setSlow\(true\) : setManual\(true\)\), SLOW_BOOT_MS\)/)
+  assert.match(view, /Still starting\./)
   assert.doesNotMatch(view, /setTimeout\([^)]*\), \d+\)/, 'no bare delay in the view')
   // The slot is drawn with the beat, offered or not, so nothing above it moves
   // when the link appears; until then the link cannot be reached.

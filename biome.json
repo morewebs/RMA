@@ -29,6 +29,7 @@
         "noNonoctalDecimalEscape": "error",
         "noSelfAssign": "error",
         "noSetterReturn": "error",
+        "noUndeclaredVariables": "error",
         "noUnreachable": "error",
         "noUnreachableSuper": "error",
         "noUnsafeFinally": "error",

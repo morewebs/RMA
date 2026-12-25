@@ -28,6 +28,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use crate::account;
+use crate::background::Background;
 use crate::listen::{Wire, parse_listen_line};
 use crate::reader::{EventReader, TurnUsage};
 
@@ -39,6 +40,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 const SSE_RETRY_LIMIT: usize = 5;
 const SSE_RETRY_PAUSE: Duration = Duration::from_millis(250);
 const SSE_RETRY_RESET_AFTER: Duration = Duration::from_secs(10);
+
+const UNDONE: &str =
+    "OpenCode undid the last message and its file changes. /redo brings them back.";
 
 pub struct Driver {
     child: Arc<AsyncMutex<Child>>,
@@ -53,6 +57,8 @@ pub struct Driver {
     turn_open: Arc<AtomicBool>,
     /// What the open turn has cost, summed by the event reader.
     usage: Arc<Mutex<TurnUsage>>,
+    /// The subagents that the open turn waits for.
+    background: Arc<Mutex<Background>>,
     current_model: Option<String>,
     current_effort: Option<String>,
     /// Where a chat on an added account works. What the project's settings
@@ -112,6 +118,7 @@ impl Driver {
         }
         // A message sent into an open turn adds to that turn.
         if !self.turn_open.swap(true, Ordering::SeqCst) {
+            self.background.lock().expect("background").new_turn();
             self.usage.lock().expect("turn usage").next_turn();
         }
         self.client.post(&path, body).await.map(|_| ())
@@ -145,6 +152,32 @@ impl Driver {
                     .await?;
                 Ok(CommandRun::Done(Some("This session was compacted.".into())))
             }
+            "undo" if self.wire == Wire::V2 => {
+                let messages = format!(
+                    "{}?limit=100&order=desc",
+                    session_messages_path(self.wire, &session)
+                );
+                let messages = self.client.get(&messages).await?;
+                let info = self
+                    .client
+                    .get(&self.wire.path(&format!("/session/{session}")))
+                    .await?;
+                let undone = info
+                    .pointer("/data/revert/messageID")
+                    .and_then(Value::as_str);
+                let Some(last) = user_message_before(&messages, undone) else {
+                    return Ok(CommandRun::Done(Some(
+                        "There is nothing to undo yet.".into(),
+                    )));
+                };
+                self.client
+                    .post(
+                        &self.wire.path(&format!("/session/{session}/revert/stage")),
+                        json!({"messageID": last, "files": true}),
+                    )
+                    .await?;
+                Ok(CommandRun::Done(Some(UNDONE.into())))
+            }
             "undo" => {
                 let messages = self
                     .client
@@ -161,15 +194,18 @@ impl Driver {
                         json!({"messageID": last}),
                     )
                     .await?;
-                Ok(CommandRun::Done(Some(
-                    "OpenCode undid the last message and its file changes. /redo brings them back."
-                        .into(),
-                )))
+                Ok(CommandRun::Done(Some(UNDONE.into())))
             }
             "redo" => {
-                self.client
-                    .post(&session_unrevert_path(self.wire, &session), json!({}))
-                    .await?;
+                if self.wire == Wire::V2 {
+                    self.client
+                        .delete(&session_revert_path(self.wire, &session))
+                        .await?;
+                } else {
+                    self.client
+                        .post(&session_unrevert_path(self.wire, &session), json!({}))
+                        .await?;
+                }
                 Ok(CommandRun::Done(Some(
                     "OpenCode brought back what /undo took away.".into(),
                 )))
@@ -251,12 +287,21 @@ impl Driver {
     }
 
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
-        self.client
-            .post(
-                &session_interrupt_path(self.wire, &self.session_id),
-                json!({}),
-            )
-            .await?;
+        // Subagents go on without the agent, and their reports would start it
+        // again. The reader ends the turn when the last one is gone.
+        let running: Vec<String> = {
+            let mut background = self.background.lock().expect("background");
+            background.stopping = !background.running.is_empty();
+            background.running.iter().cloned().collect()
+        };
+        let own = session_interrupt_path(self.wire, &self.session_id);
+        self.client.post(&own, json!({})).await?;
+        for session in running {
+            let path = session_interrupt_path(self.wire, &session);
+            if let Err(e) = self.client.post(&path, json!({})).await {
+                eprintln!("opencode: could not stop subagent {session}: {e}");
+            }
+        }
         Ok(())
     }
 
@@ -796,7 +841,9 @@ async fn spawn_serve(
         })
         .await;
 
-    let turn_open = Arc::new(AtomicBool::new(true));
+    // Opened by the first message.
+    let turn_open = Arc::new(AtomicBool::new(false));
+    let background: Arc<Mutex<Background>> = Arc::default();
     let usage = Arc::new(Mutex::new(TurnUsage::default()));
     let driver = Driver {
         child: Arc::clone(&child),
@@ -806,6 +853,7 @@ async fn spawn_serve(
         wire,
         turn_open: Arc::clone(&turn_open),
         usage: Arc::clone(&usage),
+        background: Arc::clone(&background),
         current_model: initial_model,
         current_effort: initial_effort,
         held_in: opts.account.is_some().then(|| opts.cwd.clone()),
@@ -818,13 +866,15 @@ async fn spawn_serve(
     let event_tx = tx.clone();
     // Kept across redials: what it knows of subagents and of the open turn
     // outlives one connection.
-    let reader = Arc::new(AsyncMutex::new(EventReader::new(
+    let mut reader = EventReader::new(
         wire,
         session_id.clone(),
         crate::http::HttpClient::new(port, &password),
         turn_open,
         usage,
-    )));
+    );
+    reader.background = background;
+    let reader = Arc::new(AsyncMutex::new(reader));
     let event_path = event_stream_path(wire);
     tokio::spawn(async move {
         let mut backoff = SSE_RETRY_PAUSE;
@@ -1022,6 +1072,16 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
         // would swing the context between the two figures and repeat the
         // thinking count, so the running total is left out.
         "session.usage.updated" => Vec::new(),
+        "session.retry.scheduled" => vec![retrying(
+            properties.pointer("/error/message"),
+            properties.get("at"),
+        )],
+        "session.status" if properties.pointer("/status/type") == Some(&json!("retry")) => {
+            vec![retrying(
+                properties.pointer("/status/message"),
+                properties.pointer("/status/next"),
+            )]
+        }
         "session.compaction.ended" => vec![DriverEvent::Compacted],
         "message.updated" => usage_events(properties),
         "message.part.updated" => {
@@ -1083,7 +1143,10 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
             subtype: "aborted".to_string(),
             coarse: TurnOutcome::Interrupted,
             is_error: false,
-            error_message: None,
+            // Not something the user asked for, so it is explained.
+            error_message: (properties.get("reason") == Some(&json!("inactivity"))).then(|| {
+                "OpenCode ended this turn because nothing happened in it for too long.".to_string()
+            }),
         }],
         "session.next.step.ended" => {
             let mut out = usage_events(properties);
@@ -1091,8 +1154,12 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
                 .get("finish")
                 .and_then(Value::as_str)
                 .unwrap_or("error");
+            // The step asked for a tool: the next step reads its answer.
+            if matches!(finish, "tool-calls" | "toolUse") {
+                return out;
+            }
             let coarse = match finish {
-                "stop" | "toolUse" => TurnOutcome::Completed,
+                "stop" => TurnOutcome::Completed,
                 "aborted" => TurnOutcome::Interrupted,
                 _ => TurnOutcome::Failed,
             };
@@ -1227,6 +1294,19 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
     }
 }
 
+/// The model did not answer; OpenCode calls it again `at` a time.
+fn retrying(reason: Option<&Value>, at: Option<&Value>) -> DriverEvent {
+    DriverEvent::Retrying {
+        reason: reason
+            .and_then(Value::as_str)
+            .unwrap_or("no message")
+            .to_string(),
+        wait_ms: at
+            .and_then(Value::as_i64)
+            .map(|at| (at - openremote_core::now_ms()).max(0) as u64),
+    }
+}
+
 /// Extract context token usage, thinking tokens, and USD cost from OpenCode
 /// step-end, `message.updated` or `message.part.updated` (`step-finish`)
 /// payloads: the tokens of one step, which are the context that step saw.
@@ -1349,10 +1429,26 @@ fn tool_text(properties: &Value) -> String {
     if let Some(message) = properties.pointer("/error/message").and_then(Value::as_str) {
         return message.to_string();
     }
-    properties
-        .get("content")
-        .map(|content| content.to_string())
-        .unwrap_or_default()
+    match properties.get("content") {
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .map(|part| {
+                let word = |name: &str| part.get(name).and_then(Value::as_str);
+                match part.as_str().or_else(|| word("text")) {
+                    Some(text) => text.to_string(),
+                    // Its address can hold the whole file.
+                    None if word("type") == Some("file") => {
+                        let name = word("name").or_else(|| word("mime"));
+                        format!("[{}]", name.unwrap_or("file"))
+                    }
+                    None => part.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(content) => content.to_string(),
+        None => String::new(),
+    }
 }
 
 pub(crate) fn remember_tool(tools: &Mutex<HashMap<String, String>>, event: &Value) {
@@ -1572,7 +1668,7 @@ fn session_prompt_path(wire: Wire, session_id: &str) -> String {
     wire.path(&format!("/session/{session_id}/prompt"))
 }
 
-fn session_interrupt_path(wire: Wire, session_id: &str) -> String {
+pub(crate) fn session_interrupt_path(wire: Wire, session_id: &str) -> String {
     wire.path(&format!("/session/{session_id}/interrupt"))
 }
 
@@ -1693,8 +1789,41 @@ fn last_user_message(messages: &Value) -> Option<String> {
         .map(String::from)
 }
 
+/// The newest message the user sent before `undone`, in v2's list with the
+/// newest first: each /undo goes one message further back.
+fn user_message_before(messages: &Value, undone: Option<&str>) -> Option<String> {
+    let id = |message: &Value| message.get("id").and_then(Value::as_str).map(String::from);
+    let list = command_list(messages)?;
+    let from = match undone {
+        Some(undone) => {
+            list.iter()
+                .position(|message| id(message).as_deref() == Some(undone))?
+                + 1
+        }
+        None => 0,
+    };
+    list[from..]
+        .iter()
+        .find(|message| message.get("type").and_then(Value::as_str) == Some("user"))
+        .and_then(id)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_undo_goes_one_message_further_back() {
+        let list = serde_json::json!({"data": [
+            {"id": "m5", "type": "idle"}, {"id": "m4", "type": "assistant"},
+            {"id": "m3", "type": "user"}, {"id": "m2", "type": "assistant"},
+            {"id": "m1", "type": "user"},
+        ]});
+        assert_eq!(user_message_before(&list, None).as_deref(), Some("m3"));
+        assert_eq!(
+            user_message_before(&list, Some("m3")).as_deref(),
+            Some("m1")
+        );
+        assert_eq!(user_message_before(&list, Some("m1")), None);
+    }
 
     #[test]
     fn undo_reverts_to_the_newest_message_the_user_sent() {
@@ -2064,6 +2193,7 @@ mod tests {
             wire: Wire::V2,
             turn_open: Arc::new(AtomicBool::new(false)),
             usage: Arc::default(),
+            background: Arc::default(),
             current_model: None,
             current_effort: None,
             held_in: None,
@@ -2505,6 +2635,32 @@ mod tests {
             map_wire_events(Wire::V1, &failed, "ses_1").as_slice(),
             [DriverEvent::TurnCompleted { coarse: TurnOutcome::Failed, error_message: Some(message), .. }]
                 if message == "provider failed"
+        ));
+    }
+
+    /// The chat went idle after the first tool, and everything after it was
+    /// filed under a turn that was over.
+    #[test]
+    fn v1_tool_calls_do_not_end_the_turn() {
+        for finish in ["tool-calls", "toolUse"] {
+            let step = json!({"type": "session.next.step.ended", "properties":
+                {"sessionID": "ses_1", "finish": finish}});
+            assert!(map_wire_events(Wire::V1, &step, "ses_1").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_v2_tools_output_reads_as_its_text() {
+        let done = event(
+            "session.tool.success",
+            json!({"sessionID": "ses_1", "id": "call_1",
+                "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"},
+                    {"type": "file", "uri": "data:image/png;base64,AAAA", "mime": "image/png"},
+                    {"type": "new", "n": 1}]}),
+        );
+        assert!(matches!(
+            map_event(&done, "ses_1"),
+            Some(DriverEvent::ToolResult { text, .. }) if text == "one\ntwo\n[image/png]\n{\"n\":1,\"type\":\"new\"}"
         ));
     }
 

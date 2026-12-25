@@ -655,9 +655,9 @@ pub struct Origin {
     pub chat: SessionId,
     pub title: String,
     /// A worker's report to its lead: its final report when a turn ends,
-    /// or a note it sent mid-way. A final report replaces the same
-    /// worker's earlier report or note still waiting to be read; a note
-    /// replaces only an earlier note, never a final report.
+    /// or a note it sent mid-way. Either replaces the same worker's earlier
+    /// notes still waiting to be read. Final reports stay side by side: each
+    /// is the result of another task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub report: bool,
     /// A report that is a mid-way note, not the end of a turn.

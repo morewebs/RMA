@@ -97,6 +97,7 @@ pub const SCENARIOS: &[&str] = &[
     "hold",
     "fail",
     "upkeep",
+    "background-claude",
     "stream",
     "think",
     "compact",
@@ -107,8 +108,13 @@ pub const SCENARIOS: &[&str] = &[
     "images-v2",
     "stats-v2",
     "retry-v2",
+    "waits-v2",
+    "missed-v2",
+    "missed-ask-v2",
+    "background-v2",
     "reconnect-once",
     "refused",
+    "no-key",
     "boot-crash",
     "dialog",
     "die",
@@ -321,6 +327,8 @@ struct FixtureAgent {
     /// The `steer` scenario's open turn: its tool's id and the message
     /// that started it, waiting for the message that lands mid-turn.
     steer_open: Option<(String, String)>,
+    /// Set to stop what `background-claude` left working.
+    away: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `--replay-user-messages` was passed: each user message is echoed
     /// with `isReplay` when the run that takes it up begins, as the real
     /// CLI does.
@@ -424,6 +432,7 @@ impl FixtureAgent {
             auto_compact: None,
             pending_approval: None,
             steer_open: None,
+            away: None,
             replays: argv.iter().any(|a| a == "--replay-user-messages"),
             results: std::cell::Cell::new(0),
         }
@@ -721,6 +730,9 @@ impl FixtureAgent {
                 self.assistant_text(&format!("done: {prompt}"));
                 self.result("success", &format!("done: {prompt}"), "completed");
             }
+            // Something works on after the run that started it, as Claude Code
+            // 2.1.346 tells it: a subagent, or for "build" a command.
+            "background-claude" => self.scenario_background(&prompt),
             // A turn the suite ends when it is ready: it waits, polling,
             // for `fixture-release` in the workspace instead of sleeping
             // for a window the test has to beat. An assertion that races
@@ -942,6 +954,54 @@ impl FixtureAgent {
     /// over the same can_use_tool callback. Emits the tool_use, asks the
     /// host, parks the turn; `resolve_approval` echoes what actually
     /// arrived so the e2e can prove the user's choice reached the harness.
+    fn scenario_background(&mut self, prompt: &str) {
+        use std::sync::atomic::Ordering;
+        let kind = if prompt == "build" {
+            "local_bash"
+        } else {
+            "local_agent"
+        };
+        self.background_tasks(serde_json::json!([{"task_id": "a1", "task_type": kind}]));
+        self.assistant_text("Handed on.");
+        self.result("success", "Handed on.", "completed");
+        let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.away = Some(std::sync::Arc::clone(&stopped));
+        let session = self.session_id.clone();
+        std::thread::spawn(move || {
+            wait_for_release();
+            if stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            // One write, so nothing the main thread says lands between.
+            let lines = [
+                serde_json::json!({"type": "system", "subtype": "background_tasks_changed",
+                    "tasks": [], "session_id": session}),
+                serde_json::json!({"type": "system", "subtype": "init", "session_id": session,
+                    "model": "fixture-sonnet"}),
+                serde_json::json!({"type": "assistant", "session_id": session,
+                    "parent_tool_use_id": null, "message": {"role": "assistant",
+                    "model": "fixture-sonnet",
+                    "content": [{"type": "text", "text": "It is done."}]}}),
+                serde_json::json!({"type": "result", "subtype": "success", "session_id": session,
+                    "result": "It is done.", "is_error": false, "terminal_reason": "completed"}),
+            ]
+            .map(|line| format!("{line}\n"))
+            .concat();
+            let mut stdout = std::io::stdout().lock();
+            stdout.write_all(lines.as_bytes()).ok();
+            stdout.flush().ok();
+        });
+    }
+
+    fn background_tasks(&self, tasks: serde_json::Value) {
+        self.out(serde_json::json!({
+            "type": "system",
+            "subtype": "background_tasks_changed",
+            "tasks": tasks,
+            "session_id": self.session_id
+        }));
+    }
+
     fn scenario_question(&mut self, prompt: &str) {
         let tool_id = format!("toolu_{}", self.next_tool_id);
         self.next_tool_id += 1;
@@ -1011,6 +1071,12 @@ impl FixtureAgent {
         let request_id = frame["request_id"].as_str().unwrap_or("").to_string();
         match frame["request"]["subtype"].as_str() {
             Some("interrupt") => {
+                // It ends what works in the background, and has no run left
+                // to send a result for.
+                if let Some(away) = self.away.take() {
+                    away.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.background_tasks(serde_json::json!([]));
+                }
                 self.control_response_ok(
                     &request_id,
                     serde_json::json!({"still_queued": [], "cancelled": []}),

@@ -203,3 +203,12 @@ test('composer pickers say their value without a caret, and permission carries i
     }
   }
 })
+
+test('an App that cannot ask says so in its picker', () => {
+  const items = permissionModeItems([
+    { w: 'manual', l: 'Manual', d: "Refuses what needs permission, as this App can't ask you" },
+    { w: 'auto', l: 'Auto' },
+  ])
+  assert.equal(items[0].detail, "Refuses what needs permission, as this App can't ask you")
+  assert.equal(items[1].detail, 'Let AI review permissions per command')
+})

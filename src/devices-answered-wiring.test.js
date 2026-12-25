@@ -38,7 +38,7 @@ test('a remote chat is unknown until the device list has answered', () => {
   // The rule itself is unit tested in cloud.test.js; this pins that the list is
   // read through shape.js and that absence from an empty list is not "gone".
   assert.match(cloud, /Unknown is not empty/)
-  assert.match(cloud, /rows\.length === 0 \? 'unknown' : 'gone'/)
+  assert.match(cloud, /rows\.length > 0 \? 'gone' : cutOff \? 'cut-off' : 'unknown'/)
   assert.match(cloud, /- 'unknown': the account is signed in but the device list has not answered/)
 })
 

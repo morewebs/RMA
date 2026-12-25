@@ -18,6 +18,7 @@ import {
   canSend,
   chatRefusal,
   createPairedRange,
+  createSummarySources,
   decisionOptions,
   groupByDay,
   hydrateTitles,
@@ -513,4 +514,46 @@ test('a computer that answers exactly is asked one event back only once', async 
   await range(computer.read, 1)
   await range(computer.read, 2)
   assert.deepEqual(computer.asked, [0, 1, 2])
+})
+
+test('a computer that does not answer holds up neither the others nor the next round', async () => {
+  const asked = []
+  let wake
+  const read = (id) => {
+    asked.push(id)
+    return id === 'asleep' ? new Promise((_resolve, reject) => { wake = reject }) : Promise.resolve({ sessions: [id] })
+  }
+  const sources = createSummarySources({ setTimeout: (fn) => setImmediate(fn) })
+  assert.deepEqual(await sources(['desk', 'asleep'], read), [{ machine: 'desk', payload: { sessions: ['desk'] }, failed: false }])
+  assert.equal((await sources(['desk', 'asleep'], read)).length, 1)
+  assert.deepEqual(asked, ['desk', 'asleep', 'desk'], 'it is not asked again while it still owes an answer')
+
+  wake(new Error('timed out'))
+  await new Promise(setImmediate)
+  const later = await sources(['desk', 'asleep'], read)
+  assert.deepEqual(later.find((answer) => answer.machine === 'asleep'), { machine: 'asleep', payload: null, failed: true })
+})
+
+test('a computer that fails once keeps the chats it sent last, until it is gone from the list', async () => {
+  let up = true
+  const read = async () => {
+    if (!up) throw new Error('no answer')
+    return { sessions: ['kept'] }
+  }
+  const sources = createSummarySources({ setTimeout: (fn) => setImmediate(fn) })
+  await sources(['desk'], read)
+  up = false
+  assert.deepEqual(await sources(['desk'], read), [{ machine: 'desk', payload: { sessions: ['kept'] }, failed: true }])
+  await sources([], read)
+  assert.deepEqual(await sources(['desk'], read), [{ machine: 'desk', payload: null, failed: true }])
+})
+
+test('the first round waits for an answer instead of showing no chats', async () => {
+  let answer
+  const sources = createSummarySources({ setTimeout: (fn) => setImmediate(fn) })
+  const round = sources(['desk'], () => new Promise((resolve) => { answer = resolve }))
+  await new Promise(setImmediate)
+  await new Promise(setImmediate)
+  answer({ sessions: [] })
+  assert.deepEqual(await round, [{ machine: 'desk', payload: { sessions: [] }, failed: false }])
 })

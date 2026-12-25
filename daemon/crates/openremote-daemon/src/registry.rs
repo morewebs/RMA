@@ -1253,6 +1253,23 @@ static CANONICAL_MODES_BASE: std::sync::LazyLock<Vec<PermissionWord>> =
 static CANONICAL_MODES_WITH_AUTO: std::sync::LazyLock<Vec<PermissionWord>> =
     std::sync::LazyLock::new(|| openremote_core::model::canonical_permission_modes(true));
 
+/// The modes of an App that runs once for each message and has no way to ask
+/// meanwhile: it refuses what it would have asked about.
+static MODES_THAT_CANNOT_ASK: std::sync::LazyLock<Vec<PermissionWord>> =
+    std::sync::LazyLock::new(|| {
+        use openremote_core::model::{PERMISSION_ACCEPT_EDITS, PERMISSION_MANUAL};
+        let mut modes = openremote_core::model::canonical_permission_modes(true);
+        for mode in &mut modes {
+            let says = match mode.word.as_str() {
+                PERMISSION_MANUAL => "Refuses what needs permission, as this App can't ask you",
+                PERMISSION_ACCEPT_EDITS => "Accepts file edits, refuses what else needs permission",
+                _ => continue,
+            };
+            mode.description = Some(says.into());
+        }
+        modes
+    });
+
 /// The canonical permission mode each App runs when none is explicitly picked.
 /// `None` where the App has no permission controls at all (Pi).
 fn default_permission(id: &str) -> Option<&'static str> {
@@ -1324,6 +1341,10 @@ pub(crate) async fn probe_version_within(
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
+    // One installed since RMA started may need a folder not on its PATH.
+    if let Some(path) = openremote_harness::paths::search_path() {
+        command.env("PATH", path);
+    }
     let probe = command.output();
     let output = tokio::time::timeout(limit, probe).await?;
     Ok(output
@@ -1364,7 +1385,11 @@ pub(crate) async fn probe_opencode_signed_in(resolution: &Resolution) -> Option<
 }
 
 fn parse_opencode_auth_list_json(text: &str) -> Option<bool> {
-    let entries = serde_json::from_str::<Vec<Value>>(text.trim()).ok()?;
+    let from = text.find('[')?;
+    let entries: Vec<Value> = serde_json::Deserializer::from_str(&text[from..])
+        .into_iter()
+        .next()?
+        .ok()?;
     Some(entries.iter().any(|entry| {
         entry
             .get("connections")
@@ -1417,6 +1442,10 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
+    // One installed since RMA started may need a folder not on its PATH.
+    if let Some(path) = openremote_harness::paths::search_path() {
+        command.env("PATH", path);
+    }
     let probe = command.output();
     let output = tokio::time::timeout(std::time::Duration::from_secs(8), probe)
         .await
@@ -1433,7 +1462,8 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
 /// text, a command the binary does not have - is unknown, not signed out.
 fn permission_modes(id: &str) -> &'static [PermissionWord] {
     match id {
-        "claude" | "codex" | "grok" | "agy" => CANONICAL_MODES_WITH_AUTO.as_slice(),
+        "claude" | "codex" => CANONICAL_MODES_WITH_AUTO.as_slice(),
+        "grok" | "agy" => MODES_THAT_CANNOT_ASK.as_slice(),
         "opencode" => CANONICAL_MODES_BASE.as_slice(),
         _ => &[],
     }
@@ -1460,11 +1490,17 @@ pub(crate) fn takes_native_permission(id: &str, word: &str) -> bool {
 
 fn parse_signed_in(text: &str) -> Option<bool> {
     let lower = text.to_ascii_lowercase();
-    if let Some(value) = serde_json::from_str::<serde_json::Value>(text.trim())
-        .ok()
-        .and_then(|v| v.get("loggedIn").and_then(|b| b.as_bool()))
-    {
-        return Some(value);
+    // The answer, with whatever the CLI warned about on stderr around it.
+    let said = text.match_indices('{').find_map(|(at, _)| {
+        serde_json::Deserializer::from_str(&text[at..])
+            .into_iter::<Value>()
+            .next()?
+            .ok()?
+            .get("loggedIn")?
+            .as_bool()
+    });
+    if said.is_some() {
+        return said;
     }
     if lower.contains("not logged in") {
         return Some(false);
@@ -1532,6 +1568,11 @@ mod tests {
     fn sign_in_uses_the_harnesss_own_words() {
         assert_eq!(parse_signed_in(r#"{"loggedIn": true}"#), Some(true));
         assert_eq!(parse_signed_in(r#"{"loggedIn": false}"#), Some(false));
+        assert_eq!(
+            parse_signed_in("{\n  \"loggedIn\": false\n}\nWarning: {odd} settings ignored\n"),
+            Some(false),
+            "a warning beside the answer does not hide it"
+        );
         assert_eq!(parse_signed_in("Logged in using ChatGPT"), Some(true));
         assert_eq!(parse_signed_in("Not logged in\n"), Some(false));
         assert_eq!(parse_signed_in("└  8 credentials\n"), Some(true));
@@ -1563,12 +1604,26 @@ mod tests {
         let with_auto = openremote_core::model::canonical_permission_modes(true);
         let without_auto = openremote_core::model::canonical_permission_modes(false);
 
-        for id in ["claude", "codex", "grok", "agy"] {
+        for id in ["claude", "codex"] {
             assert_eq!(
                 permission_modes(id),
                 with_auto.as_slice(),
                 "{id} exposes the four base modes plus Auto"
             );
+        }
+        // Grok and Antigravity have the same modes and no way to ask: their
+        // picker never promises a question that cannot come.
+        for id in ["grok", "agy"] {
+            let modes = permission_modes(id);
+            assert!(
+                modes
+                    .iter()
+                    .map(|m| &m.word)
+                    .eq(with_auto.iter().map(|m| &m.word)),
+                "{id}: {modes:?}"
+            );
+            let manual = modes[0].description.as_deref().unwrap_or_default();
+            assert!(manual.contains("can't ask"), "{id}: {manual}");
         }
         assert_eq!(default_permission("claude"), Some("manual"));
         assert_eq!(default_permission("codex"), Some("accept_edits"));

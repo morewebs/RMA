@@ -718,6 +718,25 @@ export function foldEvent(chat, event) {
       refreshPendingDecision(chat)
       break
     }
+    case 'stream_rewound': {
+      // The chat was rewound, and the stream sends it again from its start.
+      // The cursor goes with the rest, or the whole replay would look like
+      // events this chat already has.
+      Object.assign(chat, {
+        timeline: [],
+        foldedSeq: null,
+        pendingDecisionId: null,
+        lastIdlePromptId: null,
+        context: null,
+        costUsd: 0,
+        costBase: 0,
+        costTurns: {},
+        thinkingTokens: 0,
+        thinkingBase: 0,
+        thinkingTurns: {},
+      })
+      break
+    }
     case 'stream_gap': {
       // The transport skipped a frame it could not read and moved its cursor
       // past it, so this chat's history has a hole here. One note per run of

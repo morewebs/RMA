@@ -9,6 +9,9 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
+/// How long an event stream that sends heartbeats may say nothing.
+const SILENCE: Duration = Duration::from_secs(60);
+
 pub struct HttpClient {
     pub port: u16,
     auth: String,
@@ -30,6 +33,10 @@ impl HttpClient {
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Value, DriverError> {
         self.request("POST", path, Some(body)).await
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<Value, DriverError> {
+        self.request("DELETE", path, None).await
     }
 
     async fn request(
@@ -138,10 +145,17 @@ impl HttpClient {
         let mut status = None;
         let mut event_stream = false;
         let mut buffer = String::new();
+        // OpenCode 2 sends a comment every few seconds. Once it has, a long
+        // silence means the connection is dead and nobody said so.
+        let mut beats = false;
         loop {
             buffer.clear();
+            let limit = if beats { SILENCE } else { Duration::MAX };
+            let read = tokio::time::timeout(limit, lines.read_line(&mut buffer))
+                .await
+                .map_err(|_| DriverError::Protocol("opencode's event stream went silent".into()))?;
             // ICRNL lesson: both delimiters are legal.
-            match lines.read_line(&mut buffer).await {
+            match read {
                 Ok(0) => return Ok(()),
                 Ok(_) => {}
                 Err(e) => return Err(e.into()),
@@ -171,6 +185,7 @@ impl HttpClient {
                 continue;
             }
             let line = buffer.trim_end_matches(['\r', '\n']);
+            beats |= line.starts_with(':');
             if let Some(data) = line.strip_prefix("data: ") {
                 if let Ok(value) = serde_json::from_str::<Value>(data) {
                     if !on_event(value).await {

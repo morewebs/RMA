@@ -12,6 +12,16 @@ pub(super) struct SeqLine {
     pub(super) seq: u64,
 }
 
+/// The first sequence number in a window that opens in the middle of a line.
+fn first_whole_seq(window: &[u8]) -> Option<u64> {
+    window
+        .split_inclusive(|b| *b == b'\n')
+        .skip(1)
+        .filter(|line| line.ends_with(b"\n"))
+        .find_map(|line| serde_json::from_slice::<SeqLine>(line).ok())
+        .map(|line| line.seq)
+}
+
 impl Store {
     /// A crash can tear the last line of a log, or land a batch in the log
     /// that state.json never recorded (the log is written first). Power
@@ -47,10 +57,20 @@ impl Store {
                 }
                 continue;
             }
-            let start = len.saturating_sub(TAIL);
-            file.seek(SeekFrom::Start(start))?;
-            let mut tail = Vec::new();
-            file.read_to_end(&mut tail)?;
+            // Far enough back to hold a whole line and to reach what the
+            // state recorded: a state that could not be saved for a while
+            // misses more than the usual tail.
+            let mut window = TAIL;
+            let (start, mut tail) = loop {
+                let start = len.saturating_sub(window);
+                file.seek(SeekFrom::Start(start))?;
+                let mut tail = Vec::new();
+                file.read_to_end(&mut tail)?;
+                if start == 0 || first_whole_seq(&tail).is_some_and(|seq| seq <= recorded) {
+                    break (start, tail);
+                }
+                window = window.saturating_mul(4);
+            };
             if tail.last() != Some(&b'\n') {
                 match tail.iter().rposition(|b| *b == b'\n') {
                     Some(i) => {

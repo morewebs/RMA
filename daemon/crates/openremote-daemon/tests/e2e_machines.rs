@@ -242,6 +242,41 @@ async fn installs_reject_their_honest_preconditions() {
     assert_eq!(unknown.status, 400, "raw: {}", unknown.raw);
 }
 
+/// Installed in a terminal, with RMA open: the console's next looks offer it.
+#[tokio::test]
+async fn an_app_installed_outside_rma_is_noticed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let staged = dir.path().join("codex.exe");
+    let fixture = fixture_agent();
+    let fixture_str = fixture.display().to_string();
+    let mut paths = vec![("OPENREMOTE_CODEX_PATH", staged.display().to_string())];
+    for name in [
+        "OPENREMOTE_CLAUDE_PATH",
+        "OPENREMOTE_GROK_PATH",
+        "OPENREMOTE_PI_PATH",
+        "OPENREMOTE_OPENCODE_PATH",
+        "OPENREMOTE_AGY_PATH",
+        "OPENREMOTE_KILO_PATH",
+        "OPENREMOTE_FREEHAND_PATH",
+    ] {
+        paths.push((name, fixture_str.clone()));
+    }
+    let daemon = spawn_daemon_process(&paths).await;
+    let offered = || async {
+        let caps = call(&daemon, "GET", "/capabilities", None).await;
+        let rows = caps.body["harnesses"].as_array().expect("Apps").clone();
+        rows.iter()
+            .any(|row| row["id"] == "codex" && row["available"] == true)
+    };
+    assert!(!offered().await);
+    std::fs::copy(&fixture, &staged).expect("the user installs it");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !offered().await {
+        assert!(std::time::Instant::now() < deadline, "never noticed");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 #[tokio::test]
 async fn an_install_materializes_the_harness_on_this_machine() {
     check_install_materializes("codex", "Codex", "chatgpt.com/codex/install").await;

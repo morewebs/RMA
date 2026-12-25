@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { POLL_MAX_MS, POLL_MS, mayPoll, pollDelay, visibilityAction } from './poll.js'
+import { POLL_MAX_MS, POLL_MS, STALE_MS, mayPoll, pollDelay, staleWatch, startPolling, visibilityAction } from './poll.js'
 
 test('a poll may only start when the chat is open, visible and not already asking', () => {
   assert.equal(mayPoll({ open: true, visible: true }), true)
@@ -125,4 +125,95 @@ test('a mutation schedules one fresh read after a pre-mutation read finishes', a
   } finally {
     poll.stop()
   }
+})
+
+function clock() {
+  const timers = new Map()
+  let ids = 0
+  return {
+    timers,
+    fire() {
+      const due = [...timers.values()]
+      timers.clear()
+      for (const { fn } of due) fn()
+    },
+    setTimeout(fn, ms) { timers.set(++ids, { fn, ms }); return ids },
+    clearTimeout(id) { timers.delete(id) },
+  }
+}
+
+test('an open chat that gets no answer says so, and stops saying it with the next answer', () => {
+  const time = clock()
+  const said = []
+  const watch = staleWatch((stale) => said.push(stale), { ...time, document: null })
+  watch.asked()
+  assert.deepEqual([...time.timers.values()].map(({ ms }) => ms), [STALE_MS])
+  watch.answered()
+  assert.equal(time.timers.size, 0, 'an answer in time says nothing')
+
+  watch.asked()
+  const [first] = time.timers.keys()
+  watch.asked()
+  assert.deepEqual([...time.timers.keys()], [first], 'asking again after a failure does not start the wait over')
+  time.fire()
+  watch.asked()
+  assert.deepEqual(said, [true], 'said once')
+  watch.answered()
+  watch.answered()
+  assert.deepEqual(said, [true, false])
+  watch.asked()
+  watch.stop()
+  assert.equal(time.timers.size, 0)
+})
+
+test('a hidden tab asks nothing, so its chat is not late', () => {
+  const time = clock()
+  const said = []
+  const page = { visibilityState: 'visible' }
+  const watch = staleWatch((stale) => said.push(stale), { ...time, document: page })
+  watch.asked()
+  page.visibilityState = 'hidden'
+  time.fire()
+  assert.deepEqual(said, [])
+  page.visibilityState = 'visible'
+  watch.asked()
+  time.fire()
+  assert.deepEqual(said, [true], 'back in view, it is watched again')
+})
+
+test('a device back on a network asks at once instead of waiting out the backoff', async () => {
+  const time = clock()
+  const net = new EventTarget()
+  let calls = 0
+  const poll = startPolling(async () => { calls += 1; throw new Error('offline') }, { ...time, document: null, window: net })
+  await poll.refresh().catch(() => {})
+  const before = calls
+  net.dispatchEvent(new Event('online'))
+  assert.equal(calls, before + 1)
+  await poll.refresh().catch(() => {})
+  poll.stop()
+  net.dispatchEvent(new Event('online'))
+  assert.equal(calls, before + 1, 'not after it stopped')
+})
+
+test('asking again gives up on a request that hangs', async () => {
+  const time = clock()
+  const net = new EventTarget()
+  const signals = []
+  const poll = startPolling((signal) => {
+    signals.push(signal)
+    // Like a read over a network that is gone: only the caller ends it.
+    if (signals.length < 3) return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)) })
+    return Promise.resolve()
+  }, { ...time, document: null, window: net })
+  const again = poll.restart()
+  assert.equal(signals[0].aborted, true)
+  await new Promise(setImmediate)
+  assert.equal(signals.length, 2)
+  net.dispatchEvent(new Event('online'))
+  await again.catch(() => {})
+  await new Promise(setImmediate)
+  assert.equal(signals.length, 3, 'a device back on a network does not wait for it either')
+  assert.equal(time.timers.size, 1, 'one schedule goes on')
+  poll.stop()
 })

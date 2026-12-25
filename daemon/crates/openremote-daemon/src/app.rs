@@ -748,6 +748,7 @@ impl App {
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);
         app.supervisor.start_app_checks(found);
+        crate::awake::start(Arc::downgrade(&app.supervisor));
         let supervisor = Arc::clone(&app.supervisor);
         tokio::spawn(async move { supervisor.finish_account_sign_outs().await });
         app
@@ -999,6 +1000,14 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io:
             tokio::time::sleep(Duration::from_secs(2 * 60 * 60)).await;
         }
     });
+    // A save that failed is tried again even when no chat says anything.
+    let saver = Arc::clone(&app);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            crate::supervisor::lock_recovering(&saver.store).save_if_behind();
+        }
+    });
     let router = http::router(Arc::clone(&app));
     axum::serve(listener, router).await
 }
@@ -1015,6 +1024,36 @@ pub fn event_stream(
     after: Option<u64>,
 ) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
     event_stream_every(app, session_id, after, SSE_KEEP_ALIVE)
+}
+
+/// The SSE streams of several chats as one (`GET /chat-events`): what
+/// [`event_stream`] sends for each, with the chat's id as the frame's event
+/// name. A browser opens six connections to a daemon and no more, and a stream
+/// keeps one for good: four chats side by side left none to send with.
+pub fn chats_stream(
+    app: &Arc<App>,
+    chats: Vec<(SessionId, Option<u64>)>,
+) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
+    use futures_util::StreamExt as _;
+    let streams = chats.into_iter().map(|(id, after)| {
+        let named = move |frame: Vec<u8>| {
+            // A keep-alive comment is for the connection, not for a chat.
+            if frame.starts_with(b":") {
+                return frame;
+            }
+            let mut named = format!("event: {id}\n").into_bytes();
+            named.extend(frame);
+            named
+        };
+        if app.supervisor.session(&id).is_err() {
+            let gone = named(b"data: {\"type\":\"stream_gone\"}\n\n".to_vec());
+            return futures_util::stream::once(async move { Ok(gone) }).boxed();
+        }
+        event_stream(Arc::clone(app), id, after)
+            .map(move |frame| frame.map(named))
+            .boxed()
+    });
+    futures_util::stream::select_all(streams)
 }
 
 /// How often a stream writes a keep-alive comment. The console takes two
@@ -1055,16 +1094,18 @@ fn event_stream_every(
             });
         }
         let _watch = watch;
-        // The cursor: the highest seq the client already holds. `None` is a
-        // fresh connect - replay everything, then accept any live seq.
-        let mut last: Option<u64> = after;
-        let replay = {
-            let store = crate::supervisor::lock_recovering(&app.store);
-            store.events_after(&session_id, after).unwrap_or_default()
+        let mut place = Place {
+            next: after.map_or(0, |held| held.saturating_add(1)),
+            rewinds: 0,
+            unread: false,
         };
-        for event in replay {
-            last = Some(last.map_or(event.seq, |l| l.max(event.seq)));
-            if tx.send(sse_frame(&event)).await.is_err() {
+        let missed = {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            place.rewinds = store.rewinds(&session_id);
+            place.catch_up(&store, &session_id)
+        };
+        for frame in missed {
+            if tx.send(frame).await.is_err() {
                 return;
             }
         }
@@ -1089,21 +1130,37 @@ fn event_stream_every(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => LiveEvent::Closed,
                 }
             };
+            let mut frames = Vec::new();
             tokio::select! {
                 biased;
                 _ = keep_alive.tick() => {
-                    if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
-                        return;
+                    // Also the moment to look for an event nobody told this
+                    // stream about.
+                    let store = crate::supervisor::lock_recovering(&app.store);
+                    if place.behind(&store, &session_id) {
+                        frames = place.catch_up(&store, &session_id);
                     }
+                    frames.push(b": keep-alive\n\n".to_vec());
                 }
                 event = incoming => {
                     match event {
+                        // The usual case: the very next event, sent as it is.
+                        LiveEvent::ForSession(event) if event.seq == place.next && !place.unread => {
+                            place.next += 1;
+                            frames.push(sse_frame(&event));
+                        }
                         LiveEvent::ForSession(event) => {
-                            if last.is_none_or(|l| event.seq > l) {
-                                last = Some(event.seq);
-                                if tx.send(sse_frame(&event)).await.is_err() {
-                                    return;
-                                }
+                            // Two tasks can store an event each and tell the
+                            // streams in the other order, and a rewound chat
+                            // uses its numbers again. The store knows.
+                            let store = crate::supervisor::lock_recovering(&app.store);
+                            if event.seq > place.next || place.behind(&store, &session_id) {
+                                frames = place.catch_up(&store, &session_id);
+                            }
+                            // Not in the store: it is still news.
+                            if event.seq >= place.next && !place.unread {
+                                place.next = event.seq + 1;
+                                frames.push(sse_frame(&event));
                             }
                         }
                         LiveEvent::OtherSession => {
@@ -1113,28 +1170,75 @@ fn event_stream_every(
                         LiveEvent::Lagged => {
                             // The broadcast ring dropped frames: catch up from the
                             // store so nothing for this session is missed.
-                            let missed = {
-                                let store = crate::supervisor::lock_recovering(&app.store);
-                                store
-                                    .events_after(&session_id, last)
-                                    .unwrap_or_default()
-                            };
-                            for event in missed {
-                                if last.is_none_or(|l| event.seq > l) {
-                                    last = Some(event.seq);
-                                    if tx.send(sse_frame(&event)).await.is_err() {
-                                        return;
-                                    }
-                                }
-                            }
+                            let store = crate::supervisor::lock_recovering(&app.store);
+                            frames = place.catch_up(&store, &session_id);
                         }
                         LiveEvent::Closed => return,
                     }
                 }
             }
+            for frame in frames {
+                if tx.send(frame).await.is_err() {
+                    return;
+                }
+            }
         }
     });
     tokio_stream_from_channel(rx)
+}
+
+/// Tells the client that the chat was rewound: what it holds is gone, and the
+/// chat follows from its start. It carries no id, so it is no place to resume
+/// from. A console from before it ignores it, as it ignored the rewind.
+const REWOUND_FRAME: &[u8] = b"data: {\"type\":\"stream_rewound\"}\n\n";
+
+/// Where one stream is in its chat.
+struct Place {
+    /// The event the client needs next.
+    next: u64,
+    /// The chat's rewinds this client has heard of.
+    rewinds: u64,
+    /// The last look into the store failed: nothing newer may be sent before
+    /// what it would have found.
+    unread: bool,
+}
+
+impl Place {
+    /// Whether the store holds something this client was not sent.
+    fn behind(&self, store: &Store, id: &SessionId) -> bool {
+        self.unread || self.rewinds != store.rewinds(id) || store.head(id) > self.next
+    }
+
+    /// The frames that bring the client to the end of the chat: what it
+    /// misses, or the whole chat when it holds more than there is.
+    fn catch_up(&mut self, store: &Store, id: &SessionId) -> Vec<Vec<u8>> {
+        if store.session(id).is_err() {
+            return Vec::new();
+        }
+        let head = store.head(id);
+        let rewinds = store.rewinds(id);
+        let over = self.next > 0 && (self.rewinds != rewinds || self.next > head);
+        let from = if over { 0 } else { self.next };
+        let events = match store.events_after(id, from.checked_sub(1)) {
+            Ok(events) => events,
+            Err(e) => {
+                if !self.unread {
+                    eprintln!("warning: can't read the events of {id} and will try again: {e}");
+                }
+                self.unread = true;
+                return Vec::new();
+            }
+        };
+        self.unread = false;
+        self.rewinds = rewinds;
+        self.next = head;
+        let mut frames = Vec::with_capacity(events.len() + 1);
+        if over {
+            frames.push(REWOUND_FRAME.to_vec());
+        }
+        frames.extend(events.iter().map(sse_frame));
+        frames
+    }
 }
 
 fn sse_frame(event: &openremote_core::Event) -> Vec<u8> {
@@ -1581,6 +1685,195 @@ mod tests {
         assert_eq!(frame, b": keep-alive\n\n".to_vec());
 
         talker.abort();
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A stream test's daemon with one chat, whose log holds its
+    /// `session.created` and one note per entry of `notes`.
+    async fn app_with_notes(notes: &[&str]) -> (Arc<App>, std::path::PathBuf, SessionId) {
+        let dir = std::env::temp_dir().join(format!("or-app-gap-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+        let id = SessionId::new();
+        let session: openremote_core::Session = serde_json::from_value(serde_json::json!({
+            "id": id, "harness": "claude", "status": "idle",
+            "created_at": 1, "updated_at": 1, "next_turn": 0,
+        }))
+        .unwrap();
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append(
+                    id,
+                    openremote_core::EventPayload::SessionCreated { session },
+                )
+                .unwrap();
+        }
+        for text in notes {
+            write_note(&app, id, text);
+        }
+        (app, dir, id)
+    }
+
+    /// Store a note without telling the open streams.
+    fn write_note(app: &App, id: SessionId, text: &str) -> openremote_core::Event {
+        crate::supervisor::lock_recovering(&app.store)
+            .append(
+                id,
+                openremote_core::EventPayload::NoteAdded { text: text.into() },
+            )
+            .unwrap()
+    }
+
+    fn announce(app: &App, event: &openremote_core::Event) {
+        app.supervisor
+            .announce(serde_json::to_string(event).unwrap());
+    }
+
+    /// The next frame that is not a keep-alive.
+    async fn next_frame<S>(stream: &mut S) -> String
+    where
+        S: Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Unpin,
+    {
+        use futures_util::StreamExt;
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("a frame in time")
+                .expect("an open stream")
+                .unwrap();
+            let frame = String::from_utf8(frame).unwrap();
+            if !frame.starts_with(':') {
+                return frame;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_told_of_events_out_of_order_sends_every_one_in_order() {
+        let (app, dir, id) = app_with_notes(&[]).await;
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, None));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        // Two tasks store an event each and tell the streams in the other
+        // order: the second one arrives first.
+        let one = write_note(&app, id, "note-one");
+        let two = write_note(&app, id, "note-two");
+        announce(&app, &two);
+        announce(&app, &one);
+        let three = write_note(&app, id, "note-three");
+        announce(&app, &three);
+        for want in ["note-one", "note-two", "note-three"] {
+            let got = next_frame(&mut stream).await;
+            assert!(got.contains(want), "wanted {want}, got {got}");
+        }
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_stream_finds_an_event_nobody_told_it_about() {
+        let (app, dir, id) = app_with_notes(&[]).await;
+        let mut stream = Box::pin(event_stream_every(
+            Arc::clone(&app),
+            id,
+            None,
+            Duration::from_millis(100),
+        ));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        write_note(&app, id, "note-untold");
+        assert!(next_frame(&mut stream).await.contains("note-untold"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn one_stream_carries_several_chats_and_says_which_is_gone() {
+        let (app, dir, id) = app_with_notes(&["note-one", "note-two"]).await;
+        let gone = SessionId::new();
+        let mut stream = Box::pin(chats_stream(&app, vec![(id, Some(0)), (gone, None)]));
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            frames.push(next_frame(&mut stream).await);
+        }
+        let of = |id: SessionId| {
+            let name = format!("event: {id}\n");
+            frames
+                .iter()
+                .filter(|frame| frame.starts_with(&name))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        // Each chat goes on from its own place.
+        let told = of(id);
+        assert_eq!(told.len(), 2, "{frames:?}");
+        assert!(told[0].contains("note-one") && told[1].contains("note-two"));
+        assert!(of(gone)[0].contains("stream_gone"), "{frames:?}");
+        // And the chat that is there goes on live.
+        let more = write_note(&app, id, "note-three");
+        announce(&app, &more);
+        assert!(next_frame(&mut stream).await.contains("note-three"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_client_past_the_end_of_a_rewound_chat_starts_over() {
+        let (app, dir, id) = app_with_notes(&["note-one"]).await;
+        // It read ten events of a chat that now has two.
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, Some(9)));
+        assert!(next_frame(&mut stream).await.contains("stream_rewound"));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        assert!(next_frame(&mut stream).await.contains("note-one"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_stream_open_during_a_rewind_starts_over() {
+        let (app, dir, id) = app_with_notes(&["note-kept"]).await;
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append(id, openremote_core::EventPayload::TurnStarted { turn: 1 })
+                .unwrap();
+        }
+        write_note(&app, id, "note-cut");
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, None));
+        for want in ["session.created", "note-kept", "turn.started", "note-cut"] {
+            assert!(next_frame(&mut stream).await.contains(want));
+        }
+        crate::supervisor::lock_recovering(&app.store)
+            .rewind_session_before_turn(&id, 1)
+            .unwrap();
+        // As much is written again as was cut, before the stream hears of it.
+        let new: Vec<_> = ["note-new-1", "note-new-2", "note-new-3"]
+            .iter()
+            .map(|text| write_note(&app, id, text))
+            .collect();
+        for event in &new {
+            announce(&app, event);
+        }
+        for want in [
+            "stream_rewound",
+            "session.created",
+            "note-kept",
+            "note-new-1",
+            "note-new-2",
+            "note-new-3",
+        ] {
+            let got = next_frame(&mut stream).await;
+            assert!(got.contains(want), "wanted {want}, got {got}");
+        }
+        drop(stream);
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

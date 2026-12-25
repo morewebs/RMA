@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
@@ -18,12 +18,13 @@ use openremote_harness::{
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::context::{ContextMeter, Reading};
 use crate::frames::{self, Frame};
 use crate::grant;
+use crate::turn::TurnGate;
 use openremote_harness::context::ContextUsage;
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
 
@@ -31,7 +32,8 @@ use openremote_harness::events::{ApprovalRequest, DecisionSpec};
 type ContextAsks = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ContextUsage>>>>;
 
 pub struct Driver {
-    stdin: tokio::process::ChildStdin,
+    /// Shared with the task that writes the reader's own answers.
+    stdin: Arc<Mutex<ChildStdin>>,
     child: Arc<Mutex<Child>>,
     next_request_id: u64,
     /// Messages written to the CLI so far, shared with the reader, which
@@ -40,6 +42,9 @@ pub struct Driver {
     /// Settings commands written and not yet answered: the reader takes
     /// one off for each answer, which ends no turn.
     commands: Arc<AtomicU64>,
+    /// The user pressed Stop: the reader ends a turn that has no run left to
+    /// end it.
+    stopping: Arc<AtomicBool>,
     context_asks: ContextAsks,
 }
 
@@ -97,13 +102,16 @@ impl Driver {
         let child = Arc::new(Mutex::new(child));
         let written = Arc::new(AtomicU64::new(0));
         let commands = Arc::new(AtomicU64::new(0));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stdin = Arc::new(Mutex::new(stdin));
         let context_asks = ContextAsks::default();
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
             tx.clone(),
-            Arc::clone(&written),
+            TurnGate::new(Arc::clone(&written), Arc::clone(&stopping)),
             Arc::clone(&commands),
             Arc::clone(&context_asks),
+            answer_for_the_reader(Arc::downgrade(&stdin)),
         ));
         tokio::spawn(read_stderr(
             openremote_harness::LineReader::new(BufReader::new(stderr)),
@@ -116,6 +124,7 @@ impl Driver {
                 next_request_id: 0,
                 written,
                 commands,
+                stopping,
                 context_asks,
             },
             rx,
@@ -200,6 +209,7 @@ impl Driver {
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
         let request_id = format!("or-{}", self.next_request_id);
         self.next_request_id += 1;
+        self.stopping.store(true, Ordering::SeqCst);
         self.write_line(frames::interrupt_envelope(&request_id))
             .await
     }
@@ -272,11 +282,54 @@ impl Driver {
     }
 
     async fn write_line(&mut self, line: String) -> Result<(), DriverError> {
-        self.stdin.write_all(line.as_bytes()).await?;
-        self.stdin.write_all(b"\n").await?;
-        self.stdin.flush().await?;
+        write_to(&self.stdin, &line).await?;
         Ok(())
     }
+}
+
+async fn write_to(stdin: &Mutex<ChildStdin>, line: &str) -> std::io::Result<()> {
+    let mut stdin = stdin.lock().await;
+    stdin.write_all(line.as_bytes()).await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await
+}
+
+/// Where the reader puts the answers it gives by itself. They are written on
+/// a task of their own, so a CLI that is slow to read never stops the reader;
+/// and the task lets go of the pipe with the driver.
+fn answer_for_the_reader(stdin: Weak<Mutex<ChildStdin>>) -> mpsc::UnboundedSender<String> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            let Some(stdin) = stdin.upgrade() else {
+                return;
+            };
+            if write_to(&stdin, &line).await.is_err() {
+                return;
+            }
+        }
+    });
+    tx
+}
+
+/// The answer to a request RMA has nobody to ask about. Without one the CLI
+/// waits for good, and the chat with it. A form an MCP server wants filled in
+/// is declined; anything else is said to be unsupported.
+fn unsupported_response(request_id: &str, subtype: &str) -> String {
+    let response = if subtype == "elicitation" {
+        json!({
+            "subtype": "success",
+            "request_id": request_id,
+            "response": {"action": "decline"}
+        })
+    } else {
+        json!({
+            "subtype": "error",
+            "request_id": request_id,
+            "error": format!("RMA does not support the request '{subtype}'")
+        })
+    };
+    json!({"type": "control_response", "response": response}).to_string()
 }
 
 /// An added account has the last word: what it takes away stays away.
@@ -307,16 +360,22 @@ fn lock_asks(
 
 /// Hand a control response to the ask it answers, if it answers one. An
 /// error or an unreadable body drops the sender, which ends the wait.
-fn answer_context_ask(asks: &ContextAsks, response: &Value) {
+/// False when it answers none.
+fn answer_context_ask(asks: &ContextAsks, response: &Value) -> bool {
     let ask = response
         .get("request_id")
         .and_then(Value::as_str)
         .and_then(|id| lock_asks(asks).remove(id));
-    if let (Some(ask), Some(body)) = (ask, response.get("response")) {
-        if let Some(usage) = crate::context_usage::read(body) {
-            let _ = ask.send(usage);
-        }
+    let Some(ask) = ask else {
+        return false;
+    };
+    if let Some(usage) = response
+        .get("response")
+        .and_then(crate::context_usage::read)
+    {
+        let _ = ask.send(usage);
     }
+    true
 }
 
 /// The answer to an approval: allow or deny, plus the session's new rules
@@ -340,17 +399,6 @@ fn approval_response(harness_ref: &str, choice: &str, request: &Value) -> String
         }
     })
     .to_string()
-}
-
-/// Coarse turn outcome from the claude result frame.
-fn coarse_outcome(subtype: &str, terminal_reason: Option<&str>) -> TurnOutcome {
-    if subtype == "success" {
-        TurnOutcome::Completed
-    } else if terminal_reason.is_some_and(|r| r.starts_with("aborted")) {
-        TurnOutcome::Interrupted
-    } else {
-        TurnOutcome::Failed
-    }
 }
 
 /// The SDK's question answer body: the original input with `answers`
@@ -1035,67 +1083,10 @@ impl CostMeter {
     }
 }
 
-/// How long a result is held for the run that should follow it. The CLI
-/// starts on a waiting message within a second of the result before it;
-/// silence this long means it will not, and the turn ends as that result
-/// said.
-const HELD_RESULT_GRACE: Duration = Duration::from_secs(10);
-
-/// Decides which result frame ends a turn.
-///
-/// A message written while a run is in progress has two fates. The CLI may
-/// fold it into that run, which then ends with one result. Or it finishes
-/// the run first, with a result of its own, and only then takes the message
-/// up as a second run with a second result. The turn the user sees covers
-/// both runs: ended at the first result, the second run's tool calls and
-/// reply would land outside any turn, on a chat that reads idle.
-///
-/// The CLI echoes every message when it takes it up
-/// (`--replay-user-messages`). So a result that arrives while a written
-/// message has not been echoed yet is not the last one: the run for that
-/// message is still to come.
-struct TurnGate {
-    written: Arc<AtomicU64>,
-    taken: u64,
-    /// The CLI has echoed at least once. One that never does is counted on
-    /// for nothing, and every result ends its turn as before.
-    echoes: bool,
-}
-
-impl TurnGate {
-    fn new(written: Arc<AtomicU64>) -> Self {
-        Self {
-            written,
-            taken: 0,
-            echoes: false,
-        }
-    }
-
-    /// The CLI took a message up. An echo with nothing waiting is not one
-    /// of this process's messages (a resumed conversation's history).
-    fn took_one(&mut self) {
-        if self.taken < self.written.load(Ordering::SeqCst) {
-            self.taken += 1;
-            self.echoes = true;
-        }
-    }
-
-    /// A written message is still waiting for its run.
-    fn owes_a_run(&self) -> bool {
-        self.echoes && self.taken < self.written.load(Ordering::SeqCst)
-    }
-
-    /// Nothing is waiting any more: an interrupt ends the turn whatever was
-    /// queued, and a message the CLI never started on is given up.
-    fn settle(&mut self) {
-        self.taken = self.written.load(Ordering::SeqCst);
-    }
-}
-
-/// The commands `apply_settings` writes, as the CLI names them on its
+/// The commands `apply_settings` and `set_auto_compact` write, as the CLI names them on its
 /// answer. An error the CLI words itself carries no command and still ends
 /// its turn.
-const SETTINGS_COMMANDS: [&str; 3] = ["model", "effort", "fast"];
+const SETTINGS_COMMANDS: [&str; 4] = ["model", "effort", "fast", "autocompact"];
 
 /// Takes one settings command off the count of those still unanswered.
 /// False when none was waiting.
@@ -1113,31 +1104,26 @@ fn answered_a_command(commands: &AtomicU64) -> bool {
 async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
     mut reader: openremote_harness::LineReader<R>,
     tx: mpsc::Sender<DriverEvent>,
-    written: Arc<AtomicU64>,
+    mut gate: TurnGate,
     commands: Arc<AtomicU64>,
     context_asks: ContextAsks,
+    replies: mpsc::UnboundedSender<String>,
 ) {
     // The last assistant frame was the CLI's own answer to a command.
     let mut command_answer = false;
     let mut costs = CostMeter::default();
     let mut context = ContextMeter::default();
-    let mut gate = TurnGate::new(written);
-    // The end of a run that another run should follow, kept back until
-    // that run's own result replaces it.
-    let mut held: Option<DriverEvent> = None;
     // tool_use_id → name, learned from assistant tool_use blocks so later
     // tool_result frames can be named.
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     loop {
         // Bounded, lossy reads: an over-long line is
         // dropped and invalid UTF-8 decodes lossily, never a fatal break.
-        let read = if held.is_some() {
-            match tokio::time::timeout(HELD_RESULT_GRACE, reader.next_line()).await {
+        let read = if let Some(patience) = gate.patience() {
+            match tokio::time::timeout(patience, reader.next_line()).await {
                 Ok(read) => read,
                 Err(_) => {
-                    // The run that should have followed never began.
-                    gate.settle();
-                    if let Some(end) = held.take() {
+                    if let Some(end) = gate.gave_up() {
                         if tx.send(end).await.is_err() {
                             return;
                         }
@@ -1166,6 +1152,19 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
         let Some(frame) = frames::parse_frame(&line) else {
             continue;
         };
+        // The agent speaks or acts with no turn open, and nobody asked it to.
+        let own_work = match &frame {
+            Frame::Assistant {
+                parent_tool_use_id,
+                local_command,
+                ..
+            } => parent_tool_use_id.is_none() && local_command.is_none(),
+            Frame::TextDelta { subagent, .. } | Frame::ThinkingDelta { subagent, .. } => !subagent,
+            _ => false,
+        };
+        if own_work && gate.went_on() && tx.send(DriverEvent::WentOn).await.is_err() {
+            return;
+        }
         let event = match frame {
             Frame::Init {
                 session_id,
@@ -1174,6 +1173,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 slash_commands,
             } => {
                 context.started(model.as_deref());
+                gate.run_set_up();
                 let permission_mode = permission_mode.map(|mode| {
                     openremote_core::model::normalize_canonical_permission(&mode)
                         .map(str::to_string)
@@ -1277,6 +1277,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 context.compacted();
                 Some(DriverEvent::Compacted)
             }
+            Frame::Retry { reason, wait_ms } => Some(DriverEvent::Retrying { reason, wait_ms }),
             Frame::Result {
                 subtype,
                 terminal_reason,
@@ -1284,11 +1285,13 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 usage,
                 cost_usd,
                 model_usage,
+                error,
             } => {
                 // The result of a settings command the daemon wrote: its
                 // confirmation is in the transcript, and no turn ran, so
                 // there is none to end and nothing to meter.
                 if std::mem::take(&mut command_answer) && answered_a_command(&commands) {
+                    gate.answered_a_command();
                     continue;
                 }
                 // The conversation's size is what the last model call saw;
@@ -1330,22 +1333,14 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                         return;
                     }
                 }
-                let coarse = coarse_outcome(&subtype, terminal_reason.as_deref());
-                let end = DriverEvent::TurnCompleted {
-                    subtype: subtype.clone(),
+                let coarse = frames::run_outcome(&subtype, terminal_reason.as_deref(), is_error);
+                let subtype = frames::outcome_word(subtype, terminal_reason, coarse);
+                gate.run_ended(DriverEvent::TurnCompleted {
+                    subtype,
                     coarse,
                     is_error,
-                    error_message: None,
-                };
-                if coarse == TurnOutcome::Interrupted {
-                    gate.settle();
-                }
-                if gate.owes_a_run() {
-                    held = Some(end);
-                    continue;
-                }
-                held = None;
-                Some(end)
+                    error_message: error.filter(|_| coarse == TurnOutcome::Failed),
+                })
             }
             Frame::ControlRequest {
                 request_id,
@@ -1354,8 +1349,13 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 let subtype = request
                     .get("subtype")
                     .and_then(|s| s.as_str())
-                    .unwrap_or("");
+                    .unwrap_or("")
+                    .to_string();
                 if subtype == "can_use_tool" {
+                    // A subagent's request outlives the turn it was made in.
+                    if request.get("agent_id").is_some_and(Value::is_string) {
+                        request["openremote_from_subagent"] = json!(true);
+                    }
                     if request.get("tool_name").and_then(Value::as_str) == Some("AskUserQuestion") {
                         request["openremote_question_v1"] = json!(true);
                         if request
@@ -1373,23 +1373,37 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                         },
                     })
                 } else {
-                    // Other CLI→host requests (hook callbacks, dialogs) can't
-                    // arise under our argv; nothing to answer.
+                    let _ = replies.send(unsupported_response(&request_id, &subtype));
                     None
                 }
             }
             // An answer about the context, or the response to an interrupt,
-            // where the result frame is the truth.
+            // where the result frame is the truth if a run was under way.
             Frame::ControlResponse { response } => {
-                answer_context_ask(&context_asks, &response);
-                None
+                if answer_context_ask(&context_asks, &response) {
+                    None
+                } else {
+                    gate.stopped()
+                }
             }
             Frame::Other { kind, raw } => {
                 // The echo of a message the CLI has just taken up.
                 if kind == "user" && raw.get("isReplay").and_then(Value::as_bool) == Some(true) {
                     gate.took_one();
                 }
-                None // keep_alive, hidden frames, future types
+                if raw.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed") {
+                    gate.background(raw.get("tasks"));
+                }
+                // The CLI no longer wants an answer it asked for.
+                if kind == "control_cancel_request" {
+                    raw.get("request_id").and_then(Value::as_str).map(|id| {
+                        DriverEvent::DecisionClosed {
+                            harness_ref: id.to_string(),
+                        }
+                    })
+                } else {
+                    None // keep_alive, hidden frames, future types
+                }
             }
         };
         if let Some(event) = event {
@@ -1399,7 +1413,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
         }
     }
     // A process that ended while a result was held ends the turn with it.
-    if let Some(end) = held.take() {
+    if let Some(end) = gate.closed() {
         let _ = tx.send(end).await;
     }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
@@ -1558,34 +1572,6 @@ mod tests {
     }
 
     #[test]
-    fn a_result_ends_the_turn_only_when_no_written_message_waits() {
-        let written = Arc::new(AtomicU64::new(0));
-        let mut gate = TurnGate::new(Arc::clone(&written));
-        // An echo before anything was written is history, not a message.
-        gate.took_one();
-        assert!(!gate.owes_a_run());
-        // One message, taken up, answered: its result ends the turn.
-        written.fetch_add(1, Ordering::SeqCst);
-        assert!(
-            !gate.owes_a_run(),
-            "a CLI that has not echoed yet is not counted on"
-        );
-        gate.took_one();
-        assert!(!gate.owes_a_run());
-        // A second message written mid-run and not yet taken up: the
-        // result that arrives now is not the last one.
-        written.fetch_add(1, Ordering::SeqCst);
-        assert!(gate.owes_a_run());
-        gate.took_one();
-        assert!(!gate.owes_a_run(), "its own result ends the turn");
-        // An interrupt, or a message the CLI never started on, settles it.
-        written.fetch_add(1, Ordering::SeqCst);
-        assert!(gate.owes_a_run());
-        gate.settle();
-        assert!(!gate.owes_a_run());
-    }
-
-    #[test]
     fn a_turns_cost_is_what_the_running_total_grew_by() {
         let mut costs = CostMeter::default();
         // Totals as a long-lived process reports them, turn after turn.
@@ -1612,9 +1598,10 @@ mod tests {
         read_stdout(
             openremote_harness::LineReader::new(stdout.as_bytes()),
             tx,
-            Arc::default(),
+            TurnGate::new(Arc::default(), Arc::default()),
             Arc::default(),
             ContextAsks::default(),
+            mpsc::unbounded_channel().0,
         )
         .await;
         let mut events = Vec::new();
@@ -1622,6 +1609,106 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    #[tokio::test]
+    async fn a_usage_limit_or_a_lost_sign_in_is_a_failed_turn() {
+        // Claude Code 2.1.346 with a key its server refused.
+        let turn = json!({"type": "result", "subtype": "success", "is_error": true,
+            "terminal_reason": "api_error", "num_turns": 1});
+        let events = events_of(&format!("{turn}\n")).await;
+        assert!(
+            matches!(
+                &events[0],
+                DriverEvent::TurnCompleted { subtype, coarse: TurnOutcome::Failed, .. }
+                    if subtype == "api_error"
+            ),
+            "{events:?}"
+        );
+    }
+
+    /// The reader's events and its own answers, with `commands` settings
+    /// commands still unanswered.
+    async fn read(lines: &[Value], commands: u64) -> (Vec<DriverEvent>, Vec<Value>) {
+        let stdout: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let (tx, mut rx) = mpsc::channel(256);
+        let (replies, mut said) = mpsc::unbounded_channel();
+        read_stdout(
+            openremote_harness::LineReader::new(stdout.as_bytes()),
+            tx,
+            TurnGate::new(Arc::default(), Arc::default()),
+            Arc::new(AtomicU64::new(commands)),
+            ContextAsks::default(),
+            replies,
+        )
+        .await;
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        let mut answers = Vec::new();
+        while let Some(line) = said.recv().await {
+            answers.push(serde_json::from_str(&line).expect("an answer is JSON"));
+        }
+        (events, answers)
+    }
+
+    #[tokio::test]
+    async fn the_answer_to_the_auto_compact_command_ends_no_turn() {
+        let answer = |command: &str| {
+            [
+                json!({"type": "assistant", "parent_tool_use_id": null,
+                    "local_command_run": {"command": command}, "message": {
+                    "role": "assistant", "model": "<synthetic>", "content": []}}),
+                json!({"type": "result", "subtype": "success", "num_turns": 0}),
+            ]
+        };
+        // The size first, then an effort the user typed as a message: only
+        // that one was a turn, and it ends.
+        let lines = [answer("autocompact"), answer("effort")].concat();
+        let (events, _) = read(&lines, 1).await;
+        let ends = events
+            .iter()
+            .filter(|e| matches!(e, DriverEvent::TurnCompleted { .. }))
+            .count();
+        assert_eq!(ends, 1, "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn a_request_rma_cannot_serve_is_answered_all_the_same() {
+        let ask = |id: &str, subtype: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": subtype}});
+        let (events, answers) =
+            read(&[ask("r1", "elicitation"), ask("r2", "something_new")], 0).await;
+        assert!(
+            matches!(events[..], [DriverEvent::StdoutClosed]),
+            "{events:?}"
+        );
+        assert_eq!(answers[0]["response"]["request_id"], "r1");
+        assert_eq!(answers[0]["response"]["response"]["action"], "decline");
+        assert_eq!(answers[1]["response"]["request_id"], "r2");
+        assert_eq!(answers[1]["response"]["subtype"], "error");
+    }
+
+    #[tokio::test]
+    async fn a_background_agents_request_is_marked_and_can_be_taken_back() {
+        let ask = |agent: Value| {
+            json!({"type": "control_request", "request_id": "r1", "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash",
+                "input": {"command": "mkdir sub"}, "agent_id": agent}})
+        };
+        let cancel = json!({"type": "control_cancel_request", "request_id": "r1"});
+        let (events, _) = read(&[ask(json!("a02e90")), cancel, ask(json!(null))], 0).await;
+        let marked = |event: &DriverEvent| match event {
+            DriverEvent::ApprovalRequested { approval } => {
+                approval.request["openremote_from_subagent"] == true
+            }
+            other => panic!("not a request: {other:?}"),
+        };
+        assert!(marked(&events[0]));
+        assert!(
+            matches!(&events[1], DriverEvent::DecisionClosed { harness_ref } if harness_ref == "r1")
+        );
+        assert!(!marked(&events[2]));
     }
 
     /// The context readings among them.

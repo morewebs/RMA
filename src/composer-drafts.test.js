@@ -95,3 +95,18 @@ test('denied storage keeps in-memory drafts and notifies subscribers', () => {
   drafts.write('new', '')
   assert.equal(changes, 1)
 })
+
+test('words typed after a message while it was being sent stay, without the message', () => {
+  const drafts = createDraftStore(storage())
+  drafts.write('chat', 'fix the build')
+  const sent = drafts.snapshot('chat')
+  drafts.write('chat', 'fix the build and then the tests')
+  drafts.acknowledge('chat', sent)
+  assert.equal(drafts.read('chat'), 'and then the tests')
+  // A word made longer is another message.
+  drafts.write('chat', 'test')
+  const word = drafts.snapshot('chat')
+  drafts.write('chat', 'testing it now')
+  drafts.acknowledge('chat', word)
+  assert.equal(drafts.read('chat'), 'testing it now')
+})

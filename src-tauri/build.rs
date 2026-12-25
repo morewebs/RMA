@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "reveal_in_folder",
     "tray_prefs",
     "set_tray_prefs",
+    "set_working_chats",
     "window_prefs",
     "set_window_prefs",
     "chat_window_open",

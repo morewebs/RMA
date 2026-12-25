@@ -12,6 +12,7 @@ mod app_accounts;
 pub mod app_checks;
 pub mod app_settings;
 pub mod app_updates;
+mod awake;
 pub mod bots;
 pub mod browser;
 pub mod chat_context;

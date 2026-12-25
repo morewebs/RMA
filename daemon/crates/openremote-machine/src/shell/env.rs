@@ -20,6 +20,15 @@ pub(super) async fn for_command() -> Vars {
     finish(vars)
 }
 
+/// The PATH of the user's own terminal. `None` while their shell has not
+/// answered yet.
+pub async fn user_path() -> Option<OsString> {
+    #[cfg(windows)]
+    return Some(platform::search_path());
+    #[cfg(unix)]
+    return platform::login_path().await;
+}
+
 fn finish(mut vars: Vars) -> Vars {
     vars.retain(|name, _| !is_private(name));
     for (name, value) in QUIET {
@@ -239,6 +248,11 @@ mod platform {
     /// Reads the login environment ahead of the first command.
     pub fn prepare() {
         drop(LOGIN.current(read));
+    }
+
+    pub async fn login_path() -> Option<OsString> {
+        let login = LOGIN.vars(read).await?;
+        login.get(&OsString::from("PATH")).cloned()
     }
 
     pub async fn add_user(vars: &mut Vars) {

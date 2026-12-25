@@ -432,6 +432,8 @@ pub(super) struct SessionEntry {
     /// Serializes event sequences for this session across tasks.
     pub(super) order: Arc<AsyncMutex<()>>,
     pub(super) stopping: Arc<AtomicBool>,
+    /// Told when a stop ends the App: whoever waits for its answer gives up.
+    pub(super) leave: Arc<tokio::sync::Notify>,
     /// Held while a message is on its way to the App, so they keep order.
     pub(super) sending: Arc<AsyncMutex<()>>,
     /// Counts the sends called off, for the ones waiting their turn.
@@ -451,6 +453,9 @@ pub(super) struct ProcessBinding {
     pub(super) grant: Option<openremote_gateway::server::Grant>,
     pub(super) permission: Option<String>,
     pub(super) pending_steers: Option<super::Steered>,
+    /// The turn, and what its chat was last told about a model that does not
+    /// answer.
+    pub(super) retry_told: Option<(u64, String)>,
 }
 
 impl SessionEntry {
@@ -464,9 +469,11 @@ impl SessionEntry {
                 grant: None,
                 permission,
                 pending_steers: None,
+                retry_told: None,
             })),
             order: Arc::new(AsyncMutex::new(())),
             stopping: Arc::new(AtomicBool::new(false)),
+            leave: Arc::default(),
             sending: Arc::new(AsyncMutex::new(())),
             cancels: Arc::default(),
             hooking: Arc::new(StdMutex::new(None)),

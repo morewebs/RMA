@@ -1824,3 +1824,279 @@ async fn a_chat_keeps_the_account_it_has_in_its_app() {
     let both = ask("mine", Some("my-endpoint")).unwrap_err().to_string();
     assert!(both.contains("or a custom endpoint"), "{both}");
 }
+
+// ---- messages that could not go in ----
+
+/// Open a turn, as a message the user sent does.
+fn open_turn(supervisor: &Supervisor, id: &SessionId) -> u64 {
+    let turn = supervisor.with_store(|s| s.bump_turn(id)).expect("turn");
+    let working = EventPayload::SessionStatusChanged {
+        status: SessionStatus::Working,
+        reason: None,
+    };
+    supervisor
+        .emit_all(id, vec![working, EventPayload::TurnStarted { turn }])
+        .expect("open turn");
+    turn
+}
+
+fn settle_at(supervisor: &Supervisor, id: &SessionId, status: SessionStatus) {
+    let reason = None;
+    supervisor
+        .emit_all(
+            id,
+            vec![EventPayload::SessionStatusChanged { status, reason }],
+        )
+        .expect("status");
+}
+
+fn queued(text: &str) -> QueuedMessage {
+    QueuedMessage {
+        id: Uuid::new_v4().to_string(),
+        text: text.into(),
+        at: now_ms(),
+        origin: None,
+        images: Vec::new(),
+    }
+}
+
+fn waits_for_the_turn(turn: u64, text: &str) -> Steered {
+    Steered {
+        ticket: Uuid::new_v4(),
+        turn,
+        already_shown: false,
+        text: text.into(),
+        origin: None,
+        images: Vec::new(),
+        delivered: None,
+    }
+}
+
+fn queue_of(supervisor: &Supervisor, id: &SessionId) -> (Vec<String>, bool) {
+    let session = supervisor.session(id).expect("session");
+    let texts = session.queue.into_iter().map(|m| m.text).collect();
+    (texts, session.queue_paused)
+}
+
+/// What the chat says went wrong, in order.
+fn complaints(supervisor: &Supervisor, id: &SessionId) -> Vec<String> {
+    supervisor
+        .with_store(|s| s.events_after(id, None))
+        .expect("events")
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::DaemonError { message } => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An App that turns down a message in the middle of its work goes on
+/// working. The chat was marked as failed, and the next message then ended
+/// the work.
+#[tokio::test]
+async fn a_message_refused_mid_turn_leaves_the_turn_running() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = open_turn(&supervisor, &id);
+    // The stand-in's process ends by itself; from then on every write fails.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while supervisor.prompt(&id, "and the tests").await.is_ok() {
+        assert!(Instant::now() < deadline, "the stand-in never went away");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let session = supervisor.session(&id).expect("session");
+    assert_eq!(session.status, SessionStatus::Working);
+    assert_eq!(supervisor.current_turn(&id), turn);
+    assert_eq!(supervisor.current_turn_open(&id), Some(true));
+    let said = complaints(&supervisor, &id);
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+#[tokio::test]
+async fn a_message_queued_for_a_chat_that_is_down_is_held() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    supervisor.stop(&id).await.expect("stops");
+    supervisor.queue_add(&id, "go on").await.expect("queued");
+    assert_eq!(
+        queue_of(&supervisor, &id),
+        (vec!["go on".to_string()], true)
+    );
+}
+
+/// A picture that is gone cannot be sent. The message stays where it was, and
+/// the chat says why nothing happens.
+#[tokio::test]
+async fn a_queued_message_that_cannot_be_sent_stays_and_says_why() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    settle_at(&supervisor, &id, SessionStatus::Idle);
+    let mut message = queued("look at this");
+    message.images.push(ImageRef {
+        blob: "c".repeat(64),
+        mime: "image/png".into(),
+    });
+    supervisor
+        .emit_queue(&id, vec![message, queued("then this")], false)
+        .expect("queue");
+    let _ = supervisor.drain_queue(&id).await;
+    assert_eq!(
+        queue_of(&supervisor, &id),
+        (vec!["look at this".into(), "then this".into()], true)
+    );
+    let said = complaints(&supervisor, &id);
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+/// The queue lost its next message to a question that was still open: it was
+/// taken off the queue first and refused after.
+#[tokio::test]
+async fn an_open_question_keeps_the_queue_whole() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = open_turn(&supervisor, &id);
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::DecisionRequested {
+                decision: Decision {
+                    id: DecisionId::new(),
+                    session_id: id,
+                    turn: turn + 1,
+                    kind: openremote_core::DecisionKind::Question,
+                    state: DecisionState::Pending,
+                    harness_request: Value::Null,
+                    harness_ref: Some("cr-1".into()),
+                    tool_name: None,
+                    options: Vec::new(),
+                    created_at: now_ms(),
+                    answer: None,
+                },
+            }],
+        )
+        .expect("asked");
+    settle_at(&supervisor, &id, SessionStatus::Idle);
+    supervisor
+        .require_no_question(&id)
+        .expect_err("it still waits for an answer");
+    supervisor
+        .emit_queue(&id, vec![queued("go on")], false)
+        .expect("queue");
+    let _ = supervisor.drain_queue(&id).await;
+    assert_eq!(queue_of(&supervisor, &id).0, vec!["go on".to_string()]);
+}
+
+/// "Send now" ends the turn first. The message was kept in memory only, and
+/// went with the App when the App went first.
+#[tokio::test]
+async fn a_message_waiting_for_a_turn_to_stop_outlives_its_app() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = open_turn(&supervisor, &id);
+    supervisor
+        .emit_queue(&id, vec![queued("later")], false)
+        .expect("queue");
+    lock_recovering(&supervisor.steer_next).insert(id, waits_for_the_turn(turn, "now"));
+    supervisor
+        .settle_terminal_locked(&id, false)
+        .await
+        .expect("the App went away");
+    assert_eq!(
+        queue_of(&supervisor, &id),
+        (vec!["now".into(), "later".into()], true)
+    );
+}
+
+/// The same for a stop. What was left behind also refused every later
+/// message: one was "already waiting for this turn to stop".
+#[tokio::test]
+async fn a_stop_gives_back_the_message_that_waited_for_it() {
+    for force in [false, true] {
+        let (supervisor, id) = lifecycle_supervisor().await;
+        let turn = open_turn(&supervisor, &id);
+        lock_recovering(&supervisor.steer_next).insert(id, waits_for_the_turn(turn, "now"));
+        if force {
+            supervisor.force_stop(&id).await.expect("stops");
+        } else {
+            supervisor.stop(&id).await.expect("stops");
+        }
+        assert_eq!(
+            queue_of(&supervisor, &id),
+            (vec!["now".to_string()], true),
+            "force: {force}"
+        );
+        assert!(!lock_recovering(&supervisor.steer_next).contains_key(&id));
+    }
+}
+
+/// A call the App never answers holds its driver. A forced stop is for just
+/// that, and waited for it.
+#[tokio::test]
+async fn a_forced_stop_does_not_wait_for_a_call_that_hangs() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    open_turn(&supervisor, &id);
+    let entry = supervisor.entry(&id).await.expect("entry");
+    let _hangs = entry.driver.lock().await;
+    let stopped = tokio::time::timeout(Duration::from_secs(20), supervisor.force_stop(&id))
+        .await
+        .expect("the stop ends")
+        .expect("stops");
+    assert_eq!(stopped.status, SessionStatus::Stopped);
+}
+
+/// Git can take seconds to read a large project, and other chats' reads of it
+/// go first. The message shows in the chat meanwhile.
+#[tokio::test]
+async fn a_message_shows_before_git_has_read_the_project() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    settle_at(&supervisor, &id, SessionStatus::Idle);
+    let project = tempfile::tempdir().expect("project");
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(project.path())
+        .status()
+        .expect("git runs");
+    assert!(made.success());
+    let mut session = supervisor.session(&id).expect("session");
+    session.workspace = Some(project.path().to_path_buf());
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionUpdated { session }])
+        .expect("in the project");
+    let root = crate::git_place::place(project.path())
+        .expect("a Git project")
+        .root;
+    let lock = supervisor.repo_snapshot_lock(&root);
+    let _another_chat_reads = lock.lock().await;
+    let sender = Arc::clone(&supervisor);
+    let sending = tokio::spawn(async move { sender.prompt(&id, "hello").await });
+    let shown = || {
+        supervisor
+            .with_store(|s| s.events_after(&id, None))
+            .expect("events")
+            .iter()
+            .any(|e| e.kind() == "message.added")
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !shown() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(shown(), "the message waits for Git");
+    // Nor does it wait for that other chat for ever.
+    let _ = tokio::time::timeout(Duration::from_secs(20), sending)
+        .await
+        .expect("the message goes on");
+}
+
+/// An App that takes the interrupt and never says its turn is over must not
+/// keep the chat from ever sending again.
+#[tokio::test]
+async fn a_turn_that_never_ends_gives_the_waiting_message_back() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = open_turn(&supervisor, &id);
+    let waiting = waits_for_the_turn(turn, "now");
+    let ticket = waiting.ticket;
+    lock_recovering(&supervisor.steer_next).insert(id, waiting);
+    // One that waited earlier changes nothing for this one.
+    supervisor.turn_never_ended(&id, Uuid::new_v4()).await;
+    assert!(queue_of(&supervisor, &id).0.is_empty());
+    supervisor.turn_never_ended(&id, ticket).await;
+    assert_eq!(queue_of(&supervisor, &id), (vec!["now".to_string()], true));
+    assert!(!lock_recovering(&supervisor.steer_next).contains_key(&id));
+    assert_eq!(complaints(&supervisor, &id).len(), 1);
+}

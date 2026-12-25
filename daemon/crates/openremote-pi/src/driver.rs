@@ -897,6 +897,14 @@ impl Run {
                 self.on_assistant_end(frame)
             }
             "agent_settled" => self.settle(frame.get("aborted") == Some(&json!(true))),
+            "auto_retry_start" => vec![DriverEvent::Retrying {
+                reason: frame
+                    .get("errorMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("no message")
+                    .to_string(),
+                wait_ms: frame.get("delayMs").and_then(Value::as_u64),
+            }],
             "compaction_end" if frame.get("result").is_some_and(|r| !r.is_null()) => {
                 vec![DriverEvent::Compacted]
             }
@@ -979,21 +987,17 @@ impl Run {
             .and_then(Value::as_str)
             .unwrap_or("no message")
             .to_string();
-        let note = DriverEvent::Stderr {
-            line: format!("pi rejected the prompt: {why}"),
-        };
         if self.running {
-            vec![note]
+            vec![DriverEvent::Problem {
+                message: format!("Pi did not take the message you sent while it worked: {why}"),
+            }]
         } else {
-            vec![
-                note,
-                DriverEvent::TurnCompleted {
-                    subtype: "rejected".into(),
-                    coarse: TurnOutcome::Failed,
-                    is_error: true,
-                    error_message: Some(format!("Pi did not take the message: {why}")),
-                },
-            ]
+            vec![DriverEvent::TurnCompleted {
+                subtype: "rejected".into(),
+                coarse: TurnOutcome::Failed,
+                is_error: true,
+                error_message: Some(format!("Pi did not take the message: {why}")),
+            }]
         }
     }
 
@@ -1418,6 +1422,16 @@ mod tests {
     }
 
     #[test]
+    fn a_call_pi_tries_again_is_told() {
+        let events = Run::default().on_frame(&json!({"type": "auto_retry_start", "attempt": 1,
+            "maxAttempts": 3, "delayMs": 2000, "errorMessage": "529 overloaded"}));
+        assert!(matches!(
+            &events[..],
+            [DriverEvent::Retrying { reason, wait_ms: Some(2000) }] if reason == "529 overloaded"
+        ));
+    }
+
+    #[test]
     fn a_run_with_tools_ends_when_pi_settles_not_at_the_first_message() {
         // The documented shape of a run that uses a tool: one assistant
         // message asks for it (`toolUse`), the tool runs, a second message
@@ -1542,9 +1556,8 @@ mod tests {
         let refused = json!({"type": "response", "command": "prompt", "success": false,
                              "error": "No model selected"});
         let events = run.on_frame(&refused);
-        assert_eq!(kinds(&events), ["stderr", "turn_completed"]);
-        let DriverEvent::TurnCompleted { coarse, .. } = &events[1] else {
-            unreachable!()
+        let [DriverEvent::TurnCompleted { coarse, .. }] = events.as_slice() else {
+            panic!("{events:?}")
         };
         assert_eq!(*coarse, TurnOutcome::Failed);
 
@@ -1557,10 +1570,14 @@ mod tests {
         };
         assert_eq!(*coarse, TurnOutcome::Completed);
 
-        // During a run, a refusal is a steer that did not land: a note, and
-        // the run's own turn goes on.
+        // During a run, a refusal is a steer that did not land: the chat says
+        // so, and the run's own turn goes on.
         run.on_frame(&json!({"type": "agent_start"}));
-        assert_eq!(kinds(&run.on_frame(&refused)), ["stderr"]);
+        let events = run.on_frame(&refused);
+        assert!(
+            matches!(&events[..], [DriverEvent::Problem { message }] if message.contains("No model selected")),
+            "{events:?}"
+        );
         assert!(run.on_frame(&handled).is_empty());
         let started = json!({"type": "response", "command": "prompt", "success": true,
                              "data": {"disposition": "queued"}});

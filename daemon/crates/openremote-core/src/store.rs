@@ -43,8 +43,8 @@ use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
-    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Project, Receipt, ReceiptStatus,
-    Session, SessionStatus, TurnOutcome, TurnSnapshot,
+    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, Project, QueuedMessage,
+    Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
@@ -202,7 +202,17 @@ pub struct Store {
     /// Bytes of pure streaming deltas appended to `events.jsonl` since the
     /// last `state.json` rewrite.
     unsaved_delta_bytes: std::sync::atomic::AtomicUsize,
+    /// When a failed save of `state.json` is tried again (ms); 0 while the
+    /// file holds all it should.
+    save_again_at: std::sync::atomic::AtomicI64,
+    /// How many times each chat was rewound since the store opened. A chat's
+    /// sequence numbers are used again after a rewind, so whoever follows it
+    /// by number has to start over.
+    rewinds: BTreeMap<SessionId, u64>,
 }
+
+/// How long to wait before a failed save of `state.json` is tried again.
+const SAVE_AGAIN_MS: i64 = 2_000;
 
 /// The folder of one chat's own files under the store's: its events, and
 /// whatever else belongs to this device's copy of it. Deleting the chat
@@ -280,6 +290,8 @@ impl Store {
             connections,
             blobs,
             unsaved_delta_bytes: std::sync::atomic::AtomicUsize::new(0),
+            save_again_at: std::sync::atomic::AtomicI64::new(0),
+            rewinds: BTreeMap::new(),
         };
         let rekeyed = store.rekey_installed_plugins();
         let contributed = store.backfill_plugin_contributions();
@@ -287,7 +299,7 @@ impl Store {
         let discovered = store.discover_logs()?;
         let pruned = store.prune_receipts();
         let recovered_runs = store.reconcile_rule_runs();
-        let reconciled = store.reconcile_crashed()?;
+        let reconciled = store.reconcile_crashed()? | store.hold_stranded_queues()?;
         let connected = store.migrate_model_endpoints()?;
         let titled = store.backfill_titles();
         let had_this_machine = store.machines().iter().any(|m| m.this_machine);
@@ -416,6 +428,7 @@ impl Store {
             .filter(|s| s.status.is_alive() && self.executes_here(s))
             .map(|s| (s.id, s.status, s.executor.is_some()))
             .collect();
+        let mut cut_off = Vec::new();
         for (id, was, synced) in &crashed {
             let mid_turn = match was {
                 SessionStatus::Working => true,
@@ -436,8 +449,95 @@ impl Store {
                 session.updated_at = crate::now_ms();
             }
             self.forget_process(id);
+            if mid_turn {
+                cut_off.push(*id);
+            }
+        }
+        for worker in &cut_off {
+            self.tell_lead_of_cut_off(worker)?;
         }
         Ok(!crashed.is_empty())
+    }
+
+    /// The chat that started a worker waits for its report, and a worker cut
+    /// off by a crash sends none: say so in the lead's queue.
+    fn tell_lead_of_cut_off(&mut self, worker: &SessionId) -> Result<(), StoreError> {
+        let Some(session) = self.state.sessions.get(worker) else {
+            return Ok(());
+        };
+        let Some(lead) = session.parent.as_ref().map(|parent| parent.chat) else {
+            return Ok(());
+        };
+        let title = session
+            .title
+            .clone()
+            .unwrap_or_else(|| "Untitled chat".to_string());
+        let Some((mut queue, synced)) = self
+            .state
+            .sessions
+            .get(&lead)
+            .filter(|s| self.executes_here(s))
+            .map(|s| (s.queue.clone(), s.executor.is_some()))
+        else {
+            return Ok(());
+        };
+        queue.push(QueuedMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            text: format!(
+                "Report from your worker \"{title}\" (id {worker}): it was cut off before it finished, because RMA stopped. What it did until then is in its chat."
+            ),
+            at: crate::now_ms(),
+            origin: Some(Origin {
+                kind: "agent".into(),
+                chat: *worker,
+                title,
+                report: true,
+                note: false,
+                message: None,
+            }),
+            images: Vec::new(),
+        });
+        if synced {
+            self.append(
+                lead,
+                EventPayload::QueueChanged {
+                    queue,
+                    paused: true,
+                },
+            )?;
+        } else if let Some(session) = self.state.sessions.get_mut(&lead) {
+            session.queue = queue;
+            session.queue_paused = true;
+        }
+        Ok(())
+    }
+
+    /// Hold the queues of chats that are down. No turn will end and send them
+    /// on, and only a held queue offers the user to do it.
+    fn hold_stranded_queues(&mut self) -> Result<bool, StoreError> {
+        let stranded: Vec<(SessionId, Vec<QueuedMessage>, bool)> = self
+            .state
+            .sessions
+            .values()
+            .filter(|s| !s.queue.is_empty() && !s.queue_paused)
+            .filter(|s| !s.status.is_alive() && self.executes_here(s))
+            .map(|s| (s.id, s.queue.clone(), s.executor.is_some()))
+            .collect();
+        for (id, queue, synced) in &stranded {
+            if *synced {
+                let queue = queue.clone();
+                self.append(
+                    *id,
+                    EventPayload::QueueChanged {
+                        queue,
+                        paused: true,
+                    },
+                )?;
+            } else if let Some(session) = self.state.sessions.get_mut(id) {
+                session.queue_paused = true;
+            }
+        }
+        Ok(!stranded.is_empty())
     }
 
     /// A chat's App process is gone, and with it everything it held: nothing
@@ -1612,6 +1712,7 @@ impl Store {
         let log_dir = session_dir(&self.dir, session_id);
         fs::create_dir_all(&log_dir)?;
         crate::fsx::write_private(&log_dir.join("events.jsonl"), lines.as_bytes())?;
+        *self.rewinds.entry(*session_id).or_insert(0) += 1;
 
         let new_next_seq = kept.last().map_or(0, |e| e.seq + 1);
         self.state.next_seq.insert(*session_id, new_next_seq);
@@ -1814,22 +1915,28 @@ impl Store {
         let at = crate::now_ms();
         let mut lines = String::new();
         let mut events = Vec::with_capacity(payloads.len());
+        let mut next = self.state.next_seq.get(&session_id).copied().unwrap_or(0);
         for payload in payloads {
-            let seq = self.state.next_seq.entry(session_id).or_insert(0);
             let event = Event {
-                seq: *seq,
+                seq: next,
                 session_id,
                 at: Some(at),
                 actor_device_id: actor,
                 payload,
             };
-            *seq += 1;
+            next += 1;
             lines.push_str(
                 &serde_json::to_string(&event).map_err(|e| StoreError::BadState(e.to_string()))?,
             );
             lines.push('\n');
-            self.apply(&event)?;
             events.push(event);
+        }
+        // The log first: an event it does not hold did not happen, and its
+        // number goes to the next one.
+        self.write_log(&session_id, &lines)?;
+        self.state.next_seq.insert(session_id, next);
+        for event in &events {
+            self.apply(event)?;
         }
         let pure_deltas = events.iter().all(|event| {
             matches!(
@@ -1837,17 +1944,16 @@ impl Store {
                 EventPayload::MessageDelta { .. } | EventPayload::ReasoningDelta { .. }
             )
         });
-        self.write_log(&session_id, &lines)?;
         if pure_deltas {
             let buffered = self
                 .unsaved_delta_bytes
                 .fetch_add(lines.len(), std::sync::atomic::Ordering::Relaxed)
                 .saturating_add(lines.len());
             if buffered >= DELTA_PERSIST_THRESHOLD {
-                self.persist()?;
+                self.persist_after_log();
             }
         } else {
-            self.persist()?;
+            self.persist_after_log();
         }
         Ok(events)
     }
@@ -1887,6 +1993,7 @@ impl Store {
         }
         let mut head = self.state.next_seq.get(&session_id).copied().unwrap_or(0);
         let mut lines = String::new();
+        let mut known = Vec::new();
         let mut appended = 0;
         let mut gap = None;
         for value in events {
@@ -1920,7 +2027,7 @@ impl Store {
                         }
                         session.executor = Some(runner);
                     }
-                    self.apply(&event)?;
+                    known.push(event);
                 }
                 Err(_) if head == 0 => {
                     return Err(StoreError::BadState(
@@ -1935,7 +2042,11 @@ impl Store {
             appended += 1;
         }
         if appended > 0 {
+            self.write_log(&session_id, &lines)?;
             self.state.next_seq.insert(session_id, head);
+            for event in &known {
+                self.apply(event)?;
+            }
             // A copy never runs anything, so nothing is left to decide once
             // the chat isn't running any more.
             if self
@@ -1951,8 +2062,7 @@ impl Store {
                     }
                 }
             }
-            self.write_log(&session_id, &lines)?;
-            self.persist()?;
+            self.persist_after_log();
         }
         match gap {
             Some(got) if appended == 0 => Err(StoreError::Gap { have: head, got }),
@@ -2185,14 +2295,34 @@ impl Store {
             .create(true)
             .append(true)
             .open(log_dir.join("events.jsonl"))?;
-        log.write_all(lines.as_bytes())?;
+        let held = log.metadata()?.len();
         // The append reaches the disk before the state rewrite that
         // records it (persist fsyncs): otherwise power loss can leave
         // state's next_seq past what the log really holds, and a chat
         // whose log skips numbers wedges every peer pull on it forever.
         // One sync per batch, not per event.
-        log.sync_all()?;
+        let written = log
+            .write_all(lines.as_bytes())
+            .and_then(|()| log.sync_all());
+        if let Err(e) = written {
+            // A full disk can take half a line. Left there, it would spoil
+            // the next event too.
+            // Its own handle: one opened to append may not cut on Windows.
+            let cut = fs::OpenOptions::new()
+                .write(true)
+                .open(log_dir.join("events.jsonl"))
+                .and_then(|log| log.set_len(held));
+            if let Err(cut) = cut {
+                eprintln!("warning: half an event stays in the log of {session_id}: {cut}");
+            }
+            return Err(e.into());
+        }
         Ok(())
+    }
+
+    /// How many times this chat was rewound since the store opened.
+    pub fn rewinds(&self, session_id: &SessionId) -> u64 {
+        self.rewinds.get(session_id).copied().unwrap_or(0)
     }
 
     /// Events after a cursor. `None` replays from the beginning (a fresh
@@ -2398,12 +2528,44 @@ impl Store {
 
     /// State holds webhook keys, so only this user may read it.
     fn persist(&self) -> Result<(), StoreError> {
+        use std::sync::atomic::Ordering::Relaxed;
         let json = serde_json::to_string_pretty(&self.state)
             .map_err(|e| StoreError::BadState(e.to_string()))?;
-        crate::fsx::write_private(&self.dir.join("state.json"), json.as_bytes())?;
-        self.unsaved_delta_bytes
-            .store(0, std::sync::atomic::Ordering::Relaxed);
+        if let Err(e) = crate::fsx::write_private(&self.dir.join("state.json"), json.as_bytes()) {
+            self.save_again_at
+                .store(crate::now_ms() + SAVE_AGAIN_MS, Relaxed);
+            return Err(e.into());
+        }
+        self.unsaved_delta_bytes.store(0, Relaxed);
+        self.save_again_at.store(0, Relaxed);
         Ok(())
+    }
+
+    /// Save the state after events that are in their log already. A failure
+    /// takes nothing back: the events happened, whoever watches the chat has
+    /// to hear of them, and a start reads them from the log again. The save
+    /// is tried again later (`save_if_behind`), not at every event.
+    fn persist_after_log(&self) {
+        let again_at = self
+            .save_again_at
+            .load(std::sync::atomic::Ordering::Relaxed);
+        // Further away than the wait itself means that the clock was set back.
+        if (1..=SAVE_AGAIN_MS).contains(&(again_at - crate::now_ms())) {
+            return;
+        }
+        if let Err(e) = self.persist() {
+            eprintln!("warning: state.json was not saved and will be tried again: {e}");
+        }
+    }
+
+    /// Save the state again after a save that failed, once its time has come.
+    pub fn save_if_behind(&self) {
+        let again_at = self
+            .save_again_at
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if again_at != 0 {
+            self.persist_after_log();
+        }
     }
 }
 

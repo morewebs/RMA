@@ -67,7 +67,7 @@ export function notices(chat, rights, { confirmation, error } = {}) {
   return [
     error && { kind: 'error', text: error },
     chat.status === 'failed' && {
-      kind: 'failure', text: 'This chat stopped unexpectedly.', details: failureDetails(chat.lastError),
+      kind: 'failure', ...failure(chat.lastError),
     },
     rights.machine && { kind: 'machine', text: 'This device is not set up to run chats for your other devices.' },
     confirmation === 'sync' && rights.sync && {
@@ -77,6 +77,17 @@ export function notices(chat, rights, { confirmation, error } = {}) {
       kind: 'delete', text: 'Delete this chat on all your devices?', action: 'Delete everywhere', cancel: 'Keep chat',
     },
   ].filter(Boolean)
+}
+
+// The daemon's words for a chat that RMA itself cut off.
+const CUT_OFF = {
+  'RMA was closed while this chat was working. Send a message to go on.': null,
+  'daemon restart': 'RMA restarted while this chat was working. Send a message to go on.',
+}
+
+function failure(reason) {
+  if (Object.hasOwn(CUT_OFF, reason ?? '')) return { text: CUT_OFF[reason] ?? reason, details: '' }
+  return { text: 'This chat stopped unexpectedly.', details: failureDetails(reason) }
 }
 
 function failureDetails(reason) {

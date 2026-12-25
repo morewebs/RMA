@@ -627,6 +627,148 @@ async fn repeated_server_side_event_stream_closes_land_the_session_terminal() {
     assert_eq!(session.body["status"], "failed", "raw: {}", session.raw);
 }
 
+/// OpenCode goes on while nobody listens. What it said and did in that time,
+/// and that it finished, was lost: the chat stayed on Working for good.
+#[tokio::test]
+async fn a_turn_that_ends_between_two_connections_is_told_in_full() {
+    let (daemon, ws) = opencode_daemon(Some("missed-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-missed", "text": "keep going"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let said: Vec<_> = events
+        .iter()
+        .filter(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "assistant")
+        .map(|(_, p)| p["message"]["text"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(said, ["Looking.", "done: keep going"], "{}", dump(&events));
+    for once in ["tool.started", "tool.result", "turn.completed"] {
+        let count = events.iter().filter(|(_, p)| kind(p) == once).count();
+        assert_eq!(count, 1, "{once}:\n{}", dump(&events));
+    }
+    until_status(&daemon, &id, &["idle"]).await;
+}
+
+#[tokio::test]
+async fn a_request_made_between_two_connections_can_be_answered() {
+    let (daemon, ws) = opencode_daemon(Some("missed-ask-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-asked", "text": "run it"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "decision.requested", 1).await;
+    let decision = events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .map(|(_, p)| p["decision"]["id"].as_str().expect("id").to_string())
+        .expect("asked");
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "oc-answer", "choice": "once"})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    assert!(
+        events
+            .iter()
+            .any(|(_, p)| p["message"]["text"] == "once: run it"),
+        "{}",
+        dump(&events)
+    );
+}
+
+/// The model does not answer and OpenCode tries again and again. The chat
+/// said nothing of it and just looked busy.
+#[tokio::test]
+async fn a_chat_says_that_its_model_does_not_answer() {
+    let (daemon, ws) = opencode_daemon(Some("waits-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-waits", "text": "go"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let notes: Vec<_> = events
+        .iter()
+        .filter(|(_, p)| kind(p) == "note.added")
+        .map(|(_, p)| p["text"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        notes,
+        ["OpenCode got no answer from its model and is trying again: Rate limited, try 1"],
+        "told once for the three tries"
+    );
+}
+
+/// The agent's own run ends while its subagent works on. The chat called that
+/// the end, and everything after it came into a chat that looked finished.
+#[tokio::test]
+async fn a_chat_works_until_its_background_subagent_has_reported() {
+    let (daemon, ws) = opencode_daemon(Some("background-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-bg", "text": "hand it on"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let at =
+        |wanted: &dyn Fn(&serde_json::Value) -> bool| events.iter().position(|(_, p)| wanted(p));
+    let said = at(&|p| p["message"]["text"] == "The subagent is done.");
+    let ended = at(&|p| kind(p) == "turn.completed");
+    assert!(said.is_some() && said < ended, "{}", dump(&events));
+
+    // Stop reaches the subagent, and the run its report starts.
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-bg2", "text": "wait for it"})),
+    )
+    .await;
+    until_count(&daemon, &path, "tool.result", 2).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({"request_id": "oc-bg-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 2).await;
+    let last = events
+        .iter()
+        .rfind(|(_, p)| kind(p) == "turn.completed")
+        .expect("ended");
+    assert_eq!(last.1["coarse"], "interrupted", "{}", dump(&events));
+    until_status(&daemon, &id, &["idle"]).await;
+}
+
 #[tokio::test]
 async fn a_brief_event_stream_close_does_not_stop_the_open_turn() {
     let (daemon, ws) = opencode_daemon(Some("reconnect-once")).await;

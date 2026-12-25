@@ -109,6 +109,11 @@ pub enum DriverEvent {
     DecisionClosed {
         harness_ref: String,
     },
+    /// The agent took up work again by itself after its turn was over, for
+    /// one because a command it left in the background has ended (Claude
+    /// Code). Sent before the words and calls that follow; the end of this
+    /// work is a [`Self::TurnCompleted`] like any other.
+    WentOn,
     /// The turn boundary. `subtype` is the harness's own outcome string
     /// verbatim (claude `result.subtype`, codex `turn.status`, …); `coarse`
     /// is the grid-facing enum. `error_message` is the harness's own
@@ -133,6 +138,18 @@ pub enum DriverEvent {
     /// harness doesn't report money.
     TurnCost {
         cost_usd: f64,
+    },
+    /// Something the user has to know that the App said beside its stream, in
+    /// one sentence. The turn goes on.
+    Problem {
+        message: String,
+    },
+    /// The App's model did not answer, and the App tries again by itself.
+    /// `reason` is in its own words; `wait_ms` is how long until it does,
+    /// where it says. Nothing else happens in the chat meanwhile.
+    Retrying {
+        reason: String,
+        wait_ms: Option<u64>,
     },
     /// The harness compacted the conversation (claude's own
     /// `compact_boundary` marker, codex `thread/compacted`).

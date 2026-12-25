@@ -334,6 +334,23 @@ test('the workspace stream names the lists a frame says changed', async () => {
   }
 })
 
+test('a stream that is never answered closes, and says why', async () => {
+  // A request the daemon takes and never answers has no body to go quiet:
+  // the chat waited for it without end, and never dialed again.
+  const never = (_url, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+  })
+  const api = new DaemonApi('http://daemon', 'token', '', never)
+  const chat = await within(new Promise((resolve) => {
+    api.events('s1', { after: 7, idleMs: 20, onEvent: () => {}, onClose: (cursor, err) => resolve([cursor, err?.idle]) })
+  }), 1000, null)
+  assert.deepEqual(chat, [7, true])
+  const workspace = await within(new Promise((resolve) => {
+    api.workspaceStream({ idleMs: 20, onClose: (err) => resolve(err?.idle) })
+  }), 1000, null)
+  assert.equal(workspace, true)
+})
+
 test('stopping a stream on purpose still closes it quietly', async () => {
   // The other half of the same catch: the handle's own stop is an abort too,
   // and the caller that asked for it must not hear a close and re-dial.

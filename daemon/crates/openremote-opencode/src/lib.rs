@@ -12,12 +12,14 @@
 //! (`once | always | reject`; question answers as selected labels).
 
 pub mod account;
+mod background;
 pub mod catalog;
 pub mod commands;
 mod connection;
 pub mod driver;
 pub mod http;
 pub mod listen;
+mod missed;
 mod reader;
 pub mod resolve;
 

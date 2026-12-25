@@ -197,7 +197,9 @@ const files = (n) => (n <= 1 ? 'a file' : `${n} files`)
 /// (`approval`), did nothing: it is left out of what was done and counted on
 /// its own, "1 waiting for your decision" or "1 denied", never as stopped or
 /// failed. A group of nothing else says just that: "A command was denied".
-export function groupSentence(tools) {
+///
+/// While the turn goes on (`atWork`), a call without a result still runs.
+export function groupSentence(tools, atWork = false) {
   const order = []
   const groups = new Map()
   const done = tools.filter((tool) => !isHeld(tool))
@@ -240,9 +242,10 @@ export function groupSentence(tools) {
     text += ` and ${rest} more ${rest === 1 ? 'action' : 'actions'}`
   }
   const failed = done.filter((tool) => tool.state === 'failed').length
-  const stopped = done.filter((tool) => tool.result == null && tool.state !== 'failed').length
+  const open = done.filter((tool) => tool.result == null && tool.state !== 'failed').length
   if (failed) text += `, ${failed} failed`
-  if (stopped) text += `, ${stopped} stopped`
+  if (open && atWork) text += open === done.length ? ', still running' : `, ${open} still running`
+  else if (open) text += `, ${open} stopped`
   const denied = tools.filter((tool) => tool.approval === 'denied')
   const waiting = tools.filter((tool) => tool.approval === 'waiting')
   if (text) {

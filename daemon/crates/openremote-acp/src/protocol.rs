@@ -383,6 +383,12 @@ pub fn permission_selected_result(option_id: &str) -> Value {
     })
 }
 
+/// ACP `RequestPermissionResponse` payload when the turn it belongs to was
+/// cancelled.
+pub fn permission_cancelled_result() -> Value {
+    json!({ "outcome": { "outcome": "cancelled" } })
+}
+
 /// Parse the `result` object of `initialize`.
 pub fn parse_initialize_result(result: &Value) -> Result<AgentCapabilities, String> {
     let protocol_version = result

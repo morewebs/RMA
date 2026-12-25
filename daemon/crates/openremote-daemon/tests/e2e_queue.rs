@@ -194,6 +194,51 @@ async fn stop_runs_pending_steers_once_and_keeps_the_queue_paused() {
     assert_eq!(held["queue"][0]["text"], "later");
 }
 
+/// An App can take a while to start. What is queued meanwhile runs once it is
+/// up: no turn ends then to send it on.
+#[tokio::test]
+async fn a_message_queued_while_the_app_starts_runs_once_it_is_up() {
+    let daemon = start_daemon(&[("codex", fixture_agent())]).await;
+    let ws = workspace(Some("hold-start"));
+    let create = session(&daemon, "codex", &ws);
+    let queue = async {
+        let held = ws.path().join("fixture-start-held");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !held.is_file() {
+            assert!(std::time::Instant::now() < deadline, "no start was held");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let listed = call(&daemon, "GET", "/sessions", None).await.body;
+        let id = listed
+            .as_array()
+            .or_else(|| listed["sessions"].as_array())
+            .and_then(|chats| chats.first())
+            .and_then(|chat| chat["id"].as_str())
+            .unwrap_or_else(|| panic!("no chat listed: {listed}"))
+            .to_string();
+        let queued = post(
+            &daemon,
+            &format!("/sessions/{id}/queue"),
+            json!({"request_id": "q-start", "text": "are you up"}),
+        )
+        .await;
+        release(&ws);
+        queued
+    };
+    let (id, queued) = tokio::join!(create, queue);
+    let chat = &queued.body["result"];
+    assert_eq!(queue_len(chat), 1, "{}", queued.raw);
+    assert_ne!(chat["queue_paused"], true, "{}", queued.raw);
+    let path = format!("/sessions/{id}/events");
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        until_count(&daemon, &path, "turn.completed", 1),
+    )
+    .await
+    .expect("the queued message never ran");
+    assert_eq!(user_texts(&events), ["are you up"]);
+}
+
 #[tokio::test]
 async fn an_interrupt_holds_the_queue_until_resume() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
@@ -357,4 +402,52 @@ async fn steer_on_a_one_process_per_prompt_harness_interrupts_and_runs_next() {
         after.get("queue_paused").is_none() || after["queue_paused"] == false,
         "{after}"
     );
+}
+
+/// Quitting RMA ends every App. A chat that was at rest is only stopped, and
+/// one that was cut off says so in words the user understands.
+#[tokio::test]
+async fn a_quit_fails_only_the_chat_it_cuts_off() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let resting_ws = workspace(None);
+    let resting = session(&daemon, "claude", &resting_ws).await;
+    until_status(&daemon, &resting, &["idle"]).await;
+    let busy_ws = workspace(Some("hold"));
+    let created = post(
+        &daemon,
+        "/sessions",
+        json!({"request_id": "q-busy", "harness": "claude", "workspace": busy_ws.path()}),
+    )
+    .await;
+    let busy = created.body["id"].as_str().expect("session id").to_string();
+    post(
+        &daemon,
+        &format!("/sessions/{busy}/prompts"),
+        json!({"request_id": "q-busy-p", "text": "first"}),
+    )
+    .await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{busy}/events"),
+        &["tool.started"],
+    )
+    .await;
+
+    daemon.app().supervisor.shutdown_all().await;
+
+    let after = |id: String| {
+        let daemon = &daemon;
+        async move {
+            call(daemon, "GET", &format!("/sessions/{id}"), None)
+                .await
+                .body
+        }
+    };
+    let resting = after(resting).await;
+    assert_eq!(resting["status"], "stopped", "{resting}");
+    assert!(resting["last_error"].is_null(), "{resting}");
+    let busy = after(busy).await;
+    assert_eq!(busy["status"], "failed", "{busy}");
+    let why = busy["last_error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("RMA was closed while"), "{busy}");
 }

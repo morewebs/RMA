@@ -54,7 +54,7 @@ function ConnectedWebPushSection() {
       deviceLabel={cloud?.device?.name || browserDeviceName()}
       initialEnabled={initialEnabled}
       onSubscribe={async (payload) => {
-        const res = await api.call('POST', '/push/subscribe', payload)
+        const res = await api.call('POST', '/push/subscriptions', payload)
         if (res?.subscription?.id) subIdRef.current = res.subscription.id
       }}
       onUnsubscribe={async () => {

@@ -40,7 +40,7 @@ test('the browser tells the daemon on a pick or a picture, and a new chat on its
   assert.match(view, /addAttachment\(item, key\)\s*sharedWith\(key, tellDaemon\)/)
   const fresh = read('./NewChat.jsx')
   assert.match(fresh, /claimInserter\(attach, composerKey, inputRef\)/)
-  const made = fresh.indexOf('const created = await createChat(')
+  const made = fresh.indexOf('const created = await sendOnce(')
   const told = fresh.indexOf('chatMade(id, tellDaemon, composerKey)')
   assert.ok(made > 0 && told > made && told < fresh.indexOf('onOpen(id)', made), 'told once the chat exists, before it opens')
   const chat = read('./ChatView.jsx')

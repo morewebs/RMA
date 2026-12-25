@@ -12,7 +12,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use openremote_harness::paths::{home_dir, local_app_data, under, which};
+use openremote_harness::paths::{home_dir, local_app_data, npm_packages, under, which};
 
 /// Every OpenCode CLI on this machine, the one on PATH first. `override`
 /// wins (tests point it at the fixture).
@@ -34,6 +34,11 @@ pub fn installs(override_path: Option<&Path>) -> Vec<PathBuf> {
     let appdata = env::var_os("APPDATA").map(PathBuf::from);
     for path in candidates(cfg!(windows), home_dir().as_deref(), appdata.as_deref()) {
         push_unique(&mut found, path);
+    }
+    if cfg!(windows) {
+        for package in npm_packages("opencode-ai") {
+            push_unique(&mut found, under(&package, &["bin", "opencode.exe"]));
+        }
     }
     if let Some(exe) = desktop_cli(local_app_data().as_deref()) {
         push_unique(&mut found, exe);

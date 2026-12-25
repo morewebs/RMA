@@ -121,6 +121,7 @@ pub fn router(app: Arc<App>) -> Router {
         // Local workspace revision SSE stream so consoles react to changes
         // immediately and back off full-list REST polling.
         .route("/stream", get(workspace_stream))
+        .route("/chat-events", get(chat_events))
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",
@@ -817,6 +818,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
         .route("/harnesses/{id}/models", get(harness_models))
+        .route("/harnesses/check", post(check_harnesses))
         .route(
             "/harnesses/{id}/catalog/refresh",
             post(refresh_harness_catalog),
@@ -1062,6 +1064,7 @@ async fn capabilities(
     State(app): State<Arc<App>>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
+    app.supervisor.look_for_new_apps();
     let integration_level = app.supervisor.integration_level();
     let mut harnesses = json!(app.supervisor.harnesses());
     advertise_sign_in_methods(&mut harnesses, peer.is_none());
@@ -1079,6 +1082,13 @@ async fn capabilities(
         "plugins_rev": app.supervisor.plugins_rev(),
     }))
     .into_response()
+}
+
+/// Ask every App about itself again: the user signed in to one, or changed its
+/// setup, outside RMA. The answer is in the next `/capabilities`.
+async fn check_harnesses(State(app): State<Arc<App>>) -> StatusCode {
+    app.supervisor.check_apps().await;
+    StatusCode::NO_CONTENT
 }
 
 fn advertise_sign_in_methods(harnesses: &mut Value, allow_browser: bool) {
@@ -5028,17 +5038,24 @@ async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
     let Some(id) = SessionId::parse(&id) else {
         return error(StatusCode::NOT_FOUND, "no such chat");
     };
-    let synced = crate::supervisor::lock_recovering(&app.store)
+    let runner = crate::supervisor::lock_recovering(&app.store)
         .session(&id)
-        .map(|s| s.executor.is_some());
-    match synced {
+        .map(|s| s.executor);
+    let runner = match runner {
         Err(_) => return error(StatusCode::NOT_FOUND, "no such chat"),
-        Ok(false) => return error(StatusCode::CONFLICT, "only synced chats can be deleted"),
-        Ok(true) => {}
-    }
+        Ok(None) => return error(StatusCode::CONFLICT, "only synced chats can be deleted"),
+        Ok(Some(runner)) => runner,
+    };
     let Some(me) = app.cloud.device_id() else {
         return error(StatusCode::CONFLICT, "sign in to OpenRemote Cloud first");
     };
+    // The computer it runs on deletes it first: only that one can stop its App,
+    // and a delete it learns of later loses to the work done since.
+    if runner != me {
+        if let Some(refused) = crate::cloud_http::delete_there(&app, runner, id).await {
+            return refused;
+        }
+    }
     let stone = openremote_core::store::Tombstone {
         at: openremote_core::now_ms(),
         by: me,
@@ -6028,6 +6045,44 @@ async fn session_events(
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// The most chats one stream carries: more than a window can show.
+const CHATS_PER_STREAM: usize = 32;
+
+/// `GET /chat-events?watch=<id>:<seq>,<id>` - the events of several chats on
+/// one connection, each from its own cursor.
+async fn chat_events(
+    State(app): State<Arc<App>>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Response {
+    let Some(chats) = query.as_deref().and_then(watched_chats) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "watch must list chat ids, each with an optional :seq",
+        );
+    };
+    let stream = crate::app::chats_stream(&app, chats);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn watched_chats(query: &str) -> Option<Vec<(SessionId, Option<u64>)>> {
+    let list = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("watch="))?;
+    let chats = list
+        .split(',')
+        .map(|chat| match chat.split_once(':') {
+            Some((id, seq)) => Some((SessionId::parse(id)?, Some(seq.parse().ok()?))),
+            None => Some((SessionId::parse(chat)?, None)),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (chats.len() <= CHATS_PER_STREAM).then_some(chats)
 }
 
 /// The `after` cursor: absent (a fresh connect - full replay), a valid seq,

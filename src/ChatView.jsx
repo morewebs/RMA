@@ -24,7 +24,7 @@ import {
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
 import { railItems } from './state/reducer.js'
-import { railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
+import { groupsAtWork, railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
 import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -84,6 +84,7 @@ import { openChanges } from './ChangesModal.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
+import { sendOnce } from './send-again.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft } from './useComposerDraft.js'
@@ -244,6 +245,17 @@ function ChatWait({ label }) {
   )
 }
 
+/// Nearly every reply ends its turn within a moment. A line that came and went
+/// each time would be noise, so it waits until the reply clearly did not.
+function LaterWait({ label }) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const wait = setTimeout(() => setShown(true), 3000)
+    return () => clearTimeout(wait)
+  }, [])
+  return shown ? <ChatWait label={label} /> : null
+}
+
 function TraceToggle({ icon: Icon, open, onToggle, controls, children }) {
   const Caret = open ? CaretDown : CaretRight
   return (
@@ -315,13 +327,13 @@ function useSteadyWords(words, live) {
 /// A run of the agent's work: one line that says what it did (or, while it
 /// runs, what it is doing and for how long), opening to one row per step.
 // Work row for a turn. Named at module scope so the rail can render it.
-function WorkCluster({ items, active, chat }) {
+function WorkCluster({ items, active, atWork, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
   const id = useId()
   const mounted = useRef(Date.now())
   const tools = items.filter((item) => item.kind === 'tool')
-  const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools), active)
+  const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools, atWork), active)
   const since = items.find((item) => Number.isFinite(item.startedAt))?.startedAt ?? mounted.current
   return (
     <div className={`cv-node cv-work${active ? ' is-live' : ''}`}>
@@ -334,7 +346,7 @@ function WorkCluster({ items, active, chat }) {
       </button>
       <MotionFold open={open}>
         {open && <ol className="cv-steps" id={id}>
-          {items.map((item) => <WorkStepRow key={item.id} item={item} live={active} chat={chat} />)}
+          {items.map((item) => <WorkStepRow key={item.id} item={item} live={active || atWork} chat={chat} />)}
         </ol>}
       </MotionFold>
     </div>
@@ -684,7 +696,9 @@ export default function ChatView({
   const gitPlace = placeApi ? placeWords(placeOf(chat.workspace)) : null
   const blockedDevice = privacy ? 'The other device' : where
   const blocked = {
-    offline: `${blockedDevice} is offline - this copy is read-only until it is back`,
+    offline: `${blockedDevice} is offline. Read-only until it is back`,
+    'cut-off': 'This device is offline. Read-only until it is back',
+    unknown: 'Connecting to your Cloud',
     'not-machine': `${blockedDevice} can't run chats for your other devices yet - turn that on to continue here`,
     'signed-out': 'Sign in to Cloud to continue this chat',
     gone: `${blockedDevice} left your Cloud - this copy is read-only`,
@@ -930,6 +944,7 @@ export default function ChatView({
   const rail = railItems(chat)
   const quiet = workRail(rail)
   const activity = railActivity(quiet, chat.status, { reachable })
+  const atWork = groupsAtWork(quiet, chat.status, { reachable })
   // A worker's first message is the brief its lead gave it.
   const firstPrompt = rail.find((item) => item.kind === 'message' && item.role === 'user')
   const firstBrief = chat.parent ? firstPrompt?.id ?? null : null
@@ -1607,6 +1622,15 @@ export default function ChatView({
     }
   }
 
+  // `way` is 'prompt', 'queue', 'steer' or 'dismiss' (a steer that drops the
+  // open question).
+  const deliver = (way, { message, pointed, attachments }) =>
+    sendOnce(composerKey, [message.trim(), pointed, attachments], way, (by, requestId) => {
+      if (by === 'queue') return queueMessage(chat.id, message, pointed, attachments, { requestId })
+      if (by === 'prompt') return sendPrompt(chat.id, message, pointed, attachments, { requestId })
+      return steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: by === 'dismiss', requestId })
+    })
+
   const send = async () => {
     if (!canSend) return
     const btw = !paired ? parseBtwCommand(text) : null
@@ -1628,9 +1652,8 @@ export default function ChatView({
       if (message || attachments.length) {
         followLatest.current = true
         await resumeForSend()
-        if (delivery.send === 'queue') await queueMessage(chat.id, message, pointed, attachments)
-        else if (delivery.send === 'dismiss') await steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: true })
-        else await sendPrompt(chat.id, message, pointed, attachments)
+        const way = delivery.send === 'queue' || delivery.send === 'dismiss' ? delivery.send : 'prompt'
+        await deliver(way, { message, pointed, attachments })
       }
       clearSent(sent)
       clearSentDraft()
@@ -1854,7 +1877,7 @@ export default function ChatView({
     const clearSentDraft = captureDraft()
     try {
       const { message, pointed, attachments, sent } = await prepare()
-      if (message || attachments.length) await steerMessage(chat.id, message, pointed, attachments)
+      if (message || attachments.length) await deliver('steer', { message, pointed, attachments })
       clearSent(sent)
       clearSentDraft()
     } catch (err) {
@@ -1902,7 +1925,7 @@ export default function ChatView({
 
   const drawRailItem = (item) => {
     if (item.kind === 'work') {
-      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} chat={chat} />
+      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} atWork={atWork.has(item.id)} chat={chat} />
     }
     if (item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
       // A turn can report usage for more than one thought block.
@@ -2227,10 +2250,12 @@ export default function ChatView({
             followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32
           }}>
             <div className="cv-thread" ref={threadRef}>
-              {rail.length === 0 && !activity?.label && <p className="cv-node cv-note">The transcript will appear here.</p>}
+              {rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
+                {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
+              </p>}
               {quiet.map(renderRailItem)}
               {activity?.label && <ComponentBoundary key={activity.waitKey} label="Activity indicator" fallback={null}>
-                <ChatWait label={activity.label} />
+                {activity.later ? <LaterWait label={activity.label} /> : <ChatWait label={activity.label} />}
               </ComponentBoundary>}
             </div>
           </div>
