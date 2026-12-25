@@ -59,6 +59,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
   const [target, setTarget] = useState(() => embeddedAccount ? PRODUCTION : cloudTarget({
     search: window.location.search,
     env: window.__OPENREMOTE_CLOUD__,
+    hostname: window.location.hostname,
   }))
 
   useEffect(() => {
