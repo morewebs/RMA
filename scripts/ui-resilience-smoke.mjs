@@ -205,7 +205,7 @@ const server = await createServer({
         // The test replaces the component import, not its inputs.
         return "export default function ContextRing() { if (new URLSearchParams(location.search).has('composerFault')) { window.fixtureWidgetFailed = true; throw new Error('Fixture composer widget failed') }; return null }"
       }
-      if (id.endsWith('/NewChat.jsx')) {
+      if (id.endsWith('/src/NewChat.jsx')) {
         return source.replace('export default function NewChat(', 'function NewChat(') + `
           export default function FixtureChat(props) {
             if (location.hash === '#fixture-pane-crash') throw new Error('Fixture pane render failed')
