@@ -908,6 +908,18 @@ async fn revert_turn(
             rewound,
             removed_events,
         }) => {
+            // The chat got shorter without an event to say so: its last one
+            // again makes every open stream look.
+            if rewound {
+                if let Some(raw) = app
+                    .supervisor
+                    .turn_events(&session_id)
+                    .last()
+                    .and_then(|event| serde_json::to_string(event).ok())
+                {
+                    app.supervisor.announce(raw);
+                }
+            }
             let payload = json!({
                 "reverted": true,
                 "mode": body.mode,

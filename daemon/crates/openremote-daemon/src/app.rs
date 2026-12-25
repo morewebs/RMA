@@ -999,6 +999,14 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io:
             tokio::time::sleep(Duration::from_secs(2 * 60 * 60)).await;
         }
     });
+    // A save that failed is tried again even when no chat says anything.
+    let saver = Arc::clone(&app);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            crate::supervisor::lock_recovering(&saver.store).save_if_behind();
+        }
+    });
     let router = http::router(Arc::clone(&app));
     axum::serve(listener, router).await
 }
@@ -1055,16 +1063,18 @@ fn event_stream_every(
             });
         }
         let _watch = watch;
-        // The cursor: the highest seq the client already holds. `None` is a
-        // fresh connect - replay everything, then accept any live seq.
-        let mut last: Option<u64> = after;
-        let replay = {
-            let store = crate::supervisor::lock_recovering(&app.store);
-            store.events_after(&session_id, after).unwrap_or_default()
+        let mut place = Place {
+            next: after.map_or(0, |held| held.saturating_add(1)),
+            rewinds: 0,
+            unread: false,
         };
-        for event in replay {
-            last = Some(last.map_or(event.seq, |l| l.max(event.seq)));
-            if tx.send(sse_frame(&event)).await.is_err() {
+        let missed = {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            place.rewinds = store.rewinds(&session_id);
+            place.catch_up(&store, &session_id)
+        };
+        for frame in missed {
+            if tx.send(frame).await.is_err() {
                 return;
             }
         }
@@ -1089,21 +1099,37 @@ fn event_stream_every(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => LiveEvent::Closed,
                 }
             };
+            let mut frames = Vec::new();
             tokio::select! {
                 biased;
                 _ = keep_alive.tick() => {
-                    if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
-                        return;
+                    // Also the moment to look for an event nobody told this
+                    // stream about.
+                    let store = crate::supervisor::lock_recovering(&app.store);
+                    if place.behind(&store, &session_id) {
+                        frames = place.catch_up(&store, &session_id);
                     }
+                    frames.push(b": keep-alive\n\n".to_vec());
                 }
                 event = incoming => {
                     match event {
+                        // The usual case: the very next event, sent as it is.
+                        LiveEvent::ForSession(event) if event.seq == place.next && !place.unread => {
+                            place.next += 1;
+                            frames.push(sse_frame(&event));
+                        }
                         LiveEvent::ForSession(event) => {
-                            if last.is_none_or(|l| event.seq > l) {
-                                last = Some(event.seq);
-                                if tx.send(sse_frame(&event)).await.is_err() {
-                                    return;
-                                }
+                            // Two tasks can store an event each and tell the
+                            // streams in the other order, and a rewound chat
+                            // uses its numbers again. The store knows.
+                            let store = crate::supervisor::lock_recovering(&app.store);
+                            if event.seq > place.next || place.behind(&store, &session_id) {
+                                frames = place.catch_up(&store, &session_id);
+                            }
+                            // Not in the store: it is still news.
+                            if event.seq >= place.next && !place.unread {
+                                place.next = event.seq + 1;
+                                frames.push(sse_frame(&event));
                             }
                         }
                         LiveEvent::OtherSession => {
@@ -1113,28 +1139,75 @@ fn event_stream_every(
                         LiveEvent::Lagged => {
                             // The broadcast ring dropped frames: catch up from the
                             // store so nothing for this session is missed.
-                            let missed = {
-                                let store = crate::supervisor::lock_recovering(&app.store);
-                                store
-                                    .events_after(&session_id, last)
-                                    .unwrap_or_default()
-                            };
-                            for event in missed {
-                                if last.is_none_or(|l| event.seq > l) {
-                                    last = Some(event.seq);
-                                    if tx.send(sse_frame(&event)).await.is_err() {
-                                        return;
-                                    }
-                                }
-                            }
+                            let store = crate::supervisor::lock_recovering(&app.store);
+                            frames = place.catch_up(&store, &session_id);
                         }
                         LiveEvent::Closed => return,
                     }
                 }
             }
+            for frame in frames {
+                if tx.send(frame).await.is_err() {
+                    return;
+                }
+            }
         }
     });
     tokio_stream_from_channel(rx)
+}
+
+/// Tells the client that the chat was rewound: what it holds is gone, and the
+/// chat follows from its start. It carries no id, so it is no place to resume
+/// from. A console from before it ignores it, as it ignored the rewind.
+const REWOUND_FRAME: &[u8] = b"data: {\"type\":\"stream_rewound\"}\n\n";
+
+/// Where one stream is in its chat.
+struct Place {
+    /// The event the client needs next.
+    next: u64,
+    /// The chat's rewinds this client has heard of.
+    rewinds: u64,
+    /// The last look into the store failed: nothing newer may be sent before
+    /// what it would have found.
+    unread: bool,
+}
+
+impl Place {
+    /// Whether the store holds something this client was not sent.
+    fn behind(&self, store: &Store, id: &SessionId) -> bool {
+        self.unread || self.rewinds != store.rewinds(id) || store.head(id) > self.next
+    }
+
+    /// The frames that bring the client to the end of the chat: what it
+    /// misses, or the whole chat when it holds more than there is.
+    fn catch_up(&mut self, store: &Store, id: &SessionId) -> Vec<Vec<u8>> {
+        if store.session(id).is_err() {
+            return Vec::new();
+        }
+        let head = store.head(id);
+        let rewinds = store.rewinds(id);
+        let over = self.next > 0 && (self.rewinds != rewinds || self.next > head);
+        let from = if over { 0 } else { self.next };
+        let events = match store.events_after(id, from.checked_sub(1)) {
+            Ok(events) => events,
+            Err(e) => {
+                if !self.unread {
+                    eprintln!("warning: can't read the events of {id} and will try again: {e}");
+                }
+                self.unread = true;
+                return Vec::new();
+            }
+        };
+        self.unread = false;
+        self.rewinds = rewinds;
+        self.next = head;
+        let mut frames = Vec::with_capacity(events.len() + 1);
+        if over {
+            frames.push(REWOUND_FRAME.to_vec());
+        }
+        frames.extend(events.iter().map(sse_frame));
+        frames
+    }
 }
 
 fn sse_frame(event: &openremote_core::Event) -> Vec<u8> {
