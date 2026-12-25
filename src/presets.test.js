@@ -278,7 +278,11 @@ const CHAT_WORLD = {
       id: 'claude',
       name: 'Claude Code',
       available: true,
-      permission_modes: ['default', 'acceptEdits'],
+      permission_modes: [
+        { w: 'manual', l: 'Manual' },
+        { w: 'accept_edits', l: 'Accept edits' },
+        { w: 'bypass_permissions', l: 'Bypass permissions' },
+      ],
       fast_supported: true,
     },
   ],
@@ -295,7 +299,7 @@ test('a chat carries the six choices a preset holds', () => {
   assert.equal(plan.preset.harness, 'claude')
   assert.equal(plan.preset.model, 'opus')
   assert.equal(plan.preset.effort, 'high')
-  assert.equal(plan.preset.permission, 'acceptEdits')
+  assert.equal(plan.preset.permission, 'accept_edits', 'an older word becomes the word of today')
   assert.equal(plan.preset.projectId, 'proj-1')
   assert.equal(plan.preset.fast, true)
   assert.equal(plan.preset.default, false)
@@ -335,6 +339,8 @@ test('a field the chat cannot supply is left unset rather than guessed', () => {
   // An approval word the harness has dropped is not carried.
   const droppedWord = presetFromChat(chatOf({ permissionMode: 'anOldWord' }), CHAT_WORLD)
   assert.equal(droppedWord.preset.permission, null)
+  const bypass = presetFromChat(chatOf({ permissionMode: 'bypass_permissions' }), CHAT_WORLD)
+  assert.equal(bypass.preset.permission, 'bypass_permissions')
 
   // Fast only where the harness has a fast mode at all.
   const noFast = presetFromChat(chatOf({ fast: true }), {

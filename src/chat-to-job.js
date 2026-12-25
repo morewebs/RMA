@@ -22,6 +22,7 @@
 // quietly dropped.
 
 import { pickable } from './harness-manager.js'
+import { carriedPermissionWord } from './permission-modes.js'
 import { titleFrom } from './state/reducer.js'
 
 // A chat's first message is its task. A pasted file is not a prompt, so the
@@ -120,10 +121,8 @@ export function planJob(chat, context = {}) {
       ? thisMachine
       : null
 
-  // The permission word is the harness's own vocabulary and only means
-  // something while the harness still offers it.
-  const words = harnessRow.permission_modes ?? []
-  const permission = words.includes(chat.permissionMode) ? chat.permissionMode : null
+  // A permission only means something while the App still offers it.
+  const permission = carriedPermissionWord(harnessRow.permission_modes, chat.permissionMode)
 
   const shortened = task.length > TASK_CAP
   const needsProject = !workspace && projects.length > 0

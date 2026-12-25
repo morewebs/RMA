@@ -85,6 +85,12 @@ test('effort rides the model, and the approval word must still be listed', () =>
     chatSetup({ harness: 'codex', permission_mode: 'never' }, { harnesses: HARNESSES }).permission,
     'never',
   )
+  // A word from before the shared ones is the same permission.
+  const shared = [{ id: 'claude', available: true, permission_modes: [{ w: 'bypass_permissions', l: 'Bypass permissions' }] }]
+  assert.equal(
+    chatSetup({ harness: 'claude', permissionMode: 'bypassPermissions' }, { harnesses: shared }).permission,
+    'bypass_permissions',
+  )
 })
 
 test('a folder from another computer does not seed this one', () => {

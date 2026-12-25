@@ -232,6 +232,23 @@ export function resolvePermissionWord(rawModes, savedWord) {
   return items.find((item) => item.canonical === canonical)?.id ?? null
 }
 
+// The spellings Apps had for the shared modes before there were shared words.
+// Codex's `never` and Claude Code's `dontAsk` are not here: they ask nothing
+// and still refuse, which is less than Bypass allows.
+const SAME_MODE = { default: 'manual', acceptEdits: 'accept_edits', bypassPermissions: 'bypass_permissions' }
+
+/**
+ * A chat's permission, for something new that starts from its setup: a preset,
+ * an automation, another chat. The daemon carries it by the same rule
+ * (supervisor/permissions.rs), so it never comes out as more than was chosen.
+ */
+export function carriedPermissionWord(rawModes, word) {
+  const had = typeof word === 'string' ? word.trim() : ''
+  if (!had) return null
+  if ((rawModes ?? []).some((row) => rowWord(row) === had)) return had
+  return BY_ID.has(SAME_MODE[had] ?? had) ? resolvePermissionWord(rawModes, had) : null
+}
+
 /**
  * Human label for a permission word (or the harness's default permission when
  * unset), always translated into RMA's canonical names.
