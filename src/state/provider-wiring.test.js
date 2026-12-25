@@ -68,9 +68,10 @@ test('a frame of stream events is folded once, against one copy', () => {
   // A closed stream drops what the frame had not folded: the cursor still sits
   // at the last folded seq, so a later open asks for those events again.
   assert.match(between('stream.close = () => {', 'return stream'), /pendingRef\.current\.delete\(id\)/)
-  // A connection change cancels the pending fold and empties the queue.
+  // A connection change closes every stream, which empties the queue but for
+  // the console's own notes; with none of those, the pending fold is cancelled.
   assert.match(source, /frameRef\.current\(\)\s+frameRef\.current = null/)
-  assert.match(source, /pendingRef\.current\.clear\(\)/)
+  assert.match(source, /if \(frameRef\.current !== null && !pendingRef\.current\.size\)/)
 })
 test('the stream retry is mirrored for the screen and cleared three ways', () => {
   // The stream object owns the retry - its delay and its timer - and the state
@@ -84,7 +85,7 @@ test('the stream retry is mirrored for the screen and cleared three ways', () =>
     return source.slice(at, at + size)
   }
   assert.match(window('const apply = (event) => {', 400), /markReconnecting\(id, false\)/, 'an answer clears it')
-  const onClose = window('onClose: (_cursor, err) => {', 2400)
+  const onClose = window('onClose: (_cursor, err) => {', 3000)
   assert.match(onClose, /markReconnecting\(id, true\)/, 'a scheduled retry is shown')
   assert.match(onClose, /if \(sessionGone\(err\)\) \{[\s\S]{0,200}markReconnecting\(id, false\)/, 'a give-up is not shown as a retry')
   // A refusal no reconnect can fix stops the ladder too, and says why in the transcript

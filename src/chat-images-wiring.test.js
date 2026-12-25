@@ -83,9 +83,9 @@ test('sending refuses what the app cannot carry before anything runs, and says i
   const chat = read('ChatView.jsx')
   const prepare = chat.slice(chat.indexOf('const prepare = async'), chat.indexOf('const clearSent'))
   assert.ok(prepare.indexOf('outgoingOrThrow(') < prepare.indexOf('runCommand('), 'refused before any command runs')
-  assert.match(chat, /queueMessage\(chat\.id, message, pointed, attachments\)/)
-  assert.match(chat, /sendPrompt\(chat\.id, message, pointed, attachments\)/)
-  assert.match(chat, /steerMessage\(chat\.id, message, pointed, attachments\)/)
+  assert.match(chat, /queueMessage\(chat\.id, message, pointed, attachments, \{ requestId \}\)/)
+  assert.match(chat, /sendPrompt\(chat\.id, message, pointed, attachments, \{ requestId \}\)/)
+  assert.match(chat, /steerMessage\(chat\.id, message, pointed, attachments, \{/)
   for (const [start, next] of [['const send = async', 'const replyWithDraft'], ['const steerNow = async', "useShortcut('steer'"]]) {
     assert.match(chat.slice(chat.indexOf(start), chat.indexOf(next)), /setError\(errorCopy\(err\)\)/)
   }

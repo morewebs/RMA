@@ -61,7 +61,8 @@ test('the forms and New chat wait for a choice instead of going on without the a
   const newchat = read('NewChat.jsx')
   assert.match(newchat, /const accountsBlocked = Boolean\(accountLost\)/)
   assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)
-  assert.doesNotMatch(newchat, /&& !needsSignIn/, 'an App with a key of its own reads as signed out, and still works')
+  const canSend = newchat.slice(newchat.indexOf('const canSend ='), newchat.indexOf('const sendWhy ='))
+  assert.doesNotMatch(canSend, /needsSignIn|looksSignedOut/, 'an App with a key of its own reads as signed out, and still works')
   assert.match(newchat, /holdsAccountSlot \? \(\s*<div className="nc-account-slot">\s*\{appAccountPicker\}/)
 })
 
