@@ -129,7 +129,6 @@ impl Driver {
         resolution: &Resolution,
         mut opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
-        opts.refuse_account()?;
         let connection = opts
             .endpoint
             .as_ref()
@@ -159,8 +158,12 @@ impl Driver {
         };
         command.env_remove(crate::connection::SETUP_ENV);
         connection.set_env(&mut command);
+        if let Some(account) = &opts.account {
+            account.apply(&mut command);
+        }
         command
             .args(&prefix)
+            .args(opts.account.iter().flat_map(|account| &account.args))
             .args(&connection.args)
             .args(&args)
             .current_dir(&opts.cwd)

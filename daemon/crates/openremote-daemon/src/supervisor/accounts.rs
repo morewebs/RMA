@@ -62,6 +62,38 @@ impl Supervisor {
             .any(|login| login.conflicts_with(method))
     }
 
+    /// Codex's browser sign-in and Pi's both return to port 1455 on this
+    /// machine. One is refused while the other runs. Called with the account
+    /// mutations lock held.
+    pub(super) fn callback_port_free(&self, app: &str) -> Result<(), SupervisorError> {
+        self.no_sign_in_on_port(app, &lock_recovering(&self.app_signins))
+    }
+
+    fn no_sign_in_on_port(
+        &self,
+        app: &str,
+        signins: &HashMap<String, AccountLogin>,
+    ) -> Result<(), SupervisorError> {
+        let (other, name) = if app == "pi" {
+            ("codex", "Codex")
+        } else {
+            ("pi", "Pi Agent")
+        };
+        let holds = |view: &SignInView| {
+            view.running && (other == "pi" || view.method == Some(CodexSignInMethod::BrowserOauth))
+        };
+        let taken = self.sign_in_view(other).as_ref().is_some_and(holds)
+            || signins
+                .values()
+                .any(|login| login.app == other && holds(&login.run.view()));
+        if taken {
+            return Err(SupervisorError::Conflict(format!(
+                "Finish or stop the {name} sign-in on this machine first."
+            )));
+        }
+        Ok(())
+    }
+
     /// The App's accounts, when the App can have them here.
     fn accounts_of(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
         let app = apps::adapter(harness).ok_or_else(|| {
@@ -585,6 +617,9 @@ impl Supervisor {
                 ));
             }
             login => {
+                if matches!(login, Login::PiChatGpt) {
+                    self.no_sign_in_on_port("pi", &signins)?;
+                }
                 let started = self.start_relayed_sign_in(&accounts, id, request_id, login)?;
                 let initial = started.view(allow_browser);
                 signins.insert(id.into(), started);
@@ -600,6 +635,9 @@ impl Supervisor {
                 "finish the other Codex sign-in on this machine before using browser sign-in"
                     .into(),
             ));
+        }
+        if method == CodexSignInMethod::BrowserOauth {
+            self.no_sign_in_on_port("codex", &signins)?;
         }
         if method == CodexSignInMethod::ChatgptPlan {
             if !allow_browser {
@@ -976,6 +1014,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn pi_and_codex_do_not_share_their_callback_port() {
+        let (_dir, supervisor) = machine("pi");
+        let login = |app: &str, method, running| {
+            let run = SignInRun::chatgpt_plan(String::new());
+            {
+                let mut state = run.state.lock().unwrap();
+                state.method = method;
+                state.running = running;
+            }
+            AccountLogin {
+                app: app.into(),
+                id: "run".into(),
+                request_id: "request".into(),
+                pastes: false,
+                run,
+            }
+        };
+        let browser = Some(CodexSignInMethod::BrowserOauth);
+        let device = Some(CodexSignInMethod::DeviceCode);
+        for (app, held, free) in [
+            ("pi", login("codex", browser, true), false),
+            ("pi", login("codex", device, true), true),
+            ("pi", login("codex", browser, false), true),
+            ("codex", login("pi", None, true), false),
+            ("codex", login("pi", None, false), true),
+            ("codex", login("grok", None, true), true),
+        ] {
+            let mut signins = lock_recovering(&supervisor.app_signins);
+            signins.clear();
+            signins.insert("one".into(), held);
+            drop(signins);
+            assert_eq!(supervisor.callback_port_free(app).is_ok(), free, "{app}");
+        }
+        lock_recovering(&supervisor.app_signins).clear();
+        let run = login("codex", browser, true).run;
+        lock_recovering(&supervisor.signins).insert("codex".into(), run);
+        assert!(refusal(supervisor.callback_port_free("pi")).contains("Codex sign-in"));
     }
 
     #[tokio::test]

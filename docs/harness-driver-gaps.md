@@ -15,7 +15,7 @@ plugin driver seam.
 
 | Item | Now |
 |---|---|
-| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex and Grok read it. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch, with no other switch. An adapter can ask the App who is signed in (`status`) and have it sign out (`sign_out`), through the App's own program (`app_accounts/program.rs`), which also covers ACP Apps and Freehand in WSL. |
+| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex, Grok and Pi read it. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch, with no other switch. An adapter can ask the App who is signed in (`status`) and have it sign out (`sign_out`), through the App's own program (`app_accounts/program.rs`), which also covers ACP Apps and Freehand in WSL. |
 
 ---
 

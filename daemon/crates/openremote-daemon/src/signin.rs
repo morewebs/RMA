@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -26,6 +27,9 @@ const PI_SCOPE: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const PI_CALLBACK_ADDR: &str = "127.0.0.1:1455";
 const PI_CALLBACK_PATH: &str = "/auth/callback";
+/// Whose login an added Pi account's `auth.json` holds, which that file does
+/// not say: `iss`, `sub` and the `clientId` they signed in with.
+pub(crate) const PI_IDENTITY_FILE: &str = "rma-identity.json";
 
 /// (harness id, login argv) - each CLI's own words, verbatim.
 const LOGINS: &[(&str, &[&str])] = &[
@@ -737,6 +741,36 @@ struct PiOAuthCallback {
     client_id: Option<String>,
 }
 
+/// The ID token an added account's sign-in got, and what it must match.
+struct PiIdToken {
+    jwt: String,
+    client_id: String,
+    nonce: String,
+    access: String,
+}
+
+/// The issuer and the subject of an ID token that is what it should be.
+type Verified = Pin<Box<dyn Future<Output = Result<(String, String), String>> + Send>>;
+type PiVerify = Box<dyn FnOnce(PiIdToken) -> Verified + Send>;
+
+fn verify_pi_id_token(token: PiIdToken) -> Verified {
+    Box::pin(async move {
+        crate::siwc::verified_subject(&token.jwt, &token.client_id, &token.nonce, &token.access)
+            .await
+            .map_err(|_| "Couldn't verify who signed in with ChatGPT. Try again.".to_string())
+    })
+}
+
+struct PiLogin<'a> {
+    authorize_base: &'a str,
+    token_url: &'a str,
+    bind_addr: SocketAddr,
+    agent_dir: PathBuf,
+    timeout: Duration,
+    /// Set for an added account, which must know whose login it is.
+    verify: Option<PiVerify>,
+}
+
 /// Start Pi Agent's native ChatGPT OAuth PKCE flow (`openai-chatgpt`),
 /// writing credentials cleanly into `~/.pi/agent/auth.json`.
 pub async fn spawn_pi_chatgpt_login<F, Fut>(
@@ -772,11 +806,14 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     pi_chatgpt_login(
-        authorize_base,
-        token_url,
-        bind_addr,
-        agent_dir,
-        timeout_dur,
+        PiLogin {
+            authorize_base,
+            token_url,
+            bind_addr,
+            agent_dir,
+            timeout: timeout_dur,
+            verify: None,
+        },
         move |run, result| {
             let ok = result.is_ok();
             {
@@ -805,36 +842,59 @@ pub fn spawn_pi_account_login(
     home: PathBuf,
     finish: impl FnOnce(Result<(), String>) -> Result<(), String> + Send + 'static,
 ) -> Result<std::sync::Arc<SignInRun>, String> {
-    pi_chatgpt_login(
-        PI_AUTHORIZE_URL,
-        PI_TOKEN_URL,
-        PI_CALLBACK_ADDR.parse().expect("valid callback addr"),
-        home,
-        TIMEOUT,
-        move |run, result| {
-            let result = result.map_err(|error| match error.as_str() {
-                "stopped" => "Sign-in cancelled.".into(),
-                _ => error,
-            });
-            run.finish_account("Pi Agent", finish(result));
-            std::future::ready(())
+    pi_account_login(
+        PiLogin {
+            authorize_base: PI_AUTHORIZE_URL,
+            token_url: PI_TOKEN_URL,
+            bind_addr: PI_CALLBACK_ADDR.parse().expect("valid callback addr"),
+            agent_dir: home,
+            timeout: TIMEOUT,
+            verify: Some(Box::new(verify_pi_id_token)),
         },
+        finish,
     )
 }
 
+fn pi_account_login(
+    login: PiLogin<'_>,
+    finish: impl FnOnce(Result<(), String>) -> Result<(), String> + Send + 'static,
+) -> Result<std::sync::Arc<SignInRun>, String> {
+    pi_chatgpt_login(login, move |run, result| {
+        let result = result.map_err(|error| match error.as_str() {
+            "stopped" => "Sign-in cancelled.".into(),
+            _ => error,
+        });
+        run.finish_account("Pi Agent", finish(result));
+        std::future::ready(())
+    })
+}
+
 fn pi_chatgpt_login<F, Fut>(
-    authorize_base: &str,
-    token_url: &str,
-    bind_addr: SocketAddr,
-    agent_dir: PathBuf,
-    timeout_dur: Duration,
+    login: PiLogin<'_>,
     settle: F,
 ) -> Result<std::sync::Arc<SignInRun>, String>
 where
     F: FnOnce(std::sync::Arc<SignInRun>, Result<(), String>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let device_id = ensure_pi_device_id(&agent_dir);
+    let PiLogin {
+        authorize_base,
+        token_url,
+        bind_addr,
+        agent_dir,
+        timeout,
+        verify,
+    } = login;
+    let account = verify.is_some();
+    // It names this installation, whoever signs in, so an account takes the
+    // person's own and leaves its folder without settings.
+    let device_id = if account {
+        openremote_pi::config::agent_dir()
+            .and_then(|own| pi_device_id(&own))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    } else {
+        ensure_pi_device_id(&agent_dir)
+    };
     let verifier = random_base64url(32)?;
     let state_token = random_base64url(16)?;
     let nonce = random_base64url(16)?;
@@ -949,7 +1009,7 @@ where
     let run_task = std::sync::Arc::clone(&run);
     let token_url = token_url.to_string();
     tokio::spawn(async move {
-        let deadline = tokio::time::sleep(timeout_dur);
+        let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline);
 
         let result: Result<(), String> = 'wait: loop {
@@ -975,8 +1035,7 @@ where
                                 }
                                 continue;
                             }
-                            let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
-                            (cb.code, issued_client)
+                            (cb.code, cb.client_id)
                         }
                         Err(err) => break 'wait Err(err),
                     }
@@ -984,17 +1043,19 @@ where
                 Some(line) = stdin_rx.recv() => {
                     match parse_redirect_input(&line) {
                         Ok(cb) => {
-                            if let Some(given_state) = cb.state.as_deref() {
-                                if given_state != state_token {
-                                    let mut s = run_task.state.lock().expect("signin state lock");
-                                    if s.lines.len() < 200 {
-                                        s.lines.push("State mismatch on pasted redirect URL. Check the URL and try again.".to_string());
-                                    }
-                                    continue;
+                            // An account takes only the whole address.
+                            let matches = cb
+                                .state
+                                .as_deref()
+                                .map_or(!account, |given| given == state_token);
+                            if !matches {
+                                let mut s = run_task.state.lock().expect("signin state lock");
+                                if s.lines.len() < 200 {
+                                    s.lines.push("State mismatch on pasted redirect URL. Check the URL and try again.".to_string());
                                 }
+                                continue;
                             }
-                            let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
-                            (cb.code, issued_client)
+                            (cb.code, cb.client_id)
                         }
                         Err(msg) => {
                             let mut s = run_task.state.lock().expect("signin state lock");
@@ -1006,15 +1067,41 @@ where
                     }
                 }
             };
-            let exchange =
-                exchange_pi_token(&token_url, &code, &verifier, &redirect_uri, &issued_client);
+            let client_id = match issued_client {
+                Some(id) if !account || crate::siwc::valid_client_id(&id) => id,
+                None if !account => PI_DYNAMIC_CLIENT_ID.to_string(),
+                _ => {
+                    break 'wait Err(
+                        "ChatGPT did not register Pi Agent for this account. Try again.".into(),
+                    );
+                }
+            };
+            let login = async {
+                let (entry, id_token) =
+                    exchange_pi_token(&token_url, &code, &verifier, &redirect_uri, &client_id)
+                        .await?;
+                let Some(verify) = verify else {
+                    return Ok::<_, String>((entry, None));
+                };
+                let identity = pi_identity(&entry, id_token, client_id, nonce, verify).await?;
+                Ok((entry, Some(identity)))
+            };
             let result = tokio::select! {
                 biased;
                 _ = run_task.stopped() => Err("stopped".to_string()),
                 _ = &mut deadline => Err("login timed out after ten minutes".to_string()),
-                entry = exchange => entry,
+                login = login => login,
             };
-            break 'wait result.and_then(|entry| save_pi_openai_auth(&agent_dir, entry));
+            break 'wait result.and_then(|(entry, identity)| {
+                if let Some(identity) = identity {
+                    write_private(
+                        &agent_dir.join(PI_IDENTITY_FILE),
+                        identity.to_string().as_bytes(),
+                    )
+                    .map_err(|_| "Couldn't save the Pi Agent sign-in.".to_string())?;
+                }
+                save_pi_openai_auth(&agent_dir, entry)
+            });
         };
 
         if let Some(tx) = callback_server {
@@ -1162,18 +1249,47 @@ fn parse_redirect_input(input: &str) -> Result<PiOAuthCallback, String> {
     })
 }
 
+/// Checks an added account's new login, and says whose it is.
+async fn pi_identity(
+    entry: &serde_json::Value,
+    id_token: Option<String>,
+    client_id: String,
+    nonce: String,
+    verify: PiVerify,
+) -> Result<serde_json::Value, String> {
+    let direct = serde_json::Value::from(crate::siwc::DIRECT_SCOPE);
+    if !entry["scopes"]
+        .as_array()
+        .is_some_and(|scopes| scopes.contains(&direct))
+    {
+        return Err(
+            "ChatGPT didn't let Pi Agent use this plan. Sign in again and allow it.".into(),
+        );
+    }
+    let token = PiIdToken {
+        jwt: id_token.ok_or("ChatGPT didn't say who signed in. Try again.")?,
+        client_id: client_id.clone(),
+        nonce,
+        access: entry["access"].as_str().unwrap_or_default().to_owned(),
+    };
+    let (iss, sub) = verify(token).await?;
+    Ok(serde_json::json!({ "iss": iss, "sub": sub, "clientId": client_id }))
+}
+
+fn pi_device_id(agent_dir: &Path) -> Option<String> {
+    let bytes = std::fs::read(agent_dir.join("settings.json")).ok()?;
+    let settings: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let id = settings["deviceId"].as_str()?.trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
 fn ensure_pi_device_id(agent_dir: &Path) -> String {
+    if let Some(known) = pi_device_id(agent_dir) {
+        return known;
+    }
     let settings_path = agent_dir.join("settings.json");
     if let Ok(bytes) = std::fs::read(&settings_path) {
         if let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-            if let Some(existing) = doc
-                .get("deviceId")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                return existing.to_string();
-            }
             let generated = uuid::Uuid::new_v4().to_string();
             if let Some(obj) = doc.as_object_mut() {
                 obj.insert(
@@ -1203,7 +1319,7 @@ async fn exchange_pi_token(
     verifier: &str,
     redirect_uri: &str,
     client_id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<(serde_json::Value, Option<String>), String> {
     let body = [
         ("grant_type", "authorization_code"),
         ("client_id", client_id),
@@ -1269,14 +1385,16 @@ async fn exchange_pi_token(
         .map(|s| s.split_whitespace().map(String::from).collect())
         .unwrap_or_else(|| PI_SCOPE.split_whitespace().map(String::from).collect());
 
-    Ok(serde_json::json!({
+    let id_token = payload["id_token"].as_str().map(str::to_owned);
+    let entry = serde_json::json!({
         "type": "oauth",
         "access": access,
         "refresh": refresh,
         "expires": expires,
         "clientId": client_id,
         "scopes": scopes,
-    }))
+    });
+    Ok((entry, id_token))
 }
 
 fn save_pi_openai_auth(agent_dir: &Path, entry: serde_json::Value) -> Result<(), String> {
@@ -1763,6 +1881,100 @@ mod tests {
         }
         assert_eq!(run.view().done.expect("done").text, "stopped");
         assert!(!dir.path().join("auth.json").exists());
+    }
+
+    /// What a made-up ChatGPT gives for a code.
+    async fn token_server(answer: serde_json::Value) -> String {
+        let router = axum::Router::new().route(
+            "/oauth/token",
+            axum::routing::post(move || async move { axum::Json(answer) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://{address}/oauth/token")
+    }
+
+    /// Signs an account in at `home`, the way back from the page being
+    /// `returned` with the state added.
+    async fn pi_account(home: &Path, scope: &str, returned: &str) -> SignInDone {
+        let token_url = token_server(serde_json::json!({
+            "access_token": "access",
+            "refresh_token": "refresh",
+            "id_token": "made-up",
+            "scope": scope,
+        }))
+        .await;
+        let nonce = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let expected = nonce.clone();
+        let verify: PiVerify = Box::new(move |token: PiIdToken| {
+            Box::pin(async move {
+                assert_eq!(token.jwt, "made-up");
+                assert_eq!(token.client_id, "issued");
+                assert_eq!(token.access, "access");
+                assert_eq!(token.nonce, *expected.lock().unwrap());
+                Ok(("https://issuer.test".to_string(), "person".to_string()))
+            })
+        });
+        let run = pi_account_login(
+            PiLogin {
+                authorize_base: "https://auth.example.test/authorize",
+                token_url: &token_url,
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                agent_dir: home.to_path_buf(),
+                timeout: Duration::from_secs(10),
+                verify: Some(verify),
+            },
+            |result| result,
+        )
+        .unwrap();
+        let lines = run.view().lines;
+        let page = lines.iter().find(|line| line.contains('?')).unwrap();
+        let asked = parse_query_pairs(page.split_once('?').unwrap().1);
+        *nonce.lock().unwrap() = asked["nonce"].clone();
+        // Without its state, a pasted code is not taken for an account.
+        run.feed("code=stray&client_id=issued").unwrap();
+        run.feed(&format!("{returned}&state={}", asked["state"]))
+            .unwrap();
+        for _ in 0..200 {
+            if !run.view().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        run.view().done.expect("the sign-in settles")
+    }
+
+    #[tokio::test]
+    async fn an_added_pi_account_knows_whose_login_it_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = pi_account(dir.path(), PI_SCOPE, "code=made-up&client_id=issued").await;
+        assert!(done.ok, "{}", done.text);
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(dir.path().join(name)).unwrap()).unwrap()
+        };
+        assert_eq!(
+            read(PI_IDENTITY_FILE),
+            serde_json::json!({"iss": "https://issuer.test", "sub": "person", "clientId": "issued"})
+        );
+        assert_eq!(read("auth.json")["openai"]["clientId"], "issued");
+        assert!(!dir.path().join("settings.json").exists());
+    }
+
+    #[tokio::test]
+    async fn an_added_pi_account_saves_nothing_it_cannot_vouch_for() {
+        for (scope, returned) in [
+            (PI_SCOPE, "code=made-up"),
+            (PI_SCOPE, "code=made-up&client_id=dynamic_agent_client"),
+            ("openid profile", "code=made-up&client_id=issued"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let done = pi_account(dir.path(), scope, returned).await;
+            assert!(!done.ok, "{returned}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
     }
 
     /// An App's last words can still be in the pipe when it is gone.

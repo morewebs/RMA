@@ -1223,7 +1223,7 @@ fn parse_version(text: &str) -> Option<String> {
 }
 
 /// Lexicographic `d.d.d` compare, shorter versions padded with zeros.
-fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
+pub(crate) fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
     let parts: Vec<u64> = version
         .split('.')
         .map(|p| p.parse::<u64>().unwrap_or(0))
@@ -1719,7 +1719,6 @@ mod tests {
         };
         for backend in [
             Backend::Claude(gone.clone()),
-            Backend::Pi(gone.clone()),
             Backend::Opencode(gone.clone()),
             Backend::Agy(gone.clone()),
             Backend::Acp(Box::new(acp)),
@@ -1775,6 +1774,10 @@ mod tests {
         let grok = row("grok", "2.0.0").0.app_accounts.unwrap();
         assert!(grok.supported && grok.usage && grok.identity_checked);
         assert_eq!(grok.sign_in, AccountSignIn::OwnPage);
+
+        assert!(row("pi", "0.99.0").0.app_accounts.unwrap().supported);
+        let pi = row("pi", "0.98.9").0.app_accounts.unwrap();
+        assert!(pi.reason.unwrap().contains("Update Pi Agent"));
 
         // Codex answers for itself, not by its version.
         let (codex, answer) = row("codex", "9.9.9");

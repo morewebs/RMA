@@ -17,6 +17,8 @@ mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod grok;
+mod pi;
+mod provider_env;
 
 /// Where an account's login is made and kept.
 #[allow(dead_code)]
@@ -121,11 +123,12 @@ pub(crate) trait AccountApp: Send + Sync {
 
 /// The Apps with an adapter.
 #[cfg(not(test))]
-const APPS: &[&str] = &["codex", "grok"];
+const APPS: &[&str] = &["codex", "grok", "pi"];
 #[cfg(test)]
 const APPS: &[&str] = &[
     "codex",
     "grok",
+    "pi",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -137,6 +140,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     match app_id {
         "codex" => Some(Arc::new(codex::Codex)),
         "grok" => Some(Arc::new(grok::Grok)),
+        "pi" => Some(Arc::new(pi::Pi)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]

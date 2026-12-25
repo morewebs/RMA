@@ -1516,6 +1516,10 @@ impl Supervisor {
         }
 
         if matches!(kind, SignInKind::Pi) {
+            {
+                let _mutation = lock_recovering(&self.account_mutations);
+                self.callback_port_free("pi")?;
+            }
             let supervisor = Arc::clone(self);
             let run = crate::signin::spawn_pi_chatgpt_login(move || async move {
                 supervisor.swap_in_fresh_registry().await;
@@ -1534,6 +1538,9 @@ impl Supervisor {
             // The CLI's loopback server is shared by the machine and named
             // accounts. Device login may also try to bind it on fallback.
             let _mutation = lock_recovering(&self.account_mutations);
+            if method == crate::signin::CodexSignInMethod::BrowserOauth {
+                self.callback_port_free("codex")?;
+            }
             let mut signins = lock_recovering(&self.signins);
             if let Some(view) = signins.get(harness_id).map(|run| run.view()) {
                 if view.run_id.as_deref() == Some(request_id) {
