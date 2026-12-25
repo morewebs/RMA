@@ -134,6 +134,11 @@ pub enum DriverEvent {
     TurnCost {
         cost_usd: f64,
     },
+    /// Something the user has to know that the App said beside its stream, in
+    /// one sentence. The turn goes on.
+    Problem {
+        message: String,
+    },
     /// The App's model did not answer, and the App tries again by itself.
     /// `reason` is in its own words; `wait_ms` is how long until it does,
     /// where it says. Nothing else happens in the chat meanwhile.

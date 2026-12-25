@@ -711,6 +711,9 @@ async fn read_prompt(
                     return;
                 }
             }
+            wire::Frame::Retry { reason, wait_ms } => {
+                let _ = tx.send(DriverEvent::Retrying { reason, wait_ms }).await;
+            }
             wire::Frame::TextDelta { text, subagent } => {
                 let said = DriverEvent::TextDelta { text }.of_subagent(subagent);
                 let _ = tx.send(said).await;
@@ -725,6 +728,7 @@ async fn read_prompt(
                 is_error,
                 usage,
                 cost_usd,
+                error,
                 ..
             } => {
                 saw_result = true;
@@ -766,7 +770,7 @@ async fn read_prompt(
                         subtype,
                         coarse,
                         is_error,
-                        error_message: None,
+                        error_message: error.filter(|_| coarse == TurnOutcome::Failed),
                     })
                     .await
                     .is_err()
@@ -812,6 +816,8 @@ async fn drain_stderr(
     mut reader: openremote_harness::LineReader<BufReader<tokio::process::ChildStderr>>,
     tx: mpsc::Sender<DriverEvent>,
 ) {
+    // Once a turn: each refused call shows by itself as well.
+    let mut told = false;
     loop {
         let line = match reader.next_line().await {
             Ok(None) | Err(_) => break,
@@ -820,10 +826,29 @@ async fn drain_stderr(
         if line.is_empty() {
             continue;
         }
+        if let Some(message) = refusal(&line).filter(|_| !std::mem::replace(&mut told, true)) {
+            if tx.send(DriverEvent::Problem { message }).await.is_err() {
+                return;
+            }
+        }
         if tx.send(DriverEvent::Stderr { line }).await.is_err() {
             return;
         }
     }
+}
+
+/// Print mode cannot ask. It refuses the call and says so on stderr only:
+/// `permission required: Edit calc.py was not run, as a headless run ...`.
+fn refusal(line: &str) -> Option<String> {
+    let (what, _) = line
+        .trim()
+        .strip_prefix("permission required: ")?
+        .rsplit_once(" was not run, ")?;
+    Some(format!(
+        "Grok needed permission for this: {what}. It cannot ask for it from RMA, so that part \
+         was not done. To let it, set this chat's permissions to Auto or Bypass permissions, \
+         then send \"continue\"."
+    ))
 }
 
 #[cfg(test)]
@@ -837,6 +862,15 @@ mod tests {
             permission_mode: mode.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_refused_call_is_told_from_stderr() {
+        let told = refusal(
+            "permission required: Edit calc.py was not run, as a headless run cannot ask for approval",
+        );
+        assert!(told.is_some_and(|told| told.contains("for this: Edit calc.py. It cannot ask")));
+        assert_eq!(refusal("warning: permission required somewhere"), None);
     }
 
     #[test]

@@ -714,6 +714,33 @@ async fn grok_and_agy_drivers_deliver_base64_image_blocks_without_argv() {
     let _ = agy.shutdown().await;
 }
 
+/// Grok says these where the driver did not look, and the chat ended without
+/// a word: a refused call on stderr, a failed model call in `errors`.
+#[tokio::test]
+async fn what_stopped_grok_is_told_in_the_chat() {
+    for (scenario, why, coarse) in [
+        ("refused", "Edit calc.py", "completed"),
+        ("no-key", "incorrect API key provided", "failed"),
+    ] {
+        let (daemon, ws) = grok_daemon(Some(scenario)).await;
+        let id = create_grok(&daemon, &ws).await;
+        let path = format!("/sessions/{id}/events");
+        call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": "g-stopped", "text": "fix it"})),
+        )
+        .await;
+        until_count(&daemon, &path, "daemon.error", 1).await;
+        let events = until_count(&daemon, &path, "turn.completed", 1).await;
+        let find = |name: &str| events.iter().find(|(_, p)| kind(p) == name).map(|(_, p)| p);
+        let told = find("daemon.error").expect("told")["message"].to_string();
+        assert!(told.contains(why), "{scenario}: {told}");
+        assert_eq!(find("turn.completed").expect("ended")["coarse"], coarse);
+    }
+}
+
 fn command_names(view: &serde_json::Value) -> Vec<String> {
     view["commands"]
         .as_array()

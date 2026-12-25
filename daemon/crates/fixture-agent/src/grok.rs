@@ -165,6 +165,22 @@ pub fn main_grok(argv: &[String]) {
         eprintln!("fixture-grok: dying mid-turn");
         return;
     }
+    // What print mode may not do without asking is named on stderr only.
+    if scenario == "refused" {
+        eprintln!(
+            "permission required: Edit calc.py was not run, as a headless run cannot ask for approval"
+        );
+    }
+    if scenario == "no-key" {
+        out(json!({
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": true,
+            "errors": ["Internal error: {\"message\": \"Unauthorized (401): incorrect API key provided\"}"],
+            "session_id": session_id
+        }));
+        return;
+    }
     if scenario == "compact" {
         // An automatic compaction, marked the way the guide says.
         out(json!({

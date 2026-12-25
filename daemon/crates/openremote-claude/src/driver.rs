@@ -1285,6 +1285,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 usage,
                 cost_usd,
                 model_usage,
+                error,
             } => {
                 // The result of a settings command the daemon wrote: its
                 // confirmation is in the transcript, and no turn ran, so
@@ -1336,7 +1337,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                     subtype: subtype.clone(),
                     coarse,
                     is_error,
-                    error_message: None,
+                    error_message: error.filter(|_| coarse == TurnOutcome::Failed),
                 };
                 if coarse == TurnOutcome::Interrupted {
                     gate.settle();

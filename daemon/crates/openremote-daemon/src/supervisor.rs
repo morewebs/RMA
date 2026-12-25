@@ -6178,6 +6178,9 @@ impl Supervisor {
                 let turn = Some(self.current_turn(id));
                 self.emit_all(id, vec![EventPayload::UsageCost { cost_usd, turn }])?;
             }
+            DriverEvent::Problem { message } => {
+                self.emit_all(id, vec![EventPayload::DaemonError { message }])?;
+            }
             DriverEvent::Retrying { reason, wait_ms } => {
                 self.tell_retry(id, &reason, wait_ms).await?;
             }

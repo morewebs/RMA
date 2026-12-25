@@ -112,6 +112,7 @@ pub const SCENARIOS: &[&str] = &[
     "missed-ask-v2",
     "reconnect-once",
     "refused",
+    "no-key",
     "boot-crash",
     "dialog",
     "die",
