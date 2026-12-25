@@ -93,7 +93,7 @@ sessions.
 | `GET /harnesses/{id}/signin` | Machine | poll that login's view, including its user-facing URL or code | view a local Codex browser sign-in or read Codex's raw CLI diagnostics |
 | `POST /harnesses/{id}/signin/input` | Machine | type answers into that login prompt, so the harness on this computer ends up authenticated as whatever the peer chose | get at an existing credential: that is a fresh login |
 | `POST /harnesses/{id}/signin/stop` | Machine | abandon that login | stop a local Codex browser sign-in |
-| `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
+| `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status, and whether RMA knows who signed in | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
 | `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename a managed account, or disconnect it, which signs it out and stops the chats running on it | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
 | `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |

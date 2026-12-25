@@ -530,6 +530,23 @@ impl Supervisor {
         Ok(view)
     }
 
+    /// Refuses a name another account of the App has. Checked by every route
+    /// that gives one a name; `id` is the account when there is one already.
+    pub(crate) fn account_name_free(
+        &self,
+        harness: &str,
+        id: Option<&str>,
+        label: Option<&str>,
+        peer: bool,
+    ) -> Result<(), SupervisorError> {
+        let Some(label) = label else {
+            return Ok(());
+        };
+        self.kept_accounts(harness)?
+            .name_free(label, id, peer)
+            .map_err(SupervisorError::Conflict)
+    }
+
     pub(crate) fn create_app_account(
         &self,
         harness: &str,

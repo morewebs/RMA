@@ -42,6 +42,10 @@ pub struct AppAccountView {
     pub auth_kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<&'static str>,
+    /// Whether its login said whose it is, so that a reconnect can be
+    /// checked. Left out when it never signed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_known: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +53,9 @@ struct AccountRecord {
     label: String,
     provider_identity: Option<String>,
     connected: bool,
+    /// It was signed in, by a login that did not say whose it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    nameless: bool,
     /// Where the person put this account. New accounts have none and go last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     position: Option<usize>,
@@ -71,8 +78,15 @@ impl AccountRecord {
         self.sign_out_due = false;
     }
 
+    /// Whether RMA knows who signed in. `None` when nobody did yet.
+    fn identity_known(&self) -> Option<bool> {
+        let known = self.provider_identity.is_some();
+        (known || self.connected || self.nameless).then_some(known)
+    }
+
     /// Nothing runs on the account from here on.
     fn disconnect(&mut self, custody: Custody) {
+        self.nameless = self.identity_known() == Some(false);
         self.connected = false;
         self.sign_out_due = custody == Custody::InPlace;
     }
@@ -338,6 +352,7 @@ impl AppAccounts {
             status: "deleted",
             auth_kind: self.plan_exists(id).then_some("chatgpt_plan"),
             warning: None,
+            identity_known: row.identity_known(),
         };
         self.save(&registry)?;
         Ok(view)
@@ -479,6 +494,7 @@ impl AppAccounts {
             label: valid_label(label)?,
             provider_identity: None,
             connected: false,
+            nameless: false,
             position: None,
             deleted: false,
             sign_out_due: false,
@@ -487,6 +503,34 @@ impl AppAccounts {
         registry.insert(id, row);
         self.save(&registry)?;
         Ok(view)
+    }
+
+    /// Refuses a name that another account of the App has, as nothing else
+    /// tells the two apart. `id` is the account that gets the name. A peer is
+    /// not told of ChatGPT plans, so not of their names either.
+    pub fn name_free(&self, label: &str, id: Option<&str>, peer: bool) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let registry = self.load()?;
+        let name = |label: &str| label.trim().to_lowercase();
+        let wanted = name(label);
+        let own = id.and_then(|id| account_id(id).ok());
+        if own.is_some_and(|id| {
+            registry
+                .get(&id)
+                .is_some_and(|row| name(&row.label) == wanted)
+        }) {
+            return Ok(());
+        }
+        let taken = registry.iter().any(|(id, row)| {
+            !row.deleted && name(&row.label) == wanted && !(peer && self.plan_exists(*id))
+        });
+        if taken {
+            return Err(format!(
+                "Another {} account has this name. Choose a different one.",
+                self.app.name()
+            ));
+        }
+        Ok(())
     }
 
     /// Renames an account, disconnects it, or both. `sign_out` follows a
@@ -811,6 +855,7 @@ impl AppAccounts {
             },
             auth_kind: plan.then_some("chatgpt_plan"),
             warning: None,
+            identity_known: row.identity_known().filter(|_| !plan),
         }
     }
 
@@ -1357,6 +1402,46 @@ mod tests {
         fixture::sign_in(&place, None);
         accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
         assert!(accounts.launch(&id).is_ok());
+    }
+
+    #[test]
+    fn each_account_says_whether_it_is_known_who_signed_in() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::STAGED);
+        let known = || accounts.list().unwrap()[0].identity_known;
+        let id = accounts.create("Work").unwrap().id;
+        assert_eq!(known(), None, "nobody signed in yet");
+        accounts.update(&id, None, true).unwrap();
+        assert_eq!(known(), None);
+        let sign_in = |who| {
+            let place = begin(&accounts, &id);
+            fixture::sign_in(&place, who);
+            accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
+        };
+        sign_in(None);
+        assert_eq!(known(), Some(false));
+        accounts.update(&id, None, true).unwrap();
+        assert_eq!(known(), Some(false), "a reconnect cannot be checked");
+        sign_in(Some("a"));
+        accounts.update(&id, None, true).unwrap();
+        assert_eq!(known(), Some(true));
+    }
+
+    #[test]
+    fn two_accounts_of_an_app_never_share_a_name() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::STAGED);
+        let [work, home] = ["Work", "Home"].map(|name| accounts.create(name).unwrap().id);
+        for (name, id, peer) in [(" work ", None, false), ("WORK", Some(&home), true)] {
+            let refused = accounts.name_free(name, id.map(String::as_str), peer);
+            assert!(refused.unwrap_err().contains("Choose a different one"));
+        }
+        accounts.name_free("work", Some(&work), false).unwrap();
+        accounts.name_free("Other", None, false).unwrap();
+        accounts.delete(&work).unwrap();
+        accounts.name_free("Work", Some(&home), false).unwrap();
+        let other = open_app(data.path(), fixture::KEY);
+        other.name_free("Home", None, false).unwrap();
     }
 
     #[tokio::test]

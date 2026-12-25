@@ -3,7 +3,7 @@ import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
   CHATGPT_PLAN, accountChoice, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
-  codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice,
+  codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords, signInNotes,
 } from './app-accounts.js'
 
 test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
@@ -180,6 +180,24 @@ test('a key App describes its form', () => {
   assert.deepEqual(accountSupport({ id: 'kilo', app_accounts: { ...TOLD, sign_in: 'key', key } }).key,
     { label: 'API key', helpUrl: null, extra: { label: 'Team', required: true } })
   assert.equal(accountSupport({ id: 'kilo', app_accounts: { ...TOLD, sign_in: 'key', key: null } }).key.label, 'API key')
+})
+
+test('a reconnect warns by whether this account’s identity is known, not by its App', () => {
+  const checked = accountSupport({ id: 'opencode', app_accounts: { supported: true, sign_in: 'paste', identity_checked: true } })
+  const unchecked = accountSupport({ id: 'cursor-agent', app_accounts: { supported: true, sign_in: 'key', identity_checked: false } })
+  const warns = (support, account) => signInNotes(support, account).some((note) => /can’t check/.test(note))
+  assert.equal(warns(checked, { identityKnown: false }), true, 'this login named nobody')
+  assert.equal(warns(unchecked, { identityKnown: true }), false)
+  assert.equal(warns(checked, {}), false, 'an older machine says it for the App')
+  assert.equal(warns(unchecked, {}), true)
+  assert.equal(warns(unchecked, { newAccount: true }), false)
+})
+
+test('a key nobody checked is saved, not signed in', () => {
+  const words = (identityChecked, account) => savedKeyWords('Cursor', { identityChecked }, account).title
+  assert.equal(words(false, { identity_known: false }), 'Key saved')
+  assert.equal(words(true, { identity_known: true }), 'Signed in to Cursor')
+  assert.equal(words(false, null), 'Key saved')
 })
 
 test('a key is typed only on the machine that keeps it', () => {

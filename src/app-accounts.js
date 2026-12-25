@@ -46,6 +46,27 @@ export function accountSupport(row) {
   return support
 }
 
+/**
+ * What the person should know before an added account signs in.
+ * `identityKnown` is what the machine says about this account; one that says
+ * nothing goes by its App.
+ */
+export function signInNotes(support, { newAccount = false, identityKnown } = {}) {
+  return [
+    support.caution,
+    !newAccount && !(identityKnown ?? support.identityChecked)
+      ? 'RMA can’t check that this is the same account. Sign in to the one its chats have been using.'
+      : null,
+  ].filter(Boolean)
+}
+
+/** What to say once a key is saved. Not every App can be asked about one. */
+export function savedKeyWords(appName, support, account) {
+  return account?.identity_known ?? support.identityChecked
+    ? { title: `Signed in to ${appName}`, description: 'The key is saved on this computer. You can return to RMA.' }
+    : { title: 'Key saved', description: `RMA can’t check this key. The first chat on this account will show whether ${appName} takes it.` }
+}
+
 /** Whether a key typed in this window would reach its own machine only. */
 export function keysStayHere({ web = false, phone = false, deviceId = null, thisDevice = null }) {
   return !web && !phone && (deviceId == null || deviceId === thisDevice)

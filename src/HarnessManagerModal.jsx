@@ -324,6 +324,7 @@ export function AppsManager({
       accountId={signInFor.account?.id}
       accountLabel={signInFor.account?.label}
       authKind={signInFor.account?.auth_kind}
+      identityKnown={signInFor.account?.identity_known}
       newAccount={signInFor.newAccount}
       app={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)}
       signInMethods={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)?.sign_in_methods}

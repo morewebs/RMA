@@ -459,6 +459,12 @@
   margin-top: 14px;
 }
 
+/* Room for two lines, so a refused name moves nothing. */
+.dv-apps-editor-error {
+  min-height: 3em;
+  line-height: 1.5;
+}
+
 .dv-apps-editor .dv-actions {
   justify-content: flex-end;
 }

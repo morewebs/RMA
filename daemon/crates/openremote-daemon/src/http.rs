@@ -1723,9 +1723,12 @@ struct CreateAppAccountBody {
 async fn create_app_account(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<CreateAppAccountBody>,
 ) -> Response {
     app_account_mutation(&app, body.request_id, || {
+        app.supervisor
+            .account_name_free(&id, None, Some(&body.label), peer.is_some())?;
         app.supervisor.create_app_account(&id, &body.label)
     })
 }
@@ -1744,6 +1747,10 @@ async fn update_app_account(
     peer: Option<Extension<PeerRequest>>,
     Json(body): Json<UpdateAppAccountBody>,
 ) -> Response {
+    let name_free = || {
+        app.supervisor
+            .account_name_free(&id, Some(&account), body.label.as_deref(), peer.is_some())
+    };
     if id == "codex" && app.supervisor.is_plan_account(&account) {
         if peer.is_some() {
             return error(StatusCode::NOT_FOUND, "App account does not exist.");
@@ -1751,6 +1758,9 @@ async fn update_app_account(
         if body.disconnect {
             if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
                 return receipt_response(&receipt);
+            }
+            if let Err(err) = name_free() {
+                return supervisor_error(err);
             }
             let result = app
                 .supervisor
@@ -1766,6 +1776,9 @@ async fn update_app_account(
         if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
             return receipt_response(&receipt);
         }
+        if let Err(err) = name_free() {
+            return supervisor_error(err);
+        }
         let result = app
             .supervisor
             .disconnect_app_account(&id, &account, body.label.as_deref())
@@ -1773,6 +1786,7 @@ async fn update_app_account(
         return app_account_mutation(&app, body.request_id, || result);
     }
     app_account_mutation(&app, body.request_id, || {
+        name_free()?;
         app.supervisor
             .rename_app_account(&id, &account, body.label.as_deref())
     })

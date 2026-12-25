@@ -4,11 +4,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-let vite, KeptAccountList
+let vite, KeptAccountList, AccountEditor
 before(async () => {
   vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true }, oxc: { jsx: { runtime: 'automatic' } } })
-  ;({ KeptAccountList } = await vite.ssrLoadModule('/src/AppAccounts.jsx'))
+  ;({ KeptAccountList, AccountEditor } = await vite.ssrLoadModule('/src/AppAccounts.jsx'))
 })
 after(() => vite?.close())
 
@@ -20,4 +20,10 @@ test('accounts of an App that is gone can be disconnected and deleted, and nothi
   const buttons = [...html.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map(([, label]) => label)
   assert.deepEqual(buttons, ['Disconnect Work', 'Delete Work', 'Delete Home'])
   assert.equal(render(KeptAccountList, { name: 'Cursor', accounts: [], canDelete: true, onEdit() {} }), '')
+})
+
+test('the name of an account has room for a refusal before there is one', () => {
+  const editor = (kind) => render(AccountEditor, { editor: { kind, account: { label: 'Work' } }, appName: 'Codex', onSave() {}, onClose() {} })
+  assert.match(editor('rename'), /dv-apps-editor-error/)
+  assert.doesNotMatch(editor('delete'), /dv-apps-editor-error/)
 })

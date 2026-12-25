@@ -2611,6 +2611,7 @@ export default function ChatView({
             accountId={reconnecting.id}
             accountLabel={reconnecting.label}
             authKind={reconnecting.auth_kind}
+            identityKnown={reconnecting.identity_known}
             signInMethods={harness?.sign_in_methods}
             onDone={() => {
               setReconnecting(null)

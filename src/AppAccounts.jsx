@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowSquareOut, ArrowUp, ArrowsClockwise, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { ManagerUsage, UsagePlan } from './UsageDetails.jsx'
@@ -348,6 +348,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
   const [error, setError] = useState(null)
   const panelRef = useRef(null)
   const initialFocus = useRef(null)
+  const errorId = useId()
   const close = () => { if (!busy) onClose() }
   useBack(true, close)
   useDialog(panelRef, close)
@@ -391,10 +392,11 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
         ) : (
           <label className="dv-host">
             Account name
-            <input ref={initialFocus} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy} />
+            <input ref={initialFocus} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy}
+              aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} />
           </label>
         )}
-        {error && <p className="dv-error" role="alert">{error}</p>}
+        {(error || !confirming) && <p className="dv-error dv-apps-editor-error" id={errorId} role="alert">{error}</p>}
         <div className="dv-actions">
           {!screen && <button type="button" className="dv-act" ref={confirming ? initialFocus : null} onClick={close} disabled={busy}>Cancel</button>}
           <button type="submit" className={`dv-act ${confirming ? 'dv-apps-danger' : 'dv-apps-primary'}`} disabled={busy || (!confirming && !label.trim())}>

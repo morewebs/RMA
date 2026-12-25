@@ -9,7 +9,7 @@ import { harnessName } from './harness-names.js'
 import { CHATGPT_SIGNIN_HARNESSES } from './harness-manager.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
-import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn } from './app-accounts.js'
+import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn, savedKeyWords, signInNotes } from './app-accounts.js'
 import { AccountEditor, ChatGPTUsageLink } from './AppAccounts.jsx'
 import { openAppSignInPage } from './app-signin.js'
 import { hasTauri, isMobile, openExternal, webLink } from './platform.js'
@@ -51,7 +51,7 @@ function SignInFlow(props) {
       here={keysStayHere({ web: props.web, phone: isMobile, deviceId: props.deviceId, thisDevice })} />
   }
   if (props.accountId && !agreed && props.authKind !== CHATGPT_PLAN) {
-    const notes = signInNotes(support, props.newAccount)
+    const notes = signInNotes(support, props)
     if (notes.length) return <SignInNotice {...props} notes={notes} onContinue={() => setAgreed(true)} />
   }
   const pinnedPlan = props.authKind === CHATGPT_PLAN
@@ -97,16 +97,6 @@ function SignInHeader({ harnessId, title, titleId, description, descriptionId, a
   </header>
 }
 
-/** What the person should know before an added account signs in. */
-function signInNotes(support, newAccount) {
-  return [
-    support.caution,
-    !newAccount && !support.identityChecked
-      ? 'RMA can’t check that this is the same account. Sign in to the one its chats have been using.'
-      : null,
-  ].filter(Boolean)
-}
-
 function SignInPanel({ harnessId, title, description, accountLabel, machineName, onDone, onSubmit, footer, children }) {
   const titleId = useId()
   const descriptionId = useId()
@@ -143,12 +133,12 @@ function SignInNotice({ harnessId, accountLabel, machineName, notes, onContinue,
 
 // The key goes straight to the machine that keeps it. It lives in this form
 // only until it is saved.
-function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, deviceId = null, newAccount, support, here, onDone }) {
+function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, deviceId = null, newAccount, identityKnown, support, here, onDone }) {
   const { apiFor } = useConsole()
   const [key, setKey] = useState('')
   const [extra, setExtra] = useState('')
   const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState(null)
   const [error, setError] = useState(null)
   const name = harnessName(harnessId)
   const form = support.key
@@ -159,10 +149,10 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
     setBusy(true)
     setError(null)
     try {
-      await apiFor(deviceId).saveAppAccountKey(harnessId, accountId, { key: key.trim(), extra: extra.trim() || null })
+      const answer = await apiFor(deviceId).saveAppAccountKey(harnessId, accountId, { key: key.trim(), extra: extra.trim() || null })
       setKey('')
       setExtra('')
-      setSaved(true)
+      setSaved(savedKeyWords(name, support, answer?.result ?? answer))
     } catch (err) {
       setError(errorCopy(err))
     } finally {
@@ -181,7 +171,7 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
     </SignInPanel>
   }
   if (saved) {
-    return <SignInPanel harnessId={harnessId} title={`Signed in to ${name}`} description="The key is saved on this computer. You can return to RMA."
+    return <SignInPanel harnessId={harnessId} title={saved.title} description={saved.description}
       accountLabel={accountLabel} machineName={machineName} onDone={close} onSubmit={save}
       footer={<button type="button" className="si-button si-button--primary" autoFocus onClick={close}>Done</button>} />
   }
@@ -192,7 +182,7 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
       <button type="button" className="si-button" onClick={close} disabled={busy}>Cancel</button>
       <button type="submit" className="si-button si-button--primary" disabled={busy || !complete}>{busy ? 'Saving…' : 'Save key'}</button>
     </>}>
-    {signInNotes(support, newAccount).map((note) => <SignInNote key={note}>{note}</SignInNote>)}
+    {signInNotes(support, { newAccount, identityKnown }).map((note) => <SignInNote key={note}>{note}</SignInNote>)}
     <label className="si-field">
       {form.label}
       <input className="si-input" type="password" value={key} onChange={(event) => setKey(event.target.value)}
