@@ -68,6 +68,9 @@ import {
 } from './bots.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
+import { pickedAccountId } from './app-accounts.js'
+import { useSavedAccountChoice } from './use-app-accounts.js'
+import { hasTauri, isMobile } from './platform.js'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { useBack } from './use-back.js'
@@ -107,6 +110,8 @@ export default function BotEditorModal({
   harnesses = [],
   availableApps = [],
   modelsFor = null,
+  apiFor = null,
+  capabilities = null,
   connectionState = null,
   onTestConnection = null,
   onListSecretRefs = null,
@@ -119,6 +124,7 @@ export default function BotEditorModal({
   const panelRef = useRef(null)
   const appBtnRef = useRef(null)
   const modelBtnRef = useRef(null)
+  const accountBtnRef = useRef(null)
   const permBtnRef = useRef(null)
   const frameworkBtnRef = useRef(null)
   const addConnBtnRef = useRef(null)
@@ -218,6 +224,14 @@ export default function BotEditorModal({
     modelsFor(appId).then((models) => settle(models ?? []), () => settle([]))
     return () => { cancelled = true }
   }, [open, appId, modelsFor, connectionState])
+
+  // A bot on another framework runs no App, so it has no App account.
+  const accountChoice = useSavedAccountChoice({
+    apiFor, capabilities,
+    appId: open && !draft?.config.backend ? appId : null,
+    savedId: draft?.config.app_account_id ?? null,
+    planHere: hasTauri && !isMobile,
+  })
 
   const snapshots = useMemo(() => listMemorySnapshots(draft?.memory_history), [draft?.memory_history])
   const appChoices = useMemo(() => {
@@ -850,6 +864,25 @@ export default function BotEditorModal({
                       <CaretDown size={12} aria-hidden="true" />
                     </button>
                   </div>
+
+                  {/* The free place beside the approval policy, so its arrival moves nothing. */}
+                  {accountChoice && <div className="bt-field">
+                    <span>App account</span>
+                    <button
+                      ref={accountBtnRef}
+                      type="button"
+                      className="dv-select"
+                      data-picker="bot-account"
+                      aria-label={`Choose App account, ${accountChoice.selected.name}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'account'}
+                      onClick={() => setPicker(picker === 'account' ? null : 'account')}
+                    >
+                      <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                    {accountChoice.problem && <p className="bt-section-hint" role="status">{accountChoice.problem}</p>}
+                  </div>}
                 </div>
               ) : (
                 <div className="bt-remote-panel">
@@ -1987,8 +2020,25 @@ export default function BotEditorModal({
             onChoose={(id) => {
               if (id !== appId) {
                 setCatalog(null)
-                updateConfig({ harness_id: id, model: null, effort: null })
+                updateConfig({ harness_id: id, app_account_id: null, model: null, effort: null })
               }
+              setPicker(null)
+            }}
+            onClose={() => setPicker(null)}
+          />
+        )}
+
+        {picker === 'account' && accountChoice && (
+          <PickerMenu
+            label="App account"
+            compact
+            hideSearch={accountChoice.items.length < 6}
+            items={accountChoice.items}
+            selectedId={accountChoice.selected.id}
+            anchor={anchorFor(accountBtnRef)}
+            opener={accountBtnRef.current}
+            onChoose={(id) => {
+              updateConfig({ app_account_id: pickedAccountId(id) })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}

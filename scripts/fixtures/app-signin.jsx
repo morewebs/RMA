@@ -64,7 +64,7 @@ function Fixture() {
   return (
     <ConsoleContext.Provider value={context}>
       {app && <SignInModal key={app.id} harnessId={app.id} accountId={app.accountId}
-        allowNamedAccounts={app.allowNamedAccounts} authKind={app.authKind} newAccount={app.newAccount}
+        app={app.row ?? (app.allowNamedAccounts ? { id: 'codex', app_accounts_supported: true } : null)} authKind={app.authKind} newAccount={app.newAccount}
         signInMethods={app.signInMethods} deviceId={app.deviceId} web={web} onDone={() => setApp(null)} />}
     </ConsoleContext.Provider>
   )

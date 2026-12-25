@@ -5,6 +5,7 @@ import { usePhoneLayout } from './phone-layout.js'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { appsInventoryFor, harnessRows, selectedApp } from './harness-manager.js'
+import { keysStayHere } from './app-accounts.js'
 import { machinePickerItems } from './cloud.js'
 import { isMobile } from './platform.js'
 import BetaTag from './BetaTag.jsx'
@@ -324,7 +325,7 @@ export function AppsManager({
       accountLabel={signInFor.account?.label}
       authKind={signInFor.account?.auth_kind}
       newAccount={signInFor.newAccount}
-      allowNamedAccounts={current?.view?.harnesses?.some((row) => row.id === signInFor.harnessId && row.app_accounts_supported)}
+      app={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)}
       signInMethods={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)?.sign_in_methods}
       web={web}
       onDone={() => {
@@ -417,6 +418,8 @@ export function AppsManager({
           }}
           deviceId={deviceId}
           apiFor={apiFor}
+          machineName={target?.name}
+          keysHere={keysStayHere({ web, phone: isMobile, deviceId, thisDevice })}
           accountRevision={accountRevision}
           onOpenModels={openModels}
         />}
@@ -633,7 +636,7 @@ function AppStatus({ row, installing, updating }) {
   return <p className="dv-apps-status" role="status">{status}</p>
 }
 
-function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, accountRevision, onOpenModels }) {
+function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels }) {
   const managesAccounts = row.action === 'accounts'
   const showUsage = ['codex', 'claude', 'grok'].includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
   const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
@@ -644,7 +647,10 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
   const version = row.installed && row.version
   const showUpdateNotice = Boolean(row.installed && row.updateAvailable && !updating)
   const explainSingleAccount = !showUsage && !row.nativeSettings && row.installed && !row.providerSetup && !note && !signIn
-  const showOverview = Boolean(note || installable || signIn || row.providerSetup || explainSingleAccount)
+  // Why the installed version cannot have accounts, in the machine's own words.
+  const noAccounts = row.installed && !managesAccounts ? row.accounts?.reason : null
+  const showOverview = Boolean(note || installable || signIn || row.providerSetup || explainSingleAccount || noAccounts)
+  const providerSetup = <>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</>
   return (
     <div className="dv-apps-detail">
       {showUpdateNotice && (
@@ -662,9 +668,12 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
       {updateError && row.installed && (
         <div className="dv-error dv-hm-error" role="alert"><pre>{updateError}</pre></div>
       )}
-      {managesAccounts ? (
-        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null} helpFirst={listLayout} />
-      ) : showOverview ? (
+      {managesAccounts ? <>
+        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null} helpFirst={listLayout}
+          keysHere={keysHere} machineName={machineName} />
+        {note && <p className="dv-apps-account-help">{note}</p>}
+        {row.providerSetup && <p className="dv-apps-account-help">{providerSetup}</p>}
+      </> : showOverview ? (
         <div className="dv-apps-overview">
           {note && <p>{note}</p>}
           {installError && installable && (
@@ -681,9 +690,9 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
             </button>
           )}
           {row.providerSetup && (
-            <p>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</p>
+            <p>{providerSetup}</p>
           )}
-          {explainSingleAccount && <p>Multiple accounts are unavailable for this app on this machine.</p>}
+          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'Multiple accounts are unavailable for this App on this machine.'}</p>}
         </div>
       ) : null}
       {!managesAccounts && showUsage && (
@@ -705,7 +714,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           <CaretRight size={14} aria-hidden="true" />
         </button>
       )}
-      {!managesAccounts && row.nativeSettings && (
+      {row.nativeSettings && (
         <AppSettingsPanel
           api={apiFor(deviceId)}
           appId={row.id}

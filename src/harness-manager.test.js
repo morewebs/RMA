@@ -97,6 +97,18 @@ test('account management is offered only when the installed App supports it', ()
   assert.equal(grok.installCommand, spec('grok').command)
 })
 
+test('every App that can have accounts manages them, and one that cannot says why', () => {
+  const told = (more) => ({ supported: true, caution: null, reason: null, sign_in: 'page', key: null, identity_checked: true, models: false, usage: false, ...more })
+  const [pi, grok] = harnessRows(cap([
+    { id: 'pi', available: true, signed_in: true, app_accounts: told() },
+    { id: 'grok', available: true, signed_in: true, app_accounts: told({ supported: false, reason: 'Update Grok to add accounts.' }) },
+  ]), [])
+  assert.equal(pi.action, 'accounts')
+  assert.equal(pi.nativeSettings, true, 'its own settings stay')
+  assert.equal(grok.action, 'none')
+  assert.equal(grok.accounts.reason, 'Update Grok to add accounts.')
+})
+
 test('a signed-out harness offers sign-in only where the daemon can relay it', () => {
   const rows = harnessRows(
     cap([

@@ -1498,6 +1498,10 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
+.dv-apps--window .dv-apps-account-list ~ .dv-apps-account-help {
+  margin-top: 12px;
+}
+
 .dv-apps--window :is(.dv-apps-overview > p, .dv-apps-account-help, .manager-usage > small, .usage-status) {
   max-width: 62ch;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { accountScope } from './app-accounts.js'
+import { accountScope, accountSupport, savedAccountChoice } from './app-accounts.js'
 
 export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, keepListWhileRefreshing = false } = {}) {
   const [revision, setRevision] = useState(0)
@@ -33,4 +33,29 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
     loading: Boolean(appId && !current && !accounts),
     refresh: () => setRevision((previous) => previous + 1),
   }
+}
+
+/**
+ * The account choice of a setting that names an App on a machine: a bot or an
+ * automation. Null while there is nothing to choose. A machine that does not
+ * know the choice would ignore it and use the existing sign-in, so there only
+ * an account saved earlier is shown.
+ */
+export function useSavedAccountChoice({ apiFor, capabilities, capabilitiesFor, deviceId = null, appId, savedId = null, planHere = false }) {
+  const [remote, setRemote] = useState(null)
+  useEffect(() => {
+    if (!deviceId || !capabilitiesFor) return
+    let cancelled = false
+    capabilitiesFor(deviceId).then((caps) => {
+      if (!cancelled) setRemote({ deviceId, caps })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [capabilitiesFor, deviceId])
+
+  const caps = deviceId ? (remote?.deviceId === deviceId ? remote.caps : null) : capabilities
+  const row = caps?.harnesses?.find((app) => app.id === appId)
+  const offered = Boolean(apiFor && caps?.app_account_choice === true && accountSupport(row).supported)
+  const list = useAppAccounts(apiFor, deviceId, offered ? appId : null, { keepListWhileRefreshing: true })
+  const known = offered && !list.loading && !list.error
+  return savedAccountChoice(known ? list.accounts : null, savedId, { planHere })
 }

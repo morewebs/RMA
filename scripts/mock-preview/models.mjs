@@ -9,6 +9,25 @@ export const CHAT_APPS = [
   ['kilo', 'Kilo Code'], ['pi', 'Pi'], ['freehand', 'Freehand'],
 ]
 const APP_NAME = new Map(CHAT_APPS)
+
+// Added accounts, with one App for every way of signing in, and one whose
+// installed version cannot have them.
+const appAccounts = (sign_in, more = {}) => ({
+  supported: true, caution: null, reason: null, sign_in, key: null, identity_checked: true, models: false, usage: false, ...more,
+})
+export const APP_ACCOUNTS = {
+  claude: appAccounts('paste'),
+  codex: appAccounts('codex', { usage: true }),
+  grok: appAccounts('own_page', { identity_checked: false }),
+  pi: appAccounts('paste', { identity_checked: false }),
+  opencode: appAccounts('page'),
+  agy: appAccounts('paste', { identity_checked: false, caution: 'Signing in here may sign you out of your usual Antigravity account.' }),
+  kilo: appAccounts('key', {
+    identity_checked: false,
+    key: { label: 'Kilo API key', help_url: 'https://kilo.example.test/keys', extra: { label: 'Organization ID', required: false } },
+  }),
+  freehand: appAccounts('page', { supported: false, reason: 'Update Freehand to add accounts.' }),
+}
 // The one format each of these takes. The other Apps speak all of them.
 const SPEAKS = { claude: 'messages', codex: 'responses' }
 const TYPES = ['chat', 'speech_to_text', 'text_to_speech']
@@ -163,7 +182,7 @@ function sampleSpeech() {
 
 /** `checkMs` is one whole check; `signInMs` is how long a sign-in waits before it finishes by itself. */
 export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
-  let connections, defaults, checks, accounts, runs, receipts, removed, sharing, found, moves
+  let connections, defaults, checks, accounts, otherAccounts, runs, receipts, removed, sharing, found, moves
 
   function reset(scenario = 'default', { chatgptSharing = true } = {}) {
     const now = Date.now()
@@ -177,6 +196,8 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     accounts = [{ id: 'work', label: 'Work', status: 'ready' }, { id: 'client', label: 'Client project', status: 'disconnected' }]
     sharing = chatgptSharing ? { on: true, reason: null } : { on: false, reason: 'Sharing ChatGPT across Apps is off right now.' }
     found = scenario === 'empty' ? [] : [{ name: 'Ollama', base_url: OLLAMA, model_count: OLLAMA_MODELS.length }]
+    // Codex keeps its list apart: a ChatGPT plan is a connection too.
+    otherAccounts = {}
     moves = []
     if (scenario !== 'models') return
     moves.push({ plugin: 'dictation', address: '127.0.0.1:8080', model: 'whisper-1', has_key: true })
@@ -184,6 +205,8 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     addPlan(accounts.at(-1), now - 6 * day)
     const mine = server('my-server', 'My server', 'http://localhost:4000/v1', ['messages', 'chat'], SERVER_MODELS, now - 3 * day)
     // Every App state a row can show, on connections a person might have.
+    otherAccounts.claude = [{ id: 'claude-team', label: 'Team', status: 'ready' }, { id: 'claude-old', label: 'Old client', status: 'disconnected' }]
+    otherAccounts.kilo = [{ id: 'kilo-work', label: 'Work', status: 'ready' }]
     mine.apps.pi.is_default = true
     mine.apps.freehand = { enabled: true, is_default: false, state: 'untested', reason: 'Not tested yet' }
     mine.apps.kilo.enabled = false
@@ -521,12 +544,19 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
 
   // ---- App accounts and sign-in ----
 
-  const signInLines = (method) => {
+  const accountsOf = (app) => (app === 'codex' ? accounts : otherAccounts[app] ??= [])
+  const setAccounts = (app, list) => {
+    if (app === 'codex') accounts = list
+    else otherAccounts[app] = list
+  }
+
+  const signInLines = ({ method, app, account }) => {
     const authorize = (path, host) => `https://auth.openai.com${path}?response_type=code&client_id=rma-mock-preview&redirect_uri=${encodeURIComponent(`http://${host}:1455/auth/callback`)}`
     if (method === 'chatgpt_plan') return [authorize('/api/accounts/authorize', '127.0.0.1')]
     if (method === 'browser_oauth') return [authorize('/oauth/authorize', 'localhost')]
     if (method === 'device_code') return ['https://auth.openai.com/codex/device', 'MOCK-1234']
-    return ['Open this page to sign in: https://signin.example.test/authorize']
+    const open = 'Open this page to sign in: https://signin.example.test/authorize'
+    return account && APP_ACCOUNTS[app].sign_in === 'paste' ? [open, 'Paste the code from that page here.'] : [open]
   }
 
   function runView(run) {
@@ -535,12 +565,13 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     const ready = Date.now() - run.startedAt >= Math.min(900, signInMs / 4)
     return {
       running: !run.done, ...(run.method ? { method: run.method } : {}), run_id: run.id,
-      lines: ready ? signInLines(run.method) : [], ...(run.done ? { done: run.done } : {}),
+      // An account's lines go once its run has ended.
+      lines: ready && !(run.account && run.done) ? signInLines(run) : [], ...(run.done ? { done: run.done } : {}),
     }
   }
   function finish(run) {
     run.done = { ok: true, text: 'Signed in.' }
-    const account = accounts.find((a) => a.id === run.account)
+    const account = accountsOf(run.app).find((a) => a.id === run.account)
     if (!account) return
     account.status = 'ready'
     if (run.method !== 'chatgpt_plan') return
@@ -553,7 +584,8 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (method && app !== 'codex') throw new Refusal(400, 'This App has one way to sign in.')
     const typed = app === 'codex' ? method ?? 'device_code' : null
     if (typed === 'chatgpt_plan' && !account) throw new Refusal(400, 'A ChatGPT plan needs a named account.')
-    if (account && !accounts.some((a) => a.id === account)) throw new Refusal(404, 'App account does not exist.')
+    if (account && !accountsOf(app).some((a) => a.id === account)) throw new Refusal(404, 'App account does not exist.')
+    if (account && APP_ACCOUNTS[app].sign_in === 'key') throw new Refusal(409, 'Add a key to this account instead.')
     const run = { id: randomUUID(), app, account, method: typed, startedAt: Date.now(), done: null }
     runs.set(run.id, run)
     return runView(run)
@@ -582,26 +614,29 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       if (method === 'POST' && action === 'stop') return stopRun(run)
       return runView(run)
     }
-    m = path.match(/^\/harnesses\/codex\/accounts(?:\/([^/]+)(?:\/(models|signin|remove)(?:\/([^/]+)(\/stop)?)?)?)?$/)
+    m = path.match(/^\/harnesses\/([^/]+)\/accounts(?:\/([^/]+)(?:\/(models|signin|remove|key)(?:\/([^/]+)(?:\/(stop|input))?)?)?)?$/)
     if (!m) return undefined
-    const [, id, action, runId, stop] = m
+    const [, app, id, action, runId, runAction] = m
+    const support = APP_ACCOUNTS[app]
+    if (!support?.supported) throw new Refusal(409, support?.reason ?? 'This App cannot have added accounts.')
+    const list = accountsOf(app)
     const done = (account) => ({ request_id: body.request_id, status: 'completed', result: { ...account } })
-    if (!id && method === 'GET') return { accounts: structuredClone(accounts), actions: ['delete', 'reorder'] }
+    if (!id && method === 'GET') return { accounts: structuredClone(list), actions: ['delete', 'reorder'] }
     if (id === 'order' && !action && method === 'POST') {
       // Named accounts swap places among themselves; the rest stay put.
-      const named = body.accounts.map((n) => accounts.find((a) => a.id === n)).filter(Boolean)
+      const named = body.accounts.map((n) => list.find((a) => a.id === n)).filter(Boolean)
       const next = [...named]
-      accounts = accounts.map((a) => (named.includes(a) ? next.shift() : a))
-      return { ...done(null), result: structuredClone(accounts) }
+      setAccounts(app, list.map((a) => (named.includes(a) ? next.shift() : a)))
+      return { ...done(null), result: structuredClone(accountsOf(app)) }
     }
     if (!id && method === 'POST') {
       const label = String(body.label ?? '').trim()
       if (!label) throw new Refusal(400, 'Name this account.')
       const account = { id: randomUUID(), label, status: 'disconnected' }
-      accounts.push(account)
+      list.push(account)
       return done(account)
     }
-    const account = accounts.find((a) => a.id === id)
+    const account = list.find((a) => a.id === id)
     if (!account) throw new Refusal(404, 'App account does not exist.')
     if (!action && method === 'PATCH') {
       const entry = connections.find((c) => c.id === id)
@@ -616,17 +651,30 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       return done(account)
     }
     if (action === 'remove' && method === 'POST') {
-      accounts = accounts.filter((a) => a.id !== id)
+      setAccounts(app, list.filter((a) => a.id !== id))
       if (connections.some((c) => c.id === id)) drop(id)
       return done({ ...account, status: 'deleted' })
     }
-    if (action === 'models' && method === 'GET') {
+    if (action === 'key' && method === 'PUT') {
+      if (support.sign_in !== 'key') throw new Refusal(409, 'This App does not sign in with a key.')
+      if (!String(body.key ?? '').trim()) throw new Refusal(400, 'Enter the key.')
+      if (support.key.extra?.required && !String(body.extra ?? '').trim()) throw new Refusal(400, `Enter the ${support.key.extra.label}.`)
+      // The key itself is dropped at once.
+      account.status = 'ready'
+      return done(account)
+    }
+    if (action === 'models' && app === 'codex' && method === 'GET') {
       return PLAN_MODELS.map((m, i) => ({ model: m.id, display_name: m.name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'] }))
     }
-    if (action === 'signin' && !runId && method === 'POST') return startRun('codex', id, body.method)
+    if (action === 'signin' && !runId && method === 'POST') return startRun(app, id, body.method)
     const run = runs.get(runId)
     if (action !== 'signin' || run?.account !== id) throw new Refusal(404, 'No sign-in is running.')
-    return stop && method === 'POST' ? stopRun(run) : runView(run)
+    if (method === 'POST' && runAction === 'input') {
+      if (support.sign_in !== 'paste') throw new Refusal(409, 'This sign-in takes no code.')
+      if (!String(body.line ?? '').trim()) throw new Refusal(400, 'Paste the code first.')
+      finish(run)
+    }
+    return runAction === 'stop' && method === 'POST' ? stopRun(run) : runView(run)
   }
 
   // ---- routes ----
@@ -692,6 +740,9 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     settleRuns()
     const mutation = method !== 'GET' && NEEDS_REQUEST_ID.test(path)
     const requestId = body.request_id ?? query.get('request_id')
+  /** Whether a chat, bot or rule may name this account. */
+  const hasAccount = (app, id) => accountsOf(app).some((account) => account.id === id && account.status === 'ready')
+
     if (mutation && !requestId) throw new Refusal(400, 'request_id is required')
     // A repeated request is answered from its receipt, never done twice.
     if (mutation && receipts.has(requestId)) return structuredClone(receipts.get(requestId))
@@ -701,5 +752,5 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
   }
 
   reset()
-  return { reset, route, bind, blocked, replied, answerSignIn }
+  return { reset, route, bind, blocked, replied, answerSignIn, hasAccount }
 }

@@ -221,6 +221,12 @@
   margin: 0 auto 12px;
 }
 
+.nc-account-slot {
+  /* The picker's own height and the gap under it. */
+  display: flow-root;
+  min-height: 55px;
+}
+
 .nc-account-trigger {
   display: flex;
   align-items: center;

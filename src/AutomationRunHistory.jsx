@@ -33,6 +33,7 @@ export function AutomationRunRow({ run, ruleName, onOpenChat, sessionIds, childr
           {elapsed && <span>{elapsed}</span>}
           {Number.isFinite(run.cost_usd) && <span title="Cost reported by the App">{COST.format(run.cost_usd)}</span>}
         </span>
+        {run.error && <span className="am-run-meta">{run.error}</span>}
       </div>
       <div className="am-run-status" data-status={run.status}>{STATUS_LABELS[run.status] ?? 'Outcome unknown'}</div>
       {(children || sessionIds.has(run.chat)) && (

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { CHAT_APPS, Refusal, createMockModels } from './models.mjs'
+import { APP_ACCOUNTS, CHAT_APPS, Refusal, createMockModels } from './models.mjs'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
@@ -47,7 +47,9 @@ const SIGN_IN_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport"
 // API fixtures only. Rendering always belongs to the actual src/ components.
 const previewApp = ([id, name]) => ({
   id, name, available: true, enabled: true, signed_in: true, version: 'preview',
+  // What consoles from before every App could have accounts read.
   app_accounts_supported: id === 'codex',
+  ...(APP_ACCOUNTS[id] ? { app_accounts: APP_ACCOUNTS[id] } : {}),
   ...(id === 'codex' ? { sign_in_methods: ['device_code', 'browser_oauth', 'chatgpt_plan'] } : {}),
   custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
   honors: { attachments: true, effort: true, model: true },
@@ -205,6 +207,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         chat('own-chat', 'Tidy the settings page', 'opencode', { model: 'opencode/big-pickle' }),
         chat('offline-chat', 'Summarize the error logs', 'kilo', { endpoint_id: 'gpu-box', model: 'qwen3-coder-30b' }),
         chat('removed-chat', 'Draft the release notes', 'pi', { endpoint_id: 'old-laptop', model: 'llama-3.3-70b' }),
+        // Added accounts: one ready, one signed out and one deleted.
+        chat('account-chat', 'Plan the team dashboard', 'claude', { app_account_id: 'claude-team' }),
+        chat('signed-out-chat', 'Update the client report', 'claude', { app_account_id: 'claude-old' }),
+        chat('deleted-account-chat', 'Check the old billing export', 'claude', { app_account_id: 'claude-gone' }),
       ]
     }
     automations = []
@@ -342,11 +348,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     const { events: _history, ...session } = chat
     addEvent(chat, { type: 'session.updated', session })
   }
-  function changeApp(chat, app) {
+  const refuseAccount = (res) => reply(res, { error: 'This account is not signed in on this machine.' }, 409)
+  function changeApp(chat, app, account) {
     const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
     delete chat.endpoint_id
     Object.assign(chat, { harness: app.id, model: null, effort: null,
       fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1 })
+    if (account) chat.app_account_id = account
+    else delete chat.app_account_id
     addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
   }
   // A pick made during a reply: the chat moves when the reply ends, then sends
@@ -355,7 +364,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     const next = chat.next_app
     if (!next || ['running', 'working', 'waiting'].includes(chat.status)) return
     delete chat.next_app
-    if (next.harness !== chat.harness) changeApp(chat, apps.find(row => row.id === next.harness))
+    if (next.harness !== chat.harness) changeApp(chat, apps.find(row => row.id === next.harness), next.app_account_id)
     if (next.endpoint_id) chat.endpoint_id = next.endpoint_id
     else delete chat.endpoint_id
     if (next.model) chat.model = next.model
@@ -418,7 +427,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
-      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true, chat_next_app: true })
+      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true, chat_next_app: true, app_account_choice: true })
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
@@ -819,7 +828,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       const match = path.match(/^\/sessions\/([^/]+)(?:\/(.*))?$/)
       if (match) {
-        const [, id, action] = match
+        const id = match[1]
+        // Naming an account has its own route, which older daemons do not have.
+        const named = match[2]?.match(/^(app|next-app)\/with-app-account$/)
+        const action = named?.[1] ?? match[2]
+        if (named && !body.app_account_id) return reply(res, { error: 'choose an App account' }, 400)
         const chat = sessions.find(s => s.id === id)
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
         if (action === 'context') {
@@ -873,6 +886,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           }
           const app = apps.find(row => row.id === body.harness)
           if (!app) return reply(res, { error: 'That App is not available.' }, 409)
+          if (body.app_account_id && !models.hasAccount(app.id, body.app_account_id)) return refuseAccount(res)
+          if (body.app_account_id) chat.app_account_id = body.app_account_id
+          else delete chat.app_account_id
           const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
           delete chat.endpoint_id
           Object.assign(chat, { harness: app.id, status: 'stopped', model: null, effort: null,
@@ -885,7 +901,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         }
         if (action === 'next-app' && method === 'POST') {
           if (body.harness && !apps.some(row => row.id === body.harness)) return reply(res, { error: 'That App is not available.' }, 409)
-          if (body.harness && (body.harness !== chat.harness || body.model)) chat.next_app = { harness: body.harness, endpoint_id: body.endpoint_id, model: body.model }
+          if (body.app_account_id && !models.hasAccount(body.harness, body.app_account_id)) return refuseAccount(res)
+          if (body.harness && (body.harness !== chat.harness || body.model)) chat.next_app = { harness: body.harness, endpoint_id: body.endpoint_id, model: body.model, app_account_id: body.app_account_id }
           else delete chat.next_app
           tellSession(chat)
           moveToNextApp(chat)

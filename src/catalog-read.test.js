@@ -133,7 +133,7 @@ test('the console lookup lets a failure through instead of answering []', () => 
 
 test('New chat asks again after a failure and clears its note when the list lands', () => {
   const newchat = source('NewChat.jsx')
-  assert.match(newchat, /readCatalog\(\s*\(\) => planSelected\s*\? apiFor\(target\)\.appAccountModels\(currentHarness\.id, managedAccountId\)\s*: modelsFor\(currentHarness\.id, target\)/)
+  assert.match(newchat, /readCatalog\(\s*\(\) => ownCatalog\s*\? apiFor\(target\)\.appAccountModels\(currentHarness\.id, managedAccountId\)\s*: modelsFor\(currentHarness\.id, target\)/)
   const effect = between(newchat, 'readCatalog(', 'return () => {')
   assert.match(effect, /setCarryNote\(\(note\) => \(note === MODELS_DID_NOT_LOAD \? null : note\)\)/)
   assert.match(effect, /onFail:/)
@@ -142,7 +142,7 @@ test('New chat asks again after a failure and clears its note when the list land
 
 test('an open chat asks again after a failure, and its picker never waits forever', () => {
   const chat = source('ChatView.jsx')
-  assert.match(chat, /readCatalog\(\s*\(\) => planAccount\s*\? apiFor\(null\)\.appAccountModels\(chat\.harness, chat\.appAccountId\)\s*: modelsFor\(chat\.harness/)
+  assert.match(chat, /readCatalog\(\s*\(\) => ownCatalog\s*\? apiFor\(null\)\.appAccountModels\(chat\.harness, chat\.appAccountId\)\s*: modelsFor\(chat\.harness/)
   assert.match(chat, /stopModels\(\)/)
 })
 

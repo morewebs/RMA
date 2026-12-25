@@ -1315,7 +1315,7 @@ test('a row takes the empty fields the daemon leaves out, so a switched chat dro
 test('an App picked during a reply rides the chat until the chat has moved', () => {
   const picked = chatFromSession({ ...session({ harness: 'claude', updated_at: 1000 }), next_app: { harness: 'codex' } })
   assert.equal(picked.harness, 'claude')
-  assert.deepEqual(picked.nextApp, { harness: 'codex', endpointId: null, model: null })
+  assert.deepEqual(picked.nextApp, { harness: 'codex', appAccountId: null, endpointId: null, model: null })
   const moved = mergeSessionIntoChat(picked, session({ harness: 'codex', updated_at: 2000 }))
   assert.equal(moved.harness, 'codex')
   assert.equal(moved.nextApp, null)

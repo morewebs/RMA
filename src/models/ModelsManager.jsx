@@ -316,7 +316,7 @@ export default function ModelsManager({
         accountId={dialog.account.id}
         accountLabel={dialog.account.label}
         authKind={CHATGPT_PLAN}
-        allowNamedAccounts
+        app={harnesses?.find((entry) => entry.id === 'codex')}
         signInMethods={harnesses?.find((entry) => entry.id === 'codex')?.sign_in_methods}
         web={web}
         onDone={() => {

@@ -856,8 +856,8 @@ export function WebConsoleProvider({
     [chatAction],
   )
 
-  const switchChatApp = useCallback(async (id, expected, harness) => {
-    const session = await chatAction(id, client => client.switchChatApp(id, expected, harness))
+  const switchChatApp = useCallback(async (id, expected, harness, appAccountId = null) => {
+    const session = await chatAction(id, client => client.switchChatApp(id, expected, harness, appAccountId))
     if (!alive.current) return
     const cached = hydrated.current.get(id)
     if (cached && (cached.updated_at ?? 0) <= session.updated_at) {

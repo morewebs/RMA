@@ -24,6 +24,12 @@ test('meta keeps the full folder and branch for hover, and lets idle stay quiet'
   assert.equal(statusLine('working').label, 'Running')
 })
 
+test('meta names an added account last, and leaves the existing sign-in out', () => {
+  const kinds = (options) => metaItems({ workspace: '/a', status: 'running' }, { app: 'Pi', ...options }).map(({ kind }) => kind)
+  assert.deepEqual(kinds(), ['folder', 'app', 'status'])
+  assert.deepEqual(kinds({ account: 'Work' }), ['folder', 'app', 'status', 'account'])
+})
+
 test('menu keeps existing rights without empty separators', () => {
   const rights = (chat, options) => chatRights(chat, { access: 'here', cloudReady: true, canRename: true, ...options })
   const ids = (rights, options) => menuItems(rights, options).map((item) => item.id ?? '|')

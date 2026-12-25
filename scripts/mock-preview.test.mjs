@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
-import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
+import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
 import { readCodexSignIn } from '../src/signin-words.js'
 import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
 import { parseDiff } from '../src/features/machine-mcp/diff.js'
@@ -349,6 +349,51 @@ test('Machine MCP answers every route its page uses, through the page’s own cl
   const client = createMachineMcpClient(api)
   const reset = machine_mcp => fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud', machine_mcp }) })
   const read = () => client.read({ limit: 30 })
+test('added accounts sign in on every kind of App, and a chat, App switch and rule can name one', async t => {
+  const { api } = await fixture(t, { ...MODELS, scenario: 'default' })
+  const support = async () => Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
+  const kinds = Object.fromEntries(Object.entries(await support()).map(([id, row]) => [id, row.signIn]))
+  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'page', agy: 'paste' })
+  assert.match((await support()).agy.caution, /usual Antigravity account/)
+
+  const account = await createNamedAppAccount(api, 'claude', 'Team')
+  let sent = false
+  const relay = relayAppAccountSignIn(api, 'claude', account.id, (view) => {
+    if (sent || view.done) return
+    sent = true
+    void relay.input('SAMPLE-CODE')
+  })
+  assert.equal((await relay.promise).done.ok, true)
+  assert.deepEqual((await api.appAccounts('claude')).accounts, [{ id: account.id, label: 'Team', status: 'ready' }])
+  assert.equal((await api.appAccounts('grok')).accounts.length, 0, 'every App keeps its own list')
+
+  const chat = await api.createSession({ harness: 'codex', workspace: '/preview/rma' })
+  const moved = await api.switchChatApp(chat.id, 'codex', 'claude', account.id)
+  assert.deepEqual([moved.harness, moved.app_account_id], ['claude', account.id])
+  const back = await api.switchChatApp(chat.id, 'claude', 'codex')
+  assert.equal(back.app_account_id, undefined, 'the existing sign-in is no account')
+  const next = await api.setNextApp(chat.id, { harness: 'claude', appAccountId: account.id })
+  assert.equal(next.app_account_id, account.id)
+  await assert.rejects(api.switchChatApp(chat.id, 'claude', 'opencode', 'not-there'), (error) => error.status === 409)
+
+  const rule = await api.saveRule({ name: 'Daily', trigger: { kind: 'webhook' }, harness: 'claude', app_account_id: account.id, workspace: '/preview/rma', machine: 'here', task: 'Go' })
+  assert.equal(rule.app_account_id, account.id)
+})
+
+test('an App that signs in with a key takes one for an account and never gives it back', async t => {
+  const { api } = await fixture(t, MODELS)
+  const rows = Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
+  assert.equal(rows.kilo.key.extra.required, false)
+  assert.deepEqual([rows.freehand.supported, rows.freehand.reason], [false, 'Update Freehand to add accounts.'])
+  await assert.rejects(api.appAccounts('freehand'), (error) => error.status === 409)
+  const account = await createNamedAppAccount(api, 'kilo', 'Client')
+  await assert.rejects(api.startAppAccountSignIn('kilo', account.id), (error) => error.status === 409)
+  await assert.rejects(api.saveAppAccountKey('kilo', account.id, { key: ' ' }), (error) => error.status === 400)
+  const saved = await api.saveAppAccountKey('kilo', account.id, { key: 'made-up-key', extra: 'made-up-team' })
+  assert.equal(saved.result.status, 'ready')
+  assert.ok(!JSON.stringify([saved, await api.appAccounts('kilo')]).includes('made-up'))
+})
+
   assert.equal((await reset('nonsense')).status, 400)
 
   await reset('e2ee')

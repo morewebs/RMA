@@ -959,8 +959,8 @@ export function ConsoleProvider({ children }) {
 
   const renameChat = useCallback(async (chatId, title) => api.rename(chatId, title), [api])
 
-  const switchChatApp = useCallback(async (id, expected, harness) => {
-    const session = await api.switchChatApp(id, expected, harness)
+  const switchChatApp = useCallback(async (id, expected, harness, appAccountId = null) => {
+    const session = await api.switchChatApp(id, expected, harness, appAccountId)
     if (!stillCurrent(api)) return
     setSessions(current => current.map(row =>
       row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,

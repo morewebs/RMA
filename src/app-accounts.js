@@ -2,6 +2,126 @@ const EXISTING = 'existing'
 export const CHATGPT_PLAN = 'chatgpt_plan'
 export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
+export const NO_ACCOUNT_LIMITS = 'This App doesn’t report limits for added accounts.'
+
+const SIGN_INS = new Set(['codex', 'page', 'paste', 'own_page', 'key'])
+const NO_ACCOUNTS = Object.freeze({
+  supported: false, caution: null, reason: null, signIn: null, key: null, identityChecked: true, models: false, usage: false,
+})
+
+const words = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+
+/** What one App on one machine can do with accounts of its own. */
+export function accountSupport(row) {
+  const told = row?.app_accounts
+  if (!told || typeof told !== 'object') {
+    // Machines from before every App could have accounts say it for Codex alone.
+    return row?.id === 'codex' && row.app_accounts_supported === true
+      ? { ...NO_ACCOUNTS, supported: true, signIn: 'codex', usage: true }
+      : NO_ACCOUNTS
+  }
+  const support = {
+    supported: told.supported === true,
+    caution: words(told.caution),
+    reason: words(told.reason),
+    signIn: told.sign_in ?? null,
+    key: null,
+    identityChecked: told.identity_checked === true,
+    models: told.models === true,
+    usage: told.usage === true,
+  }
+  if (support.signIn === 'key') {
+    support.key = {
+      label: words(told.key?.label) ?? 'API key',
+      helpUrl: words(told.key?.help_url),
+      extra: words(told.key?.extra?.label)
+        ? { label: words(told.key.extra.label), required: told.key.extra.required === true }
+        : null,
+    }
+  }
+  // A sign-in this console cannot finish is not offered.
+  if (support.supported && !SIGN_INS.has(support.signIn)) {
+    return { ...support, supported: false, reason: 'Update RMA on this device to add accounts for this App.' }
+  }
+  return support
+}
+
+/** Whether a key typed in this window would reach its own machine only. */
+export function keysStayHere({ web = false, phone = false, deviceId = null, thisDevice = null }) {
+  return !web && !phone && (deviceId == null || deviceId === thisDevice)
+}
+
+/**
+ * Where the account a chat is bound to stands. `accountId` is the chat's own
+ * binding, so nothing here ever answers with another account.
+ */
+export function chatAccountState({ accountId, support = null, accounts = [], loading = false, error = null, readable = true }) {
+  if (!accountId) return { state: 'none', account: null }
+  if (!readable) return { state: 'unread', account: null }
+  if (support && !support.supported) return { state: 'unsupported', account: null, reason: support.reason }
+  if (loading) return { state: 'checking', account: null }
+  if (error) return { state: 'unread', account: null, error }
+  const account = accounts.find((entry) => entry.id === accountId) ?? null
+  if (!account) return { state: 'missing', account: null }
+  return { state: account.status === 'ready' ? 'ready' : 'signed_out', account }
+}
+
+/** The name a chat's header gives its account, or null on the existing sign-in. */
+export function chatAccountName({ state, account }) {
+  if (state === 'none' || state === 'checking') return null
+  return account?.label ?? (state === 'missing' ? 'Deleted account' : 'Added account')
+}
+
+/** What stops the next message of a chat, and the one way on. */
+export function chatAccountNotice({ state, account, reason }, appName) {
+  if (state === 'signed_out') {
+    return { before: '', name: account.label, after: ' is signed out. Reconnect it to go on with this chat.', action: 'reconnect' }
+  }
+  if (state === 'missing') {
+    return { before: `The ${appName} account this chat used is no longer on this machine.`, name: null, after: '', action: 'new_chat' }
+  }
+  if (state === 'unsupported') {
+    return { before: reason ?? `${appName} can’t use added accounts on this machine.`, name: null, after: '', action: 'new_chat' }
+  }
+  return null
+}
+
+/**
+ * The choices for an account kept in a setting (a bot, an automation, an App
+ * switch). Null when there is nothing to choose: the App has no added account
+ * and none is saved. `accounts` is null while the list cannot be read. A saved
+ * account that is gone or signed out stays the choice and says so, and is never
+ * swapped for another.
+ */
+export function savedAccountChoice(accounts, savedId, { planHere = false } = {}) {
+  const offered = (accounts ?? []).filter((account) => planHere || account.auth_kind !== CHATGPT_PLAN)
+  if (!offered.length && !savedId) return null
+  const items = [
+    { id: EXISTING, name: 'Existing sign-in' },
+    ...offered.map((account) => ({
+      id: account.id,
+      name: account.label,
+      veiled: true,
+      ...(account.status === 'ready' ? {} : { detail: 'Needs sign-in', disabled: account.id !== savedId }),
+    })),
+  ]
+  const saved = savedId ? items.find((item) => item.id === savedId) : items[0]
+  if (saved) {
+    return {
+      items, selected: saved,
+      problem: saved.detail ? 'This account is signed out. Reconnect it in Apps, or choose another one.' : null,
+    }
+  }
+  const selected = { id: savedId, name: accounts ? 'Unavailable account' : 'Added account', disabled: true }
+  return {
+    items: [...items, selected], selected,
+    problem: accounts ? 'This account isn’t available on this machine anymore. Choose another one.' : null,
+  }
+}
+
+/** The account ID a picker's row stands for. The existing sign-in has none. */
+export const pickedAccountId = (id) => (id && id !== EXISTING ? id : null)
+
 export function codexSignInChoices(methods, { browserHere, named, newAccount, authKind, allowNamedAccounts }) {
   const advertised = Array.isArray(methods) ? methods : []
   const plan = browserHere && advertised.includes(CHATGPT_PLAN)
@@ -127,6 +247,10 @@ export function relayAppAccountSignIn(api, appId, accountId, onBeat = () => {}, 
   return {
     promise,
     stop,
+    async input(line) {
+      if (finished || !runId) throw new Error('This sign-in is not waiting for a code.')
+      await api.feedAppAccountSignIn(appId, accountId, runId, line)
+    },
     cancel() {
       controller.abort()
       stop().catch(() => {})

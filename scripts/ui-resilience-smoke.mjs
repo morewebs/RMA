@@ -77,7 +77,8 @@ const server = await createServer({
             return json([{
               machine: { id: 'preview-desktop', this_machine: true },
               harnesses: [
-                ...harnesses.map(app => ({ ...app, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
+                // Only Codex keeps its accounts here, so the other Apps show the page without them.
+                ...harnesses.map(app => ({ ...app, app_accounts: app.id === 'codex' ? app.app_accounts : undefined, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
                 ...[['kilo', 'Kilo Code'], ['freehand', 'Freehand'], ['sample', 'Sample']].map(([id, name]) => ({
                   id, name, available: id !== 'freehand', enabled: true,
                 })),
