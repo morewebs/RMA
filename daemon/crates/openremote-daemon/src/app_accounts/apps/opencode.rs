@@ -7,11 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use openremote_core::fsx::create_private_dir;
-use openremote_harness::AccountLaunch;
+use openremote_harness::{AccountLaunch, ModelDescriptor};
 use serde_json::Value;
 
 use super::provider_env::PROVIDER_ENV;
-use super::{AccountApp, Asked, Custody, Identity, Login, Status, owned, worded};
+use super::{AccountApp, Asked, Custody, Identity, Login, Status, cli, owned, served_by, worded};
 use crate::app_accounts::keys::AccountKey;
 use crate::app_accounts::program::Program;
 use crate::app_accounts::setup::digest;
@@ -184,6 +184,24 @@ impl AccountApp for OpenCode {
                 return Ok(());
             }
             self.sign_out_all(home, program).await
+        }))
+    }
+
+    fn reports_models(&self) -> bool {
+        true
+    }
+
+    fn models<'a>(
+        &'a self,
+        launch: &'a AccountLaunch,
+        program: &'a Program,
+    ) -> Option<Asked<'a, Vec<ModelDescriptor>>> {
+        Some(Box::pin(async move {
+            let launch = self.sign_in_launch(&launch.home)?;
+            let models = openremote_opencode::models_on(cli(program)?, Some(&launch))
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(served_by(PROVIDER, models))
         }))
     }
 }

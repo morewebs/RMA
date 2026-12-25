@@ -1,15 +1,20 @@
 //! Grok Build. Everything it keeps is in the folder `GROK_HOME` names.
 
 use std::path::Path;
+use std::time::Duration;
 
-use openremote_harness::AccountLaunch;
+use openremote_grok::config::{catalog_in, default_model_in};
+use openremote_harness::{AccountLaunch, ModelDescriptor};
 use serde_json::Value;
 
-use super::{AccountApp, Custody, Identity, Login, own_home, owned, warn, worded};
+use super::{AccountApp, Asked, Custody, Identity, Login, own_home, owned, warn, worded};
 use crate::app_accounts::keys::AccountKey;
+use crate::app_accounts::program::Program;
 use crate::app_accounts::{merge, read_login_file, setup};
 
 const AUTH_FILE: &str = "auth.json";
+/// `grok models` asks xAI for the list.
+const MODELS_LIMIT: Duration = Duration::from_secs(30);
 /// The entries of the login file that signing in to xAI writes.
 const XAI_LOGIN: &str = "https://auth.x.ai::";
 /// The entry an API key is saved under.
@@ -161,6 +166,38 @@ fn owner(login: &[u8]) -> Option<String> {
     }
 }
 
+/// The models `grok models` prints: one a line after `*` or `-`, with the one
+/// a fresh chat runs on marked.
+fn printed(stdout: &str) -> Vec<ModelDescriptor> {
+    let row = |line: &str| {
+        let line = line.trim();
+        let words = line
+            .strip_prefix("* ")
+            .or_else(|| line.strip_prefix("- "))?;
+        Some(ModelDescriptor {
+            model: words.split_whitespace().next()?.to_owned(),
+            display_name: None,
+            resolved_model: None,
+            reasoning_efforts: Vec::new(),
+            is_default: words.ends_with("(default)"),
+            detail: None,
+            note: None,
+        })
+    };
+    stdout.lines().filter_map(row).collect()
+}
+
+/// The list Grok saved in `home`, once it has run there.
+fn saved(home: &Path) -> Vec<ModelDescriptor> {
+    let mut models = catalog_in(home);
+    if let Some((default, _)) = default_model_in(home) {
+        for model in &mut models {
+            model.is_default = model.model == default;
+        }
+    }
+    models
+}
+
 impl AccountApp for Grok {
     fn id(&self) -> &str {
         "grok"
@@ -217,6 +254,31 @@ impl AccountApp for Grok {
             .ok_or_else(|| "Couldn't tell who signed in to Grok Build. Try again.".into())
     }
 
+    fn reports_models(&self) -> bool {
+        true
+    }
+
+    fn models<'a>(
+        &'a self,
+        launch: &'a AccountLaunch,
+        program: &'a Program,
+    ) -> Option<Asked<'a, Vec<ModelDescriptor>>> {
+        Some(Box::pin(async move {
+            let known = saved(&launch.home);
+            if !known.is_empty() {
+                return Ok(known);
+            }
+            let answer = program.run(launch, &["models"], MODELS_LIMIT).await?;
+            // It saves what it was told, with more than it prints.
+            let known = saved(&launch.home);
+            Ok(if known.is_empty() && answer.ok {
+                printed(&answer.stdout)
+            } else {
+                known
+            })
+        }))
+    }
+
     fn reports_usage(&self) -> bool {
         true
     }
@@ -228,6 +290,39 @@ mod tests {
     use crate::app_accounts::AppAccounts;
     use serde_json::json;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn an_account_lists_the_models_grok_saved_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = json!({"models": {
+            "grok-one": {"info": {"name": "Grok One"}},
+            "grok-two": {"info": {"name": "Grok Two"}},
+        }});
+        std::fs::write(dir.path().join("models_cache.json"), cache.to_string()).unwrap();
+        let config = "[models]\ndefault = \"grok-two\"\n";
+        std::fs::write(dir.path().join("config.toml"), config).unwrap();
+        let launch = Grok.launch(dir.path(), None).unwrap();
+        // Grok is not started for a list it has saved.
+        let nothing = Program::Cli(openremote_harness::Resolution::Unavailable);
+        let models = Grok.models(&launch, &nothing).unwrap().await.unwrap();
+        let rows = models
+            .iter()
+            .map(|row| (row.model.as_str(), row.is_default));
+        assert!(rows.eq([("grok-one", false), ("grok-two", true)]));
+
+        std::fs::remove_file(dir.path().join("models_cache.json")).unwrap();
+        assert!(Grok.models(&launch, &nothing).unwrap().await.is_err());
+    }
+
+    #[test]
+    fn a_list_grok_only_printed_is_read_too() {
+        let out = "You are logged in.\n\nDefault model: grok-two\n\nAvailable models:\n  - grok-one\n  * grok-two (default)\n";
+        let models = printed(out);
+        let rows = models
+            .iter()
+            .map(|row| (row.model.as_str(), row.is_default));
+        assert!(rows.eq([("grok-one", false), ("grok-two", true)]));
+    }
 
     fn login(id: &str) -> Value {
         json!({"https://auth.x.ai::made-up-client": {

@@ -4,10 +4,11 @@
 
 use std::path::Path;
 
-use openremote_harness::AccountLaunch;
+use openremote_harness::{AccountLaunch, ModelDescriptor};
 
-use super::{AccountApp, Custody, Identity, Login, own_home, warn};
+use super::{AccountApp, Asked, Custody, Identity, Login, cli, own_home, warn};
 use crate::app_accounts::keys::AccountKey;
+use crate::app_accounts::program::Program;
 use crate::app_accounts::{read_login_file, setup};
 
 mod config;
@@ -76,6 +77,22 @@ impl AccountApp for Codex {
             .and_then(|bytes| openremote_codex::managed_identity_from_auth(&bytes))
             .map(Identity::Known)
             .ok_or_else(|| "Couldn't verify the Codex identity. Try signing in again.".into())
+    }
+
+    fn reports_models(&self) -> bool {
+        true
+    }
+
+    fn models<'a>(
+        &'a self,
+        launch: &'a AccountLaunch,
+        program: &'a Program,
+    ) -> Option<Asked<'a, Vec<ModelDescriptor>>> {
+        Some(Box::pin(async move {
+            openremote_codex::models_on(cli(program)?, Some(launch))
+                .await
+                .map_err(|error| error.to_string())
+        }))
     }
 
     fn reports_usage(&self) -> bool {

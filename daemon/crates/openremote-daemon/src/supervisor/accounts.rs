@@ -379,6 +379,42 @@ impl Supervisor {
         Self::plan_catalog(&lease).await
     }
 
+    /// The models one account can use. The App is asked on that account, and
+    /// a plan is asked itself.
+    pub(crate) async fn account_models(
+        &self,
+        harness: &str,
+        id: &str,
+    ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {
+        if harness == "codex" && self.is_plan_account(id) {
+            return self.plan_models(id).await;
+        }
+        let accounts = self.accounts_of(harness)?;
+        let app = accounts.app();
+        let name = app.name();
+        if !app.reports_models() {
+            return Err(SupervisorError::Conflict(format!(
+                "{name} lists its models for its existing sign-in only."
+            )));
+        }
+        let launch = accounts.launch(id).map_err(SupervisorError::Conflict)?;
+        let program = self.account_program(harness);
+        let asked = program
+            .as_ref()
+            .and_then(|program| app.models(&launch, program));
+        let models = match asked {
+            Some(asked) => asked.await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        // What went wrong may name the person, so it is not passed on.
+        if models.is_empty() {
+            return Err(SupervisorError::Conflict(format!(
+                "Couldn't read the models of this {name} account. Try again."
+            )));
+        }
+        Ok(models)
+    }
+
     pub(super) async fn plan_catalog(
         lease: &crate::app_accounts::PlanLease,
     ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {

@@ -1819,15 +1819,16 @@ async fn remove_app_account(
     app_account_mutation(&app, body.request_id, || result)
 }
 
+/// The models of one account. Another device reads the App's own list.
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    if peer.is_some() || id != "codex" {
+    if peer.is_some() {
         return error(StatusCode::NOT_FOUND, "App account does not exist.");
     }
-    match app.supervisor.plan_models(&account).await {
+    match app.supervisor.account_models(&id, &account).await {
         Ok(models) => Json(models).into_response(),
         Err(err) => supervisor_error(err),
     }

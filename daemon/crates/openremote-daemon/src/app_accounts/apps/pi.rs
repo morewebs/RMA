@@ -3,12 +3,13 @@
 
 use std::path::Path;
 
-use openremote_harness::AccountLaunch;
+use openremote_harness::{AccountLaunch, ModelDescriptor};
 use serde_json::{Map, Value};
 
 use super::provider_env::PROVIDER_ENV;
-use super::{AccountApp, Custody, Identity, Login, owned, warn, worded};
+use super::{AccountApp, Asked, Custody, Identity, Login, cli, owned, served_by, warn, worded};
 use crate::app_accounts::keys::AccountKey;
+use crate::app_accounts::program::Program;
 use crate::app_accounts::{merge, read_login_file, setup};
 use crate::registry::version_at_least;
 use crate::signin::PI_IDENTITY_FILE;
@@ -166,6 +167,23 @@ impl AccountApp for Pi {
             .and_then(|(login, whose)| owner(&login, &whose))
             .map(Identity::Known)
             .ok_or_else(|| "Couldn't tell who signed in to Pi Agent. Try again.".into())
+    }
+
+    fn reports_models(&self) -> bool {
+        true
+    }
+
+    fn models<'a>(
+        &'a self,
+        launch: &'a AccountLaunch,
+        program: &'a Program,
+    ) -> Option<Asked<'a, Vec<ModelDescriptor>>> {
+        Some(Box::pin(async move {
+            let models = openremote_pi::models_on(cli(program)?, Some(launch))
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(served_by(PROVIDER, models))
+        }))
     }
 }
 
