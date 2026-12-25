@@ -106,7 +106,7 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
     assert_eq!(refused.status, 409, "{}", refused.raw);
 }
 
-const UPDATE: &str = "Update OpenRemote on that machine to use an App account.";
+const UPDATE: &str = "Update RMA on that machine to use an App account.";
 
 #[tokio::test]
 async fn an_account_on_another_machine_is_chosen_from_the_desk() {

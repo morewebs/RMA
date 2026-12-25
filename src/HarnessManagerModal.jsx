@@ -693,7 +693,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           {row.providerSetup && (
             <p>{providerSetup}</p>
           )}
-          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'Multiple accounts are unavailable for this App on this machine.'}</p>}
+          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'This App can’t use added accounts on this machine.'}</p>}
         </div>
       ) : null}
       {!managesAccounts && showUsage && (

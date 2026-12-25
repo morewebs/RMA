@@ -3,6 +3,7 @@ use crate::app_accounts::apps::{self, AccountApp, Custody, Identity, Login};
 use crate::app_accounts::keys::{self, AccountKey};
 use crate::app_accounts::program::Program;
 use crate::app_accounts::{AppAccountView, AppAccounts};
+use crate::registry::NO_ACCOUNTS_HERE;
 use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -104,11 +105,9 @@ impl Supervisor {
 
     /// The App's accounts, when the App can have them here.
     fn accounts_of(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
-        let app = self.account_app(harness).ok_or_else(|| {
-            SupervisorError::Conflict(
-                "managed accounts are unavailable for this App on this machine".into(),
-            )
-        })?;
+        let app = self
+            .account_app(harness)
+            .ok_or_else(|| SupervisorError::Conflict(NO_ACCOUNTS_HERE.into()))?;
         self.registry
             .read()
             .expect("registry lock")
@@ -1128,10 +1127,7 @@ mod tests {
                 refusal(supervisor.account_launch(app, Some("x"), None)),
             ];
             for answer in answers {
-                assert!(
-                    answer.contains("managed accounts are unavailable"),
-                    "{answer}"
-                );
+                assert!(answer.contains(NO_ACCOUNTS_HERE), "{answer}");
             }
         }
     }

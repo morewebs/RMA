@@ -635,7 +635,7 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
 }
 
 /// What a machine whose RMA does not know of App accounts yet comes to.
-const UPDATE_FOR_ACCOUNTS: &str = "Update OpenRemote on that machine to use an App account.";
+const UPDATE_FOR_ACCOUNTS: &str = "Update RMA on that machine to use an App account.";
 
 /// Whether the machine answered that it has no such route. One that has it
 /// says in JSON what else is wrong, and that is for the person to read.
