@@ -4,8 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -17,8 +19,9 @@ use crate::store::write_atomic;
 pub const MIN_ROUTINE_INTERVAL_MINS: i64 = 15;
 /// Maximum simultaneously enabled routines per user.
 pub const MAX_ENABLED_ROUTINES_PER_USER: usize = 20;
-/// Maximum model steps in an unattended run (`Routine`, `Responsibility`, `CheckIn`, `Handoff`).
-pub const MAX_UNATTENDED_STEPS: u32 = 100;
+/// The most tool calls a run nobody watches may make. High enough that no
+/// honest work meets it: it is there for a run that never ends.
+pub const MAX_UNATTENDED_STEPS: u32 = 500;
 /// Consecutive non-outage failures before a routine auto-disables itself.
 pub const FATIGUE_FAILURE_LIMIT: u8 = 10;
 /// Offline grace window (15 minutes). Missed firings older than this jump forward silently.
@@ -32,6 +35,41 @@ pub const CHIEF_CLOSED_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const ROUTINES_STATE_FILE: &str = "routines-state.json";
 const CHECKIN_LEARNED_FILE: &str = "CHECKIN_LEARNED.md";
+
+/// How far ahead the next date of a schedule is looked for: past the eight
+/// years that can lie between two 29ths of February.
+const SEARCH_DAYS: usize = 8 * 366 + 1;
+
+/// The bot sets the time itself (`CronSchedule::for_bot`).
+pub const AUTO_SCHEDULE: &str = "@auto";
+
+/// The time zone of this computer.
+pub fn local_zone() -> Tz {
+    iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|name| name.parse().ok())
+        .unwrap_or(Tz::UTC)
+}
+
+/// The zone a routine names, or this computer's when it names none that is
+/// known.
+pub fn zone_named(name: &str) -> Tz {
+    name.trim().parse().unwrap_or_else(|_| local_zone())
+}
+
+/// The moment the clocks of a zone show this time. Where they skip it, the
+/// first moment after the gap; where they show it twice, the first of them.
+fn moment_of(local: NaiveDateTime, zone: Tz) -> i64 {
+    let mut at = local;
+    // The longest gap there has been is a day.
+    for _ in 0..=24 * 4 {
+        if let Some(moment) = zone.from_local_datetime(&at).earliest() {
+            return moment.timestamp_millis();
+        }
+        at += Duration::minutes(15);
+    }
+    zone.from_utc_datetime(&local).timestamp_millis()
+}
 
 /// Errors produced by routine validation and scheduling operations.
 #[derive(Debug, Error)]
@@ -115,88 +153,64 @@ impl CronSchedule {
         })
     }
 
-    /// Returns true if `dt` (UTC) matches this schedule.
-    pub fn matches(&self, dt: DateTime<Utc>) -> bool {
-        if !self.minutes.contains(&dt.minute())
-            || !self.hours.contains(&dt.hour())
-            || !self.months.contains(&dt.month())
-        {
-            return false;
-        }
-        let dom_ok = self.days.contains(&dt.day());
-        let dow = dt.weekday().num_days_from_sunday();
-        let dow_ok = self.weekdays.contains(&dow);
-        match (self.dom_wildcard, self.dow_wildcard) {
-            (true, true) => true,
-            (false, true) => dom_ok,
-            (true, false) => dow_ok,
-            (false, false) => dom_ok || dow_ok,
-        }
+    /// The next firing strictly after `after_ms`, on a UTC clock.
+    pub fn next_fire_after_ms(&self, after_ms: i64) -> Option<i64> {
+        self.next_fire_in(after_ms, Tz::UTC)
     }
 
-    /// Finds the next firing strictly after `after_ms` (searched up to 366 days ahead).
-    pub fn next_fire_after_ms(&self, after_ms: i64) -> Option<i64> {
-        let base = Utc.timestamp_millis_opt(after_ms).single()?;
-        // Start on the next whole minute strictly after `after_ms`.
-        let mut candidate = Utc
-            .with_ymd_and_hms(
-                base.year(),
-                base.month(),
-                base.day(),
-                base.hour(),
-                base.minute(),
-                0,
-            )
-            .single()?
-            + Duration::minutes(1);
-        let limit = candidate + Duration::days(366);
-        while candidate <= limit {
-            if !self.months.contains(&candidate.month()) {
-                let (ny, nm) = if candidate.month() == 12 {
-                    (candidate.year() + 1, 1)
-                } else {
-                    (candidate.year(), candidate.month() + 1)
-                };
-                candidate = Utc.with_ymd_and_hms(ny, nm, 1, 0, 0, 0).single()?;
-                continue;
+    /// The next firing strictly after `after_ms`, on the clocks of `zone`.
+    /// None for a date that never comes, such as 30 February.
+    pub fn next_fire_in(&self, after_ms: i64, zone: Tz) -> Option<i64> {
+        let after = Utc.timestamp_millis_opt(after_ms).single()?;
+        let mut day = after.with_timezone(&zone).date_naive();
+        for _ in 0..=SEARCH_DAYS {
+            if self.is_on(day) {
+                for hour in &self.hours {
+                    for minute in &self.minutes {
+                        let at = moment_of(day.and_hms_opt(*hour, *minute, 0)?, zone);
+                        if at > after_ms {
+                            return Some(at);
+                        }
+                    }
+                }
             }
-            let dom_ok = self.days.contains(&candidate.day());
-            let dow_ok = self
-                .weekdays
-                .contains(&candidate.weekday().num_days_from_sunday());
-            let day_match = match (self.dom_wildcard, self.dow_wildcard) {
+            day = day.succ_opt()?;
+        }
+        None
+    }
+
+    fn is_on(&self, day: NaiveDate) -> bool {
+        let dom_ok = self.days.contains(&day.day());
+        let dow_ok = self
+            .weekdays
+            .contains(&day.weekday().num_days_from_sunday());
+        self.months.contains(&day.month())
+            && match (self.dom_wildcard, self.dow_wildcard) {
                 (true, true) => true,
                 (false, true) => dom_ok,
                 (true, false) => dow_ok,
                 (false, false) => dom_ok || dow_ok,
-            };
-            if !day_match {
-                candidate = (candidate + Duration::days(1))
-                    .date_naive()
-                    .and_hms_opt(0, 0, 0)?
-                    .and_utc();
-                continue;
             }
-            if !self.hours.contains(&candidate.hour()) {
-                candidate = Utc
-                    .with_ymd_and_hms(
-                        candidate.year(),
-                        candidate.month(),
-                        candidate.day(),
-                        candidate.hour(),
-                        0,
-                        0,
-                    )
-                    .single()?
-                    + Duration::hours(1);
-                continue;
-            }
-            if self.minutes.contains(&candidate.minute()) {
-                return Some(candidate.timestamp_millis());
-            }
-            candidate += Duration::minutes(1);
+    }
+
+    /// The schedule of one of a bot's own jobs. For `@auto` that is a time of
+    /// day at which a computer is likely to be on, another one for every bot,
+    /// so they do not all start together.
+    pub fn for_bot(expr: &str, bot_id: &str, job: BotJob) -> Result<Self, RoutineError> {
+        if !expr.trim().eq_ignore_ascii_case(AUTO_SCHEDULE) {
+            let schedule = Self::parse(expr)?;
+            schedule.validate_min_cadence()?;
+            return Ok(schedule);
         }
-        None
+        let spread = bot_id
+            .bytes()
+            .fold(7u32, |sum, b| sum.wrapping_mul(31).wrapping_add(b.into()))
+            % 120;
+        let first = match job {
+            BotJob::LookAround => 9,
+            BotJob::MemoryUpkeep => 12,
+        };
+        Self::parse(&format!("{} {} * * *", spread % 60, first + spread / 60))
     }
 
     /// Computes the minimum gap in minutes between consecutive occurrences over a 28-day window.
@@ -227,8 +241,12 @@ impl CronSchedule {
         min_gap
     }
 
-    /// Validates that this schedule respects the 15-minute minimum cadence floor.
+    /// Validates that this schedule respects the 15-minute minimum cadence
+    /// floor, and that its date ever comes.
     pub fn validate_min_cadence(&self) -> Result<(), RoutineError> {
+        if self.next_fire_after_ms(now_ms()).is_none() {
+            return Err(self.never());
+        }
         if let Some(min_mins) = self.min_interval_minutes() {
             if min_mins < MIN_ROUTINE_INTERVAL_MINS {
                 return Err(RoutineError::BelowMinInterval(self.raw.clone(), min_mins));
@@ -236,6 +254,17 @@ impl CronSchedule {
         }
         Ok(())
     }
+
+    fn never(&self) -> RoutineError {
+        RoutineError::InvalidCron(self.raw.clone(), "that date never comes".to_string())
+    }
+}
+
+/// The jobs a bot has a schedule of its own for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BotJob {
+    LookAround,
+    MemoryUpkeep,
 }
 
 fn parse_field(
@@ -335,6 +364,8 @@ pub enum RunOutcome {
     StoppedLoop,
     Failed,
     SkippedOutage,
+    /// Someone stopped it.
+    Stopped,
 }
 
 /// Alert guidance returned by the 10-failure fatigue rule.
@@ -418,17 +449,22 @@ impl Routine {
         }
     }
 
+    /// When this fires next after `after_ms`, on the clocks of its zone.
+    fn next_after(&self, after_ms: i64) -> Result<i64, RoutineError> {
+        let schedule = CronSchedule::parse(&self.cron_5)?;
+        schedule
+            .next_fire_in(after_ms, zone_named(&self.timezone))
+            .ok_or_else(|| schedule.never())
+    }
+
     /// Evaluates whether a missed window should fire once (within 15-min grace)
-    /// or skip silently forward to the next future occurrence.
+    /// or skip forward to the next future occurrence.
     pub fn drain_missed_window(&mut self, now_ms_val: i64) -> Result<bool, RoutineError> {
         if !self.enabled || self.next_fire_at_ms > now_ms_val {
             return Ok(false);
         }
-        let sched = CronSchedule::parse(&self.cron_5)?;
+        let next = self.next_after(now_ms_val)?;
         let overdue = now_ms_val.saturating_sub(self.next_fire_at_ms);
-        let next = sched
-            .next_fire_after_ms(now_ms_val)
-            .unwrap_or(now_ms_val + 24 * 60 * 60 * 1000);
         self.next_fire_at_ms = next;
         Ok(overdue <= MISSED_WINDOW_GRACE_MS)
     }
@@ -970,6 +1006,10 @@ pub struct ChiefOfStaffConfig {
     pub instructions_history: Vec<InstructionVersion>,
     pub sweep_cursor: usize,
     pub closed_items: Vec<ChiefClosedItem>,
+    /// When the next sweep is due. 0 in a file from before sweeps ran by
+    /// themselves.
+    #[serde(default)]
+    pub next_sweep_at_ms: i64,
 }
 
 impl Default for ChiefOfStaffConfig {
@@ -983,6 +1023,7 @@ impl Default for ChiefOfStaffConfig {
             instructions_history: Vec::new(),
             sweep_cursor: 0,
             closed_items: Vec::new(),
+            next_sweep_at_ms: 0,
         }
     }
 }
@@ -1010,6 +1051,17 @@ struct RoutinesStateFile {
 pub struct RoutinesStore {
     data_dir: PathBuf,
     path: PathBuf,
+    /// Held from reading the file to writing it: the scheduler, the routes and
+    /// the bots' tools all change it.
+    lock: Arc<Mutex<()>>,
+}
+
+/// What `collect_due` found.
+#[derive(Debug, Default)]
+pub struct DueRoutines {
+    pub due: Vec<Routine>,
+    /// Their time passed while nothing could run them.
+    pub missed: Vec<Routine>,
 }
 
 impl RoutinesStore {
@@ -1019,7 +1071,12 @@ impl RoutinesStore {
         Self {
             data_dir: dir,
             path,
+            lock: Arc::default(),
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn load(&self) -> Result<RoutinesStateFile, RoutineError> {
@@ -1141,7 +1198,14 @@ impl RoutinesStore {
     ) -> Result<Routine, RoutineError> {
         let sched = CronSchedule::parse(cron_5)?;
         sched.validate_min_cadence()?;
+        let timezone = timezone.into();
+        let zone: Tz = timezone.trim().parse().map_err(|_| {
+            RoutineError::InvalidInput(format!(
+                "'{timezone}' is no time zone, such as Europe/Paris"
+            ))
+        })?;
         let owner = owner_id.into();
+        let _guard = self.lock();
         let mut state = self.load()?;
         if enabled {
             let count = state
@@ -1154,9 +1218,7 @@ impl RoutinesStore {
             }
         }
         let now = now_ms();
-        let next_fire_at_ms = sched
-            .next_fire_after_ms(now)
-            .unwrap_or(now + MIN_ROUTINE_INTERVAL_MINS * 60_000);
+        let next_fire_at_ms = sched.next_fire_in(now, zone).ok_or_else(|| sched.never())?;
         let linked_goal_ids = goal_id.iter().cloned().collect();
         let routine = Routine {
             id: format!("rt-{}", Uuid::new_v4().simple()),
@@ -1165,7 +1227,7 @@ impl RoutinesStore {
             name: name.into().trim().to_string(),
             instruction: instruction.into().trim().to_string(),
             cron_5: sched.raw,
-            timezone: timezone.into(),
+            timezone: zone.name().to_string(),
             target_session_id,
             goal_id,
             linked_goal_ids,
@@ -1183,6 +1245,7 @@ impl RoutinesStore {
     }
 
     pub fn pause_routine(&self, id: &str) -> Result<Routine, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let r = state
             .routines
@@ -1196,6 +1259,7 @@ impl RoutinesStore {
     }
 
     pub fn resume_routine(&self, id: &str) -> Result<Routine, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let owner = state
             .routines
@@ -1224,19 +1288,17 @@ impl RoutinesStore {
             .iter_mut()
             .find(|r| r.id == id)
             .ok_or_else(|| RoutineError::NotFound(id.to_string()))?;
-        let sched = CronSchedule::parse(&r.cron_5)?;
+        r.next_fire_at_ms = r.next_after(now)?;
         r.enabled = true;
         r.consecutive_failures = 0;
         r.last_error = None;
-        r.next_fire_at_ms = sched
-            .next_fire_after_ms(now)
-            .unwrap_or(now + MIN_ROUTINE_INTERVAL_MINS * 60_000);
         let out = r.clone();
         self.save(&state)?;
         Ok(out)
     }
 
     pub fn delete_routine(&self, id: &str) -> Result<bool, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let before = state.routines.len();
         state.routines.retain(|r| r.id != id);
@@ -1247,8 +1309,18 @@ impl RoutinesStore {
         Ok(removed)
     }
 
-    /// Records a completed routine execution and applies the 10-failure fatigue rule.
-    /// `SkippedOutage` does NOT increment `consecutive_failures`.
+    /// A run of this routine has begun. Its end is told by `finish_run`.
+    pub fn start_run(&self, routine_id: &str) -> Result<(), RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        if let Some(r) = state.routines.iter_mut().find(|r| r.id == routine_id) {
+            r.running = true;
+            self.save(&state)?;
+        }
+        Ok(())
+    }
+
+    /// Records a run that began and ended just now.
     pub fn record_routine_run(
         &self,
         routine_id: &str,
@@ -1257,6 +1329,21 @@ impl RoutinesStore {
         session_id: Option<String>,
         error: Option<String>,
     ) -> Result<(Routine, FatigueAlert), RoutineError> {
+        self.finish_run(routine_id, outcome, steps, session_id, error, now_ms())
+    }
+
+    /// Records a completed routine execution and applies the 10-failure fatigue rule.
+    /// `SkippedOutage` does NOT increment `consecutive_failures`.
+    pub fn finish_run(
+        &self,
+        routine_id: &str,
+        outcome: RunOutcome,
+        steps: u32,
+        session_id: Option<String>,
+        error: Option<String>,
+        started_at_ms: i64,
+    ) -> Result<(Routine, FatigueAlert), RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let now = now_ms();
         let r = state
@@ -1274,6 +1361,7 @@ impl RoutinesStore {
                 FatigueAlert::None
             }
             RunOutcome::SkippedOutage => FatigueAlert::OutageNotice,
+            RunOutcome::Stopped => FatigueAlert::None,
             RunOutcome::Failed => {
                 r.consecutive_failures = r.consecutive_failures.saturating_add(1);
                 if r.consecutive_failures >= FATIGUE_FAILURE_LIMIT {
@@ -1291,9 +1379,9 @@ impl RoutinesStore {
         state.runs.push(RoutineRunRecord {
             id: format!("run-{}", Uuid::new_v4().simple()),
             routine_id: routine_id.to_string(),
-            started_at_ms: now,
+            started_at_ms: started_at_ms.min(now),
             finished_at_ms: now,
-            steps: steps.min(MAX_UNATTENDED_STEPS),
+            steps,
             outcome,
             session_id,
             error,
@@ -1317,25 +1405,107 @@ impl RoutinesStore {
         Ok(runs)
     }
 
-    /// Evaluates all due routines at `now_ms_val`, skipping stale offline windows
-    /// (> 15 min overdue) silently and returning only routines due to fire now.
+    /// The routines to fire at `now_ms_val`, as `collect_due` with the runs
+    /// the file knows of.
     pub fn collect_due_routines(&self, now_ms_val: i64) -> Result<Vec<Routine>, RoutineError> {
+        let running: BTreeSet<String> = self
+            .list_routines()?
+            .into_iter()
+            .filter(|r| r.running)
+            .map(|r| r.id)
+            .collect();
+        Ok(self.collect_due(now_ms_val, |id| running.contains(id))?.due)
+    }
+
+    /// The routines whose time has come, each moved on to its next. One whose
+    /// last run still goes on (`running`) is left for when that has ended. One
+    /// more than 15 minutes late is missed, and one whose schedule cannot be
+    /// read is turned off and says why: neither holds up the others.
+    pub fn collect_due(
+        &self,
+        now_ms_val: i64,
+        running: impl Fn(&str) -> bool,
+    ) -> Result<DueRoutines, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
-        let mut due = Vec::new();
+        let mut found = DueRoutines::default();
         let mut changed = false;
         for r in &mut state.routines {
-            if !r.enabled || r.running || r.next_fire_at_ms > now_ms_val {
+            let goes_on = running(&r.id);
+            changed |= r.running != goes_on;
+            r.running = goes_on;
+            if !r.enabled || goes_on || r.next_fire_at_ms > now_ms_val {
                 continue;
             }
             changed = true;
-            if r.drain_missed_window(now_ms_val)? {
-                due.push(r.clone());
+            match r.drain_missed_window(now_ms_val) {
+                Ok(true) => found.due.push(r.clone()),
+                Ok(false) => found.missed.push(r.clone()),
+                Err(e) => {
+                    r.enabled = false;
+                    r.last_run_status = Some(RunOutcome::Failed);
+                    r.last_error = Some(e.to_string());
+                }
             }
         }
         if changed {
             self.save(&state)?;
         }
-        Ok(due)
+        Ok(found)
+    }
+
+    /// Set the times still to come by the clocks of each routine's zone. An
+    /// earlier version took them all for UTC.
+    pub fn refresh_next_fires(&self, now_ms_val: i64) -> Result<(), RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let mut changed = false;
+        for r in &mut state.routines {
+            if !r.enabled || r.next_fire_at_ms <= now_ms_val {
+                continue;
+            }
+            if let Ok(next) = r.next_after(now_ms_val) {
+                changed |= next != r.next_fire_at_ms;
+                r.next_fire_at_ms = next;
+            }
+        }
+        if changed {
+            self.save(&state)?;
+        }
+        Ok(())
+    }
+
+    /// Turn off everything that would set this bot to work.
+    pub fn disable_bot(&self, bot_id: &str) -> Result<(), RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        for r in state.routines.iter_mut().filter(|r| r.bot_id == bot_id) {
+            r.enabled = false;
+        }
+        for c in state.check_ins.iter_mut().filter(|c| c.bot_id == bot_id) {
+            c.enabled = false;
+        }
+        state.chief_of_staff.coverage.remove(bot_id);
+        self.save(&state)
+    }
+
+    /// Forget what belongs to bots that are gone, so a new bot of the same
+    /// name does not inherit it.
+    pub fn keep_bots(&self, exists: impl Fn(&str) -> bool) -> Result<(), RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let count = |s: &RoutinesStateFile| {
+            s.routines.len() + s.goals.len() + s.check_ins.len() + s.check_in_items.len()
+        };
+        let before = count(&state);
+        state.routines.retain(|r| exists(&r.bot_id));
+        state.goals.retain(|g| exists(&g.bot_id));
+        state.check_ins.retain(|c| exists(&c.bot_id));
+        state.check_in_items.retain(|i| exists(&i.bot_id));
+        if count(&state) != before {
+            self.save(&state)?;
+        }
+        Ok(())
     }
 
     /// Migrates chat-bound Routines when a 1:1 conversation moves to another Bot,
@@ -1345,6 +1515,7 @@ impl RoutinesStore {
         session_id: &str,
         new_bot_id: &str,
     ) -> Result<Vec<String>, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let mut migrated = Vec::new();
         for r in &mut state.routines {
@@ -1380,6 +1551,7 @@ impl RoutinesStore {
         if ends_when_met && recurring {
             return Err(RoutineError::ConflictingGoalMode);
         }
+        let _guard = self.lock();
         let mut state = self.load()?;
         let goal = Goal {
             id: format!("goal-{}", Uuid::new_v4().simple()),
@@ -1406,6 +1578,7 @@ impl RoutinesStore {
         goal_id: &str,
         note: impl Into<String>,
     ) -> Result<Goal, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let g = state
             .goals
@@ -1425,6 +1598,7 @@ impl RoutinesStore {
     /// whose remaining active goals are now empty (keeping multi-goal routines
     /// active until their last goal completes).
     pub fn complete_goal(&self, goal_id: &str) -> Result<(Goal, Vec<String>), RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let goal_idx = state
             .goals
@@ -1463,6 +1637,7 @@ impl RoutinesStore {
     }
 
     pub fn set_goal_status(&self, goal_id: &str, status: GoalStatus) -> Result<Goal, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let g = state
             .goals
@@ -1482,6 +1657,7 @@ impl RoutinesStore {
         event: impl Into<String>,
         filter: Option<String>,
     ) -> Result<Goal, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let g = state
             .goals
@@ -1514,6 +1690,7 @@ impl RoutinesStore {
         instruction: impl Into<String>,
         cadence: CheckInCadence,
     ) -> Result<CheckIn, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let now = now_ms();
         let ci = CheckIn {
@@ -1531,6 +1708,25 @@ impl RoutinesStore {
         state.check_ins.push(ci.clone());
         self.save(&state)?;
         Ok(ci)
+    }
+
+    /// The checks whose time has come, each moved on to its next. One that is
+    /// late runs once, however often it was missed.
+    pub fn collect_due_check_ins(&self, now_ms_val: i64) -> Result<Vec<CheckIn>, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let mut due = Vec::new();
+        for c in &mut state.check_ins {
+            if !c.enabled || c.auto_paused || c.next_fire_at_ms > now_ms_val {
+                continue;
+            }
+            c.next_fire_at_ms = now_ms_val + c.cadence.interval_ms();
+            due.push(c.clone());
+        }
+        if !due.is_empty() {
+            self.save(&state)?;
+        }
+        Ok(due)
     }
 
     pub fn list_check_in_items(
@@ -1553,6 +1749,7 @@ impl RoutinesStore {
         title: impl Into<String>,
         summary: impl Into<String>,
     ) -> Result<CheckInItem, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let item = CheckInItem {
             id: format!("ci-{}", Uuid::new_v4().simple()),
@@ -1567,6 +1764,22 @@ impl RoutinesStore {
             created_at_ms: now_ms(),
         };
         state.check_in_items.push(item.clone());
+        // Nobody has looked at what it found for a long time.
+        if let Some(id) = &item.check_in_id {
+            let of_it = |i: &&CheckInItem| i.check_in_id.as_ref() == Some(id);
+            let ignored = state
+                .check_in_items
+                .iter()
+                .rev()
+                .filter(of_it)
+                .take_while(|i| i.status == "open" && i.feedback.is_none())
+                .count();
+            if ignored >= PROACTIVITY_AUTO_PAUSE_IGNORED {
+                for c in state.check_ins.iter_mut().filter(|c| &c.id == id) {
+                    c.auto_paused = true;
+                }
+            }
+        }
         self.save(&state)?;
         Ok(item)
     }
@@ -1578,6 +1791,7 @@ impl RoutinesStore {
         item_id: &str,
         feedback: CheckInFeedback,
     ) -> Result<CheckInItem, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let item = state
             .check_in_items
@@ -1608,6 +1822,7 @@ impl RoutinesStore {
     }
 
     pub fn dismiss_check_in_item(&self, item_id: &str) -> Result<CheckInItem, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let item = state
             .check_in_items
@@ -1654,10 +1869,12 @@ impl RoutinesStore {
         cadence: CheckInCadence,
         covered_bots: BTreeMap<String, CoverageMode>,
     ) -> Result<ChiefOfStaffConfig, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         state.chief_of_staff.enabled = true;
         state.chief_of_staff.cadence = cadence;
         state.chief_of_staff.coverage = covered_bots;
+        state.chief_of_staff.next_sweep_at_ms = now_ms() + cadence.interval_ms();
         let out = state.chief_of_staff.clone();
         self.save(&state)?;
         Ok(out)
@@ -1667,6 +1884,7 @@ impl RoutinesStore {
         &self,
         instructions: &str,
     ) -> Result<ChiefOfStaffConfig, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let next_ver = state
             .chief_of_staff
@@ -1694,9 +1912,25 @@ impl RoutinesStore {
         self.update_chief_instructions(DEFAULT_CHIEF_INSTRUCTIONS)
     }
 
+    /// Whether the Chief of Staff's next sweep is due, and if so set the one
+    /// after it.
+    pub fn chief_sweep_due(&self, now_ms_val: i64) -> Result<bool, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let chief = &mut state.chief_of_staff;
+        if !chief.enabled || chief.next_sweep_at_ms > now_ms_val {
+            return Ok(false);
+        }
+        let due = chief.next_sweep_at_ms > 0;
+        chief.next_sweep_at_ms = now_ms_val + chief.cadence.interval_ms();
+        self.save(&state)?;
+        Ok(due)
+    }
+
     /// Selects up to `MAX_CHIEF_BOTS_PER_SWEEP` (8) Bots reporting to Chief of Staff
     /// round-robin and advances the sweep cursor.
     pub fn select_chief_sweep_bots(&self) -> Result<Vec<String>, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         if !state.chief_of_staff.enabled {
             return Ok(Vec::new());
@@ -1731,6 +1965,7 @@ impl RoutinesStore {
         reason: impl Into<String>,
         disposition: ChiefItemDisposition,
     ) -> Result<ChiefClosedItem, RoutineError> {
+        let _guard = self.lock();
         let mut state = self.load()?;
         let now = now_ms();
         let cutoff = now.saturating_sub(CHIEF_CLOSED_RETENTION_MS);

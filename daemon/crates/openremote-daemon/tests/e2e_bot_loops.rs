@@ -11,7 +11,7 @@ use common::{TestDaemon, call, cloud, start_again, start_daemon, until_status, w
 use openremote_bots::{BriefMode, ConnectorKind, InitiatorKind};
 use openremote_core::store::Tombstone;
 use openremote_core::{DeviceId, EventPayload, MessageRole, Origin, SessionId};
-use openremote_daemon::bots::{BotActivityEntry, ScheduledTurnRequest, WebhookTurnRequest};
+use openremote_daemon::bots::{BotActivityEntry, RunOf, ScheduledTurnRequest, WebhookTurnRequest};
 use openremote_daemon::sync::apply_tombstone;
 use serde_json::{Value, json};
 
@@ -479,6 +479,7 @@ async fn the_memory_an_upkeep_turn_writes_is_saved() {
         initiator_id: None,
         target_session_id: None,
         max_steps: 1,
+        run: RunOf::MemoryUpkeep,
     };
     assert!(store.memory_upkeep_due("ops-bot").unwrap());
     bridge.trigger_scheduled_turn(request).await.unwrap();
@@ -492,6 +493,117 @@ async fn the_memory_an_upkeep_turn_writes_is_saved() {
     }
     assert_eq!(memory, "- tidied\n");
     assert!(!store.memory_upkeep_due("ops-bot").unwrap());
+}
+
+async fn run_routine(daemon: &TestDaemon, id: &str) -> common::Reply {
+    call(daemon, "POST", &format!("/routines/{id}/run"), None).await
+}
+
+async fn routine_when(
+    daemon: &TestDaemon,
+    id: &str,
+    what: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Value {
+    let mut routine = Value::Null;
+    for _ in 0..300 {
+        let all = call(daemon, "GET", "/routines", None).await.body;
+        let all = all["routines"].as_array().unwrap().clone();
+        routine = all.into_iter().find(|r| r["id"] == id).unwrap();
+        if done(&routine) {
+            return routine;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {what}: {routine}");
+}
+
+/// A routine's run was taken for a success as soon as its chat was sent the
+/// message, and the next run was started beside it.
+#[tokio::test]
+async fn a_routines_run_ends_when_its_work_does() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let dir = workspace(Some("hold"));
+    let chat = bot_chat(&daemon, "ops-bot", dir.path()).await;
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *", "target_session_id": chat});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let id = made.body["routine"]["id"].as_str().unwrap().to_string();
+
+    let ran = run_routine(&daemon, &id).await;
+    assert_eq!(ran.body["dispatched"], true, "{}", ran.raw);
+    assert_eq!(ran.body["routine"]["running"], true, "{}", ran.raw);
+    assert!(ran.body["routine"]["last_run_status"].is_null());
+    let again = run_routine(&daemon, &id).await;
+    assert_eq!(again.status, 409, "{}", again.raw);
+
+    release(dir.path());
+    let ended = |r: &Value| r["running"] == false && !r["last_run_status"].is_null();
+    let after = routine_when(&daemon, &id, "ended", ended).await;
+    assert_eq!(after["last_run_status"], "succeeded", "{after}");
+    let runs = call(&daemon, "GET", &format!("/routines/{id}/runs"), None).await;
+    assert_eq!(runs.body["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(runs.body["runs"][0]["session_id"], chat);
+}
+
+/// The turn a routine started can fail. That counts, so a routine that never
+/// works is paused in the end.
+#[tokio::test]
+async fn a_routine_whose_turn_fails_has_failed() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let dir = workspace(Some("fail"));
+    let chat = bot_chat(&daemon, "ops-bot", dir.path()).await;
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *", "target_session_id": chat});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let id = made.body["routine"]["id"].as_str().unwrap().to_string();
+    let ran = run_routine(&daemon, &id).await;
+    assert_eq!(ran.body["dispatched"], true, "{}", ran.raw);
+    let ended = |r: &Value| !r["last_run_status"].is_null();
+    let after = routine_when(&daemon, &id, "ended", ended).await;
+    assert_eq!(after["last_run_status"], "failed", "{after}");
+    assert_eq!(after["consecutive_failures"], 1, "{after}");
+}
+
+/// Checks were saved and shown as scheduled, and nothing ever ran them. What
+/// one finds is put before the owner.
+#[tokio::test]
+async fn what_a_check_finds_reaches_the_owner() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let bots = &daemon.app().bots;
+    let bot = bots.store.load_bot("ops-bot").unwrap();
+    std::fs::create_dir_all(&bot.workspace_dir).unwrap();
+    std::fs::write(bot.workspace_dir.join("fixture-scenario"), "plain").unwrap();
+    let request = ScheduledTurnRequest {
+        bot_id: "ops-bot".into(),
+        prompt: "Check on the runners.".into(),
+        mode: BriefMode::LookAround,
+        initiator_kind: InitiatorKind::Responsibility,
+        initiator_id: None,
+        target_session_id: None,
+        max_steps: 100,
+        run: RunOf::CheckIn("chk-1".into()),
+    };
+    let bridge = bots.runtime_bridge().unwrap();
+    bridge.trigger_scheduled_turn(request).await.unwrap();
+    let mut items = Vec::new();
+    for _ in 0..300 {
+        items = bots.routines.list_check_in_items(Some("ops-bot")).unwrap();
+        if !items.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].check_in_id.as_deref(), Some("chk-1"));
+    assert!(!items[0].title.is_empty());
+    let attention = call(&daemon, "GET", "/attention", None).await;
+    assert!(attention.raw.contains(&items[0].id), "{}", attention.raw);
 }
 
 #[tokio::test]

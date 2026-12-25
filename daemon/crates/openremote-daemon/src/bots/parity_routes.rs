@@ -21,13 +21,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use openremote_bots::{
     ApprovalDecisionKind, ApprovalPreferences, ArtifactKind, ArtifactVisibility, AuditEvent,
-    AuditQuery, BotAutomationSpec, BotError, BotGroup, BotPreferencePatch, BoundaryRule, BriefMode,
-    CheckInCadence, CheckInFeedback, ChiefItemDisposition, CoverageMode, CredentialKind,
-    DemonstrationStep, ExactEditOp, GoalStatus, GuardRule, InitiatorKind, JsonPatchOp,
-    MAX_UNATTENDED_STEPS, MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext,
-    RoutineBand, RunOutcome, SemanticActionKind, build_ooxml_entries, constant_time_eq,
-    cross_assistant_import_prompt, curated_memory_source_options, now_ms, parse_routine_sentence,
-    sha256_hex, slugify_bot_id, translate_boundary, validate_bot_id,
+    AuditQuery, BotAutomationSpec, BotError, BotGroup, BotPreferencePatch, BoundaryRule,
+    CheckInCadence, CheckInFeedback, CoverageMode, CredentialKind, CronSchedule, DemonstrationStep,
+    ExactEditOp, FatigueAlert, GoalStatus, GuardRule, InitiatorKind, JsonPatchOp,
+    MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext, RoutineBand,
+    SemanticActionKind, build_ooxml_entries, constant_time_eq, cross_assistant_import_prompt,
+    curated_memory_source_options, local_zone, now_ms, parse_routine_sentence, sha256_hex,
+    slugify_bot_id, translate_boundary, validate_bot_id,
 };
 use openremote_core::SessionId;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -39,9 +39,8 @@ use zip::write::SimpleFileOptions;
 use super::agui::{allowed_hosts_from_env, test_remote_agui_connection_with_allowed};
 use super::loops::{On, Wait};
 use super::routes::{ApiError, ApiResult};
-use super::{
-    BotActivityEntry, BotQuestion, BotsState, LearningSettingsPatch, ScheduledTurnRequest,
-};
+use super::scheduler;
+use super::{BotActivityEntry, BotQuestion, BotsState, LearningSettingsPatch, RunOf};
 
 const DEFAULT_ACTOR: &str = "local";
 
@@ -230,6 +229,16 @@ async fn put_automations(
         AutomationsPayload::List(v) => v,
         AutomationsPayload::Wrapped { automations } => automations,
     };
+    let before = state.store.read_automations(&id).unwrap_or_default();
+    for auto in &automations {
+        // One saved before they were checked may stay as it is.
+        if auto.paused || before.contains(auto) || !auto.trigger_type.eq_ignore_ascii_case("cron") {
+            continue;
+        }
+        CronSchedule::parse(&auto.schedule_or_event)
+            .and_then(|schedule| schedule.validate_min_cadence())
+            .map_err(|e| ApiError::bad_request(format!("automation '{}': {e}", auto.name)))?;
+    }
     state.store.write_automations(&id, &automations)?;
     state.record_activity(&BotActivityEntry::new(
         &id,
@@ -758,6 +767,7 @@ async fn ingest_callback(
             created_at: now_ms(),
             status: "open".to_string(),
             reply: None,
+            action: None,
         });
     }
 
@@ -1067,7 +1077,8 @@ async fn create_routine(
         body.name,
         body.instruction,
         &body.cron_5,
-        body.timezone.unwrap_or_else(|| "UTC".to_string()),
+        body.timezone
+            .unwrap_or_else(|| local_zone().name().to_string()),
         body.target_session_id,
         body.goal_id,
         body.enabled,
@@ -1090,7 +1101,7 @@ async fn read_routine_nl(
     State(state): State<BotsState>,
     Json(body): Json<ReadRoutineNlBody>,
 ) -> ApiResult<Json<Value>> {
-    let tz = body.timezone.as_deref().unwrap_or("UTC");
+    let tz = body.timezone.as_deref().unwrap_or(local_zone().name());
     let mut bot_apps = body.bot_apps;
     let mut existing_subjects = Vec::new();
     if let Some(ref bid) = body.bot_id {
@@ -1159,59 +1170,35 @@ async fn run_routine_now(
         .find(|r| r.id == id)
         .ok_or_else(|| ApiError::not_found(format!("routine '{id}' not found")))?;
 
-    if let Some(bridge) = state.runtime_bridge() {
-        let req = ScheduledTurnRequest {
-            bot_id: routine.bot_id.clone(),
-            prompt: routine.instruction.clone(),
-            mode: BriefMode::Interactive,
-            initiator_kind: InitiatorKind::Routine,
-            initiator_id: Some(routine.id.clone()),
-            target_session_id: routine.target_session_id.clone(),
-            max_steps: MAX_UNATTENDED_STEPS,
-        };
-        match bridge.trigger_scheduled_turn(req).await {
-            Ok(session_id) => {
-                let (updated, alert) = state.routines.record_routine_run(
-                    &id,
-                    RunOutcome::Succeeded,
-                    1,
-                    Some(session_id.clone()),
-                    None,
-                )?;
-                return Ok(Json(json!({
-                    "dispatched": true,
-                    "session_id": session_id,
-                    "routine": updated,
-                    "fatigue_alert": alert,
-                })));
-            }
-            Err(err) => {
-                let (updated, alert) = state.routines.record_routine_run(
-                    &id,
-                    RunOutcome::Failed,
-                    0,
-                    None,
-                    Some(err.clone()),
-                )?;
-                return Ok(Json(json!({
-                    "dispatched": false,
-                    "error": err,
-                    "routine": updated,
-                    "fatigue_alert": alert,
-                })));
-            }
-        }
+    if state.is_running(&routine.bot_id, &RunOf::Routine(id.clone())) {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            message: format!("'{}' is still running", routine.name),
+        });
     }
-
-    let (updated, alert) =
-        state
-            .routines
-            .record_routine_run(&id, RunOutcome::Succeeded, 0, None, None)?;
-    Ok(Json(json!({
-        "dispatched": false,
-        "routine": updated,
-        "fatigue_alert": alert,
-    })))
+    let Some(bridge) = state.runtime_bridge() else {
+        return Err(ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: "RMA is still starting. Try again in a moment.".to_string(),
+        });
+    };
+    let started = scheduler::start_routine(&state, bridge.as_ref(), &routine).await;
+    let routines = state.routines.list_routines()?;
+    let routine = routines.into_iter().find(|r| r.id == id).unwrap_or(routine);
+    Ok(Json(match started {
+        Ok(session_id) => json!({
+            "dispatched": true,
+            "session_id": session_id,
+            "routine": routine,
+            "fatigue_alert": FatigueAlert::None,
+        }),
+        Err((error, alert)) => json!({
+            "dispatched": false,
+            "error": error,
+            "routine": routine,
+            "fatigue_alert": alert,
+        }),
+    }))
 }
 
 async fn list_routine_runs(
@@ -1504,54 +1491,16 @@ async fn list_chief_closed_items(State(state): State<BotsState>) -> ApiResult<Js
 }
 
 async fn run_chief_sweep(State(state): State<BotsState>) -> ApiResult<Json<Value>> {
-    let swept_bot_ids = state.routines.select_chief_sweep_bots()?;
-    let config = state.routines.get_chief_of_staff()?;
-    let mut triggered_sessions = Vec::new();
-    let bridge = state.runtime_bridge();
-
-    for bot_id in &swept_bot_ids {
-        if let Some(ref rt_bridge) = bridge {
-            let req = ScheduledTurnRequest {
-                bot_id: bot_id.clone(),
-                prompt: format!(
-                    "Chief of Staff read-only sweep. Instructions: {}",
-                    config.instructions
-                ),
-                mode: BriefMode::LookAround,
-                initiator_kind: InitiatorKind::Responsibility,
-                initiator_id: Some("chief-of-staff".to_string()),
-                target_session_id: None,
-                max_steps: MAX_UNATTENDED_STEPS,
-            };
-            if let Ok(session_id) = rt_bridge.trigger_scheduled_turn(req).await {
-                triggered_sessions.push(json!({
-                    "bot_id": bot_id,
-                    "session_id": session_id,
-                }));
-            }
-        }
-        // Record a quiet HeldBack sweep marker when no open questions exist on that bot.
-        let open_qs = state.list_open_questions(bot_id).unwrap_or_default();
-        if open_qs.is_empty() {
-            let _ = state.routines.record_chief_closed_item(
-                bot_id,
-                "Quiet sweep",
-                "No open blockers found during read-only sweep",
-                ChiefItemDisposition::HeldBack,
-            );
-        } else {
-            let _ = state.routines.record_chief_closed_item(
-                bot_id,
-                format!("{} open question(s)", open_qs.len()),
-                "Raised to Needs You inbox",
-                ChiefItemDisposition::Raised,
-            );
-        }
-    }
+    let sweep = scheduler::sweep_for_chief(&state).await?;
+    let triggered_sessions: Vec<Value> = sweep
+        .started
+        .iter()
+        .map(|(bot_id, session_id)| json!({ "bot_id": bot_id, "session_id": session_id }))
+        .collect();
 
     let updated = state.routines.get_chief_of_staff()?;
     Ok(Json(json!({
-        "swept_bot_ids": swept_bot_ids,
+        "swept_bot_ids": sweep.bots,
         "triggered_sessions": triggered_sessions,
         "chief_of_staff": updated,
     })))
@@ -2826,6 +2775,7 @@ mod tests {
                 created_at: now_ms(),
                 status: "open".to_string(),
                 reply: None,
+                action: None,
             })
             .unwrap();
         state
@@ -2838,6 +2788,7 @@ mod tests {
                 created_at: now_ms(),
                 status: "open".to_string(),
                 reply: None,
+                action: None,
             })
             .unwrap();
 
@@ -2893,6 +2844,7 @@ mod tests {
                 created_at: now_ms(),
                 status: "open".to_string(),
                 reply: None,
+                action: None,
             })
             .unwrap();
         for (what, body) in [

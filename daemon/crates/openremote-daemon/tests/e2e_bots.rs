@@ -550,6 +550,8 @@ async fn end_to_end_signed_webhook_queue_connector_gate_mcp_and_attribution() {
                 event: Some("pull_request".to_string()),
                 received_at_secs: now_secs,
                 body: String::from_utf8(raw_bytes).unwrap(),
+                attempts: 0,
+                not_before_secs: 0,
             },
             now_secs,
         )
@@ -673,7 +675,15 @@ async fn a_bot_chat_is_briefed_once_until_its_app_forgets() {
     );
     for _ in 0..2 {
         turns += 1;
-        let ran = call(&daemon, "POST", &run, Some(json!({}))).await;
+        // The run before it is over a moment after its chat is at rest.
+        let mut ran = call(&daemon, "POST", &run, Some(json!({}))).await;
+        for _ in 0..100 {
+            if ran.status != 409 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            ran = call(&daemon, "POST", &run, Some(json!({}))).await;
+        }
         assert!(ran.status < 300, "{}", ran.raw);
         until_count(&daemon, &path, "turn.completed", turns).await;
         until_status(&daemon, &id, &["idle"]).await;

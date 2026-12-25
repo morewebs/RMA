@@ -911,7 +911,7 @@ impl Supervisor {
         self.events.subscribe()
     }
 
-    fn with_store<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
+    pub(crate) fn with_store<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
         let mut guard = lock_recovering(&self.store);
         f(&mut guard)
     }
@@ -2497,7 +2497,7 @@ impl Supervisor {
     }
 
     /// The clock: the rule's stored run anchors its interval and prevents
-    /// replay in the same daily minute after a restart. In-memory arming also
+    /// a second run of the same day after a restart. In-memory arming also
     /// stops a rejected launch from retrying on every tick that minute.
     fn spawn_schedule_engine(self: &Arc<Self>) {
         let supervisor = Arc::clone(self);
@@ -2508,15 +2508,22 @@ impl Supervisor {
                 .unwrap_or(30_000);
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(tick_ms));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut last_look = 0;
             loop {
                 tick.tick().await;
-                let (now_minute, now_time) = current_local_minute();
+                let now_minute = current_local_minute();
                 let now = now_ms();
+                let since = Since { last_look, now };
+                last_look = now;
+                let zone = openremote_bots::local_zone();
+                if let Err(e) = supervisor.with_store(|s| s.settle_rule_runs(now)) {
+                    eprintln!("warning: automation runs: {e}");
+                }
                 let due: Vec<AutomationRule> = supervisor
                     .with_store(|s| {
                         s.rules()
                             .into_iter()
-                            .filter(|r| schedule_due(r, now, &now_time))
+                            .filter(|r| schedule_due(r, since, zone))
                             .cloned()
                             .collect::<Vec<AutomationRule>>()
                     })
@@ -2530,13 +2537,17 @@ impl Supervisor {
                     .collect();
                 for rule in due {
                     lock_recovering(&supervisor.fired).insert(rule.id, now_minute.clone());
-                    match supervisor.fire_rule(&rule).await {
-                        Ok(session) => eprintln!(
-                            "automation '{}': fired on the clock, chat {}",
-                            rule.name, session.id
-                        ),
-                        Err(err) => eprintln!("automation '{}': fire failed: {err}", rule.name),
-                    }
+                    // An App that is slow to start holds up no other rule.
+                    let supervisor = Arc::clone(&supervisor);
+                    tokio::spawn(async move {
+                        match supervisor.fire_rule(&rule).await {
+                            Ok(session) => eprintln!(
+                                "automation '{}': fired on the clock, chat {}",
+                                rule.name, session.id
+                            ),
+                            Err(err) => eprintln!("automation '{}': fire failed: {err}", rule.name),
+                        }
+                    });
                 }
                 // A day turned: an arming entry from an earlier day can
                 // never match again (the engine arms per day), so it is
@@ -2545,6 +2556,17 @@ impl Supervisor {
                 prune_fired(&mut lock_recovering(&supervisor.fired), today);
             }
         });
+    }
+
+    /// Drop a chat whose App never started and in which nothing was said.
+    pub(crate) fn forget_unused(&self, id: &SessionId) {
+        match self.with_store(|s| s.forget_unused(id)) {
+            Ok(true) => {
+                self.bump_workspace_rev();
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("warning: chat {id}: {e}"),
+        }
     }
 
     // ---- session lifecycle ----

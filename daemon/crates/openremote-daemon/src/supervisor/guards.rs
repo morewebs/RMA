@@ -170,19 +170,28 @@ pub(super) fn move_note(before: &Session, target: Option<&std::path::Path>) -> S
 
 /// `HH:MM` in the machine's own wall clock, plus the day-minute key the
 /// engine arms per rule (one fire per day at its time).
-pub(super) fn current_local_minute() -> (String, String) {
-    let now = chrono::Local::now();
-    (
-        now.format("%Y-%m-%d %H:%M").to_string(),
-        now.format("%H:%M").to_string(),
-    )
+pub(super) fn current_local_minute() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// Whether a schedule is due at `now_ms` and `now_time`. A daily rule
-/// matches its own HH:MM; an interval rule is due once its cadence has
-/// passed since the run it last recorded, or since it was created. The
-/// clock's arming map still stops a second fire inside one tick.
-pub(super) fn schedule_due(rule: &AutomationRule, now_ms: i64, now_time: &str) -> bool {
+/// How late a daily rule may still run: the computer was busy, or asleep.
+const LATE_MS: i64 = 15 * 60 * 1_000;
+
+/// The moments the clock looks at now: those after the first, up to and
+/// including the second.
+#[derive(Clone, Copy)]
+pub(super) struct Since {
+    pub last_look: i64,
+    pub now: i64,
+}
+
+/// Whether a schedule is due. A daily rule is once the clocks of `zone` have
+/// shown its time since the last look, unless it has run since; an interval
+/// rule is once its cadence has passed since the run it last recorded, or
+/// since it was created. The clock's arming map still stops a second fire
+/// inside one tick.
+pub(super) fn schedule_due(rule: &AutomationRule, since: Since, zone: chrono_tz::Tz) -> bool {
+    let now_ms = since.now;
     if !rule.enabled || rule.trigger.kind != TriggerKind::Schedule || rule_has_running(rule) {
         return false;
     }
@@ -191,10 +200,15 @@ pub(super) fn schedule_due(rule: &AutomationRule, now_ms: i64, now_time: &str) -
     }
     match (rule.trigger.time.as_deref(), rule.trigger.every_minutes) {
         (Some(time), _) => {
-            time == now_time
-                && rule
-                    .last_run
-                    .is_none_or(|at| at.div_euclid(60_000) != now_ms.div_euclid(60_000))
+            let seen = rule.last_run.unwrap_or(rule.created_at);
+            let from = since.last_look.max(now_ms - LATE_MS).max(seen);
+            let daily = chrono::NaiveTime::parse_from_str(time, "%H:%M")
+                .ok()
+                .map(|at| at.format("%M %H * * *").to_string())
+                .and_then(|cron| openremote_bots::CronSchedule::parse(&cron).ok());
+            daily
+                .and_then(|daily| daily.next_fire_in(from, zone))
+                .is_some_and(|at| at <= now_ms)
         }
         (None, Some(minutes)) => {
             let since = rule.last_run.unwrap_or(rule.created_at);

@@ -156,35 +156,60 @@ fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> Automati
 fn an_interval_schedule_is_due_exactly_one_cadence_after_its_last_run() {
     let now = 1_000_000_000i64;
     let minute = 60_000i64;
-    assert!(schedule_due(
-        &interval_rule(30, Some(now - 30 * minute), 0),
-        now,
-        "00:00"
-    ));
-    assert!(!schedule_due(
-        &interval_rule(30, Some(now - 29 * minute - 59_999), 0),
-        now,
-        "00:00"
-    ));
+    let due = |rule: &AutomationRule| {
+        let last_look = now - minute;
+        schedule_due(rule, Since { last_look, now }, chrono_tz::Tz::UTC)
+    };
+    assert!(due(&interval_rule(30, Some(now - 30 * minute), 0)));
+    assert!(!due(&interval_rule(
+        30,
+        Some(now - 29 * minute - 59_999),
+        0
+    )));
     // No recorded run: the cadence counts from creation, not from zero.
-    assert!(schedule_due(
-        &interval_rule(30, None, now - 30 * minute),
-        now,
-        "00:00"
-    ));
-    assert!(!schedule_due(
-        &interval_rule(30, None, now - 29 * minute),
-        now,
-        "00:00"
-    ));
-    // The daily path is unchanged, and a disabled rule is never due.
+    assert!(due(&interval_rule(30, None, now - 30 * minute)));
+    assert!(!due(&interval_rule(30, None, now - 29 * minute)));
+}
+
+/// The clock looks every 30 seconds, and later when the computer is busy or
+/// was asleep. A daily rule it was late for ran only the next day.
+#[test]
+fn a_daily_schedule_is_due_once_its_time_has_passed() {
+    let minute = 60_000i64;
+    let hour = 60 * minute;
+    // 2026-03-02, a Monday, 09:00 in Paris.
+    let nine = 1_772_438_400_000i64;
+    let paris = chrono_tz::Europe::Paris;
     let mut daily = interval_rule(30, None, 0);
     daily.trigger.every_minutes = None;
     daily.trigger.time = Some("09:00".into());
-    assert!(schedule_due(&daily, now, "09:00"));
-    assert!(!schedule_due(&daily, now, "09:01"));
+    let due = |rule: &AutomationRule, last_look: i64, now: i64| {
+        schedule_due(rule, Since { last_look, now }, paris)
+    };
+    assert!(!due(&daily, nine - minute, nine - 1));
+    assert!(due(&daily, nine - minute, nine));
+    assert!(due(&daily, nine - minute, nine + 4 * minute), "a slow look");
+    assert!(!due(&daily, nine, nine + minute), "seen at the last look");
+    assert!(due(&daily, 0, nine + 14 * minute), "after a restart");
+    assert!(!due(&daily, 0, nine + 16 * minute), "too late");
+    assert!(
+        !due(&daily, nine - hour, nine - hour + minute),
+        "not on UTC"
+    );
+
+    let mut ran = daily.clone();
+    ran.last_run = Some(nine + minute);
+    assert!(
+        !due(&ran, 0, nine + 2 * minute),
+        "it ran before the restart"
+    );
+    ran.last_run = Some(nine - 24 * hour);
+    assert!(due(&ran, 0, nine + 2 * minute));
+    let mut new = daily.clone();
+    new.created_at = nine + minute;
+    assert!(!due(&new, 0, nine + 2 * minute), "made after its time");
     daily.enabled = false;
-    assert!(!schedule_due(&daily, now, "09:00"));
+    assert!(!due(&daily, nine - minute, nine));
 }
 
 /// A deleted rule leaves nothing behind in the clock's arming map:

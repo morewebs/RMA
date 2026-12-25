@@ -3619,3 +3619,67 @@ async fn the_schema_lookup_gives_the_details_the_compact_team_tools_leave_out() 
     assert!(!err, "{spawn}");
     assert!(spawn.contains("Retry key"), "{spawn}");
 }
+
+/// The lead of a rule's run starts a worker and ends its turn. The run was
+/// over with that, and the rule started another team beside the first.
+#[tokio::test]
+async fn a_rules_run_is_not_over_while_a_worker_is_at_it() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("approve"));
+    let machines = call(&daemon, "GET", "/machines", None).await.body;
+    let machine = machines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["machine"]["this_machine"] == true)
+        .unwrap()["machine"]["id"]
+        .clone();
+    let rule = json!({"request_id": "t-rule", "name": "Triage", "harness": "claude",
+                      "trigger": {"kind": "schedule", "time": "09:00"},
+                      "workspace": ws.path(), "machine": machine, "task": "Start a worker."});
+    let saved = call(&daemon, "POST", "/automations", Some(rule)).await;
+    assert_eq!(saved.status, 201, "raw: {}", saved.raw);
+    let run = format!("/automations/{}/run", saved.body["id"].as_str().unwrap());
+    let ran = call(&daemon, "POST", &run, Some(json!({"request_id": "t-run"}))).await;
+    assert_eq!(ran.status, 200, "raw: {}", ran.raw);
+    let lead = ran.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["waiting"]).await;
+
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let brief = json!({"harness": "claude", "brief": "hold on", "title": "Held worker"});
+    let (error, text) = tool(&daemon, &lead, "agents_spawn", brief).await;
+    assert!(!error, "{text}");
+    until_status(&daemon, &spawned(&text), &["working"]).await;
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        &["decision.requested"],
+    )
+    .await;
+    let asked = events
+        .iter()
+        .find(|(_, e)| kind(e) == "decision.requested")
+        .unwrap();
+    let decision = asked.1["decision"]["id"].as_str().unwrap();
+    let answered = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}"),
+        Some(json!({"request_id": "t-allow", "option_id": "allow"})),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "raw: {}", answered.raw);
+    until_status(&daemon, &lead, &["idle"]).await;
+
+    let rules = call(&daemon, "GET", "/automations", None).await.body;
+    assert_eq!(rules[0]["runs"][0]["status"], "running", "{rules}");
+    let second = call(
+        &daemon,
+        "POST",
+        &run,
+        Some(json!({"request_id": "t-run-2"})),
+    )
+    .await;
+    assert_eq!(second.status, 409, "raw: {}", second.raw);
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+}

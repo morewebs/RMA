@@ -4,17 +4,24 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use openremote_bots::{UpkeepOutcome, now_ms};
-use openremote_core::{Event, Origin, SessionId, TurnOutcome};
+use openremote_bots::{ChiefItemDisposition, RunOutcome, UpkeepOutcome, now_ms};
+use openremote_core::{Event, Origin, Session, SessionId, TurnOutcome};
 
-use super::BotActivityEntry;
 use super::loops::{self, CUT_SHORT_MS, End, LateAnswer, Now, On, Wait};
+use super::{BotActivityEntry, RoutineEnd, RunOf, failure_of};
 use crate::app::App;
 use crate::supervisor::{Message, Told, Wake};
 
 /// The first look after a start, once the app is up, and the ones after it.
 const FIRST: Duration = Duration::from_secs(2);
 const EVERY: Duration = Duration::from_secs(30);
+/// A run whose message has not come up in its chat by then never began.
+const TO_START_MS: i64 = 60 * 1_000;
+/// A run still open after a day no longer holds up the next one.
+const RUN_STUCK_MS: i64 = 24 * 60 * 60 * 1_000;
+/// So many times the same call, one after the other, is no work. Waiting for
+/// a long build or for other agents is, and that asks the same many times.
+const ALIKE_LIMIT: u32 = 100;
 
 /// Hear of the turns that end, and look at what waits from time to time.
 pub(crate) fn start(app: &Arc<App>) {
@@ -116,6 +123,12 @@ impl App {
                     .await
             }
             On::Upkeep { worker } => self.settle_upkeep(wait, worker),
+            On::Run {
+                worker,
+                of,
+                prompt,
+                max_steps,
+            } => self.settle_run(wait, worker, of, prompt, *max_steps).await,
         };
         if over {
             self.bots.loops.done(wait);
@@ -325,6 +338,177 @@ impl App {
         true
     }
 
+    /// See a run through to its end: record how it ended, and stop one that
+    /// never would.
+    async fn settle_run(
+        &self,
+        wait: &Wait,
+        worker: &SessionId,
+        of: &RunOf,
+        prompt: &str,
+        max_steps: u32,
+    ) -> bool {
+        let age = now_ms() - wait.since;
+        let steered = self.supervisor.steer_waits(worker);
+        let Ok(session) = self.supervisor.session(worker) else {
+            let gone = "its chat was deleted".to_string();
+            self.run_ended(wait, worker, of, (RunOutcome::Stopped, 0, Some(gone)), "");
+            return true;
+        };
+        let busy = steered || is_busy(&session);
+        let events = self.supervisor.turn_events(worker);
+        let Some(part) = loops::run_part(&events, prompt, wait.since) else {
+            let queued = session.queue.iter().any(|q| q.text.contains(prompt.trim()));
+            if (busy || queued || age < TO_START_MS) && age < RUN_STUCK_MS {
+                return false;
+            }
+            let why = "its message never reached the chat".to_string();
+            self.run_ended(wait, worker, of, (RunOutcome::Stopped, 0, Some(why)), "");
+            return true;
+        };
+        let steps = loops::steps_in(part);
+        let now = Now {
+            alive: session.status.is_alive(),
+            busy,
+            at: now_ms(),
+        };
+        let end = loops::end_of_work(part, now);
+        // Agents it started, or messages for it, are part of the work.
+        let goes_on = self.supervisor.with_store(|s| s.goes_on(worker));
+        let (outcome, why, turn) = match end {
+            Some(End::Finished { turn }) if !goes_on => (RunOutcome::Succeeded, None, Some(turn)),
+            Some(End::Failed { turn, reason }) if !goes_on => {
+                let why = reason.unwrap_or_else(|| "the turn failed".to_string());
+                (failure_of(&why), Some(why), Some(turn))
+            }
+            Some(End::Stopped { turn }) => {
+                let why = "it was stopped before it finished".to_string();
+                (RunOutcome::Stopped, Some(why), Some(turn))
+            }
+            Some(End::NeverStarted) => {
+                let why = "it never started".to_string();
+                (RunOutcome::Failed, Some(why), None)
+            }
+            _ => {
+                let limit = if steps.made > max_steps {
+                    let why = format!("it made more than {max_steps} tool calls");
+                    Some((RunOutcome::StoppedMaxSteps, why))
+                } else if steps.alike >= ALIKE_LIMIT {
+                    let why = format!("it made the same call {} times in a row", steps.alike);
+                    Some((RunOutcome::StoppedLoop, why))
+                } else {
+                    None
+                };
+                let Some((outcome, why)) = limit else {
+                    if age < RUN_STUCK_MS {
+                        return false;
+                    }
+                    // Left as it is, but it no longer holds up the next run.
+                    let why = "it was still at work after a day".to_string();
+                    self.run_ended(
+                        wait,
+                        worker,
+                        of,
+                        (RunOutcome::Stopped, steps.made, Some(why)),
+                        "",
+                    );
+                    return true;
+                };
+                if let Err(e) = self.supervisor.interrupt(worker).await {
+                    eprintln!("warning: chat {worker}: a run past its limit: {e}");
+                    return false;
+                }
+                let _ = self
+                    .supervisor
+                    .append_note(worker, format!("RMA stopped this scheduled run: {why}."));
+                (outcome, Some(why), None)
+            }
+        };
+        let said = turn.and_then(|turn| loops::said_in(part, turn).pop());
+        let said = said.unwrap_or_default();
+        self.run_ended(wait, worker, of, (outcome, steps.made, why), &said);
+        true
+    }
+
+    fn run_ended(
+        &self,
+        wait: &Wait,
+        worker: &SessionId,
+        of: &RunOf,
+        (outcome, steps, why): (RunOutcome, u32, Option<String>),
+        said: &str,
+    ) {
+        let bot = &wait.bot_id;
+        let went_well = outcome == RunOutcome::Succeeded;
+        if let RunOf::Routine(id) = of {
+            let end = RoutineEnd {
+                outcome,
+                steps,
+                session_id: Some(worker.to_string()),
+                error: why,
+                started_at: wait.since,
+            };
+            if let Err(e) = self.bots.finish_routine_run(id, end) {
+                eprintln!("warning: bot {bot}: routine {id}: {e}");
+            }
+            self.notify_data_changed("routines", Some(bot.clone()));
+            return;
+        }
+        let what = match of {
+            RunOf::Automation(id) => format!("Automation '{id}'"),
+            RunOf::CheckIn(_) => "A check".to_string(),
+            RunOf::LookAround => "Look Around".to_string(),
+            RunOf::ChiefSweep => "The Chief of Staff's sweep".to_string(),
+            RunOf::Routine(_) | RunOf::MemoryUpkeep => return,
+        };
+        if !went_well {
+            let why = why.unwrap_or_default();
+            self.note(bot, "schedule.run_unfinished", || {
+                format!("{what} did not finish (session {worker}): {why}")
+            });
+            return;
+        }
+        let check = match of {
+            RunOf::Automation(_) => return,
+            RunOf::CheckIn(id) => Some(id.clone()),
+            _ => None,
+        };
+        let found = loops::finding(said);
+        if let Some((title, summary)) = &found {
+            let owner = self.bots.store.get_bot(bot).ok().and_then(|b| b.owner_id);
+            let owner = owner.unwrap_or_else(|| "local".to_string());
+            let kept = self
+                .bots
+                .routines
+                .record_check_in_item(bot, check, owner, title, summary);
+            if let Err(e) = kept {
+                eprintln!("warning: bot {bot}: what a check found: {e}");
+            }
+        }
+        if *of == RunOf::ChiefSweep {
+            let (title, reason, disposition) = match &found {
+                Some((title, _)) => (
+                    title.as_str(),
+                    "Raised to Needs You",
+                    ChiefItemDisposition::Raised,
+                ),
+                None => (
+                    "Quiet sweep",
+                    "Nothing to report",
+                    ChiefItemDisposition::HeldBack,
+                ),
+            };
+            let closed =
+                self.bots
+                    .routines
+                    .record_chief_closed_item(bot, title, reason, disposition);
+            if let Err(e) = closed {
+                eprintln!("warning: bot {bot}: the Chief of Staff's record: {e}");
+            }
+        }
+        self.notify_data_changed("routines", Some(bot.clone()));
+    }
+
     fn note(&self, bot_id: &str, action: &str, summary: impl FnOnce() -> String) {
         let _ = self
             .bots
@@ -379,7 +563,7 @@ impl App {
                 let approval = self.bots.policy.approval(&wait.id);
                 approval.is_ok_and(|a| a.is_some_and(|a| a.status == "allowed"))
             }
-            On::Handoff { .. } | On::Upkeep { .. } => false,
+            On::Handoff { .. } | On::Upkeep { .. } | On::Run { .. } => false,
         };
         down && !wakes
     }
@@ -391,12 +575,9 @@ impl App {
         let Ok(session) = self.supervisor.session(worker) else {
             return Work::Gone;
         };
-        use openremote_core::SessionStatus::{Starting, Waiting, Working};
-        let alive = session.status.is_alive();
-        let queued = alive && !session.queue.is_empty() && !session.queue_paused;
         let now = Now {
-            alive,
-            busy: steered || queued || matches!(session.status, Starting | Working | Waiting),
+            alive: session.status.is_alive(),
+            busy: steered || is_busy(&session),
             at: now_ms(),
         };
         let events = self.supervisor.turn_events(worker);
@@ -405,6 +586,13 @@ impl App {
             None => Work::GoesOn,
         }
     }
+}
+
+/// A turn runs, or messages wait that are sent on by themselves.
+fn is_busy(session: &Session) -> bool {
+    use openremote_core::SessionStatus::{Starting, Waiting, Working};
+    let queued = session.status.is_alive() && !session.queue.is_empty() && !session.queue_paused;
+    queued || matches!(session.status, Starting | Working | Waiting)
 }
 
 enum Work {

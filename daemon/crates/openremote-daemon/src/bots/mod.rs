@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use futures_util::future::BoxFuture;
 use openremote_bots::{
     ArtifactStore, BotBackend, BotError, BotStore, BriefMode, ConnectorKind, DemonstrationStep,
-    GuardRule, InitiatorKind, MemoryStore, PolicyStore, PreferencesStore, RoutinesStore, now_ms,
+    FATIGUE_FAILURE_LIMIT, FatigueAlert, GuardRule, InitiatorKind, MemoryStore, PolicyStore,
+    PreferencesStore, Routine, RoutineError, RoutinesStore, RunOutcome, now_ms,
     redact_pii_and_tokens, sanitize_demonstration_step,
 };
 use openremote_core::{SessionId, fsx};
@@ -80,6 +81,54 @@ impl BotActivityEntry {
     }
 }
 
+/// How a routine's run ended.
+pub(crate) struct RoutineEnd {
+    pub outcome: RunOutcome,
+    pub steps: u32,
+    pub session_id: Option<String>,
+    pub error: Option<String>,
+    pub started_at: i64,
+}
+
+impl RoutineEnd {
+    /// It could not be started at all.
+    pub fn never_began(error: String) -> Self {
+        Self {
+            outcome: failure_of(&error),
+            steps: 0,
+            session_id: None,
+            error: Some(error),
+            started_at: now_ms(),
+        }
+    }
+}
+
+/// Whether a run failed for a reason that goes away by itself. An App that is
+/// missing or signed out does not come back, whatever words say so.
+pub(crate) fn failure_of(error: &str) -> RunOutcome {
+    const PASSING: [&str; 14] = [
+        "outage",
+        "offline",
+        "overloaded",
+        "rate limit",
+        "usage limit",
+        "too many requests",
+        "temporarily",
+        "service unavailable",
+        "timed out",
+        "network",
+        "connection refused",
+        "connection reset",
+        "could not connect",
+        "bad gateway",
+    ];
+    let error = error.to_ascii_lowercase();
+    match PASSING.iter().any(|word| error.contains(word)) {
+        true => RunOutcome::SkippedOutage,
+        false => RunOutcome::Failed,
+    }
+}
+
 fn default_open() -> String {
     "open".to_string()
 }
@@ -102,6 +151,38 @@ pub struct BotQuestion {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// What RMA does when the reply is the first of the suggested ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<QuestionAction>,
+}
+
+impl BotQuestion {
+    /// A question of RMA's own, not of a chat.
+    fn from_rma(
+        bot_id: &str,
+        question: String,
+        replies: [&str; 2],
+        action: QuestionAction,
+    ) -> Self {
+        Self {
+            id: format!("q-{}", Uuid::new_v4().simple()),
+            bot_id: bot_id.to_string(),
+            question,
+            session_id: None,
+            suggested_replies: replies.map(str::to_string).to_vec(),
+            created_at: now_ms(),
+            status: default_open(),
+            reply: None,
+            action: Some(action),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum QuestionAction {
+    ResumeRoutine { routine_id: String },
+    RetryWebhooks,
 }
 
 // ---- Runtime Bridge Contract (decoupled from Supervisor) ----
@@ -130,6 +211,32 @@ pub struct HandoffDispatchResult {
     pub status: String,
 }
 
+/// What a scheduled turn is a run of. There is one run of each at a time.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum RunOf {
+    Routine(String),
+    Automation(String),
+    CheckIn(String),
+    LookAround,
+    ChiefSweep,
+    MemoryUpkeep,
+}
+
+impl RunOf {
+    /// The id of what waits for the end of this run (`loops.rs`).
+    pub(crate) fn wait_id(&self, bot_id: &str) -> String {
+        match self {
+            Self::Routine(id) => format!("run:routine:{id}"),
+            Self::Automation(id) => format!("run:automation:{bot_id}:{id}"),
+            Self::CheckIn(id) => format!("run:check-in:{id}"),
+            Self::LookAround => format!("run:look-around:{bot_id}"),
+            Self::ChiefSweep => format!("run:chief:{bot_id}"),
+            Self::MemoryUpkeep => format!("run:upkeep:{bot_id}"),
+        }
+    }
+}
+
 /// Request dispatched through [`BotRuntimeBridge::trigger_scheduled_turn`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledTurnRequest {
@@ -142,6 +249,7 @@ pub struct ScheduledTurnRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_session_id: Option<String>,
     pub max_steps: u32,
+    pub run: RunOf,
 }
 
 /// Request dispatched through [`BotRuntimeBridge::trigger_webhook_turn`].
@@ -543,6 +651,7 @@ pub struct BotsState {
     pub(crate) loops: loops::LoopStore,
     /// How much of its bot's memory each chat has seen.
     pub(crate) memory_views: memory_view::MemoryViews,
+    data_dir: PathBuf,
     io_lock: Arc<Mutex<()>>,
 }
 
@@ -578,7 +687,96 @@ impl BotsState {
             runtime_bridge: Arc::new(RwLock::new(None)),
             loops: loops::LoopStore::in_data_dir(&dir),
             memory_views: memory_view::MemoryViews::in_data_dir(&dir),
+            data_dir: dir,
             io_lock: Arc::new(Mutex::new(())),
+        }
+    }
+
+    /// Forget the routines, goals and checks of bots whose folder is gone, so
+    /// a new bot of the same name does not inherit them.
+    pub(crate) fn forget_deleted_bots(&self) {
+        let there = |id: &str| self.store.bot_dir(id).is_ok_and(|dir| dir.is_dir());
+        if let Err(e) = self.routines.keep_bots(there) {
+            eprintln!("warning: routines of deleted bots: {e}");
+        }
+    }
+
+    /// Whether a run of this is still at work.
+    pub(crate) fn is_running(&self, bot_id: &str, run: &RunOf) -> bool {
+        let id = run.wait_id(bot_id);
+        self.loops.waits().iter().any(|wait| wait.id == id)
+    }
+
+    /// Record how a routine's run ended, and tell the owner when it keeps
+    /// failing.
+    pub(crate) fn finish_routine_run(
+        &self,
+        routine_id: &str,
+        end: RoutineEnd,
+    ) -> Result<(Routine, FatigueAlert), RoutineError> {
+        let RoutineEnd {
+            outcome,
+            steps,
+            session_id,
+            error,
+            started_at,
+        } = end;
+        let why = error
+            .clone()
+            .unwrap_or_else(|| "no reason given".to_string());
+        let (routine, alert) = self
+            .routines
+            .finish_run(routine_id, outcome, steps, session_id, error, started_at)?;
+        let (bot, name) = (&routine.bot_id, &routine.name);
+        let note = match alert {
+            FatigueAlert::None => None,
+            FatigueAlert::FirstFailure => Some((
+                "routine.first_failure",
+                format!("Routine '{name}' failed: {why}"),
+            )),
+            FatigueAlert::OutageNotice => Some((
+                "routine.skipped_outage",
+                format!("Routine '{name}' skipped due to outage: {why}"),
+            )),
+            FatigueAlert::AutoPausedAtLimit => {
+                let _ = self.record_question(&BotQuestion::from_rma(
+                    bot,
+                    format!(
+                        "Routine '{name}' failed {FATIGUE_FAILURE_LIMIT} times in a row and is \
+                         paused now ({why}). Resume it when ready?"
+                    ),
+                    ["Resume routine", "Keep paused"],
+                    QuestionAction::ResumeRoutine {
+                        routine_id: routine.id.clone(),
+                    },
+                ));
+                Some((
+                    "routine.auto_paused",
+                    format!("Routine '{name}' auto-paused after consecutive failures"),
+                ))
+            }
+        };
+        if let Some((action, summary)) = note {
+            let _ = self.record_activity(&BotActivityEntry::new(bot, action, summary));
+        }
+        Ok((routine, alert))
+    }
+
+    fn act_on(&self, question: &BotQuestion, action: &QuestionAction) -> Result<(), BotError> {
+        match action {
+            QuestionAction::ResumeRoutine { routine_id } => {
+                match self.routines.resume_routine(routine_id) {
+                    // Deleted meanwhile: there is nothing to resume.
+                    Ok(_) | Err(RoutineError::NotFound(_)) => Ok(()),
+                    Err(RoutineError::Bot(e)) => Err(e),
+                    Err(RoutineError::Io(e)) => Err(BotError::Io(e)),
+                    Err(e) => Err(BotError::Io(std::io::Error::other(e.to_string()))),
+                }
+            }
+            QuestionAction::RetryWebhooks => self
+                .webhook_queue
+                .try_again(&question.bot_id, now_ms() / 1_000)
+                .map_err(|e| BotError::Io(std::io::Error::other(e.to_string()))),
         }
     }
 
@@ -731,6 +929,13 @@ impl BotsState {
             // First, so an answer that was saved is always brought.
             let wait = loops::Wait::new(qid, bot_id, Some(chat), loops::On::Answer);
             self.loops.wait_for(wait)?;
+        }
+        let first = target.suggested_replies.first();
+        if target.status == "open" && first.is_some_and(|first| first == reply) {
+            if let Some(action) = &target.action {
+                // First: when it cannot be done, the question stays open.
+                self.act_on(target, action)?;
+            }
         }
         target.status = "answered".to_string();
         target.reply = Some(reply.to_string());

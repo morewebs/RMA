@@ -1067,6 +1067,7 @@ export default function RoutineBox({
                                           'POST',
                                           `/routines/${encodeURIComponent(row.id)}/run`,
                                         )
+                                        if (res?.error) throw new Error(res.error)
                                         if (res?.session_id) onOpenChat?.(res.session_id)
                                       })
                                     }
