@@ -141,6 +141,22 @@ async fn an_account_on_another_machine_is_chosen_from_the_desk() {
             "device_id": machine_id, "workspace": folder.path(),
         })
     };
+    // The account's own models are read from here, but not those of a ChatGPT
+    // plan, which is the machine's alone.
+    let models = |app: &str, account: &str| {
+        format!("/devices/{machine_id}/harnesses/{app}/accounts/{account}/models")
+    };
+    let listed = call(&desk, "GET", &models("pi", &account), None).await;
+    assert_eq!(listed.status, 200, "{}", listed.raw);
+    let listed = listed.body.as_array().unwrap();
+    assert_eq!(listed[0]["model"], "openai/pi-account-model");
+    let plan = rid();
+    let plans = machine.data_dir().join("app-accounts/codex/chatgpt-plan");
+    std::fs::create_dir_all(&plans).unwrap();
+    std::fs::write(plans.join(format!("{plan}.session")), "{}").unwrap();
+    let hidden = call(&desk, "GET", &models("codex", &plan), None).await;
+    assert_eq!(hidden.status, 404, "{}", hidden.raw);
+
     let new_chat = "/sessions/with-app-account";
     refused(call(&desk, "POST", new_chat, Some(start(&rid()))).await);
     let created = call(&desk, "POST", new_chat, Some(start(&account))).await;

@@ -501,7 +501,8 @@ pub async fn remove_device(State(app): State<Arc<App>>, Path(id): Path<String>) 
     }
 }
 
-/// How long an answer may take: installing a harness runs a real installer.
+/// How long an answer may take: installing a harness runs a real installer,
+/// and an App may be slow to start.
 fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     let secs = if method == Method::POST
         && rest.starts_with("machines/")
@@ -509,6 +510,9 @@ fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     {
         900
     } else if method == Method::POST && matches!(rest, "sessions" | "sessions/with-app-account") {
+        90
+    } else if method == Method::GET && rest.contains("/accounts/") && rest.ends_with("/models") {
+        // The App is started on the account to say.
         90
     } else {
         30
@@ -831,10 +835,18 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{forked_chat, lacks_route, page, team_route_allowed};
+    use super::{forked_chat, lacks_route, page, team_route_allowed, timeout_for};
     use axum::http::{Method, StatusCode};
     use openremote_cloud::rpc::Response;
     use serde_json::json;
+
+    #[test]
+    fn an_app_has_time_to_start_before_it_lists_an_accounts_models() {
+        let secs = |rest| timeout_for(&Method::GET, rest).as_secs();
+        assert_eq!(secs("harnesses/pi/accounts/a/models"), 90);
+        assert_eq!(secs("harnesses/pi/models"), 30);
+        assert_eq!(secs("harnesses/pi/accounts"), 30);
+    }
 
     #[test]
     fn only_a_machine_without_the_route_is_told_to_update() {

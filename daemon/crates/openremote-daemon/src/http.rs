@@ -223,7 +223,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (216)
+    // Machine tier (217)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -246,6 +246,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/harnesses/{id}/accounts", Tier::Machine),
     ("PATCH", "/harnesses/{id}/accounts/{account}", Tier::Machine),
     ("POST", "/harnesses/{id}/accounts/order", Tier::Machine),
+    (
+        "GET",
+        "/harnesses/{id}/accounts/{account}/models",
+        Tier::Machine,
+    ),
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/remove",
@@ -1836,13 +1841,13 @@ async fn remove_app_account(
     app_account_mutation(&app, body.request_id, || result)
 }
 
-/// The models of one account. Another device reads the App's own list.
+/// The models of one account. A ChatGPT plan is this computer's alone.
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    if peer.is_some() {
+    if peer.is_some() && app.supervisor.is_plan_account(&account) {
         return error(StatusCode::NOT_FOUND, "App account does not exist.");
     }
     match app.supervisor.account_models(&id, &account).await {

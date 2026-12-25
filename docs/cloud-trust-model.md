@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-265 rows: 5 Sync, 216 Machine, 40 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+266 rows: 5 Sync, 217 Machine, 40 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (216)
+### Machine tier (217)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -97,6 +97,7 @@ sessions.
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
 | `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename a managed account, or disconnect it, which signs it out and stops the chats running on it | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
 | `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |
+| `GET /harnesses/{id}/accounts/{account}/models` | Machine | read the models one managed account can use. This machine asks the App on that account, which starts it briefly | read a local-only ChatGPT plan account's models or confirm that it exists (404), or read what the App said when it fails |
 | `POST /harnesses/{id}/accounts/{account}/remove` | Machine | delete a managed account and erase its saved sign-in on this machine, stopping the chats running on it | delete its chats or transcripts, a ChatGPT plan account, or the App's own sign-in |
 | `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization, or another App's own login command, in a separate configuration | start a local Codex browser or ChatGPT plan sign-in, add a key (`PUT /harnesses/{id}/accounts/{account}/key` is not a peer route), complete provider approval, or reconnect to a different provider identity |
 | `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's sign-in link, one-time code and result. For an App other than Codex these are the lines its login command prints | view a local Codex browser sign-in, get the page that returns to a server on this machine, read Codex's raw diagnostics, or read saved credentials |
