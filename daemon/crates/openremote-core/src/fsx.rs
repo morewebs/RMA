@@ -74,3 +74,33 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// A virus scanner, a backup or an indexer opens a file for a moment
+    /// right after it was written, and Windows refuses to replace it then.
+    #[test]
+    fn a_file_another_program_holds_for_a_moment_is_still_replaced() {
+        let dir = std::env::temp_dir().join(format!("or-fsx-{}", uuid::Uuid::new_v4()));
+        create_private_dir(&dir).unwrap();
+        let file = dir.join("state.json");
+        write_private(&file, b"one").unwrap();
+        const FILE_SHARE_READ: u32 = 1;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&file)
+            .unwrap();
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        write_private(&file, b"two").unwrap();
+        scanner.join().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1060,6 +1060,24 @@ test('a stream gap leaves one note where the history is incomplete', () => {
   assert.equal(chat.timeline.filter((i) => i.text === note.text).length, 2)
 })
 
+test('a rewound chat drops what it folded and takes the replay', () => {
+  const chat = chatFromSession(session())
+  foldEvents(chat, [
+    event(0, { type: 'message.added', message: { id: 'a', role: 'user', text: 'kept' } }),
+    event(1, { type: 'message.added', message: { id: 'b', role: 'user', text: 'cut' } }),
+    event(2, { type: 'usage.cost', turn: 1, cost_usd: 2 }),
+  ])
+  // The computer sends this before it sends the chat again from its start.
+  foldEvents(chat, [
+    { type: 'stream_rewound' },
+    event(0, { type: 'message.added', message: { id: 'a', role: 'user', text: 'kept' } }),
+    event(1, { type: 'message.added', message: { id: 'c', role: 'user', text: 'new' } }),
+  ])
+  assert.deepEqual(chat.timeline.map((item) => item.text), ['kept', 'new'])
+  assert.equal(chat.foldedSeq, 1)
+  assert.equal(chat.costUsd, 0)
+})
+
 // ---- folding a stream in batches is folding it one event at a time ----
 //
 // The provider copies a chat and its timeline once per animation frame and

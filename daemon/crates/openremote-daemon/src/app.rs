@@ -1585,6 +1585,164 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A stream test's daemon with one chat, whose log holds its
+    /// `session.created` and one note per entry of `notes`.
+    async fn app_with_notes(notes: &[&str]) -> (Arc<App>, std::path::PathBuf, SessionId) {
+        let dir = std::env::temp_dir().join(format!("or-app-gap-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+        let id = SessionId::new();
+        let session: openremote_core::Session = serde_json::from_value(serde_json::json!({
+            "id": id, "harness": "claude", "status": "idle",
+            "created_at": 1, "updated_at": 1, "next_turn": 0,
+        }))
+        .unwrap();
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append(
+                    id,
+                    openremote_core::EventPayload::SessionCreated { session },
+                )
+                .unwrap();
+        }
+        for text in notes {
+            write_note(&app, id, text);
+        }
+        (app, dir, id)
+    }
+
+    /// Store a note without telling the open streams.
+    fn write_note(app: &App, id: SessionId, text: &str) -> openremote_core::Event {
+        crate::supervisor::lock_recovering(&app.store)
+            .append(
+                id,
+                openremote_core::EventPayload::NoteAdded { text: text.into() },
+            )
+            .unwrap()
+    }
+
+    fn announce(app: &App, event: &openremote_core::Event) {
+        app.supervisor
+            .announce(serde_json::to_string(event).unwrap());
+    }
+
+    /// The next frame that is not a keep-alive.
+    async fn next_frame<S>(stream: &mut S) -> String
+    where
+        S: Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Unpin,
+    {
+        use futures_util::StreamExt;
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("a frame in time")
+                .expect("an open stream")
+                .unwrap();
+            let frame = String::from_utf8(frame).unwrap();
+            if !frame.starts_with(':') {
+                return frame;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_told_of_events_out_of_order_sends_every_one_in_order() {
+        let (app, dir, id) = app_with_notes(&[]).await;
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, None));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        // Two tasks store an event each and tell the streams in the other
+        // order: the second one arrives first.
+        let one = write_note(&app, id, "note-one");
+        let two = write_note(&app, id, "note-two");
+        announce(&app, &two);
+        announce(&app, &one);
+        let three = write_note(&app, id, "note-three");
+        announce(&app, &three);
+        for want in ["note-one", "note-two", "note-three"] {
+            let got = next_frame(&mut stream).await;
+            assert!(got.contains(want), "wanted {want}, got {got}");
+        }
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_stream_finds_an_event_nobody_told_it_about() {
+        let (app, dir, id) = app_with_notes(&[]).await;
+        let mut stream = Box::pin(event_stream_every(
+            Arc::clone(&app),
+            id,
+            None,
+            Duration::from_millis(100),
+        ));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        write_note(&app, id, "note-untold");
+        assert!(next_frame(&mut stream).await.contains("note-untold"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_client_past_the_end_of_a_rewound_chat_starts_over() {
+        let (app, dir, id) = app_with_notes(&["note-one"]).await;
+        // It read ten events of a chat that now has two.
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, Some(9)));
+        assert!(next_frame(&mut stream).await.contains("stream_rewound"));
+        assert!(next_frame(&mut stream).await.contains("session.created"));
+        assert!(next_frame(&mut stream).await.contains("note-one"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_stream_open_during_a_rewind_starts_over() {
+        let (app, dir, id) = app_with_notes(&["note-kept"]).await;
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append(id, openremote_core::EventPayload::TurnStarted { turn: 1 })
+                .unwrap();
+        }
+        write_note(&app, id, "note-cut");
+        let mut stream = Box::pin(event_stream(Arc::clone(&app), id, None));
+        for want in ["session.created", "note-kept", "turn.started", "note-cut"] {
+            assert!(next_frame(&mut stream).await.contains(want));
+        }
+        crate::supervisor::lock_recovering(&app.store)
+            .rewind_session_before_turn(&id, 1)
+            .unwrap();
+        // As much is written again as was cut, before the stream hears of it.
+        let new: Vec<_> = ["note-new-1", "note-new-2", "note-new-3"]
+            .iter()
+            .map(|text| write_note(&app, id, text))
+            .collect();
+        for event in &new {
+            announce(&app, event);
+        }
+        for want in [
+            "stream_rewound",
+            "session.created",
+            "note-kept",
+            "note-new-1",
+            "note-new-2",
+            "note-new-3",
+        ] {
+            let got = next_frame(&mut stream).await;
+            assert!(got.contains(want), "wanted {want}, got {got}");
+        }
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn app_assemble_works_outside_tokio_runtime_without_panicking() {
         let dir = std::env::temp_dir().join(format!("or-app-sync-{}", uuid::Uuid::new_v4()));
