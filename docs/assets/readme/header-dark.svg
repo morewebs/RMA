@@ -15,21 +15,16 @@
     <circle cx="1125" cy="78" r="38"/>
   </g>
 
-  <!-- RMA mark tile (exact 5-arc + 3-dot geometry) -->
-  <rect x="28" y="28" width="88" height="88" rx="21" fill="#0f1216" stroke="#28303e" stroke-width="1.2"/>
-  <g transform="translate(38 38) scale(0.34)">
-    <g fill="none" stroke-width="24" stroke-linecap="round">
-      <path d="M117.8 26.11A76 76 0 0 1 139.66 35.17" stroke="#FF5A2C"/>
-      <path d="M164.83 60.34A76 76 0 0 1 173.89 82.2" stroke="#FFC324"/>
-      <path d="M173.89 117.8A76 76 0 0 1 117.8 173.89" stroke="#4AD295"/>
-      <path d="M82.2 173.89A76 76 0 0 1 60.34 164.83" stroke="#42C6FF"/>
-      <path d="M35.17 139.66A76 76 0 0 1 26.11 117.8" stroke="#5983FC"/>
+  <!-- The RMA icon (public/app-icon.svg) -->
+  <rect x="28" y="28" width="88" height="88" rx="17.9" fill="#12121C"/>
+  <g transform="translate(28 28) scale(.171875)">
+    <g fill="#FEFBF7">
+      <path d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+      <path transform="rotate(90 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+      <path transform="rotate(180 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+      <path transform="rotate(270 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
     </g>
-    <g>
-      <circle cx="26.85" cy="79.37" r="12" fill="#C65CE0"/>
-      <circle cx="46.26" cy="46.26" r="12" fill="#5983FC"/>
-      <circle cx="79.37" cy="26.85" r="12" fill="#42C6FF"/>
-    </g>
+    <path fill="#4F3AFC" d="M250 188Q256 182 262 188L324 250Q330 256 324 262L262 324Q256 330 250 324L188 262Q182 256 188 250Z"/>
   </g>
 
   <!-- Wordmark + identity -->

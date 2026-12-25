@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Keep the desktop-sized ring inside the adaptive icon's 66 dp safe circle. -->
+<!-- Keep the mark inside the adaptive icon's 66 dp safe circle. -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@mipmap/ic_launcher_foreground"
     android:insetLeft="12%"
