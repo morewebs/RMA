@@ -92,7 +92,7 @@ test('the stream retry is mirrored for the screen and cleared three ways', () =>
   // rather than promising a reconnection for ever.
   assert.match(onClose, /const refused =[\s\S]{0,400}markReconnecting\(id, false\)/, 'a refusal is not shown as a retry')
   assert.match(onClose, /type: 'daemon\.error'/, 'and it leaves a note')
-  assert.match(window('stream.close = () => {', 700), /markReconnecting\(id, false\)/, 'closing clears it')
+  assert.match(between('stream.close = () => {', 'return stream'), /markReconnecting\(id, false\)/, 'closing clears it')
   // Exposed on the context value and its dependency list.
   assert.match(source, /^\s+reconnecting,$/m)
   // The mirror decides nothing: the stream still owns the ladder.
