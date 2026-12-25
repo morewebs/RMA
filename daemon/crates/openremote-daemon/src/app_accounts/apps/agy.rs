@@ -166,6 +166,18 @@ impl AccountApp for Antigravity {
         Ok(())
     }
 
+    fn brought(&self) -> &[&str] {
+        &[
+            "antigravity-cli/settings.json",
+            "antigravity-cli/skills",
+            "config/config.json",
+            "config/mcp_config.json",
+            "config/plugins",
+            "config/rules",
+            "config/skills",
+        ]
+    }
+
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
             home: home.to_path_buf(),
@@ -356,5 +368,6 @@ mod tests {
             read("config/mcp_config.json"),
             json!({"mcpServers": {"docs": {"command": "docs"}}})
         );
+        setup::assert_forgotten(&home, &Antigravity, &[]);
     }
 }

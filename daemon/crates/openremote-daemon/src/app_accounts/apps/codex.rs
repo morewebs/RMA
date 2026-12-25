@@ -61,6 +61,10 @@ impl AccountApp for Codex {
         Ok(())
     }
 
+    fn brought(&self) -> &[&str] {
+        &["config.toml", "prompts", "rules", "skills"]
+    }
+
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
             home: home.to_path_buf(),
@@ -143,6 +147,7 @@ mod tests {
                 assert!(!home.join(left).exists(), "{left}");
             }
         }
+        setup::assert_forgotten(&home, &Codex, &["auth.json"]);
         // Nothing to bring is nothing to say.
         let bare = dir.path().join("bare");
         std::fs::create_dir(&bare).unwrap();

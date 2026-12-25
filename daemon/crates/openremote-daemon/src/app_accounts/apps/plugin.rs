@@ -95,6 +95,10 @@ impl AccountApp for PluginApp {
         Ok(())
     }
 
+    fn brought(&self) -> &[&str] {
+        &[]
+    }
+
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
             home: home.to_path_buf(),

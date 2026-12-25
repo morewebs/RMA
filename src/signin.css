@@ -32,8 +32,9 @@
 .si-modal--codex {
   grid-template-rows: auto minmax(0, 1fr) auto;
   /* One height for every step, so choosing a method resizes nothing. It fits
-     the tallest: a link, a code to paste and a two-line hint. */
-  height: 440px;
+     the tallest: a link, a code to paste with room for why it was refused,
+     and a two-line hint. */
+  height: 484px;
 }
 
 .si-content {
@@ -287,6 +288,13 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px;
+}
+
+/* Always there, so a refusal moves nothing. */
+.si-answer-error {
+  grid-column: 1 / -1;
+  min-height: 3em;
+  font-size: 12px;
 }
 
 .si-field {

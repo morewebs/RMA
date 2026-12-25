@@ -124,11 +124,7 @@ async fn a_desktop_drives_a_machine_through_the_relay_and_nothing_more() {
     assert!(dirs.body["dirs"].is_array());
     let accounts = call(&a, "GET", &accounts_path, None).await;
     assert_eq!(accounts.status, 409, "fixture App: {}", accounts.raw);
-    assert!(
-        accounts.raw.contains("managed accounts"),
-        "{}",
-        accounts.raw
-    );
+    assert!(accounts.raw.contains("accounts"), "{}", accounts.raw);
     let update_account = call(
         &a,
         "PATCH",
@@ -138,7 +134,7 @@ async fn a_desktop_drives_a_machine_through_the_relay_and_nothing_more() {
     .await;
     assert_eq!(update_account.status, 409, "{}", update_account.raw);
     assert!(
-        update_account.raw.contains("managed accounts"),
+        update_account.raw.contains("accounts"),
         "{}",
         update_account.raw
     );

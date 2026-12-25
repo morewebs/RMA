@@ -362,6 +362,18 @@ impl AccountApp for Claude {
         Ok(())
     }
 
+    fn brought(&self) -> &[&str] {
+        &[
+            ".claude.json",
+            "agents",
+            "commands",
+            "output-styles",
+            "rules",
+            "settings.json",
+            "skills",
+        ]
+    }
+
     /// The driver adds the settings that go with it, to the ones a chat has.
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let folder = config_dir(home)?;
@@ -626,6 +638,7 @@ mod tests {
         assert_eq!(bring(&own, &state, &home), Vec::<String>::new());
         wanted["projects"]["/work"] = json!({"lastCost": 1});
         assert_eq!(read(&home, STATE), wanted);
+        setup::assert_forgotten(&home, &Claude, &[INSTRUCTIONS]);
     }
 
     #[test]

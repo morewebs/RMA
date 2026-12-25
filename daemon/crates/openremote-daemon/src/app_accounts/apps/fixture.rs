@@ -110,6 +110,10 @@ impl AccountApp for Fixture {
         std::fs::write(home.join("prepared"), "").map_err(|error| error.to_string())
     }
 
+    fn brought(&self) -> &[&str] {
+        &["prepared"]
+    }
+
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let mut env = vec![("FIXTURE_HOME".into(), home.to_string_lossy().into_owned())];
         env.extend(

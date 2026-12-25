@@ -114,6 +114,10 @@ pub struct SignInView {
     /// An account's run that is over. What its App still says is dropped.
     #[serde(skip)]
     closed: bool,
+    /// What the person pastes is the address their browser ended on, which
+    /// has the code in it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pastes_address: bool,
     /// Set when the run settled: `(ok, the CLI's own closing words)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<SignInDone>,
@@ -145,6 +149,23 @@ pub struct SignInDone {
 /// human is present, not walked away.
 const TIMEOUT: Duration = Duration::from_secs(600);
 
+/// What a run does with the line the person pastes.
+enum Takes {
+    /// The App's prompt reads it.
+    Line,
+    /// The address of Pi's page, which RMA itself waits for. It brings this
+    /// state back. `whole` refuses a code without it.
+    PiAddress { state: String, whole: bool },
+    /// The page returns to a port of this machine that the App listens on. A
+    /// browser on another machine can't get there, so RMA takes the address
+    /// there ([`return_to_app`]).
+    AppAddress,
+}
+
+const NOT_WAITING: &str = "This sign-in is not waiting for a code.";
+const OTHER_SIGN_IN: &str =
+    "This address is from another sign-in. Paste the one your browser shows after this one.";
+
 /// One piped login run. The supervisor owns the child; the console polls
 /// `SignInView` and feeds lines through the stdin sender.
 pub struct SignInRun {
@@ -160,6 +181,7 @@ pub struct SignInRun {
     stop: tokio::sync::Notify,
     device_fallback: tokio::sync::Notify,
     codex_finished: Finished,
+    takes: Takes,
 }
 
 /// The answer Codex's server gives when its sign-in ends.
@@ -182,6 +204,7 @@ impl SignInRun {
             stop: tokio::sync::Notify::new(),
             device_fallback: tokio::sync::Notify::new(),
             codex_finished: Finished::default(),
+            takes: Takes::Line,
         })
     }
 
@@ -204,7 +227,28 @@ impl SignInRun {
         self.codex_finished.signed_in.load(Ordering::SeqCst)
     }
 
-    pub fn feed(&self, line: &str) -> Result<(), String> {
+    /// Takes the line the person pasted, or says why not.
+    pub async fn give(&self, line: &str) -> Result<(), String> {
+        let words = {
+            let state = self.state.lock().expect("signin state lock");
+            if state.done.is_some() {
+                return Err(NOT_WAITING.into());
+            }
+            let mut words = state.lines.clone();
+            words.extend(state.page.clone());
+            words
+        };
+        match &self.takes {
+            Takes::Line => {}
+            Takes::PiAddress { state, whole } => {
+                pi_return(line, state, *whole)?;
+            }
+            Takes::AppAddress => return return_to_app(&words, line).await,
+        }
+        self.feed(line).map_err(|_| NOT_WAITING.into())
+    }
+
+    fn feed(&self, line: &str) -> Result<(), String> {
         if self.state.lock().expect("signin state lock").done.is_some() {
             return Err("this sign-in already finished".to_string());
         }
@@ -250,6 +294,87 @@ impl SignInRun {
             },
             Err(text) => SignInDone { ok: false, text },
         });
+    }
+}
+
+/// Where the sign-in page an App printed returns to, and the state it sends
+/// along. Only an address on this machine counts.
+fn way_back(words: &[String]) -> Option<(reqwest::Url, String)> {
+    words
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .filter(|word| word.starts_with("https://"))
+        .find_map(|word| {
+            let page = reqwest::Url::parse(word).ok()?;
+            let back = reqwest::Url::parse(&one_value(&page, "redirect_uri")?).ok()?;
+            let bare = back.username().is_empty()
+                && back.password().is_none()
+                && back.query().is_none()
+                && back.fragment().is_none();
+            let here = back.scheme() == "http"
+                && back.host_str() == Some("127.0.0.1")
+                && back.port().is_some();
+            (bare && here).then_some((back, one_value(&page, "state")?))
+        })
+}
+
+/// A value the address has once, and that is not empty.
+fn one_value(address: &reqwest::Url, name: &str) -> Option<String> {
+    let mut values = address.query_pairs().filter(|(key, _)| key == name);
+    let (_, value) = values.next()?;
+    (values.next().is_none() && !value.is_empty()).then(|| value.into_owned())
+}
+
+/// Hands the address a browser on another machine ended on to the App that
+/// waits for it here. It goes nowhere but to the port and path in the page
+/// the App itself printed, and only for that page's own sign-in. The address
+/// has a code in it, so no error repeats it.
+async fn return_to_app(words: &[String], pasted: &str) -> Result<(), String> {
+    let Some((mut back, state)) = way_back(words) else {
+        return Err("Finish this sign-in on the computer that runs the App.".into());
+    };
+    let pasted = pasted.trim();
+    let pasted = if pasted.contains("://") {
+        reqwest::Url::parse(pasted)
+    } else {
+        reqwest::Url::parse(&format!("http://{pasted}"))
+    };
+    let pasted = pasted
+        .ok()
+        .filter(|pasted| {
+            pasted.scheme() == back.scheme()
+                && pasted.host_str() == back.host_str()
+                && pasted.port() == back.port()
+                && pasted.path() == back.path()
+                && pasted.username().is_empty()
+                && pasted.password().is_none()
+        })
+        .ok_or("Paste the whole address your browser shows after you sign in.")?;
+    if one_value(&pasted, "state") != Some(state) {
+        return Err(OTHER_SIGN_IN.into());
+    }
+    if one_value(&pasted, "code").is_none() && one_value(&pasted, "error").is_none() {
+        return Err("Paste the whole address your browser shows after you sign in.".into());
+    }
+    back.set_query(pasted.query());
+    let answer = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| "RMA couldn't reach the App.")?
+        .get(back)
+        .send()
+        .await;
+    match answer {
+        Err(error) if error.is_connect() => {
+            Err("The App doesn't wait for this sign-in any more. Start again.".into())
+        }
+        Ok(answer) if answer.status().is_client_error() || answer.status().is_server_error() => {
+            Err("The App didn't take this address. Start again.".into())
+        }
+        // It got there. How the sign-in ends is the App's to say.
+        _ => Ok(()),
     }
 }
 
@@ -395,6 +520,7 @@ pub fn spawn_codex_login(
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
         codex_finished: Finished::default(),
+        takes: Takes::Line,
     });
     if server {
         let stdin = child.stdin.take().expect("stdin piped");
@@ -605,7 +731,12 @@ pub async fn spawn_login(
     let catcher = PageCatcher::install(&mut command);
     // Only Claude Code prints a second link, one that needs a pasted code.
     let page_wait = (catcher.is_some() && harness_id == "claude").then_some(PAGE_WAIT);
-    let (run, child) = spawn_piped_command(command, page_wait, false)?;
+    let takes = if harness_id == "opencode" {
+        Takes::AppAddress
+    } else {
+        Takes::Line
+    };
+    let (run, child) = spawn_piped_command(command, page_wait, false, takes)?;
     if let Some(catcher) = catcher {
         tokio::spawn(catcher.watch(run.clone()));
     }
@@ -614,19 +745,26 @@ pub async fn spawn_login(
 
 /// Runs an App's own login command on one added account. `command` is made
 /// like the account's chats (`Program::command`), so it can only write the
-/// login where they read it.
+/// login where they read it. `returns_here` is what
+/// `AccountApp::returns_here` says.
 pub fn spawn_account_login(
     name: &str,
     mut command: tokio::process::Command,
     opens_own_page: bool,
     pastes_code: bool,
+    returns_here: bool,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     let catcher = (!opens_own_page)
         .then(|| PageCatcher::install(&mut command))
         .flatten();
     // The page caught returns by itself, so it is the better one to show.
     let page_wait = (catcher.is_some() && pastes_code).then_some(PAGE_WAIT);
-    let (run, child) = spawn_piped_command(command, page_wait, true)
+    let takes = if returns_here {
+        Takes::AppAddress
+    } else {
+        Takes::Line
+    };
+    let (run, child) = spawn_piped_command(command, page_wait, true, takes)
         .map_err(|_| format!("{name} could not start its sign-in command."))?;
     if let Some(catcher) = catcher {
         tokio::spawn(catcher.watch(run.clone()));
@@ -639,7 +777,7 @@ pub fn spawn_freehand_login(
     target: &crate::freehand::FreehandTarget,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     let command = crate::freehand::login_command(target)?;
-    spawn_piped_command(command, None, false)
+    spawn_piped_command(command, None, false, Takes::AppAddress)
 }
 
 /// Whether a line has an email address in it, such as "Signed in as ...".
@@ -658,6 +796,7 @@ fn spawn_piped_command(
     mut command: tokio::process::Command,
     page_wait: Option<Duration>,
     unnamed: bool,
+    takes: Takes,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     command
         .stdin(std::process::Stdio::piped())
@@ -675,12 +814,14 @@ fn spawn_piped_command(
     let run = std::sync::Arc::new(SignInRun {
         state: std::sync::Mutex::new(SignInView {
             running: true,
+            pastes_address: !matches!(takes, Takes::Line),
             ..Default::default()
         }),
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
         codex_finished: Finished::default(),
+        takes,
     });
 
     // The CLI's own words, line by line, from both pipes. ANSI escapes
@@ -948,12 +1089,17 @@ where
         state: std::sync::Mutex::new(SignInView {
             running: true,
             lines: initial_lines,
+            pastes_address: true,
             ..Default::default()
         }),
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
         codex_finished: Finished::default(),
+        takes: Takes::PiAddress {
+            state: state_token.clone(),
+            whole: account,
+        },
     });
 
     let (cb_tx, mut cb_rx) = tokio::sync::mpsc::channel::<Result<PiOAuthCallback, String>>(2);
@@ -1041,22 +1187,8 @@ where
                     }
                 }
                 Some(line) = stdin_rx.recv() => {
-                    match parse_redirect_input(&line) {
-                        Ok(cb) => {
-                            // An account takes only the whole address.
-                            let matches = cb
-                                .state
-                                .as_deref()
-                                .map_or(!account, |given| given == state_token);
-                            if !matches {
-                                let mut s = run_task.state.lock().expect("signin state lock");
-                                if s.lines.len() < 200 {
-                                    s.lines.push("State mismatch on pasted redirect URL. Check the URL and try again.".to_string());
-                                }
-                                continue;
-                            }
-                            (cb.code, cb.client_id)
-                        }
+                    match pi_return(&line, &state_token, account) {
+                        Ok(cb) => (cb.code, cb.client_id),
                         Err(msg) => {
                             let mut s = run_task.state.lock().expect("signin state lock");
                             if s.lines.len() < 200 {
@@ -1214,6 +1346,18 @@ fn build_authorize_url(
         .join("&");
     let sep = if base.contains('?') { '&' } else { '?' };
     format!("{base}{sep}{qs}")
+}
+
+/// What a pasted address of Pi's page brings back, when it is of the sign-in
+/// with this state. `whole` refuses a code that comes without one.
+fn pi_return(line: &str, state: &str, whole: bool) -> Result<PiOAuthCallback, String> {
+    let returned = parse_redirect_input(line)?;
+    match returned.state.as_deref() {
+        Some(given) if given == state => Ok(returned),
+        None if !whole => Ok(returned),
+        None => Err("Paste the whole address your browser shows after you sign in.".into()),
+        Some(_) => Err(OTHER_SIGN_IN.into()),
+    }
 }
 
 fn parse_redirect_input(input: &str) -> Result<PiOAuthCallback, String> {
@@ -1977,12 +2121,110 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_pasted_address_of_another_pi_sign_in_is_refused_at_once() {
+        let run = pi_account_login(
+            PiLogin {
+                authorize_base: "https://auth.example.test/authorize",
+                token_url: "http://127.0.0.1:1/unused",
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                agent_dir: tempfile::tempdir().unwrap().path().to_path_buf(),
+                timeout: Duration::from_secs(10),
+                verify: Some(Box::new(verify_pi_id_token)),
+            },
+            |result| result,
+        )
+        .unwrap();
+        assert!(run.view().pastes_address);
+        let address = "http://127.0.0.1:1455/auth/callback";
+        for (pasted, why) in [
+            (
+                format!("{address}?code=made-up&state=other"),
+                "another sign-in",
+            ),
+            (format!("{address}?code=made-up"), "whole address"),
+            (format!("{address}?state=other"), "authorization code"),
+        ] {
+            let refused = run.give(&pasted).await.unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        assert!(run.view().running, "it can still be done right");
+        run.stop();
+    }
+
+    /// A login that waits on a port of this machine: what reached it, and the
+    /// lines it printed.
+    async fn waiting_app() -> (
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        u16,
+        Vec<String>,
+    ) {
+        let reached = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = reached.clone();
+        let router = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            seen.lock().unwrap().push(uri.to_string());
+            async { "done" }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let back = percent_encode(&format!("http://127.0.0.1:{port}/auth/callback"));
+        let page = format!("https://auth.example.test/authorize?redirect_uri={back}&state=mine");
+        (reached, port, vec!["Go to:".into(), format!("|  {page}")])
+    }
+
+    #[tokio::test]
+    async fn a_pasted_address_reaches_the_app_that_waits_for_it() {
+        let (reached, port, words) = waiting_app().await;
+        let query = "code=made-up&client_id=made%20up&state=mine";
+        for scheme in ["http://", ""] {
+            let pasted = format!("{scheme}127.0.0.1:{port}/auth/callback?{query}");
+            return_to_app(&words, &pasted).await.unwrap();
+        }
+        let path = format!("/auth/callback?{query}");
+        assert_eq!(*reached.lock().unwrap(), [path.clone(), path]);
+    }
+
+    #[tokio::test]
+    async fn a_pasted_address_goes_nowhere_else() {
+        let (reached, port, words) = waiting_app().await;
+        let (elsewhere, other, _) = waiting_app().await;
+        let query = "code=made-up&state=mine";
+        for pasted in [
+            format!("http://127.0.0.1:{other}/auth/callback?{query}"),
+            format!("http://localhost:{port}/auth/callback?{query}"),
+            format!("http://example.test:{port}/auth/callback?{query}"),
+            format!("http://127.0.0.1:{port}@example.test/auth/callback?{query}"),
+            format!("http://someone@127.0.0.1:{port}/auth/callback?{query}"),
+            format!("https://127.0.0.1:{port}/auth/callback?{query}"),
+            format!("http://127.0.0.1:{port}/auth/callback/more?{query}"),
+            format!("http://127.0.0.1:{port}/?{query}"),
+            format!("http://127.0.0.1:{port}/auth/callback?code=made-up&state=other"),
+            format!("http://127.0.0.1:{port}/auth/callback?{query}&state=other"),
+            format!("http://127.0.0.1:{port}/auth/callback?code=made-up"),
+            format!("http://127.0.0.1:{port}/auth/callback?state=mine"),
+            "made-up".to_owned(),
+        ] {
+            let refused = return_to_app(&words, &pasted).await.unwrap_err();
+            assert!(!refused.contains("made-up"), "{refused}");
+        }
+        // A page that returns to another machine is not one to follow.
+        let page =
+            "https://auth.example.test/?redirect_uri=http%3A%2F%2Fexample.test%3A80%2F&state=mine";
+        let pasted = format!("http://example.test:80/?{query}");
+        assert!(return_to_app(&[page.into()], &pasted).await.is_err());
+        assert!(reached.lock().unwrap().is_empty());
+        assert!(elsewhere.lock().unwrap().is_empty());
+    }
+
     /// An App's last words can still be in the pipe when it is gone.
     #[tokio::test]
     async fn a_finished_account_sign_in_stays_silent() {
         let mut command = tokio::process::Command::new(env!("CARGO"));
         command.arg("--version");
-        let (run, mut child) = spawn_piped_command(command, None, true).unwrap();
+        let (run, mut child) = spawn_piped_command(command, None, true, Takes::Line).unwrap();
         run.finish_account("Fixture", Ok(()));
         child.wait().await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;

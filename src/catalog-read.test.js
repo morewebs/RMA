@@ -133,7 +133,7 @@ test('the console lookup lets a failure through instead of answering []', () => 
 
 test('New chat asks again after a failure and clears its note when the list lands', () => {
   const newchat = source('NewChat.jsx')
-  assert.match(newchat, /readCatalog\(\s*\(\) => ownCatalog\s*\? apiFor\(target\)\.appAccountModels\(currentHarness\.id, managedAccountId\)\s*: modelsFor\(currentHarness\.id, target\)/)
+  assert.match(newchat, /own: \(\) => apiFor\(target\)\.appAccountModels\(currentHarness\.id, managedAccountId\),\s*existing: \(\) => modelsFor\(currentHarness\.id, target\),/)
   const effect = between(newchat, 'readCatalog(', 'return () => {')
   assert.match(effect, /setCarryNote\(\(note\) => \(note === MODELS_DID_NOT_LOAD \? null : note\)\)/)
   assert.match(effect, /onFail:/)
@@ -142,8 +142,18 @@ test('New chat asks again after a failure and clears its note when the list land
 
 test('an open chat asks again after a failure, and its picker never waits forever', () => {
   const chat = source('ChatView.jsx')
-  assert.match(chat, /readCatalog\(\s*\(\) => ownCatalog\s*\? apiFor\(null\)\.appAccountModels\(chat\.harness, chat\.appAccountId\)\s*: modelsFor\(chat\.harness/)
+  assert.match(chat, /own: \(\) => apiFor\(chatExecutor\)\.appAccountModels\(chat\.harness, chat\.appAccountId\),\s*existing: \(\) => modelsFor\(chat\.harness/)
   assert.match(chat, /stopModels\(\)/)
+})
+
+test('every model picker of an account asks for its own list and says when it is not', () => {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'BotEditorModal.jsx', 'AutomationForm.jsx']) {
+    const view = source(file)
+    const reads = view.match(/\baccountModels\(\{/g)?.length ?? 0
+    assert.equal(reads, file === 'ChatView.jsx' ? 2 : 1, file)
+    assert.equal(view.match(/\.appAccountModels\(/g)?.length, reads, `${file}: no list is read past the rule`)
+    assert.match(view, /BORROWED_MODELS : null/, file)
+  }
 })
 
 test('Settings keeps its model row when the lookup fails', () => {

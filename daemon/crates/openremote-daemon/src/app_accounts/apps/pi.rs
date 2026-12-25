@@ -18,9 +18,16 @@ const AUTH_FILE: &str = "auth.json";
 /// The provider the ChatGPT login is for.
 const PROVIDER: &str = "openai";
 
-/// What a provider in `models.json` has that is served by someone else, or
-/// on another credential.
+/// What a provider or a model in `models.json` has that is served by someone
+/// else, or on another credential.
 const FOREIGN: &[&str] = &["apiKey", "authHeader", "baseUrl", "headers", "oauth"];
+/// Where a provider in there has its models: a list, or an object by ID.
+const MODELS: &[&str] = &[
+    "models",
+    "modelOverrides",
+    "imageModelOverrides",
+    "classifierModelOverrides",
+];
 /// Lists in `settings.json` that may name a path from the folder it is in.
 const PATHS: &[&str] = &["extensions", "packages", "prompts", "skills", "themes"];
 
@@ -58,7 +65,32 @@ fn clean_settings(settings: &mut Map<String, Value>, own: &Path) {
 
 fn clean_models(models: &mut Map<String, Value>) {
     if let Some(Value::Object(providers)) = models.get_mut("providers") {
-        providers.retain(|_, provider| FOREIGN.iter().all(|name| provider.get(name).is_none()));
+        let ours = |entry: &Value| FOREIGN.iter().all(|name| entry.get(name).is_none());
+        providers.retain(|_, provider| {
+            let Some(provider) = provider.as_object_mut() else {
+                return false;
+            };
+            // Pi refuses the whole file over a provider with nothing to say.
+            for name in MODELS {
+                let empty = match provider.get_mut(*name) {
+                    Some(Value::Array(models)) => {
+                        models.retain(ours);
+                        models.is_empty()
+                    }
+                    Some(Value::Object(models)) => {
+                        models.retain(|_, model| ours(model));
+                        models.is_empty()
+                    }
+                    _ => false,
+                };
+                if empty {
+                    provider.remove(*name);
+                }
+            }
+            let mut said = MODELS.iter().chain(&["compat"]);
+            FOREIGN.iter().all(|name| !provider.contains_key(*name))
+                && said.any(|name| provider.contains_key(*name))
+        });
     }
 }
 
@@ -141,6 +173,23 @@ impl AccountApp for Pi {
             warn(bring(&own, home));
         }
         Ok(())
+    }
+
+    fn brought(&self) -> &[&str] {
+        &[
+            "bin",
+            "extensions",
+            "git",
+            "keybindings.json",
+            "mcp.json",
+            "models.json",
+            "npm",
+            "prompts",
+            "settings.json",
+            "skills",
+            "themes",
+            "trust.json",
+        ]
     }
 
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
@@ -261,6 +310,34 @@ mod tests {
         assert!(accounts.launch(&id).is_err(), "nobody can say whose it is");
     }
 
+    /// Pi sends the account's token to a model's own address, and a model's
+    /// own headers go over the ones of the login.
+    #[test]
+    fn a_model_with_its_own_address_or_headers_stays_behind() {
+        let key = json!({"Authorization": "Bearer made-up"});
+        let mut models = json!({"providers": {
+            "openai": {
+                "models": [
+                    {"id": "kept"},
+                    {"id": "sent-away", "baseUrl": "https://example.test"},
+                    {"id": "on-a-key", "headers": key},
+                ],
+                "modelOverrides": {
+                    "kept": {"name": "Kept"},
+                    "on-a-key": {"headers": key},
+                },
+                "imageModelOverrides": {"on-a-key": {"headers": key}},
+            },
+            "nothing-left": {"modelOverrides": {"on-a-key": {"headers": key}}},
+        }});
+        clean_models(models.as_object_mut().unwrap());
+        let wanted = json!({"providers": {"openai": {
+            "models": [{"id": "kept"}],
+            "modelOverrides": {"kept": {"name": "Kept"}},
+        }}});
+        assert_eq!(models, wanted);
+    }
+
     #[test]
     fn the_persons_setup_comes_along_and_their_logins_do_not() {
         let dir = tempfile::tempdir().unwrap();
@@ -320,5 +397,6 @@ mod tests {
         for left in ["auth.json", "mcp-auth.json"] {
             assert!(!home.join(left).exists(), "{left}");
         }
+        setup::assert_forgotten(&home, &Pi, &[]);
     }
 }

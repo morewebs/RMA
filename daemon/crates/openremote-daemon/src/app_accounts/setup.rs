@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use openremote_core::fsx::{create_private_dir, write_private};
 use sha2::{Digest as _, Sha256};
 
+use super::merge;
 use crate::plugin_runtime::scope::is_link;
 
 /// What the files copied into a home looked like when they were copied.
@@ -191,6 +192,91 @@ pub(crate) fn copy_file(from: &Path, home: &Path, name: &str) -> Result<(), Stri
     save_copies(home, name, &copied)
 }
 
+/// Takes the setup out of a deleted account's home: `names`, and what was
+/// copied. It can have keys in it, such as those of an MCP server, so a file
+/// goes whole, with what the App changed there. A folder stays when the App
+/// has something of its own in it.
+pub(super) fn forget(home: &Path, names: &[&str]) -> Result<(), String> {
+    let failed = |_| "The account's copy of your setup could not be cleared.".to_string();
+    let copied = copies(home);
+    let places = copied
+        .keys()
+        .map(String::as_str)
+        .chain(names.iter().copied())
+        .filter_map(|name| inside(home, name))
+        .collect::<Vec<_>>();
+    for place in &places {
+        take_out(place).map_err(failed)?;
+    }
+    // Last, so that the next try still knows what was copied.
+    let of_home = std::iter::once(home.join(COPIED));
+    let notes = places.iter().flat_map(|place| {
+        let name = place.file_name().and_then(|name| name.to_str());
+        let notes = [Some(COPIED.to_owned()), name.map(merge::notes)];
+        notes
+            .into_iter()
+            .flatten()
+            .map(move |note| place.with_file_name(note))
+    });
+    for note in notes.chain(of_home) {
+        match fs::remove_file(note) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(error)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Only links go, never what they lead to.
+fn take_out(place: &Path) -> std::io::Result<()> {
+    if is_link(place) {
+        return unlink(place);
+    }
+    let Ok(there) = place.symlink_metadata() else {
+        return Ok(());
+    };
+    if !there.is_dir() {
+        return fs::remove_file(place);
+    }
+    let name = place.file_name().and_then(|name| name.to_str());
+    if name.is_some_and(|name| name.starts_with(".rma-")) {
+        return fs::remove_dir_all(place);
+    }
+    for child in fs::read_dir(place)?.flatten() {
+        if is_link(&child.path()) {
+            unlink(&child.path())?;
+        }
+    }
+    let _ = fs::remove_dir(place);
+    Ok(())
+}
+
+/// For the tests of the Apps: nothing but `left` and its chats is in the
+/// home of a deleted account.
+#[cfg(test)]
+pub(super) fn assert_forgotten(home: &Path, app: &dyn super::apps::AccountApp, left: &[&str]) {
+    fs::create_dir_all(home.join("chats")).unwrap();
+    fs::write(home.join("chats/one.jsonl"), "a chat").unwrap();
+    for _ in 0..2 {
+        forget(home, app.brought()).unwrap();
+    }
+    let mut found = BTreeSet::new();
+    let mut folders = vec![home.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() && !is_link(&path) {
+                folders.push(path);
+            } else {
+                let path = path.strip_prefix(home).unwrap().to_str().unwrap();
+                found.insert(path.replace('\\', "/"));
+            }
+        }
+    }
+    let wanted = left.iter().copied().chain(["chats/one.jsonl"]);
+    assert_eq!(found, wanted.map(str::to_owned).collect::<BTreeSet<_>>());
+}
+
 pub(super) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -288,6 +374,54 @@ mod tests {
         assert!(!home.join("skills").join("note").exists());
         assert_eq!(read(&home.join("skills").join("changed")), "app");
         assert!(home.join("skills").join("own").exists());
+    }
+
+    #[test]
+    fn a_deleted_account_forgets_the_setup_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, home) = (dir.path().join("own"), dir.path().join("home"));
+        fs::create_dir(&home).unwrap();
+        for folder in ["linked", "skills/one", "agents/two"] {
+            fs::create_dir_all(own.join(folder)).unwrap();
+            fs::write(own.join(folder).join("text"), "theirs").unwrap();
+        }
+        fs::write(own.join("skills/note"), "theirs").unwrap();
+        fs::write(own.join("mcp.json"), "a made-up key").unwrap();
+        link_dir(&own.join("linked"), &home, "linked").unwrap();
+        for name in ["skills", "agents"] {
+            share_dir(&own.join(name), &home, name).unwrap();
+        }
+        copy_file(&own.join("mcp.json"), &home, "nested/mcp.json").unwrap();
+        // The App wrote in all of them.
+        fs::write(home.join("nested/mcp.json"), "a made-up key, and more").unwrap();
+        fs::write(home.join("skills/own"), "app").unwrap();
+        fs::write(home.join("chat.jsonl"), "a chat").unwrap();
+
+        for _ in 0..2 {
+            forget(&home, &["linked", "skills", "agents", "never-there"]).unwrap();
+            for gone in [
+                "linked",
+                "agents",
+                "skills/one",
+                "skills/note",
+                "nested/mcp.json",
+                COPIED,
+            ] {
+                assert!(home.join(gone).symlink_metadata().is_err(), "{gone}");
+            }
+            assert_eq!(read(&home.join("skills/own")), "app");
+            assert_eq!(read(&home.join("chat.jsonl")), "a chat");
+        }
+        for name in ["linked", "skills/one", "agents/two"] {
+            assert_eq!(read(&own.join(name).join("text")), "theirs");
+        }
+        // A folder on the way there that is a link by now is not followed.
+        copy_file(&own.join("mcp.json"), &home, "away/mcp.json").unwrap();
+        fs::remove_dir_all(home.join("away")).unwrap();
+        link_dir(&own, &home, "away").unwrap();
+        forget(&home, &["away/skills"]).unwrap();
+        assert_eq!(read(&own.join("mcp.json")), "a made-up key");
+        assert!(own.join("skills/note").exists());
     }
 
     #[test]

@@ -152,6 +152,10 @@ async fn a_signed_out_account_does_not_start_on_the_machines_key() {
         let body = json!({ "request_id": format!("create-{app}"), "label": "Work" });
         let created = call(&daemon, "POST", &accounts, Some(body)).await;
         let id = created.body["result"]["id"].as_str().expect("an account");
+        let body = json!({ "request_id": format!("again-{app}"), "label": " work" });
+        let again = call(&daemon, "POST", &accounts, Some(body)).await;
+        assert_eq!(again.status, 409, "{app}: {}", again.raw);
+        assert!(again.raw.contains("has this name"), "{}", again.raw);
         let refused = call(
             &daemon,
             "POST",

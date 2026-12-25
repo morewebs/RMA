@@ -227,6 +227,17 @@
   min-height: 55px;
 }
 
+/* Read out only: the picker shows the same words. */
+.nc-account-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .nc-account-trigger {
   display: flex;
   align-items: center;

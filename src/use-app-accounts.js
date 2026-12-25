@@ -50,12 +50,10 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
 }
 
 /**
- * The account choice of a setting that names an App on a machine: a bot or an
- * automation. Null while there is nothing to choose. A machine that does not
- * know the choice would ignore it and use the existing sign-in, so there only
- * an account saved earlier is shown.
+ * What the machine that runs something can do, `capabilities` being this
+ * one's. Null until another machine answered; this one never stands in for it.
  */
-export function useSavedAccountChoice({ apiFor, capabilities, capabilitiesFor, deviceId = null, appId, savedId = null, planHere = false }) {
+export function useDeviceCapabilities({ capabilities, capabilitiesFor, lastCapabilities, deviceId = null }) {
   const [remote, setRemote] = useState(null)
   useEffect(() => {
     if (!deviceId || !capabilitiesFor) return
@@ -65,11 +63,29 @@ export function useSavedAccountChoice({ apiFor, capabilities, capabilitiesFor, d
     }).catch(() => {})
     return () => { cancelled = true }
   }, [capabilitiesFor, deviceId])
+  if (!deviceId) return capabilities ?? null
+  return (remote?.deviceId === deviceId ? remote.caps : lastCapabilities?.(deviceId)) ?? null
+}
 
-  const caps = deviceId ? (remote?.deviceId === deviceId ? remote.caps : null) : capabilities
+/**
+ * The account choice of a setting that names an App on a machine: a bot or an
+ * automation. Null while there is nothing to choose. A machine that does not
+ * know the choice would ignore it and use the existing sign-in, so there only
+ * an account saved earlier is shown.
+ */
+export function useSavedAccountChoice({ apiFor, capabilities, capabilitiesFor, deviceId = null, appId, savedId = null, planHere = false }) {
+  const caps = useDeviceCapabilities({ capabilities, capabilitiesFor, deviceId })
   const row = caps?.harnesses?.find((app) => app.id === appId)
-  const offered = Boolean(apiFor && caps?.app_account_choice === true && accountSupport(row).supported)
+  const support = accountSupport(row)
+  const offered = Boolean(apiFor && caps?.app_account_choice === true && support.supported)
   const list = useAppAccounts(apiFor, deviceId, offered ? appId : null, { keepListWhileRefreshing: true })
   const known = offered && !list.loading && !list.error
-  return savedAccountChoice(known ? list.accounts : null, savedId, { planHere })
+  return savedAccountChoice(known ? list.accounts : null, savedId, {
+    planHere,
+    // Only Codex has them, and another device's list leaves them out.
+    plansHidden: !planHere && appId === 'codex',
+    refused: !appId || !caps || !apiFor || offered ? null
+      : support.reason ?? 'This App can’t use added accounts on this machine.',
+    failed: Boolean(offered && list.error),
+  })
 }

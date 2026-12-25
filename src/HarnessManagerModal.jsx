@@ -12,7 +12,7 @@ import BetaTag from './BetaTag.jsx'
 import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
-import AppAccounts from './AppAccounts.jsx'
+import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
 import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
@@ -324,6 +324,7 @@ export function AppsManager({
       accountId={signInFor.account?.id}
       accountLabel={signInFor.account?.label}
       authKind={signInFor.account?.auth_kind}
+      identityKnown={signInFor.account?.identity_known}
       newAccount={signInFor.newAccount}
       app={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)}
       signInMethods={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)?.sign_in_methods}
@@ -693,7 +694,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           {row.providerSetup && (
             <p>{providerSetup}</p>
           )}
-          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'Multiple accounts are unavailable for this App on this machine.'}</p>}
+          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'This App can’t use added accounts on this machine.'}</p>}
         </div>
       ) : null}
       {!managesAccounts && showUsage && (
@@ -746,6 +747,8 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           )}
         </details>
       )}
+      {/* Last, so that nothing moves when the machine has some. */}
+      {!managesAccounts && <KeptAccounts row={row} deviceId={deviceId} apiFor={apiFor} revision={accountRevision} />}
     </div>
   )
 }

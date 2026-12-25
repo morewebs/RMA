@@ -96,6 +96,10 @@ pub(crate) trait AccountApp: Send + Sync {
     /// Links or copies the person's setup in. Never credentials. Safe to
     /// repeat before each launch.
     fn prepare(&self, home: &Path) -> Result<(), String>;
+    /// Every file and folder `prepare` puts in the home, relative to it. They
+    /// go when the account is deleted. What `setup::copy_file` copied goes
+    /// anyway, so it may be left out.
+    fn brought(&self) -> &[&str];
     /// How the App starts on `home`. A sign-in asks with its own folder and
     /// no key.
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String>;
@@ -123,6 +127,12 @@ pub(crate) trait AccountApp: Send + Sync {
     /// erased. `None` for an App that is signed out by erasing its login.
     fn sign_out<'a>(&'a self, _home: &'a Path, _program: &'a Program) -> Option<Asked<'a, ()>> {
         None
+    }
+    /// Whether the page its login prints returns to a port of this machine
+    /// that the login listens on. From a browser on another machine the
+    /// address is pasted, and RMA takes it to that port.
+    fn returns_here(&self) -> bool {
+        false
     }
     /// Whether a reconnect can be checked to be the same account.
     fn identity_checked(&self) -> bool {
@@ -291,7 +301,10 @@ pub(crate) fn describe(
     supported: bool,
     reason: Option<String>,
 ) -> HarnessAccounts {
-    let (sign_in, key) = sign_in(app.login());
+    let (mut sign_in, key) = sign_in(app.login());
+    if app.returns_here() {
+        sign_in = AccountSignIn::Paste;
+    }
     HarnessAccounts {
         supported,
         caution: app.caution().map(str::to_owned),
@@ -307,6 +320,19 @@ pub(crate) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Their page returns to a port of the machine that runs the App, which a
+    /// browser on another machine can't reach.
+    #[test]
+    fn an_address_can_be_pasted_where_the_page_returns_to_this_machine() {
+        for id in ["opencode", "freehand"] {
+            let app = adapter(id).unwrap();
+            assert!(app.returns_here(), "{id}");
+            let told = describe(app.as_ref(), true, None);
+            assert_eq!(told.sign_in, AccountSignIn::Paste, "{id}");
+        }
+        assert!(!adapter("claude").unwrap().returns_here());
+    }
 
     #[test]
     fn a_console_is_told_when_something_may_have_to_be_pasted() {

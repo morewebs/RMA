@@ -294,8 +294,8 @@ async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
     assert_eq!(
         accounts,
         json!({ "accounts": [
-            {"id": personal, "label": "Personal", "status": "ready"},
-            {"id": work, "label": "Work", "status": "ready"}
+            {"id": personal, "label": "Personal", "status": "ready", "identity_known": true},
+            {"id": work, "label": "Work", "status": "ready", "identity_known": true}
         ], "actions": ["delete", "reorder"] })
     );
 

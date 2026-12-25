@@ -103,6 +103,8 @@ const RECEIPT_DELAY_MS = 1000
 // is the wedged daemon the mutation already timed out on, and the person has
 // waited once: a full call budget per ask would double that wait.
 const RECEIPT_TIMEOUT_MS = 3000
+// The App may finish its sign-in before it answers the address it is given.
+const FEED_TIMEOUT_MS = 30000
 
 /// A chat create's answer: the session itself, or, when the daemon answered
 /// a repeated request id from its receipt, the session that receipt keeps.
@@ -780,8 +782,11 @@ export class DaemonApi {
       harness,
       ...(appAccountId ? { app_account_id: appAccountId } : {}),
     }, { timeoutMs: BOOT_TIMEOUT_MS })
-    if (receipt?.result?.id !== id || receipt?.result?.harness !== harness
-      || (receipt.result.app_account_id ?? null) !== appAccountId) {
+    const chat = receipt?.result
+    // A ChatGPT plan account comes back as the chat's connection.
+    const onAccount = (chat?.app_account_id ?? null) === appAccountId
+      || (appAccountId !== null && chat?.endpoint_id === appAccountId)
+    if (chat?.id !== id || chat.harness !== harness || !onAccount) {
       throw new Error('Could not confirm the App switch. Refresh the chat before trying again.')
     }
     return receipt.result
@@ -1582,7 +1587,7 @@ export class DaemonApi {
     return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/signin/${seg(runId)}/input`, {
       request_id: newRequestId(),
       line,
-    })
+    }, { timeoutMs: FEED_TIMEOUT_MS })
   }
 
   // Only the machine that keeps the key takes one, so this never crosses the relay.
@@ -1612,7 +1617,7 @@ export class DaemonApi {
     return this.call('POST', `/harnesses/${seg(harnessId)}/signin/input`, {
       request_id: newRequestId(),
       text,
-    })
+    }, { timeoutMs: FEED_TIMEOUT_MS })
   }
 
   // Stop a running sign-in relay - the abandoned-browser-flow answer.

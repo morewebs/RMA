@@ -1666,7 +1666,7 @@ impl Supervisor {
 
     /// Feed one line to the harness's own login prompt (claude's pasted
     /// code). The words the CLI prints back arrive through the view.
-    pub fn feed_sign_in(&self, harness_id: &str, line: &str) -> Result<(), SupervisorError> {
+    pub async fn feed_sign_in(&self, harness_id: &str, line: &str) -> Result<(), SupervisorError> {
         let run = self
             .signins
             .lock()
@@ -1676,7 +1676,7 @@ impl Supervisor {
             .ok_or_else(|| {
                 SupervisorError::Conflict(format!("no sign-in is running for '{harness_id}'"))
             })?;
-        run.feed(line).map_err(SupervisorError::Harness)
+        run.give(line).await.map_err(SupervisorError::Conflict)
     }
 
     /// Stop a running sign-in relay - a human who abandoned the browser
@@ -4675,6 +4675,9 @@ impl Supervisor {
             if let Some(why) = self.account_lost(&session).await {
                 return Err(SupervisorError::Conflict(why));
             }
+            if self.account_in_doubt(&session) {
+                self.recheck_account(&session).await?;
+            }
         }
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
@@ -4737,6 +4740,10 @@ impl Supervisor {
         // this App yet. What the App named at its start holds nothing, and it
         // refuses to go back to it. The next message carries the chat so far.
         let starts_fresh = session.carry_transcript.is_some();
+        // As before any start on an added account.
+        if plan.is_none() {
+            self.recheck_account(&session).await?;
+        }
         if starts_fresh {
             self.ledger.started_over(id);
         }

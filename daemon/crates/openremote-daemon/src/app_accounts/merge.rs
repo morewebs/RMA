@@ -138,6 +138,12 @@ pub(super) fn bring_json_as(
     )
 }
 
+/// Where it is noted what was brought into the file `name`, next to it.
+pub(super) fn notes(name: &str) -> String {
+    let stem = name.split('.').next().unwrap_or(name);
+    format!(".rma-{stem}.json")
+}
+
 fn bring<T: Tree>(
     own: &Path,
     home: &Path,
@@ -147,8 +153,7 @@ fn bring<T: Tree>(
     write: impl FnOnce(&T) -> Option<String>,
 ) -> Result<(), String> {
     let failed = |_| format!("Couldn't bring your {name} into the account.");
-    let stem = name.split('.').next().unwrap_or(name);
-    let notes = home.join(format!(".rma-{stem}.json"));
+    let notes = home.join(notes(name));
     let to = home.join(name);
     if is_link(&to) {
         return Ok(());

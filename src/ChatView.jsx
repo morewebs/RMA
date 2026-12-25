@@ -36,7 +36,8 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import {
-  CHATGPT_PLAN, accountSupport, chatAccountName, chatAccountNotice, chatAccountState, pickedAccountId, savedAccountChoice,
+  BORROWED_MODELS, CHATGPT_PLAN, accountModels, accountSupport, chatAccountName, chatAccountNotice, chatAccountState,
+  appPick, pickedAccountId, savedAccountChoice,
 } from './app-accounts.js'
 import SignInModal from './SignInModal.jsx'
 import { isCommandRun, shellInner } from './command-card.js'
@@ -601,6 +602,8 @@ const ownModelRows = (models, app) => models.map((m) => ({
   note: m.note ?? null,
 }))
 
+const NO_CATALOG = { models: [], borrowed: false }
+
 // Claude, Codex, Pi, and OpenCode apply a model on the running thread
 // (claude's own /model, codex thread/settings, pi's wire, OpenCode's
 // session model route). Fast stays start-time on claude (its /fast is a
@@ -696,8 +699,9 @@ export default function ChatView({
   const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
   const pickerLeaving = exiting != null && exiting !== 'effort'
   const effortLeaving = exiting === 'effort'
-  const [models, setModels] = useState([])
-  const [nextModels, setNextModels] = useState([])
+  // `borrowed`: the list is the existing sign-in's, not the chat's account's.
+  const [{ models, borrowed: borrowedModels }, setCatalog] = useState(NO_CATALOG)
+  const [nextCatalog, setNextCatalog] = useState(NO_CATALOG)
   // The Models window: null, or { known, at }: the connections there were when
   // it opened, and the one to open it on (none goes straight to connecting).
   const [connecting, setConnecting] = useState(null)
@@ -1008,8 +1012,8 @@ export default function ChatView({
     readable: !paired && reachable,
   })
   const accountName = chatAccountName(chatAccount)
-  // Only the account's own machine reads the models of one account.
-  const ownCatalog = planAccount || (chatAccount.state === 'ready' && !elsewhere && accountSupport(harness).models)
+  // A signed-out account cannot be asked, nor one whose machine did not say it can.
+  const ownCatalog = planAccount || (chatAccount.state === 'ready' && (!elsewhere || Boolean(appCaps)) && accountSupport(harness).models)
   useEffect(() => { onAccountName?.(accountName) }, [accountName, onAccountName])
   const permissionWords = planAccount ? [] : attachmentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
@@ -1071,12 +1075,25 @@ export default function ChatView({
   const changesApp = runApp !== chat.harness
   const runRow = changesApp ? availableApps.find((app) => app.id === runApp) : harness
   const runAppText = changesApp ? harnessLabel(runRow ?? runApp) : harnessText
-  const runModels = changesApp ? nextModels : models
+  const { models: runModels, borrowed: runBorrowed } = changesApp ? nextCatalog : { models, borrowed: borrowedModels }
+  // The account the next App was picked with. None is its existing sign-in.
+  const nextAccountId = changesApp ? nextApp.appAccountId ?? null : null
+  const nextAccounts = useAppAccounts(apiFor, chatExecutor, !paired && reachable && nextAccountId ? runApp : null)
+  const nextAccount = nextAccounts.accounts.find((account) => account.id === nextAccountId) ?? null
+  // The name from the menu stands in until the machine's list is read again.
+  const [pickedAccount, setPickedAccount] = useState(null)
+  const nextAccountName = nextAccountId
+    ? nextAccount?.label ?? (pickedAccount?.id === nextAccountId ? pickedAccount.name : 'Added account')
+    : null
   const runConnections = takesConnections(runApp, machineModels?.connections) ? machineModels.connections : null
   const runPick = nextApp ?? { model: chat.model, endpointId: chat.endpointId }
   const runSourceId = runConnections ? connectionOf(runPick.endpointId) : null
   const runSource = runSourceId ? runConnections.find((entry) => entry.id === runSourceId) ?? null : null
-  const runModelId = runPick.model ?? runRow?.default_model ?? null
+  // The App's row names the default of its existing sign-in, not of an account.
+  const runDefault = (changesApp ? nextAccountId : chat.appAccountId)
+    ? runBorrowed ? null : runModels.find((row) => row.is_default)?.model
+    : runRow?.default_model
+  const runModelId = runPick.model ?? runDefault ?? null
   const runModel = runSourceId ? connectedModelName(runConnections, runSourceId, runPick.model) ?? runSource?.name ?? null
     : runModelId ? modelDisplayName(runModels, runModelId, runApp) : null
   // The / and @ menus, asking the machine that runs this chat.
@@ -1247,7 +1264,7 @@ export default function ChatView({
 
   useEffect(() => {
     let cancelled = false
-    setModels([])
+    setCatalog(NO_CATALOG)
     if (waitingForBoundAccount) {
       return
     }
@@ -1258,17 +1275,21 @@ export default function ChatView({
     // then the picker is empty rather than waiting on a read that is not
     // coming.
     const stopModels = readCatalog(
-      () => ownCatalog
-        ? apiFor(null).appAccountModels(chat.harness, chat.appAccountId)
-        : modelsFor(chat.harness, elsewhere ? chat.executor : null),
+      () => accountModels({
+        accountId: chat.appAccountId,
+        support: { models: ownCatalog },
+        plan: planAccount,
+        own: () => apiFor(chatExecutor).appAccountModels(chat.harness, chat.appAccountId),
+        existing: () => modelsFor(chat.harness, chatExecutor),
+      }),
       {
-        onList: (list) => {
+        onList: (catalog) => {
           if (cancelled) return
-          setModels(list)
+          setCatalog(catalog)
         },
         onFail: () => {
           if (cancelled) return
-          setModels([])
+          setCatalog(NO_CATALOG)
         },
       },
     )
@@ -1292,20 +1313,31 @@ export default function ChatView({
     connectionsFor?.(chatExecutor)?.catch(() => {})
   }, [paired, chat.appAccountId, reachable, connection.state, chatExecutor, connectionsFor])
   // The picked App's own models, while the chat still runs on the other one.
+  const nextPlan = nextAccount?.auth_kind === CHATGPT_PLAN
+  const nextListsAccounts = accountSupport(runRow).models
   useEffect(() => {
-    setNextModels([])
-    if (!changesApp) return
+    setNextCatalog(NO_CATALOG)
+    if (!changesApp || nextAccounts.loading) return
     let cancelled = false
-    const stop = readCatalog(() => modelsFor(runApp, elsewhere ? chat.executor : null), {
-      onList: (list) => { if (!cancelled) setNextModels(list) },
-      onFail: () => { if (!cancelled) setNextModels([]) },
-    })
+    const stop = readCatalog(
+      () => accountModels({
+        accountId: nextAccountId,
+        support: { models: nextListsAccounts },
+        plan: nextPlan,
+        own: () => apiFor(chatExecutor).appAccountModels(runApp, nextAccountId),
+        existing: () => modelsFor(runApp, chatExecutor),
+      }),
+      {
+        onList: (catalog) => { if (!cancelled) setNextCatalog(catalog) },
+        onFail: () => { if (!cancelled) setNextCatalog(NO_CATALOG) },
+      },
+    )
     return () => {
       cancelled = true
       stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [changesApp, runApp, connection.state, elsewhere ? chat.executor : null])
+  }, [changesApp, runApp, connection.state, chatExecutor, nextAccountId, nextAccounts.loading, nextPlan, nextListsAccounts])
 
   const hidePicker = () => dismiss(picker?.kind)
   const leaveEffort = () => dismiss('effort')
@@ -1463,7 +1495,12 @@ export default function ChatView({
   useEffect(() => { if (!picker?.checking) accountsAsk.current?.abort() }, [picker])
   const chooseApp = async (id) => {
     const row = availableApps.find((app) => app.id === id)
-    if (id === chat.harness || appsOnExecutor?.app_account_choice !== true || !accountSupport(row).supported) return switchApp(id)
+    const { act, rechosen } = appPick(id, {
+      chatApp: chat.harness, nextApp,
+      accounts: appsOnExecutor?.app_account_choice === true && accountSupport(row).supported,
+    })
+    if (act === 'close') return hidePicker()
+    if (act !== 'ask') return switchApp(id)
     accountsAsk.current?.abort()
     const ask = new AbortController()
     accountsAsk.current = ask
@@ -1472,14 +1509,22 @@ export default function ChatView({
     try {
       const { accounts } = await apiFor(chatExecutor).appAccounts(id, ask.signal)
       if (ask.signal.aborted) return
-      const choice = savedAccountChoice(accounts, null, { planHere })
-      if (choice) setPicker({ kind: 'app-account', opener, app: id, choice })
+      const choice = savedAccountChoice(accounts, rechosen ? nextAccountId : null, { planHere })
+      if (choice) setPicker({ kind: 'app-account', opener, app: id, choice, rechosen })
+      else if (rechosen) hidePicker()
       else switchApp(id)
     } catch (err) {
       if (ask.signal.aborted) return
       hidePicker()
       setError(`Could not check the ${harnessLabel(row)} accounts, so the App was not switched. ${errorCopy(err)}`)
     }
+  }
+  const chooseAppAccount = (id) => {
+    const accountId = pickedAccountId(id)
+    // The same account again keeps the model picked with it.
+    if (picker.rechosen && accountId === nextAccountId) return hidePicker()
+    setPickedAccount({ id: accountId, name: picker.choice.items.find((item) => item.id === id)?.name })
+    switchApp(picker.app, accountId)
   }
   const leaveApps = () => {
     accountsAsk.current?.abort()
@@ -2401,11 +2446,12 @@ export default function ChatView({
                 aria-haspopup="listbox"
                 aria-expanded={picker?.kind === 'harness'}
                 data-picker="harness"
-                aria-label={`App: ${runAppText}`}
+                aria-label={nextAccountName ? `App: ${runAppText}, account: ${nextAccountName}` : `App: ${runAppText}`}
                 title={changesApp ? `Your next message goes to ${runAppText}` : 'Switch App in this chat'}
               >
                 <HarnessMark harness={runApp} size={16} />
                 {!compactControls && <span className="nc-app-name">{runAppText}</span>}
+                {nextAccountName && <span className="cv-next-account pv">{nextAccountName}</span>}
                 {compactControls && <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />}
               </button>
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
@@ -2416,7 +2462,7 @@ export default function ChatView({
                 onChoose={id => {
                   if (pickerLeaving) return
                   if (picker.checking) return
-                  if (id === runApp && !nextApp?.appAccountId) { hidePicker(); return }
+                  if (id === runApp && !(changesApp && appSwitch.allowed)) { hidePicker(); return }
                   if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
                   void chooseApp(id)
                 }}
@@ -2424,9 +2470,9 @@ export default function ChatView({
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
               {picker?.kind === 'app-account' && <PickerMenu label={`${harnessLabel(picker.app, availableApps)} account`} portal place="above" hideSearch
-                items={picker.choice.items} selectedId={null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
+                items={picker.choice.items} selectedId={picker.rechosen ? picker.choice.selected.id : null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
                 note={`Choose which ${harnessLabel(picker.app, availableApps)} sign-in this chat goes on with.`}
-                onChoose={id => { if (!pickerLeaving) switchApp(picker.app, pickedAccountId(id)) }}
+                onChoose={id => { if (!pickerLeaving) chooseAppAccount(id) }}
               />}
               <button
                 type="button"
@@ -2454,6 +2500,7 @@ export default function ChatView({
                   revealYours={picker.reveal}
                   canConnect={!web && !elsewhere}
                   emptyLine={`Add models on ${where}`}
+                  note={runBorrowed ? BORROWED_MODELS : null}
                   onPick={pickModel}
                   onConnect={() => openModels()}
                   {...composerMenu}
@@ -2611,6 +2658,7 @@ export default function ChatView({
             accountId={reconnecting.id}
             accountLabel={reconnecting.label}
             authKind={reconnecting.auth_kind}
+            identityKnown={reconnecting.identity_known}
             signInMethods={harness?.sign_in_methods}
             onDone={() => {
               setReconnecting(null)

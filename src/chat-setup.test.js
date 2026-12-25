@@ -43,6 +43,13 @@ test('a full record seeds every field New chat can take', () => {
   })
 })
 
+test('the App account of a chat goes with its App', () => {
+  const lists = { harnesses: HARNESSES, projects: PROJECTS, thisDevice: 'here' }
+  assert.equal(chatSetup({ ...fullChat, appAccountId: 'work' }, lists).appAccountId, 'work')
+  assert.equal(chatSetup({ harness: 'claude', app_account_id: 'work' }, lists).appAccountId, 'work')
+  assert.equal(chatSetup({ harness: 'gone', app_account_id: 'work' }, lists).appAccountId, undefined)
+})
+
 test('a record that carries less seeds less, never a default', () => {
   // The polled session record: a harness and a folder, no model or effort yet.
   const session = { id: 'c2', harness: 'codex', workspace: 'C:\\work\\site', status: 'idle' }

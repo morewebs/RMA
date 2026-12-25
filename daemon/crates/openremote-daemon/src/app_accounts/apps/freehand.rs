@@ -150,6 +150,10 @@ impl AccountApp for Freehand {
         }
     }
 
+    fn returns_here(&self) -> bool {
+        true
+    }
+
     fn unsupported(&self, _version: Option<&str>) -> Option<String> {
         None
     }
@@ -168,6 +172,10 @@ impl AccountApp for Freehand {
             warn(bring(&own, shared.as_deref(), home));
         }
         Ok(())
+    }
+
+    fn brought(&self) -> &[&str] {
+        &[".rma-from-wsl", "config.json", "skills"]
     }
 
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
@@ -334,6 +342,8 @@ mod tests {
             "mcp_servers": {"docs": {"command": "docs"}},
         });
         assert_eq!(brought, wanted);
+        std::fs::create_dir_all(home.join(MIRROR).join(SHARED_SKILLS)).unwrap();
+        setup::assert_forgotten(&home, &Freehand, &[]);
     }
 
     #[tokio::test]

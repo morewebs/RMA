@@ -1017,13 +1017,14 @@ impl Supervisor {
         let settings = self.team_settings();
         let mut lines = Vec::new();
         let harnesses = match model_catalog_for {
-            Some(id) => vec![self.worker_harness(id, &settings)?],
-            None => self.worker_harnesses(&settings),
+            Some(id) => vec![self.worker_harness(id, &settings, &lead)?],
+            None => self.worker_harnesses(&settings, &lead),
         };
         for harness in harnesses {
             let mut line = format!("- {} ({})", harness.id, harness.name);
             if model_catalog_for.is_some() {
-                let models = self.team_models(&harness.id).await;
+                let account = worker_account(&lead, &harness.id);
+                let models = self.team_models_on(&harness.id, account).await;
                 match &models {
                     Some(list) if !list.is_empty() => {
                         let shown: Vec<String> = list
@@ -1540,7 +1541,7 @@ impl Supervisor {
                 }
             }
         };
-        let harness = self.worker_harness(&request.harness, &settings)?;
+        let harness = self.worker_harness(&request.harness, &settings, &lead)?;
         // The limits, each saying what to do instead.
         let alive = |s: &&Session| s.status.is_alive();
         let mine = tree
@@ -1586,9 +1587,11 @@ impl Supervisor {
                 });
             }
         }
+        let account = worker_account(&lead, &harness.id);
         let (model, effort) = self
             .check_model(
                 &harness,
+                account,
                 request.model.as_deref(),
                 request.effort.as_deref(),
             )
@@ -1643,10 +1646,11 @@ impl Supervisor {
             false,
             // A synced lead's workers sync with it, and run here.
             lead.executor,
-            // A worker never borrows its lead's model endpoint: it runs
-            // on the harness the lead named, with that harness's own login.
+            // A worker never borrows its lead's model endpoint. It is on its
+            // lead's account when it runs the same App, and else on the
+            // App's existing sign-in.
             None,
-            None,
+            account.map(String::from),
             Some(parent),
             Some(title.clone()),
             None,
@@ -2317,7 +2321,7 @@ impl Supervisor {
     ) -> Result<(), String> {
         let name = name_of(target);
         let harness = self
-            .worker_harness(&target.harness, settings)
+            .worker_harness(&target.harness, settings, target)
             .map_err(|why| {
                 format!(
                     "\"{name}\" runs on {}, which workers cannot use now, so it cannot resume. {why}",
@@ -2593,7 +2597,7 @@ impl Supervisor {
     /// one that cannot take them, and this one with the Apps the user lets
     /// workers use.
     pub fn team_machines(&self, caller: &SessionId) -> Result<String, String> {
-        self.live_caller(caller)?;
+        let lead = self.live_caller(caller)?;
         let settings = self.team_settings();
         // The machines' own records: a console view of each would copy
         // every chat in the store.
@@ -2603,7 +2607,7 @@ impl Supervisor {
             return Ok("No machines registered.".into());
         }
         let apps: Vec<String> = self
-            .worker_harnesses(&settings)
+            .worker_harnesses(&settings, &lead)
             .into_iter()
             .map(|h| h.id)
             .collect();
@@ -3706,17 +3710,22 @@ impl Supervisor {
 
     /// The harnesses a worker may run on: installed, on, signed in where
     /// that is known, and allowed by the user.
-    fn worker_harnesses(&self, settings: &TeamSettings) -> Vec<Harness> {
+    fn worker_harnesses(&self, settings: &TeamSettings, lead: &Session) -> Vec<Harness> {
         self.harnesses()
             .into_iter()
-            .filter(|h| h.available && h.enabled && h.signed_in != Some(false))
+            .filter(|h| takes_workers(h, lead))
             .filter(|h| settings.harnesses.is_empty() || settings.harnesses.contains(&h.id))
             .collect()
     }
 
-    fn worker_harness(&self, wanted: &str, settings: &TeamSettings) -> Result<Harness, String> {
+    fn worker_harness(
+        &self,
+        wanted: &str,
+        settings: &TeamSettings,
+        lead: &Session,
+    ) -> Result<Harness, String> {
         let wanted = wanted.trim();
-        let allowed = self.worker_harnesses(settings);
+        let allowed = self.worker_harnesses(settings, lead);
         allowed
             .iter()
             .find(|h| h.id.eq_ignore_ascii_case(wanted))
@@ -3815,24 +3824,40 @@ impl Supervisor {
     /// A harness's models, from the last look (ten minutes) or a fresh
     /// one; `None` where it advertises none or could not be asked.
     pub(super) async fn team_models(&self, harness: &str) -> Option<Vec<ModelDescriptor>> {
+        self.team_models_on(harness, None).await
+    }
+
+    /// `team_models` of an account, where the App can list an account's own.
+    async fn team_models_on(
+        &self,
+        harness: &str,
+        account: Option<&str>,
+    ) -> Option<Vec<ModelDescriptor>> {
+        let account = account.filter(|_| self.lists_account_models(harness));
+        let key = account.map_or_else(|| harness.to_string(), |id| format!("{harness} {id}"));
         {
             let models = lock_recovering(&self.team.models);
-            if let Some((at, list)) = models.get(harness) {
+            if let Some((at, list)) = models.get(&key) {
                 if at.elapsed() < MODELS_FRESH {
                     return list.clone();
                 }
             }
         }
         self.app_confirmed(harness).await;
-        let asked = tokio::time::timeout(MODELS_PATIENCE, self.models(harness)).await;
+        let asked = tokio::time::timeout(MODELS_PATIENCE, async {
+            match account {
+                Some(id) => self.account_models(harness, id).await.map(Some),
+                None => self.models(harness).await,
+            }
+        })
+        .await;
         let list = match asked {
             Ok(Ok(list)) => list,
             // Not asked in time, or asking failed: no word on it, and no
             // memory of the failure, so the next ask tries again.
             _ => return None,
         };
-        lock_recovering(&self.team.models)
-            .insert(harness.to_string(), (Instant::now(), list.clone()));
+        lock_recovering(&self.team.models).insert(key, (Instant::now(), list.clone()));
         list
     }
 
@@ -3842,6 +3867,7 @@ impl Supervisor {
     async fn check_model(
         &self,
         harness: &Harness,
+        account: Option<&str>,
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<(Option<String>, Option<String>), String> {
@@ -3851,7 +3877,7 @@ impl Supervisor {
             return Ok((None, None));
         }
         let Some(list) = self
-            .team_models(&harness.id)
+            .team_models_on(&harness.id, account)
             .await
             .filter(|l| !l.is_empty())
         else {
@@ -4145,6 +4171,19 @@ fn read_only(session: &Session) -> bool {
         .permission_mode
         .as_deref()
         .is_some_and(|word| latitude(word) == Some(0))
+}
+
+/// The account a worker on `harness` runs on: its lead's, for the same App.
+fn worker_account<'a>(lead: &'a Session, harness: &str) -> Option<&'a str> {
+    lead.app_account_id
+        .as_deref()
+        .filter(|_| lead.harness == harness)
+}
+
+/// An App nobody is signed in to takes only workers on their lead's account.
+fn takes_workers(app: &Harness, lead: &Session) -> bool {
+    let signed_in = app.signed_in != Some(false) || worker_account(lead, &app.id).is_some();
+    app.available && app.enabled && signed_in
 }
 
 /// The refusal of a team action that would have workers do what a
@@ -5358,6 +5397,25 @@ Do the thing."
         let refused = remove_worker_worktree(data.path(), data.path(), &other, 1).await;
         assert_eq!(refused, Err(OUTSIDE_WORKTREES.to_string()));
         assert!(other.is_dir());
+    }
+
+    #[tokio::test]
+    async fn an_app_nobody_is_signed_in_to_takes_workers_of_an_account() {
+        let app = |id: &str| {
+            let registry = crate::registry::HarnessRegistry::found(id, None).offered_for_test();
+            let mut app = registry.harnesses().remove(0);
+            app.signed_in = Some(false);
+            app
+        };
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let mut lead = supervisor.session(&lead).unwrap();
+        assert!(!takes_workers(&app("claude"), &lead));
+        lead.app_account_id = Some("work".into());
+        assert_eq!(worker_account(&lead, "claude"), Some("work"));
+        assert!(takes_workers(&app("claude"), &lead));
+        assert_eq!(worker_account(&lead, "codex"), None);
+        assert!(!takes_workers(&app("codex"), &lead));
     }
 
     #[tokio::test]

@@ -82,7 +82,35 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
         )
         .await;
         assert_eq!(created.status, 201, "{app}: {}", created.raw);
-        say(&daemon, created.body["id"].as_str().unwrap()).await;
+        let chat = created.body["id"].as_str().unwrap();
+        say(&daemon, chat).await;
+        if app == "opencode" {
+            // Nobody picked one, and OpenCode was still told which.
+            let row = call(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+            assert_eq!(row.body["model"], model, "{}", row.raw);
+        }
+
+        // Its worker is on the account too, and picks from its models. One
+        // on another App is on that App's existing sign-in.
+        let other = if app == "grok" { "pi" } else { "grok" };
+        for (harness, account) in [(app, Some(&account)), (other, None)] {
+            let mut brief = json!({"harness": harness, "brief": "say hello"});
+            if account.is_some() {
+                brief["model"] = json!(model);
+            }
+            let path = format!("/sessions/{chat}/agents/call");
+            let body = json!({"name": "agents_spawn", "arguments": brief});
+            let started = call(&daemon, "POST", &path, Some(body)).await;
+            assert_ne!(started.body["isError"], true, "{app}: {}", started.raw);
+            let said = started.body["content"][0]["text"].as_str().unwrap();
+            let said: Value = serde_json::from_str(said.lines().next().unwrap()).unwrap();
+            let worker = said["agent"].as_str().unwrap();
+            let events = format!("/sessions/{worker}/events");
+            until_count(&daemon, &events, "turn.completed", 1).await;
+            let row = call(&daemon, "GET", &format!("/sessions/{worker}"), None).await;
+            let on = row.body["app_account_id"].as_str();
+            assert_eq!(on, account.map(|id| id.as_str()), "{app}: {}", row.raw);
+        }
 
         let runs = std::fs::read_to_string(home.join("fixture-account-runs")).unwrap();
         for run in runs.lines() {
@@ -96,6 +124,8 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
                 let config = run["config"].as_str().expect("OpenCode's settings");
                 let config: Value = serde_json::from_str(config).unwrap();
                 assert_eq!(config["enabled_providers"], json!(["openai"]));
+                let address = &config["provider"]["openai"]["options"]["baseURL"];
+                assert_eq!(address, "https://api.openai.com/v1");
             }
             assert!(app != "opencode" || served || run["argv"][0] == "auth");
         }
@@ -106,7 +136,7 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
     assert_eq!(refused.status, 409, "{}", refused.raw);
 }
 
-const UPDATE: &str = "Update OpenRemote on that machine to use an App account.";
+const UPDATE: &str = "Update RMA on that machine to use an App account.";
 
 #[tokio::test]
 async fn an_account_on_another_machine_is_chosen_from_the_desk() {
@@ -133,6 +163,22 @@ async fn an_account_on_another_machine_is_chosen_from_the_desk() {
             "device_id": machine_id, "workspace": folder.path(),
         })
     };
+    // The account's own models are read from here, but not those of a ChatGPT
+    // plan, which is the machine's alone.
+    let models = |app: &str, account: &str| {
+        format!("/devices/{machine_id}/harnesses/{app}/accounts/{account}/models")
+    };
+    let listed = call(&desk, "GET", &models("pi", &account), None).await;
+    assert_eq!(listed.status, 200, "{}", listed.raw);
+    let listed = listed.body.as_array().unwrap();
+    assert_eq!(listed[0]["model"], "openai/pi-account-model");
+    let plan = rid();
+    let plans = machine.data_dir().join("app-accounts/codex/chatgpt-plan");
+    std::fs::create_dir_all(&plans).unwrap();
+    std::fs::write(plans.join(format!("{plan}.session")), "{}").unwrap();
+    let hidden = call(&desk, "GET", &models("codex", &plan), None).await;
+    assert_eq!(hidden.status, 404, "{}", hidden.raw);
+
     let new_chat = "/sessions/with-app-account";
     refused(call(&desk, "POST", new_chat, Some(start(&rid()))).await);
     let created = call(&desk, "POST", new_chat, Some(start(&account))).await;

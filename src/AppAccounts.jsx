@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowSquareOut, ArrowUp, ArrowsClockwise, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { ManagerUsage, UsagePlan } from './UsageDetails.jsx'
@@ -8,7 +8,7 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, accountFieldError, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
 import { hasTauri, openExternal } from './platform.js'
 import { animateMotion, motionAllowed } from './workspace-motion.js'
 
@@ -261,6 +261,49 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   )
 }
 
+/** Accounts saved for an App that can't have any now, here to be taken away. */
+export function KeptAccounts({ row, deviceId, apiFor, revision }) {
+  const { accounts, actions, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
+    signInRevision: revision,
+    keepListWhileRefreshing: true,
+  })
+  const [editor, setEditor] = useState(null)
+  const [warning, setWarning] = useState(null)
+  const save = async () => {
+    const api = apiFor(deviceId)
+    const answer = editor.kind === 'delete'
+      ? await api.removeAppAccount(row.id, editor.account.id)
+      : await api.updateAppAccount(row.id, editor.account.id, { disconnect: true })
+    setEditor(null)
+    setWarning((answer?.result ?? answer)?.warning ?? null)
+    refresh()
+  }
+  return <>
+    <KeptAccountList name={row.name} accounts={accounts} canDelete={actions.includes('delete')} warning={warning} onEdit={setEditor} />
+    {editor && <AccountEditor editor={editor} appName={row.name} onSave={save} onClose={() => setEditor(null)} />}
+  </>
+}
+
+export function KeptAccountList({ name, accounts, canDelete, warning, onEdit }) {
+  if (!accounts.length && !warning) return null
+  return (
+    <section className="dv-apps-accounts" aria-label={`Saved ${name} accounts`}>
+      <div className="dv-apps-account-head"><h4>Saved accounts</h4></div>
+      <p className="dv-apps-account-help">{name} can’t use these now. You can still remove their sign-ins from this machine.</p>
+      <ul className="dv-apps-account-list">
+        {accounts.map((account) => {
+          const ready = account.status === 'ready'
+          return <AccountRow key={account.id} label={account.label} status={ready ? 'Sign-in saved' : 'Signed out'} accountId={account.id} authKind={account.auth_kind}>
+            {ready && <button type="button" className="dv-act" aria-label={`Disconnect ${account.label}`} onClick={() => onEdit({ kind: 'disconnect', account })}>Disconnect…</button>}
+            {canDelete && <button type="button" className="dv-act" aria-label={`Delete ${account.label}`} onClick={() => onEdit({ kind: 'delete', account })}>Delete…</button>}
+          </AccountRow>
+        })}
+      </ul>
+      {warning && <p className="dv-apps-account-help" role="status">{warning}</p>}
+    </section>
+  )
+}
+
 function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind, drag, movable, dragging, drop }) {
   const isPlan = authKind === CHATGPT_PLAN
   const showUsage = ready && usage && !isPlan
@@ -305,6 +348,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
   const [error, setError] = useState(null)
   const panelRef = useRef(null)
   const initialFocus = useRef(null)
+  const errorId = useId()
   const close = () => { if (!busy) onClose() }
   useBack(true, close)
   useDialog(panelRef, close)
@@ -320,7 +364,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
     try {
       await onSave(label.trim())
     } catch (err) {
-      setError(errorCopy(err))
+      setError(accountFieldError(err))
       setBusy(false)
     }
   }
@@ -348,10 +392,11 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
         ) : (
           <label className="dv-host">
             Account name
-            <input ref={initialFocus} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy} />
+            <input ref={initialFocus} value={label} onChange={(event) => setLabel(event.target.value)} disabled={busy}
+              aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} />
           </label>
         )}
-        {error && <p className="dv-error" role="alert">{error}</p>}
+        {(error || !confirming) && <p className="dv-error dv-apps-editor-error" id={errorId} role="alert">{error}</p>}
         <div className="dv-actions">
           {!screen && <button type="button" className="dv-act" ref={confirming ? initialFocus : null} onClick={close} disabled={busy}>Cancel</button>}
           <button type="submit" className={`dv-act ${confirming ? 'dv-apps-danger' : 'dv-apps-primary'}`} disabled={busy || (!confirming && !label.trim())}>

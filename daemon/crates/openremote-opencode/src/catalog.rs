@@ -46,7 +46,7 @@ pub async fn models_on(
     if let Some(account) = account {
         command.env(
             "OPENCODE_CONFIG_CONTENT",
-            format!("{{{}}}", crate::driver::ACCOUNT_PROVIDERS),
+            format!("{{{}}}", crate::account::CONFIG),
         );
         account.apply(&mut command);
     }
@@ -78,42 +78,7 @@ pub async fn models_on(
                 break port;
             }
         };
-        // The event stream says when the catalog has loaded (after_load).
-        let (tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let watcher = crate::http::HttpClient::new(port, &password);
-        let watch = tokio::spawn(async move {
-            let on_event = |event: Value| {
-                let signal = match event.get("type").and_then(Value::as_str) {
-                    Some("server.connected") => Some(Loading::Subscribed),
-                    Some("model.updated") => Some(Loading::ModelsLoaded),
-                    _ => None,
-                };
-                let open = signal.is_none_or(|signal| tx.send(signal).is_ok());
-                std::future::ready(open)
-            };
-            // v2 is `/api/event`; v1 served the bus at `/event`. A path that
-            // is not a stream fails at once, and the next one is tried.
-            if watcher.sse("/api/event", on_event).await.is_err() {
-                let _ = watcher.sse("/event", on_event).await;
-            }
-            // The stream has ended either way: dropping the sender tells the
-            // probe so, and it stops waiting for word of the load.
-        });
-        let client = crate::http::HttpClient::new(port, &password);
-        let listed = after_load(
-            || async {
-                // v2 is `/api/model`. v1 served the same list at `/model`.
-                match client.get("/api/model").await {
-                    Ok(value) => Ok(value),
-                    Err(_) => client.get("/model").await,
-                }
-            },
-            &mut signals,
-            LOAD_WAITS,
-        )
-        .await;
-        watch.abort();
-        listed
+        listed(port, &password).await
     };
     let answer = tokio::time::timeout(Duration::from_secs(30), ask).await;
     let _ = child.start_kill();
@@ -123,6 +88,47 @@ pub async fn models_on(
             "opencode did not list models in time".into(),
         )),
     }
+}
+
+/// What the server on `port`, which has only just started, lists once its
+/// catalog has loaded.
+pub(crate) async fn listed(port: u16, password: &str) -> Result<Vec<ModelDescriptor>, DriverError> {
+    // The event stream says when the catalog has loaded (after_load).
+    let (tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
+    let watcher = crate::http::HttpClient::new(port, password);
+    let watch = tokio::spawn(async move {
+        let on_event = |event: Value| {
+            let signal = match event.get("type").and_then(Value::as_str) {
+                Some("server.connected") => Some(Loading::Subscribed),
+                Some("model.updated") => Some(Loading::ModelsLoaded),
+                _ => None,
+            };
+            let open = signal.is_none_or(|signal| tx.send(signal).is_ok());
+            std::future::ready(open)
+        };
+        // v2 is `/api/event`; v1 served the bus at `/event`. A path that
+        // is not a stream fails at once, and the next one is tried.
+        if watcher.sse("/api/event", on_event).await.is_err() {
+            let _ = watcher.sse("/event", on_event).await;
+        }
+        // The stream has ended either way: dropping the sender tells the
+        // probe so, and it stops waiting for word of the load.
+    });
+    let client = crate::http::HttpClient::new(port, password);
+    let listed = after_load(
+        || async {
+            // v2 is `/api/model`. v1 served the same list at `/model`.
+            match client.get("/api/model").await {
+                Ok(value) => Ok(value),
+                Err(_) => client.get("/model").await,
+            }
+        },
+        &mut signals,
+        LOAD_WAITS,
+    )
+    .await;
+    watch.abort();
+    listed
 }
 
 /// The pauses before asking a fresh server again while its list is empty:

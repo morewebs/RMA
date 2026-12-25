@@ -374,7 +374,7 @@ test('added accounts sign in on every kind of App, and a chat, App switch and ru
   const { api } = await fixture(t, { ...MODELS, scenario: 'default' })
   const support = async () => Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
   const kinds = Object.fromEntries(Object.entries(await support()).map(([id, row]) => [id, row.signIn]))
-  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'page', agy: 'paste' })
+  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'paste', agy: 'paste' })
   assert.match((await support()).agy.caution, /usual Antigravity account/)
 
   const account = await createNamedAppAccount(api, 'claude', 'Team')
@@ -387,6 +387,14 @@ test('added accounts sign in on every kind of App, and a chat, App switch and ru
   assert.equal((await relay.promise).done.ok, true)
   assert.deepEqual((await api.appAccounts('claude')).accounts, [{ id: account.id, label: 'Team', status: 'ready' }])
   assert.equal((await api.appAccounts('grok')).accounts.length, 0, 'every App keeps its own list')
+  await assert.rejects(createNamedAppAccount(api, 'claude', 'team'), (error) => error.status === 409)
+
+  const other = await createNamedAppAccount(api, 'opencode', 'Team')
+  const started = await api.startAppAccountSignIn('opencode', other.id)
+  assert.equal(started.pastes_address, true)
+  await assert.rejects(api.feedAppAccountSignIn('opencode', other.id, started.run_id, 'SAMPLE-CODE'), /whole address/)
+  await api.feedAppAccountSignIn('opencode', other.id, started.run_id, 'http://127.0.0.1:49152/auth/callback?code=made-up&state=mock')
+  assert.equal((await api.appAccounts('opencode')).accounts[0].status, 'ready')
   const listing = Object.entries(await support()).filter(([, row]) => row.models).map(([id]) => id)
   assert.deepEqual(listing.sort(), ['codex', 'grok', 'opencode', 'pi'])
   assert.ok((await api.appAccountModels('codex', 'work')).length > 0)

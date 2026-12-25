@@ -426,6 +426,22 @@ test('a refused save writes nothing, and a full list says its number', () => {
   assert.equal(loadPresets().some((p) => p.id === 'p-0'), true, 'nothing was dropped for the new row')
 })
 
+test('a preset holds the App account of a chat that ran here, or says it does not', () => {
+  store.clear()
+  const here = presetFromChat(chatOf({ appAccountId: 'work' }), CHAT_WORLD)
+  assert.equal(here.preset.appAccountId, 'work')
+  assert.ok(here.carried.includes('account'))
+  savePreset(here.preset)
+  assert.equal(loadPresets()[0].appAccountId, 'work', 'and it is stored')
+  assert.match(presetSummary(here.preset), /an added account/)
+
+  const there = presetFromChat(chatOf({ appAccountId: 'work', executor: 'box' }), CHAT_WORLD)
+  assert.equal('appAccountId' in there.preset, false)
+  assert.ok(there.leftOut.includes('account'))
+  assert.match(presetSummary({ ...there.preset, accountLeftOut: true }), /without its App account/)
+  assert.equal('appAccountId' in presetFromChat(chatOf(), CHAT_WORLD).preset, false)
+})
+
 test('the name a person types is the name stored, repaired to the chip limit', () => {
   store.clear()
   const plan = presetFromChat(chatOf(), CHAT_WORLD)

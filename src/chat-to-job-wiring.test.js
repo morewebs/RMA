@@ -98,7 +98,7 @@ test('an untouched prefilled form is not dirty: nothing clears a rule value on m
   assert.match(form, /if \(harness !== harnessAtOpen\.current\) \{/)
   assert.match(form, /carrySetup\(\s*\n?\s*\{ model, permission \},/)
   assert.doesNotMatch(form, /droppedLine/)
-  assert.match(form, /restoreFromCatalog\(pendingCarry\.current, list \?\? \[\]\)/)
+  assert.match(form, /restoreFromCatalog\(pendingCarry\.current, list\)/)
   assert.match(form, /harnessAtOpen\.current = harness/)
   // And the snapshot is still taken once, over every field.
   assert.match(form, /const fields = \{ name, kind, time, cadence, once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures \}/)

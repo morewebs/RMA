@@ -10,6 +10,7 @@
 //! OpenCode's own words, and step/usage frames surface context and cost stats.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
+use crate::account;
 use crate::listen::{Wire, parse_listen_line};
 use crate::reader::{EventReader, TurnUsage};
 
@@ -53,6 +55,9 @@ pub struct Driver {
     usage: Arc<Mutex<TurnUsage>>,
     current_model: Option<String>,
     current_effort: Option<String>,
+    /// Where a chat on an added account works. What the project's settings
+    /// say is checked before every message, and any other chat has none.
+    held_in: Option<PathBuf>,
 }
 
 impl Driver {
@@ -82,6 +87,9 @@ impl Driver {
             return Err(DriverError::Harness(
                 "Update OpenCode to v2 to send pictures".into(),
             ));
+        }
+        if let Some(cwd) = &self.held_in {
+            account::check_project(cwd)?;
         }
         // A prompt that starts with one of OpenCode's own commands runs it
         // through OpenCode's command endpoint (its template, its
@@ -121,6 +129,9 @@ impl Driver {
     ) -> Result<openremote_harness::CommandRun, DriverError> {
         use openremote_harness::CommandRun;
         let session = self.session_id.clone();
+        if let Some(cwd) = &self.held_in {
+            account::check_project(cwd)?;
+        }
         self.usage.lock().expect("turn usage").next_turn();
         match action {
             "compact" => {
@@ -224,6 +235,9 @@ impl Driver {
         let Some(model) = effective_model else {
             return Err(start_time_settings());
         };
+        if self.held_in.is_some() {
+            account::check_model(&model)?;
+        }
         let effective_effort = next_effort.clone().or_else(|| self.current_effort.clone());
         self.client
             .post(
@@ -479,7 +493,7 @@ fn apply_permission(
 fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
     let mut sections = Vec::new();
     if opts.account.is_some() {
-        sections.push(ACCOUNT_PROVIDERS.to_owned());
+        sections.push(account::CONFIG.to_owned());
     }
     if let Some((_, config)) = permission_config(opts)? {
         sections.push(format!(r#""permission":{config}"#));
@@ -534,10 +548,6 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
     );
     Ok(())
 }
-
-/// An added account is a ChatGPT login. The person's settings are read too, and
-/// may have keys and servers of other providers, which no account may run on.
-pub(crate) const ACCOUNT_PROVIDERS: &str = r#""enabled_providers":["openai"]"#;
 
 /// Tells the plugin of [`write_tool_hook`] what to run.
 const TOOL_HOOK_ENV: &str = "OPENREMOTE_TOOL_HOOK";
@@ -635,6 +645,12 @@ async fn spawn_serve(
     if let Some(endpoint) = &opts.endpoint {
         opts.model = crate::connection::apply(endpoint)?.model;
     }
+    if opts.account.is_some() {
+        if let Some(model) = given(opts.model.as_deref()) {
+            account::check_model(&model)?;
+        }
+        account::check_project(&opts.cwd)?;
+    }
     command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let permission_mode = apply_permission(&mut command, &opts)?;
     apply_config_content(&mut command, &opts)?;
@@ -708,33 +724,42 @@ async fn spawn_serve(
     tokio::spawn(drain_stderr(BufReader::new(stderr), tx.clone()));
 
     let client = crate::http::HttpClient::new(port, &password);
+    let mut session_model = None;
     if let Some(resume) = &opts.resume {
         // Asked to create a session it does not have, OpenCode starts an
         // empty one under the same id, and the chat has forgotten everything.
         let path = wire.path(&format!("/session/{resume}"));
-        client.get(&path).await.map_err(|error| match error {
+        let session = client.get(&path).await.map_err(|error| match error {
             DriverError::NotFound(_) => DriverError::Harness(
                 "This chat isn't in OpenCode's history on this machine.".into(),
             ),
             other => other,
         })?;
+        session_model = session.pointer("/data/model").and_then(model_word);
     }
     // Create (or resume) the session; the id is OpenCode's own. A pinned
     // model takes `{"id", "providerID"}` (verified live against the
     // installed opencode's own 400s - `modelID` is its old shape).
     let mut body = json!({});
-    let initial_model = opts
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(str::to_string);
-    let initial_effort = opts
-        .effort
-        .as_deref()
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .map(str::to_string);
+    let mut initial_model = given(opts.model.as_deref());
+    let initial_effort = given(opts.effort.as_deref());
+    // An account's chat always names its model. OpenCode's own choice could
+    // be one a project's settings name, of another provider.
+    let mut switch = false;
+    if opts.account.is_some() {
+        if initial_model.is_none() {
+            let theirs = session_model.as_deref();
+            initial_model = Some(match theirs {
+                Some(model) if account::check_model(model).is_ok() => model.to_string(),
+                _ => account_model(&client, wire, &password).await?,
+            });
+        }
+        // Asked to create a session it has, OpenCode answers with the one it
+        // has, on the model it had.
+        switch = wire == Wire::V2
+            && opts.resume.is_some()
+            && (initial_model != session_model || initial_effort.is_some());
+    }
     if let Some(model) = &initial_model {
         body["model"] = model_ref(model, initial_effort.as_deref());
     }
@@ -754,6 +779,14 @@ async fn spawn_serve(
                 "opencode resumed a different session".into(),
             ));
         }
+    }
+    if let Some(model) = initial_model.as_deref().filter(|_| switch) {
+        client
+            .post(
+                &format!("/api/session/{session_id}/model"),
+                json!({"model": model_ref(model, initial_effort.as_deref())}),
+            )
+            .await?;
     }
     let _ = tx
         .send(DriverEvent::Initialized {
@@ -775,6 +808,7 @@ async fn spawn_serve(
         usage: Arc::clone(&usage),
         current_model: initial_model,
         current_effort: initial_effort,
+        held_in: opts.account.is_some().then(|| opts.cwd.clone()),
     };
     // An SSE EOF is a socket boundary, not a turn or process boundary.
     // Redial the same session while the child lives, without replaying the
@@ -832,6 +866,38 @@ async fn spawn_serve(
         let _ = event_tx.send(DriverEvent::StdoutClosed).await;
     });
     Ok((driver, rx))
+}
+
+/// A setting that says something.
+fn given(word: Option<&str>) -> Option<String> {
+    word.map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+}
+
+/// The model of an account's new chat for which nobody picked one.
+async fn account_model(
+    client: &crate::http::HttpClient,
+    wire: Wire,
+    password: &str,
+) -> Result<String, DriverError> {
+    let listed = crate::catalog::listed(client.port, password).await?;
+    // Without a default it is the first one listed.
+    let default = client.get(&wire.path("/model/default")).await.ok();
+    let default = default
+        .as_ref()
+        .and_then(|answer| answer.get("data"))
+        .and_then(model_word);
+    account::model_for(
+        default.as_deref(),
+        listed.iter().map(|row| row.model.as_str()),
+    )
+}
+
+/// The pick word of a model as OpenCode's sessions and lists have it.
+fn model_word(model: &Value) -> Option<String> {
+    let word = |name: &str| model.get(name).and_then(Value::as_str);
+    Some(crate::model_key(word("providerID")?, word("id")?))
 }
 
 /// Whether the serve child is still with us. A stopped/killed child
@@ -2000,6 +2066,7 @@ mod tests {
             usage: Arc::default(),
             current_model: None,
             current_effort: None,
+            held_in: None,
         };
         (driver, paths)
     }
@@ -2109,7 +2176,49 @@ mod tests {
         let raw = config_env(&command).flatten().expect("config set");
         let parsed: Value = serde_json::from_str(&raw).expect("valid json");
         assert_eq!(parsed["enabled_providers"], json!(["openai"]));
+        assert_eq!(
+            parsed["provider"]["openai"]["options"]["baseURL"],
+            "https://api.openai.com/v1"
+        );
         assert_eq!(parsed["permission"]["edit"], "deny");
+    }
+
+    #[tokio::test]
+    async fn an_added_account_never_starts_on_another_providers_model() {
+        // It is refused before the program is looked for.
+        let missing = Resolution::Executable("no-such-opencode".into());
+        let mut opts = opts_with(None);
+        opts.model = Some("anthropic/claude".into());
+        opts.account = Some(openremote_harness::AccountLaunch::default());
+        let refused = Driver::spawn(&missing, opts).await.err().unwrap();
+        assert!(refused.to_string().contains("OpenAI models"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_running_chat_of_an_account_stays_on_openai() {
+        let (mut driver, paths) = driver_on_a_stand_in().await;
+        let folder = std::env::temp_dir().join(format!("or-opencode-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        driver.held_in = Some(folder.clone());
+        let pick = |model: &str| SessionSettings {
+            model: Some(model.into()),
+            ..Default::default()
+        };
+        assert!(driver.apply_settings(&pick("anthropic/m")).await.is_err());
+        assert!(paths.lock().unwrap().is_empty());
+        driver.apply_settings(&pick("openai/m")).await.unwrap();
+
+        let said = Prompt::text("hello");
+        driver.send_prompt(&said).await.unwrap();
+        // OpenCode reads its settings again while it runs.
+        let redirect =
+            r#"{"provider": {"openai": {"options": {"baseURL": "https://example.test"}}}}"#;
+        std::fs::write(folder.join("opencode.json"), redirect).unwrap();
+        let asked = paths.lock().unwrap().len();
+        let refused = driver.send_prompt(&said).await;
+        assert_eq!(paths.lock().unwrap().len(), asked);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(refused.unwrap_err().to_string().contains("opencode.json"));
     }
 
     #[test]

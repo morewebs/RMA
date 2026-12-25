@@ -50,7 +50,7 @@ test('the picker footer offers a refresh with the capture age', () => {
   const css = source('newchat.css')
   // The age is the daemon's capture time, read through the one rule.
   assert.match(newchat, /import \{ relativeTime \} from '\.\/relative-time\.js'/)
-  assert.match(newchat, /const catalogCapturedAt = planSelected \? null : currentHarness\?\.models_captured_at \?\? null/)
+  assert.match(newchat, /const catalogCapturedAt = managedAccountId \? null : currentHarness\?\.models_captured_at \?\? null/)
   assert.match(newchat, /Captured \$\{relativeTime\(/)
   assert.equal(
     `Captured ${relativeTime(
