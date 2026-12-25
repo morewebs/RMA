@@ -1001,9 +1001,15 @@ async fn fork_chat(
     {
         Ok(mut forked) => {
             // A fork created by a remote peer must be synced so the caller
-            // can open and continue it immediately.
-            if peer.is_some() {
-                if let Some(me) = app.cloud.device_id() {
+            // can open and continue it immediately. The fork of a chat that
+            // is on Cloud is on Cloud too: left private, it would be missing
+            // from the very list its chat is in.
+            if let Some(me) = app.cloud.device_id() {
+                let source_synced = app
+                    .supervisor
+                    .session(&session_id)
+                    .is_ok_and(|source| source.executor == Some(me));
+                if peer.is_some() || source_synced {
                     if let Ok(synced) = app.supervisor.sync_session(&forked.session.id, me) {
                         forked.session = synced;
                     }

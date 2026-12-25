@@ -123,10 +123,10 @@ impl Supervisor {
         }
         self.app_needed(target).await?;
         let apps = self.harnesses();
-        let from = apps
-            .iter()
-            .find(|app| app.id == before.harness)
-            .map_or(before.harness.as_str(), |app| app.name.as_str());
+        let from_app = apps.iter().find(|app| app.id == before.harness);
+        let from = from_app.map_or(before.harness.as_str(), |app| app.name.as_str());
+        // A ChatGPT plan chat is on Plan because RMA put it there.
+        let on_plan = self.on_plan(&before);
         let to = apps
             .iter()
             .find(|app| app.id == target && app.available && app.enabled)
@@ -178,7 +178,19 @@ impl Supervisor {
             session.model = chosen.model;
             session.effort = None;
             session.fast = false;
-            session.permission_mode = chosen.permission_mode;
+            // Read now, not before the App stopped: the user may have changed it.
+            let had = session.permission_mode.clone();
+            let kept = if on_plan {
+                None
+            } else {
+                permissions::carried(had.as_deref(), from_app, to)
+            };
+            let permission_note = if on_plan || chosen.permission_mode.is_some() {
+                String::new()
+            } else {
+                permissions::note(had.as_deref(), kept.as_deref(), from_app, to)
+            };
+            session.permission_mode = chosen.permission_mode.or(kept);
             session.approved_tools.clear();
             // Even a chat with no messages needs a fresh launch rather than
             // an attempt to resume a native ID the new App cannot own.
@@ -188,7 +200,7 @@ impl Supervisor {
             session.updated_at = now_ms();
             events.push(EventPayload::SessionUpdated { session: session.clone() });
             events.push(EventPayload::NoteAdded {
-                text: format!("Switched from {from} to {}{sign_in}. Your next message starts a fresh App session with earlier messages as context.", to.name),
+                text: format!("Switched from {from} to {}{sign_in}. Your next message starts a fresh App session with earlier messages as context.{permission_note}", to.name),
             });
             Ok((session, store.append_batch(*id, events)?))
         })?;

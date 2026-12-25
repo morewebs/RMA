@@ -1000,6 +1000,190 @@ async fn permission_settings_rebind_a_persistent_app_before_its_next_prompt() {
     assert_eq!(current.body["permission_mode"], "plan");
 }
 
+/// A fork runs with the permission of the chat it came from. Its App has not
+/// saved a conversation yet when the user changes that before the first
+/// message, so it starts afresh and is not asked to go back to one.
+#[tokio::test]
+async fn a_fork_keeps_its_chats_permission_and_takes_a_change_before_its_first_message() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("plain"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "r-create",
+            "harness": "claude",
+            "workspace": ws.path(),
+            "permission_mode": "bypass_permissions",
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    let events_path = format!("/sessions/{id}/events");
+    for (nth, text) in ["Keep the blue header", "Add a footer"].iter().enumerate() {
+        let sent = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": format!("r-prompt-{nth}"), "text": text})),
+        )
+        .await;
+        assert_eq!(sent.status, 200, "{}", sent.raw);
+        until_count(&daemon, &events_path, "turn.completed", nth + 1).await;
+        until_status(&daemon, &id, &["idle"]).await;
+    }
+    let events = until_count(&daemon, &events_path, "turn.completed", 2).await;
+    let second = events
+        .iter()
+        .filter(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "user")
+        .nth(1)
+        .map(|(_, p)| p["message"]["id"].clone())
+        .expect("the second message");
+
+    let forked = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/fork"),
+        Some(json!({"request_id": "r-fork", "before_message_id": second})),
+    )
+    .await;
+    assert_eq!(forked.status, 201, "{}", forked.raw);
+    let fork = &forked.body["session"];
+    let source = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
+    assert_eq!(fork["permission_mode"], "bypass_permissions");
+    assert_eq!(fork["permission_mode"], source.body["permission_mode"]);
+    let fork = fork["id"].as_str().expect("fork id").to_string();
+
+    let ledger = ws.path().join("fixture-claude-argv");
+    let launches = || -> Vec<String> {
+        std::fs::read_to_string(&ledger)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect()
+    };
+    let resumed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{fork}/resume"),
+        Some(json!({"request_id": "r-fork-resume"})),
+    )
+    .await;
+    assert_eq!(resumed.status, 200, "{}", resumed.raw);
+    until_status(&daemon, &fork, &["idle"]).await;
+    let first_launch = launches().pop().unwrap();
+    assert!(
+        first_launch.contains("bypassPermissions"),
+        "the fork starts with its chat's permission: {first_launch}"
+    );
+    let before = launches().len();
+
+    let changed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{fork}/settings"),
+        Some(json!({"request_id": "r-fork-plan", "permission_mode": "plan"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.raw);
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{fork}/prompts"),
+        Some(json!({"request_id": "r-fork-prompt", "text": "Go another way"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "{}", sent.raw);
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{fork}/events"),
+        "message.added",
+        4,
+    )
+    .await;
+    let reply = events
+        .iter()
+        .rev()
+        .find(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "assistant")
+        .and_then(|(_, p)| p["message"]["text"].as_str())
+        .expect("a reply");
+    assert!(
+        reply.contains("Keep the blue header") && reply.ends_with("Go another way"),
+        "the fork carries the chat so far: {reply}"
+    );
+    assert!(!reply.contains("Add a footer"), "{reply}");
+    let launched = launches();
+    assert_eq!(launched.len(), before + 1, "{launched:?}");
+    let last = launched.last().unwrap();
+    assert!(last.contains("--permission-mode plan"), "{last}");
+    assert!(!last.contains("--resume"), "{last}");
+}
+
+/// Choosing Bypass while the App waits for an answer is the answer: the
+/// reply goes on. An App that already runs with Bypass and asks all the same
+/// means to ask, so that request stays the user's.
+#[tokio::test]
+async fn choosing_bypass_lets_a_waiting_reply_go_on() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    for (word, goes_on) in [("default", true), ("bypass_permissions", false)] {
+        let ws = workspace(Some("approve"));
+        let created = call(
+            &daemon,
+            "POST",
+            "/sessions",
+            Some(json!({
+                "request_id": format!("r-create-{word}"),
+                "harness": "claude",
+                "workspace": ws.path(),
+                "permission_mode": word,
+            })),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.raw);
+        let id = created.body["id"].as_str().expect("session id").to_string();
+        let events_path = format!("/sessions/{id}/events");
+        let sent = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": format!("r-prompt-{word}"), "text": "run it"})),
+        )
+        .await;
+        assert_eq!(sent.status, 200, "{}", sent.raw);
+        until_count(&daemon, &events_path, "decision.requested", 1).await;
+        until_status(&daemon, &id, &["waiting"]).await;
+
+        let chosen = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/settings"),
+            Some(json!({
+                "request_id": format!("r-bypass-{word}"),
+                "permission_mode": "bypass_permissions",
+            })),
+        )
+        .await;
+        assert_eq!(chosen.status, 200, "{}", chosen.raw);
+        let decision = || async {
+            call(&daemon, "GET", &format!("/sessions/{id}/decisions"), None)
+                .await
+                .body[0]
+                .clone()
+        };
+        if goes_on {
+            until_count(&daemon, &events_path, "turn.completed", 1).await;
+            let answered = decision().await;
+            assert_eq!(answered["answer"]["choice"], "allow", "{answered}");
+        } else {
+            let open = decision().await;
+            assert_eq!(open["state"], "pending", "{open}");
+            until_status(&daemon, &id, &["waiting"]).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn sse_resume_after_seq_gets_only_the_tail() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;

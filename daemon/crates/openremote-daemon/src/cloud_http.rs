@@ -516,6 +516,16 @@ fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+/// The chat a fork on another device made, from that device's answer.
+fn forked_chat(method: &Method, rest: &str, body: &[u8]) -> Option<openremote_core::SessionId> {
+    let of = rest.strip_prefix("sessions/")?.strip_suffix("/fork")?;
+    if method != Method::POST || of.contains('/') {
+        return None;
+    }
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    openremote_core::SessionId::parse(answer["session"]["id"].as_str()?)
+}
+
 /// The console's request to another device, carried over the mesh and
 /// answered by that device's own API (through its gate).
 pub async fn passthrough(
@@ -553,6 +563,13 @@ pub async fn passthrough(
         .await
     {
         Ok(response) => {
+            // A fork is a new chat there. Copied here before the answer, as a
+            // new chat is, so it opens, streams and takes changes at once.
+            if response.status == 201 {
+                if let Some(id) = forked_chat(&method, &rest, &response.body) {
+                    crate::sync::pull(&app, device, id, device).await;
+                }
+            }
             let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::BAD_GATEWAY);
             let content_type = response
                 .content_type
@@ -814,7 +831,7 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{lacks_route, page, team_route_allowed};
+    use super::{forked_chat, lacks_route, page, team_route_allowed};
     use axum::http::{Method, StatusCode};
     use openremote_cloud::rpc::Response;
     use serde_json::json;
@@ -843,6 +860,26 @@ mod tests {
         ] {
             assert!(!lacks_route(&answer), "{answer:?}");
         }
+    }
+
+    #[test]
+    fn a_fork_made_on_another_device_is_known_from_its_answer() {
+        let id = openremote_core::SessionId::new();
+        let answer = json!({ "session": { "id": id } }).to_string();
+        let found =
+            |method: Method, rest: &str, body: &str| forked_chat(&method, rest, body.as_bytes());
+        assert_eq!(
+            found(Method::POST, "sessions/a-chat/fork", &answer),
+            Some(id)
+        );
+        assert_eq!(found(Method::GET, "sessions/a-chat/fork", &answer), None);
+        assert_eq!(
+            found(Method::POST, "sessions/a-chat/prompts", &answer),
+            None
+        );
+        assert_eq!(found(Method::POST, "sessions/a/b/fork", &answer), None);
+        assert_eq!(found(Method::POST, "sessions/a-chat/fork", "{}"), None);
+        assert_eq!(found(Method::POST, "sessions/a-chat/fork", "no"), None);
     }
 
     #[test]

@@ -68,12 +68,13 @@ async fn switching_apps_keeps_the_chat_and_carries_context_once() {
     for field in [
         "harness_session_ref",
         "model",
-        "permission_mode",
         "app_account_id",
         "endpoint_id",
     ] {
         assert!(session[field].is_null(), "{field}: {}", session[field]);
     }
+    // Claude Code said it runs on its default, which is Manual here too.
+    assert_eq!(session["permission_mode"], "manual");
     assert!(session["carry_transcript"].is_u64());
     assert_eq!(
         switch(&daemon, &id, "switch-now", "claude", "opencode")
@@ -131,6 +132,44 @@ async fn switching_apps_keeps_the_chat_and_carries_context_once() {
             .count(),
         1
     );
+}
+
+/// The permission is the user's choice for the chat, not the App's: it goes
+/// along wherever the next App has the same mode, and the chat says so.
+#[tokio::test]
+async fn an_app_switch_keeps_the_chats_permission() {
+    let daemon = start_daemon(&[]).await;
+    for word in ["bypass_permissions", "plan"] {
+        let folder = workspace(None);
+        let created = call(
+            &daemon,
+            "POST",
+            "/sessions",
+            Some(json!({
+                "request_id": format!("keep-create-{word}"), "harness": "claude",
+                "workspace": folder.path(), "permission_mode": word
+            })),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.raw);
+        let id = created.body["id"].as_str().unwrap();
+        until_status(&daemon, id, &["idle"]).await;
+        let request = format!("keep-switch-{word}");
+        let switched = switch(&daemon, id, &request, "claude", "opencode").await;
+        assert_eq!(switched.status, 200, "{}", switched.raw);
+        assert_eq!(
+            switched.body["result"]["permission_mode"], word,
+            "{}",
+            switched.raw
+        );
+        let events = until_count(&daemon, &format!("/sessions/{id}/events"), "note.added", 1).await;
+        assert!(
+            events.iter().any(|(_, p)| p["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Permission stays on"))),
+            "{events:?}"
+        );
+    }
 }
 
 /// Grok runs once per prompt but reads it from a file, so it is handed as

@@ -91,7 +91,8 @@ pub struct TeamSettings {
     /// The harnesses a worker may use; none named means every installed one.
     pub harnesses: Vec<String>,
     /// The permission word workers run with, per harness. A harness not
-    /// named runs workers with its own default.
+    /// named runs workers with its own default, or with the permission of
+    /// the chat that starts them where that allows more.
     pub permissions: BTreeMap<String, String>,
     /// Workers under one lead may message each other.
     pub sideways: bool,
@@ -1012,6 +1013,7 @@ impl Supervisor {
         model_catalog_for: Option<&str>,
     ) -> Result<String, String> {
         self.live_caller(caller)?;
+        let lead = self.session(caller).map_err(|e| e.to_string())?;
         let settings = self.team_settings();
         let mut lines = Vec::new();
         let harnesses = match model_catalog_for {
@@ -1045,12 +1047,18 @@ impl Supervisor {
                 Some(word) => line.push_str(&format!(
                     "\n  permission: workers run with \"{word}\", as the user set; you cannot change it"
                 )),
-                None => line.push_str(match harness.default_permission.as_deref() {
-                    Some(word) => format!(
-                        "\n  permission: workers run with its default (\"{word}\")"
+                None => line.push_str(&match (
+                    self.leads_permission(&lead, &harness),
+                    harness.default_permission.as_deref(),
+                ) {
+                    (Some(word), _) => format!(
+                        "\n  permission: workers run with \"{word}\", as this chat does; you cannot change it"
                     ),
-                    None => "\n  permission: workers run with its default".to_string(),
-                }.as_str()),
+                    (None, Some(word)) => {
+                        format!("\n  permission: workers run with its default (\"{word}\")")
+                    }
+                    (None, None) => "\n  permission: workers run with its default".to_string(),
+                }),
             }
             lines.push(line);
         }
@@ -1551,9 +1559,11 @@ impl Supervisor {
         if running >= settings.max_live {
             return Err(team_limit(running, &settings));
         }
-        // A worker runs with the word the user set for its harness; a lead
-        // can name it but never change it.
-        let permission = self.worker_permission(&harness, &settings);
+        // A worker runs with the word the user set for its harness, else with
+        // what the user gave its lead; a lead can name it but never change it.
+        let permission = self
+            .worker_permission(&harness, &settings)
+            .or_else(|| self.leads_permission(&lead, &harness));
         if let Some(asked) = request
             .permission
             .as_deref()
@@ -3744,6 +3754,18 @@ impl Supervisor {
             .map(|w| w.word.clone())
     }
 
+    /// The word a worker on `harness` gets from its lead, when the user set
+    /// none for that App. A chat on a ChatGPT plan has RMA's word, not the
+    /// user's.
+    fn leads_permission(&self, lead: &Session, harness: &Harness) -> Option<String> {
+        if self.on_plan(lead) {
+            return None;
+        }
+        let apps = self.harnesses();
+        let lead_app = apps.iter().find(|app| app.id == lead.harness);
+        super::permissions::from_lead(lead.permission_mode.as_deref(), lead_app, harness)
+    }
+
     /// A harness's models, from the last look (ten minutes) or a fresh
     /// one; `None` where it advertises none or could not be asked.
     pub(super) async fn team_models(&self, harness: &str) -> Option<Vec<ModelDescriptor>> {
@@ -4092,7 +4114,7 @@ fn refuse_read_only(caller: &Session, what: &str) -> Result<(), String> {
 
 /// How much a permission word lets an agent do without asking, for the
 /// words every App shares: plan changes nothing, bypass runs everything.
-fn latitude(word: &str) -> Option<u8> {
+pub(super) fn latitude(word: &str) -> Option<u8> {
     use openremote_core::model::{
         PERMISSION_ACCEPT_EDITS, PERMISSION_AUTO, PERMISSION_BYPASS, PERMISSION_MANUAL,
         PERMISSION_PLAN, normalize_canonical_permission,
@@ -4110,7 +4132,7 @@ fn latitude(word: &str) -> Option<u8> {
 
 /// Whether a chat's permission word `had` surely allows less than `word`.
 /// A word of an App's own, or none, is not known to.
-fn allows_less(had: Option<&str>, word: &str) -> bool {
+pub(super) fn allows_less(had: Option<&str>, word: &str) -> bool {
     match (had.and_then(latitude), latitude(word)) {
         (Some(had), Some(word)) => had < word,
         _ => false,

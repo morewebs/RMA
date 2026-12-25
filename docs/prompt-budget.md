@@ -215,7 +215,9 @@ target: the engine only uses its ref. Old calls that include a label still work.
 
 **Tool results start small.** `agents_harnesses` lists available Apps and
 their worker permissions without fetching model catalogs. Pass a single
-`harness` for that App's model and effort catalog. A worker's first brief
+`harness` for that App's model and effort catalog. A worker runs with the
+permission set for its App in Settings, else with its lead chat's where that
+allows more than the App's default. A worker's first brief
 includes only the shared-workspace constraint and applicable team guidance.
 A final report pushed to the lead is at most 4,000 characters, keeping the
 sender and conclusion, and one cut short ends with the exact call that gives

@@ -246,7 +246,7 @@ export default function AgentsSection() {
                   <div className="pn-row">
                     <div>
                       <div className="pn-name">Worker permissions</div>
-                      <div className="pn-detail">What workers can do without asking. Approval requests appear in the worker’s own chat.</div>
+                      <div className="pn-detail">What workers can do without asking. Approval requests appear in the worker’s own chat. On an App’s default, a worker gets its lead chat’s permission when that allows more.</div>
                     </div>
                   </div>
                 )}

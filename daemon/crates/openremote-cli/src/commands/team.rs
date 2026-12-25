@@ -470,10 +470,12 @@ async fn worker_apps_without_a_chat(
                 entry["permission"] = json!(word);
                 entry["permission_source"] = json!("default");
                 lines.push(format!(
-                    "  permission: workers run with its default (\"{word}\")"
+                    "  permission: workers run with its default (\"{word}\"), or with their lead chat's where that allows more"
                 ));
             }
-            (None, None) => lines.push("  permission: workers run with its default".to_string()),
+            (None, None) => lines.push(
+                "  permission: workers run with its default, or with their lead chat's".to_string(),
+            ),
         }
         listed.push(entry);
     }

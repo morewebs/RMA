@@ -42,6 +42,7 @@ mod connections;
 mod context;
 mod guards;
 mod next_app;
+mod permissions;
 mod reading;
 mod switch_harness;
 mod usage;
@@ -3714,11 +3715,16 @@ impl Supervisor {
             openremote_core::validate_argv_word(mode).map_err(SupervisorError::Conflict)?;
             if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
                 let order = self.order_of(id).await;
-                let _guard = match &order {
-                    Some(order) => Some(order.lock().await),
-                    None => None,
+                let updated = {
+                    let _guard = match &order {
+                        Some(order) => Some(order.lock().await),
+                        None => None,
+                    };
+                    self.store_settings(id, &settings)?
                 };
-                return self.store_settings(id, &settings);
+                // Answering takes the order lock itself.
+                self.allow_after_bypass(id).await;
+                return Ok(updated);
             }
         }
         let session = self.session(id)?;
@@ -4299,6 +4305,63 @@ impl Supervisor {
         }
     }
 
+    /// Whether the user chose Bypass permissions while the App still runs with
+    /// what the chat had before. The App takes it from its next turn on; until
+    /// then it goes on asking for what the user has already allowed. An App
+    /// that runs with Bypass and asks all the same means to ask.
+    async fn bypass_waits(&self, id: &SessionId) -> bool {
+        let bypass = |word: Option<&str>| {
+            word.and_then(permissions::shared_word)
+                == Some(openremote_core::model::PERMISSION_BYPASS)
+        };
+        if !self
+            .session(id)
+            .is_ok_and(|session| bypass(session.permission_mode.as_deref()))
+        {
+            return false;
+        }
+        let Ok(entry) = self.entry(id).await else {
+            return false;
+        };
+        let running = lock_recovering(&entry.process).permission.clone();
+        !bypass(running.as_deref())
+    }
+
+    /// Allow what the chat's App asked before the user chose Bypass
+    /// permissions, so the turn goes on instead of waiting for an answer the
+    /// user has just given.
+    async fn allow_after_bypass(&self, id: &SessionId) {
+        if !self.bypass_waits(id).await {
+            return;
+        }
+        for decision in self.decisions(id) {
+            if decision.state == DecisionState::Pending {
+                self.allow_one_after_bypass(id, &decision.id).await;
+            }
+        }
+    }
+
+    async fn allow_one_after_bypass(&self, id: &SessionId, decision: &DecisionId) {
+        // The choice may have been taken back since.
+        if !self.bypass_waits(id).await {
+            return;
+        }
+        let Some(yes) = self
+            .decision(decision)
+            .ok()
+            .as_ref()
+            .and_then(guards::one_time_yes)
+        else {
+            return;
+        };
+        if let Err(err) = self
+            .answer_decision(decision, DecisionReply::Choice(yes))
+            .await
+        {
+            eprintln!("session {id}: could not allow a request after Bypass: {err}");
+        }
+    }
+
     /// Close a request nobody can answer any more. The last one a chat waited
     /// on lets it go on. The caller holds the chat's order lock.
     fn close_request(&self, id: &SessionId, harness_ref: &str) -> Result<(), SupervisorError> {
@@ -4669,10 +4732,17 @@ impl Supervisor {
             lock_recovering(&entry.process).permission = session.permission_mode;
             return Ok(());
         }
+        // As in `start_again`: a fork, or a chat that moved, has not reached
+        // this App yet. What the App named at its start holds nothing, and it
+        // refuses to go back to it. The next message carries the chat so far.
+        let starts_fresh = session.carry_transcript.is_some();
+        if starts_fresh {
+            self.ledger.started_over(id);
+        }
         let conversation = session
             .harness_session_ref
             .clone()
-            .filter(|_| session.next_turn > 0);
+            .filter(|_| session.next_turn > 0 && !starts_fresh);
         let (backend, opts, grant) =
             self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
@@ -5852,6 +5922,7 @@ impl Supervisor {
                     answer: None,
                 };
                 let blocking = decision.blocks_turn();
+                let decision_id = decision.id;
                 let mut events = vec![EventPayload::DecisionRequested { decision }];
                 if blocking {
                     events.push(EventPayload::SessionStatusChanged {
@@ -5860,6 +5931,14 @@ impl Supervisor {
                     });
                 }
                 self.emit_all(id, events)?;
+                // Its own task: the pump holds the order lock an answer takes.
+                if self.bypass_waits(id).await {
+                    let supervisor = Arc::clone(self);
+                    let id = *id;
+                    tokio::spawn(async move {
+                        supervisor.allow_one_after_bypass(&id, &decision_id).await;
+                    });
+                }
             }
             DriverEvent::DecisionClosed { harness_ref } => {
                 self.close_request(id, &harness_ref)?;
