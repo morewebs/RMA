@@ -71,6 +71,29 @@ export function addressLabel(address) {
   return match ? match[1] : text
 }
 
+// Whether the page comes back to a server on the computer that runs the App,
+// where a browser on another one ends on a page that can't open.
+export function returnsToItsComputer(address) {
+  try {
+    return LOOPBACK.test(new URL(new URL(address).searchParams.get('redirect_uri')).hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * What the person has to paste, if anything: a `code`, the `redirect` address
+ * when the page does not return by itself, or the `address` it ended on. That
+ * last one is for an App that waits for its page on its own computer: in a
+ * browser there the page returns by itself, and in any other it can't open.
+ */
+export function pasteAsked(words, { address, pastesAddress, browserHere, codeExpected }) {
+  if (pastesAddress && !browserHere && address) return 'address'
+  if (words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))) return 'redirect'
+  if (words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line))) return 'code'
+  return codeExpected && !pastesAddress && address ? 'code' : null
+}
+
 // The whole reading: the address, the aside, and every line as it came.
 export function readSignInWords(lines) {
   const words = Array.isArray(lines) ? lines.filter((line) => typeof line === 'string') : []

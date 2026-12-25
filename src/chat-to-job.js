@@ -47,10 +47,13 @@ export function firstTask(items) {
 /// The editor asks for it again as the person works, so the sentence cannot
 /// go stale: a time already picked takes its clause away, a webhook never
 /// needed one, and a project chosen by hand stops being asked for.
-export function jobSourceLine({ shortened = false, needsProject = false, when = 'schedule', timed = false } = {}) {
-  const head = shortened
+export function jobSourceLine({ shortened = false, accountLeftOut = false, needsProject = false, when = 'schedule', timed = false } = {}) {
+  const filled = shortened
     ? 'Filled from this chat, with the first task shortened.'
     : 'Filled from this chat.'
+  const head = accountLeftOut
+    ? `${filled} Its App account was left out, because it belongs to another machine.`
+    : filled
   const asks = []
   if (when === 'schedule' && !timed) asks.push('pick when it should run')
   if (needsProject) asks.push('choose a project')
@@ -67,6 +70,7 @@ export function jobSourceLine({ shortened = false, needsProject = false, when = 
 const FIELD_ORDER = [
   ['name', 'name'],
   ['harness', 'harness'],
+  ['account', 'app_account_id'],
   ['model', 'model'],
   ['permission', 'permission_mode'],
   ['project', 'workspace'],
@@ -121,6 +125,10 @@ export function planJob(chat, context = {}) {
       ? thisMachine
       : null
 
+  // An account belongs to the machine that holds it.
+  const account = chat.appAccountId ?? null
+  const accountStays = account !== null && machine !== null && machine === (chat.executor ?? thisMachine)
+
   // A permission only means something while the App still offers it.
   const permission = carriedPermissionWord(harnessRow.permission_modes, chat.permissionMode)
 
@@ -135,6 +143,8 @@ export function planJob(chat, context = {}) {
     shortened,
     name: (chat.title ?? '').trim() || titleFrom(task),
     harness: chat.harness,
+    app_account_id: accountStays ? account : null,
+    accountLeftOut: account !== null && !accountStays,
     model: chat.model || null,
     permission_mode: permission,
     workspace,
@@ -153,7 +163,7 @@ export function planJob(chat, context = {}) {
     draft,
     filled,
     shortened,
-    line: jobSourceLine({ shortened, needsProject }),
+    line: jobSourceLine({ shortened, accountLeftOut: draft.accountLeftOut, needsProject }),
   }
 }
 

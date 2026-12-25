@@ -23,8 +23,8 @@ import './automations.css'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { pickable } from './harness-manager.js'
-import { pickedAccountId } from './app-accounts.js'
-import { useSavedAccountChoice } from './use-app-accounts.js'
+import { BORROWED_MODELS, accountModels, accountSupport, pickedAccountId } from './app-accounts.js'
+import { useDeviceCapabilities, useSavedAccountChoice } from './use-app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import MotionFold from './MotionFold.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -134,7 +134,24 @@ export default function AutomationForm({ rule, onClose }) {
   const [error, setError] = useState(null)
   const [managingModels, setManagingModels] = useState(false)
 
+  // Accounts live on the machine the rule runs on.
+  const ruleMachine = (machines ?? []).find((m) => m.machine?.id === machineId)
+  const ruleDevice = machineId && !ruleMachine?.machine.this_machine ? machineId : null
+  const ruleCaps = useDeviceCapabilities({ capabilities, capabilitiesFor, deviceId: ruleDevice })
+  const listsAccounts = accountSupport(ruleCaps?.harnesses?.find((app) => app.id === harness)).models
+  const accountDevice = accountId ? ruleDevice : null
+  const accountChoice = useSavedAccountChoice({
+    apiFor, capabilities, capabilitiesFor,
+    deviceId: ruleDevice,
+    appId: harness,
+    savedId: accountId,
+    planHere: hasTauri && !isMobile && !ruleDevice,
+  })
+  const accountPlan = accountChoice?.selected.plan === true
+
   const [models, setModels] = useState([])
+  // The list is the existing sign-in's, because the account has none.
+  const [borrowedModels, setBorrowedModels] = useState(false)
   const [modelsPending, setModelsPending] = useState(Boolean(harness))
   // An unreachable daemon must not read as "this harness has no models".
   const [modelsUnavailable, setModelsUnavailable] = useState(false)
@@ -142,6 +159,7 @@ export default function AutomationForm({ rule, onClose }) {
   // belong to the rule, so the first run of this effect keeps them: only a
   // switch the person makes asks harness-carry.js what can come along.
   const harnessAtOpen = useRef(harness)
+  const accountAtOpen = useRef(accountId)
   // A model the switch dropped, held until the new catalog answers: a person
   // who picked Opus should not lose it because the list was still in flight.
   const pendingCarry = useRef(null)
@@ -161,19 +179,34 @@ export default function AutomationForm({ rule, onClose }) {
       setPermission(kept.permission)
       pendingCarry.current = dropped.includes('model') ? model : null
       harnessAtOpen.current = harness
+      accountAtOpen.current = accountId
+    } else if (accountId !== accountAtOpen.current) {
+      // A model belongs to the sign-in whose list it was picked from.
+      pendingCarry.current = model
+      setModel(null)
+      setEffort(null)
+      accountAtOpen.current = accountId
     }
+    setBorrowedModels(false)
     if (!harness) {
       setModels([])
       return
     }
-    modelsFor(harness)
-      .then((list) => {
+    accountModels({
+      accountId,
+      support: { models: listsAccounts },
+      plan: accountPlan,
+      own: () => apiFor(ruleDevice).appAccountModels(harness, accountId),
+      existing: () => modelsFor(harness, accountDevice),
+    })
+      .then(({ models: list, borrowed }) => {
         if (cancelled) return
-        setModels(list ?? [])
+        setModels(list)
+        setBorrowedModels(borrowed)
         setModelsPending(false)
         // The catalog arrived: a model the setup change had to drop comes
         // back if this harness carries the same row.
-        const back = restoreFromCatalog(pendingCarry.current, list ?? [])
+        const back = borrowed ? null : restoreFromCatalog(pendingCarry.current, list)
         if (back) {
           pendingCarry.current = null
           setModel(back)
@@ -192,7 +225,7 @@ export default function AutomationForm({ rule, onClose }) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [harness])
+  }, [harness, accountId, accountDevice, accountPlan, listsAccounts])
 
   // The fields as they were when the form opened, taken once on the first
   // render. `dirty` is then a comparison, not a flag each setter has to
@@ -229,7 +262,7 @@ export default function AutomationForm({ rule, onClose }) {
   // model offers tiers, and a saved word the model no longer carries is
   // neither shown nor saved.
   const currentModel =
-    (model ? findModel(models, model) : models.find((m) => m.is_default)) ?? null
+    (model ? findModel(models, model) : borrowedModels ? null : models.find((m) => m.is_default)) ?? null
   const efforts = currentModel?.reasoning_efforts ?? []
   const modelName = model ? modelDisplayName(models, model, harness) : 'App default'
   const maker = modelMaker(harness, currentModel?.model, currentModel?.resolved_model)
@@ -245,16 +278,6 @@ export default function AutomationForm({ rule, onClose }) {
     ? CADENCES
     : [...CADENCES, { id: cadence, name: `Every ${cadence} minutes` }]
   const currentMachine = online.find((m) => m.machine.id === machineId)
-  // Accounts live on the machine the rule runs on.
-  const ruleMachine = (machines ?? []).find((m) => m.machine?.id === machineId)
-  const ruleDevice = machineId && !ruleMachine?.machine.this_machine ? machineId : null
-  const accountChoice = useSavedAccountChoice({
-    apiFor, capabilities, capabilitiesFor,
-    deviceId: ruleDevice,
-    appId: harness,
-    savedId: accountId,
-    planHere: hasTauri && !isMobile && !ruleDevice,
-  })
   // What the picker shows for the current choice: the online machine's own
   // name, or the saved machine's words when it is asleep or gone (never an id),
   // or nothing when there is no machine at all.
@@ -301,6 +324,7 @@ export default function AutomationForm({ rule, onClose }) {
     harness &&
     machineId &&
     !machineGone &&
+    !accountChoice?.lost &&
     (kind !== 'schedule' || cadence !== 'daily' || validTime) &&
     (kind !== 'schedule' || cadence !== 'once' || validOnce)
 
@@ -352,6 +376,7 @@ export default function AutomationForm({ rule, onClose }) {
     : !workspace.trim() ? 'Choose a project.'
     : !harness ? 'Choose an App.'
     : machineGone || !machineId ? 'Choose a machine.'
+    : accountChoice?.lost ? 'Choose an App account.'
     : cadence === 'once' ? 'Choose a future date and time.' : 'Choose a valid time.'
 
   return (
@@ -386,6 +411,7 @@ export default function AutomationForm({ rule, onClose }) {
             <p className="af-when-note">
               {jobSourceLine({
                 shortened: rule?.shortened === true,
+                accountLeftOut: rule?.accountLeftOut === true,
                 needsProject: !workspace.trim() && (projects ?? []).length > 0,
                 when: kind,
                 timed: Boolean(time.trim()),
@@ -595,7 +621,8 @@ export default function AutomationForm({ rule, onClose }) {
                       label="Model"
                       searchPlaceholder="Search models"
                       compact
-                      items={[{ id: '', name: 'App default' }, ...models.map((m) => ({
+                      note={modelsPending ? 'Loading models…' : borrowedModels ? BORROWED_MODELS : null}
+                      items={[{ id: '', name: 'App default' }, ...(modelsPending ? [] : models).map((m) => ({
                         id: m.model,
                         name: prettyModelName(m.display_name ?? m.model, harness),
                         resolved_model: m.resolved_model,
@@ -605,7 +632,7 @@ export default function AutomationForm({ rule, onClose }) {
                       onChoose={(id) => {
                         setModel(id || null)
                         if (id !== (model ?? '')) {
-                          const next = id ? findModel(models, id) : models.find((m) => m.is_default)
+                          const next = id ? findModel(models, id) : borrowedModels ? null : models.find((m) => m.is_default)
                           setEffort(chosenEffort(effort, next?.reasoning_efforts) ?? null)
                         }
                         setPicker(null)
@@ -652,7 +679,8 @@ export default function AutomationForm({ rule, onClose }) {
                     groups={null}
                     selectedId={machineId ?? ''}
                     onChoose={(id) => {
-                      if (id !== machineId) setAccountId(null)
+                      // An account stays the choice: where the new machine does
+                      // not have it, the form says so and asks for another.
                       setMachineId(id)
                       setPicker(null)
                     }}
@@ -707,7 +735,9 @@ export default function AutomationForm({ rule, onClose }) {
                       <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
                       <CaretDown size={12} aria-hidden="true" />
                     </button>
-                    {accountChoice.problem && <p className="af-when-note" role="status">{accountChoice.problem}</p>}
+                    {(accountChoice.problem || accountId || rule?.app_account_id) && (
+                      <p className="af-when-note af-account-note" role="status">{accountChoice.problem}</p>
+                    )}
                   </div>
                 </div>
               )}

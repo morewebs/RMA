@@ -323,6 +323,7 @@ export default function CommandPalette({
         reviewChat && hasFileChanges(reviewChat.timeline) ? 'changes' : '',
         markdownChat && (markdownChat.timeline ?? []).length > 0 ? 'items' : '',
         reviewChat?.id ?? '',
+        reviewChat?.appAccountId ?? '',
         markdownChat?.id ?? '',
       ].join('|'),
     }
@@ -356,6 +357,7 @@ export default function CommandPalette({
         setupRecord.permissionMode ?? setupRecord.permission_mode,
         setupRecord.workspace,
         setupRecord.executor,
+        setupRecord.appAccountId ?? setupRecord.app_account_id,
       ].join('|')
     : ''
   const rowSetup = useMemo(
@@ -634,7 +636,11 @@ export default function CommandPalette({
             name: 'Save this setup as a preset',
             sub: presetPlan.suggestedName,
             icon: <BookmarkSimple size={15} />,
-            run: { savePreset: presetPlan.preset },
+            run: {
+              savePreset: presetPlan.leftOut.includes('account')
+                ? { ...presetPlan.preset, accountLeftOut: true }
+                : presetPlan.preset,
+            },
           },
         ]
       : []

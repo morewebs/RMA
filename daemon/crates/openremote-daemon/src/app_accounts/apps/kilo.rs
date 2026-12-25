@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use openremote_acp::KILO_ACCOUNT_PROVIDER as PROVIDER;
+use openremote_acp::kilo_account_provider;
 use openremote_core::fsx::write_private;
 use openremote_core::model::AccountKeyExtra;
 use openremote_harness::{AccountLaunch, ModelDescriptor};
@@ -57,7 +57,7 @@ pub(super) struct Kilo;
 
 /// The settings that hold an account to its key. Kilo reads them after every
 /// file, and fills the key in itself, so it is not in them.
-fn settings(organization: bool) -> Value {
+fn settings(provider: &str, organization: bool) -> Value {
     let mut options = json!({
         "baseURL": SERVICE,
         "apiKey": format!("{{env:{KEY}}}"),
@@ -67,11 +67,11 @@ fn settings(organization: bool) -> Value {
             json!({"X-KiloCode-OrganizationId": format!("{{env:{ORGANIZATION}}}")});
     }
     json!({
-        "enabled_providers": [PROVIDER],
+        "enabled_providers": [provider],
         "disabled_providers": ["kilo"],
-        "model": format!("{PROVIDER}/{START}"),
-        "small_model": format!("{PROVIDER}/{START_SMALL}"),
-        "provider": {PROVIDER: {
+        "model": format!("{provider}/{START}"),
+        "small_model": format!("{provider}/{START_SMALL}"),
+        "provider": {provider: {
             "name": "Kilo Gateway",
             "npm": "@ai-sdk/openai-compatible",
             "options": options,
@@ -183,7 +183,7 @@ fn cost(pricing: &Value) -> Option<Value> {
 }
 
 /// The service's models as a settings file, or `None` when it named none.
-fn catalogue(answer: &[u8]) -> Option<Value> {
+fn catalogue(provider: &str, answer: &[u8]) -> Option<Value> {
     let answer = serde_json::from_slice::<Value>(answer).ok()?;
     let models = answer["data"]
         .as_array()?
@@ -194,7 +194,7 @@ fn catalogue(answer: &[u8]) -> Option<Value> {
         json!({
             // Kilo adds this line to a file that has none.
             "$schema": "https://app.kilo.ai/config.json",
-            "provider": {PROVIDER: {"models": models}},
+            "provider": {provider: {"models": models}},
         })
     })
 }
@@ -212,16 +212,16 @@ async fn refresh(home: &Path) {
     let Some((200, answer)) = web::get(MODELS_URL, None, MAX_MODELS_BYTES).await else {
         return;
     };
-    if let Some(models) = catalogue(&answer) {
+    if let Some(models) = catalogue(&kilo_account_provider(home), &answer) {
         let _ = write_private(&file, models.to_string().as_bytes());
     }
 }
 
 /// The account's models under the names the existing sign-in has for them,
 /// which the driver turns back.
-fn listed(models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
+fn listed(provider: &str, models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
     let ours = |mut row: ModelDescriptor| {
-        let name = row.model.strip_prefix(PROVIDER)?.strip_prefix('/')?;
+        let name = row.model.strip_prefix(provider)?.strip_prefix('/')?;
         row.model = format!("{}/{name}", crate::kilo::ID);
         row.detail = Some(crate::kilo::ID.into());
         Some(row)
@@ -277,13 +277,17 @@ impl AccountApp for Kilo {
         write_private(&database, b"").map_err(|_| "Couldn't prepare the Kilo Code account.".into())
     }
 
+    fn brought(&self) -> &[&str] {
+        &["rma-models.json"]
+    }
+
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let organization = key.as_ref().and_then(|key| key.extra.clone());
         let mut env: Vec<(String, String)> = vec![
             ("KILO_CONFIG".into(), worded(&home.join(CATALOGUE))?),
             (
                 "KILO_CONFIG_CONTENT".into(),
-                settings(organization.is_some()).to_string(),
+                settings(&kilo_account_provider(home), organization.is_some()).to_string(),
             ),
             ("KILO_DB".into(), worded(&home.join(DATABASE))?),
             // Kilo reads this in place of the logins saved on the machine.
@@ -350,7 +354,7 @@ impl AccountApp for Kilo {
             let models = crate::kilo::listed_by(command)
                 .await
                 .map_err(|_| "Kilo Code didn't list its models.")?;
-            Ok(listed(models))
+            Ok(listed(&kilo_account_provider(&launch.home), models))
         }))
     }
 }
@@ -406,28 +410,32 @@ mod tests {
     #[test]
     fn only_the_accounts_provider_is_left_on() {
         let dir = tempfile::tempdir().unwrap();
-        let launch = |organization| {
+        let on = |account: &str, organization| {
             let key = typed("made-up-key", organization);
-            Kilo.launch(dir.path(), Some(key)).unwrap()
+            Kilo.launch(&dir.path().join(account), Some(key)).unwrap()
         };
+        let launch = |organization| on("one", organization);
         let settings = |launch: &AccountLaunch| -> Value {
             serde_json::from_str(&named(launch, "KILO_CONFIG_CONTENT").unwrap()).unwrap()
         };
         let alone = launch(None);
         let held = settings(&alone);
-        assert_eq!(held["enabled_providers"], json!(["rma-kilo"]));
+        assert_eq!(held["enabled_providers"], json!(["rma-kilo-one"]));
         assert_eq!(held["disabled_providers"], json!(["kilo"]));
-        assert_eq!(held["model"], "rma-kilo/kilo-auto/free");
-        let provider = &held["provider"]["rma-kilo"];
+        assert_eq!(held["model"], "rma-kilo-one/kilo-auto/free");
+        let provider = &held["provider"]["rma-kilo-one"];
         assert_eq!(provider["options"]["apiKey"], "{env:KILO_API_KEY}");
         assert_eq!(provider["options"]["baseURL"], SERVICE);
         assert!(provider["options"]["headers"].is_null());
         assert!(provider["models"]["kilo-auto/free"].is_object());
+        // A project that says something about a provider can't mean this one.
+        let another = settings(&on("two", None));
+        assert!(another["provider"]["rma-kilo-one"].is_null());
 
         let team = launch(Some("team-1"));
         assert_eq!(named(&team, "KILO_ORG_ID").unwrap(), "team-1");
         assert_eq!(
-            settings(&team)["provider"]["rma-kilo"]["options"]["headers"],
+            settings(&team)["provider"]["rma-kilo-one"]["options"]["headers"],
             json!({"X-KiloCode-OrganizationId": "{env:KILO_ORG_ID}"})
         );
     }
@@ -472,8 +480,8 @@ mod tests {
             {"id": "vendor/{env:HOME}", "context_length": 100},
             {"id": "vendor/no-size"},
         ]});
-        let file = catalogue(answer.to_string().as_bytes()).unwrap();
-        let models = file["provider"]["rma-kilo"]["models"].as_object().unwrap();
+        let file = catalogue("ours", answer.to_string().as_bytes()).unwrap();
+        let models = file["provider"]["ours"]["models"].as_object().unwrap();
         assert_eq!(models.len(), 2);
         let model = &models["vendor/model"];
         assert_eq!(model["name"], "Vendor: Model");
@@ -489,8 +497,8 @@ mod tests {
         assert_eq!(router["limit"]["output"], 21);
         assert!(router["cost"].is_null());
 
-        assert_eq!(catalogue(b"{\"data\": []}"), None);
-        assert_eq!(catalogue(b"not json"), None);
+        assert_eq!(catalogue("ours", b"{\"data\": []}"), None);
+        assert_eq!(catalogue("ours", b"not json"), None);
     }
 
     #[test]
@@ -501,10 +509,10 @@ mod tests {
             resolved_model: None,
             reasoning_efforts: vec!["low".into()],
             is_default: false,
-            detail: Some("rma-kilo".into()),
+            detail: Some("ours".into()),
             note: None,
         };
-        let models = listed(vec![row("rma-kilo/vendor/model"), row("other/model")]);
+        let models = listed("ours", vec![row("ours/vendor/model"), row("other/model")]);
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].model, "kilo/vendor/model");
         assert_eq!(models[0].detail.as_deref(), Some("kilo"));

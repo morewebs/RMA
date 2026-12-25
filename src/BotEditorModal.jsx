@@ -68,7 +68,7 @@ import {
 } from './bots.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
-import { pickedAccountId } from './app-accounts.js'
+import { BORROWED_MODELS, accountModels, accountSupport, pickedAccountId } from './app-accounts.js'
 import { useSavedAccountChoice } from './use-app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -215,23 +215,31 @@ export default function BotEditorModal({
   useDialog(panelRef, onClose, { open, esc: !picker })
 
   const appId = draft?.config.harness_id
-  useEffect(() => {
-    if (!open || !appId || !modelsFor) return
-    let cancelled = false
-    const settle = (models) => {
-      if (!cancelled) setCatalog({ appId, models })
-    }
-    modelsFor(appId).then((models) => settle(models ?? []), () => settle([]))
-    return () => { cancelled = true }
-  }, [open, appId, modelsFor, connectionState])
-
   // A bot on another framework runs no App, so it has no App account.
+  const accountId = draft?.config.backend ? null : draft?.config.app_account_id ?? null
   const accountChoice = useSavedAccountChoice({
     apiFor, capabilities,
     appId: open && !draft?.config.backend ? appId : null,
-    savedId: draft?.config.app_account_id ?? null,
+    savedId: accountId,
     planHere: hasTauri && !isMobile,
   })
+  const accountPlan = accountChoice?.selected.plan === true
+  const listsAccounts = accountSupport(capabilities?.harnesses?.find((app) => app.id === appId)).models
+  useEffect(() => {
+    if (!open || !appId || !modelsFor) return
+    let cancelled = false
+    const settle = ({ models, borrowed }) => {
+      if (!cancelled) setCatalog({ appId, accountId, models, borrowed })
+    }
+    accountModels({
+      accountId,
+      support: { models: listsAccounts },
+      plan: accountPlan,
+      own: () => apiFor(null).appAccountModels(appId, accountId),
+      existing: () => modelsFor(appId),
+    }).then(settle, () => settle({ models: [], borrowed: false }))
+    return () => { cancelled = true }
+  }, [open, appId, accountId, accountPlan, listsAccounts, modelsFor, apiFor, connectionState])
 
   const snapshots = useMemo(() => listMemorySnapshots(draft?.memory_history), [draft?.memory_history])
   const appChoices = useMemo(() => {
@@ -282,7 +290,8 @@ export default function BotEditorModal({
     JSON.stringify(draft) === JSON.stringify(initialBot)
   const chosenFace = botFace(draft.config.id, draft.config.avatar)
   const draftAppName = harnessLabel(draft.config.harness_id, harnesses) || draft.config.harness_id
-  const models = catalog?.appId === appId ? catalog.models : []
+  const listed = catalog?.appId === appId && catalog.accountId === accountId ? catalog : null
+  const models = listed?.models ?? []
   const selectedModel = findModel(models, draft.config.model)?.model ?? draft.config.model ?? ''
   const draftModelName = modelDisplayName(models, draft.config.model, appId) ?? 'App default'
   const scheduleValues = BOT_SCHEDULE_FIELDS.map(([field]) => draft.config[field])
@@ -518,6 +527,13 @@ export default function BotEditorModal({
     if (!handleRes.ok) {
       setTab('soul')
       setError(handleRes.error)
+      return
+    }
+
+    if (accountChoice?.lost) {
+      setTab('soul')
+      setOptionsOpen(true)
+      setError('Choose an App account for this bot.')
       return
     }
 
@@ -881,7 +897,9 @@ export default function BotEditorModal({
                       <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
                       <CaretDown size={12} aria-hidden="true" />
                     </button>
-                    {accountChoice.problem && <p className="bt-section-hint" role="status">{accountChoice.problem}</p>}
+                    {(accountChoice.problem || accountId || initialBot?.config.app_account_id) && (
+                      <p className="bt-section-hint bt-account-note" role="status">{accountChoice.problem}</p>
+                    )}
                   </div>}
                 </div>
               ) : (
@@ -2038,7 +2056,9 @@ export default function BotEditorModal({
             anchor={anchorFor(accountBtnRef)}
             opener={accountBtnRef.current}
             onChoose={(id) => {
-              updateConfig({ app_account_id: pickedAccountId(id) })
+              const next = pickedAccountId(id)
+              // A model belongs to the sign-in whose list it was picked from.
+              if (next !== accountId) updateConfig({ app_account_id: next, model: null, effort: null })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -2051,9 +2071,10 @@ export default function BotEditorModal({
             searchPlaceholder="Search models"
             compact
             hideSearch={!models.length}
-            note={modelsFor && catalog?.appId !== appId
+            note={modelsFor && !listed
               ? 'Loading models…'
-              : !models.length ? 'No model list is available for this App.' : null}
+              : !models.length ? 'No model list is available for this App.'
+                : listed.borrowed ? BORROWED_MODELS : null}
             items={[{ id: '', name: 'App default' }, ...models.map((model) => ({
               id: model.model,
               name: prettyModelName(model.display_name ?? model.model, appId),

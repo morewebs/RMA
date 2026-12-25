@@ -30,6 +30,8 @@ test('catalog updates preserve a usable selection, then prefer the App default',
   assert.equal(selectCatalogModel(catalog, 'stale'), 'default')
   assert.equal(selectCatalogModel([catalog[0]], null), 'first')
   assert.equal(selectCatalogModel([], 'typed-model'), 'typed-model')
+  assert.equal(selectCatalogModel(catalog, null, { foreign: true }), null, 'the list of another sign-in chooses nothing')
+  assert.equal(selectCatalogModel(catalog, 'stale', { foreign: true }), 'stale')
 })
 
 test('Kilo leaves model choice with the App when the catalog has no default', () => {

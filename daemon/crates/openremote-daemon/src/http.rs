@@ -223,7 +223,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (216)
+    // Machine tier (217)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -246,6 +246,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/harnesses/{id}/accounts", Tier::Machine),
     ("PATCH", "/harnesses/{id}/accounts/{account}", Tier::Machine),
     ("POST", "/harnesses/{id}/accounts/order", Tier::Machine),
+    (
+        "GET",
+        "/harnesses/{id}/accounts/{account}/models",
+        Tier::Machine,
+    ),
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/remove",
@@ -1553,7 +1558,7 @@ async fn sign_in_input(
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
-    match app.supervisor.feed_sign_in(&id, &body.text) {
+    match app.supervisor.feed_sign_in(&id, &body.text).await {
         Ok(()) => {
             let receipt = Receipt {
                 request_id: body.request_id,
@@ -1723,9 +1728,12 @@ struct CreateAppAccountBody {
 async fn create_app_account(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<CreateAppAccountBody>,
 ) -> Response {
     app_account_mutation(&app, body.request_id, || {
+        app.supervisor
+            .account_name_free(&id, None, Some(&body.label), peer.is_some())?;
         app.supervisor.create_app_account(&id, &body.label)
     })
 }
@@ -1744,6 +1752,10 @@ async fn update_app_account(
     peer: Option<Extension<PeerRequest>>,
     Json(body): Json<UpdateAppAccountBody>,
 ) -> Response {
+    let name_free = || {
+        app.supervisor
+            .account_name_free(&id, Some(&account), body.label.as_deref(), peer.is_some())
+    };
     if id == "codex" && app.supervisor.is_plan_account(&account) {
         if peer.is_some() {
             return error(StatusCode::NOT_FOUND, "App account does not exist.");
@@ -1751,6 +1763,9 @@ async fn update_app_account(
         if body.disconnect {
             if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
                 return receipt_response(&receipt);
+            }
+            if let Err(err) = name_free() {
+                return supervisor_error(err);
             }
             let result = app
                 .supervisor
@@ -1766,6 +1781,9 @@ async fn update_app_account(
         if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
             return receipt_response(&receipt);
         }
+        if let Err(err) = name_free() {
+            return supervisor_error(err);
+        }
         let result = app
             .supervisor
             .disconnect_app_account(&id, &account, body.label.as_deref())
@@ -1773,6 +1791,7 @@ async fn update_app_account(
         return app_account_mutation(&app, body.request_id, || result);
     }
     app_account_mutation(&app, body.request_id, || {
+        name_free()?;
         app.supervisor
             .rename_app_account(&id, &account, body.label.as_deref())
     })
@@ -1822,13 +1841,13 @@ async fn remove_app_account(
     app_account_mutation(&app, body.request_id, || result)
 }
 
-/// The models of one account. Another device reads the App's own list.
+/// The models of one account. A ChatGPT plan is this computer's alone.
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    if peer.is_some() {
+    if peer.is_some() && app.supervisor.is_plan_account(&account) {
         return error(StatusCode::NOT_FOUND, "App account does not exist.");
     }
     match app.supervisor.account_models(&id, &account).await {
@@ -1907,18 +1926,23 @@ struct AccountInputBody {
     line: String,
 }
 
-/// Hands a pasted code to the App's login prompt. The receipt only says that
-/// a line was delivered.
+/// Hands a pasted code to the App's login, or the address its page ended on.
+/// The receipt only says that a line was delivered.
 async fn app_account_sign_in_input(
     State(app): State<Arc<App>>,
     AxumPath((id, account, run)): AxumPath<(String, String, String)>,
     peer: Option<Extension<PeerRequest>>,
     Json(body): Json<AccountInputBody>,
 ) -> Response {
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let fed = app
+        .supervisor
+        .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
+        .await;
     app_account_mutation(&app, body.request_id, || {
-        app.supervisor
-            .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
-            .map(|()| json!({ "delivered": true }))
+        fed.map(|()| json!({ "delivered": true }))
     })
 }
 

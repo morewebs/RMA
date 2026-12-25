@@ -11,6 +11,7 @@
 //! Permissions and questions are answered with OpenCode's own words
 //! (`once | always | reject`; question answers as selected labels).
 
+pub mod account;
 pub mod catalog;
 pub mod commands;
 mod connection;

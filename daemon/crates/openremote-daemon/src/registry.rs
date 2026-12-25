@@ -553,6 +553,9 @@ impl Backend {
     }
 }
 
+/// The answer for an App that is not installed, or that has no accounts.
+pub(crate) const NO_ACCOUNTS_HERE: &str = "This App can't use added accounts on this machine.";
+
 struct RegistryEntry {
     harness: Harness,
     backend: Option<Backend>,
@@ -591,7 +594,12 @@ pub struct HarnessRegistry {
 /// Whether the row is an ACP App of the person's own, which has no accounts,
 /// under whatever ID they gave it.
 fn added_by_hand(entry: &RegistryEntry) -> bool {
-    matches!(&entry.backend, Some(Backend::Acp(acp)) if !acp.config.is_known_app())
+    entry.backend.as_ref().is_some_and(is_own_acp)
+}
+
+/// Whether it runs an ACP App of the person's own.
+pub(crate) fn is_own_acp(backend: &Backend) -> bool {
+    matches!(backend, Backend::Acp(acp) if !acp.config.is_known_app())
 }
 
 /// What each built-in driver actually reads. Fast is the version's fact;
@@ -1131,19 +1139,14 @@ impl HarnessRegistry {
 
     /// Whether the App can have added accounts here, or the reason to give.
     pub(crate) fn may_have_accounts(&self, app: &dyn AccountApp) -> Result<(), String> {
-        let unavailable = "managed accounts are unavailable for this App on this machine";
         let harness = self
             .entries
             .iter()
             .filter(|entry| !added_by_hand(entry))
             .map(|entry| &entry.harness)
             .find(|harness| harness.id == app.id() && harness.available)
-            .ok_or(unavailable)?;
-        match self.no_accounts(app, harness) {
-            Some(_) if app.id() == "codex" => Err(unavailable.into()),
-            Some(reason) => Err(reason),
-            None => Ok(()),
-        }
+            .ok_or(NO_ACCOUNTS_HERE)?;
+        self.no_accounts(app, harness).map_or(Ok(()), Err)
     }
 
     pub(crate) fn checks(&self) -> &Checks {
@@ -1945,6 +1948,6 @@ mod tests {
         // Codex answers for itself, not by its version.
         let (codex, answer) = row("codex", "9.9.9");
         assert!(!codex.app_accounts.unwrap().supported);
-        assert!(answer.unwrap().is_err());
+        assert!(answer.unwrap().unwrap_err().contains("Update Codex"));
     }
 }

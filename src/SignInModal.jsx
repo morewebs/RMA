@@ -4,12 +4,12 @@ import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
-import { addressLabel, appDeviceCode, readCodexSignIn, readSignInWords } from './signin-words.js'
+import { addressLabel, appDeviceCode, pasteAsked, readCodexSignIn, readSignInWords, returnsToItsComputer } from './signin-words.js'
 import { harnessName } from './harness-names.js'
 import { CHATGPT_SIGNIN_HARNESSES } from './harness-manager.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
-import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn } from './app-accounts.js'
+import { CHATGPT_PLAN, accountFieldError, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn, savedKeyWords, signInNotes } from './app-accounts.js'
 import { AccountEditor, ChatGPTUsageLink } from './AppAccounts.jsx'
 import { openAppSignInPage } from './app-signin.js'
 import { hasTauri, isMobile, openExternal, webLink } from './platform.js'
@@ -51,7 +51,7 @@ function SignInFlow(props) {
       here={keysStayHere({ web: props.web, phone: isMobile, deviceId: props.deviceId, thisDevice })} />
   }
   if (props.accountId && !agreed && props.authKind !== CHATGPT_PLAN) {
-    const notes = signInNotes(support, props.newAccount)
+    const notes = signInNotes(support, props)
     if (notes.length) return <SignInNotice {...props} notes={notes} onContinue={() => setAgreed(true)} />
   }
   const pinnedPlan = props.authKind === CHATGPT_PLAN
@@ -97,16 +97,6 @@ function SignInHeader({ harnessId, title, titleId, description, descriptionId, a
   </header>
 }
 
-/** What the person should know before an added account signs in. */
-function signInNotes(support, newAccount) {
-  return [
-    support.caution,
-    !newAccount && !support.identityChecked
-      ? 'RMA can’t check that this is the same account. Sign in to the one its chats have been using.'
-      : null,
-  ].filter(Boolean)
-}
-
 function SignInPanel({ harnessId, title, description, accountLabel, machineName, onDone, onSubmit, footer, children }) {
   const titleId = useId()
   const descriptionId = useId()
@@ -143,12 +133,12 @@ function SignInNotice({ harnessId, accountLabel, machineName, notes, onContinue,
 
 // The key goes straight to the machine that keeps it. It lives in this form
 // only until it is saved.
-function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, deviceId = null, newAccount, support, here, onDone }) {
+function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, deviceId = null, newAccount, identityKnown, support, here, onDone }) {
   const { apiFor } = useConsole()
   const [key, setKey] = useState('')
   const [extra, setExtra] = useState('')
   const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [saved, setSaved] = useState(null)
   const [error, setError] = useState(null)
   const name = harnessName(harnessId)
   const form = support.key
@@ -159,12 +149,12 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
     setBusy(true)
     setError(null)
     try {
-      await apiFor(deviceId).saveAppAccountKey(harnessId, accountId, { key: key.trim(), extra: extra.trim() || null })
+      const answer = await apiFor(deviceId).saveAppAccountKey(harnessId, accountId, { key: key.trim(), extra: extra.trim() || null })
       setKey('')
       setExtra('')
-      setSaved(true)
+      setSaved(savedKeyWords(name, support, answer?.result ?? answer))
     } catch (err) {
-      setError(errorCopy(err))
+      setError(accountFieldError(err))
     } finally {
       setBusy(false)
     }
@@ -181,7 +171,7 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
     </SignInPanel>
   }
   if (saved) {
-    return <SignInPanel harnessId={harnessId} title={`Signed in to ${name}`} description="The key is saved on this computer. You can return to RMA."
+    return <SignInPanel harnessId={harnessId} title={saved.title} description={saved.description}
       accountLabel={accountLabel} machineName={machineName} onDone={close} onSubmit={save}
       footer={<button type="button" className="si-button si-button--primary" autoFocus onClick={close}>Done</button>} />
   }
@@ -192,7 +182,7 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
       <button type="button" className="si-button" onClick={close} disabled={busy}>Cancel</button>
       <button type="submit" className="si-button si-button--primary" disabled={busy || !complete}>{busy ? 'Saving…' : 'Save key'}</button>
     </>}>
-    {signInNotes(support, newAccount).map((note) => <SignInNote key={note}>{note}</SignInNote>)}
+    {signInNotes(support, { newAccount, identityKnown }).map((note) => <SignInNote key={note}>{note}</SignInNote>)}
     <label className="si-field">
       {form.label}
       <input className="si-input" type="password" value={key} onChange={(event) => setKey(event.target.value)}
@@ -257,6 +247,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   const titleId = useId()
   const descriptionId = useId()
   const transcriptId = useId()
+  const answerErrorId = useId()
   const panelRef = useRef(null)
   const relayRef = useRef(null)
   const autoOpened = useRef(false)
@@ -266,6 +257,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   const [view, setView] = useState(null)
   const [error, setError] = useState(null)
   const [actionError, setActionError] = useState(null)
+  const [answerError, setAnswerError] = useState(null)
   const [answer, setAnswer] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -333,10 +325,15 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   const takesAnswer = !typedMethod && !ended && !deviceCode && !!view && (!accountId || signInKind === 'paste')
   // Its own page returns by itself, but may still hand out a code.
   const mayPaste = takesAnswer && (!localPage || Boolean(accountId))
-  const pasteRedirectPrompt = mayPaste &&
-    read.words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))
-  const needsAnswer = mayPaste &&
-    (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || pasteRedirectPrompt || (!localPage && (accountId || harnessId === 'claude') && !!address))
+  const pastesAddress = view?.pastes_address === true
+  const asksFor = mayPaste ? pasteAsked(read.words, {
+    address, pastesAddress, browserHere, codeExpected: !localPage && (Boolean(accountId) || harnessId === 'claude'),
+  }) : null
+  const needsAnswer = asksFor !== null
+  const pasteElsewhere = asksFor === 'address'
+  const pasteRedirectPrompt = asksFor === 'redirect'
+  // A sign-in that can't take the address is finished where its App runs.
+  const onlyThere = !typedMethod && !browserHere && !pastesAddress && !needsAnswer && returnsToItsComputer(address)
 
   const openAddress = async (target) => {
     const request = ++openRequest.current
@@ -373,13 +370,13 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
     event.preventDefault()
     if (!answer.trim() || submitting) return
     setSubmitting(true)
-    setActionError(null)
+    setAnswerError(null)
     try {
       if (accountId) await relayRef.current?.input(answer.trim())
       else await feedSignIn(harnessId, answer.trim(), deviceId)
       setAnswer('')
     } catch (err) {
-      setActionError(errorCopy(err))
+      setAnswerError(accountFieldError(err))
     } finally {
       setSubmitting(false)
     }
@@ -424,6 +421,8 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   else if (typedMethod === 'browser_oauth') description = 'Finish in a browser on this machine, then return here.'
   else if (typedMethod === 'device_code') description = 'Enter the one-time code on the sign-in page.'
   else if (address && deviceCode) description = 'Enter the code below on the sign-in page.'
+  else if (onlyThere) description = 'This page returns to the computer that runs the App. Open the link in a browser there.'
+  else if (pasteElsewhere) description = 'Sign in in your browser. It ends on a page that can’t open here: paste the address of that page below.'
   else if (address && pasteRedirectPrompt) description = 'Finish signing in in your browser. If the automatic return does not complete, paste the final redirect URL here.'
   else if (address && needsAnswer && localPage) description = 'Finish signing in in your browser. If the page gives you a code, paste it here.'
   else if (address && needsAnswer) description = 'Sign in in your browser, then paste the authorization code here.'
@@ -431,7 +430,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   const browserStatus = browser?.address === address ? browser?.status : null
   const linkCopy = copy.link?.value === address ? copy.link : null
   // These pages come back to a server on this computer, so another device can't finish them.
-  const returnsHere = !!localPage || plan || typedMethod === 'browser_oauth'
+  const returnsHere = !!localPage || plan || typedMethod === 'browser_oauth' || (pastesAddress && browserHere)
   const browserMessage = browserStatus === 'opened' ? 'Opened in your browser.'
     : browserStatus === 'opening' ? 'Opening your browser…'
       : browserStatus === 'blocked' ? 'Couldn’t open the browser. Try again or copy the link.'
@@ -501,14 +500,16 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
           {needsAnswer && (
             <form className="si-answer" onSubmit={submit}>
               <label className="si-field">
-                {pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
-                <input className="si-input" value={answer} onChange={(e) => setAnswer(e.target.value)}
-                  placeholder={pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
+                {pasteElsewhere ? 'Address of the page it ended on' : pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
+                <input className="si-input" value={answer} onChange={(e) => { setAnswer(e.target.value); setAnswerError(null) }}
+                  placeholder={pasteElsewhere ? 'Paste http://127.0.0.1…' : pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
+                  aria-invalid={answerError ? true : undefined} aria-describedby={answerErrorId}
                   spellCheck={false} autoComplete="off" disabled={stopping} />
               </label>
               <button type="submit" className="si-button" disabled={!answer.trim() || submitting || stopping}>
-                {submitting ? 'Submitting…' : pasteRedirectPrompt ? 'Submit URL' : 'Submit code'}
+                {submitting ? 'Submitting…' : pasteElsewhere ? 'Submit address' : pasteRedirectPrompt ? 'Submit URL' : 'Submit code'}
               </button>
+              <p className="si-hint si-hint--error si-answer-error" id={answerErrorId} role="alert">{answerError}</p>
             </form>
           )}
 

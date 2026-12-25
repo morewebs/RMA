@@ -83,6 +83,23 @@ test('a chat with a task and a usable harness seeds a full draft', () => {
   assert.equal(plan.shortened, false)
 })
 
+test('the account of a chat goes with the rule only on the machine that holds it', () => {
+  const here = planJob(chatOf({ appAccountId: 'work' }), context())
+  assert.equal(here.draft.app_account_id, 'work')
+  assert.ok(here.filled.includes('account'))
+  assert.doesNotMatch(here.line, /App account/)
+
+  const box = context({ machines: [machineOf('me', { this_machine: true }), machineOf('box')] })
+  assert.equal(planJob(chatOf({ appAccountId: 'work', executor: 'box' }), box).draft.app_account_id, 'work')
+
+  // Its machine is asleep, so the rule would run on another one.
+  const moved = planJob(chatOf({ appAccountId: 'work', executor: 'box' }), context())
+  assert.equal(moved.draft.app_account_id, null)
+  assert.ok(!moved.filled.includes('account'))
+  assert.match(moved.line, /Its App account was left out/)
+  assert.doesNotMatch(planJob(chatOf({ executor: 'box' }), context()).line, /App account/)
+})
+
 test('no schedule is chosen for the person: the draft carries no trigger', () => {
   const plan = planJob(chatOf(), context())
   assert.equal('trigger' in plan.draft, false)

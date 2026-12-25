@@ -216,6 +216,17 @@ impl AccountApp for Hermes {
         setup::copy_file(&home.join(WRITTEN), home, CONFIG).map_err(|_| failed.into())
     }
 
+    fn brought(&self) -> &[&str] {
+        &[
+            ".rma-config.yaml",
+            "config.yaml",
+            "hooks",
+            "plugins",
+            "skills",
+            "skins",
+        ]
+    }
+
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let mut remove_env = owned(PROVIDER_ENV);
         remove_env.extend(owned(REMOVED));
@@ -347,6 +358,7 @@ mod tests {
         }
         let written = std::fs::read_to_string(home.join(WRITTEN)).unwrap();
         assert_eq!(written, format!("{HELD}display:\n  skin: dark\n"));
+        setup::assert_forgotten(&home, &Hermes, &[]);
     }
 
     #[test]

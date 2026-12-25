@@ -62,6 +62,8 @@ export function normalizePreset(raw) {
     projectId: text(raw.projectId),
     fast: bool(raw.fast),
     default: bool(raw.default),
+    // Only where one was chosen: without it New chat keeps its own choice.
+    ...(text(raw.appAccountId) ? { appAccountId: text(raw.appAccountId) } : {}),
   }
 }
 
@@ -121,6 +123,7 @@ export function presetFromState(state) {
     permission: state.permission ?? null,
     projectId: state.projectId ?? null,
     fast: state.fast ?? false,
+    appAccountId: state.appAccountId ?? null,
     default: false,
   })
 }
@@ -158,6 +161,8 @@ export function suggestedPresetName({ modelLabel = null, harnessLabel = null, ef
 export function presetSummary(preset, labels = {}) {
   if (!preset) return ''
   const parts = [labels.harnessLabel ?? preset.harness]
+  if (preset.appAccountId) parts.push('an added account')
+  else if (preset.accountLeftOut) parts.push('without its App account')
   if (preset.model) parts.push(labels.modelLabel ?? preset.model)
   if (preset.effort) parts.push(`${preset.effort} effort`)
   if (preset.permission) parts.push(labels.permissionLabel ?? preset.permission)
@@ -274,6 +279,8 @@ export function settlePreset(preset, world = {}) {
 //             when the chat ran here: a project on another computer is not a
 //             project on this one
 //   fast      only where the harness has a fast mode at all
+//   account   the App account of the chat, and only when the chat ran here: an
+//             account belongs to the computer that holds it
 //
 // A chat whose harness is not installed here cannot become a preset either:
 // the preset would name a harness no chat on this computer could start on.
@@ -319,6 +326,7 @@ export function presetFromChat(chat, world = {}) {
       ? (world.projects ?? []).find((p) => (p.folders ?? []).includes(workspace)) ?? null
       : null
   const fast = row.fast_supported === true && chat.fast === true
+  const account = text(chat.appAccountId)
 
   const labels = world.labels ?? {}
   const suggestedName = suggestedPresetName({
@@ -335,6 +343,7 @@ export function presetFromChat(chat, world = {}) {
     effort,
     permission,
     projectId: project?.id ?? null,
+    appAccountId: ranHere ? account : null,
     fast,
     default: false,
   })
@@ -350,6 +359,7 @@ export function presetFromChat(chat, world = {}) {
   const leftOut = ['harness', 'model', 'effort', 'permission', 'project', 'fast'].filter(
     (field) => !carried.includes(field),
   )
+  if (account) (ranHere ? carried : leftOut).push('account')
   return { offer: true, reason: null, preset, suggestedName, carried, leftOut }
 }
 

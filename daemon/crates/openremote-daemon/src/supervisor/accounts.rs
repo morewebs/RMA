@@ -3,6 +3,7 @@ use crate::app_accounts::apps::{self, AccountApp, Custody, Identity, Login};
 use crate::app_accounts::keys::{self, AccountKey};
 use crate::app_accounts::program::Program;
 use crate::app_accounts::{AppAccountView, AppAccounts};
+use crate::registry::{NO_ACCOUNTS_HERE, is_own_acp};
 use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -104,17 +105,25 @@ impl Supervisor {
 
     /// The App's accounts, when the App can have them here.
     fn accounts_of(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
-        let app = self.account_app(harness).ok_or_else(|| {
-            SupervisorError::Conflict(
-                "managed accounts are unavailable for this App on this machine".into(),
-            )
-        })?;
+        let app = self
+            .account_app(harness)
+            .ok_or_else(|| SupervisorError::Conflict(NO_ACCOUNTS_HERE.into()))?;
         self.registry
             .read()
             .expect("registry lock")
             .may_have_accounts(app.as_ref())
             .map_err(SupervisorError::Conflict)?;
         Ok(self.app_accounts.of(app))
+    }
+
+    /// The App's accounts, to look at or to take away. Saved ones stay within
+    /// reach when their App is gone, or too old to have any.
+    fn kept_accounts(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
+        self.accounts_of(harness).or_else(|refused| {
+            self.account_app(harness)
+                .and_then(|app| self.app_accounts.kept(app))
+                .ok_or(refused)
+        })
     }
 
     /// ChatGPT plans are Codex accounts, whatever Codex on this machine can do.
@@ -194,11 +203,22 @@ impl Supervisor {
             return error;
         };
         let accounts = self.app_accounts.of(app);
-        if accounts.resolve(id).is_ok() {
-            return error;
-        }
         let name = accounts.app().name();
-        SupervisorError::Conflict(match accounts.list() {
+        let rows = accounts.list();
+        if accounts.resolve(id).is_ok() {
+            // The App could not say who is signed in, and that names it too.
+            let said = error.to_string();
+            let mut rows = rows.iter().flatten();
+            let named =
+                |row: &AppAccountView| row.id == id && said.contains(&format!("‘{}’", row.label));
+            if !rows.any(named) {
+                return error;
+            }
+            return SupervisorError::Conflict(format!(
+                "Couldn't check whether the {name} account this runs on is signed in. Try again."
+            ));
+        }
+        SupervisorError::Conflict(match rows {
             Ok(rows) if rows.iter().any(|row| row.id == id) => {
                 format!("The {name} account this runs on is signed out. Reconnect it to continue.")
             }
@@ -207,9 +227,13 @@ impl Supervisor {
         })
     }
 
-    /// The App's own program, for commands about one account.
+    /// The App's own program, for commands about one account. An ACP App of
+    /// the person's own may have its ID, and knows nothing of these.
     fn account_program(&self, harness: &str) -> Option<Program> {
-        self.backend(harness).as_ref().map(Program::of)
+        self.backend(harness)
+            .filter(|backend| !is_own_acp(backend))
+            .as_ref()
+            .map(Program::of)
     }
 
     /// Held while an account is signed out, so no sign-in starts under it.
@@ -236,13 +260,8 @@ impl Supervisor {
             return Ok(());
         };
         let accounts = self.app_accounts.of(app);
-        if accounts.app().custody() == Custody::InPlace && self.signing_in(id) {
-            return Err(SupervisorError::Conflict(
-                "Finish the sign-in for this account first.".into(),
-            ));
-        }
-        let program = self.account_program(harness);
-        let confirmed = accounts.confirm(id, program.as_ref()).await;
+        self.not_signing_in(&accounts, id)?;
+        let confirmed = self.ask_account(&accounts, id).await;
         if confirmed.is_err() && accounts.resolve(id).is_err() {
             self.stop_account_chats(id).await;
             let gate = self.account_gate(id);
@@ -251,7 +270,63 @@ impl Supervisor {
                 let _ = self.sign_out_account(&accounts, id).await;
             }
         }
-        confirmed.map_err(SupervisorError::Conflict)
+        confirmed
+    }
+
+    /// Refuses while someone signs in to the account's own folder.
+    fn not_signing_in(&self, accounts: &AppAccounts, id: &str) -> Result<(), SupervisorError> {
+        if accounts.app().custody() == Custody::InPlace && self.signing_in(id) {
+            return Err(SupervisorError::Conflict(
+                "Finish the sign-in for this account first.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn ask_account(&self, accounts: &AppAccounts, id: &str) -> Result<(), SupervisorError> {
+        let program = self.account_program(accounts.app().id());
+        accounts
+            .confirm(id, program.as_ref())
+            .await
+            .map_err(SupervisorError::Conflict)
+    }
+
+    /// Whether someone may be signing in to the chat's account right now, or
+    /// did without RMA hearing who.
+    pub(super) fn account_in_doubt(&self, session: &openremote_core::Session) -> bool {
+        let id = session.app_account_id.as_deref();
+        let Some((id, app)) = id.zip(self.account_app(&session.harness)) else {
+            return false;
+        };
+        app.custody() == Custody::InPlace
+            && (self.signing_in(id) || self.app_accounts.of(app).is_unsettled(id))
+    }
+
+    /// `confirm_account` for a chat that is up, under its own locks: when the
+    /// account is lost, its chats stop once this one has let go.
+    pub(super) async fn recheck_account(
+        &self,
+        session: &openremote_core::Session,
+    ) -> Result<(), SupervisorError> {
+        let id = session.app_account_id.as_deref();
+        let Some((id, app)) = id.zip(self.account_app(&session.harness)) else {
+            return Ok(());
+        };
+        let accounts = self.app_accounts.of(app);
+        self.not_signing_in(&accounts, id)?;
+        let confirmed = self.ask_account(&accounts, id).await;
+        if confirmed.is_err() && accounts.resolve(id).is_err() {
+            self.confirm_account_behind(session.harness.clone(), id.to_owned());
+        }
+        confirmed
+    }
+
+    fn confirm_account_behind(&self, harness: String, id: String) {
+        if let Some(supervisor) = self.this.upgrade() {
+            tokio::spawn(async move {
+                let _ = supervisor.confirm_account(&harness, Some(&id)).await;
+            });
+        }
     }
 
     /// Why a chat may not go on with the account it runs on, if it may not.
@@ -277,6 +352,10 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         let session = self.session(id)?;
         let lost = match self.account_lost(&session).await {
+            // Its sign-in began when the App was on its way up.
+            None if self.account_in_doubt(&session) => self
+                .account_app(&session.harness)
+                .map(|app| signed_in_again(app.name())),
             None => self.key_replaced(&session, started),
             lost => lost,
         };
@@ -314,7 +393,8 @@ impl Supervisor {
         accounts.sign_out(id, program.as_ref()).await
     }
 
-    /// Finishes the sign-outs an earlier run could not.
+    /// Finishes the sign-outs an earlier run could not, and finds out who is
+    /// signed in where it was stopped in the middle of a sign-in.
     pub(crate) async fn finish_account_sign_outs(&self) {
         let plugins = self
             .registry
@@ -324,6 +404,9 @@ impl Supervisor {
         let mut stores = self.app_accounts.saved();
         stores.extend(plugins.into_iter().map(|app| self.app_accounts.of(app)));
         for accounts in stores {
+            for id in accounts.unsettled() {
+                let _ = self.confirm_account(accounts.app().id(), Some(&id)).await;
+            }
             for id in accounts.sign_outs_due() {
                 let gate = self.account_gate(&id);
                 let _change = gate.lock().await;
@@ -359,7 +442,7 @@ impl Supervisor {
         &self,
         harness: &str,
     ) -> Result<Vec<AppAccountView>, SupervisorError> {
-        self.accounts_of(harness)?
+        self.kept_accounts(harness)?
             .list()
             .map_err(SupervisorError::Conflict)
     }
@@ -428,6 +511,13 @@ impl Supervisor {
         Self::plan_catalog(&lease).await
     }
 
+    /// Whether the App lists the models of each account, not only those of
+    /// its existing sign-in.
+    pub(super) fn lists_account_models(&self, harness: &str) -> bool {
+        self.accounts_of(harness)
+            .is_ok_and(|accounts| accounts.app().reports_models())
+    }
+
     /// The models one account can use. The App is asked on that account, and
     /// a plan is asked itself.
     pub(crate) async fn account_models(
@@ -490,7 +580,7 @@ impl Supervisor {
         id: &str,
         label: Option<&str>,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of("codex")?;
+        let accounts = self.kept_accounts("codex")?;
         if lock_recovering(&self.app_signins)
             .get(id)
             .is_some_and(|login| login.run.view().running)
@@ -515,6 +605,23 @@ impl Supervisor {
             }
         }
         Ok(view)
+    }
+
+    /// Refuses a name another account of the App has. Checked by every route
+    /// that gives one a name; `id` is the account when there is one already.
+    pub(crate) fn account_name_free(
+        &self,
+        harness: &str,
+        id: Option<&str>,
+        label: Option<&str>,
+        peer: bool,
+    ) -> Result<(), SupervisorError> {
+        let Some(label) = label else {
+            return Ok(());
+        };
+        self.kept_accounts(harness)?
+            .name_free(label, id, peer)
+            .map_err(SupervisorError::Conflict)
     }
 
     pub(crate) fn create_app_account(
@@ -546,7 +653,7 @@ impl Supervisor {
         id: &str,
         label: Option<&str>,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of(harness)?;
+        let accounts = self.kept_accounts(harness)?;
         let (supervisor, id) = (self.clone(), id.to_owned());
         let label = label.map(str::to_owned);
         outlive_the_caller(async move {
@@ -591,7 +698,7 @@ impl Supervisor {
         harness: &str,
         id: &str,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of(harness)?;
+        let accounts = self.kept_accounts(harness)?;
         let (supervisor, id) = (self.clone(), id.to_owned());
         outlive_the_caller(async move { supervisor.delete_whole(&accounts, &id).await }).await
     }
@@ -650,6 +757,14 @@ impl Supervisor {
                     .any(|source| source.as_deref() == Some(id))
         });
         chats
+    }
+
+    /// Stops the chats on an account that has another login by now, or is
+    /// about to.
+    async fn stop_chats_on(&self, id: &str, why: &str) {
+        for session in self.chats_on(id) {
+            self.stop_for_account(&session.id, why).await;
+        }
     }
 
     async fn stop_account_chats(&self, id: &str) {
@@ -850,8 +965,9 @@ impl Supervisor {
                 accounts.finish_sign_in(&id, &place, outcome, answer)
             }
         };
+        let returns_here = accounts.app().returns_here();
         let pastes = match &login {
-            Login::Command { pastes_code, .. } => *pastes_code,
+            Login::Command { pastes_code, .. } => *pastes_code || returns_here,
             Login::PiChatGpt => true,
             Login::Codex | Login::Key(_) => false,
         };
@@ -871,16 +987,30 @@ impl Supervisor {
                 .and_then(|program| {
                     let launch = accounts.app().sign_in_launch(&place)?;
                     let command = program.command(&launch, &args)?;
-                    crate::signin::spawn_account_login(&name, command, opens_own_page, pastes_code)
-                        .map(|started| (program, started))
+                    crate::signin::spawn_account_login(
+                        &name,
+                        command,
+                        opens_own_page,
+                        pastes_code,
+                        returns_here,
+                    )
+                    .map(|started| (program, started))
                 })
                 .map(|(program, (run, child))| {
                     let watched = run.clone();
                     let (supervisor, accounts) = (self.clone(), accounts.clone());
                     let (id, place) = (id.to_owned(), place.clone());
                     tokio::spawn(async move {
-                        let outcome = login_outcome(&name, &watched, child).await;
                         let in_place = accounts.app().custody() == Custody::InPlace;
+                        // The login they run on is about to change under them.
+                        let stopping = async {
+                            if in_place {
+                                let why = signed_in_again(&name);
+                                supervisor.stop_chats_on(&id, &why).await;
+                            }
+                        };
+                        let login = login_outcome(&name, &watched, child);
+                        let (outcome, ()) = tokio::join!(login, stopping);
                         // Given up before there ever was a login: whatever is
                         // there now goes, so nobody has to say whose it is.
                         let answer =
@@ -932,8 +1062,9 @@ impl Supervisor {
         Ok(view)
     }
 
-    /// Hands one line, such as a pasted code, to the App's login prompt.
-    pub(crate) fn feed_app_account_sign_in(
+    /// Hands one line, such as a pasted code or the address a sign-in page
+    /// ended on, to the App's login. An error says what to paste instead.
+    pub(crate) async fn feed_app_account_sign_in(
         &self,
         harness: &str,
         id: &str,
@@ -947,14 +1078,17 @@ impl Supervisor {
                 "Paste the code from the sign-in page.".into(),
             ));
         }
-        let signins = lock_recovering(&self.app_signins);
-        let login = visible_login(&signins, harness, id, run_id, allow_browser)?;
-        if !login.pastes || login.run.feed(line).is_err() {
+        let run = {
+            let signins = lock_recovering(&self.app_signins);
+            let login = visible_login(&signins, harness, id, run_id, allow_browser)?;
+            login.pastes.then(|| login.run.clone())
+        };
+        let Some(run) = run else {
             return Err(SupervisorError::Conflict(
                 "This sign-in is not waiting for a code.".into(),
             ));
-        }
-        Ok(())
+        };
+        run.give(line).await.map_err(SupervisorError::Conflict)
     }
 
     /// Saves the key an account runs on. When it takes the place of another
@@ -1006,14 +1140,18 @@ impl Supervisor {
             };
             if replaced {
                 let why = old_key(accounts.app().name());
-                for session in supervisor.chats_on(&id) {
-                    supervisor.stop_for_account(&session.id, &why).await;
-                }
+                supervisor.stop_chats_on(&id, &why).await;
             }
             Ok(view)
         })
         .await
     }
+}
+
+fn signed_in_again(app: &str) -> String {
+    format!(
+        "Someone is signing in to its {app} account again. Continue the chat when that is done."
+    )
 }
 
 fn old_key(app: &str) -> String {
@@ -1128,10 +1266,7 @@ mod tests {
                 refusal(supervisor.account_launch(app, Some("x"), None)),
             ];
             for answer in answers {
-                assert!(
-                    answer.contains("managed accounts are unavailable"),
-                    "{answer}"
-                );
+                assert!(answer.contains(NO_ACCOUNTS_HERE), "{answer}");
             }
         }
     }
@@ -1196,9 +1331,10 @@ mod tests {
 
         // A run is found under its own App only, and takes no more words.
         let late = supervisor.feed_app_account_sign_in(app, &id, &run, "code", false);
-        assert!(refusal(late).contains("not waiting for a code"));
+        assert!(refusal(late.await).contains("not waiting for a code"));
         for (app, line) in [(app, " "), (app, "a\nb"), ("codex", "code")] {
-            refusal(supervisor.feed_app_account_sign_in(app, &id, &run, line, true));
+            let fed = supervisor.feed_app_account_sign_in(app, &id, &run, line, true);
+            refusal(fed.await);
         }
 
         fixture::sign_in(&place, Some("b"));
@@ -1309,6 +1445,44 @@ mod tests {
         let chat = chat.id;
         let resumed = supervisor.resume(&chat).await;
         assert!(resumed.is_err());
+    }
+
+    /// A key must not be stuck here because its App was uninstalled, or is
+    /// too old by now.
+    #[tokio::test]
+    async fn accounts_of_an_app_that_is_gone_can_still_be_taken_away() {
+        let app = fixture::KEY;
+        for version in [None, Some("1.0.0")] {
+            let (_dir, supervisor) = machine(app);
+            let [work, home] =
+                ["Work", "Home"].map(|name| supervisor.create_app_account(app, name).unwrap().id);
+            for id in [&work, &home] {
+                let saved = supervisor.save_app_account_key(app, id, "made-up-key", None);
+                saved.await.unwrap();
+            }
+            match version {
+                None => supervisor.evict_app(app),
+                old => {
+                    let old = HarnessRegistry::found(app, old).offered_for_test();
+                    *supervisor.registry.write().unwrap() = old;
+                }
+            }
+            assert_eq!(supervisor.app_accounts(app).unwrap().len(), 2);
+            refusal(supervisor.create_app_account(app, "Other"));
+            refusal(supervisor.account_launch(app, Some(&work), None));
+
+            let gone = supervisor.disconnect_app_account(app, &work, None).await;
+            let gone = gone.unwrap();
+            assert_eq!((gone.status, gone.warning), ("disconnected", None));
+            let gone = supervisor.delete_app_account(app, &home).await.unwrap();
+            assert_eq!((gone.status, gone.warning), ("deleted", None));
+            let left = supervisor.app_accounts(app).unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].status, "disconnected");
+        }
+        let (_dir, supervisor) = machine(app);
+        supervisor.evict_app(app);
+        assert_eq!(refusal(supervisor.app_accounts(app)), NO_ACCOUNTS_HERE);
     }
 
     #[tokio::test]
@@ -1434,6 +1608,90 @@ mod tests {
         assert!(place.join(fixture::SIGNED_OUT_FILE).exists());
         assert!(!place.join(fixture::LOGIN_FILE).exists());
         assert!(accounts.sign_outs_due().is_empty());
+    }
+
+    /// Other devices read why an unattended run failed.
+    #[tokio::test]
+    async fn an_account_that_could_not_be_checked_is_not_named() {
+        let app = fixture::ASKED;
+        let (dir, supervisor) = machine(app);
+        let (id, _) = signed_in(dir.path(), &supervisor, app).await;
+        let failure = |why: String| {
+            supervisor.unattended_failure(app, Some(&id), SupervisorError::Conflict(why))
+        };
+        let accounts = supervisor.accounts_of(app).unwrap();
+        let unsure = accounts.confirm(&id, None).await.unwrap_err();
+        assert!(unsure.contains("Work"), "{unsure}");
+        let said = failure(unsure).to_string();
+        assert!(said.contains("Couldn't check") && said.contains("Fixture"));
+        assert!(!said.contains("Work"), "{said}");
+        let other = failure("Work is out of disk space.".into()).to_string();
+        assert!(other.contains("Work is out of disk space."), "{other}");
+    }
+
+    /// Signs a new account in, and answers its ID and its folder.
+    async fn signed_in(dir: &Path, supervisor: &Arc<Supervisor>, app: &str) -> (String, PathBuf) {
+        let id = supervisor.create_app_account(app, "Work").unwrap().id;
+        let place = home(dir, app, &id);
+        std::fs::create_dir_all(&place).unwrap();
+        fixture::sign_in(&place, Some("a"));
+        let run = start(supervisor, app, &id, "first");
+        assert_eq!(settled(supervisor, app, &id, &run).await["ok"], true);
+        (id, place)
+    }
+
+    #[tokio::test]
+    async fn no_chat_goes_on_while_its_account_is_signed_in_again() {
+        let app = fixture::ASKED;
+        let (dir, supervisor) = machine(app);
+        let (id, place) = signed_in(dir.path(), &supervisor, app).await;
+        let chat = chat_on(&supervisor, app, &id);
+        supervisor.leave_lost_account(&chat.id, None).await.unwrap();
+        let run = start(&supervisor, app, &id, "second");
+        assert_eq!(settled(&supervisor, app, &id, &run).await["ok"], true);
+        let session = supervisor.session(&chat.id).unwrap();
+        assert_eq!(session.status, SessionStatus::Stopped);
+        let said = notes(&supervisor, &chat.id);
+        assert!(said[0].contains("signing in to its"), "{said:?}");
+        assert!(!supervisor.account_in_doubt(&session));
+
+        // One that comes up just then stops too, and one that is up takes no
+        // turn before the App has said who is signed in.
+        let accounts = supervisor.accounts_of(app).unwrap();
+        let begin = || accounts.begin_sign_in(&id, &Uuid::new_v4().to_string());
+        begin().unwrap();
+        let late = chat_on(&supervisor, app, &id);
+        refusal(supervisor.leave_lost_account(&late.id, None).await);
+        let session = supervisor.session(&late.id).unwrap();
+        assert_eq!(session.status, SessionStatus::Stopped);
+        assert!(supervisor.account_in_doubt(&session));
+        supervisor.recheck_account(&session).await.unwrap();
+        assert!(!supervisor.account_in_doubt(&session));
+
+        begin().unwrap();
+        fixture::sign_in(&place, Some("b"));
+        let lost = refusal(supervisor.recheck_account(&session).await);
+        assert!(lost.contains("Reconnect the Fixture account"), "{lost}");
+        assert!(supervisor.account_launch(app, Some(&id), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_that_was_cut_short_is_settled_at_the_next_start() {
+        for app in [fixture::ASKED, fixture::IN_PLACE] {
+            let (dir, supervisor) = machine(app);
+            let (id, place) = signed_in(dir.path(), &supervisor, app).await;
+            let accounts = supervisor.accounts_of(app).unwrap();
+            for (who, status) in [("a", "ready"), ("b", "disconnected")] {
+                accounts
+                    .begin_sign_in(&id, &Uuid::new_v4().to_string())
+                    .unwrap();
+                fixture::sign_in(&place, Some(who));
+                supervisor.finish_account_sign_outs().await;
+                assert_eq!(accounts.list().unwrap()[0].status, status, "{app}");
+                assert!(accounts.unsettled().is_empty());
+            }
+            assert!(!place.join(fixture::LOGIN_FILE).exists(), "{app}");
+        }
     }
 
     #[test]

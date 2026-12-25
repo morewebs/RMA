@@ -167,37 +167,39 @@ const KILO_LISTED: &str = "kilo/";
 
 /// How a chat's models are called by the App, where that is not what RMA
 /// lists. Kilo Code on an added account has them under
-/// [`crate::KILO_ACCOUNT_PROVIDER`].
-#[derive(Clone, Copy, Debug, Default)]
+/// [`crate::kilo_account_provider`].
+#[derive(Clone, Debug, Default)]
 struct ModelNames {
-    kilo_account: bool,
+    kilo_account: Option<String>,
 }
 
 impl ModelNames {
     fn of(config: &AcpHarnessConfig, opts: &SpawnOptions) -> Self {
+        let account = opts.account.as_ref().filter(|_| config.id == "kilo");
         Self {
-            kilo_account: config.id == "kilo" && opts.account.is_some(),
+            kilo_account: account.map(|account| crate::kilo_account_provider(&account.home)),
         }
     }
 
-    fn for_app(self, model: &str) -> String {
-        match model.strip_prefix(KILO_LISTED) {
-            Some(name) if self.kilo_account => format!("{}/{name}", crate::KILO_ACCOUNT_PROVIDER),
+    fn for_app(&self, model: &str) -> String {
+        match (model.strip_prefix(KILO_LISTED), &self.kilo_account) {
+            (Some(name), Some(provider)) => format!("{provider}/{name}"),
             _ => model.to_owned(),
         }
     }
 
-    fn listed(self, model: String) -> String {
-        let name = model
-            .strip_prefix(crate::KILO_ACCOUNT_PROVIDER)
-            .and_then(|name| name.strip_prefix('/'));
+    fn listed(&self, model: String) -> String {
+        let name = self
+            .kilo_account
+            .as_deref()
+            .and_then(|provider| model.strip_prefix(provider)?.strip_prefix('/'));
         match name {
-            Some(name) if self.kilo_account => format!("{KILO_LISTED}{name}"),
-            _ => model,
+            Some(name) => format!("{KILO_LISTED}{name}"),
+            None => model,
         }
     }
 
-    fn listed_all(self, mut models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
+    fn listed_all(&self, mut models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
         for row in &mut models {
             row.model = self.listed(std::mem::take(&mut row.model));
         }
@@ -1072,14 +1074,19 @@ mod tests {
         let own = ModelNames::of(&config, &opts);
         assert_eq!(own.for_app("kilo/vendor/model"), "kilo/vendor/model");
 
-        opts.account = Some(openremote_harness::AccountLaunch::default());
+        opts.account = Some(openremote_harness::AccountLaunch {
+            home: "homes/made-up".into(),
+            ..Default::default()
+        });
         let added = ModelNames::of(&config, &opts);
         let asked = added.for_app("kilo/vendor/model");
-        assert_eq!(asked, "rma-kilo/vendor/model");
+        assert_eq!(asked, "rma-kilo-made-up/vendor/model");
         assert_eq!(added.listed(asked), "kilo/vendor/model");
         // Another provider's model stays one, which the account does not have.
         assert_eq!(added.for_app("vendor/model"), "vendor/model");
-        assert_eq!(added.listed("rma-kilo2/model".into()), "rma-kilo2/model");
+        for other in ["rma-kilo/model", "rma-kilo-made-up2/model"] {
+            assert_eq!(added.listed(other.into()), other);
+        }
 
         config.id = "hermes".into();
         let other = ModelNames::of(&config, &opts);
