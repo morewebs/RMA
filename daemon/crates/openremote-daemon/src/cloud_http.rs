@@ -620,6 +620,17 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
 /// What a machine whose RMA does not know of App accounts yet comes to.
 const UPDATE_FOR_ACCOUNTS: &str = "Update OpenRemote on that machine to use an App account.";
 
+/// Whether the machine answered that it has no such route. One that has it
+/// says in JSON what else is wrong, and that is for the person to read.
+fn lacks_route(response: &openremote_cloud::rpc::Response) -> bool {
+    match serde_json::from_slice::<Value>(&response.body) {
+        Err(_) => matches!(response.status, 404 | 405),
+        // An older one took `/sessions/with-app-account` for a chat's own
+        // address, which it does not open to other devices.
+        Ok(said) => response.status == 403 && said["error"] == crate::http::NOT_FOR_PEERS,
+    }
+}
+
 /// A new chat on another of the user's devices: created there (it runs
 /// there), then copied here so it opens at once.
 pub async fn create_remote(
@@ -652,7 +663,7 @@ pub async fn create_remote(
         .request(device, request, std::time::Duration::from_secs(90))
         .await;
     if let Ok(response) = &result {
-        if managed && matches!(response.status, 403 | 404) {
+        if managed && lacks_route(response) {
             return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
         }
         if response.status == 201 {
@@ -764,12 +775,7 @@ pub async fn forward_remote(
     let result = mesh
         .request(executor, forwarded, std::time::Duration::from_secs(30))
         .await;
-    // A machine that knows the route says in JSON what it could not find.
-    let no_route = |response: &openremote_cloud::rpc::Response| {
-        matches!(response.status, 404 | 405)
-            && serde_json::from_slice::<Value>(&response.body).is_err()
-    };
-    if (on_account || names_account) && result.as_ref().is_ok_and(no_route) {
+    if (on_account || names_account) && result.as_ref().is_ok_and(lacks_route) {
         return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
     }
     mesh_response(result)
@@ -808,8 +814,36 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{page, team_route_allowed};
+    use super::{lacks_route, page, team_route_allowed};
     use axum::http::{Method, StatusCode};
+    use openremote_cloud::rpc::Response;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_machine_without_the_route_is_told_to_update() {
+        let bare = |status| Response {
+            status,
+            content_type: None,
+            body: Vec::new(),
+        };
+        let said = |status, error: &str| Response::json(status, &json!({ "error": error }));
+        for older in [
+            bare(404),
+            bare(405),
+            said(403, "not available to your other devices"),
+        ] {
+            assert!(lacks_route(&older), "{older:?}");
+        }
+        for answer in [
+            bare(200),
+            bare(500),
+            said(403, "this computer has not consented to remote control"),
+            said(404, "no such chat"),
+            said(409, "That App account is not on this machine."),
+        ] {
+            assert!(!lacks_route(&answer), "{answer:?}");
+        }
+    }
 
     #[test]
     fn teams_reach_only_their_closed_set_of_routes() {

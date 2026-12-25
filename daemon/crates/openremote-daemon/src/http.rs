@@ -553,6 +553,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/machine-mcp/cancel", Tier::MachineMcp),
 ];
 
+/// What another device is told of a route that is not in [`PEER_ROUTES`].
+pub(crate) const NOT_FOR_PEERS: &str = "not available to your other devices";
+
 async fn peer_gate(
     State(app): State<Arc<App>>,
     matched: Option<axum::extract::MatchedPath>,
@@ -565,7 +568,7 @@ async fn peer_gate(
         .iter()
         .find(|(m, p, _)| *m == method && *p == path)
     else {
-        return error(StatusCode::FORBIDDEN, "not available to your other devices");
+        return error(StatusCode::FORBIDDEN, NOT_FOR_PEERS);
     };
     if *tier == Tier::Sync {
         return next.run(request).await;
