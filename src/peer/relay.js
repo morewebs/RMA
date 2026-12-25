@@ -416,7 +416,7 @@ export class WebPeer {
    * because a request sealed before the handshake has nowhere to go.
    */
   async call(peer, method, path, body = null, options = {}) {
-    await this.linkTo(peer)
+    await unlessAborted(this.linkTo(peer), options.signal)
     return this.rpcTo(peer).call(method, path, body, options)
   }
 
@@ -444,6 +444,18 @@ export class WebPeer {
     this.socket?.close()
     this.socket = null
   }
+}
+
+/// Waits for the link only as long as the caller still wants the answer. The
+/// link itself goes on for whoever asks next.
+function unlessAborted(link, signal) {
+  if (!signal) return link
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    if (signal.aborted) stop()
+    signal.addEventListener('abort', stop, { once: true })
+    link.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
 }
 
 function safeJson(text) {

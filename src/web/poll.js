@@ -79,6 +79,7 @@ export function staleWatch(onChange, {
 }
 
 // Completion-based scheduling prevents slow links from accumulating requests.
+// The task gets an AbortSignal: `restart` gives up on a request that hangs.
 export function startPolling(task, {
   interval = POLL_MS, maxDelay = POLL_MAX_MS,
   document: page = globalThis.document,
@@ -90,6 +91,7 @@ export function startPolling(task, {
   let timer = null
   let failures = 0
   let catchUp = false
+  let request = null
   const visible = () => page?.visibilityState !== 'hidden'
   const refresh = () => {
     if (inFlight) return inFlight
@@ -98,7 +100,8 @@ export function startPolling(task, {
     timer = null
     catchUp = false
     let result
-    try { result = task() } catch (error) { result = Promise.reject(error) }
+    request = new AbortController()
+    try { result = task(request.signal) } catch (error) { result = Promise.reject(error) }
     inFlight = (async () => {
       try {
         await result
@@ -128,11 +131,16 @@ export function startPolling(task, {
     cancel(timer)
     if (visible()) tick()
   }
-  // A phone back on a network asks at once instead of waiting out the backoff.
-  const online = () => {
-    failures = 0
-    nudge()
+  // Asks again now. A request still under way may hang until its time limit,
+  // as one does that went out over a network that is gone, so it is given up.
+  const restart = () => {
+    if (!inFlight) return refresh()
+    const old = inFlight
+    request.abort()
+    return old.then(() => {}, () => {}).then(refresh)
   }
+  // A phone back on a network does not wait out the backoff either.
+  const online = () => { void restart().catch(() => {}) }
   page?.addEventListener('visibilitychange', visibility)
   net?.addEventListener?.('online', online)
   tick()
@@ -142,5 +150,5 @@ export function startPolling(task, {
     page?.removeEventListener('visibilitychange', visibility)
     net?.removeEventListener?.('online', online)
   }
-  return { stop, refresh, nudge }
+  return { stop, refresh, restart, nudge }
 }

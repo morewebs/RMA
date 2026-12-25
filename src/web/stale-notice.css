@@ -1,7 +1,8 @@
 .stale-notice {
   position: absolute;
   z-index: 5;
-  inset-block-start: 10px;
+  /* Just under the chat's header. */
+  inset-block-start: 49px;
   inset-inline: 12px;
   inline-size: fit-content;
   max-inline-size: calc(100% - 24px);
@@ -53,6 +54,13 @@
 
 .is-mobile .stale-notice button {
   min-height: 44px;
+}
+
+@container workspace-pane (max-width: 560px) {
+  /* The header has two rows here. */
+  .stale-notice {
+    inset-block-start: 84px;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

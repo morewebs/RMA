@@ -123,6 +123,7 @@ export function WebConsoleProvider({
   const pairedRange = useMemo(createPairedRange, [peer, pairedMachine])
   const cursors = useRef(new Map())
   const chatPolls = useRef(new Map())
+  const staleChats = useRef(new Set())
   const summaryInFlight = useRef(false)
   const warmInFlight = useRef(false)
   const chatsRef = useRef(chats)
@@ -157,9 +158,9 @@ export function WebConsoleProvider({
 
   const api = useMemo(() => apiFor(machineId), [apiFor, machineId])
 
-  const readChatPage = useCallback((executor, id, from, { warm = false } = {}) => {
+  const readChatPage = useCallback((executor, id, from, { warm = false, signal = null } = {}) => {
     const read = (seq) => apiFor(executor).call(
-      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000 },
+      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000, signal: from === 0 ? null : signal },
     )
     const load = () => (pairedMachine ? pairedRange(read, from) : read(from))
     return from === 0 ? chatPages.read(executor, id, load, { warm }) : load()
@@ -405,12 +406,13 @@ export function WebConsoleProvider({
     let cancelled = false
     const polls = chatPolls.current
     const watches = new Map()
-    const setStale = (id, stale) => setReconnecting((current) => {
-      if (Boolean(current[id]) === stale) return current
-      const { [id]: _, ...others } = current
-      return stale ? { ...others, [id]: true } : others
-    })
-    const tick = async (id) => {
+    const late = staleChats.current
+    const setStale = (id, stale) => {
+      if (stale) late.add(id)
+      else late.delete(id)
+      setReconnecting(Object.fromEntries([...late].map((chat) => [chat, true])))
+    }
+    const tick = async (id, signal) => {
       const chat = chatsRef.current[id]
       if (!chat?.executor) return
       const watch = watches.get(id)
@@ -421,7 +423,7 @@ export function WebConsoleProvider({
         // Publish each page before asking for the next so a slow continuation
         // cannot keep the pane on its loading screen or discard earlier pages.
         for (let n = 0; n < 8; n++) {
-          const page = await readChatPage(chat.executor, id, cursor + 1)
+          const page = await readChatPage(chat.executor, id, cursor + 1, { signal })
           if (cancelled || !alive.current || !polls.has(id)) return
           watch?.answered()
           const events = Array.isArray(page?.events) ? page.events : []
@@ -457,7 +459,7 @@ export function WebConsoleProvider({
           if (!(cursor + 1 < page.head)) break
         }
       } catch (error) {
-        if (!cancelled && alive.current && polls.has(id)) {
+        if (!cancelled && !signal.aborted && alive.current && polls.has(id)) {
           setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'error' }))
         }
         throw error
@@ -465,7 +467,7 @@ export function WebConsoleProvider({
     }
     for (const id of watched) {
       watches.set(id, staleWatch((stale) => setStale(id, stale)))
-      polls.set(id, startPolling(() => tick(id)))
+      polls.set(id, startPolling((signal) => tick(id, signal)))
       // Load pending decisions once when opening a chat in Account mode.
       if (!pairedMachine) {
         const chat = chatsRef.current[id]
@@ -487,6 +489,7 @@ export function WebConsoleProvider({
       for (const { stop } of polls.values()) stop()
       polls.clear()
       for (const { stop } of watches.values()) stop()
+      late.clear()
       setReconnecting({})
     }
   }, [watched, apiFor, pairedMachine, readChatPage, foldIntoRow])
@@ -494,7 +497,8 @@ export function WebConsoleProvider({
   const refreshChat = useCallback(async (id) => {
     const poll = chatPolls.current.get(id)
     if (!poll) throw new Error('This chat is not connected.')
-    await poll.refresh()
+    // What a late chat still waits for will not come.
+    await (staleChats.current.has(id) ? poll.restart() : poll.refresh())
   }, [])
 
   const catchUpChat = useCallback((id) => chatPolls.current.get(id)?.nudge(), [])

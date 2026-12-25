@@ -195,3 +195,25 @@ test('a device back on a network asks at once instead of waiting out the backoff
   net.dispatchEvent(new Event('online'))
   assert.equal(calls, before + 1, 'not after it stopped')
 })
+
+test('asking again gives up on a request that hangs', async () => {
+  const time = clock()
+  const net = new EventTarget()
+  const signals = []
+  const poll = startPolling((signal) => {
+    signals.push(signal)
+    // Like a read over a network that is gone: only the caller ends it.
+    if (signals.length < 3) return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)) })
+    return Promise.resolve()
+  }, { ...time, document: null, window: net })
+  const again = poll.restart()
+  assert.equal(signals[0].aborted, true)
+  await new Promise(setImmediate)
+  assert.equal(signals.length, 2)
+  net.dispatchEvent(new Event('online'))
+  await again.catch(() => {})
+  await new Promise(setImmediate)
+  assert.equal(signals.length, 3, 'a device back on a network does not wait for it either')
+  assert.equal(time.timers.size, 1, 'one schedule goes on')
+  poll.stop()
+})

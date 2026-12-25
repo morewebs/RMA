@@ -512,3 +512,12 @@ test('the relay names devices its own way, and a device gone offline loses its l
     assert.equal(heard.at(-1).id, idB)
   }
 })
+
+test('a request given up on does not wait for its link', async () => {
+  const { client, idB } = await socketPair()
+  client.linkTo = () => new Promise(() => {})
+  const stop = new AbortController()
+  const asked = client.call(idB, 'GET', '/sessions', null, { signal: stop.signal })
+  stop.abort(new Error('asked again'))
+  await assert.rejects(asked, /asked again/)
+})
