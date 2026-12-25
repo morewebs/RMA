@@ -296,7 +296,9 @@ export function reasoningLabel({ live, tokens, durationMs }) {
 
 
 // Put the activity on one live work row or at the end of the rail. A reply
-// already has the reader's attention, as does an unanswered question.
+// already has the reader's attention, as does an unanswered question. Most
+// replies end the turn; one that does not (agents work on in the background)
+// is followed by a line after a while.
 export function railActivity(items, status, { reachable = true } = {}) {
   const phase = canonical(status)
   if (!reachable || !['starting', 'working'].includes(phase) || items.some((item) =>
@@ -304,6 +306,7 @@ export function railActivity(items, status, { reachable = true } = {}) {
   )) return null
   let promptId = ''
   let hasReply = false
+  let replyId = ''
   let workId = null
   let reasoningId = null
   let pastWork = false
@@ -316,7 +319,10 @@ export function railActivity(items, status, { reachable = true } = {}) {
       break
     }
     if (item.kind === 'stream') return null
-    if (item.kind === 'message' && item.role === 'agent') hasReply = true
+    if (item.kind === 'message' && item.role === 'agent') {
+      hasReply = true
+      replyId ||= item.id ?? ''
+    }
     if (hasReply || reasoningId != null || workId != null) continue
     if (item.kind === 'work') {
       pastWork = true
@@ -329,7 +335,7 @@ export function railActivity(items, status, { reachable = true } = {}) {
   }
   if (workId != null) return { workId }
   if (phase === 'starting') return { label: 'Starting the App', waitKey: 'starting' }
-  if (hasReply && reasoningId == null) return null
+  if (hasReply && reasoningId == null) return { label: 'Still working', waitKey: `after-${replyId}`, later: true }
   // One plain word while the App works out its first step or its reply.
   const wait = { label: 'Thinking', waitKey: `reply-${promptId}` }
   return reasoningId == null ? wait : { ...wait, reasoningId }

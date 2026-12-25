@@ -101,6 +101,11 @@
   line-height: 30px;
 }
 
+/* It arrives beside words already being read, so it fades in. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cv-node:not(.cv-user) + .cv-activity-note { animation: cv-status-arrive 160ms linear backwards; }
+}
+
 .cv-activity-step {
   min-width: 0;
   color: var(--text-2);

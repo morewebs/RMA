@@ -245,6 +245,17 @@ function ChatWait({ label }) {
   )
 }
 
+/// Nearly every reply ends its turn within a moment. A line that came and went
+/// each time would be noise, so it waits until the reply clearly did not.
+function LaterWait({ label }) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const wait = setTimeout(() => setShown(true), 3000)
+    return () => clearTimeout(wait)
+  }, [])
+  return shown ? <ChatWait label={label} /> : null
+}
+
 function TraceToggle({ icon: Icon, open, onToggle, controls, children }) {
   const Caret = open ? CaretDown : CaretRight
   return (
@@ -2243,7 +2254,7 @@ export default function ChatView({
               </p>}
               {quiet.map(renderRailItem)}
               {activity?.label && <ComponentBoundary key={activity.waitKey} label="Activity indicator" fallback={null}>
-                <ChatWait label={activity.label} />
+                {activity.later ? <LaterWait label={activity.label} /> : <ChatWait label={activity.label} />}
               </ComponentBoundary>}
             </div>
           </div>

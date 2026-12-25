@@ -29,11 +29,18 @@ test('thinking keeps a quiet row and a separate wait line until the next step', 
   assert.deepEqual(currentActivity('running', [prompt, thinking, preamble, activeStep]), { workId: 'work-step' })
 })
 
-test('a reply, a decision, or an inactive or unreachable chat needs no wait line', () => {
+test('a reply that does not end the turn is followed by a line after a while', () => {
+  const said = { kind: 'message', id: 'said', role: 'agent' }
+  const after = { label: 'Still working', waitKey: 'after-said', later: true }
+  assert.deepEqual(currentActivity('working', [prompt, activeStep, said]), after)
+  assert.deepEqual(currentActivity('working', [prompt, said]), after)
+  assert.equal(currentActivity('idle', [prompt, said]), null)
+})
+
+test('a reply being written, a decision, or an inactive or unreachable chat needs no wait line', () => {
   const stream = { kind: 'stream', id: 'reply' }
   assert.equal(currentActivity('working', [prompt, stream, activeStep]), null)
   const settled = { kind: 'message', id: 'settled', role: 'agent' }
-  assert.equal(currentActivity('working', [prompt, activeStep, settled]), null)
   assert.ok(currentActivity('working', [settled, prompt])?.label, 'the next prompt gets a wait line')
   assert.equal(currentActivity('working', [prompt, activeStep, { kind: 'decision', pending: true }]), null)
   for (const status of ['waiting', 'idle', 'stopped', 'failed']) {
