@@ -528,7 +528,7 @@ mod tests {
         let refused = sign_in(&person("a", "other")).unwrap_err();
         assert!(refused.contains("signed in to a different account"));
         assert!(accounts.launch(&id).is_err());
-        assert_eq!(accounts.sign_outs_due(), [id.clone()]);
+        assert_eq!(accounts.sign_outs_due(), [id]);
     }
 
     #[test]
