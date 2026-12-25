@@ -1,0 +1,160 @@
+# App accounts
+
+RMA can run one App on several accounts: a work and a personal plan side by
+side, or another plan when one runs out. This page says how that works, what
+each App does, and where the limits are.
+
+**What has been tried.** Only Codex accounts have been used with real sign-ins.
+For every other App, sign-in and chats on an added account are tested with
+made-up logins and stand-in programs, and what the App itself does is taken from
+its documentation, its source or its own program. No added account of those Apps
+has been signed in for real yet. Please [open an issue](https://github.com/morewebs/RMA/issues)
+if one of them behaves differently.
+
+## For users
+
+**Add one.** Open the App under Settings > Apps and choose **Add account**. Give
+it a name and sign in. The names are yours: RMA does not show the address an
+account belongs to.
+
+**Pick one.** A new chat, an App switch, a bot and an automation can each name an
+account. **Existing sign-in** is the login the App already has on the computer.
+It stays first, and an added account never changes it, except where the table
+below says so.
+
+What you can count on:
+
+- **A chat stays on its account.** If that account is signed out, deleted or can't
+  be checked, the chat stops and says why. It never goes on with your existing
+  sign-in, a key on the computer or another account. A chat can't be moved to
+  another account of the same App.
+- **Your setup comes along** where the App allows it: settings, skills,
+  instructions and MCP servers. Logins never do, and neither do settings that
+  would send the App to another service or use another key. The sign-ins of your
+  MCP servers stay behind too, so a server may ask again. A change you make in
+  your own setup reaches the account at the next chat start. What the App changed
+  in the account itself stays.
+- **Reconnect** signs the same account in again. When the App can say who signed
+  in and it is somebody else, RMA refuses. When it can't, the console says so
+  before you start.
+- **Disconnect** signs the account out and stops the chats that run on it. They
+  stay readable.
+- **Delete** does the same and takes the account off the list. Its chats stay too.
+- **Models and limits** are the account's own where the App can report them.
+  Elsewhere the console says that the model list comes from the existing sign-in,
+  or that there are no limits to show.
+
+Accounts live on the computer they were added on. A chat you start from another
+of your devices can use the accounts of the machine it runs on. If that machine
+has an RMA from before App accounts, RMA asks you to update it there. ChatGPT
+plan accounts are seen and used on their own computer only. A phone paired by QR
+code can't choose accounts.
+
+## What each App does
+
+| App | How you sign in | What keeps an account apart | On reconnect | Models | Limits |
+|---|---|---|---|---|---|
+| **Codex** | A code on OpenAI's page, the browser, or a ChatGPT plan | `CODEX_HOME` | Checked | Own list | Shown |
+| **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Not shown |
+| **Grok Build** | A page Grok opens itself | `GROK_HOME` | Checked: person or team | Own list | Shown |
+| **Pi Agent** | ChatGPT, in the browser. You may have to paste the address you land on | `PI_CODING_AGENT_DIR` | Checked | Own list | Not shown |
+| **OpenCode** | ChatGPT, on a page | `OPENCODE_DB` | Checked if OpenCode names an email or organization | Own list | Not shown |
+| **Freehand** | ChatGPT, on a page | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
+| **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
+| **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | Existing sign-in's | Not shown |
+| **Plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
+
+An App that is not in this table has its existing sign-in only.
+
+### Worth knowing
+
+- **Codex.** A ChatGPT plan account talks to the model without Codex's tools. Codex
+  has to support device sign-in, or RMA asks you to update it.
+- **Claude Code** needs 2.1.326 or later. It signs in and out by itself. RMA
+  passes on its prompts, asks it who is signed in, and never opens, copies or
+  stores its login, which is in `.credentials.json` in the account's folder or in
+  the macOS Keychain. That is also why there are no limits: reading them takes the
+  login. Whether Anthropic's terms allow several accounts for your use is for you
+  to check. Your Claude Code plugins don't come along. An organization's managed
+  settings go before the account's, so RMA can't replace a key set there.
+- **Grok Build.** Two people signed in to the same Grok team count as one
+  account, because the login names the team only.
+- **Pi Agent** needs 0.99.0 or later. An account uses ChatGPT only. Your other
+  providers and their keys stay with the existing sign-in.
+- **Pi and Codex** both wait for their browser sign-in on port 1455, so finish one
+  before you start the other.
+- **OpenCode** needs 2.0.20 or later. An account uses the `openai` provider only.
+  Its settings are not copied: OpenCode reads your `opencode.json` where it is, so
+  options you set for the `openai` provider there, such as another address, apply
+  to accounts too.
+- **Freehand** inside WSL gets a copy of your setup from WSL before each chat.
+- **Hermes** is held to Nous Portal. Settings for other services stay behind.
+- **Antigravity** needs 1.6.0 or later. **Signing in to an added account may sign
+  you out of your usual one.** RMA says so before you start.
+- **Copilot, Cursor and Kilo Code** are designed to take a key for each account
+  instead of a login. The console offers this once the App's row says so.
+
+## Where things are kept
+
+Everything is under RMA's data folder, `~/.openremote` unless `RMA_DATA_DIR` or
+`OPENREMOTE_DATA_DIR` names another one:
+
+| Path | What it is |
+|---|---|
+| `app-accounts/<app>/registry.json` | Names, order and state of the accounts, and the ID that a reconnect is checked with. No login |
+| `app-accounts/<app>/homes/<account>/` | The App's own folder for that account: its login, its chats, and the setup that came along |
+| `app-accounts/<app>/sign-ins/` | Sign-ins that are under way, for Apps whose login is checked before it is saved |
+| `app-accounts/<app>/keys/` | Keys, for Apps that take one: encrypted for your user on Windows, in a file only you can read elsewhere |
+
+A login file is as well protected as the App makes it. RMA keeps these folders
+readable for your user only, does not sync them, and does not send them to
+another device. Another of your devices sees the names, order and state of the
+accounts, except for ChatGPT plans ([trust model](cloud-trust-model.md)).
+
+Disconnecting erases the login. Claude Code, OpenCode and plugin Apps are asked to
+sign out first, and RMA tries again at its next start if they could not. The
+folder stays, because the chats are in it.
+
+## For contributors
+
+The store, the sign-in runner, the routes and the console are the same for every
+App. What differs is in one adapter for each: `AccountApp` in
+`daemon/crates/openremote-daemon/src/app_accounts/apps/mod.rs`. For a plugin's
+App, the manifest takes its place ([Accounts](harness-plugins.md#accounts)).
+
+An adapter says:
+
+- **`custody`**: `Staged` when the App signs in to a temporary folder and only a
+  checked login is saved, `InPlace` when it signs in to the account's own folder
+  and nothing is moved, `Key` when RMA keeps a key.
+- **`login`**: the command, or the exchange, that signs in.
+- **`prepare`**: which of the person's files are linked, copied or merged into the
+  account. It runs before every start and never brings a credential.
+- **`launch`**: the arguments and variables that start the App on the account, and
+  the variables to remove. Every variable that names another credential or service
+  belongs in `remove_env`.
+- **`identity`**, and **`status`** where only the App can tell: who is signed in. An
+  answer that can't be read is an error, never a "signed out".
+- **`sign_out`** and **`credential_files`**: how a login goes away.
+- **`models`** with **`reports_models`**, and **`reports_usage`**: what the account can
+  report about itself. The console reads
+  `GET /harnesses/{id}/accounts/{account}/models` when the App's row says
+  `app_accounts.models`. The route is for this computer only.
+
+Rules that hold for all of them:
+
+1. A driver that can't apply an `AccountLaunch` refuses before it starts anything
+   (`refuse_account`). It applies the launch last, after its own variables.
+2. A chat on an account never falls back to another credential. Test it with a
+   key of the machine in the environment and the account's login missing.
+3. Nothing an App says about an account is logged or passed on in an error. It can
+   name the person or hold a token.
+4. RMA never opens the login of a Claude Code account.
+5. Tests use made-up logins in temporary folders, never a real sign-in.
+
+`tests/common/accounts.rs` signs a made-up account in, and
+`tests/e2e_account_chats.rs` starts chats on it, here and from another device. The
+[mock preview](mock-preview.md#app-accounts) shows the console's side.
+
+When an App has been tried with a real account, change "What has been tried" at
+the top of this page.
