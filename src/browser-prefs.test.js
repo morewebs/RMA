@@ -124,7 +124,7 @@ test('the new rows are registered and found by the words a person types', () => 
 })
 
 test('Settings draws the rows, writes through the shared cache, and hides what cannot act', () => {
-  const view = read('./SettingsView.jsx')
+  const view = read('./settings-pages/Browser.jsx') + read('./settings-pages/BrowserData.jsx')
   for (const key of ['browser-search', 'browser-bookmarks-bar', 'browser-clear-data']) {
     assert.match(view, new RegExp(`data-stg="${key}"`), `${key} is drawn`)
   }
@@ -134,7 +134,7 @@ test('Settings draws the rows, writes through the shared cache, and hides what c
   // The daemon reads this key (browser/mod.rs AGENT_TABS) to tell every chat.
   assert.match(view, /data-stg="browser-agent-tabs"/)
   assert.match(view, /changeBrowserSetting\('agent_tabs', !agentTabs\)/)
-  assert.match(view, /keys\.add\('browser-agent-tabs'\)/)
+  assert.match(view, /!hasTauri && \[[^\]]*'browser-agent-tabs'/)
   // The switch says what it gives, what Off leaves, and that a running chat
   // picks it up; the search row reads the same.
   const title = 'Give every chat my tabs and browser tools'
@@ -146,8 +146,8 @@ test('Settings draws the rows, writes through the shared cache, and hides what c
   assert.equal(row.detail, detail)
   assert.match(read('../daemon/crates/openremote-daemon/src/browser/mod.rs'), /pub const AGENT_TABS: &str = "agent_tabs";/)
   // The settings need the desktop app's browser; clearing needs a shell that can.
-  assert.match(view, /if \(!hasTauri \|\| isMobile\) \{\s*keys\.add\('browser-search'\)\s*keys\.add\('browser-bookmarks-bar'\)/)
-  assert.match(view, /if \(!profileClearable\) keys\.add\('browser-clear-data'\)/)
+  assert.match(view, /!hasTauri && \['browser-search', 'browser-bookmarks-bar'/)
+  assert.match(view, /!profileClearable && 'browser-clear-data'/)
   assert.match(view, /setProfileClearable\(Boolean\(features\?\.clear_site\)\)/)
   assert.match(view, /\{profileClearable && \(\s*<div className="pn-row" data-stg="browser-clear-data">/)
 })

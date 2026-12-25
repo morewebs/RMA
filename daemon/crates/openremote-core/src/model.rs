@@ -132,6 +132,55 @@ pub struct HarnessHonors {
     pub attachments: bool,
 }
 
+/// How a person signs an App's added account in.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSignIn {
+    /// Codex's own methods, listed in the row's `sign_in_methods`.
+    Codex,
+    /// A page to open. Nothing has to be brought back.
+    Page,
+    /// A page to open, whose code or address may have to be pasted back.
+    Paste,
+    /// The App opens its page itself.
+    OwnPage,
+    /// A key instead of a login.
+    Key,
+}
+
+/// What to ask for when an App's accounts take a key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct AccountKeyForm {
+    pub label: String,
+    pub help_url: Option<String>,
+    /// One more value the App can take with the key, such as a team.
+    pub extra: Option<AccountKeyExtra>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct AccountKeyExtra {
+    pub label: String,
+    pub required: bool,
+}
+
+/// What an App can do with accounts of its own on this machine.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct HarnessAccounts {
+    pub supported: bool,
+    /// What the person should know before signing in to an added account.
+    pub caution: Option<String>,
+    /// Why the installed version cannot have them, when it cannot.
+    pub reason: Option<String>,
+    pub sign_in: AccountSignIn,
+    pub key: Option<AccountKeyForm>,
+    /// Whether a reconnect can be checked to be the same account.
+    pub identity_checked: bool,
+    /// Whether every added account has its own model list.
+    pub models: bool,
+    /// Whether added accounts report their limits.
+    pub usage: bool,
+}
+
 /// An installed agent CLI the daemon can drive (`claude`, `codex`, …).
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Harness {
@@ -176,6 +225,11 @@ pub struct Harness {
     pub signed_in: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub app_accounts_supported: bool,
+    /// Added accounts, for every App that can have them. Absent for the
+    /// others. `app_accounts_supported` stays what older consoles read, and
+    /// is only ever true for Codex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_accounts: Option<HarnessAccounts>,
     /// Running on an API key, with no browser login. The chat can start;
     /// sign-in stays optional.
     #[serde(default)]
@@ -454,6 +508,9 @@ pub struct NextApp {
     /// None leaves the model to the App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The added account there; none for the App's existing sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
 }
 
 /// One conversation with one harness in one workspace.
@@ -1221,6 +1278,9 @@ pub struct AutomationRun {
     pub chat: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Why the run failed, when RMA knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One automation: when a trigger fires, a chat opens on the rule's
@@ -1231,6 +1291,9 @@ pub struct AutomationRule {
     pub name: String,
     pub trigger: Trigger,
     pub harness: String,
+    /// The added account its chats run on; none for the App's existing sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The harness's own effort word the rule's chat opens with, carried

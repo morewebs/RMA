@@ -2,7 +2,8 @@
 
 One player for every sound the console makes. The cues are synthesised in
 `src/features/sounds/synth.js`; no recording ships. Settings > Sounds holds the
-master switch, the volume and a switch per cue.
+master switch, the volume and, for each cue, a switch and a file of the
+person's own.
 
 ## Playing a cue
 
@@ -34,10 +35,12 @@ switch, as a mute shortcut does, and plays `unmuted` when turning sound on.
 
 ## Cues
 
-Names and groups are in `cues.js`. Only `listed` cues have a switch in
-Settings, and only cues something plays are listed: `approval`, `question`,
-`finished`, `failed` and `unmuted` today. A feature that starts playing more
-sets `listed` on them.
+Names and groups are in `cues.js`. Only `listed` cues have a row in Settings,
+and only cues something plays are listed: the four chat ones, the Focus timer's
+`phase`, `unmuted`, and the island's own (`peek`, `open`, `close`, `blip`,
+`tick`, `chime`, `send`). A feature that starts playing more sets `listed` on
+them. This switch is the only one a sound has: Notifications decides where a
+thing shows, not whether it rings.
 `CUE_ALIASES` accepts other words (`work`, `finish`, `error`, `rma_request`).
 
 A new cue is a row in `CUES` and a recipe in `RECIPES`. A player that needs a
@@ -52,9 +55,10 @@ dropped, not played later.
 
 ## Your own sounds
 
-Not available yet: reading the folder needs the shell. `folder.js` is the
-interface and answers unavailable. The reader must look for `<name>.<ext>` in
-the order of `CUE_EXTENSIONS`, refuse names that fail `validCueName`, and skip
-empty files, folders and files over `MAX_CUE_BYTES`. A file the webview cannot
-decode falls back to the built-in cue. `setCueResolver(fn)` is the hook the
-player reads through, and `reloadCues()` reads the files again.
+`chooseCueFile(name, file)` keeps a file for one cue and answers `kept`, or why
+it was refused: `large` (over 8 MB), `long` (over 30 seconds), `unplayable`,
+`unreadable` or `unsaved`. It is decoded before it is kept, so a file this
+webview cannot play never replaces a cue. `resetCueFile(name)` goes back to
+RMA's own. The bytes live in IndexedDB (`files.js`) and the file's name in the
+preference (`soundStore.read().files`), so every window of this console, the
+island too, plays it from the next cue on. Nothing is synced or uploaded.

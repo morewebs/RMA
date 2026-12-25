@@ -83,7 +83,7 @@ import './newchat.css'
 import './composer.css'
 import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
-import { CHATGPT_PLAN, accountChoice, accountScope, rememberAppAccount, rememberedAppAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, accountChoice, accountScope, accountSupport, rememberAppAccount, rememberedAppAccount } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
@@ -515,9 +515,10 @@ export default function NewChat({
   const sourceId = connections ? connectionOf(source) : null
   const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections }) : null
   const usesConnection = Boolean(sourceId || (source === null && appDefault))
+  const accountsHere = accountSupport(currentHarness)
   const providerAccounts = Boolean(
     !paired && !usesConnection
-      && currentHarness?.app_accounts_supported && connection.state === 'connected' && !targetOffline,
+      && accountsHere.supported && connection.state === 'connected' && !targetOffline,
   )
   const accountState = useAppAccounts(apiFor, target, providerAccounts ? currentHarness.id : null)
   const accountKey = accountScope(target ?? thisDevice, currentHarness?.id)
@@ -537,11 +538,13 @@ export default function NewChat({
     : null
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
-  const planCatalogKey = planSelected ? JSON.stringify([accountKey, managedAccountId]) : null
-  const currentPlanCatalog = planSelected && planCatalog?.key === planCatalogKey ? planCatalog : null
+  // Only the account's own machine reads the models of one account.
+  const ownCatalog = planSelected || Boolean(managedAccountId && accountsHere.models && (target == null || target === thisDevice))
+  const planCatalogKey = ownCatalog ? JSON.stringify([accountKey, managedAccountId]) : null
+  const currentPlanCatalog = ownCatalog && planCatalog?.key === planCatalogKey ? planCatalog : null
   const waitingForAccount = providerAccounts && accountState.loading
-  const models = planSelected ? currentPlanCatalog?.models ?? [] : waitingForAccount ? [] : nativeModels
-  const modelsPending = planSelected ? !currentPlanCatalog : waitingForAccount || nativeModelsPending
+  const models = ownCatalog ? currentPlanCatalog?.models ?? [] : waitingForAccount ? [] : nativeModels
+  const modelsPending = ownCatalog ? !currentPlanCatalog : waitingForAccount || nativeModelsPending
   const planModelsBlocked = planSelected && !models.length
   useEffect(() => {
     if (focused) onUsageAccount?.({ harness: currentHarness?.id, appAccountId: managedAccountId, executor: target })
@@ -650,13 +653,13 @@ export default function NewChat({
       return
     }
     if (waitingForAccount) return
-    if (planSelected) setPlanCatalog(null)
+    if (ownCatalog) setPlanCatalog(null)
     setModelsPending(true)
     // A read that fails is asked again (catalog-read.js) until it answers or
     // the setup changes: one failed probe used to hide the picker for as long
     // as this screen stayed open.
     const stopModels = readCatalog(
-      () => planSelected
+      () => ownCatalog
         ? apiFor(target).appAccountModels(currentHarness.id, managedAccountId)
         : modelsFor(currentHarness.id, target),
       {
@@ -666,7 +669,7 @@ export default function NewChat({
           // harness has no models": the slot stays empty and the line says
           // the list did not load yet.
           if (cancelled) return
-          if (planSelected) setPlanCatalog({ key: planCatalogKey, models: [] })
+          if (ownCatalog) setPlanCatalog({ key: planCatalogKey, models: [] })
           else setModels([])
           setModelsPending(false)
           const waiting = pendingPreset.current
@@ -684,7 +687,7 @@ export default function NewChat({
     function onModelList(list) {
       if (!cancelled) {
         setCarryNote((note) => (note === MODELS_DID_NOT_LOAD ? null : note))
-        if (planSelected) setPlanCatalog({ key: planCatalogKey, models: list ?? [] })
+        if (ownCatalog) setPlanCatalog({ key: planCatalogKey, models: list ?? [] })
         else setModels(list ?? [])
         setModelsPending(false)
         // The catalog is the real answer about the model: one the setup
@@ -1789,6 +1792,9 @@ export default function NewChat({
     </>
   )
 
+  // Codex signs in through its accounts window, where a ChatGPT plan can be added.
+  const signInFromAccounts = providerAccounts && accountsHere.signIn === 'codex'
+  const signsInHere = SIGNIN_HARNESSES.has(currentHarness?.id)
   const appAccountPicker = providerAccounts && !accountState.loading && !accountState.error
     && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
       <div className="nc-app-account">
@@ -1849,7 +1855,8 @@ export default function NewChat({
         <h1 className="nc-greeting">
           {mobileStatus?.title ?? 'New chat'}
         </h1>
-        {appAccountPicker}
+        {/* Held open for an App that can have accounts, so the list arriving moves nothing. */}
+        {providerAccounts ? <div className="nc-account-slot">{appAccountPicker}</div> : null}
         {mobileStatus && (
           <div className="nc-mobile-guidance" role="status">
             <p>{mobileStatus.detail}</p>
@@ -2165,9 +2172,9 @@ export default function NewChat({
                 <> isn’t signed in - it signs in through its own setup.</>
               )}
             </p>
-            {SIGNIN_HARNESSES.has(currentHarness.id) && (
-              <button type="button" className="nc-auth-btn" onClick={providerAccounts ? openAccounts : () => setSignInFor(currentHarness.id)}>
-                {providerAccounts ? 'Add account' : 'Sign in'} <ArrowRight size={13} />
+            {(signsInHere || providerAccounts) && (
+              <button type="button" className="nc-auth-btn" onClick={signInFromAccounts || !signsInHere ? openAccounts : () => setSignInFor(currentHarness.id)}>
+                {signInFromAccounts || !signsInHere ? 'Add account' : 'Sign in'} <ArrowRight size={13} />
               </button>
             )}
           </div>
@@ -2383,7 +2390,7 @@ export default function NewChat({
             harnessId={signInFor}
             deviceId={target}
             signInMethods={harnessList?.find((row) => row.id === signInFor)?.sign_in_methods}
-            allowNamedAccounts={harnessList?.some((row) => row.id === signInFor && row.app_accounts_supported)}
+            app={harnessList?.find((row) => row.id === signInFor)}
             web={web}
             onDone={() => {
               setSignInFor(null)

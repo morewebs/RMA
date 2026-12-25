@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowClockwise, ArrowSquareOut, Browser, CaretDown, CaretRight, Check, Copy, Globe, Key, X } from '@phosphor-icons/react'
+import { ArrowClockwise, ArrowSquareOut, Browser, CaretDown, CaretRight, Check, Copy, Globe, Info, Key, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -9,16 +9,16 @@ import { harnessName } from './harness-names.js'
 import { CHATGPT_SIGNIN_HARNESSES } from './harness-manager.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
-import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from './app-accounts.js'
+import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn } from './app-accounts.js'
 import { AccountEditor, ChatGPTUsageLink } from './AppAccounts.jsx'
 import { openAppSignInPage } from './app-signin.js'
-import { hasTauri, isMobile, webLink } from './platform.js'
+import { hasTauri, isMobile, openExternal, webLink } from './platform.js'
 import { loadPrefs } from './settings.js'
 import './signin.css'
 
 const PLAN_WELCOME_KEY = 'openremote.chatgpt-plan-welcome'
 // Grok opens its page itself and has no way to be asked not to. A second tab
-// from RMA would be one too many.
+// from RMA would be one too many. Added accounts say this about themselves.
 const OPENS_ITS_OWN_PAGE = new Set(['grok'])
 
 export default function SignInModal(props) {
@@ -29,7 +29,9 @@ function SignInFlow(props) {
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState(null)
   const [created, setCreated] = useState(null)
+  const [agreed, setAgreed] = useState(false)
   const { thisDevice, apiFor } = useConsole()
+  const [support] = useState(() => accountSupport(props.app))
   // Inventory refreshes can happen while the modal is open. An attempt must
   // not change method or start again on its own when the inventory updates.
   const [{ choices, browserHere }] = useState(() => {
@@ -40,10 +42,18 @@ function SignInFlow(props) {
       named: Boolean(props.accountId),
       newAccount: props.newAccount,
       authKind: props.authKind,
-      allowNamedAccounts: props.allowNamedAccounts,
+      allowNamedAccounts: support.supported,
     })
     return { choices, browserHere }
   })
+  if (props.accountId && support.signIn === 'key') {
+    return <AccountKeyForm {...props} support={support}
+      here={keysStayHere({ web: props.web, phone: isMobile, deviceId: props.deviceId, thisDevice })} />
+  }
+  if (props.accountId && !agreed && props.authKind !== CHATGPT_PLAN) {
+    const notes = signInNotes(support, props.newAccount)
+    if (notes.length) return <SignInNotice {...props} notes={notes} onContinue={() => setAgreed(true)} />
+  }
   const pinnedPlan = props.authKind === CHATGPT_PLAN
   const choose = !pinnedPlan && (choices.length > 1 || choices.includes(CHATGPT_PLAN))
   if (choose && !selected) {
@@ -61,6 +71,7 @@ function SignInFlow(props) {
     {...props}
     accountId={created?.id ?? props.accountId}
     accountLabel={created?.label ?? props.accountLabel}
+    signIn={support.signIn}
     method={method}
     unavailable={pinnedPlan && !choices.includes(CHATGPT_PLAN)}
     browserHere={browserHere}
@@ -84,6 +95,123 @@ function SignInHeader({ harnessId, title, titleId, description, descriptionId, a
       <X size={17} />
     </button>
   </header>
+}
+
+/** What the person should know before an added account signs in. */
+function signInNotes(support, newAccount) {
+  return [
+    support.caution,
+    !newAccount && !support.identityChecked
+      ? 'RMA can’t check that this is the same account. Sign in to the one its chats have been using.'
+      : null,
+  ].filter(Boolean)
+}
+
+function SignInPanel({ harnessId, title, description, accountLabel, machineName, onDone, onSubmit, footer, children }) {
+  const titleId = useId()
+  const descriptionId = useId()
+  const panelRef = useRef(null)
+  useBack(true, onDone)
+  useDialog(panelRef, onDone)
+  const Panel = onSubmit ? 'form' : 'div'
+  return <div className="si-backdrop">
+    <Panel className="si-modal si-modal--codex" ref={panelRef} tabIndex={-1} role="dialog" onSubmit={onSubmit}
+      aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
+      <SignInHeader harnessId={harnessId} title={title} titleId={titleId} description={description}
+        descriptionId={descriptionId} accountLabel={accountLabel} where={machineName} onClose={onDone} />
+      <div className="si-content">{children}</div>
+      <footer className="si-footer"><div className="si-footer-actions">{footer}</div></footer>
+    </Panel>
+  </div>
+}
+
+function SignInNote({ children }) {
+  return <p className="si-note"><Info size={16} aria-hidden="true" /><span>{children}</span></p>
+}
+
+function SignInNotice({ harnessId, accountLabel, machineName, notes, onContinue, onDone }) {
+  const name = harnessName(harnessId)
+  return <SignInPanel harnessId={harnessId} title={`Sign in to ${name}`} description="Read this before you sign in."
+    accountLabel={accountLabel} machineName={machineName} onDone={onDone}
+    footer={<>
+      <button type="button" className="si-button" onClick={onDone}>Cancel</button>
+      <button type="button" className="si-button si-button--primary" data-dialog-initial onClick={onContinue}>Continue</button>
+    </>}>
+    {notes.map((note) => <SignInNote key={note}>{note}</SignInNote>)}
+  </SignInPanel>
+}
+
+// The key goes straight to the machine that keeps it. It lives in this form
+// only until it is saved.
+function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, deviceId = null, newAccount, support, here, onDone }) {
+  const { apiFor } = useConsole()
+  const [key, setKey] = useState('')
+  const [extra, setExtra] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState(null)
+  const name = harnessName(harnessId)
+  const form = support.key
+  const complete = Boolean(key.trim() && (extra.trim() || !form.extra?.required))
+  const save = async (event) => {
+    event.preventDefault()
+    if (busy || saved || !complete) return
+    setBusy(true)
+    setError(null)
+    try {
+      await apiFor(deviceId).saveAppAccountKey(harnessId, accountId, { key: key.trim(), extra: extra.trim() || null })
+      setKey('')
+      setExtra('')
+      setSaved(true)
+    } catch (err) {
+      setError(errorCopy(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const close = () => { if (!busy) onDone() }
+
+  if (!here) {
+    return <SignInPanel harnessId={harnessId} title={`Enter a key for ${name}`} description="Add this key on the computer that runs the App."
+      accountLabel={accountLabel} machineName={machineName} onDone={onDone}
+      footer={<button type="button" className="si-button si-button--primary" data-dialog-initial onClick={onDone}>Close</button>}>
+      <SignInNote>
+        Keys never travel between computers. Open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that computer'} and add it there, in Apps.
+      </SignInNote>
+    </SignInPanel>
+  }
+  if (saved) {
+    return <SignInPanel harnessId={harnessId} title={`Signed in to ${name}`} description="The key is saved on this computer. You can return to RMA."
+      accountLabel={accountLabel} machineName={machineName} onDone={close} onSubmit={save}
+      footer={<button type="button" className="si-button si-button--primary" autoFocus onClick={close}>Done</button>} />
+  }
+  return <SignInPanel harnessId={harnessId} title={`Enter a key for ${name}`}
+    description="RMA keeps the key on this computer and uses it only for this account."
+    accountLabel={accountLabel} machineName={machineName} onDone={close} onSubmit={save}
+    footer={<>
+      <button type="button" className="si-button" onClick={close} disabled={busy}>Cancel</button>
+      <button type="submit" className="si-button si-button--primary" disabled={busy || !complete}>{busy ? 'Saving…' : 'Save key'}</button>
+    </>}>
+    {signInNotes(support, newAccount).map((note) => <SignInNote key={note}>{note}</SignInNote>)}
+    <label className="si-field">
+      {form.label}
+      <input className="si-input" type="password" value={key} onChange={(event) => setKey(event.target.value)}
+        data-dialog-initial autoComplete="off" spellCheck={false} disabled={busy} />
+    </label>
+    {form.extra && <label className="si-field">
+      {form.extra.label}{form.extra.required ? '' : ' (optional)'}
+      <input className="si-input" value={extra} onChange={(event) => setExtra(event.target.value)}
+        autoComplete="off" spellCheck={false} disabled={busy} />
+    </label>}
+    {webLink(form.helpUrl) && <a className="si-key-help" href={form.helpUrl} target="_blank" rel="noreferrer" onClick={(event) => {
+      if (!hasTauri) return
+      event.preventDefault()
+      void openExternal(form.helpUrl).catch(() => {})
+    }}>
+      Where to find this key <ArrowSquareOut size={13} aria-hidden="true" />
+    </a>}
+    {error && <p className="si-hint si-hint--error" role="alert">{error}</p>}
+  </SignInPanel>
 }
 
 function CodexMethodPicker({ harnessId, onDone, onSelect, accountLabel, machineName, choices }) {
@@ -124,7 +252,7 @@ function CodexMethodPicker({ harnessId, onDone, onSelect, accountLabel, machineN
   </div>
 }
 
-function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canChooseMethod, unavailable, deviceId = null, accountId = null, accountLabel = null, machineName = null }) {
+function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind, browserHere, canChooseMethod, unavailable, deviceId = null, accountId = null, accountLabel = null, machineName = null }) {
   const { apiFor, devices, signIn, feedSignIn, stopSignIn } = useConsole()
   const titleId = useId()
   const descriptionId = useId()
@@ -195,16 +323,20 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
   // The page the App meant to open here. It returns by itself, with no code to paste.
   const localPage = browserHere ? webLink(view?.page) : null
   const address = ended || stopping || ((typedMethod === 'browser_oauth' || plan) && !browserHere) ? null : localPage ?? read.address
-  const opensItself = OPENS_ITS_OWN_PAGE.has(harnessId) && browserHere && !localPage
+  const opensItself = (accountId ? signInKind === 'own_page' : OPENS_ITS_OWN_PAGE.has(harnessId)) && browserHere && !localPage
   const autoAddress = opensPages && !opensItself && address && (localPage ?? read.autoAddress)
   const deviceCode = address ? (typedMethod ? read.deviceCode : appDeviceCode(read.words, !!accountId)) : null
   const where = machineName ?? devices?.find((device) => device.id === deviceId)?.name
   const expired = !settled?.ok && /timed out|expir/i.test(settled?.text ?? '')
   const stopped = settled?.text === 'stopped' || settled?.text === 'Sign-in cancelled.'
-  const pasteRedirectPrompt = !localPage && !typedMethod && !ended && !accountId && !deviceCode && !!view &&
+  // An added account takes a pasted answer only where its App says so.
+  const takesAnswer = !typedMethod && !ended && !deviceCode && !!view && (!accountId || signInKind === 'paste')
+  // Its own page returns by itself, but may still hand out a code.
+  const mayPaste = takesAnswer && (!localPage || Boolean(accountId))
+  const pasteRedirectPrompt = mayPaste &&
     read.words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))
-  const needsAnswer = !localPage && !typedMethod && !ended && !accountId && !deviceCode && !!view &&
-    (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || pasteRedirectPrompt || (harnessId === 'claude' && !!address))
+  const needsAnswer = mayPaste &&
+    (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || pasteRedirectPrompt || (!localPage && (accountId || harnessId === 'claude') && !!address))
 
   const openAddress = async (target) => {
     const request = ++openRequest.current
@@ -243,7 +375,8 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
     setSubmitting(true)
     setActionError(null)
     try {
-      await feedSignIn(harnessId, answer.trim(), deviceId)
+      if (accountId) await relayRef.current?.input(answer.trim())
+      else await feedSignIn(harnessId, answer.trim(), deviceId)
       setAnswer('')
     } catch (err) {
       setActionError(errorCopy(err))
@@ -285,13 +418,14 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
   else if (settled?.ok && firstPlanSignIn) description = 'Eligible Codex requests use your ChatGPT plan. You can change access in ChatGPT settings.'
   else if (settled?.ok) description = 'You can return to RMA.'
   else if (stopped) description = 'You can start a new sign-in whenever you’re ready.'
-  else if (ended) description = error || (typedMethod ? settled?.text : null) || 'The App ended this attempt. Try again, or check the sign-in details.'
+  else if (ended) description = error || (typedMethod || accountId ? settled?.text : null) || (accountId ? 'The App ended this attempt. Try again.' : 'The App ended this attempt. Try again, or check the sign-in details.')
   else if (stopping) description = 'Stopping this sign-in attempt.'
   else if (plan) description = 'Review access to your ChatGPT plan in your browser, then return here.'
   else if (typedMethod === 'browser_oauth') description = 'Finish in a browser on this machine, then return here.'
   else if (typedMethod === 'device_code') description = 'Enter the one-time code on the sign-in page.'
   else if (address && deviceCode) description = 'Enter the code below on the sign-in page.'
   else if (address && pasteRedirectPrompt) description = 'Finish signing in in your browser. If the automatic return does not complete, paste the final redirect URL here.'
+  else if (address && needsAnswer && localPage) description = 'Finish signing in in your browser. If the page gives you a code, paste it here.'
   else if (address && needsAnswer) description = 'Sign in in your browser, then paste the authorization code here.'
   else if (address) description = 'Finish signing in in your browser, then return here.'
   const browserStatus = browser?.address === address ? browser?.status : null
@@ -305,17 +439,19 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
           : opensItself ? `${name} opens this page itself. You can open it again or copy the link.`
             : returnsHere ? 'Open it here, or copy the link into another browser on this computer.'
               : 'Open it here, or copy the link into any browser.'
+  // Every step of an account's sign-in shares one height, so nothing moves.
+  const fixedHeight = Boolean(typedMethod || accountId)
   const codeCopied = copy.code?.value === deviceCode && copy.code?.ok
 
   return (
     <div className="si-backdrop" onMouseDown={(e) => {
       if (e.target === e.currentTarget && ended) close()
     }}>
-      <div className={typedMethod ? 'si-modal si-modal--codex' : 'si-modal'} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
+      <div className={fixedHeight ? 'si-modal si-modal--codex' : 'si-modal'} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
         <SignInHeader harnessId={harnessId} title={title} titleId={titleId} description={description}
           descriptionId={descriptionId} accountLabel={accountLabel} where={where} onClose={close} />
 
-        <div className={typedMethod ? 'si-content' : 'si-content--legacy'}>
+        <div className={fixedHeight ? 'si-content' : 'si-content--legacy'}>
           {typedMethod && !address && !ended && !stopping && <p className="si-hint" role="status">
             {plan ? 'Preparing the ChatGPT sign-in page…' : typedMethod === 'browser_oauth' ? 'Getting the sign-in link…' : 'Waiting for a device code…'}
           </p>}
@@ -377,7 +513,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
           )}
 
           {actionError && <p className="si-hint si-hint--error" role="alert">{actionError}</p>}
-          {showWords && !typedMethod && !accountId && (
+          {showWords && !typedMethod && (
             <div id={transcriptId} className="si-transcript" ref={transcriptRef} role="region" aria-label="Sign-in details" tabIndex={0}>
               {read.words.map((line, i) => <div key={i}>{line}</div>)}
               {settled && !settled.ok && settled.text && <div>{settled.text}</div>}
@@ -386,7 +522,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
 
         </div>
         <footer className="si-footer">
-          {!typedMethod && !accountId && (read.words.length > 0 || (settled && !settled.ok)) && (
+          {!typedMethod && (read.words.length > 0 || (!accountId && settled && !settled.ok)) && (
             <button type="button" className="si-text-button" aria-expanded={showWords}
               aria-controls={showWords ? transcriptId : undefined} onClick={() => setShowWords(!showWords)}>
               <CaretDown size={14} aria-hidden="true" /> Sign-in details

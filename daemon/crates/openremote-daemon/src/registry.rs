@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use openremote_core::Harness;
 use openremote_core::model::PermissionWord;
@@ -13,6 +14,7 @@ use openremote_harness::{
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use crate::app_accounts::apps::{self, AccountApp};
 use crate::app_checks::{self, Checks, Found, NODE};
 use crate::plugin_driver::PluginDriver;
 use crate::plugins::HarnessSpec;
@@ -437,14 +439,23 @@ impl Backend {
     /// Make the harness's own conversation `conversation` resumable from
     /// `folder`, the chat's new folder, where the harness can follow it
     /// there. `false` means it can't: the chat starts a fresh conversation
-    /// in the new folder, seeded with the chat so far. Reads and copies
-    /// files - run it off the async threads.
-    pub fn follow_conversation(&self, conversation: &str, folder: &std::path::Path) -> bool {
+    /// in the new folder, seeded with the chat so far. `account` is the
+    /// folder of the added account the chat runs on (none: the existing
+    /// sign-in). Reads and copies files - run it off the async threads.
+    pub fn follow_conversation(
+        &self,
+        conversation: &str,
+        folder: &std::path::Path,
+        account: Option<&std::path::Path>,
+    ) -> bool {
         match self {
             // claude files conversations under the folder they ran in; a
             // copy in the new folder's directory is what `--resume` finds.
             Backend::Claude(_) => {
-                openremote_claude::conversations::config_dir().is_some_and(|config| {
+                let config = account
+                    .map(std::path::Path::to_path_buf)
+                    .or_else(openremote_claude::conversations::config_dir);
+                config.is_some_and(|config| {
                     openremote_claude::conversations::carry(&config, conversation, folder).is_ok()
                 })
             }
@@ -505,7 +516,13 @@ impl Backend {
     /// The model a fresh chat on this harness will run, from the harness's
     /// own config - its words, replaced by the wire's first-turn truth.
     /// `None` = nothing honest to say pre-send (the slot stays reserved).
-    pub fn default_model(&self) -> Option<(String, Option<String>)> {
+    /// `account` is the folder of the added account the chat runs on. Only
+    /// Claude Code's own settings there are read. Another App says nothing,
+    /// because its config here is the existing sign-in's.
+    pub fn default_model(
+        &self,
+        account: Option<&std::path::Path>,
+    ) -> Option<(String, Option<String>)> {
         match self {
             // Claude's own priority chain (pick → env → settings.json →
             // default env), verified against its docs; the wire names the
@@ -514,9 +531,11 @@ impl Backend {
             // `default` alias is the fact - the console holds that catalog
             // and pins it as the create-time pick (a probe per create
             // would price every chat).
-            Backend::Claude(_) => {
-                openremote_claude::config::configured_model(None).map(|model| (model, None))
-            }
+            Backend::Claude(_) => openremote_claude::config::configured_model(None, account)
+                .map(|model| (model, None)),
+            // A plugin's comes from its manifest, whoever is signed in.
+            Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
+            _ if account.is_some() => None,
             Backend::Codex(_) => None, // the thread/start echo at create is the fact
             // Grok's config.toml [models] table: default + its own effort.
             Backend::Grok(_) => openremote_grok::config::default_model(),
@@ -529,7 +548,6 @@ impl Backend {
             // banner shows, verbatim (the effort rides inside the name).
             Backend::Agy(_) => openremote_agy::config::default_model().map(|m| (m, None)),
             Backend::Freehand(target) => crate::freehand::native_default_model(target),
-            Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
             Backend::Acp(_) => None,
         }
     }
@@ -538,6 +556,17 @@ impl Backend {
 struct RegistryEntry {
     harness: Harness,
     backend: Option<Backend>,
+}
+
+impl RegistryEntry {
+    /// How the App runs on added accounts. A plugin's own manifest says so.
+    fn account_app(&self) -> Option<Arc<dyn AccountApp>> {
+        match &self.backend {
+            Some(Backend::Plugin(plugin)) => apps::of_plugin(&plugin.spec),
+            _ if self.harness.plugin.is_some() => None,
+            _ => apps::adapter(&self.harness.id),
+        }
+    }
 }
 
 pub struct HarnessRegistry {
@@ -558,6 +587,13 @@ pub struct HarnessRegistry {
     /// When the check behind this began (see `Supervisor::put_registry`).
     pub(crate) stamp: u64,
 }
+
+/// Whether the row is an ACP App of the person's own, which has no accounts,
+/// under whatever ID they gave it.
+fn added_by_hand(entry: &RegistryEntry) -> bool {
+    matches!(&entry.backend, Some(Backend::Acp(acp)) if !acp.config.is_known_app())
+}
+
 /// What each built-in driver actually reads. Fast is the version's fact;
 /// the rest are the driver's own code paths, not a guess from the console.
 /// Attachments are pictures sent with a message: claude takes base64 image
@@ -687,6 +723,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         honors: honors(id, version),
         signed_in: None,
         app_accounts_supported: false,
+        app_accounts: None,
         using_api_key: false,
         default_model: None,
         default_effort: None,
@@ -740,6 +777,16 @@ impl HarnessRegistry {
     pub(crate) fn offered_for_test(mut self) -> Self {
         for entry in &mut self.entries {
             entry.harness.available = true;
+        }
+        self.describe_accounts();
+        self
+    }
+
+    /// The same App, run by `program`.
+    #[cfg(test)]
+    pub(crate) fn run_by_for_test(mut self, program: PathBuf) -> Self {
+        for entry in &mut self.entries {
+            entry.backend = Some(Backend::Claude(Resolution::Executable(program.clone())));
         }
         self
     }
@@ -873,7 +920,7 @@ impl HarnessRegistry {
             // harness; its slots stay silent).
             if !overrides.contains_key(&entry.harness.id) {
                 if let Some(backend) = entry.backend.as_ref() {
-                    if let Some((model, effort)) = backend.default_model() {
+                    if let Some((model, effort)) = backend.default_model(None) {
                         entry.harness.default_model = Some(model);
                         entry.harness.default_effort = effort;
                     }
@@ -921,6 +968,7 @@ impl HarnessRegistry {
                     honors: plugin_honors(spec),
                     signed_in: answer.signed_in,
                     app_accounts_supported: false,
+                    app_accounts: None,
                     using_api_key: false,
                     default_model: spec.default_model.clone(),
                     default_effort: None,
@@ -981,6 +1029,7 @@ impl HarnessRegistry {
                     honors: acp_honors(),
                     signed_in: None,
                     app_accounts_supported: false,
+                    app_accounts: None,
                     using_api_key: false,
                     default_model: None,
                     default_effort: None,
@@ -1004,7 +1053,7 @@ impl HarnessRegistry {
             });
         }
 
-        Self {
+        let mut registry = Self {
             entries,
             overrides: overrides.clone(),
             node_version: node.and_then(|node| node.version),
@@ -1012,7 +1061,37 @@ impl HarnessRegistry {
             accounts_unknown: found.codex.is_available() && codex_accounts.is_none(),
             checks: checks.clone(),
             stamp: 0,
+        };
+        registry.describe_accounts();
+        registry
+    }
+
+    /// Fills in each row's added accounts.
+    fn describe_accounts(&mut self) {
+        for index in 0..self.entries.len() {
+            let entry = &self.entries[index];
+            let harness = &entry.harness;
+            let described = entry
+                .account_app()
+                .filter(|_| harness.available && !added_by_hand(entry))
+                .map(|app| {
+                    let reason = self.no_accounts(app.as_ref(), harness);
+                    // A Codex nobody asked yet is not promised to a console.
+                    let supported =
+                        reason.is_none() && (app.id() != "codex" || harness.app_accounts_supported);
+                    apps::describe(app.as_ref(), supported, reason)
+                });
+            self.entries[index].harness.app_accounts = described;
         }
+    }
+
+    /// Why the installed App cannot have added accounts. A known no only,
+    /// never a not yet.
+    fn no_accounts(&self, app: &dyn AccountApp, harness: &Harness) -> Option<String> {
+        if app.id() == "codex" && !harness.app_accounts_supported && !self.accounts_unknown {
+            return Some("Update Codex to add accounts.".into());
+        }
+        app.unsupported(harness.version.as_deref())
     }
 
     /// Whether this App was never asked about itself: a chat that needs it
@@ -1033,13 +1112,38 @@ impl HarnessRegistry {
                 .all(|e| !e.harness.available || e.harness.version.is_some())
     }
 
-    /// Managed accounts are refused on a known no, never on a not yet.
-    pub(crate) fn may_have_accounts(&self) -> bool {
-        self.entries.iter().any(|e| {
-            e.harness.id == "codex"
-                && e.harness.available
-                && (e.harness.app_accounts_supported || self.accounts_unknown)
-        })
+    /// How the App runs on added accounts, if RMA or its plugin knows.
+    pub(crate) fn account_app(&self, id: &str) -> Option<Arc<dyn AccountApp>> {
+        match self.entries.iter().find(|entry| entry.harness.id == id) {
+            Some(entry) => entry.account_app(),
+            None => apps::adapter(id),
+        }
+    }
+
+    /// The plugins' Apps here that can have accounts.
+    pub(crate) fn plugin_account_apps(&self) -> Vec<Arc<dyn AccountApp>> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.harness.plugin.is_some())
+            .filter_map(RegistryEntry::account_app)
+            .collect()
+    }
+
+    /// Whether the App can have added accounts here, or the reason to give.
+    pub(crate) fn may_have_accounts(&self, app: &dyn AccountApp) -> Result<(), String> {
+        let unavailable = "managed accounts are unavailable for this App on this machine";
+        let harness = self
+            .entries
+            .iter()
+            .filter(|entry| !added_by_hand(entry))
+            .map(|entry| &entry.harness)
+            .find(|harness| harness.id == app.id() && harness.available)
+            .ok_or(unavailable)?;
+        match self.no_accounts(app, harness) {
+            Some(_) if app.id() == "codex" => Err(unavailable.into()),
+            Some(reason) => Err(reason),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn checks(&self) -> &Checks {
@@ -1061,6 +1165,7 @@ impl HarnessRegistry {
         for entry in &mut self.entries {
             if entry.harness.id == id {
                 entry.harness.available = false;
+                entry.harness.app_accounts = None;
                 entry.backend = None;
             }
         }
@@ -1173,7 +1278,7 @@ fn parse_version(text: &str) -> Option<String> {
 }
 
 /// Lexicographic `d.d.d` compare, shorter versions padded with zeros.
-fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
+pub(crate) fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
     let parts: Vec<u64> = version
         .split('.')
         .map(|p| p.parse::<u64>().unwrap_or(0))
@@ -1656,5 +1761,190 @@ mod tests {
             .expect("duplicate row");
         assert!(!dup.available);
         assert!(dup.problem.is_some());
+    }
+
+    /// Until an App has its own account support, a chat on an added account
+    /// stops before any program starts.
+    #[tokio::test]
+    async fn a_driver_without_account_support_refuses_one_before_it_starts() {
+        let mut config = crate::kilo::config();
+        config.command = "my-agent".into();
+        let backend = Backend::Acp(Box::new(AcpBackend {
+            config,
+            resolution: Resolution::Unavailable,
+        }));
+        let opts = SpawnOptions {
+            account: Some(openremote_harness::AccountLaunch::default()),
+            ..Default::default()
+        };
+        let Err(refusal) = backend.spawn(opts).await else {
+            panic!("an account was ignored");
+        };
+        assert!(
+            refusal.to_string().contains("can't use added accounts yet"),
+            "{refusal}"
+        );
+    }
+
+    /// A chat that moves takes its conversation along inside its account's
+    /// folder, never from or to the person's own.
+    #[test]
+    fn a_claude_conversation_follows_its_chat_in_the_accounts_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let [home, other, folder] = ["home", "other", "work"].map(|name| dir.path().join(name));
+        let old = home.join("projects").join("-old");
+        for made in [&old, &other, &folder] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        let chat = "0b5f2c1e-1111-2222-3333-444455556666";
+        std::fs::write(old.join(format!("{chat}.jsonl")), "{}\n").unwrap();
+        let claude = Backend::Claude(Resolution::Unavailable);
+        assert!(!claude.follow_conversation(chat, &folder, Some(&other)));
+        assert!(claude.follow_conversation(chat, &folder, Some(&home)));
+        let found = openremote_claude::conversations::find(&home, chat, Some(&folder));
+        assert!(found.is_some_and(|file| !file.starts_with(&old)));
+        // Another App has nothing to say of an account's default model.
+        let pi = Backend::Pi(Resolution::Unavailable);
+        assert_eq!(pi.default_model(Some(&home)), None);
+    }
+
+    #[test]
+    fn an_acp_app_the_person_added_has_no_accounts_under_any_id() {
+        let app = apps::adapter(crate::app_accounts::apps::fixture::KEY).unwrap();
+        let answer = |command: &str| {
+            let mut registry = HarnessRegistry::found(app.id(), None);
+            let mut config = crate::kilo::config();
+            config.command = command.into();
+            registry.entries[0].backend = Some(Backend::Acp(Box::new(AcpBackend {
+                config,
+                resolution: Resolution::Unavailable,
+            })));
+            let registry = registry.offered_for_test();
+            let described = registry.harnesses().remove(0).app_accounts.is_some();
+            (described, registry.may_have_accounts(app.as_ref()).is_ok())
+        };
+        assert_eq!(answer("kilo"), (true, true));
+        assert_eq!(answer("my-agent"), (false, false));
+    }
+
+    #[test]
+    fn a_plugins_row_has_the_accounts_its_manifest_declares() {
+        use crate::plugins::{HarnessTraits, PluginAccounts, PluginSignIn};
+
+        // Also under an ID that RMA knows: the manifest is what counts.
+        for id in ["toy", "grok"] {
+            for declared in [true, false] {
+                let command = |word: &str| vec![word.to_owned()];
+                let accounts = declared.then(|| PluginAccounts {
+                    home_env: "TOY_HOME".into(),
+                    remove_env: Vec::new(),
+                    login: command("login"),
+                    status: command("status"),
+                    logout: command("logout"),
+                    sign_in: PluginSignIn::Paste,
+                    identity: false,
+                });
+                let mut registry = HarnessRegistry::found(id, Some("1.0.0"));
+                let entry = &mut registry.entries[0];
+                entry.harness.plugin = Some("toy@local".into());
+                entry.backend = Some(Backend::Plugin(Box::new(PluginBackend {
+                    spec: HarnessSpec {
+                        id: id.into(),
+                        name: "Toy".into(),
+                        plugin: "toy@local".into(),
+                        dir: PathBuf::new(),
+                        driver: PathBuf::new(),
+                        args: Vec::new(),
+                        models: None,
+                        default_model: None,
+                        models_captured_at: None,
+                        settings_live: false,
+                        traits: HarnessTraits {
+                            accounts,
+                            ..HarnessTraits::default()
+                        },
+                        enabled: true,
+                        icon: None,
+                        problem: None,
+                    },
+                })));
+                let mut registry = registry.offered_for_test();
+                assert_eq!(registry.account_app(id).is_some(), declared);
+                let known = registry.plugin_account_apps().len();
+                assert_eq!(known, usize::from(declared));
+                let row = registry.harnesses().remove(0).app_accounts;
+                assert_eq!(row.is_some(), declared);
+                if let Some(row) = row {
+                    assert!(row.supported && !row.identity_checked);
+                    let said = serde_json::to_value(row).unwrap();
+                    assert_eq!(said["sign_in"], "paste");
+                }
+                registry.mark_unavailable(id);
+                assert!(registry.account_app(id).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_says_what_accounts_the_app_can_have() {
+        use crate::app_accounts::apps::fixture;
+        use openremote_core::model::AccountSignIn;
+
+        let row = |id: &str, version: &str| {
+            let registry = HarnessRegistry::found(id, Some(version)).offered_for_test();
+            let answer = apps::adapter(id).map(|app| registry.may_have_accounts(app.as_ref()));
+            (registry.harnesses().remove(0), answer)
+        };
+        let (key, answer) = row(fixture::KEY, "2.0.0");
+        assert_eq!(answer, Some(Ok(())));
+        assert!(!key.app_accounts_supported, "older consoles read this one");
+        let accounts = key.app_accounts.unwrap();
+        assert!(accounts.supported && !accounts.identity_checked);
+        assert_eq!(accounts.sign_in, AccountSignIn::Key);
+        assert_eq!(accounts.key.unwrap().label, "Fixture key");
+
+        let (old, answer) = row(fixture::IN_PLACE, "1.0.0");
+        let accounts = serde_json::to_value(old.app_accounts.unwrap()).unwrap();
+        assert_eq!(accounts["supported"], false);
+        assert_eq!(accounts["reason"], "Update Fixture to 2 or later.");
+        assert_eq!(accounts["sign_in"], "paste");
+        assert!(accounts["caution"].is_null() && accounts.get("preview").is_none());
+        assert!(accounts["key"].is_null());
+        assert!(answer.unwrap().unwrap_err().starts_with("Update Fixture"));
+
+        let warned = row(fixture::ASKED, "2.0.0").0.app_accounts.unwrap();
+        assert!(warned.supported);
+        assert_eq!(
+            warned.caution.as_deref(),
+            Some("This may sign you out elsewhere.")
+        );
+        assert!(row("no-accounts", "2.0.0").0.app_accounts.is_none());
+        let claude = row("claude", "2.1.326").0.app_accounts.unwrap();
+        assert!(claude.supported && claude.identity_checked && !claude.usage);
+        assert_eq!(claude.sign_in, AccountSignIn::Paste);
+        let old = row("claude", "2.1.325").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update Claude Code"));
+        let grok = row("grok", "2.0.0").0.app_accounts.unwrap();
+        assert!(grok.supported && grok.usage && grok.identity_checked);
+        assert_eq!(grok.sign_in, AccountSignIn::OwnPage);
+
+        assert!(row("pi", "0.99.0").0.app_accounts.unwrap().supported);
+        let pi = row("pi", "0.98.9").0.app_accounts.unwrap();
+        assert!(pi.reason.unwrap().contains("Update Pi Agent"));
+
+        assert!(row("opencode", "2.0.20").0.app_accounts.unwrap().supported);
+        let old = row("opencode", "1.4.0").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update OpenCode"));
+
+        let agy = row("agy", "1.6.0").0.app_accounts.unwrap();
+        assert!(agy.supported && agy.sign_in == AccountSignIn::Paste);
+        assert!(agy.caution.unwrap().contains("sign you out"));
+        let old = row("agy", "1.5.32").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update Antigravity"));
+
+        // Codex answers for itself, not by its version.
+        let (codex, answer) = row("codex", "9.9.9");
+        assert!(!codex.app_accounts.unwrap().supported);
+        assert!(answer.unwrap().is_err());
     }
 }

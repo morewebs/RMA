@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { CaretDown } from '@phosphor-icons/react'
 import { useConsole } from '../../state/console.jsx'
 import { useCloudSignIn } from '../../use-cloud-sign-in.js'
 import { useAnchoredPicker } from '../../use-anchored-picker.js'
@@ -144,7 +145,7 @@ function MachineMcp() {
                   <div className="pn-name">Access</div>
                   <div className="pn-detail">{access.detail}</div>
                 </div>
-                <button type="button" className="pn-btn" aria-label={`Access: ${access.name}`} {...menus.trigger('access')}>{access.name}</button>
+                <button type="button" className="pn-btn" aria-label={`Access: ${access.name}`} {...menus.trigger('access')}>{access.name}<CaretDown size={12} aria-hidden="true" /></button>
                 {menus.isOpen('access') && (
                   <PickerMenu
                     label="Access" hideSearch wide items={ACCESS} groups={null} selectedId={state.access}

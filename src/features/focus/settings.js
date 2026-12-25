@@ -3,7 +3,7 @@ import { row } from '../settings-registry.js'
 const hint = 'Work, then rest, on repeat, until you stop.'
 
 export const sections = [
-  { id: 'focus', label: 'Focus timer', group: 'tools', phone: false, web: false },
+  { id: 'focus', label: 'Focus timer', group: 'focus', phone: false, web: false },
 ]
 
 export const rows = [

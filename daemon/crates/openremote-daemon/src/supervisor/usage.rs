@@ -151,6 +151,13 @@ struct Account {
     id: Option<String>,
     label: Option<String>,
     home: Option<PathBuf>,
+    on_plan: bool,
+}
+
+/// One account's limits, as the console reads them.
+pub(super) struct Usage {
+    on_plan: bool,
+    value: Value,
 }
 
 fn home(var: &str, folder: &str) -> Option<PathBuf> {
@@ -289,14 +296,23 @@ async fn fetch_claude(
 }
 
 impl Supervisor {
-    pub(crate) async fn app_usage(&self) -> Value {
+    /// ChatGPT plan accounts are only told to this machine's own console.
+    pub(crate) async fn app_usage(&self, local: bool) -> Value {
         let mut cache = self.usage_cache.lock().await;
-        if let Some((_, value)) = cache
+        let fresh = cache
             .as_ref()
-            .filter(|(at, _)| at.elapsed() < Duration::from_secs(45))
-        {
-            return value.clone();
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(45));
+        if !fresh {
+            *cache = Some((Instant::now(), self.read_usage().await));
         }
+        let rows = cache.iter().flat_map(|(_, rows)| rows);
+        json!({ "accounts": rows
+            .filter(|row| local || !row.on_plan)
+            .map(|row| &row.value)
+            .collect::<Vec<_>>() })
+    }
+
+    async fn read_usage(&self) -> Vec<Usage> {
         let installed = self.harnesses();
         let mut accounts = Vec::new();
         for (app, home) in [
@@ -316,19 +332,17 @@ impl Supervisor {
                     home,
                     id: None,
                     label: None,
+                    on_plan: false,
                 });
             }
-            if app == "codex" {
-                for row in self.app_accounts(app).unwrap_or_default() {
-                    if let Ok(home) = self.app_accounts.resolve(&row.id) {
-                        accounts.push(Account {
-                            app,
-                            home: Some(home),
-                            id: Some(row.id),
-                            label: Some(row.label),
-                        });
-                    }
-                }
+            for (home, row) in self.accounts_with_usage(app) {
+                accounts.push(Account {
+                    app,
+                    home: Some(home),
+                    id: Some(row.id),
+                    label: Some(row.label),
+                    on_plan: row.auth_kind.is_some(),
+                });
             }
         }
         let client = reqwest::Client::builder()
@@ -341,7 +355,8 @@ impl Supervisor {
         let probes = stream::iter(accounts)
             .map(|account| async move {
                 let mut limits = None;
-                if account.app == "grok" {
+                // The command reads the App's existing sign-in.
+                if account.app == "grok" && account.id.is_none() {
                     let backend = self.backend("grok");
                     if let Some(resolution) = backend.as_ref().and_then(backend_resolution) {
                         limits = grok_cli(resolution).await;
@@ -354,12 +369,13 @@ impl Supervisor {
                 value["app"] = json!(account.app);
                 value["id"] = json!(account.id);
                 value["label"] = json!(account.label);
-                value
+                Usage {
+                    on_plan: account.on_plan,
+                    value,
+                }
             })
             .buffered(6);
-        let value = json!({"accounts":probes.collect::<Vec<_>>().await});
-        *cache = Some((Instant::now(), value.clone()));
-        value
+        probes.collect().await
     }
 }
 
@@ -453,5 +469,25 @@ mod tests {
         );
         assert_eq!(billing.windows[0].left, 88);
         assert_eq!(billing.windows[0].reset, Some(2000000000000));
+    }
+
+    #[tokio::test]
+    async fn another_device_is_not_told_about_a_chatgpt_plan_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = openremote_core::store::Store::open(dir.path().into()).unwrap();
+        let supervisor = Supervisor::new(
+            std::sync::Arc::new(std::sync::Mutex::new(store)),
+            crate::registry::HarnessRegistry::none(),
+        );
+        let row = |on_plan: bool, label: &str| Usage {
+            on_plan,
+            value: json!({ "label": label }),
+        };
+        let rows = vec![row(false, "Work"), row(true, "My plan")];
+        *supervisor.usage_cache.lock().await = Some((Instant::now(), rows));
+        let here = supervisor.app_usage(true).await;
+        assert_eq!(here["accounts"].as_array().unwrap().len(), 2);
+        let there = supervisor.app_usage(false).await;
+        assert_eq!(there, json!({ "accounts": [{ "label": "Work" }] }));
     }
 }

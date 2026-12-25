@@ -7,7 +7,7 @@ use openremote_harness::{DriverError, EndpointBinding};
 
 /// Every name Claude Code asks for a model by. Its subagents, its small-model
 /// chores and its aliases would otherwise ask the server for Claude models.
-const MODEL_NAMES: [&str; 7] = [
+pub(crate) const MODEL_NAMES: [&str; 7] = [
     "ANTHROPIC_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
     "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -19,7 +19,7 @@ const MODEL_NAMES: [&str; 7] = [
 
 /// Set in the user's shell, these would send the login or headers of another
 /// provider to the server, or go to another provider altogether.
-const NOT_INHERITED: [&str; 9] = [
+pub(crate) const NOT_INHERITED: [&str; 9] = [
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_UNIX_SOCKET",

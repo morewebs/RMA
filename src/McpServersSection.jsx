@@ -4,8 +4,10 @@
 
 import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useRef, useState } from 'react'
+import { Plus } from '@phosphor-icons/react'
 import { createRemovalLock } from './removal-lock.js'
 import AddMcpServerModal from './AddMcpServerModal.jsx'
+import Toggle from './Toggle.jsx'
 import { useConsole } from './state/console.jsx'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { useArmedRow } from './use-armed-row.js'
@@ -14,14 +16,8 @@ import './panels.css'
 import { errorCopy } from './error-copy.js'
 import { projectName } from './projects.js'
 
-// The state word the design rules: derived, never stored.
-function serverState(p) {
-  if (!p.enabled) return 'off'
-  if (p.needs_key && !p.has_key) return 'needs-key'
-  return 'running'
-}
-
-const STATE_LABEL = { running: 'On', 'needs-key': 'Needs a key', off: 'Off' }
+// Derived, never stored: a server that is on still waits for its key.
+const needsKey = (p) => p.enabled && p.needs_key && !p.has_key
 
 function machineName(machines, id) {
   return (machines ?? []).find((m) => m.machine.id === id)?.machine.name ?? id
@@ -87,10 +83,12 @@ export default function McpServersSection() {
 
   return (
     <>
-      {Boolean(installed.length) && (
       <div className="pn-list pn-list--wide">
+        {!installed.length && !mcpServersAnswered && (globalThis.window?.__OPENREMOTE_WEB__
+          ? <PanelSkeleton label="Checking for MCP servers" />
+          : <p className="pn-empty" role="status">Checking for MCP servers…</p>)}
         {installed.map((p) => {
-          const state = serverState(p)
+          const waiting = needsKey(p)
           const host = machineName(machines, p.machine)
           const config = p.connection
           const project = projects?.find(item => item.id === config?.project)
@@ -108,25 +106,9 @@ export default function McpServersSection() {
                   </div>
                 </div>
                 <div className="pn-actions">
-                  <span className={`pn-state pn-state--${state}`}>{STATE_LABEL[state]}</span>
-                  {state === 'running' && (
-                    <button type="button" className="pn-btn" onClick={() => run(() => setMcpServerEnabled(p.id, false))}>
-                      Disable
-                    </button>
-                  )}
-                  {state === 'needs-key' && (
-                    <button type="button" className="pn-btn on" onClick={() => run(() => acknowledgeMcpServerKey(p.id))}>
+                  {waiting && (
+                    <button type="button" className="pn-btn pn-btn--primary" onClick={() => run(() => acknowledgeMcpServerKey(p.id))}>
                       I&apos;ve set the key
-                    </button>
-                  )}
-                  {state === 'off' && (
-                    <button type="button" className="pn-btn" onClick={() => run(() => setMcpServerEnabled(p.id, true))}>
-                      Enable
-                    </button>
-                  )}
-                  {state === 'needs-key' && (
-                    <button type="button" className="pn-btn" onClick={() => run(() => setMcpServerEnabled(p.id, false))}>
-                      Disable
                     </button>
                   )}
                   {rowIsArmed(armed, p.id) ? (
@@ -151,40 +133,23 @@ export default function McpServersSection() {
                       Remove
                     </button>
                   )}
+                  <Toggle checked={p.enabled} onChange={() => run(() => setMcpServerEnabled(p.id, !p.enabled))} label={`Use ${p.name}`} />
                 </div>
               </div>
               <code className="pn-command pv">{p.command}{config?.args.map(arg => ` ${/\s/.test(arg) ? JSON.stringify(arg) : arg}`)}</code>
               {config?.publish && <p className="pn-note">Removing this connection keeps the template in .openremote/mcp.</p>}
-              {state === 'needs-key' && (
+              {waiting && (
                 <p className="pn-note">
-                  Put the key where the server reads it on {oneMachine ? 'this computer' : <span className="pv">{host}</span>}, then press I&apos;ve set the key.
+                  Needs a key. Put it where the server reads it on {oneMachine ? 'this computer' : <span className="pv">{host}</span>}, then press I&apos;ve set the key.
                 </p>
               )}
             </div>
           )
         })}
+        <button type="button" className="stg-add-row" data-stg="mcp-add" onClick={() => setAdding(true)}>
+          <Plus size={16} aria-hidden="true" />Add a server
+        </button>
       </div>
-      )}
-      <section className="mcp-creator" aria-label="Add an MCP server">
-        {!installed.length && (globalThis.window?.__OPENREMOTE_WEB__ && !mcpServersAnswered ? (
-          <PanelSkeleton label="Checking for MCP servers" />
-        ) : (
-          <p className="pn-empty" role="status">
-            {!mcpServersAnswered
-              ? 'Checking for MCP servers…'
-              : `No MCP servers on ${oneMachine ? 'this computer' : 'your machines'} yet.`}
-          </p>
-        ))}
-        <div className="pn-row" data-stg="mcp-add">
-          <div>
-            <div className="pn-name">Add an MCP server</div>
-            <div className="pn-detail">Run a local command or connect over HTTP or SSE.</div>
-          </div>
-          <button type="button" className="pn-btn" onClick={() => setAdding(true)}>
-            Add
-          </button>
-        </div>
-      </section>
       {error && <p className="pn-error">{error}</p>}
       {adding && <AddMcpServerModal onClose={() => setAdding(false)} />}
     </>

@@ -70,7 +70,7 @@ test('every way to clear history says a daemon refusal through errorCopy', () =>
   assert.match(dialog, /if \(history\) await clearHistorySince\(since\)/)
   assert.match(dialog, /setError\(errorCopy\(err\)\)/)
   assert.match(read('./BrowserView.jsx'), /onClear=\{\(\) => clearHistory\(\)\.catch\(\(err\) => notify\(errorCopy\(err\)\)\)\}/)
-  assert.match(read('./SettingsView.jsx'), /clearHistory\(\)\s*\n\s*\.then\(\(\) => setBrowserNote\('History cleared\.'\)\)\s*\n\s*\.catch\(\(err\) => setBrowserNote\(errorCopy\(err\)\)\)/)
+  assert.match(read('./settings-pages/BrowserData.jsx'), /clearHistory\(\)\s*\n\s*\.then\(\(\) => setBrowserNote\('History cleared\.'\)\)\s*\n\s*\.catch\(\(err\) => setBrowserNote\(errorCopy\(err\)\)\)/)
   // The daemon's tiles are ranked from the visits this route clears.
   const store = read('../daemon/crates/openremote-daemon/src/browser/store.rs')
   assert.match(store, /pub fn clear_history\(&mut self, since: Option<i64>\)/)

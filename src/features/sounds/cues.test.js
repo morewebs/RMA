@@ -3,8 +3,7 @@ import test from 'node:test'
 import { readdirSync } from 'node:fs'
 import { KINDS } from '../notify/kinds.js'
 import {
-  CUES, CUE_ALIASES, CUE_EXTENSIONS, EVENT_CUES, MAX_CUE_BYTES, MAX_CUE_NAME,
-  cueForEvent, cueNames, resolveCueName, validCueName,
+  CUES, CUE_ALIASES, EVENT_CUES, cueForEvent, cueNames, resolveCueName,
 } from './cues.js'
 
 test('every cue the features ask for by name is there', () => {
@@ -29,13 +28,7 @@ test('an alias points at a cue and never shadows one', () => {
   assert.equal(resolveCueName(undefined), null)
 })
 
-test('cue names are safe file names', () => {
-  for (const name of cueNames()) assert.ok(validCueName(name), name)
-  for (const bad of ['../finish', 'Finish', 'fin ish', '', 'a/b', 'finish.wav', '-a', 'a-', 'a'.repeat(MAX_CUE_NAME + 1)]) {
-    assert.equal(validCueName(bad), false, bad)
-  }
-  assert.deepEqual(CUE_EXTENSIONS, ['wav', 'mp3', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'aiff', 'aif', 'caf'])
-  assert.equal(MAX_CUE_BYTES, 8 * 1024 * 1024)
+test('each cue is named once', () => {
   assert.equal(new Set(cueNames()).size, CUES.length)
 })
 
@@ -66,7 +59,7 @@ test('cues are synthesised: the feature ships no recording', () => {
 test('a cue has a switch in Settings only when something plays it', () => {
   const played = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
   played.add(EVENT_CUES.unmuted)
-  // The island plays its own four.
-  for (const name of ['peek', 'open', 'close', 'blip']) played.add(name)
+  // The island's own: moving, choosing, sending and uploading.
+  for (const name of ['peek', 'open', 'close', 'blip', 'tick', 'chime', 'send']) played.add(name)
   assert.deepEqual(CUES.filter((cue) => cue.listed).map((cue) => cue.name).sort(), [...played].sort())
 })

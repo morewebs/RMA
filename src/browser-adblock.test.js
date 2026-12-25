@@ -98,11 +98,12 @@ test('the rows are in Settings > Browser and registered for search', () => {
   for (const key of ['browser-adblock', 'browser-adblock-lists', 'browser-adblock-sites']) {
     assert.ok(keys.includes(key), key)
   }
-  const view = read('./SettingsView.jsx')
+  const view = read('./settings-pages/Browser.jsx')
   for (const key of ['browser-adblock', 'browser-adblock-lists', 'browser-adblock-sites']) {
     assert.ok(view.includes(`data-stg="${key}"`), `${key} is drawn`)
-    assert.ok(view.includes(`keys.add('${key}')`), `${key} leaves search where it is not drawn`)
   }
+  // They leave the search where they are not drawn.
+  assert.match(view, /!adblockShown && \['browser-adblock', 'browser-adblock-lists', 'browser-adblock-sites'\]/)
   // A refusal is said through errorCopy, never shown raw.
   assert.match(view, /setAdblock\([^)]*\)[\s\S]{0,200}errorCopy/)
 })

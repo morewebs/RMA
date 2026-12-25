@@ -34,7 +34,11 @@ const harnessOf = (over = {}) => ({
   name: 'Claude Code',
   available: true,
   enabled: true,
-  permission_modes: ['plan', 'acceptEdits', 'bypassPermissions'],
+  permission_modes: [
+    { w: 'plan', l: 'Plan' },
+    { w: 'accept_edits', l: 'Accept edits' },
+    { w: 'bypass_permissions', l: 'Bypass permissions' },
+  ],
   ...over,
 })
 const machineOf = (id, over = {}) => ({ machine: { id, name: id, status: 'online', ...over } })
@@ -148,10 +152,15 @@ test('the permission word is carried only while the harness still offers it', ()
 
   const dropped = planJob(
     chatOf({ permissionMode: 'anOldWord' }),
-    context({ harnesses: [harnessOf({ permission_modes: ['plan'] })] }),
+    context({ harnesses: [harnessOf({ permission_modes: [{ w: 'plan', l: 'Plan' }] })] }),
   )
   assert.equal(dropped.draft.permission_mode, null)
   assert.equal(dropped.filled.includes('permission'), false)
+
+  // A chat kept from before the shared words carries the word of today.
+  for (const word of ['bypass_permissions', 'bypassPermissions']) {
+    assert.equal(planJob(chatOf({ permissionMode: word }), context()).draft.permission_mode, 'bypass_permissions')
+  }
 
   // A chat with no word at all: nothing to carry, nothing claimed.
   const unset = planJob(chatOf({ permissionMode: null }), context())

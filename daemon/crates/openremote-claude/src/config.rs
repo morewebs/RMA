@@ -1,22 +1,33 @@
 //! Claude's own model resolution, read the way claude itself reads it -
 //! claude's documented priority (its headless docs): the `--model` we pass
 //! → `ANTHROPIC_MODEL` → the `model` key in `~/.claude/settings.json` →
-//! `ANTHROPIC_DEFAULT_MODEL`. The pick is the caller's rung; this reads
-//! the rest. The first turn's `system/init` replaces whatever this says
-//! with the wire's truth.
+//! `ANTHROPIC_DEFAULT_MODEL`. An added account has a settings file of its
+//! own. The pick is the caller's rung; this reads the rest. The first
+//! turn's `system/init` replaces whatever this says with the wire's truth.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use serde_json::Value;
 
 /// The configured model, claude's own priority order. `None` when every
 /// rung is silent - claude's built-in default then governs, and the
 /// catalog's `default` alias (the models handshake's recommended row) is
-/// the pre-send fact that names it.
-pub fn configured_model(picked: Option<&str>) -> Option<String> {
-    model_of(picked, settings().as_ref(), |key| {
+/// the pre-send fact that names it. `account` is the folder of the added
+/// account the chat runs on (none: the existing sign-in).
+pub fn configured_model(picked: Option<&str>, account: Option<&Path>) -> Option<String> {
+    model_of(picked, settings(account).as_ref(), process_env(account))
+}
+
+/// The variables Claude Code is started with. An added account does not get
+/// them all.
+fn process_env(account: Option<&Path>) -> impl Fn(&str) -> Option<String> {
+    let unset = account.map_or_else(Vec::new, |_| crate::account::unset_env());
+    move |key| {
+        if unset.contains(&key) {
+            return None;
+        }
         std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())
-    })
+    }
 }
 
 fn model_of(
@@ -40,19 +51,20 @@ const TOOL_SEARCH_BEHIND_A_GATEWAY: &[u64] = &[2, 1, 304];
 
 /// Whether Claude Code loads tool definitions only when it needs them (its
 /// "tool search"), for a chat RMA starts on `model` (none: what Claude Code
-/// picks) and `endpoint` (none: the one it picks), with the `version` RMA found
-/// installed. Follows <https://code.claude.com/docs/en/mcp>, "Configure tool
-/// search". False wherever that cannot be told from here: Claude Code may then
-/// send every listed tool with every request.
+/// picks), `endpoint` (none: the one it picks) and `account` (the folder of an
+/// added one), with the `version` RMA found installed. Follows
+/// <https://code.claude.com/docs/en/mcp>, "Configure tool search". False
+/// wherever that cannot be told from here: Claude Code may then send every
+/// listed tool with every request.
 pub fn loads_tools_on_demand(
     version: Option<&str>,
     model: Option<&str>,
     endpoint: Option<&str>,
+    account: Option<&Path>,
 ) -> bool {
-    let settings = settings();
-    on_demand(version, model, endpoint, settings.as_ref(), |key| {
-        std::env::var(key).ok()
-    })
+    let settings = settings(account);
+    let env = process_env(account);
+    on_demand(version, model, endpoint, settings.as_ref(), env)
 }
 
 fn on_demand(
@@ -155,12 +167,14 @@ fn at_least(text: &str, first: &[u64]) -> bool {
     numbers.as_slice() >= first
 }
 
-/// `~/.claude/settings.json`, when there is one that reads.
-fn settings() -> Option<Value> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let text =
-        std::fs::read_to_string(PathBuf::from(home).join(".claude").join("settings.json")).ok()?;
-    serde_json::from_str(&text).ok()
+/// The `settings.json` of an added account, or of the existing sign-in, when
+/// there is one that reads.
+fn settings(account: Option<&Path>) -> Option<Value> {
+    if let Some(home) = account {
+        return crate::account::own_settings(home);
+    }
+    let file = crate::conversations::config_dir()?.join("settings.json");
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }
 
 /// The settings' top-level `model` key.
@@ -181,7 +195,27 @@ mod tests {
     #[test]
     fn the_pick_wins_over_every_rung_below() {
         // The caller's own pick is the first rung - config never overrides it.
-        assert_eq!(configured_model(Some("opus")), Some("opus".to_string()));
+        let picked = configured_model(Some("opus"), None);
+        assert_eq!(picked, Some("opus".to_string()));
+    }
+
+    #[test]
+    fn an_accounts_chat_reads_the_accounts_settings() {
+        let home = std::env::temp_dir().join(format!("or-claude-account-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let written = json!({
+            "model": "claude-made-up-5",
+            "env": {"ANTHROPIC_API_KEY": "made-up", "EDITOR": "vi"}
+        });
+        std::fs::write(home.join("settings.json"), written.to_string()).unwrap();
+        let read = settings(Some(&home));
+        std::fs::remove_dir_all(&home).unwrap();
+        let model = model_of(None, read.as_ref(), |_| None);
+        assert_eq!(model.as_deref(), Some("claude-made-up-5"));
+        // What the account's process is not given does not count here either.
+        assert_eq!(read.unwrap()["env"], json!({"EDITOR": "vi"}));
+        assert_eq!(settings(Some(&home)), None);
+        assert_eq!(process_env(Some(&home))("ANTHROPIC_API_KEY"), None);
     }
 
     const NOW: Option<&str> = Some("2.1.305");

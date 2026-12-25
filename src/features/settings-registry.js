@@ -14,15 +14,16 @@ const REQUIRED_EXPORTS = ['sections', 'rows', 'blurbs']
 
 export const GROUP_FIELDS = ['id', 'label', 'detail', 'phoneDetail', 'icon']
 export const SECTION_FIELDS = ['id', 'label', 'group', 'phone', 'web', 'machine']
-export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms']
+export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms', 'only']
 
 // The key shapes settings-search.js builds from daemon data (`harness-<id>`,
 // `mcp-<id>`, `plugin-<slug>` and so on). A feature's section may not start
 // with one: a server or a plugin named like its row would answer twice.
 export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'models', 'connection', 'keyboard']
 
-// The group a feature's new groups are placed before, so About RMA stays last.
-export const LAST_GROUP = 'support'
+// The groups that stay last: a feature's new groups are placed before them,
+// under the Extensions heading.
+export const LAST_GROUPS = ['browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40
@@ -36,8 +37,12 @@ const MAX_TERM = 40
 const ICON = /^[A-Z][A-Za-z0-9]*$/
 const EM_DASH = /\u2014/
 
-/** One searchable row, in the shape settings-search.js indexes. */
-export const row = (key, section, label, detail, terms) => ({ key, section, label, detail, terms })
+/**
+ * One searchable row, in the shape settings-search.js indexes. `only` is
+ * 'desktop' for a row its page draws only in the desktop app: no search offers
+ * it anywhere else.
+ */
+export const row = (key, section, label, detail, terms, only) => ({ key, section, label, detail, terms, ...(only && { only }) })
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value, max) =>
@@ -145,6 +150,7 @@ export function settingsProblems({ folder, settings, hasSettings, hasSettingsVie
       else if (saysHarness(entry.label)) problems.push(at('`label` says harness; on screen it is an App'))
       if (!text(entry.detail, MAX_DETAIL)) problems.push(at(`\`detail\` must be 1 to ${MAX_DETAIL} characters with no em dash`))
       else if (saysHarness(entry.detail)) problems.push(at('`detail` says harness; on screen it is an App'))
+      if (Object.hasOwn(entry, 'only') && entry.only !== 'desktop') problems.push(at('`only` may only be "desktop"'))
       if (!terms(entry.terms)) problems.push(at(`\`terms\` must be a list of search words, each 1 to ${MAX_TERM} characters`))
     })
   } else if (Object.hasOwn(settings, 'rows')) {
@@ -249,8 +255,8 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
         freeze({ id, label, detail, ...(phoneDetail ? { phoneDetail } : {}), icon }))),
       sections: freeze(settings.sections.map(({ id, label, group, phone, web = true, machine = false }) =>
         freeze({ id, label, group, phone, web, machine }))),
-      rows: freeze(settings.rows.map(({ key, section, label, detail, terms: words }) =>
-        freeze(row(key, section, label, detail, freeze([...words]))))),
+      rows: freeze(settings.rows.map(({ key, section, label, detail, terms: words, only }) =>
+        freeze(row(key, section, label, detail, freeze([...words]), only)))),
       blurbs: freeze({ ...settings.blurbs }),
       terms: freeze(Object.fromEntries(Object.entries(settings.terms ?? {}).map(([id, words]) => [id, freeze([...words])]))),
     }))
@@ -262,7 +268,7 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
   return freeze({
     features: freeze(features),
     problems: freeze(problems),
-    // Joins SETTING_GROUPS, before About RMA (see placeGroups).
+    // Joins SETTING_GROUPS, before Browser (see placeGroups).
     groups,
     // Joins SECTIONS, each inside its group after the console's own tabs.
     sections: all('sections'),
@@ -272,14 +278,14 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
     terms: merged('terms'),
     // Which folder draws each tab: SettingsView finds its Settings.jsx by it.
     owners: new Map(features.flatMap((f) => f.sections.map((s) => [s.id, f.folder]))),
-    // The glyph for each new group, by group id (CATEGORY_ICONS in SettingsView).
+    // The glyph for each new group, by group id (CATEGORY_ICONS in settings-icons.js).
     icons: freeze(Object.fromEntries(groups.map((g) => [g.id, g.icon]))),
   })
 }
 
-/** The console's groups with the features' new ones before About RMA. */
+/** The console's groups with the features' new ones before Browser and what follows it. */
 export function placeGroups(builtIn, added) {
-  const at = builtIn.findIndex((g) => g.id === LAST_GROUP)
+  const at = builtIn.findIndex((g) => LAST_GROUPS.includes(g.id))
   const cut = at === -1 ? builtIn.length : at
   const strip = ({ icon, ...group }) => group
   return [...builtIn.slice(0, cut), ...added.map(strip), ...builtIn.slice(cut)]

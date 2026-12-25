@@ -241,6 +241,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         tray::show_main(app);
     }));
+    // Windows has its own notifications, which can be pressed (system_notify.rs).
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -348,6 +351,8 @@ pub fn run() {
             crate::features::island_settings::island_list_displays,
             crate::features::island_settings::island_toggle,
             crate::features::island_settings::island_new_chat,
+            crate::features::system_notify::system_notify_show,
+            crate::features::system_notify::system_notify_clear,
             // ---- end feature commands ----
         ])
         .setup(|app| {

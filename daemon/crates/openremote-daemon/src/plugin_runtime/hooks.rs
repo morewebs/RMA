@@ -114,7 +114,7 @@ impl DaemonTurnHooks {
             hook,
             manifest::SESSION_START | manifest::TOOL_START | manifest::TOOL_END
         );
-        if with_tools && !tells_of_tools(&session.harness, session.app_account_id.is_some()) {
+        if with_tools && !tells_of_tools(&session.harness, supervisor.on_plan(&session)) {
             return None;
         }
         let workspace = session.workspace.as_deref().map(std::path::Path::new);

@@ -393,7 +393,7 @@ fn parse_callback(uri: &Uri, state: &str, previous: Option<&str>) -> Option<Resu
     Some(result)
 }
 
-fn valid_client_id(value: &str) -> bool {
+pub(crate) fn valid_client_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 512
         && value != DYNAMIC_CLIENT
@@ -682,6 +682,26 @@ fn validate_id_token(
     let claims: IdClaims = decode_json(payload)?;
     validate_claims(&claims, audience, nonce, access_token, now)?;
     Ok(claims)
+}
+
+/// Who signed in just now, as issuer and subject. The ID token must be from
+/// OpenAI, for this client, this attempt and this access token.
+pub(crate) async fn verified_subject(
+    id_token: &str,
+    client_id: &str,
+    nonce: &str,
+    access_token: &str,
+) -> Result<(String, String), Error> {
+    let keys: Jwks = get_json(&http_client()?, jwks_url()).await?;
+    let claims = validate_id_token(
+        id_token,
+        &keys,
+        client_id,
+        Nonce::Initial(nonce),
+        access_token,
+        now()?,
+    )?;
+    Ok((claims.iss, claims.sub))
 }
 
 fn validate_claims(

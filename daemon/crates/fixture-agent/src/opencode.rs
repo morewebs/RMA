@@ -10,7 +10,8 @@
 //! still waits for a permission (`subagent-lost` has settled it without a
 //! word, and answers 404), and `subagent-form` for a form; `question` asks a structured question; `drop`
 //! closes every event connection cleanly from mid-turn onward;
-//! `reconnect-once` finishes the turn on the next connection.
+//! `reconnect-once` finishes the turn on the next connection; `gone` has
+//! none of the sessions it is asked about.
 
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -218,6 +219,18 @@ impl Server {
                 ("POST", p) if p.contains("/form/") && p.ends_with("/reply") => {
                     respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("form", body["answer"].to_string());
+                }
+                ("GET", p) if p.starts_with("/session/") && self.scenario.starts_with("gone") => {
+                    let gone = json!({"name": "NotFoundError"});
+                    respond_json(&mut stream, 404, gone)?;
+                }
+                // An added account has a database of its own.
+                ("GET", "/model" | "/api/model") if std::env::var_os("OPENCODE_DB").is_some() => {
+                    let models = json!({"data": [
+                        {"id": "opencode-account-model", "providerID": "openai", "enabled": true},
+                        {"id": "free-model", "providerID": "opencode", "enabled": true}
+                    ]});
+                    respond_json(&mut stream, 200, models)?;
                 }
                 ("GET", "/event") => {
                     let (tx, rx) = channel::<Value>();

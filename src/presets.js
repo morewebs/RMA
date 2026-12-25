@@ -14,6 +14,7 @@
 import { loadStoredPresets, saveStoredPresets } from './settings.js'
 import { harnessName } from './harness-names.js'
 import { prettyModelName } from './model-display.js'
+import { carriedPermissionWord } from './permission-modes.js'
 import { projectName } from './projects.js'
 
 // Enough chips for a person to keep their few ways of working, few enough
@@ -310,7 +311,7 @@ export function presetFromChat(chat, world = {}) {
   // No model, no effort: an effort tier only means something on a model.
   const effort = model ? text(chat.effort) : null
   const word = text(chat.permissionMode)
-  const permission = word && (row.permission_modes ?? []).includes(word) ? word : null
+  const permission = carriedPermissionWord(row.permission_modes, word)
   const ranHere = !chat.executor || chat.executor === world.thisDevice
   const workspace = text(chat.workspace)
   const project =

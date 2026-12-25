@@ -264,7 +264,7 @@ impl Driver {
 
         let plan_token = opts.codex_plan_token.as_ref();
         let chatgpt_plan = plan_token.is_some();
-        let managed_account = opts.codex_home.is_some();
+        let managed_account = opts.account.is_some();
         let mut command = Command::new(&program);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
@@ -278,12 +278,12 @@ impl Driver {
                 Stdio::piped()
             });
         if let Some(token) = plan_token {
-            let home = opts.codex_home.as_deref().ok_or_else(|| {
+            let home = opts.account_home().ok_or_else(|| {
                 DriverError::Spawn("Codex ChatGPT plan requires a private Codex home".into())
             })?;
             chatgpt_plan::configure(&mut command, home, token)?;
             command.kill_on_drop(true);
-        } else if let Some(home) = opts.codex_home.as_deref() {
+        } else if let Some(home) = opts.account_home() {
             crate::configure_managed_account(&mut command, home);
         }
         if let Some(parts) = &connection {
@@ -367,7 +367,7 @@ impl Driver {
                 let config = driver
                     .call_within(
                         "config/read",
-                        json!({"cwd": opts.codex_home}),
+                        json!({"cwd": opts.account_home()}),
                         CONFIG_READ_TIMEOUT,
                     )
                     .await?;
@@ -1190,7 +1190,7 @@ fn ask_before_tools_of(params: &mut Value, servers: &[String]) {
 fn thread_params(opts: &SpawnOptions) -> Value {
     if opts.codex_plan_token.is_some() {
         let mut params = json!({
-            "cwd": opts.codex_home,
+            "cwd": opts.account_home(),
             "modelProvider": chatgpt_plan::PROVIDER,
             "approvalPolicy": "never",
             "sandbox": "read-only",
@@ -2109,8 +2109,17 @@ fn file_change_notification(method: &str, item: &Value) -> Option<DriverEvent> {
 pub async fn models(
     resolution: &Resolution,
 ) -> Result<Vec<openremote_harness::ModelDescriptor>, DriverError> {
+    models_on(resolution, None).await
+}
+
+/// The same list as an added account has it, when one is given.
+pub async fn models_on(
+    resolution: &Resolution,
+    account: Option<&openremote_harness::AccountLaunch>,
+) -> Result<Vec<openremote_harness::ModelDescriptor>, DriverError> {
     let opts = SpawnOptions {
         cwd: std::env::temp_dir(),
+        account: account.cloned(),
         ..Default::default()
     };
     let (mut driver, mut rx) = Driver::spawn(resolution, opts).await?;
@@ -2619,7 +2628,10 @@ mod tests {
         let home = PathBuf::from("/private/profile");
         let mut opts = SpawnOptions {
             cwd: PathBuf::from("/projects/untrusted"),
-            codex_home: Some(home.clone()),
+            account: Some(openremote_harness::AccountLaunch {
+                home: home.clone(),
+                ..Default::default()
+            }),
             codex_plan_token: Some(openremote_core::EndpointSecret::new(
                 "fake-token-for-tests".into(),
             )),

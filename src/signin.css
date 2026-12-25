@@ -31,8 +31,9 @@
 
 .si-modal--codex {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  /* One height for every step, so choosing a method resizes nothing. */
-  height: 424px;
+  /* One height for every step, so choosing a method resizes nothing. It fits
+     the tallest: a link, a code to paste and a two-line hint. */
+  height: 440px;
 }
 
 .si-content {
@@ -131,6 +132,35 @@
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.si-note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--si-edge);
+  border-radius: 9px;
+  background: var(--si-raised);
+  color: var(--text-1);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.si-note svg {
+  margin-top: 2px;
+  color: var(--si-action);
+}
+
+.si-key-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  color: var(--si-action);
+  font-size: 12px;
 }
 
 .si-context {

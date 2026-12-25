@@ -5,11 +5,7 @@ import { readFileSync } from 'node:fs'
 const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
 test('Settings > Apps embeds the interactive AppsManager without the redundant static status table', () => {
-  const settings = read('SettingsView.jsx')
-  const sectionStart = settings.indexOf('id="stg-harnesses"')
-  const sectionEnd = settings.indexOf('id="stg-agents"')
-  assert.ok(sectionStart > 0 && sectionEnd > sectionStart, 'Settings Apps section exists')
-  const appsSection = settings.slice(sectionStart, sectionEnd)
+  const appsSection = read('settings-pages/Apps.jsx')
 
   assert.match(appsSection, /<AppsManager\b/)
   assert.match(appsSection, /\bembedded\b/)
@@ -29,7 +25,7 @@ test('Settings > Apps shows tiles, or one dropdown when narrow, while the Apps w
   const manager = read('HarnessManagerModal.jsx')
   const css = read('apps-manager.css')
   // Settings with room: every App as a tile. The dropdown goes only there.
-  assert.match(read('SettingsView.jsx'), /tiles=\{!compact\}/)
+  assert.match(read('settings-pages/Apps.jsx'), /tiles=\{!compact\}/)
   assert.match(manager, /tiles \? \(\s*<>\s*<AppTiles/)
   assert.match(css, /\.dv-apps--tiled \.dv-apps-app-picker\s*{\s*display:\s*none/)
   // Narrow Settings and phone screens: the dropdown in the details header.

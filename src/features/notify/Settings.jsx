@@ -4,15 +4,17 @@ import { formatDate, t } from '../../i18n/index.js'
 import PickerMenu from '../../PickerMenu.jsx'
 import Toggle from '../../Toggle.jsx'
 import { useAnchoredPicker } from '../../use-anchored-picker.js'
-import { soundsAvailable } from '../sounds/sounds.js'
 import { KINDS } from './kinds.js'
 import { notifyStore } from './notify.js'
 import { quietTimes } from './prefs.js'
+import { showSystem, systemAvailable } from './system.js'
+import { errorCopy } from '../../error-copy.js'
 import { rows } from './settings.js'
 import './notify.css'
 
-const [cardsRow, kindsRow, quietRow, fromRow, toRow] = rows
-const listed = KINDS.filter((kind) => kind.listed)
+const [cardsRow, systemRow, kindsRow, quietRow, fromRow, toRow] = rows
+// The Focus timer is the desktop app's.
+const listed = KINDS.filter((kind) => kind.listed).filter((kind) => kind.id !== 'focus' || systemAvailable)
 const clock = (minutes) => formatDate(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60), { hour: '2-digit', minute: '2-digit' })
 
 function Words({ row }) {
@@ -28,15 +30,25 @@ function Words({ row }) {
 function useKept() {
   const prefs = useSyncExternalStore(notifyStore.subscribe, notifyStore.read, notifyStore.read)
   const [notice, setNotice] = useState('')
-  return { prefs, notice, kept: (saved) => setNotice(saved ? '' : t('This setting could not be saved.')) }
+  return { prefs, notice, setNotice, kept: (saved) => setNotice(saved ? '' : t('This setting could not be saved.')) }
 }
 
 function NotifySettings() {
-  const { prefs, notice, kept } = useKept()
+  const { prefs, notice, setNotice, kept } = useKept()
 
-  const channel = (kind, name, label) => (
+  const test = async () => {
+    setNotice('')
+    try {
+      await showSystem({ key: 'test', title: t('This is what a notification looks like'), body: t('RMA sends one when it is not in front.') })
+      setNotice(t('Sent. Nothing showed? Your system may be blocking RMA or have Do Not Disturb on.'))
+    } catch (error) {
+      setNotice(errorCopy(error))
+    }
+  }
+
+  const channel = (kind, name, label, on) => (
     <td>
-      <Toggle label={`${t(kind.label)}: ${label}`} checked={prefs.kinds[kind.id][name]}
+      <Toggle label={`${t(kind.label)}: ${label}`} checked={prefs.kinds[kind.id][name]} disabled={!on}
         onChange={() => kept(notifyStore.setKind(kind.id, name, !prefs.kinds[kind.id][name]))} />
     </td>
   )
@@ -48,21 +60,30 @@ function NotifySettings() {
           <Words row={cardsRow} />
           <Toggle label={t(cardsRow.label)} checked={prefs.cards} onChange={() => kept(notifyStore.setCards(!prefs.cards))} />
         </div>
+        {systemAvailable && (
+          <div className="pn-row" data-stg="notify-system">
+            <Words row={systemRow} />
+            <div className="pn-actions">
+              <button type="button" className="pn-btn" disabled={!prefs.system} onClick={test}>{t('Send a test')}</button>
+              <Toggle label={t(systemRow.label)} checked={prefs.system} onChange={() => kept(notifyStore.setSystem(!prefs.system))} />
+            </div>
+          </div>
+        )}
         <div className="pn-row pn-row--stack" data-stg="notify-kinds">
           <table className="ntf-kinds">
             <thead>
               <tr>
                 <th scope="col"><Words row={kindsRow} /></th>
                 <th scope="col">{t('Card')}</th>
-                {soundsAvailable && <th scope="col">{t('Sound')}</th>}
+                {systemAvailable && <th scope="col">{t('Desktop')}</th>}
               </tr>
             </thead>
             <tbody>
               {listed.map((kind) => (
                 <tr key={kind.id}>
                   <th scope="row">{t(kind.label)}</th>
-                  {channel(kind, 'toast', t('Card'))}
-                  {soundsAvailable && channel(kind, 'sound', t('Sound'))}
+                  {channel(kind, 'toast', t('Card'), prefs.cards)}
+                  {systemAvailable && channel(kind, 'os', t('Desktop'), prefs.system)}
                 </tr>
               ))}
             </tbody>

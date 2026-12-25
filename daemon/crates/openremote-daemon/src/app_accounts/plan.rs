@@ -154,7 +154,7 @@ impl AppAccounts {
         let _guard = self.lock()?;
         let id = account_id(id)?;
         let registry = self.load()?;
-        let row = super::live(&registry, id)?;
+        let row = self.live(&registry, id)?;
         if row.provider_identity.is_some() || row.connected {
             return Err("Add a separate App account to use a ChatGPT plan.".into());
         }
@@ -462,6 +462,13 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn open(data_dir: &Path) -> AppAccounts {
+        AppAccounts::open(
+            data_dir,
+            crate::app_accounts::apps::adapter("codex").unwrap(),
+        )
+    }
+
     fn registration() -> Registration {
         Registration {
             client_id: "fixture-client".into(),
@@ -484,8 +491,8 @@ mod tests {
     #[tokio::test]
     async fn refresh_rotates_once_across_two_store_handles_and_disconnect_retires_it() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AppAccounts::open(dir.path());
-        let other = AppAccounts::open(dir.path());
+        let store = open(dir.path());
+        let other = open(dir.path());
         let id = store.create("Work").unwrap().id;
         let (_pending, epoch) = store.begin_plan(&id).unwrap();
         store
@@ -536,7 +543,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_token_waits_for_no_chat_that_holds_the_account() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AppAccounts::open(dir.path());
+        let store = open(dir.path());
         let id = store.create("Plan").unwrap().id;
         assert!(store.token(&id).await.unwrap().is_none());
         let (_pending, epoch) = store.begin_plan(&id).unwrap();
@@ -556,7 +563,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_plan_account_hands_back_the_grant_to_revoke() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AppAccounts::open(dir.path());
+        let store = open(dir.path());
         let id = store.create("Plan").unwrap().id;
         let (_pending, epoch) = store.begin_plan(&id).unwrap();
         store
@@ -580,7 +587,7 @@ mod tests {
     #[tokio::test]
     async fn declined_scope_does_not_replace_live_credentials_and_stale_consent_cannot_reconnect() {
         let dir = tempfile::tempdir().unwrap();
-        let store = AppAccounts::open(dir.path());
+        let store = open(dir.path());
         let id = store.create("Plan").unwrap().id;
         let (_pending, epoch) = store.begin_plan(&id).unwrap();
         store

@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
-import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
+import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
 import { readCodexSignIn } from '../src/signin-words.js'
+import { forkBeforeMessage } from '../src/turn-revert.js'
 import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
 import { parseDiff } from '../src/features/machine-mcp/diff.js'
 
@@ -56,6 +57,26 @@ test('chat mutations and SSE work without an agent, with state reset between sce
   assert.equal(reset.status, 200)
   assert.deepEqual(await api.sessions(), [])
   assert.deepEqual(await api.projects(), [])
+})
+
+test('a fork and an App switch keep the permission of the chat', async t => {
+  const { api } = await fixture(t)
+  const chat = await api.createSession({ harness: 'claude', workspace: '/preview/rma', permissionMode: 'bypass_permissions' })
+  await api.prompt(chat.id, 'First')
+  const events = []
+  t.after(api.events(chat.id, { onEvent: event => events.push(event) }))
+  const until = Date.now() + 3000
+  while (!events.some(e => e.type === 'message.added' && e.message.role === 'assistant') && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const asked = events.find(e => e.type === 'message.added' && e.message.role === 'user').message.id
+  const forked = await forkBeforeMessage(api, chat.id, asked, { exclusive: false })
+  assert.equal(forked.copied_messages, 1)
+  assert.equal(forked.session.permission_mode, 'bypass_permissions')
+  assert.notEqual(forked.session.id, chat.id)
+  assert.ok((await api.sessions()).some(s => s.id === forked.session.id))
+  const moved = await api.switchChatApp(forked.session.id, 'claude', 'opencode')
+  assert.equal(moved.permission_mode, 'bypass_permissions')
 })
 
 test('unsupported routes fail explicitly and scenarios recover cleanly', async t => {
@@ -196,6 +217,19 @@ test('a check advances step by step and names the step that failed', async t => 
   assert.equal((await check(api, { address: 'http://manymodels:4000' })).draft.models.length, 300)
 })
 
+test('one model that fails its own test leaves its server working', async t => {
+  const { api } = await fixture(t, MODELS)
+  const mine = async () => (await api.connections()).connections.find((c) => c.id === 'my-server')
+  const before = await mine()
+  const { steps } = await check(api, { connectionId: 'my-server', model: 'mistral-small' })
+  assert.equal(steps.find(({ state }) => state === 'failed')?.id, 'reply')
+  await check(api, { connectionId: 'my-server', model: 'qwen3-32b' })
+  const after = await mine()
+  assert.equal(after.last_check.ok, true)
+  assert.equal(after.apps.claude.state, before.apps.claude.state)
+  assert.deepEqual(after.models.filter((m) => m.tested).map((m) => m.id), ['qwen3-coder-30b', 'qwen3-32b'])
+})
+
 test('a checked server is saved once, never with its key, and can be changed and removed', async t => {
   const { api } = await fixture(t, MODELS)
   const { id, draft } = await check(api, { address: ' http://localhost:11434/v1/chat/completions ', key: 'Bearer sample-secret\n' })
@@ -334,6 +368,57 @@ test('a ChatGPT plan sign-in gives the real relay its page and adds one connecti
   assert.ok((await api.appAccountModels('codex', account.id)).length > 0)
   await api.updateAppAccount('codex', account.id, { disconnect: true })
   assert.deepEqual((await api.connections()).connections, [])
+})
+
+test('added accounts sign in on every kind of App, and a chat, App switch and rule can name one', async t => {
+  const { api } = await fixture(t, { ...MODELS, scenario: 'default' })
+  const support = async () => Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
+  const kinds = Object.fromEntries(Object.entries(await support()).map(([id, row]) => [id, row.signIn]))
+  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'page', agy: 'paste' })
+  assert.match((await support()).agy.caution, /usual Antigravity account/)
+
+  const account = await createNamedAppAccount(api, 'claude', 'Team')
+  let sent = false
+  const relay = relayAppAccountSignIn(api, 'claude', account.id, (view) => {
+    if (sent || view.done) return
+    sent = true
+    void relay.input('SAMPLE-CODE')
+  })
+  assert.equal((await relay.promise).done.ok, true)
+  assert.deepEqual((await api.appAccounts('claude')).accounts, [{ id: account.id, label: 'Team', status: 'ready' }])
+  assert.equal((await api.appAccounts('grok')).accounts.length, 0, 'every App keeps its own list')
+  const listing = Object.entries(await support()).filter(([, row]) => row.models).map(([id]) => id)
+  assert.deepEqual(listing.sort(), ['codex', 'grok', 'opencode', 'pi'])
+  assert.ok((await api.appAccountModels('codex', 'work')).length > 0)
+  for (const [app, id] of [['claude', account.id], ['codex', 'client']]) {
+    await assert.rejects(api.appAccountModels(app, id), (error) => error.status === 409)
+  }
+
+  const chat = await api.createSession({ harness: 'codex', workspace: '/preview/rma' })
+  const moved = await api.switchChatApp(chat.id, 'codex', 'claude', account.id)
+  assert.deepEqual([moved.harness, moved.app_account_id], ['claude', account.id])
+  const back = await api.switchChatApp(chat.id, 'claude', 'codex')
+  assert.equal(back.app_account_id, undefined, 'the existing sign-in is no account')
+  const next = await api.setNextApp(chat.id, { harness: 'claude', appAccountId: account.id })
+  assert.equal(next.app_account_id, account.id)
+  await assert.rejects(api.switchChatApp(chat.id, 'claude', 'opencode', 'not-there'), (error) => error.status === 409)
+
+  const rule = await api.saveRule({ name: 'Daily', trigger: { kind: 'webhook' }, harness: 'claude', app_account_id: account.id, workspace: '/preview/rma', machine: 'here', task: 'Go' })
+  assert.equal(rule.app_account_id, account.id)
+})
+
+test('an App that signs in with a key takes one for an account and never gives it back', async t => {
+  const { api } = await fixture(t, MODELS)
+  const rows = Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
+  assert.equal(rows.kilo.key.extra.required, false)
+  assert.deepEqual([rows.freehand.supported, rows.freehand.reason], [false, 'Update Freehand to add accounts.'])
+  await assert.rejects(api.appAccounts('freehand'), (error) => error.status === 409)
+  const account = await createNamedAppAccount(api, 'kilo', 'Client')
+  await assert.rejects(api.startAppAccountSignIn('kilo', account.id), (error) => error.status === 409)
+  await assert.rejects(api.saveAppAccountKey('kilo', account.id, { key: ' ' }), (error) => error.status === 400)
+  const saved = await api.saveAppAccountKey('kilo', account.id, { key: 'made-up-key', extra: 'made-up-team' })
+  assert.equal(saved.result.status, 'ready')
+  assert.ok(!JSON.stringify([saved, await api.appAccounts('kilo')]).includes('made-up'))
 })
 
 test('ChatGPT sharing can be shown turned off', async t => {

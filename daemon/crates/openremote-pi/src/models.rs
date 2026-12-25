@@ -5,7 +5,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use openremote_harness::paths::home_dir;
-use openremote_harness::{DriverError, LineReader, ModelDescriptor, Resolution, kill_tree};
+use openremote_harness::{
+    AccountLaunch, DriverError, LineReader, ModelDescriptor, Resolution, kill_tree,
+};
 use serde_json::Value;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -18,6 +20,14 @@ const MAX_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh
 /// Probe Pi for all currently usable models across authenticated and custom
 /// providers without creating a session file.
 pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, DriverError> {
+    models_on(resolution, None).await
+}
+
+/// The same list as an added account has it, when one is given.
+pub async fn models_on(
+    resolution: &Resolution,
+    account: Option<&AccountLaunch>,
+) -> Result<Vec<ModelDescriptor>, DriverError> {
     let (program, prefix): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
         Resolution::Executable(path) => (path.clone(), Vec::new()),
         Resolution::NodeScript { node, script } => {
@@ -30,12 +40,16 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
     let mut command = Command::new(program);
     command
         .args(&prefix)
+        .args(account.iter().flat_map(|account| &account.args))
         .args(["--mode", "rpc", "--no-session"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    if let Some(home) = home_dir().filter(|home| home.is_absolute() && home.is_dir()) {
+    if let Some(account) = account {
+        command.current_dir(&account.home);
+        account.apply(&mut command);
+    } else if let Some(home) = home_dir().filter(|home| home.is_absolute() && home.is_dir()) {
         command.current_dir(home);
     }
     #[cfg(windows)]
@@ -89,7 +103,11 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
             frame.get("error").cloned().unwrap_or(Value::Null)
         )));
     }
-    let default_model = crate::config::default_model().map(|(model, _)| model);
+    let default_model = match account {
+        Some(account) => crate::config::default_model_in(&account.home),
+        None => crate::config::default_model(),
+    }
+    .map(|(model, _)| model);
     Ok(parse_available_models(&frame, default_model.as_deref()))
 }
 

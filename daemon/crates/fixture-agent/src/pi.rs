@@ -146,22 +146,26 @@ impl PiFixture {
                 self.respond(&id, "prompt", json!({"accepted": true}));
                 self.run_turn(message);
             }
-            "get_available_models" => self.respond(
-                &id,
-                "get_available_models",
-                json!({
-                    "models": [
-                        {
-                            "id": "pi-fixture-model",
-                            "provider": "fixture",
-                            "name": "Pi Fixture Model",
-                            "reasoning": true,
-                            "contextWindow": 200000,
-                            "maxTokens": 32768
-                        }
-                    ]
-                }),
-            ),
+            "get_available_models" => {
+                let mut models = vec![json!({
+                    "id": "pi-fixture-model",
+                    "provider": "fixture",
+                    "name": "Pi Fixture Model",
+                    "reasoning": true,
+                    "contextWindow": 200000,
+                    "maxTokens": 32768
+                })];
+                // What RMA keeps next to the login of an added account.
+                let home = std::env::var_os("PI_CODING_AGENT_DIR").map(std::path::PathBuf::from);
+                if home.is_some_and(|home| home.join("rma-identity.json").is_file()) {
+                    models.push(json!({
+                        "id": "pi-account-model",
+                        "provider": "openai",
+                        "name": "Pi Account Model"
+                    }));
+                }
+                self.respond(&id, "get_available_models", json!({ "models": models }));
+            }
             "set_model" => {
                 let provider = frame.get("provider").and_then(Value::as_str).unwrap_or("");
                 let model_id = frame.get("modelId").and_then(Value::as_str).unwrap_or("");

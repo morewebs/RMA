@@ -16,9 +16,7 @@ test('account deletion and legal pages are indexed on the phone', () => {
 })
 
 test('Cloud Settings includes the legal rows separately from sign-out', async () => {
-  const settings = await source('./SettingsView.jsx')
-  const start = settings.indexOf('id="stg-cloud"')
-  const section = settings.slice(start, settings.indexOf('</section>', start))
+  const section = await source('./settings-pages/Account.jsx')
   assert.match(section, /title="Privacy & terms">\s*<CloudLegalSettings\s*\/>/)
   assert.ok(section.indexOf('data-stg="cloud-account"') < section.indexOf('<CloudLegalSettings'))
   const links = await source('./CloudLegalSettings.jsx')

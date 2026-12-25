@@ -47,14 +47,47 @@ Set **Settings > Appearance > Color theme** to Light for product captures.
 To start in a scenario, set `OPENREMOTE_MOCK_SCENARIO`; to use another port, set
 `OPENREMOTE_MOCK_PORT`.
 
+## App accounts
+
+Added accounts work in every scenario, all of them made up. An App shows them in
+its own settings, and a new chat, an App switch, a bot and an automation can
+name one. Each App stands for one way of signing in, as in the real app
+([App accounts](app-accounts.md)):
+
+| App | Sign-in in the preview |
+|---|---|
+| Codex | Its own choices: a code on a page, the browser, or a ChatGPT plan |
+| Claude Code, Pi, Antigravity | A page, and a field for the code it shows. Any text is accepted. Antigravity warns first that your usual account may be signed out |
+| OpenCode | A page only |
+| Grok Build | The console says that the App opens its page itself. Nothing opens |
+| Kilo Code | A key, with an optional organization ID. The key is dropped at once |
+| Freehand | None: its installed version is too old, and the console says so |
+
+The sign-in button opens the preview's own page, never a provider's. A sign-in
+finishes when you choose Allow there, when you give the code, or by itself after
+eight seconds.
+
+- **Every scenario with Codex** starts with two Codex accounts: "Work" is ready
+  and "Client project" is signed out. The other Apps start with none.
+- **`models`** adds a ChatGPT plan to Codex, "Team" (ready) and "Old client"
+  (signed out) to Claude Code, and "Work" to Kilo Code. Three Claude Code chats
+  show how a chat stands: **Plan the team dashboard** is on "Team", **Update the
+  client report** is on the account that is signed out, and **Check the old
+  billing export** is on one that was deleted.
+
+Codex, Grok Build, Pi and OpenCode list the models of the account you picked.
+For the others the console says that the list comes from the existing sign-in,
+as it does in the app.
+
 ## Models
 
 The `models` scenario has Claude Code, Codex, OpenCode, Kilo Code, Pi and
 Freehand installed, and four connections: a ChatGPT plan, a working server
 ("My server"), a server that stopped answering ("GPU box") and a voice server
 ("Whisper"). Ollama is found on this computer and not connected yet. Each of
-the five chats stands on a different source: a server, the plan, the App's own
-models, the failed server and a connection that was removed.
+the first five chats stands on a different source: a server, the plan, the
+App's own models, the failed server and a connection that was removed. Three
+more chats are on added accounts (see "App accounts" above).
 
 Any other address can be connected in every scenario. A check takes about four
 seconds, one step after another, and a word in the address decides the result:
@@ -70,6 +103,10 @@ seconds, one step after another, and a word in the address decides the result:
 | `manymodels` | 300 models |
 | `messages` or port 4000 | Speaks Claude Code's own format, so nothing is translated for it |
 | anything else | Twelve chat models, all steps pass |
+
+On a server you added, two models fail when tested on their own row: Mistral
+Small does not reply, and MiniMax M2 replies but uses no tool. The server keeps
+working.
 
 Nothing is contacted: the address is only read for these words. A pasted key is
 dropped at once.

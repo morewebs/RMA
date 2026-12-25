@@ -1,6 +1,7 @@
 // The Models page of one machine. It answers, in this order: what new chats in
 // each App run on, what the person added, and what plugins listen and speak
-// with. Everything about one plan or server is behind its name.
+// with. Everything about one plan or server is behind its name. Settings gives
+// the voice rows a page of their own; the Apps window shows both.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,9 +21,9 @@ import ConnectionEditor from './ConnectionEditor.jsx'
 import ConnectModels, { chatGptHere } from './ConnectModels.jsx'
 import VoiceDefaults from './VoiceDefaults.jsx'
 import {
-  connectionDetail, connectionStatus, isChatGpt, modelsToCome, needsChatGptDisclosure, openingModel, startingApp,
+  connectionDetail, connectionStatus, isChatGpt, modelTestResult, modelsToCome, needsChatGptDisclosure, openingModel, startingApp,
 } from './connections.js'
-import { failedStep, followCheck, stepAnnouncement, testedModel } from './connect-flow.js'
+import { failedStep, followCheck, stepAnnouncement } from './connect-flow.js'
 import { connectionsProblem } from './connections-cache.js'
 import { APP_SOURCE, startChange, startRows } from './model-sections.js'
 import './models.css'
@@ -36,7 +37,8 @@ const MOST_ASKS = 8
  * `connectAtOnce` the add dialog opens over the page, once: `onConnectSeen`
  * tells the window not to ask again. `onConnected` hears about each one added.
  * `openAt` is the connection whose page is shown first. `voice` scrolls to the
- * voice rows and adds voice servers. `onUseModel` starts a chat.
+ * voice rows and adds voice servers. `part` draws one of the two alone:
+ * 'models' or 'voice'. `onUseModel` starts a chat.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -50,6 +52,7 @@ export default function ModelsManager({
   onConnected = null,
   openAt = null,
   voice = false,
+  part = null,
   onUseModel = null,
 }) {
   const {
@@ -64,7 +67,10 @@ export default function ModelsManager({
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(openAt)
   const [pending, setPending] = useState(null)
+  // The test of a whole connection: { id, text, done }.
   const [testing, setTesting] = useState(null)
+  // The tests of single models: { [connection id]: { [model id]: { state, text, detail } } }.
+  const [modelTests, setModelTests] = useState({})
   // { id, text }: what went wrong belongs to one connection.
   const [problem, setProblem] = useState(null)
   const [declined, setDeclined] = useState([])
@@ -80,11 +86,14 @@ export default function ModelsManager({
   const voiceRef = useRef(null)
   const addedRef = useRef(null)
   const alive = useRef(true)
+  // One test runs at a time; the rest wait here in the order they were asked for.
+  const testQueue = useRef([])
   const testRun = useRef(null)
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      testQueue.current = []
       testRun.current?.abort()
     }
   }, [])
@@ -141,8 +150,8 @@ export default function ModelsManager({
 
   const ready = connections !== null
   useEffect(() => {
-    if (voice && ready) voiceRef.current?.scrollIntoView({ block: 'start' })
-  }, [voice, ready])
+    if (voice && !part && ready) voiceRef.current?.scrollIntoView({ block: 'start' })
+  }, [voice, part, ready])
 
   const chatgpt = chatGptHere(harnesses, { here, web })
   const one = connections?.find((entry) => entry.id === open) ?? null
@@ -203,31 +212,58 @@ export default function ModelsManager({
     }
   }
 
-  const test = async (connection, model = null) => {
-    testRun.current?.abort()
+  const sayOfModel = (id, model, result) =>
+    setModelTests((now) => ({ ...now, [id]: { ...now[id], [model]: result } }))
+
+  const runTest = async ({ id, model }) => {
     const run = new AbortController()
     testRun.current = run
-    setProblem(null)
-    setTesting({ id: connection.id, text: 'Testing…' })
+    const say = (text) => model ? sayOfModel(id, model, { state: 'running', text: 'Testing…' }) : setTesting({ id, text })
+    say('Testing…')
     try {
-      const started = await api.startConnectionCheck({ connectionId: connection.id, model: model ?? testedModel(connection)?.id ?? null })
+      const started = await api.startConnectionCheck({ connectionId: id, model })
       if (!started?.check_id) throw new Error('The test did not start.')
       const answer = await followCheck(
         () => api.connectionCheck(started.check_id, { signal: run.signal }),
-        (answer) => setTesting({ id: connection.id, text: stepAnnouncement(answer) || 'Testing…' }),
+        (beat) => { if (!model) say(stepAnnouncement(beat) || 'Testing…') },
         { signal: run.signal },
       )
       if (run.signal.aborted) return
       const list = await reload()
-      if (!alive.current || testRun.current !== run) return
-      const works = Boolean(answer?.done) && !failedStep(answer)
-      if (!list) setProblem({ id: connection.id, text: 'The test finished, but this page could not be refreshed and may be out of date.' })
-      setTesting(works ? { id: connection.id, text: 'It works.', done: true } : null)
+      if (!alive.current) return
+      if (!list) setProblem({ id, text: 'The test finished, but this page could not be refreshed and may be out of date.' })
+      const failed = failedStep(answer)
+      if (model) sayOfModel(id, model, modelTestResult(failed))
+      else setTesting(failed ? null : { id, text: 'It works.', done: true })
     } catch (err) {
       if (run.signal.aborted) return
-      setTesting(null)
-      setProblem({ id: connection.id, text: errorCopy(err) })
+      if (model) sayOfModel(id, model, { state: 'failed', text: 'Not tested', detail: errorCopy(err) })
+      else {
+        setTesting(null)
+        setProblem({ id, text: errorCopy(err) })
+      }
+    } finally {
+      if (testRun.current === run) testRun.current = null
     }
+  }
+
+  /** Tests one model, or the whole connection when none is named. */
+  const test = async (connection, model = null) => {
+    const { id } = connection
+    if (testQueue.current.some((job) => job.id === id && job.model === model)) return
+    setProblem(null)
+    if (model) sayOfModel(id, model, { state: 'waiting', text: 'Waiting…' })
+    else {
+      setTesting({ id, text: 'Testing…' })
+      // What single models said was before whatever this test is for.
+      setModelTests((now) => ({
+        ...now,
+        [id]: Object.fromEntries(Object.entries(now[id] ?? {}).filter(([, { state }]) => state === 'waiting' || state === 'running')),
+      }))
+    }
+    testQueue.current.push({ id, model })
+    if (testRun.current) return
+    while (testQueue.current.length) await runTest(testQueue.current.shift())
   }
 
   const signInAgain = async (connection) => {
@@ -257,6 +293,7 @@ export default function ModelsManager({
   const saveEditor = async (value) => {
     const { kind, connection, appId } = dialog
     if (kind === 'remove') {
+      testQueue.current = testQueue.current.filter((job) => job.id !== connection.id)
       await api.removeConnection(connection.id)
       await reload()
       if (!alive.current) return
@@ -291,7 +328,7 @@ export default function ModelsManager({
 
   const empty = here && connections?.length === 0
   // Rows that arrive later would push the list down under the pointer.
-  const appsToCome = !harnesses && !appsError && connections?.length > 0
+  const appsToCome = part !== 'voice' && !harnesses && !appsError && connections?.length > 0
   const starts = connections?.length ? startRows({ apps, connections, sharing: chatgptSharing }) : []
   const dialogs = dialog && (
     dialog.kind === 'add' ? (
@@ -316,7 +353,7 @@ export default function ModelsManager({
         accountId={dialog.account.id}
         accountLabel={dialog.account.label}
         authKind={CHATGPT_PLAN}
-        allowNamedAccounts
+        app={harnesses?.find((entry) => entry.id === 'codex')}
         signInMethods={harnesses?.find((entry) => entry.id === 'codex')?.sign_in_methods}
         web={web}
         onDone={() => {
@@ -357,6 +394,7 @@ export default function ModelsManager({
             apps={apps}
             chatgptSharing={chatgptSharing}
             testing={testing?.id === one.id ? testing : null}
+            modelTests={modelTests[one.id]}
             pending={pending}
             error={problem?.id === one.id ? problem.text : null}
             readOnlyNote={!here && isChatGpt(one) ? `ChatGPT can only be changed in RMA on ${machineName ?? 'that machine'}.` : null}
@@ -379,13 +417,13 @@ export default function ModelsManager({
               </div>
             )}
 
-            {!harnesses && appsError && connections.length > 0 && (
+            {part !== 'voice' && !harnesses && appsError && connections.length > 0 && (
               <div className="mdl-notice" data-tone="warn" role="alert">
                 <p><strong>What new chats run on could not be loaded.</strong><span>{appsError}</span></p>
                 {onRetryApps && <button type="button" className="dv-act" onClick={onRetryApps}>Try again</button>}
               </div>
             )}
-            {starts.length > 0 && (
+            {part !== 'voice' && starts.length > 0 && (
               <section aria-label="What new chats run on">
                 <div className="mdl-side">
                   <h3>New chats run on</h3>
@@ -402,7 +440,7 @@ export default function ModelsManager({
               </section>
             )}
 
-            <section aria-label="Models you added" data-stg="models-manage" ref={addedRef} tabIndex={-1}>
+            {part !== 'voice' && <section aria-label="Models you added" data-stg="models-manage" ref={addedRef} tabIndex={-1}>
               {empty ? (
                 <>
                   <div className="mdl-side">
@@ -428,7 +466,7 @@ export default function ModelsManager({
                     <h3>Added by you</h3>
                     <p className="mdl-quiet">Models from your ChatGPT plan or your own servers.</p>
                   </div>
-                  <ul className="mdl-list mdl-card">
+                  {(connections.length > 0 || here) && <ul className="mdl-list mdl-card">
                     {connections.map((connection) => {
                       const status = testing?.id === connection.id && !testing.done
                         ? { text: 'Testing…', tone: 'quiet' }
@@ -460,14 +498,14 @@ export default function ModelsManager({
                         </button>
                       </li>
                     )}
-                  </ul>
-                  {!here && <p className="mdl-quiet mdl-foot-note">To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
+                  </ul>}
+                  {!here && <p className={`mdl-quiet ${connections.length ? 'mdl-foot-note' : 'mdl-card mdl-none'}`}>To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
                 </>
               )}
-            </section>
+            </section>}
 
-            <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
-              <div className="mdl-side"><h3>Voice</h3></div>
+            {part !== 'models' && <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
+              {!part && <div className="mdl-side"><h3>Voice</h3></div>}
               <VoiceDefaults
                 api={api}
                 connections={connections}
@@ -478,7 +516,7 @@ export default function ModelsManager({
                 declined={declined}
                 onDecline={(plugin) => setDeclined((now) => [...now, plugin])}
               />
-            </section>
+            </section>}
           </>
         )}
       </div>

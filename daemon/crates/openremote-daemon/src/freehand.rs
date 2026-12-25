@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use openremote_core::fsx::write_private;
 use openremote_harness::paths::{home_dir, under, which};
-use openremote_harness::{DriverError, ModelDescriptor, Resolution, SpawnOptions};
+use openremote_harness::{AccountLaunch, DriverError, ModelDescriptor, Resolution, SpawnOptions};
 use serde_json::Value;
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -98,6 +98,64 @@ impl FreehandTarget {
         command.creation_flags(openremote_harness::creation_flags());
         Ok(command)
     }
+
+    /// `args` on one added account and on nothing else.
+    pub(crate) fn account_command(
+        &self,
+        launch: &AccountLaunch,
+        args: &[String],
+    ) -> Result<Command, DriverError> {
+        let args = [launch.args.as_slice(), args].concat();
+        #[cfg(any(windows, test))]
+        if let Self::Wsl { wsl, binary } = self {
+            // Linux has variables of its own, which Windows cannot take away.
+            let set = |name: &str| {
+                let env = launch.env.iter().map(|(name, _)| name);
+                let mut names = env.chain(launch.secret.iter().map(|(name, _)| name));
+                names.any(|given| given == name)
+            };
+            let mut command = Command::new(wsl);
+            command.args(["--", "env"]);
+            for name in launch.remove_env.iter().filter(|name| !set(name)) {
+                command.args(["-u", name.as_str()]);
+            }
+            command.arg(binary).args(args);
+            launch.apply(&mut command);
+            let listed = std::env::var("WSLENV").unwrap_or_default();
+            command.env("WSLENV", wsl_variables(&listed, launch));
+            #[cfg(windows)]
+            command.creation_flags(openremote_harness::creation_flags());
+            return Ok(command);
+        }
+        let mut command = self.command(&args)?;
+        launch.apply(&mut command);
+        Ok(command)
+    }
+}
+
+/// `WSLENV` for an account: what was `listed`, without what the account
+/// removes or sets anew, and what it sets. `/p` has WSL translate a path.
+#[cfg(any(windows, test))]
+fn wsl_variables(listed: &str, launch: &AccountLaunch) -> String {
+    let home = launch.home.to_string_lossy();
+    let mut given = launch
+        .env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.starts_with(&*home)))
+        .collect::<Vec<_>>();
+    given.extend(launch.secret.iter().map(|(name, _)| (name.as_str(), false)));
+    let kept = listed.split(':').filter(|part| {
+        let name = part.split('/').next().unwrap_or(part);
+        !name.is_empty()
+            && !launch.remove_env.iter().any(|gone| gone == name)
+            && !given.iter().any(|(set, _)| *set == name)
+    });
+    let mut parts = kept.map(str::to_owned).collect::<Vec<_>>();
+    parts.extend(given.iter().map(|(name, path)| match path {
+        true => format!("{name}/p"),
+        false => (*name).to_owned(),
+    }));
+    parts.join(":")
 }
 
 /// Freehand on this system itself, by looking at files. On Windows it may
@@ -196,6 +254,34 @@ async fn wsl_output(mut cmd: Command, limit: Duration) -> Option<(bool, String)>
     ))
 }
 
+/// Copies the setup of the Freehand inside WSL, and no login, to the folder
+/// `to` on this system. What was there before goes.
+pub(crate) async fn mirror_setup(target: &FreehandTarget, to: &Path) -> Result<(), String> {
+    #[cfg(any(windows, test))]
+    if let FreehandTarget::Wsl { wsl, .. } = target {
+        const SCRIPT: &str = r#"from="${FREEHAND_HOME:-$HOME/.freehand}"
+to="$1"
+rm -rf "$to.new" && mkdir -p "$to.new" || exit 1
+for name in config.json AGENTS.md skills; do
+  [ ! -e "$from/$name" ] || cp -RL "$from/$name" "$to.new/$name" || :
+done
+[ ! -d "$HOME/.agents/skills" ] || cp -RL "$HOME/.agents/skills" "$to.new/agents-skills" || :
+rm -rf "$to" && mv "$to.new" "$to"
+"#;
+        let failed = "Couldn't bring your Freehand settings from WSL into the account.";
+        let to = windows_to_wsl_path(to).ok_or(failed)?;
+        let mut command = Command::new(wsl);
+        // Not `--`, which hands the script to a shell of its own first.
+        command.args(["--exec", "sh", "-c", SCRIPT, "sh", to.as_str()]);
+        return match wsl_output(command, Duration::from_secs(20)).await {
+            Some((true, _)) => Ok(()),
+            _ => Err(failed.into()),
+        };
+    }
+    let _ = (target, to);
+    Ok(())
+}
+
 /// Translate a Windows drive path (`C:\Users\...` or `\\?\C:\Users\...`) to `/mnt/c/Users/...`.
 pub fn windows_to_wsl_path(path: &Path) -> Option<String> {
     let raw = path.to_str()?;
@@ -264,7 +350,10 @@ pub async fn spawn(
     }
     args.push("acp".to_string());
 
-    let mut command = target.command(&args)?;
+    let mut command = match &opts.account {
+        Some(account) => target.account_command(account, &args)?,
+        None => target.command(&args)?,
+    };
     connection.set_env(&mut command);
     let acp_cwd = if target.is_wsl() {
         let translated = windows_to_wsl_path(&opts.cwd).ok_or_else(|| {
@@ -657,6 +746,21 @@ mod tests {
         );
         assert_eq!(windows_to_wsl_path(Path::new("relative/path")), None);
         assert_eq!(windows_to_wsl_path(Path::new(r"\\server\share")), None);
+    }
+
+    #[test]
+    fn wsl_is_told_of_the_accounts_variables_and_no_other_credential() {
+        let launch = AccountLaunch {
+            home: r"C:\made-up\one".into(),
+            env: vec![("FREEHAND_HOME".into(), r"C:\made-up\one".into())],
+            remove_env: vec!["OPENAI_API_KEY".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            wsl_variables("EDITOR/u:OPENAI_API_KEY:FREEHAND_HOME/u", &launch),
+            "EDITOR/u:FREEHAND_HOME/p"
+        );
+        assert_eq!(wsl_variables("", &launch), "FREEHAND_HOME/p");
     }
 
     #[test]

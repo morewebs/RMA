@@ -8,7 +8,7 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
 import { hasTauri, openExternal } from './platform.js'
 import { animateMotion, motionAllowed } from './workspace-motion.js'
 
@@ -35,7 +35,7 @@ function useRowGlide(listRef, order) {
   })
 }
 
-export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false }) {
+export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false, keysHere = true, machineName = null }) {
   const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
@@ -56,6 +56,11 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   const listRef = useRef(null)
   const addRef = useRef(null)
   const phone = usePhoneLayout()
+  const support = row.accounts
+  const usesKeys = support.signIn === 'key'
+  // A key is typed on the machine that keeps it, and nowhere else.
+  const canConnect = !usesKeys || keysHere
+  const reconnect = usesKeys ? 'Change key' : 'Reconnect'
   const accounts = arrangeAccounts(saved, chosen)
   const ids = accounts.map((account) => account.id)
   const canMove = actions.includes('reorder') && accounts.length > 1
@@ -167,25 +172,28 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           ref={addRef}
           className="dv-act dv-apps-primary"
           onClick={() => setEditor({ kind: 'add' })}
-          disabled={loading || Boolean(loadError)}
+          disabled={loading || Boolean(loadError) || !canConnect}
         >
           <Plus size={15} weight="bold" />Add account
         </button>
       </div>
       {helpFirst && <p className="dv-apps-account-help">These sign-ins are for {row.name} on the selected computer. They’re separate from your RMA login.</p>}
+      {!canConnect && <p className="dv-apps-account-help">
+        {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
+      </p>}
       <ul className="dv-apps-account-list" ref={listRef}>
         <AccountRow label="Existing sign-in" status={row.defaultSignin} ready={row.ready} existing
           usage={!row.usingApiKey && usage} app={row.id}>
-          {row.canSignIn && <button type="button" className="dv-act" onClick={() => onSignIn(null)}>Sign in</button>}
+          {(row.canSignIn || (row.chatGptSignIn && row.usingApiKey)) && <button type="button" className="dv-act" onClick={() => onSignIn(null)}>Sign in</button>}
         </AccountRow>
         {accounts.map((account, index) => {
           const ready = account.status === 'ready'
           return (
             <AccountRow key={account.id} label={account.label} status={ready ? 'Ready' : 'Needs sign-in'} ready={ready}
-              usage={usage} app={row.id} accountId={account.id} authKind={account.auth_kind}
+              usage={support.usage && usage} app={row.id} accountId={account.id} authKind={account.auth_kind}
               drag={drag(account, index)} movable={canDrag} dragging={dragId === account.id}
               drop={dropLine === index ? 'before' : dropLine === accounts.length && index === accounts.length - 1 ? 'after' : undefined}>
-              {!ready && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>Reconnect</button>}
+              {!ready && canConnect && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>{usesKeys ? 'Add key' : 'Reconnect'}</button>}
               <button
                 type="button"
                 className="dv-apps-icon-button"
@@ -213,7 +221,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
                       { id: 'down', name: 'Move down', icon: ArrowDown, disabled: index === accounts.length - 1 },
                     ] : []),
                     ...(ready ? [
-                      { id: 'reconnect', name: 'Reconnect', icon: SignIn },
+                      ...(canConnect ? [{ id: 'reconnect', name: reconnect, icon: SignIn }] : []),
                       { id: 'disconnect', name: 'Disconnect…', icon: SignOut },
                     ] : []),
                     ...(actions.includes('delete') ? [{ id: 'delete', name: 'Delete…', icon: Trash, tone: 'danger' }] : []),
@@ -237,6 +245,8 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
         })}
       </ul>
       <p className="dv-apps-account-moved" role="status">{moved}</p>
+      {accounts.length > 0 && !support.usage && <p className="dv-apps-account-help">{NO_ACCOUNT_LIMITS}</p>}
+      {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the existing sign-in. An added account may not have every model in it.</p>}
       {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
@@ -246,7 +256,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <button type="button" className="dv-act" onClick={refresh}>Retry</button>
         </div>
       )}
-      {editor && <AccountEditor editor={editor} appName={row.name} onSave={save} onClose={() => setEditor(null)} />}
+      {editor && <AccountEditor editor={editor} appName={row.name} nextStep={usesKeys ? 'Continue to the key' : undefined} onSave={save} onClose={() => setEditor(null)} />}
     </section>
   )
 }
@@ -285,7 +295,7 @@ export function ChatGPTUsageLink({ className }) {
   </a>
 }
 
-export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
+export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to sign-in', onSave, onClose }) {
   const { kind, account } = editor
   const deleting = kind === 'delete'
   const confirming = deleting || kind === 'disconnect'
@@ -300,7 +310,7 @@ export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
   useDialog(panelRef, close)
   useEffect(() => initialFocus.current?.focus(), [])
   const title = plan ? 'Add a ChatGPT plan account' : kind === 'add' ? `Add ${appName} account` : kind === 'rename' ? 'Rename account' : deleting ? 'Delete account' : 'Disconnect account'
-  const action = kind === 'add' ? 'Continue to sign-in' : kind === 'rename' ? 'Save name' : deleting ? 'Delete account' : 'Disconnect'
+  const action = kind === 'add' ? nextStep : kind === 'rename' ? 'Save name' : deleting ? 'Delete account' : 'Disconnect'
 
   const submit = async (event) => {
     event.preventDefault()

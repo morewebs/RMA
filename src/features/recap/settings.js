@@ -1,7 +1,7 @@
 import { row } from '../settings-registry.js'
 
 export const sections = [
-  { id: 'recap', label: 'Week in review', group: 'tools', phone: false, web: false },
+  { id: 'recap', label: 'Week in review', group: 'recap', phone: false, web: false },
 ]
 
 export const rows = [

@@ -217,6 +217,21 @@ pub(super) fn last_check(failure: Option<&Failure>) -> LastCheck {
     }
 }
 
+/// What a finished test leaves as the connection's own last check. When the user
+/// picked one model of a working connection and only that model failed, the
+/// others still work, so what was known of the connection stays.
+pub(super) fn check_after(
+    before: Option<LastCheck>,
+    picked: bool,
+    failure: Option<&Failure>,
+) -> LastCheck {
+    let of_the_model = failure.is_some_and(|failure| matches!(failure.step, REPLY | TOOLS));
+    match before {
+        Some(before) if picked && before.ok && of_the_model => before,
+        _ => last_check(failure),
+    }
+}
+
 /// The formats the tested model replied in, and whether it used the tool in
 /// each.
 pub(super) type Replies = BTreeMap<WireFormat, bool>;
@@ -379,7 +394,11 @@ impl<'a> Checker<'a> {
         if checker.auth.key.is_some() {
             connection.auth_kind = checker.auth.kind;
         }
-        connection.last_check = Some(last_check(failure.as_ref()));
+        connection.last_check = Some(check_after(
+            connection.last_check.take(),
+            target.model.is_some(),
+            failure.as_ref(),
+        ));
         check.close(failure.as_ref());
         Outcome {
             connection,

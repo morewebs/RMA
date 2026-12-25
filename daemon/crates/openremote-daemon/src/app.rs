@@ -22,7 +22,7 @@ use crate::bots::{
 use crate::http;
 use crate::ledger::{Fresh, Kind, Sources};
 use crate::registry::{self, HarnessRegistry};
-use crate::supervisor::{BotSessionOptions, Supervisor};
+use crate::supervisor::{BotSessionOptions, Supervisor, SupervisorError};
 
 /// Structured invalidation payload emitted on `GET /stream` at up to 1 Hz.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -267,6 +267,51 @@ impl App {
     }
 }
 
+/// Starts a bot's chat on the App, model and account the bot is set to. A chat
+/// whose App did not start is an error that says why.
+async fn start_bot_session(
+    app: &App,
+    config: &openremote_bots::BotConfig,
+    workspace: Option<PathBuf>,
+    permission_mode: String,
+    mode: BriefMode,
+    title: String,
+) -> Result<openremote_core::Session, String> {
+    let account = config.app_account_id.as_deref();
+    let failed = |error| {
+        let error = app
+            .supervisor
+            .unattended_failure(&config.harness_id, account, error);
+        error.to_string()
+    };
+    let session = app
+        .supervisor
+        .create_bot_session_with_options(BotSessionOptions {
+            harness: config.harness_id.clone(),
+            workspace,
+            model: config.model.clone(),
+            effort: config.effort.clone(),
+            permission_mode: Some(permission_mode),
+            fast: false,
+            executor: None,
+            endpoint_id: config.default_model_connection_id.clone(),
+            app_account_id: config.app_account_id.clone(),
+            bot_id: config.id.clone(),
+            participant_bot_ids: Vec::new(),
+            brief_mode: Some(mode.as_str().to_string()),
+            title: Some(title),
+        })
+        .await
+        .map_err(failed)?;
+    if session.status == SessionStatus::Failed {
+        let why = session.last_error;
+        return Err(failed(SupervisorError::Conflict(
+            why.unwrap_or_else(|| "the bot's chat could not start".to_string()),
+        )));
+    }
+    Ok(session)
+}
+
 /// Live [`BotRuntimeBridge`] wired into `App` using a [`Weak<App>`] handle so
 /// Bot handoffs, scheduled routines/cron turns, and queued webhooks drive real
 /// Supervisor sessions without reference cycles.
@@ -323,31 +368,15 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 .permission_mode
                 .to_canonical_session_word()
                 .to_string();
-            let session = app
-                .supervisor
-                .create_bot_session_with_options(BotSessionOptions {
-                    harness: target.config.harness_id.clone(),
-                    workspace,
-                    model: target.config.model.clone(),
-                    effort: target.config.effort.clone(),
-                    permission_mode: Some(perm_word),
-                    fast: false,
-                    executor: None,
-                    endpoint_id: target.config.default_model_connection_id.clone(),
-                    app_account_id: None,
-                    bot_id: req.target_bot_id.clone(),
-                    participant_bot_ids: Vec::new(),
-                    brief_mode: Some(BriefMode::Interactive.as_str().to_string()),
-                    title: Some(format!("Handoff from @{source_label}: {}", req.item_id)),
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-
-            if session.status == SessionStatus::Failed {
-                return Err(session
-                    .last_error
-                    .unwrap_or_else(|| "target bot session failed to start".to_string()));
-            }
+            let session = start_bot_session(
+                &app,
+                &target.config,
+                workspace,
+                perm_word,
+                BriefMode::Interactive,
+                format!("Handoff from @{source_label}: {}", req.item_id),
+            )
+            .await?;
 
             {
                 let mut active = crate::supervisor::lock_recovering(&self.active_handoffs);
@@ -511,31 +540,15 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 .workspace_dir
                 .is_dir()
                 .then(|| record.workspace_dir.clone());
-            let session = app
-                .supervisor
-                .create_bot_session_with_options(BotSessionOptions {
-                    harness: record.config.harness_id.clone(),
-                    workspace,
-                    model: record.config.model.clone(),
-                    effort: record.config.effort.clone(),
-                    permission_mode: Some(perm_word),
-                    fast: false,
-                    executor: None,
-                    endpoint_id: record.config.default_model_connection_id.clone(),
-                    app_account_id: None,
-                    bot_id: req.bot_id.clone(),
-                    participant_bot_ids: Vec::new(),
-                    brief_mode: Some(mode_str),
-                    title: Some(format!("{} ({})", record.config.name, req.mode.as_str())),
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-
-            if session.status == SessionStatus::Failed {
-                return Err(session
-                    .last_error
-                    .unwrap_or_else(|| "scheduled bot session failed to start".to_string()));
-            }
+            let session = start_bot_session(
+                &app,
+                &record.config,
+                workspace,
+                perm_word,
+                req.mode,
+                format!("{} ({})", record.config.name, req.mode.as_str()),
+            )
+            .await?;
             let on = On::Upkeep { worker: session.id };
             let wait = Wait::new(session.id, &req.bot_id, None, on);
             let starting = app.bots.loops.reserve(session.id);
@@ -579,31 +592,15 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 .permission_mode
                 .to_canonical_session_word()
                 .to_string();
-            let session = app
-                .supervisor
-                .create_bot_session_with_options(BotSessionOptions {
-                    harness: record.config.harness_id.clone(),
-                    workspace,
-                    model: record.config.model.clone(),
-                    effort: record.config.effort.clone(),
-                    permission_mode: Some(perm_word),
-                    fast: false,
-                    executor: None,
-                    endpoint_id: record.config.default_model_connection_id.clone(),
-                    app_account_id: None,
-                    bot_id: req.bot_id.clone(),
-                    participant_bot_ids: Vec::new(),
-                    brief_mode: Some(BriefMode::Interactive.as_str().to_string()),
-                    title: Some(format!("Webhook: {}", req.webhook_id)),
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-
-            if session.status == SessionStatus::Failed {
-                return Err(session
-                    .last_error
-                    .unwrap_or_else(|| "webhook bot session failed to start".to_string()));
-            }
+            let session = start_bot_session(
+                &app,
+                &record.config,
+                workspace,
+                perm_word,
+                BriefMode::Interactive,
+                format!("Webhook: {}", req.webhook_id),
+            )
+            .await?;
             // The bot can read the whole body in its workspace. A full disk
             // costs that, never the delivery.
             let saved = app
@@ -670,6 +667,13 @@ impl BotRuntimeBridge for DaemonBotBridge {
             app.notify_data_changed("handoffs", Some(bot_id.to_string()));
             Ok(true)
         })
+    }
+
+    fn check_account(&self, harness: &str, account: &str, peer: bool) -> Result<(), String> {
+        self.upgrade_app()?
+            .supervisor
+            .may_choose_account(harness, account, peer)
+            .map_err(|e| e.to_string())
     }
 
     fn settle_waits(&self) {
@@ -740,10 +744,12 @@ impl App {
         // it happens behind the user, never in front of them.
         let found = Found::look(&registry::env_overrides(), &plugins, &acp);
         let mut known = Checks::remembered(&options.data_dir);
-        known.has_accounts = crate::app_accounts::any(&options.data_dir);
+        known.has_accounts = crate::app_accounts::any(&options.data_dir, "codex");
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);
         app.supervisor.start_app_checks(found);
+        let supervisor = Arc::clone(&app.supervisor);
+        tokio::spawn(async move { supervisor.finish_account_sign_outs().await });
         app
     }
 

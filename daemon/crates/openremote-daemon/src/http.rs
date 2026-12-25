@@ -223,7 +223,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (215)
+    // Machine tier (216)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -264,6 +264,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/signin/{run}/stop",
+        Tier::Machine,
+    ),
+    (
+        "POST",
+        "/harnesses/{id}/accounts/{account}/signin/{run}/input",
         Tier::Machine,
     ),
     ("POST", "/machines/{id}/harnesses", Tier::Machine),
@@ -509,6 +514,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
     ("POST", "/sessions/{id}/app", Tier::Chat),
     ("POST", "/sessions/{id}/next-app", Tier::Chat),
+    ("POST", "/sessions/{id}/app/with-app-account", Tier::Chat),
+    (
+        "POST",
+        "/sessions/{id}/next-app/with-app-account",
+        Tier::Chat,
+    ),
     ("POST", "/sessions/{id}/team/stop", Tier::Chat),
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
@@ -542,6 +553,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/machine-mcp/cancel", Tier::MachineMcp),
 ];
 
+/// What another device is told of a route that is not in [`PEER_ROUTES`].
+pub(crate) const NOT_FOR_PEERS: &str = "not available to your other devices";
+
 async fn peer_gate(
     State(app): State<Arc<App>>,
     matched: Option<axum::extract::MatchedPath>,
@@ -554,7 +568,7 @@ async fn peer_gate(
         .iter()
         .find(|(m, p, _)| *m == method && *p == path)
     else {
-        return error(StatusCode::FORBIDDEN, "not available to your other devices");
+        return error(StatusCode::FORBIDDEN, NOT_FOR_PEERS);
     };
     if *tier == Tier::Sync {
         return next.run(request).await;
@@ -845,6 +859,14 @@ fn api_routes() -> Router<Arc<App>> {
             "/harnesses/{id}/accounts/{account}/signin/{run}/stop",
             post(stop_app_account_sign_in),
         )
+        .route(
+            "/harnesses/{id}/accounts/{account}/signin/{run}/input",
+            post(app_account_sign_in_input),
+        )
+        .route(
+            "/harnesses/{id}/accounts/{account}/key",
+            axum::routing::put(put_app_account_key),
+        )
         .route("/machines", get(list_machines).post(create_machine))
         .route("/machines/{id}", get(get_machine).delete(remove_machine))
         .route("/machines/{id}/harnesses", post(install_harness))
@@ -947,6 +969,14 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/workspace", post(post_workspace))
         .route("/sessions/{id}/app", post(post_session_app))
         .route("/sessions/{id}/next-app", post(post_session_next_app))
+        .route(
+            "/sessions/{id}/app/with-app-account",
+            post(post_session_account_app),
+        )
+        .route(
+            "/sessions/{id}/next-app/with-app-account",
+            post(post_session_next_account_app),
+        )
         .route("/sessions/{id}/interrupt", post(post_interrupt))
         .route("/sessions/{id}/stop", post(post_stop))
         .route("/sessions/{id}/resume", post(post_resume))
@@ -1019,8 +1049,8 @@ async fn auth(State(app): State<Arc<App>>, request: Request, next: Next) -> Resp
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
 }
 
-async fn app_usage(State(app): State<Arc<App>>) -> Response {
-    Json(app.supervisor.app_usage().await).into_response()
+async fn app_usage(State(app): State<Arc<App>>, peer: Option<Extension<PeerRequest>>) -> Response {
+    Json(app.supervisor.app_usage(peer.is_none()).await).into_response()
 }
 
 async fn capabilities(
@@ -1036,6 +1066,8 @@ async fn capabilities(
         "chat_app_switch": integration_level.allows_app_switch(),
         // A chat keeps an App or model picked during a reply for its next message.
         "chat_next_app": true,
+        // App switches, bots and automations take an `app_account_id`.
+        "app_account_choice": true,
         "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
@@ -1240,6 +1272,26 @@ struct NextAppBody {
     endpoint_id: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    app_account_id: Option<String>,
+}
+
+fn given(word: Option<String>) -> Option<String> {
+    word.filter(|word| !word.trim().is_empty())
+}
+
+/// Older daemons drop an account they do not know of and would go on with the
+/// existing sign-in, so a switch to an account has its own route there too.
+async fn post_session_next_account_app(
+    state: State<Arc<App>>,
+    id: AxumPath<String>,
+    Json(mut body): Json<NextAppBody>,
+) -> Response {
+    body.app_account_id = given(body.app_account_id);
+    if body.app_account_id.is_none() {
+        return error(StatusCode::BAD_REQUEST, "choose an App account");
+    }
+    post_session_next_app(state, id, Json(body)).await
 }
 
 async fn post_session_next_app(
@@ -1248,14 +1300,20 @@ async fn post_session_next_app(
     Json(body): Json<NextAppBody>,
 ) -> Response {
     let payload_hash = crate::receipts::hash_payload(
-        &serde_json::to_vec(&("next_app", &body.harness, &body.endpoint_id, &body.model))
-            .expect("string tuple serializes"),
+        &serde_json::to_vec(&(
+            "next_app",
+            &body.harness,
+            &body.endpoint_id,
+            &body.model,
+            &body.app_account_id,
+        ))
+        .expect("string tuple serializes"),
     );
-    let given = |word: Option<String>| word.filter(|word| !word.trim().is_empty());
     let next = given(body.harness).map(|harness| openremote_core::NextApp {
         harness,
         endpoint_id: given(body.endpoint_id),
         model: given(body.model),
+        app_account_id: given(body.app_account_id),
     });
     let sup = Arc::clone(&app.supervisor);
     receipted(
@@ -1277,6 +1335,21 @@ struct SessionAppBody {
     request_id: String,
     expected_harness: String,
     harness: String,
+    /// The added account to go on with. None is the App's existing sign-in.
+    #[serde(default)]
+    app_account_id: Option<String>,
+}
+
+async fn post_session_account_app(
+    state: State<Arc<App>>,
+    id: AxumPath<String>,
+    Json(mut body): Json<SessionAppBody>,
+) -> Response {
+    body.app_account_id = given(body.app_account_id);
+    if body.app_account_id.is_none() {
+        return error(StatusCode::BAD_REQUEST, "choose an App account");
+    }
+    post_session_app(state, id, Json(body)).await
 }
 
 async fn post_session_app(
@@ -1285,9 +1358,15 @@ async fn post_session_app(
     Json(body): Json<SessionAppBody>,
 ) -> Response {
     let payload_hash = crate::receipts::hash_payload(
-        &serde_json::to_vec(&("switch_app", &body.expected_harness, &body.harness))
-            .expect("string tuple serializes"),
+        &serde_json::to_vec(&(
+            "switch_app",
+            &body.expected_harness,
+            &body.harness,
+            &body.app_account_id,
+        ))
+        .expect("string tuple serializes"),
     );
+    let account = given(body.app_account_id);
     let sup = Arc::clone(&app.supervisor);
     receipted(
         &app,
@@ -1299,7 +1378,12 @@ async fn post_session_app(
             // This is the newer pick.
             sup.set_next_app(&sid, None).await?;
             let session = sup
-                .switch_harness(&sid, &body.expected_harness, &body.harness)
+                .switch_harness(
+                    &sid,
+                    &body.expected_harness,
+                    &body.harness,
+                    account.as_deref(),
+                )
                 .await?;
             Ok(serde_json::to_value(session).unwrap_or(Value::Null))
         },
@@ -1678,9 +1762,19 @@ async fn update_app_account(
             return app_account_mutation(&app, body.request_id, || result);
         }
     }
+    if body.disconnect {
+        if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+            return receipt_response(&receipt);
+        }
+        let result = app
+            .supervisor
+            .disconnect_app_account(&id, &account, body.label.as_deref())
+            .await;
+        return app_account_mutation(&app, body.request_id, || result);
+    }
     app_account_mutation(&app, body.request_id, || {
         app.supervisor
-            .update_app_account(&id, &account, body.label.as_deref(), body.disconnect)
+            .rename_app_account(&id, &account, body.label.as_deref())
     })
 }
 
@@ -1728,15 +1822,16 @@ async fn remove_app_account(
     app_account_mutation(&app, body.request_id, || result)
 }
 
+/// The models of one account. Another device reads the App's own list.
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    if peer.is_some() || id != "codex" {
+    if peer.is_some() {
         return error(StatusCode::NOT_FOUND, "App account does not exist.");
     }
-    match app.supervisor.plan_models(&account).await {
+    match app.supervisor.account_models(&id, &account).await {
         Ok(models) => Json(models).into_response(),
         Err(err) => supervisor_error(err),
     }
@@ -1775,13 +1870,7 @@ async fn start_app_account_sign_in(
     Json(body): Json<SignInBody>,
 ) -> Response {
     let method = match sign_in_method(&id, body.method, peer.is_none()) {
-        Ok(Some(method)) => method,
-        Ok(None) => {
-            return error(
-                StatusCode::CONFLICT,
-                "Managed accounts are unavailable for this App.",
-            );
-        }
+        Ok(method) => method,
         Err((status, text)) => return error(status, text),
     };
     match app.supervisor.start_app_account_sign_in(
@@ -1810,6 +1899,51 @@ async fn stop_app_account_sign_in(
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
     account_sign_in_response(&app, &id, &account, &run, true, peer.is_none())
+}
+
+#[derive(Deserialize)]
+struct AccountInputBody {
+    request_id: String,
+    line: String,
+}
+
+/// Hands a pasted code to the App's login prompt. The receipt only says that
+/// a line was delivered.
+async fn app_account_sign_in_input(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account, run)): AxumPath<(String, String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<AccountInputBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        app.supervisor
+            .feed_app_account_sign_in(&id, &account, &run, &body.line, peer.is_none())
+            .map(|()| json!({ "delivered": true }))
+    })
+}
+
+#[derive(Deserialize)]
+struct AccountKeyBody {
+    request_id: String,
+    key: String,
+    extra: Option<String>,
+}
+
+/// Saves the key an account runs on. For this machine's own console only: no
+/// peer route leads here. The receipt holds the account's row.
+async fn put_app_account_key(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    Json(body): Json<AccountKeyBody>,
+) -> Response {
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let result = app
+        .supervisor
+        .save_app_account_key(&id, &account, &body.key, body.extra.as_deref())
+        .await;
+    app_account_mutation(&app, body.request_id, || result)
 }
 
 fn account_sign_in_response(
@@ -3240,6 +3374,16 @@ async fn create_session(
                 }
             }
         }
+        // The bot's own account, unless the chat names another or a model
+        // source that takes its place.
+        let own_source = body
+            .endpoint_id
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|source| source.is_empty() || source == openremote_core::APP_SOURCE);
+        let bots_account = cfg
+            .app_account_id
+            .filter(|_| own_source && cfg.harness_id == body.harness);
         let effective_perm = caller_perm
             .or_else(|| Some(cfg.permission_mode.to_canonical_session_word().to_string()));
         app.supervisor
@@ -3252,7 +3396,7 @@ async fn create_session(
                 fast: body.fast,
                 executor,
                 endpoint_id: body.endpoint_id.clone(),
-                app_account_id: body.app_account_id.clone(),
+                app_account_id: given(body.app_account_id.clone()).or(bots_account),
                 bot_id: bid,
                 participant_bot_ids,
                 brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
@@ -5683,7 +5827,11 @@ async fn get_recovery(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String
         {
             Some(candidate.to_path_buf())
         } else if session.harness == "claude" {
-            openremote_claude::conversations::config_dir().and_then(|cfg| {
+            let config = match app.supervisor.chat_home(&session) {
+                Ok(None) => openremote_claude::conversations::config_dir(),
+                account => account.ok().flatten(),
+            };
+            config.and_then(|cfg| {
                 openremote_claude::conversations::find(&cfg, trimmed, session.workspace.as_deref())
             })
         } else {

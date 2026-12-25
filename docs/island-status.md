@@ -13,7 +13,7 @@ Treat "built" as built and tested in code, not as seen working on your desktop.
 1. Run `npm run tauri:dev`. The dev app has its own identity, so it can run
    beside an installed RMA. It builds the daemon and the shell first, which
    needs several GB on the Rust build drive.
-2. Open **Settings > Window & shortcuts > Island** and switch on **Show the island**.
+2. Open **Settings > Island** and switch on **Show the island**.
    It is off until you do.
 3. Start a chat that runs for a while. The compact island appears at the top of
    the main display. Press it to open it.

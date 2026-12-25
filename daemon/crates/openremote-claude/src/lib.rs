@@ -8,6 +8,7 @@
 //! host would. The turn boundary is the `result` message; never guess
 //! turn state from absence of output.
 
+pub mod account;
 pub mod config;
 mod connection;
 mod context;

@@ -11,6 +11,14 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-24
+
+| Item | Now |
+|---|---|
+| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex, Claude Code, Grok, Pi, OpenCode, Antigravity and the ACP driver read it. Claude Code also gets a `--settings` that blanks every other way to sign in, because a project's settings can name one. The ACP driver takes one only for an App RMA knows by its ID, command and arguments: an ACP App the person added refuses, under any ID. A plugin's driver is started on one when its manifest declares `accounts`, whose commands also sign it in and out, and refuses otherwise. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch, with no other switch. An adapter can ask the App who is signed in (`status`) and have it sign out (`sign_out`), through the App's own program (`app_accounts/program.rs`), which also covers ACP Apps and Freehand in WSL. Codex, Grok, Pi, OpenCode and Kilo Code also list the models of one account (`models`); an OpenCode account is held to the `openai` provider. Copilot, Cursor and Kilo Code run on a key that RMA keeps, and replacing it stops the chats on the old one. A Kilo Code account runs on a provider of RMA's own, `rma-kilo`, and the ACP driver turns its model names into Kilo's. What each App does, and its limits: [App accounts](app-accounts.md). |
+
+---
+
 ## Status on 2026-12-23
 
 Unit tests and the `fixture-agent` e2e suites cover these. What was also seen

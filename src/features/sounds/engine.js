@@ -195,6 +195,16 @@ export function createSoundEngine({
     return on
   }
 
+  // How many seconds a file plays for, or null when this webview cannot play it.
+  async function measure(bytes) {
+    if (!context()) return null
+    try {
+      return (await ctx.decodeAudioData(bytes)).duration
+    } catch {
+      return null
+    }
+  }
+
   function reload() {
     buffers = new Map()
   }
@@ -205,5 +215,5 @@ export function createSoundEngine({
     reload()
   }
 
-  return { play, fadeOut, unlock, installUnlock, toggle, reload, setResolver, primed: () => primed }
+  return { play, fadeOut, unlock, installUnlock, toggle, measure, reload, setResolver, primed: () => primed }
 }

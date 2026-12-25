@@ -63,6 +63,7 @@ fn capability_rows(apps: Vec<Harness>) -> Vec<Value> {
         app.problem = None;
         app.permission_modes.clear();
         app.app_accounts_supported = false;
+        app.app_accounts = None;
         app.custom_endpoint_supported = false;
         app.honors.attachments = false;
         icons.push(app.icon_data_url.take());

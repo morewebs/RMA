@@ -32,10 +32,10 @@ test('a pick applies without a question, and never stops a reply', () => {
   const view = read('../ChatView.jsx')
   assert.doesNotMatch(menu, /alertdialog|Restart|Stop and/)
   const picks = view.slice(view.indexOf('const waitsForReply ='), view.indexOf('// What puts a failing source right'))
-  assert.match(picks, /setNextApp\(chat\.id, \{ harness: runApp, endpointId: connectionOf\(source\), model \}\)/)
+  assert.match(picks, /setNextApp\(chat\.id, \{\s*harness: runApp, endpointId: connectionOf\(source\), model, appAccountId: connectionOf\(source\) \? null : nextApp\?\.appAccountId \?\? null,\s*\}\)/)
   const apps = view.slice(view.indexOf('const switchApp ='), view.indexOf('const chooseOwnModel ='))
   assert.match(apps, /if \(id === chat\.harness\) return setNextApp\(chat\.id, null\)/, 'picking the replying App takes the pick back')
-  assert.match(apps, /if \(replying \|\| nextApp\) return setNextApp\(chat\.id, \{ harness: id \}\)/)
+  assert.match(apps, /if \(replying \|\| nextApp\) return setNextApp\(chat\.id, \{ harness: id, appAccountId \}\)/)
   assert.doesNotMatch(picks + apps, /stopChat|interruptChat/)
 })
 

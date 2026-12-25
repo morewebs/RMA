@@ -29,7 +29,8 @@ const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8
 
 // The files that can carry a marking attribute: a key produced for one of these
 // views has to be marked somewhere among them.
-const VIEWS = ['SettingsView.jsx', 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx', 'HarnessManagerModal.jsx', 'models/ModelsManager.jsx']
+const PAGES = readdirSync(new URL('./settings-pages/', import.meta.url)).map((name) => `settings-pages/${name}`)
+const VIEWS = [...PAGES, 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx', 'HarnessManagerModal.jsx', 'models/ModelsManager.jsx']
 
 const shape = (key) => key.replace(/\$\{[^}]+\}/g, '*')
 const MARK = /data-stg=(?:"([^"]+)"|\{(?:app \? )?`([^`]+)`(?: : undefined)?\}|'([^']+)')/g

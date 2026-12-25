@@ -22,7 +22,7 @@ const MENU_ICONS = {
 
 function MetaItem({ item, privacy }) {
   const { kind, label, title, state, device } = item
-  const Icon = kind === 'folder' ? FolderSimple : kind === 'branch' ? GitBranch : null
+  const Icon = kind === 'folder' ? FolderSimple : kind === 'branch' ? GitBranch : kind === 'account' ? UserCircle : null
   return (
     <span className={`ch-meta-item ch-meta-${kind}${device ? ' has-device' : ''}`} title={privacy ? undefined : title}>
       {Icon && <Icon size={13} aria-hidden="true" />}
@@ -40,7 +40,7 @@ function MetaItem({ item, privacy }) {
 /// the rest goes into that bar and only notices stay here. A phone keeps the
 /// name and the details on two rows (`stacked`).
 export default function ChatHeader({
-  chat, app, device, gitPlace, access, web, paired = false, cloudReady, accountDisconnected,
+  chat, app, device, gitPlace, account = null, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onRetitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
   onSync, onDelete, onMakeMachine, error, onClearError,
@@ -118,7 +118,7 @@ export default function ChatHeader({
   const inPane = paneSlot !== undefined
   // The bar of a pane says the project and the status itself. The App has its
   // mark beside the name, so its word is only needed to say where it runs.
-  const details = metaItems(chat, { app, device, gitPlace }).filter(({ kind }) => stacked
+  const details = metaItems(chat, { app, device, gitPlace, account }).filter(({ kind }) => stacked || kind === 'account'
     || (kind === 'app' ? Boolean(device) : !inPane || kind === 'branch'))
   const meta = (
     <div className="ch-meta">

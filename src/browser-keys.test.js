@@ -126,13 +126,13 @@ test('the keyboard layer dispatches the app\'s keys and lists both', () => {
 })
 
 test('Settings and the cheat sheet list the Browser group only in the desktop app', () => {
-  const settings = read('./SettingsView.jsx')
+  const settings = read('./settings-pages/Keyboard.jsx')
   const sheet = read('./ShortcutSheet.jsx')
   for (const src of [settings, sheet]) {
     assert.match(src, /const BROWSER_KEYS = hasTauri && !isMobile/)
     assert.match(src, /shownActions\(BROWSER_KEYS\)/)
   }
-  assert.match(settings, /if \(!BROWSER_KEYS\) for \(const a of \[\.\.\.BROWSER_ACTIONS, \.\.\.ISLAND_ACTIONS\]\) keys\.add\(`keyboard-\$\{a\.id\}`\)/)
+  assert.match(settings, /!BROWSER_KEYS && \[\.\.\.BROWSER_ACTIONS, \.\.\.ISLAND_ACTIONS\]\.map\(\(a\) => `keyboard-\$\{a\.id\}`\)/)
   assert.match(settings, /These act while the browser has focus\./)
 })
 

@@ -41,7 +41,7 @@ test('Default (recommended) always shows as Default on Claude Code', () => {
 })
 
 test('every model display surface passes harness context for Claude Code normalization', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'SettingsView.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     const displayCalls = [...src.matchAll(/modelDisplayName\(([^)]+)\)/g)]
     assert.ok(displayCalls.length > 0, `${file} calls modelDisplayName`)

@@ -191,6 +191,12 @@ pub trait BotRuntimeBridge: Send + Sync {
     /// run was cancelled.
     fn cancel_handoff<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Result<bool, String>>;
 
+    /// Whether a bot may be given this added account of the App. `peer`:
+    /// another device asks.
+    fn check_account(&self, _harness: &str, _account: &str, _peer: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Something a bot waits for may have come (`loops.rs`): look now, not
     /// at the next round. Returns at once.
     fn settle_waits(&self) {}

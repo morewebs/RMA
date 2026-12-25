@@ -775,6 +775,8 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
           harnesses={allHarnesses}
           availableApps={availableApps}
           modelsFor={consoleState?.modelsFor}
+          apiFor={consoleState?.apiFor}
+          capabilities={consoleState?.capabilities}
           connectionState={consoleState?.connection?.state}
           onTestConnection={client.testConnection}
           onListSecretRefs={client.listSecretRefs}

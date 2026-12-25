@@ -74,8 +74,8 @@ test('the sheet explains the leave-the-chat rule where bindings are explained', 
 })
 
 test('the capture refuses a key the dispatcher will not deliver, and says why', () => {
-  const settings = source('SettingsView.jsx')
-  assert.match(settings, /import \{[^}]*captureRefusal[^}]*\} from '\.\/shortcuts\.js'/)
+  const settings = source('settings-pages/Keyboard.jsx')
+  assert.match(settings, /import \{[^}]*captureRefusal[^}]*\} from '\.\.\/shortcuts\.js'/)
   const capture = settings.slice(settings.indexOf('const onKey = (e) =>'), settings.indexOf('window.addEventListener'))
   assert.match(capture, /captureRefusal\(combo\)/)
   const refusal = capture.indexOf('captureRefusal(combo)')
@@ -86,7 +86,7 @@ test('the capture refuses a key the dispatcher will not deliver, and says why', 
 })
 
 test('a saved key for a removed action is shown with a way to clear it', () => {
-  const settings = source('SettingsView.jsx')
+  const settings = source('settings-pages/Keyboard.jsx')
   assert.match(settings, /kb\.staleBindings\?\.length > 0/)
   assert.match(settings, /Saved shortcut for an action this build no longer has/)
   assert.match(settings, /kb\.clearStale\(\)/)

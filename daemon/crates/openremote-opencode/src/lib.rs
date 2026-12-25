@@ -20,7 +20,7 @@ pub mod listen;
 mod reader;
 pub mod resolve;
 
-pub use catalog::models;
+pub use catalog::{models, models_on};
 pub use commands::commands;
 pub use driver::Driver;
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};

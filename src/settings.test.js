@@ -379,11 +379,12 @@ test('a preference the storage refused says it did not land, and keeps the old v
 // The view's side of the same contract: a write that did not land has to be
 // said, and a document attribute may not move ahead of the stored preference.
 // Read as source, the way the other views' wiring is pinned.
-const viewSource = readFileSync(new URL('./SettingsView.jsx', import.meta.url), 'utf8')
+const pageSource = (name) => readFileSync(new URL(`./settings-pages/${name}`, import.meta.url), 'utf8')
+const viewSource = ['shell.js', 'Startup.jsx', 'Window.jsx', 'Appearance.jsx'].map(pageSource).join('\n')
 
 test('the startup rows and the preference toggles say when a write did not land', () => {
   // Every startup catch speaks, instead of the comments that used to sit there.
-  const said = viewSource.match(/setStartupNote\(errorCopy\(err\)\)/g) ?? []
+  const said = viewSource.match(/setNote\(errorCopy\(err\)\)/g) ?? []
   assert.equal(said.length, 3, 'Launch at login, the tray and the z-order row all report a refusal')
   assert.doesNotMatch(viewSource, /\{\s*\/\* the fact stays what it was \*\/\s*\}/)
   // A startup call that answers "still what it was" is surfaced too.
@@ -394,7 +395,7 @@ test('the startup rows and the preference toggles say when a write did not land'
   assert.match(viewSource, /const landed = savePrefs\(partial\)/)
   assert.match(
     viewSource,
-    /setStartupNote\(landed \? null : 'The console could not save that setting, so it is unchanged\.'\)/,
+    /setNote\(landed \? null : 'The console could not save that setting, so it is unchanged\.'\)/,
   )
   assert.match(viewSource, /return landed/)
   // The document follows a kept preference only, in all three places that set one.
@@ -408,10 +409,12 @@ test('the startup rows and the preference toggles say when a write did not land'
     const before = viewSource.slice(Math.max(0, at - 260), at)
     assert.match(before, /if \(!setPref\(/, `${attribute} applies it only when the save landed`)
   }
-  // One line, drawn where the press happened: the Appearance, Sidebar, startup
-  // and Confirmations rows each show it from the same piece of state.
-  const lines = viewSource.match(/\{startupNote && (?:noteAt [!=]== 'sidebar' && )?\(\s*\n\s*<p className="pn-error" role="status">/g) ?? []
-  assert.equal(lines.length, 4, 'the note renders under Appearance, Sidebar, Startup and Confirmations')
+  // One line, drawn where the press happened: every page that keeps a setting
+  // shows its own.
+  assert.match(pageSource('Page.jsx'), /<p className="pn-error" role="status">/)
+  for (const page of ['Appearance', 'Sidebar', 'Startup', 'Window', 'Apps', 'Projects']) {
+    assert.match(pageSource(`${page}.jsx`), /<PageNote>\{note\}<\/PageNote>/, `${page} shows the note`)
+  }
 })
 test('a stored set that cannot be read is not an empty set', () => {
   // The failure this guards: savePrefs used to build on loadPrefs, which answers

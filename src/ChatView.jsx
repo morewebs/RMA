@@ -35,7 +35,10 @@ import { pickable } from './harness-manager.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
-import { CHATGPT_PLAN } from './app-accounts.js'
+import {
+  CHATGPT_PLAN, accountSupport, chatAccountName, chatAccountNotice, chatAccountState, pickedAccountId, savedAccountChoice,
+} from './app-accounts.js'
+import SignInModal from './SignInModal.jsx'
 import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
@@ -615,7 +618,7 @@ const LIVE_SETTINGS = {
 export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
   onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
-  onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null,
+  onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null, onAccountName = null,
   popoutActionsRef = null, teamSlot = null,
 }) {
   const privacy = usePrivacyMode()
@@ -626,6 +629,7 @@ export default function ChatView({
   const {
     capabilities,
     capabilitiesFor,
+    lastCapabilities,
     connection,
     sendPrompt,
     updateChatSettings,
@@ -887,7 +891,8 @@ export default function ChatView({
       if (seed.chatId) {
         requestApp('open-chat', {
           chatId: seed.chatId,
-          session: seed.session,
+          // It runs where this chat runs, whether or not the answer says so.
+          session: elsewhere && !seed.session.executor ? { ...seed.session, executor: chat.executor } : seed.session,
           draft: seed.draft,
         })
       }
@@ -901,12 +906,15 @@ export default function ChatView({
     apiFor,
     elsewhere ? chat.executor : null,
     !paired && reachable && chat.appAccountId ? chat.harness : null,
+    // A stopped chat may have lost its account.
+    { signInRevision: chat.lastError ?? '', keepListWhileRefreshing: true },
   )
   const boundAccount = accountState.accounts.find((account) => account.id === chat.appAccountId)
   const planAccount = boundAccount?.auth_kind === CHATGPT_PLAN
   const waitingForBoundAccount = Boolean(chat.appAccountId && !boundAccount)
   const [remoteCatalog, setRemoteCatalog] = useState(null)
   const [appError, setAppError] = useState(null)
+  const [reconnecting, setReconnecting] = useState(null)
   const [appAttempt, setAppAttempt] = useState(0)
   const [customDraft, setCustomDraft] = useState('')
   const scrollRef = useRef(null)
@@ -954,18 +962,25 @@ export default function ChatView({
   // picked in the browser (attachments.js keeps them per composer).
   const attached = useAttachments(composerKey)
   const localHarness = (capabilities?.harnesses ?? []).find((h) => h.id === chat.harness)
-  const appCaps = remoteCatalog?.device === chat.executor ? remoteCatalog?.caps : null
+  // Until this view's own read answers, the list the console last had from
+  // that device stands in, so the controls are there from the first frame.
+  const appCaps = remoteCatalog?.device === chat.executor
+    ? remoteCatalog?.caps
+    : elsewhere ? lastCapabilities?.(chat.executor) ?? null : null
   useEffect(() => {
     if (!elsewhere) return
-    let cancelled = false
     setAppError(null)
     if (!reachable) { setAppError(`Connect to ${where} to choose an App.`); return }
-    capabilitiesFor(chat.executor).then(caps => {
-      if (cancelled) return
-      if (caps) setRemoteCatalog({ device: chat.executor, caps })
-      else setAppError(`Could not load Apps on ${where}.`)
-    }).catch(() => { if (!cancelled) setAppError(`Could not load Apps on ${where}.`) })
-    return () => { cancelled = true }
+    return readCatalog(
+      () => capabilitiesFor(chat.executor).then((caps) => {
+        if (!caps) throw new Error('No answer')
+        return caps
+      }),
+      {
+        onList: (caps) => { setRemoteCatalog({ device: chat.executor, caps }); setAppError(null) },
+        onFail: () => setAppError(`Could not load Apps on ${where}.`),
+      },
+    )
   }, [elsewhere, chat.executor, reachable, capabilitiesFor, appAttempt, where])
   const appsOnExecutor = elsewhere ? appCaps : capabilities
   const availableApps = (appsOnExecutor?.harnesses ?? []).filter(pickable)
@@ -983,7 +998,20 @@ export default function ChatView({
   // Only the executor's App row can decide what its driver carries.
   const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : localHarness
   const harness = attachmentHarness ?? localHarness
-  const permissionWords = planAccount || waitingForBoundAccount ? [] : attachmentHarness?.permission_modes ?? []
+  // The chat's own account, by name. It never stands in for another one.
+  const chatAccount = chatAccountState({
+    accountId: chat.appAccountId,
+    support: harness && harness.available !== false && (!elsewhere || appCaps) ? accountSupport(harness) : null,
+    accounts: accountState.accounts,
+    loading: accountState.loading,
+    error: accountState.error,
+    readable: !paired && reachable,
+  })
+  const accountName = chatAccountName(chatAccount)
+  // Only the account's own machine reads the models of one account.
+  const ownCatalog = planAccount || (chatAccount.state === 'ready' && !elsewhere && accountSupport(harness).models)
+  useEffect(() => { onAccountName?.(accountName) }, [accountName, onAccountName])
+  const permissionWords = planAccount ? [] : attachmentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
@@ -993,6 +1021,7 @@ export default function ChatView({
   // harness list has a row for it (a plugin harness is only named there),
   // else the id the chat carries.
   const harnessText = harnessLabel(harness ?? chat.harness)
+  const accountNotice = chatAccountNotice(chatAccount, harnessText)
   const bound = outgoing(text, attached, { images: takesImages, app: harnessText ?? 'This App', remote: Boolean(elsewhere) }).error
   const hasDraft = text.trim().length > 0 || attached.length > 0
   const canSend = hasDraft && canCompose && !busy && !savingPermission && reachable && !bound
@@ -1229,7 +1258,7 @@ export default function ChatView({
     // then the picker is empty rather than waiting on a read that is not
     // coming.
     const stopModels = readCatalog(
-      () => planAccount
+      () => ownCatalog
         ? apiFor(null).appAccountModels(chat.harness, chat.appAccountId)
         : modelsFor(chat.harness, elsewhere ? chat.executor : null),
       {
@@ -1254,7 +1283,7 @@ export default function ChatView({
     // empty list for the view's lifetime. An empty answer is not cached
     // (modelsFor), so a retry is cheap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.harness, chat.appAccountId, planAccount, waitingForBoundAccount, accountState.loading,
+  }, [chat.harness, chat.appAccountId, ownCatalog, waitingForBoundAccount, accountState.loading,
     connection.state, elsewhere ? chat.executor : null])
   useEffect(() => {
     if (paired || chat.appAccountId || !reachable || connection.state !== 'connected') return
@@ -1381,7 +1410,9 @@ export default function ChatView({
     setError(null)
     try {
       if (!later) await moveToSource({ model, source })
-      else if (keepsPicks) await setNextApp(chat.id, { harness: runApp, endpointId: connectionOf(source), model })
+      else if (keepsPicks) await setNextApp(chat.id, {
+        harness: runApp, endpointId: connectionOf(source), model, appAccountId: connectionOf(source) ? null : nextApp?.appAccountId ?? null,
+      })
       else throw consoleError('Update RMA on the computer running this chat to change this during a reply.')
     } catch (err) {
       setError(errorCopy(err))
@@ -1413,15 +1444,46 @@ export default function ChatView({
   }
   // With no reply running the chat moves now. During one the pick waits for its
   // end, and going back to the App that is replying takes the pick back.
-  const switchApp = (id) => {
+  const switchApp = (id, appAccountId = null) => {
     setArriving(null)
     cancelExit()
     setPicker(null)
     void control(() => {
       if (id === chat.harness) return setNextApp(chat.id, null)
-      if (replying || nextApp) return setNextApp(chat.id, { harness: id })
-      return switchChatApp(chat.id, chat.harness, id)
+      if (replying || nextApp) return setNextApp(chat.id, { harness: id, appAccountId })
+      return switchChatApp(chat.id, chat.harness, id, appAccountId)
     })
+  }
+  // An App with accounts of its own asks which one takes over. The App menu
+  // stays open while the machine answers, and an App without any just switches.
+  const planHere = hasTauri && !isMobile && !web && !elsewhere
+  const accountsAsk = useRef(null)
+  useEffect(() => () => accountsAsk.current?.abort(), [])
+  // Closing the menu any other way takes the question back too.
+  useEffect(() => { if (!picker?.checking) accountsAsk.current?.abort() }, [picker])
+  const chooseApp = async (id) => {
+    const row = availableApps.find((app) => app.id === id)
+    if (id === chat.harness || appsOnExecutor?.app_account_choice !== true || !accountSupport(row).supported) return switchApp(id)
+    accountsAsk.current?.abort()
+    const ask = new AbortController()
+    accountsAsk.current = ask
+    const { opener } = picker
+    setPicker({ kind: 'harness', opener, checking: id })
+    try {
+      const { accounts } = await apiFor(chatExecutor).appAccounts(id, ask.signal)
+      if (ask.signal.aborted) return
+      const choice = savedAccountChoice(accounts, null, { planHere })
+      if (choice) setPicker({ kind: 'app-account', opener, app: id, choice })
+      else switchApp(id)
+    } catch (err) {
+      if (ask.signal.aborted) return
+      hidePicker()
+      setError(`Could not check the ${harnessLabel(row)} accounts, so the App was not switched. ${errorCopy(err)}`)
+    }
+  }
+  const leaveApps = () => {
+    accountsAsk.current?.abort()
+    hidePicker()
   }
   // The keyboard and the palette offer the App's own models.
   const chooseOwnModel = (id) => {
@@ -1619,11 +1681,16 @@ export default function ChatView({
     permissionValue,
     attachmentHarness?.default_permission,
   )
-  const canPickPermission = permissionItems.length > 0 && reachable && !savingPermission
+  // The chat's own permission shows as soon as the chat does. Picking another
+  // waits for the App's list, and for the account the chat runs on.
+  const showsPermission = !planAccount && (attachmentHarness
+    ? permissionItems.length > 0 && Boolean(permissionValue || !waitingForBoundAccount)
+    : Boolean(permissionValue))
+  const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   // What a folded box keeps behind Chat options.
   const foldedOptions = [
     ...(!changesApp && canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
-    ...(!changesApp && permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+    ...(!changesApp && showsPermission ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
   ]
   const changePermission = async (id) => {
     if (!canPickPermission) return
@@ -1983,6 +2050,7 @@ export default function ChatView({
           app={harnessText}
           device={elsewhere ? where : null}
           gitPlace={gitPlace}
+          account={accountName}
           access={access}
           web={web}
           paired={paired}
@@ -2171,7 +2239,21 @@ export default function ChatView({
           )}
           {/* What stops the next message, in the box it stops. It sits above the
               field, so the field stays level with the panes beside it. */}
-          {(sourceGone || overLimit) && !error && (
+          {accountNotice && !error && (
+            <div className="cv-notice" role="status">
+              <span className="cv-notice-text">
+                {accountNotice.before}{accountNotice.name && <span className="pv">{accountNotice.name}</span>}{accountNotice.after}
+              </span>
+              <span className="cv-notice-actions">
+                {accountNotice.action === 'reconnect' ? (
+                  <button type="button" className="cv-notice-act" onClick={() => setReconnecting(chatAccount.account)}>Reconnect</button>
+                ) : (
+                  <button type="button" className="cv-notice-act" onClick={() => requestApp('new-chat', { chatId: chat.id })}>Start a new chat</button>
+                )}
+              </span>
+            </div>
+          )}
+          {!accountNotice && (sourceGone || overLimit) && !error && (
             <div className="cv-notice" role="status">
               <span className="cv-notice-text">{sourceGone || 'This ChatGPT plan has reached its limit.'}</span>
               <span className="cv-notice-actions">
@@ -2328,17 +2410,23 @@ export default function ChatView({
               </button>
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), tag: appTag(app.id), disabled: app.id !== runApp && !appSwitch.allowed }))}
-                groups={null} selectedId={runApp} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
-                note={appError ?? (appsOnExecutor ? appSwitch.note : null)}
+                groups={null} selectedId={runApp} leaving={pickerLeaving} onClose={leaveApps} opener={picker.opener}
+                note={picker.checking ? `Checking ${harnessLabel(picker.checking, availableApps)} accounts…` : appError ?? (appsOnExecutor ? appSwitch.note : null)}
                 renderIcon={app => <HarnessMark harness={app.id} size={16} />}
                 onChoose={id => {
                   if (pickerLeaving) return
-                  if (id === runApp) { hidePicker(); return }
+                  if (picker.checking) return
+                  if (id === runApp && !nextApp?.appAccountId) { hidePicker(); return }
                   if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
-                  switchApp(id)
+                  void chooseApp(id)
                 }}
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
+              />}
+              {picker?.kind === 'app-account' && <PickerMenu label={`${harnessLabel(picker.app, availableApps)} account`} portal place="above" hideSearch
+                items={picker.choice.items} selectedId={null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
+                note={`Choose which ${harnessLabel(picker.app, availableApps)} sign-in this chat goes on with.`}
+                onChoose={id => { if (!pickerLeaving) switchApp(picker.app, pickedAccountId(id)) }}
               />}
               <button
                 type="button"
@@ -2404,7 +2492,7 @@ export default function ChatView({
                   onClose={leaveEffort}
                 />
               )}
-              {!compactControls && !changesApp && permissionItems.length > 0 && (
+              {!compactControls && !changesApp && showsPermission && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2418,7 +2506,7 @@ export default function ChatView({
                   title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
-                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
+                    <PermissionIcon mode={resolvedPermission ?? permissionValue ?? defaultPermission} />
                     <span className="nc-control-label">{permissionLabel}</span>
                   </span>
                 </button>
@@ -2458,7 +2546,7 @@ export default function ChatView({
                   groups={null}
                   selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={changePermission}
-                  note="Applies to the next prompt. A reply already in progress keeps its current permission."
+                  note="Applies to the next prompt. A reply already in progress keeps its permission, but Bypass permissions stops it from asking."
                   {...composerMenu}
                   renderSubline={(item) =>
                     item.id === defaultPermission ? (
@@ -2511,6 +2599,23 @@ export default function ChatView({
             initialDeviceId={elsewhere ? chat.executor : null}
             initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
             onClose={closeApps}
+          />, document.body
+        )}
+        {reconnecting && !paired && createPortal(
+          <SignInModal
+            web={web}
+            harnessId={chat.harness}
+            app={harness}
+            deviceId={chatExecutor}
+            machineName={elsewhere ? where : null}
+            accountId={reconnecting.id}
+            accountLabel={reconnecting.label}
+            authKind={reconnecting.auth_kind}
+            signInMethods={harness?.sign_in_methods}
+            onDone={() => {
+              setReconnecting(null)
+              accountState.refresh()
+            }}
           />, document.body
         )}
         {connecting && !connecting.at && !paired && createPortal(

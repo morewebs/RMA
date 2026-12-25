@@ -156,7 +156,7 @@ async fn a_desktop_drives_a_machine_through_the_relay_and_nothing_more() {
     .await;
     assert_eq!(foreign_account.status, 409, "{}", foreign_account.raw);
     assert!(
-        foreign_account.raw.contains("managed accounts"),
+        foreign_account.raw.contains("App account"),
         "{}",
         foreign_account.raw
     );

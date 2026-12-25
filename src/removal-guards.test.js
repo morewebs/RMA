@@ -51,7 +51,8 @@ test('the armed project row carries its promise as a visible line', () => {
 })
 // ---- the four Settings rows that destroy something ----
 
-const settings = source('SettingsView.jsx')
+const settings = ['Projects', 'Diagnostics', 'Account', 'Keyboard', 'Archived']
+  .map((page) => source(`settings-pages/${page}.jsx`)).join('\n')
 
 test('Settings: unregistering a project carries the same promise as the sidebar, safe answer first', () => {
   assert.match(settings, /The project goes; its chats move to Chats and the folder on disk is never touched\./)

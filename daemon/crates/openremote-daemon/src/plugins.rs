@@ -199,6 +199,50 @@ pub struct HarnessManifest {
     /// image leaves the generic mark rather than refusing the harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Value>,
+    /// How the driver signs accounts in and out, each in a folder of its own.
+    /// Without it the harness runs on its own sign-in only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<PluginAccounts>,
+}
+
+/// The `accounts` block of a harness manifest. Each command is a list of
+/// arguments for the driver, run once with `home_env` set to the account's
+/// folder.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct PluginAccounts {
+    /// The variable that names the account's folder. Set for these commands
+    /// and for every chat on the account.
+    pub home_env: String,
+    /// Variables that would point the harness at another credential, removed
+    /// wherever `home_env` is set.
+    #[serde(default)]
+    pub remove_env: Vec<String>,
+    /// Signs in and exits, 0 when it worked.
+    pub login: Vec<String>,
+    /// Prints `{"signed_in": bool, "identity": string|null}` and exits.
+    pub status: Vec<String>,
+    /// Signs out and exits, 0 when no login is left. Only the plugin knows
+    /// where its harness keeps one.
+    pub logout: Vec<String>,
+    pub sign_in: PluginSignIn,
+    /// Whether `status` can name the account, so that a reconnect is checked
+    /// to be the same one.
+    #[serde(default = "yes")]
+    pub identity: bool,
+}
+
+/// What the person does with the sign-in page `login` prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginSignIn {
+    /// Signs in there, and `login` notices by itself.
+    Page,
+    /// May get a code there, which `login` reads from its stdin.
+    Paste,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// One permission word in a harness manifest: the `{ "w", "l" }` row the
@@ -237,6 +281,8 @@ pub struct HarnessTraits {
     /// top-level `powers` of openremote.json, not the harness block). They
     /// decide which of OpenRemote's own tools a driver with `mcp` is handed.
     pub powers: Vec<PluginPower>,
+    /// How it runs on added accounts, when it can.
+    pub accounts: Option<PluginAccounts>,
 }
 
 impl HarnessTraits {
@@ -274,6 +320,7 @@ impl Default for HarnessTraits {
             steers_mid_turn: false,
             attachments: false,
             powers: Vec::new(),
+            accounts: None,
         }
     }
 }
@@ -302,6 +349,7 @@ impl HarnessManifest {
             // The manifest cannot grant itself a power: the install record
             // fills this from what the user approved.
             powers: Vec::new(),
+            accounts: self.accounts.clone(),
         }
     }
 
@@ -752,9 +800,86 @@ fn validate_harness(
                 .into(),
         ));
     }
+    if let Some(accounts) = &harness.accounts {
+        validate_accounts(accounts).map_err(PluginError::Invalid)?;
+    }
     // The id and the plugin's own name may match (a plugin called freebuff
     // provides harness freebuff); only the built-in ids are reserved.
     let _ = plugin_name;
+    Ok(())
+}
+
+/// Variables the system, the driver or OpenRemote itself depends on. A plugin
+/// may not redirect or remove them for its accounts.
+const RESERVED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "SHELL",
+    "USER",
+    "USERNAME",
+];
+const RESERVED_ENV_PREFIXES: &[&str] = &["RMA_", "OPENREMOTE_"];
+
+/// Names are compared without case, as Windows does.
+fn validate_accounts(accounts: &PluginAccounts) -> Result<(), String> {
+    for name in std::iter::once(&accounts.home_env).chain(&accounts.remove_env) {
+        let plain = name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            && name.bytes().next().is_some_and(|b| !b.is_ascii_digit());
+        if !plain {
+            return Err(format!(
+                "the plugin's harness accounts name '{name}', which is not a variable: \
+                 letters, digits and underscores, not starting with a digit"
+            ));
+        }
+        let upper = name.to_ascii_uppercase();
+        if RESERVED_ENV.contains(&upper.as_str())
+            || RESERVED_ENV_PREFIXES
+                .iter()
+                .any(|prefix| upper.starts_with(prefix))
+        {
+            return Err(format!(
+                "the plugin's harness accounts name the variable '{name}', which is reserved"
+            ));
+        }
+    }
+    if accounts
+        .remove_env
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&accounts.home_env))
+    {
+        return Err(format!(
+            "the plugin's harness accounts both set and remove '{}'",
+            accounts.home_env
+        ));
+    }
+    for (command, args) in [
+        ("login", &accounts.login),
+        ("status", &accounts.status),
+        ("logout", &accounts.logout),
+    ] {
+        if args.is_empty() || args.iter().any(|arg| arg.trim().is_empty()) {
+            return Err(format!(
+                "the plugin's harness accounts need a '{command}' command: a list of \
+                 arguments for the driver, none of them empty"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -4594,6 +4719,67 @@ mod tests {
             HarnessTraits::default()
         );
         assert!(HarnessTraits::default().one_prompt_at_a_time);
+    }
+
+    /// An `accounts` block, with `extra` keys that come last and so win.
+    fn accounts_with(extra: &str) -> Result<HarnessTraits, String> {
+        let mut accounts = serde_json::json!({
+            "home_env": "TOY_HOME",
+            "remove_env": ["TOY_KEY"],
+            "login": ["login"],
+            "status": ["status"],
+            "logout": ["logout"],
+            "sign_in": "page"
+        });
+        let extra: serde_json::Map<String, Value> = serde_json::from_str(extra).unwrap();
+        for (key, value) in extra {
+            if value.is_null() {
+                accounts.as_object_mut().unwrap().remove(&key);
+            } else {
+                accounts[key] = value;
+            }
+        }
+        let dir = traits_manifest(&format!(r#","accounts":{accounts}"#));
+        let manifest = read_manifest(dir.path(), &builtins()).map_err(|err| err.to_string())?;
+        Ok(manifest.harness.expect("harness").traits())
+    }
+
+    #[test]
+    fn a_harness_manifest_declares_how_its_accounts_sign_in() {
+        let accounts = accounts_with("{}").unwrap().accounts.unwrap();
+        assert_eq!(accounts.home_env, "TOY_HOME");
+        assert_eq!(accounts.remove_env, ["TOY_KEY"]);
+        assert_eq!(accounts.sign_in, PluginSignIn::Page);
+        assert!(accounts.identity, "a status names the account by default");
+        let other = accounts_with(r#"{"remove_env":null,"sign_in":"paste","identity":false}"#);
+        let other = other.unwrap().accounts.unwrap();
+        assert!(other.remove_env.is_empty() && !other.identity);
+        assert_eq!(other.sign_in, PluginSignIn::Paste);
+    }
+
+    #[test]
+    fn accounts_may_only_name_variables_of_the_harness_and_need_every_command() {
+        for (extra, said) in [
+            (r#"{"home_env":""}"#, "is not a variable"),
+            (r#"{"home_env":"TOY-HOME"}"#, "is not a variable"),
+            (r#"{"home_env":"1TOY"}"#, "is not a variable"),
+            (r#"{"home_env":"TOY=x"}"#, "is not a variable"),
+            (r#"{"remove_env":["TOY KEY"]}"#, "is not a variable"),
+            (r#"{"home_env":"HOME"}"#, "reserved"),
+            (r#"{"home_env":"Path"}"#, "reserved"),
+            (r#"{"home_env":"RMA_HOME"}"#, "reserved"),
+            (r#"{"remove_env":["openremote_data"]}"#, "reserved"),
+            (r#"{"remove_env":["toy_home"]}"#, "both set and remove"),
+            (r#"{"login":[]}"#, "'login' command"),
+            (r#"{"status":[" "]}"#, "'status' command"),
+            (r#"{"logout":[]}"#, "'logout' command"),
+            (r#"{"logout":null}"#, "logout"),
+            (r#"{"sign_in":"window"}"#, "window"),
+            (r#"{"sign_in":null}"#, "sign_in"),
+        ] {
+            let refused = accounts_with(extra).expect_err(extra);
+            assert!(refused.contains(said), "{extra}: {refused}");
+        }
     }
 
     #[test]

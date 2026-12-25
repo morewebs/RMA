@@ -471,10 +471,11 @@ function Shell({
   )
 
   const openSession = useCallback(
-    (id) => {
+    // `opened` is a chat just made here, before any list carries it (a fork).
+    (id, opened = null) => {
       setSetupSeed(null)
       setPresetProject(null)
-      const session = sessions.find((row) => row.id === id)
+      const session = sessions.find((row) => row.id === id) ?? opened
       if (deviceScope && !session && chats[id]?.executor !== deviceScope) return
       if (session) {
         ensureChat(session)
@@ -490,8 +491,8 @@ function Shell({
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
 
-  const openInFocus = (id) => {
-    if (deviceScope && isChatView(id) && !sessions.some((row) => row.id === id) && chats[id]?.executor !== deviceScope) return
+  const openInFocus = (id, opened = null) => {
+    if (deviceScope && isChatView(id) && !sessions.some((row) => row.id === id) && (opened ?? chats[id])?.executor !== deviceScope) return
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout((l) => focusLeaf(l, holder.id))
@@ -500,14 +501,14 @@ function Shell({
     }
     if (id === 'new') setSetupSeed(null)
     if (!singlePane && focused?.view !== null && (id === 'new' || isChatView(id) || isPluginView(id))) {
-      const session = (sessions ?? []).find((s) => s.id === id)
+      const session = (sessions ?? []).find((s) => s.id === id) ?? opened
       if (session) ensureChat(session)
       setLayout((l) => setLeafView(l, focused.id, id))
       return
     }
     if (!singlePane) focusPrimary()
     if (STATIC.has(id) || isPluginView(id)) go(id)
-    else openSession(id)
+    else openSession(id, opened)
   }
 
   const goView = (id) => {
@@ -850,7 +851,7 @@ function Shell({
         const destination = scopedComposerKey(payload.chatId, scope)
         composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), payload.draft))
       }
-      openInFocus(payload.chatId)
+      openInFocus(payload.chatId, payload.session ?? null)
     }
   }
   useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])

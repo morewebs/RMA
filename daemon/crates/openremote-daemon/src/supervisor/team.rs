@@ -91,7 +91,8 @@ pub struct TeamSettings {
     /// The harnesses a worker may use; none named means every installed one.
     pub harnesses: Vec<String>,
     /// The permission word workers run with, per harness. A harness not
-    /// named runs workers with its own default.
+    /// named runs workers with the permission of the chat that starts them,
+    /// or with its own default where it has no such mode.
     pub permissions: BTreeMap<String, String>,
     /// Workers under one lead may message each other.
     pub sideways: bool,
@@ -1012,6 +1013,7 @@ impl Supervisor {
         model_catalog_for: Option<&str>,
     ) -> Result<String, String> {
         self.live_caller(caller)?;
+        let lead = self.session(caller).map_err(|e| e.to_string())?;
         let settings = self.team_settings();
         let mut lines = Vec::new();
         let harnesses = match model_catalog_for {
@@ -1045,12 +1047,18 @@ impl Supervisor {
                 Some(word) => line.push_str(&format!(
                     "\n  permission: workers run with \"{word}\", as the user set; you cannot change it"
                 )),
-                None => line.push_str(match harness.default_permission.as_deref() {
-                    Some(word) => format!(
-                        "\n  permission: workers run with its default (\"{word}\")"
+                None => line.push_str(&match (
+                    self.leads_permission(&lead, &harness),
+                    harness.default_permission.as_deref(),
+                ) {
+                    (Some(word), _) => format!(
+                        "\n  permission: workers run with \"{word}\", as this chat does; you cannot change it"
                     ),
-                    None => "\n  permission: workers run with its default".to_string(),
-                }.as_str()),
+                    (None, Some(word)) => {
+                        format!("\n  permission: workers run with its default (\"{word}\")")
+                    }
+                    (None, None) => "\n  permission: workers run with its default".to_string(),
+                }),
             }
             lines.push(line);
         }
@@ -1551,9 +1559,11 @@ impl Supervisor {
         if running >= settings.max_live {
             return Err(team_limit(running, &settings));
         }
-        // A worker runs with the word the user set for its harness; a lead
-        // can name it but never change it.
-        let permission = self.worker_permission(&harness, &settings);
+        // A worker runs with the word the user set for its harness, else with
+        // what the user gave its lead; a lead can name it but never change it.
+        let permission = self
+            .worker_permission(&harness, &settings)
+            .or_else(|| self.leads_permission(&lead, &harness));
         if let Some(asked) = request
             .permission
             .as_deref()
@@ -3744,6 +3754,64 @@ impl Supervisor {
             .map(|w| w.word.clone())
     }
 
+    /// The word a worker on `harness` gets from its lead, when the user set
+    /// none for that App. A chat on a ChatGPT plan has RMA's word, not the
+    /// user's.
+    fn leads_permission(&self, lead: &Session, harness: &Harness) -> Option<String> {
+        if self.on_plan(lead) {
+            return None;
+        }
+        let apps = self.harnesses();
+        let lead_app = apps.iter().find(|app| app.id == lead.harness);
+        super::permissions::carried(lead.permission_mode.as_deref(), lead_app, harness)
+    }
+
+    /// The user changed the permission of a chat: its workers go with it, so
+    /// one choice holds for the whole team. An App the user set a worker
+    /// permission for keeps that one.
+    pub(super) async fn workers_follow(&self, lead: &Session) {
+        let settings = self.team_settings();
+        let apps = self.harnesses();
+        let workers: Vec<SessionId> = Tree::new(self.sessions())
+            .descendants(&lead.id)
+            .into_iter()
+            .map(|worker| worker.id)
+            .collect();
+        for id in workers {
+            if self.ensure_here(&id).is_err() {
+                continue;
+            }
+            let order = self.order_of(&id).await;
+            {
+                let _guard = match &order {
+                    Some(order) => Some(order.lock().await),
+                    None => None,
+                };
+                let Ok(worker) = self.session(&id) else {
+                    continue;
+                };
+                let word = apps
+                    .iter()
+                    .find(|app| app.id == worker.harness)
+                    .filter(|app| self.worker_permission(app, &settings).is_none())
+                    .and_then(|app| self.leads_permission(lead, app));
+                if word.is_none() || word == worker.permission_mode || self.on_plan(&worker) {
+                    continue;
+                }
+                let change = openremote_harness::SessionSettings {
+                    permission_mode: word,
+                    ..Default::default()
+                };
+                if let Err(err) = self.store_settings(&id, &change) {
+                    eprintln!("session {id}: could not follow its lead's permission: {err}");
+                    continue;
+                }
+            }
+            // Answering takes the order lock itself.
+            self.allow_after_bypass(&id).await;
+        }
+    }
+
     /// A harness's models, from the last look (ten minutes) or a fresh
     /// one; `None` where it advertises none or could not be asked.
     pub(super) async fn team_models(&self, harness: &str) -> Option<Vec<ModelDescriptor>> {
@@ -4092,7 +4160,7 @@ fn refuse_read_only(caller: &Session, what: &str) -> Result<(), String> {
 
 /// How much a permission word lets an agent do without asking, for the
 /// words every App shares: plan changes nothing, bypass runs everything.
-fn latitude(word: &str) -> Option<u8> {
+pub(super) fn latitude(word: &str) -> Option<u8> {
     use openremote_core::model::{
         PERMISSION_ACCEPT_EDITS, PERMISSION_AUTO, PERMISSION_BYPASS, PERMISSION_MANUAL,
         PERMISSION_PLAN, normalize_canonical_permission,

@@ -14,6 +14,7 @@ import {
   localServersLeft,
   modelFacts,
   modelGroups,
+  modelTestResult,
   needsChatGptDisclosure,
   openingModel,
   planAccountName,
@@ -263,4 +264,11 @@ test('the usual local servers are named until they are added', () => {
   assert.deepEqual(localServersLeft([{ base_url: 'http://127.0.0.1:11434/v1' }]), ['LM Studio'])
   assert.deepEqual(localServersLeft([{ base_url: 'http://localhost:1234/v1' }, { base_url: 'http://[::1]:11434' }]), [])
   assert.deepEqual(localServersLeft([{ base_url: 'http://box.lan:11434/v1' }]), ['Ollama', 'LM Studio'])
+})
+
+test('a model row says what its own test found', () => {
+  assert.deepEqual(modelTestResult(null), { state: 'ok', text: 'Works', detail: null })
+  assert.deepEqual(modelTestResult({ id: 'reply', message: 'It answered 500.' }), { state: 'failed', text: 'No reply', detail: 'It answered 500.' })
+  assert.equal(modelTestResult({ id: 'tools' }).text, "Can't edit files")
+  assert.equal(modelTestResult({ id: 'reach' }).text, 'Not answering')
 })

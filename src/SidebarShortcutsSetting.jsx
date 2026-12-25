@@ -68,9 +68,8 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
           const open = picker?.id === id
           return (
             <div key={id} className="pn-row" data-shortcut={id}>
-              <span className="pn-name">{label}</span>
-              <div className="stg-shortcut-controls">
-                {checked && shown.length > 1 && (
+              <div className="stg-shortcut-lead">
+                {checked && shown.length > 1 ? (
                   <button
                     type="button"
                     className="stg-shortcut-grip"
@@ -93,15 +92,16 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
                       moveWithButton(id, event.key === 'ArrowUp' ? above : below, event.currentTarget)
                     }}
                   >
-                    <DotsSixVertical size={20} weight="bold" aria-hidden="true" />
+                    <DotsSixVertical size={18} weight="bold" aria-hidden="true" />
                   </button>
-                )}
-                <Toggle label={label} checked={checked} onChange={() => {
-                  drag.cancel()
-                  closePicker()
-                  onChange(order.filter(tool => tool === id ? !checked : tools.includes(tool)))
-                }} />
+                ) : <span className="stg-shortcut-grip" data-still aria-hidden="true" />}
+                <span className="pn-name">{label}</span>
               </div>
+              <Toggle label={label} checked={checked} onChange={() => {
+                drag.cancel()
+                closePicker()
+                onChange(order.filter(tool => tool === id ? !checked : tools.includes(tool)))
+              }} />
             </div>
           )
         })}
@@ -117,7 +117,7 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
           onChoose={(direction) => moveWithButton(picker.id, shown[pickedIndex + (direction === 'up' ? -1 : 1)], picker.opener)}
           onClose={closePicker}
           opener={picker.opener}
-          align="right"
+          align="left"
           hideSearch
           presentation="actions"
         />

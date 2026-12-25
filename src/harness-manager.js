@@ -5,6 +5,7 @@
 // the daemon's business: a missing row is its name, its status, and an
 // Install button.
 
+import { accountSupport } from './app-accounts.js'
 import { harnessLabel } from './harness-names.js'
 
 // The harnesses whose own login command or OAuth flow the daemon can drive -
@@ -73,11 +74,11 @@ export function harnessRows(capabilities, installable) {
       const usingApiKey = h.using_api_key && h.signed_in !== true
       const needsProviderSetup = h.id === 'kilo' && h.signed_in == null
       const defaultSignin = usingApiKey ? 'Using API key' : signedOut ? 'Not signed in' : needsProviderSetup ? 'Installed' : 'Ready'
-      const supportsAccounts = h.app_accounts_supported === true
+      const accounts = accountSupport(h)
       return {
         id: h.id,
         name,
-        statusLabel: supportsAccounts ? 'Installed' : defaultSignin,
+        statusLabel: accounts.supported ? 'Installed' : defaultSignin,
         ready: (!signedOut && !needsProviderSetup) || usingApiKey,
         installed: true,
         version: h.version ?? null,
@@ -98,7 +99,8 @@ export function harnessRows(capabilities, installable) {
         // to offer nothing at all beside it.
         detail: signedOut && !relayable ? `${name} signs in through its own setup, in a terminal.` : probe,
         detailKind: signedOut && !relayable ? 'note' : 'mono',
-        action: supportsAccounts ? 'accounts' : relayable ? 'signin' : 'none',
+        accounts,
+        action: accounts.supported ? 'accounts' : relayable ? 'signin' : 'none',
         caps: capabilityWords(h),
       }
     }

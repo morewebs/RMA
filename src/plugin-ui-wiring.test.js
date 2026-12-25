@@ -160,14 +160,14 @@ test("a plugin's button carries its plugin's name", () => {
   assert.match(buttons, /className="plg-input"/)
 })
 
-test('Settings > Extensions > Plugins has its own panel', () => {
+test('Settings > Plugins has its own page', () => {
   const section = SECTIONS.find((s) => s.id === 'plugins')
   assert.ok(section, 'the tab is in settings-search.js')
   assert.equal(section.label, 'Plugins')
-  assert.equal(section.group, 'extensions')
+  assert.equal(section.group, 'plugins')
   const view = read('SettingsView.jsx')
-  assert.match(view, /extensions: PuzzlePiece/)
-  assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{off\('plugins'\)\}/)
+  assert.match(read('settings-icons.js'), /plugins: PuzzlePiece/)
+  assert.match(view, /<Page\s+id="plugins"\s+title="Plugins"/)
   assert.match(view, /<PluginSettings onBrowse=\{onBrowsePlugins\} \/>/)
   assert.match(view, /plugins: pluginSettingsList/)
   // A failed load or save reads in the console's own voice.

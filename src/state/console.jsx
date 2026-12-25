@@ -959,27 +959,26 @@ export function ConsoleProvider({ children }) {
 
   const renameChat = useCallback(async (chatId, title) => api.rename(chatId, title), [api])
 
-  const switchChatApp = useCallback(async (id, expected, harness) => {
-    const session = await api.switchChatApp(id, expected, harness)
-    if (!stillCurrent(api)) return
+  // A chat as the daemon just answered it, into its row and its open record.
+  const takeSession = useCallback((id, session) => {
+    if (session?.id !== id) return
     setSessions(current => current.map(row =>
       row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
     ))
     setChats(current => current[id]
       ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
       : current)
-  }, [api, stillCurrent])
+  }, [])
+
+  const switchChatApp = useCallback(async (id, expected, harness, appAccountId = null) => {
+    const session = await api.switchChatApp(id, expected, harness, appAccountId)
+    if (stillCurrent(api)) takeSession(id, session)
+  }, [api, stillCurrent, takeSession])
 
   const setNextApp = useCallback(async (id, next) => {
     const session = await api.setNextApp(id, next)
-    if (!stillCurrent(api)) return
-    setSessions(current => current.map(row =>
-      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
-    ))
-    setChats(current => current[id]
-      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
-      : current)
-  }, [api, stillCurrent])
+    if (stillCurrent(api)) takeSession(id, session)
+  }, [api, stillCurrent, takeSession])
 
   // Move a chat into one of its machine's projects (null: out of every
   // project). The sidebar regroups at once from the daemon's answer; the
@@ -1162,6 +1161,9 @@ export function ConsoleProvider({ children }) {
     },
     [api, capabilities, stillCurrent],
   )
+
+  // The last answer of another device, to draw with while it is asked again.
+  const lastCapabilities = useCallback((deviceId) => capabilitiesByDevice.current[deviceId] ?? null, [])
 
   const refreshCloud = useCallback(async () => {
     const [view, list] = await Promise.allSettled([api.cloud(), api.cloudDevices()])
@@ -1399,9 +1401,15 @@ export function ConsoleProvider({ children }) {
   // Model, effort, or fast on a live chat. The session.updated event folds
   // the new facts; this returns the session so the composer can show a
   // harness that refused.
+  // The answer folds here too: a chat with no stream open yet has no event to
+  // hear it from.
   const updateChatSettings = useCallback(
-    async (chatId, settings) => api.updateSettings(chatId, settings),
-    [api],
+    async (chatId, settings) => {
+      const reply = await api.updateSettings(chatId, settings)
+      if (stillCurrent(api)) takeSession(chatId, reply?.result ?? reply)
+      return reply
+    },
+    [api, stillCurrent, takeSession],
   )
 
   const answerDecision = useCallback(
@@ -1843,6 +1851,7 @@ export function ConsoleProvider({ children }) {
       setNextApp,
       firstNameFor,
       capabilitiesFor,
+      lastCapabilities,
       refreshCloud,
       signInCloud,
       cancelCloudSignIn,
@@ -1951,6 +1960,7 @@ export function ConsoleProvider({ children }) {
       setNextApp,
       firstNameFor,
       capabilitiesFor,
+      lastCapabilities,
       refreshCloud,
       signInCloud,
       cancelCloudSignIn,

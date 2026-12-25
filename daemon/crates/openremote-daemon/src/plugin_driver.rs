@@ -552,6 +552,9 @@ impl PluginDriver {
         spec: &HarnessSpec,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        if spec.traits.accounts.is_none() {
+            opts.refuse_account()?;
+        }
         if let Some(problem) = &spec.problem {
             return Err(DriverError::Spawn(problem.clone()));
         }
@@ -566,6 +569,11 @@ impl PluginDriver {
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(openremote_harness::creation_flags());
+        // Last, so nothing above points the chat at another credential.
+        if let Some(account) = &opts.account {
+            command.args(&account.args);
+            account.apply(&mut command);
+        }
         let mut child = command
             .spawn()
             .map_err(|err| DriverError::Spawn(format!("{}: {err}", spec.driver.display())))?;
@@ -1296,7 +1304,7 @@ mod tests {
                 "mcp__github__list_issues".into(),
             ],
             state_dir: None,
-            codex_home: None,
+            account: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
             tool_hook: None,

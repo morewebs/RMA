@@ -447,7 +447,8 @@ async fn one_failing_model_leaves_what_is_known_of_its_server() {
     let now = &answer["draft"];
     assert_eq!(now["formats"], json!(["chat"]));
     assert_eq!(now["apps"], saved.body["apps"]);
-    assert_eq!(now["last_check"]["failed_step"], "reply");
+    // The test above says what failed; the server itself still works.
+    assert_eq!(now["last_check"], saved.body["last_check"]);
     assert_eq!(now["models"][0]["tested"], true);
     assert_eq!(now["models"][1]["tested"], false);
 }

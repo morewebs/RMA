@@ -89,3 +89,22 @@ test('zero em dashes (U+2014) appear in any rewind/side-chat file', () => {
     assert.equal(source(file).includes('\u2014'), false, `${file} contains an em dash`)
   }
 })
+
+test('a fork opens as itself, with its own permission, wherever it is made', () => {
+  const app = source('App.jsx')
+  assert.match(app, /focused\?\.view === null \? promotionMode\(mode, payload\.session, thisDevice\) : mode/)
+  // The web list does not carry a fork yet when it opens.
+  const web = source('web/WebShell.jsx')
+  assert.match(web, /openInFocus\(payload\.chatId, payload\.session \?\? null\)/)
+  assert.match(web, /sessions\.find\(\(row\) => row\.id === id\) \?\? opened/)
+
+  const chat = source('ChatView.jsx')
+  // The chip says the chat's word before the App's list or its account is read,
+  // and only opens once both are.
+  assert.match(chat, /attachmentHarness\s*\? permissionItems\.length > 0 && Boolean\(permissionValue \|\| !waitingForBoundAccount\)\s*: Boolean\(permissionValue\)/)
+  assert.match(chat, /const canPickPermission = permissionItems\.length > 0 && !waitingForBoundAccount/)
+  assert.match(chat, /lastCapabilities\?\.\(chat\.executor\)/)
+  for (const file of ['state/console.jsx', 'web/console.jsx']) {
+    assert.match(source(file), /takeSession\(chatId, reply\?\.result \?\? reply\)/, `${file} folds a saved setting into the chat`)
+  }
+})

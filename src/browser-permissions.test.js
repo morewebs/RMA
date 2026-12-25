@@ -99,10 +99,10 @@ test('Settings finds Site permissions, and every surface is wired', () => {
   assert.match(bar, /!prompt\.private && \(/)
   const store = read('./browser-store.js')
   assert.match(store, /listen\('browser:permission', \(\{ payload \}\) => onPermission\(payload\)\)/)
-  const settings = read('./SettingsView.jsx')
+  const settings = read('./settings-pages/Browser.jsx')
   assert.match(settings, /data-stg="browser-permissions"/)
   assert.match(settings, /setSitePermission\(browserCall, p\.origin, p\.kind, null\)\.catch\(\(err\) => setBrowserNote\(errorCopy\(err\)\)\)/)
-  assert.match(settings, /keys\.add\('browser-permissions'\)/)
+  assert.match(settings, /!hasTauri && \[[^\]]*'browser-permissions'/)
 })
 
 test('a request that beats adopt is never answered from memory for a private or unknown page', async () => {

@@ -269,12 +269,12 @@ test('Settings draws the rows, and the search can land on them', () => {
   const search = read('./settings-search.js')
   assert.match(search, /row\('install-updates', 'this-install',/)
   assert.match(search, /row\('install-updates-auto', 'this-install',/)
-  const view = read('./SettingsView.jsx')
+  const view = read('./settings-pages/About.jsx')
   assert.match(view, /<UpdatesRow \/>/)
   // Desktop shell only: a phone and a browser tab have no installer, so the row
   // is not drawn there and the search does not offer it.
   assert.match(view, /\{!isMobile && hasTauri && <UpdatesRow \/>\}/)
-  assert.match(view, /if \(isMobile \|\| !hasTauri\) \{\s*keys\.add\('install-updates'\)\s*keys\.add\('install-updates-auto'\)/)
+  assert.match(view, /!hasTauri && \['install-updates', 'install-updates-auto'\]/)
 })
 
 test('only an explicit can_install installs; anything else opens the release page', () => {

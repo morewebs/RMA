@@ -3183,6 +3183,53 @@ async fn a_resumed_worker_keeps_to_the_users_limits_apps_and_permission() {
     assert_eq!(back["permission_mode"], "plan", "{back}");
 }
 
+/// Workers run at the level of the chat that starts them, and go with it when
+/// the user changes that. A permission the user set for workers on that App
+/// comes first.
+#[tokio::test]
+async fn a_worker_runs_with_its_leads_permission_unless_the_user_set_one() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    // Codex runs on Accept edits by itself, which is between these two.
+    let mut workers = Vec::new();
+    for word in ["manual", "bypass_permissions"] {
+        let chosen = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/settings"),
+            Some(json!({"request_id": format!("t-lead-{word}"), "permission_mode": word})),
+        )
+        .await;
+        assert_eq!(chosen.status, 200, "raw: {}", chosen.raw);
+        let (err, text) = tool(
+            &daemon,
+            &lead,
+            "agents_spawn",
+            json!({"harness": "codex", "brief": "work", "title": word}),
+        )
+        .await;
+        assert!(!err, "{text}");
+        workers.push(spawned(&text));
+        for id in &workers {
+            let worker = session(&daemon, id).await;
+            assert_eq!(worker["permission_mode"], word, "{worker}");
+        }
+    }
+
+    set_team(&daemon, json!({"permissions": {"codex": "accept_edits"}})).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_spawn",
+        json!({"harness": "codex", "brief": "second", "title": "Second"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let second = session(&daemon, &spawned(&text)).await;
+    assert_eq!(second["permission_mode"], "accept_edits", "{second}");
+}
+
 /// A worker's queue that an interrupt, a stop or a failed turn holds runs
 /// nothing more until it is released: a lead's message says so rather than
 /// that it started, and the lead can release it.

@@ -22,7 +22,8 @@ reduced-motion switches, and late content never moves what is already shown.
 
 - `settings.js` exports `sections`, `rows`, `blurbs`, and optionally `groups`
   and `terms`. Rows are `row(key, section, label, detail, terms)` from
-  `../settings-registry.js`; `key` starts with `<section>-`.
+  `../settings-registry.js`; `key` starts with `<section>-`. A sixth argument,
+  `'desktop'`, marks a row its page draws only in the desktop app.
 - `Settings.jsx` default-exports `{ [sectionId]: Component }`. Every row has a
   `data-stg="<key>"` in a `.jsx` file of the folder.
 - A row exists only where its tab is listed: give settings that do nothing on a
@@ -88,7 +89,7 @@ shell and phone halves (`src/i18n/native.js`) answer `unavailable`.
 - A cue that goes with a notification is played by `notify()`, not by you.
 - Set `listed` on a cue in `cues.js` in the change that starts playing it: that
   is its switch in Settings, and a test names the cues that have one.
-- The person's own sound files are not available yet (`folder.js`).
+- The person may put a file of their own in place of any listed cue.
 
 ## Notifications ([notifications.md](notifications.md))
 
@@ -110,7 +111,8 @@ notify('service', { key: 'ci:123', title, body, tone: 'failure' })
 - An error or a note that is no notification goes straight to the stack:
   `toastStore.push({ title, body, tone: 'red' })` from `src/toasts.js`. The
   notification switches leave it alone.
-- No `os`, `island` or `push` channel exists yet.
+- `os` is the system's own notification, from the desktop's main window. No
+  `island` or `push` channel exists yet.
 
 ## Not built
 

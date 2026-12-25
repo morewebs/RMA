@@ -16,14 +16,14 @@ import { hasTauri, isMobile } from '../platform.js'
 import { ModelMark } from '../model-marks.jsx'
 import PickerMenu from '../PickerMenu.jsx'
 import SignInModal from '../SignInModal.jsx'
-import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount } from '../app-accounts.js'
+import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount } from '../app-accounts.js'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
 import { isChatGpt, localServersLeft, planAccountName, shortAddress, unfinishedPlanAccount } from './connections.js'
 import { addressProblem, checkOutcome, followCheck, freeName, stepAnnouncement, suggestedName } from './connect-flow.js'
 import './models.css'
 
 const AUTH_KINDS = [
-  { id: 'auto', name: 'Work it out' },
+  { id: 'auto', name: 'Auto' },
   { id: 'bearer', name: 'Bearer token' },
   { id: 'api_key', name: 'x-api-key header' },
   { id: 'none', name: 'No key' },
@@ -36,7 +36,7 @@ const AUTH_KINDS = [
 export function chatGptHere(harnesses, { here, web = false }) {
   const codex = harnesses?.find((entry) => entry.id === 'codex')
   const available = Boolean(hasTauri && !isMobile && !web && here && codexSignInChoices(codex?.sign_in_methods, {
-    browserHere: true, named: false, newAccount: true, allowNamedAccounts: codex?.app_accounts_supported === true,
+    browserHere: true, named: false, newAccount: true, allowNamedAccounts: accountSupport(codex).supported,
   }).includes(CHATGPT_PLAN))
   return {
     available,
@@ -444,7 +444,6 @@ export default function ConnectModels({
           accountLabel={signIn.label}
           authKind={CHATGPT_PLAN}
           newAccount
-          allowNamedAccounts
           signInMethods={[CHATGPT_PLAN]}
           web={web}
           onDone={finishPlan}

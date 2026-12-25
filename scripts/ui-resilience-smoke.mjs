@@ -77,7 +77,8 @@ const server = await createServer({
             return json([{
               machine: { id: 'preview-desktop', this_machine: true },
               harnesses: [
-                ...harnesses.map(app => ({ ...app, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
+                // Only Codex keeps its accounts here, so the other Apps show the page without them.
+                ...harnesses.map(app => ({ ...app, app_accounts: app.id === 'codex' ? app.app_accounts : undefined, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
                 ...[['kilo', 'Kilo Code'], ['freehand', 'Freehand'], ['sample', 'Sample']].map(([id, name]) => ({
                   id, name, available: id !== 'freehand', enabled: true,
                 })),
@@ -204,7 +205,7 @@ const server = await createServer({
         // The test replaces the component import, not its inputs.
         return "export default function ContextRing() { if (new URLSearchParams(location.search).has('composerFault')) { window.fixtureWidgetFailed = true; throw new Error('Fixture composer widget failed') }; return null }"
       }
-      if (id.endsWith('/NewChat.jsx')) {
+      if (id.endsWith('/src/NewChat.jsx')) {
         return source.replace('export default function NewChat(', 'function NewChat(') + `
           export default function FixtureChat(props) {
             if (location.hash === '#fixture-pane-crash') throw new Error('Fixture pane render failed')
@@ -752,7 +753,18 @@ try {
       await send('Input.insertText', { text: 'Privacy mode' })
       await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Privacy mode'")
       await evalPage("document.querySelector('.kb-item.cursor').click()")
-      await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
+      try {
+        await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
+      } catch (error) {
+        const state = await evalPage(`({
+          focus: document.activeElement?.outerHTML.slice(0, 150),
+          shown: Boolean(document.querySelector('[data-stg=appearance-privacy]')?.getClientRects().length),
+          hidden: document.querySelector('[data-stg=appearance-privacy]')?.closest('[hidden]')?.className,
+          landed: document.querySelector('.stg-found')?.dataset.stg,
+          title: document.querySelector('.wst-frame-head h1')?.textContent,
+        })`)
+        throw new Error(`${error.message} (${JSON.stringify(state)})`)
+      }
       assert.equal(await evalPage("Boolean(document.querySelector('.drawer-open, .kb-palette'))"), false)
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')

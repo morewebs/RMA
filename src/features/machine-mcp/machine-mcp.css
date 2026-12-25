@@ -52,8 +52,9 @@
   /* All of its room is its own, so what is below ends up where it started. */
   margin-block: var(--space-2) var(--space-4);
   padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: var(--surface-field);
+  background: var(--surface-card, var(--surface-field));
 }
 .mm-connection > p:first-child {
   margin: 0;

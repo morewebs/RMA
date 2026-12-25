@@ -60,9 +60,10 @@ test('Settings can do what the connection errors point at', () => {
   // takes an address: the connection row can only forget one, and the
   // address row is read-only.
   const app = source('App.jsx')
-  const settings = source('SettingsView.jsx')
+  const settings = source('settings-pages/Diagnostics.jsx')
   assert.match(app, /<SettingsView[\s\S]{0,400}?onManualConnect=\{\(\) => setManualConnect\(true\)\}/)
-  assert.match(settings, /onManualConnect = null/)
+  assert.match(source('SettingsView.jsx'), /onManualConnect = null/)
+  assert.match(source('SettingsView.jsx'), /<Diagnostics onManualConnect=\{onManualConnect\} \/>/)
   assert.match(settings, /data-stg="daemon-connect"/)
   assert.match(settings, /onClick=\{onManualConnect\}/)
   // The row is hidden while a daemon is connected: the form it opens says the

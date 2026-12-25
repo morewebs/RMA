@@ -99,7 +99,7 @@ pub const TOOLS: &[Tool] = &[
                     "title": {"type": "string", "description": "Short chat name (60 chars). Default: from the brief."},
                     "model": {"type": "string", "description": "Default: the harness's own."},
                     "effort": {"type": "string", "description": "Default: the model's own."},
-                    "permission": {"type": "string", "description": "Leave out: workers run with the permission the user set."},
+                    "permission": {"type": "string", "description": "Leave out: workers run with the permission the user set for them, or gave this chat."},
                     "workspace": {"type": "string", "enum": ["inherit", "worktree"], "description": "worktree: a new branch from your last commit."},
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},

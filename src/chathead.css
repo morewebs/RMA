@@ -101,6 +101,7 @@
 .ch-meta-app { flex: none; max-width: min(35%, 24ch); }
 .ch-meta-app.has-device { max-width: min(48%, 32ch); }
 .ch-meta-status { flex: none; }
+.ch-meta-account { max-width: min(35%, 24ch); }
 
 .ch-meta-item svg {
   flex: none;

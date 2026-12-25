@@ -21,6 +21,7 @@
 // and neither is one from a chat that ran on another computer: that folder is
 // that machine's, and this one would not find it.
 
+import { carriedPermissionWord } from './permission-modes.js'
 import { text } from './shape.js'
 
 /// The setup one chat implies, for a New chat seeded from it.
@@ -57,9 +58,8 @@ export function chatSetup(record, { harnesses = [], projects = [], thisDevice = 
     }
     // The chat's live record spells this one camelCase and the polled session
     // record snake_case; both are the same word, so both are read.
-    const permission = text(record.permissionMode ?? record.permission_mode).trim()
-    const words = (row.permission_modes ?? []).map((w) => (typeof w === 'string' ? w : w?.w ?? null))
-    if (permission && words.includes(permission)) setup.permission = permission
+    const permission = carriedPermissionWord(row.permission_modes, text(record.permissionMode ?? record.permission_mode))
+    if (permission) setup.permission = permission
   }
 
   // A synced chat can have run on another device (Cloud); its folder is not

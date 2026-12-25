@@ -474,12 +474,6 @@
 
 /* ---- Settings > Agents ---- */
 
-@media (forced-colors: none) {
-  .stg-agents-master > .pn-row .tg-switch.on {
-    --tg-track: var(--accent);
-  }
-}
-
 #stg-agents .stg-agents-choice > div:first-child {
   flex-basis: 14ch;
 }

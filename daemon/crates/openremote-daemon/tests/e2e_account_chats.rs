@@ -1,0 +1,261 @@
+//! Chats on an added account: the App starts on that account alone, lists its
+//! own models, and is chosen from another device too. Every login is made up.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::cloud::{config, device, make_machine, sees, until};
+use common::{
+    TestDaemon, accounts, call, fixture_agent, spawn_daemon_process, until_count, until_status,
+    workspace,
+};
+use fake_cloud::FakeCloud;
+use futures_util::future::BoxFuture;
+use openremote_cloud::rpc::{Request, Response};
+use openremote_cloud::{Cloud, CloudHost, PeerContext};
+use openremote_core::{DeviceId, SessionId};
+use serde_json::{Value, json};
+
+fn rid() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+async fn say(daemon: &TestDaemon, chat: &str) {
+    let path = format!("/sessions/{chat}/prompts");
+    let body = json!({"request_id": rid(), "text": "hello"});
+    let said = call(daemon, "POST", &path, Some(body)).await;
+    assert_eq!(said.status, 200, "{}", said.raw);
+    let events = format!("/sessions/{chat}/events");
+    until_count(daemon, &events, "turn.completed", 1).await;
+}
+
+/// The machine has keys of its own, and an account never sees them.
+#[tokio::test]
+async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
+    let agent = fixture_agent().to_str().unwrap().to_owned();
+    let own = tempfile::tempdir().unwrap();
+    let own = own.path().to_str().unwrap().to_owned();
+    let daemon = spawn_daemon_process(&[
+        ("OPENREMOTE_GROK_PATH", agent.clone()),
+        ("OPENREMOTE_PI_PATH", agent.clone()),
+        ("OPENREMOTE_OPENCODE_PATH", agent),
+        ("GROK_HOME", own.clone()),
+        ("PI_CODING_AGENT_DIR", own),
+        ("XAI_API_KEY", "made-up".into()),
+        ("OPENAI_API_KEY", "made-up".into()),
+        ("ANTHROPIC_API_KEY", "made-up".into()),
+    ])
+    .await;
+    let folder = workspace(None);
+    for (app, model) in [
+        ("grok", "grok-account-model"),
+        ("pi", "openai/pi-account-model"),
+        ("opencode", "openai/opencode-account-model"),
+    ] {
+        // The Apps are looked for once the daemon is up.
+        let row = until("the App can have accounts", || async {
+            let caps = call(&daemon, "GET", "/capabilities", None).await.body;
+            let mut rows = caps["harnesses"].as_array()?.iter();
+            let row = rows.find(|row| row["id"] == app)?["app_accounts"].clone();
+            (row["supported"] == true).then_some(row)
+        })
+        .await;
+        assert_eq!(row["models"], true, "{app}: {row}");
+
+        let (account, home) = accounts::signed_in(&daemon, app);
+        let path = format!("/harnesses/{app}/accounts/{account}/models");
+        let listed = call(&daemon, "GET", &path, None).await;
+        assert_eq!(listed.status, 200, "{app}: {}", listed.raw);
+        let names = listed.body.as_array().unwrap().iter();
+        let names = names.map(|row| &row["model"]).collect::<Vec<_>>();
+        assert_eq!(names, [model], "{app} lists the account's models only");
+
+        let created = call(
+            &daemon,
+            "POST",
+            "/sessions/with-app-account",
+            Some(json!({
+                "request_id": rid(), "harness": app, "app_account_id": account,
+                "workspace": folder.path(),
+            })),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{app}: {}", created.raw);
+        say(&daemon, created.body["id"].as_str().unwrap()).await;
+
+        let runs = std::fs::read_to_string(home.join("fixture-account-runs")).unwrap();
+        for run in runs.lines() {
+            let run: Value = serde_json::from_str(run).unwrap();
+            // The one key that Grok reads.
+            let keys = run["keys"].as_array().unwrap();
+            let own = |key: &Value| app != "grok" || key == "XAI_API_KEY";
+            assert!(!keys.iter().any(own), "{app} got a key: {run}");
+            let served = run["argv"][0] == "serve";
+            if served {
+                let config = run["config"].as_str().expect("OpenCode's settings");
+                let config: Value = serde_json::from_str(config).unwrap();
+                assert_eq!(config["enabled_providers"], json!(["openai"]));
+            }
+            assert!(app != "opencode" || served || run["argv"][0] == "auth");
+        }
+    }
+
+    let unknown = format!("/harnesses/pi/accounts/{}/models", rid());
+    let refused = call(&daemon, "GET", &unknown, None).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+}
+
+const UPDATE: &str = "Update OpenRemote on that machine to use an App account.";
+
+#[tokio::test]
+async fn an_account_on_another_machine_is_chosen_from_the_desk() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _) = device(&cloud, "desk").await;
+    let (machine, machine_id) = device(&cloud, "box").await;
+    make_machine(&desk, &machine, &machine_id).await;
+    until("the desk sees the machine online", || {
+        sees(&desk, &machine_id, "online", json!(true))
+    })
+    .await;
+    let (account, _) = accounts::signed_in(&machine, "pi");
+    let folder = workspace(None);
+    // What the machine says about an account it does not have arrives as it is.
+    let refused = |reply: common::Reply| {
+        assert_eq!(reply.status, 409, "{}", reply.raw);
+        assert!(!reply.raw.contains(UPDATE), "{}", reply.raw);
+        assert!(reply.raw.contains("account"), "{}", reply.raw);
+    };
+
+    let start = |account: &str| {
+        json!({
+            "request_id": rid(), "harness": "pi", "app_account_id": account,
+            "device_id": machine_id, "workspace": folder.path(),
+        })
+    };
+    let new_chat = "/sessions/with-app-account";
+    refused(call(&desk, "POST", new_chat, Some(start(&rid()))).await);
+    let created = call(&desk, "POST", new_chat, Some(start(&account))).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    assert_eq!(created.body["executor"], machine_id.as_str());
+    let path = format!("/sessions/{}", created.body["id"].as_str().unwrap());
+    let there = call(&machine, "GET", &path, None).await.body;
+    assert_eq!(there["app_account_id"], account.as_str(), "{there}");
+
+    // A chat that is under way there changes its App from here, now or with
+    // the next message.
+    for next in [false, true] {
+        let body = json!({
+            "request_id": rid(), "harness": "claude", "device_id": machine_id,
+            "workspace": folder.path(),
+        });
+        let created = call(&desk, "POST", "/sessions", Some(body)).await;
+        assert_eq!(created.status, 201, "{}", created.raw);
+        let chat = created.body["id"].as_str().unwrap();
+        say(&desk, chat).await;
+        until_status(&machine, chat, &["idle"]).await;
+        let route = if next { "next-app" } else { "app" };
+        let route = format!("/sessions/{chat}/{route}");
+        let to = |account: &str| {
+            json!({
+                "request_id": rid(), "expected_harness": "claude", "harness": "pi",
+                "app_account_id": account,
+            })
+        };
+        refused(call(&desk, "POST", &route, Some(to(&rid()))).await);
+        let moved = call(&desk, "POST", &route, Some(to(&account))).await;
+        assert_eq!(moved.status, 200, "{route}: {}", moved.raw);
+        let row = until("the chat runs on the account", || async {
+            let path = format!("/sessions/{chat}");
+            let row = call(&machine, "GET", &path, None).await.body;
+            (row["harness"] == "pi").then_some(row)
+        })
+        .await;
+        assert_eq!(row["app_account_id"], account.as_str(), "{row}");
+    }
+}
+
+/// A machine from before there were App accounts: it has no such routes, and
+/// takes the one for new chats for a chat's own address.
+struct Older;
+
+impl CloudHost for Older {
+    fn dispatch(&self, _: PeerContext, request: Request) -> BoxFuture<'static, Response> {
+        let answer = if request.path == "/sessions/with-app-account" {
+            let error = "not available to your other devices";
+            Response::json(403, &json!({ "error": error }))
+        } else if request.path.ends_with("/with-app-account") {
+            Response {
+                status: 404,
+                content_type: None,
+                body: Vec::new(),
+            }
+        } else {
+            Response::json(500, &json!({ "error": "not asked in this test" }))
+        };
+        Box::pin(std::future::ready(answer))
+    }
+    fn note(&self, _: PeerContext, _: Value) {}
+    fn linked(&self, _: DeviceId) {}
+    fn online(&self, _: DeviceId) {}
+    fn revoked(&self) {}
+}
+
+#[tokio::test]
+async fn an_older_machine_is_to_be_updated_before_it_takes_an_account() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _) = device(&cloud, "desk").await;
+    let dir = tempfile::tempdir().unwrap();
+    let older = Cloud::open(config(&cloud, "older"), dir.path());
+    older
+        .enroll(&cloud.enrollment_code("user@example.test"))
+        .await
+        .expect("the older machine joins");
+    older.start(Arc::new(Older));
+    let runner = older.device_id().expect("its id");
+    let id = runner.to_string();
+    let kind = format!("/cloud/devices/{id}/kind");
+    until("the desk sees it online as a machine", || async {
+        let machine = json!({"kind": "machine"});
+        call(&desk, "POST", &kind, Some(machine)).await;
+        sees(&desk, &id, "kind", json!("machine")).await?;
+        sees(&desk, &id, "online", json!(true)).await
+    })
+    .await;
+
+    let folder = workspace(None);
+    let account = rid();
+    let body = json!({
+        "request_id": rid(), "harness": "pi", "app_account_id": account,
+        "device_id": id, "workspace": folder.path(),
+    });
+    let refused = call(&desk, "POST", "/sessions/with-app-account", Some(body)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert_eq!(refused.body["error"], UPDATE);
+
+    // The desk's copy of a chat that runs there.
+    let own = json!({
+        "request_id": rid(), "harness": "claude", "workspace": folder.path(),
+    });
+    let own = call(&desk, "POST", "/sessions", Some(own)).await;
+    let own = SessionId::parse(own.body["id"].as_str().unwrap()).unwrap();
+    let chat = rid();
+    {
+        let mut store = desk.app().store.lock().unwrap();
+        let (lines, _) = store.raw_range(&own, 0, 1 << 20).unwrap();
+        let opened = lines[0].replace(&own.to_string(), &chat);
+        let events = vec![serde_json::from_str(&opened).unwrap()];
+        let chat = SessionId::parse(&chat).unwrap();
+        store.append_replicated(chat, runner, events).unwrap();
+    }
+    for route in ["app", "next-app"] {
+        let route = format!("/sessions/{chat}/{route}");
+        let body = json!({
+            "request_id": rid(), "expected_harness": "claude", "harness": "pi",
+            "app_account_id": account,
+        });
+        let refused = call(&desk, "POST", &route, Some(body)).await;
+        assert_eq!(refused.status, 409, "{route}: {}", refused.raw);
+        assert_eq!(refused.body["error"], UPDATE);
+    }
+}

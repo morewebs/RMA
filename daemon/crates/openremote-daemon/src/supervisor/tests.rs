@@ -19,12 +19,8 @@ fn supervisor() -> Arc<Supervisor> {
     supervisor
 }
 
-/// The move's quiet-chat rule, including the case a route test cannot
-/// catch: a spawn still under way. A chat whose harness is up and only
-/// waiting for its first message moves; one with no harness yet does not.
-#[test]
-fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
-    let session = |status: SessionStatus| Session {
+fn session(status: SessionStatus) -> Session {
+    Session {
         app_account_id: None,
         id: SessionId::new(),
         harness: "claude".into(),
@@ -54,7 +50,14 @@ fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
         imported_from: None,
         pinned: false,
         parent: None,
-    };
+    }
+}
+
+/// The move's quiet-chat rule, including the case a route test cannot
+/// catch: a spawn still under way. A chat whose harness is up and only
+/// waiting for its first message moves; one with no harness yet does not.
+#[test]
+fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
     // A spawn still under way is refused, and the word says why.
     let err = refuse_busy(&session(SessionStatus::Starting), false).unwrap_err();
     assert!(err.to_string().contains("this chat is starting"), "{err}");
@@ -95,6 +98,7 @@ async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
             key: None,
         },
         harness: "claude".into(),
+        app_account_id: None,
         model: None,
         effort: None,
         permission_mode: None,
@@ -129,6 +133,7 @@ fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> Automati
             key: None,
         },
         harness: "claude".into(),
+        app_account_id: None,
         model: None,
         effort: None,
         permission_mode: None,
@@ -1667,4 +1672,155 @@ async fn a_new_process_is_heard_even_when_settling_the_old_one_fails() {
     tokio::time::timeout(Duration::from_secs(10), heard)
         .await
         .expect("the new process is heard");
+}
+
+/// A chat with one message, and its copy from before that message.
+fn forked(supervisor: &Supervisor, session: Session) -> Session {
+    let id = session.id;
+    let message = serde_json::from_value(serde_json::json!({
+        "id": "m1", "turn": 0, "role": "user", "text": "hello", "at": 0
+    }))
+    .unwrap();
+    supervisor
+        .with_store(|store| {
+            store.append_batch(
+                id,
+                vec![
+                    EventPayload::SessionCreated { session },
+                    EventPayload::MessageAdded { message },
+                ],
+            )
+        })
+        .unwrap();
+    supervisor
+        .fork_chat_before_message(&id, "m1", true)
+        .unwrap()
+        .session
+}
+
+#[tokio::test]
+async fn a_copied_chat_drops_an_account_of_another_machine_and_says_so() {
+    let supervisor = supervisor();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.app_account_id = Some(Uuid::new_v4().to_string());
+    let copy = forked(&supervisor, chat);
+    assert_eq!(copy.app_account_id, None);
+    assert_eq!(supervisor.session(&copy.id).unwrap().app_account_id, None);
+    let events = supervisor
+        .with_store(|store| store.events_after(&copy.id, None))
+        .unwrap();
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        EventPayload::NoteAdded { text } if text.contains("account of another machine")
+    )));
+}
+
+/// Deleted here is not the same as never here: such a chat stops and says so
+/// instead of going on with another sign-in.
+#[tokio::test]
+async fn a_copied_chat_keeps_an_account_this_machine_had() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let accounts = supervisor.app_accounts.of(codex);
+    let account = accounts.create("Work").unwrap().id;
+    for deleted in [false, true] {
+        if deleted {
+            accounts.delete(&account).unwrap();
+        }
+        let mut chat = session(SessionStatus::Stopped);
+        chat.harness = "codex".into();
+        chat.app_account_id = Some(account.clone());
+        assert!(!supervisor.on_plan(&chat), "an ordinary account has tools");
+        let copy = forked(&supervisor, chat);
+        assert_eq!(copy.app_account_id.as_ref(), Some(&account));
+    }
+}
+
+/// Accounts that can't be read right now are not another machine's: the copy
+/// is refused, and never goes on with the existing sign-in.
+#[tokio::test]
+async fn a_chat_is_not_copied_while_its_accounts_cannot_be_read() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let account = supervisor.app_accounts.of(codex).create("Work").unwrap().id;
+    let data = supervisor.with_store(|store| store.dir().to_path_buf());
+    std::fs::write(data.join("app-accounts/codex/registry.json"), "damaged").unwrap();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.harness = "codex".into();
+    chat.app_account_id = Some(account);
+    let id = chat.id;
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session: chat }])
+        .unwrap();
+    let refused = supervisor.fork_chat_before_message(&id, "m1", true);
+    let why = refused.expect_err("the copy is refused").to_string();
+    assert!(
+        why.contains("Couldn't read the saved App accounts"),
+        "{why}"
+    );
+    assert_eq!(supervisor.sessions().len(), 1);
+}
+
+/// A rule is not saved with an account this machine doesn't have. One it
+/// already runs on may be gone by now, and the rule can still be edited.
+#[tokio::test]
+async fn a_rule_takes_no_unknown_account_and_stays_editable_without_its_own() {
+    let supervisor = supervisor();
+    let mut rule = interval_rule(60, None, 0);
+    rule.harness = "codex".into();
+    rule.machine = supervisor.this_machine;
+    rule.app_account_id = Some("gone".into());
+    supervisor.save_rule(rule.clone(), None, None).unwrap_err();
+    assert!(supervisor.rules().is_empty());
+
+    let saved = supervisor.with_store(|s| s.save_rule(rule)).unwrap();
+    let mut edited = saved.clone();
+    edited.name = "Another name".into();
+    let edited = supervisor.save_rule(edited, Some(saved.id), None).unwrap();
+    assert_eq!(edited.app_account_id.as_deref(), Some("gone"));
+    let mut moved = edited.clone();
+    moved.app_account_id = Some("another".into());
+    supervisor
+        .save_rule(moved, Some(saved.id), None)
+        .unwrap_err();
+}
+
+/// Other devices read why an unattended run failed, so the reason leaves out
+/// what the account is called.
+#[tokio::test]
+async fn an_unattended_failure_names_the_app_and_not_the_account() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let accounts = supervisor.app_accounts.of(codex);
+    let account = accounts.create("Private label").unwrap().id;
+    let why = |account: Option<&str>| {
+        let error = SupervisorError::Conflict("the first reason".into());
+        supervisor
+            .unattended_failure("codex", account, error)
+            .to_string()
+    };
+    assert!(why(None).contains("the first reason"));
+    let signed_out = why(Some(&account));
+    assert!(signed_out.contains("is signed out"), "{signed_out}");
+    assert!(!signed_out.contains("Private label"), "{signed_out}");
+    accounts.delete(&account).unwrap();
+    let deleted = why(Some(&account));
+    assert!(deleted.contains("was deleted"), "{deleted}");
+}
+
+/// Changing the account is a new chat; only a change of App may bring one.
+#[tokio::test]
+async fn a_chat_keeps_the_account_it_has_in_its_app() {
+    let supervisor = supervisor();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.harness = "codex".into();
+    chat.app_account_id = Some("mine".into());
+    let ask = |account: &str, endpoint: Option<&str>| {
+        supervisor.check_switch_account(&chat, "codex", account, endpoint)
+    };
+    assert!(ask("mine", None).is_ok());
+    let other = ask("other", None).unwrap_err().to_string();
+    assert!(other.contains("A chat keeps its account"), "{other}");
+    let both = ask("mine", Some("my-endpoint")).unwrap_err().to_string();
+    assert!(both.contains("or a custom endpoint"), "{both}");
 }

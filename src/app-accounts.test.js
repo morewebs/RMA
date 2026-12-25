@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
-import { CHATGPT_PLAN, accountChoice, accountScope, arrangeAccounts, codexSignInChoices, moveAccount, relayAppAccountSignIn } from './app-accounts.js'
+import {
+  CHATGPT_PLAN, accountChoice, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
+  codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice,
+} from './app-accounts.js'
 
 test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
   const legacy = ['browser_oauth', 'device_code']
@@ -150,4 +153,121 @@ test('an effect cancelled before its first turn does not start a login', async (
   const active = relayAppAccountSignIn(api, 'codex', 'work')
   await Promise.all([discarded.promise, active.promise])
   assert.equal(starts, 1)
+})
+
+const TOLD = { supported: true, caution: null, reason: null, sign_in: 'page', key: null, identity_checked: true, models: false, usage: false }
+
+test('an App says for itself whether it can have accounts, and an older machine only for Codex', () => {
+  assert.equal(accountSupport({ id: 'pi', app_accounts: TOLD }).supported, true)
+  assert.deepEqual(accountSupport({ id: 'codex', app_accounts_supported: true }), {
+    supported: true, caution: null, reason: null, signIn: 'codex', key: null, identityChecked: true, models: false, usage: true,
+  })
+  assert.equal(accountSupport({ id: 'codex' }).supported, false)
+  assert.equal(accountSupport({ id: 'pi', app_accounts_supported: true }).supported, false, 'the old flag speaks for Codex alone')
+  assert.equal(accountSupport(undefined).supported, false)
+  // The new answer wins over the old flag.
+  assert.equal(accountSupport({ id: 'codex', app_accounts_supported: true, app_accounts: { ...TOLD, supported: false } }).supported, false)
+})
+
+test('a sign-in this console does not know is not started, and it says to update', () => {
+  const support = accountSupport({ id: 'pi', app_accounts: { ...TOLD, sign_in: 'passkey' } })
+  assert.equal(support.supported, false)
+  assert.match(support.reason, /Update RMA/)
+})
+
+test('a key App describes its form', () => {
+  const key = { label: 'API key', help_url: null, extra: { label: 'Team', required: true } }
+  assert.deepEqual(accountSupport({ id: 'kilo', app_accounts: { ...TOLD, sign_in: 'key', key } }).key,
+    { label: 'API key', helpUrl: null, extra: { label: 'Team', required: true } })
+  assert.equal(accountSupport({ id: 'kilo', app_accounts: { ...TOLD, sign_in: 'key', key: null } }).key.label, 'API key')
+})
+
+test('a key is typed only on the machine that keeps it', () => {
+  assert.equal(keysStayHere({ deviceId: null, thisDevice: 'here' }), true)
+  assert.equal(keysStayHere({ deviceId: 'here', thisDevice: 'here' }), true)
+  assert.equal(keysStayHere({ deviceId: 'other', thisDevice: 'here' }), false)
+  assert.equal(keysStayHere({ web: true }), false)
+  assert.equal(keysStayHere({ phone: true }), false)
+})
+
+test('a chat names its account and never another one', () => {
+  const accounts = [{ id: 'a', label: 'Work', status: 'ready' }, { id: 'b', label: 'Client', status: 'disconnected' }]
+  const state = (accountId, more) => chatAccountState({ accountId, support: accountSupport({ id: 'pi', app_accounts: TOLD }), accounts, ...more })
+  assert.equal(chatAccountName(state(null)), null)
+  assert.equal(chatAccountNotice(state(null), 'Pi'), null)
+
+  assert.equal(state('a').state, 'ready')
+  assert.equal(chatAccountName(state('a')), 'Work')
+  assert.equal(chatAccountNotice(state('a'), 'Pi'), null)
+
+  assert.equal(chatAccountName(state('b')), 'Client')
+  assert.equal(chatAccountNotice(state('b'), 'Pi').action, 'reconnect')
+
+  assert.equal(chatAccountName(state('gone')), 'Deleted account')
+  assert.equal(chatAccountNotice(state('gone'), 'Pi').action, 'new_chat')
+})
+
+test('a chat claims nothing about an account it cannot read yet', () => {
+  const read = (more) => chatAccountState({ accountId: 'a', ...more })
+  assert.equal(read({ loading: true }).state, 'checking')
+  assert.equal(chatAccountName(read({ loading: true })), null)
+  for (const unread of [read({ error: new Error('offline') }), read({ readable: false })]) {
+    assert.equal(chatAccountName(unread), 'Added account')
+    assert.equal(chatAccountNotice(unread, 'Pi'), null)
+  }
+  const lost = read({ support: accountSupport({ id: 'pi', app_accounts: { ...TOLD, supported: false, reason: 'Update Pi.' } }) })
+  assert.deepEqual([chatAccountNotice(lost, 'Pi').before, chatAccountNotice(lost, 'Pi').action], ['Update Pi.', 'new_chat'])
+})
+
+test('a setting offers accounts only where the App has added ones', () => {
+  const work = { id: 'a', label: 'Work', status: 'ready' }
+  const client = { id: 'b', label: 'Client', status: 'disconnected' }
+  const plan = { id: 'c', label: 'Plan', status: 'ready', auth_kind: CHATGPT_PLAN }
+  assert.equal(savedAccountChoice([], null), null)
+  assert.equal(savedAccountChoice([plan], null), null, 'a plan account stays on its own machine')
+  assert.equal(savedAccountChoice(null, null), null)
+
+  const fresh = savedAccountChoice([work, client, plan], null, { planHere: true })
+  assert.deepEqual(fresh.items.map(({ id, disabled }) => [id, Boolean(disabled)]), [['existing', false], ['a', false], ['b', true], ['c', false]])
+  assert.equal(pickedAccountId(fresh.selected.id), null)
+  assert.equal(pickedAccountId('a'), 'a')
+
+  const signedOut = savedAccountChoice([work, client], 'b')
+  assert.equal(signedOut.selected.name, 'Client')
+  assert.match(signedOut.problem, /signed out/)
+
+  const gone = savedAccountChoice([work], 'gone')
+  assert.equal(gone.selected.id, 'gone', 'a lost account is never swapped for another')
+  assert.match(gone.problem, /Choose another/)
+  assert.equal(savedAccountChoice(null, 'gone').problem, null, 'an unread list proves nothing')
+})
+
+test('naming an account uses the routes an older machine refuses', async () => {
+  const api = new DaemonApi('http://127.0.0.1:1', 'test')
+  const calls = []
+  api.call = async (method, path, body) => {
+    calls.push([method, path, body])
+    return { result: { id: 'chat', harness: 'pi', app_account_id: body.app_account_id } }
+  }
+  await api.switchChatApp('chat', 'codex', 'pi', 'a')
+  await api.switchChatApp('chat', 'codex', 'pi')
+  await api.setNextApp('chat', { harness: 'pi', appAccountId: 'a' })
+  await api.setNextApp('chat', null)
+  assert.deepEqual(calls.map(([, path]) => path), [
+    '/sessions/chat/app/with-app-account', '/sessions/chat/app', '/sessions/chat/next-app/with-app-account', '/sessions/chat/next-app',
+  ])
+  assert.equal('app_account_id' in calls[1][2], false)
+
+  api.call = async () => ({ result: { id: 'chat', harness: 'pi' } })
+  await assert.rejects(api.switchChatApp('chat', 'codex', 'pi', 'a'), /Could not confirm/, 'an answer on another sign-in is no success')
+
+  const sent = []
+  api.call = async (method, path, body) => { sent.push([method, path, body]) }
+  await api.feedAppAccountSignIn('pi', 'a', 'run', 'code')
+  await api.saveAppAccountKey('kilo', 'a', { key: 'made-up' })
+  await api.saveRule({ name: 'x', app_account_id: null })
+  assert.equal(sent[0][1], '/harnesses/pi/accounts/a/signin/run/input')
+  assert.equal(sent[0][2].line, 'code')
+  assert.deepEqual([sent[1][0], sent[1][1], 'extra' in sent[1][2]], ['PUT', '/harnesses/kilo/accounts/a/key', false])
+  assert.equal(sent[2][2].app_account_id, null, 'null clears the account')
 })

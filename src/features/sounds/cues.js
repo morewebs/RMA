@@ -4,15 +4,9 @@
 
 import { N_ } from '../../i18n/index.js'
 
-// A file of the user's own is named after its cue: `finished.wav`. These are
-// the limits the folder's reader and the player both hold.
-export const CUE_EXTENSIONS = ['wav', 'mp3', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'aiff', 'aif', 'caf']
+// The limits on a sound file of the person's own.
 export const MAX_CUE_BYTES = 8 * 1024 * 1024
-export const MAX_CUE_NAME = 32
-
-// Lowercase words joined by hyphens: nothing that could leave the folder.
-export const validCueName = (name) =>
-  typeof name === 'string' && name.length <= MAX_CUE_NAME && /^[a-z]+(-[a-z]+)*$/.test(name)
+export const MAX_CUE_SECONDS = 30
 
 const cue = (name, group, label, extra) => Object.freeze({ name, group, label, ...extra })
 
@@ -30,16 +24,18 @@ export const CUES = Object.freeze([
   chat('started', N_('Started')),
   chat('answered', N_('Answer sent')),
   chat('dismissed', N_('Request dismissed')),
-  chat('unmuted', N_('Sound turned on'), true),
   chat('message', N_('Message')),
+
+  cue('phase', 'other', N_('Focus timer'), { listed: true }),
+  cue('unmuted', 'other', N_('Sound turned on'), { listed: true }),
 
   cue('peek', 'island', N_('Island appears'), { listed: true }),
   cue('open', 'island', N_('Island opens'), { listed: true }),
   cue('close', 'island', N_('Island closes'), { listed: true }),
   cue('blip', 'island', N_('Selection'), { listed: true }),
-  cue('tick', 'island', N_('Progress step')),
-  cue('chime', 'island', N_('Upload complete')),
-  cue('send', 'island', N_('Sent')),
+  cue('tick', 'island', N_('Upload progress'), { listed: true }),
+  cue('chime', 'island', N_('Upload complete'), { listed: true }),
+  cue('send', 'island', N_('Sent'), { listed: true }),
   cue('pop', 'island', N_('Pop')),
 
   cue('companion-hover', 'companion', N_('Companion notices you')),

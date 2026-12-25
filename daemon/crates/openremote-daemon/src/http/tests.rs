@@ -62,6 +62,7 @@ fn local_only_routes_never_appear_in_peer_routes() {
                 && !path.starts_with("/cloud")
                 && !path.starts_with("/daemon")
                 && !path.starts_with("/browser")
+                && !path.ends_with("/accounts/{account}/key")
                 && !path.contains("/plugins/tools")
                 && !path.contains("/plugins/call")
                 && !path.contains("/agents/tools")

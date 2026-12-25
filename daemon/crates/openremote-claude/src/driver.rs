@@ -59,20 +59,16 @@ impl Driver {
                 return Err(DriverError::Spawn("claude CLI not found".to_string()));
             }
         };
+        if let Some(account) = &opts.account {
+            argv.extend(account.args.iter().map(Into::into));
+        }
         argv.extend(build_argv(&opts)?);
 
         let mut command = Command::new(&program);
-        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        set_environment(&mut command, &opts)?;
         command
             .args(&argv)
             .current_dir(&opts.cwd)
-            .env("CLAUDE_CODE_ENTRYPOINT", "openremote-rs")
-            .env_remove("CLAUDECODE")
-            .env("PWD", &opts.cwd);
-        if let Some(endpoint) = opts.endpoint.as_ref() {
-            crate::connection::apply(endpoint)?.set_env(&mut command);
-        }
-        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -281,6 +277,26 @@ impl Driver {
         self.stdin.flush().await?;
         Ok(())
     }
+}
+
+/// An added account has the last word: what it takes away stays away.
+fn set_environment(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
+    command
+        .envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .env("CLAUDE_CODE_ENTRYPOINT", "openremote-rs")
+        .env_remove("CLAUDECODE")
+        .env("PWD", &opts.cwd);
+    match (&opts.endpoint, &opts.account) {
+        (Some(_), Some(_)) => {
+            return Err(DriverError::Harness(
+                "choose an App account or a custom endpoint for this chat".into(),
+            ));
+        }
+        (Some(endpoint), None) => crate::connection::apply(endpoint)?.set_env(command),
+        (None, Some(account)) => account.apply(command),
+        (None, None) => {}
+    }
+    Ok(())
 }
 
 fn lock_asks(
@@ -872,7 +888,12 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
     if let Some(effort) = &opts.effort {
         push_word(&mut argv, "--effort", effort)?;
     }
-    let mut settings = serde_json::Map::new();
+    // Claude Code reads one `--settings`, so an account's are the start of it.
+    let mut settings = opts
+        .account
+        .as_ref()
+        .map(crate::account::settings)
+        .unwrap_or_default();
     if opts.fast {
         // Claude's own headless fast-mode form: `--settings '{"fastMode":
         // true}'` (v2.1.205+). Not a model switch - the CLI keeps Opus and
@@ -1425,7 +1446,7 @@ mod tests {
             // none. This test is about the argv shape, not the grants.
             allowed_tools: Vec::new(),
             state_dir: None,
-            codex_home: None,
+            account: None,
             codex_plan_token: None,
             extra_env: Vec::new(),
             tool_hook: None,
@@ -1769,6 +1790,59 @@ mod tests {
             .position(|s| *s == std::ffi::OsStr::new("--settings"))
             .expect("fast mode passes --settings");
         assert_eq!(argv[settings + 1].to_string_lossy(), r#"{"fastMode":true}"#);
+    }
+
+    #[test]
+    fn an_added_account_is_the_only_way_in_and_the_existing_sign_in_is_left_alone() {
+        let mut opts = SpawnOptions {
+            cwd: std::path::PathBuf::from("/w"),
+            fast: true,
+            extra_env: vec![("ANTHROPIC_API_KEY".into(), "made-up".into())],
+            ..Default::default()
+        };
+        // None when the variable is not touched, Some(None) when it is removed.
+        let set = |opts: &SpawnOptions, name: &str| {
+            let mut command = Command::new("claude");
+            set_environment(&mut command, opts).unwrap();
+            let mut env = command.as_std().get_envs();
+            env.find(|(key, _)| *key == name)
+                .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+        };
+        let settings = |opts: &SpawnOptions| -> Value {
+            let argv = build_argv(opts).unwrap();
+            let mut flags = argv.iter().enumerate();
+            let (at, _) = flags.find(|(_, word)| *word == "--settings").unwrap();
+            assert!(flags.all(|(_, word)| word != "--settings"), "only one");
+            serde_json::from_str(&argv[at + 1].to_string_lossy()).unwrap()
+        };
+        assert_eq!(
+            set(&opts, "ANTHROPIC_API_KEY"),
+            Some(Some("made-up".into()))
+        );
+        for name in ["CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"] {
+            assert_eq!(set(&opts, name), None, "{name}");
+        }
+        assert_eq!(settings(&opts), json!({"fastMode": true}));
+
+        opts.account = Some(openremote_harness::AccountLaunch {
+            env: vec![("CLAUDE_CONFIG_DIR".into(), "/accounts/one".into())],
+            remove_env: crate::account::unset_env()
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            ..Default::default()
+        });
+        assert_eq!(set(&opts, "ANTHROPIC_API_KEY"), Some(None));
+        assert_eq!(set(&opts, "CLAUDE_CODE_USE_BEDROCK"), Some(None));
+        assert_eq!(
+            set(&opts, "CLAUDE_CONFIG_DIR"),
+            Some(Some("/accounts/one".into()))
+        );
+        let passed = settings(&opts);
+        assert_eq!(passed["fastMode"], true);
+        assert_eq!(passed["apiKeyHelper"], "");
+        assert_eq!(passed["env"]["ANTHROPIC_AUTH_TOKEN"], "");
+        assert_eq!(passed["env"]["CLAUDE_CONFIG_DIR"], "/accounts/one");
     }
 
     #[test]

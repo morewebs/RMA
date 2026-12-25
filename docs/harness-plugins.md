@@ -59,7 +59,15 @@ my-harness/
     "one_prompt_at_a_time": true,
     "prompt_on_command_line": false,
     "steers_mid_turn": false,
-    "attachments": false
+    "attachments": false,
+    "accounts": {
+      "home_env": "MY_HARNESS_HOME",
+      "remove_env": ["MY_HARNESS_API_KEY"],
+      "login": ["--login"],
+      "status": ["--status"],
+      "logout": ["--logout"],
+      "sign_in": "page"
+    }
   }
 }
 ```
@@ -160,6 +168,57 @@ my-harness/
   offers its attach button for the harness. Without it the composer offers
   none, and a message that carries pictures is refused before it reaches the
   driver, in a sentence naming the harness.
+- `accounts` is optional. It says the harness can run on several accounts, and
+  how (see "Accounts" below). Without it the harness runs on its own sign-in
+  only. An OpenRemote older than this block ignores it.
+
+## Accounts
+
+With an `accounts` block, a person can add accounts to the harness beside the
+sign-in it already has. OpenRemote gives each one a private folder and never
+looks into it: the driver signs in, answers who is signed in, and signs out.
+
+- `home_env` names the variable that holds the account's folder. OpenRemote
+  sets it for the three commands below and for every chat on the account, and
+  the driver keeps the harness's login and state there. When it is not set, the
+  driver runs on the harness's own sign-in, as always.
+- `remove_env` (optional) lists the variables that would point the harness at
+  another credential, such as an API key. They are removed wherever `home_env`
+  is set, so a chat never runs on a key of the machine instead of its account.
+- `login`, `status` and `logout` are arguments for the driver, after `args`.
+  Each runs once in the plugin folder and exits.
+  - `login` signs in and exits 0 when it worked. It prints the address of the
+    sign-in page, which the console shows. Its output is shown to the person,
+    so it must hold no token. A line with an email address in it is left out.
+  - `status` prints one JSON line and exits 0:
+    `{"signed_in": true, "identity": "user-1"}`. `identity` is any word that
+    always stands for the same account, best its ID at the provider. It is kept
+    on this machine to check that a reconnect is the same account, and never
+    shown. An exit code other than 0 means there is no answer, not that nobody
+    is signed in. It is asked before a chat starts and ended after 20 seconds,
+    so answer from files where you can.
+  - `logout` removes the login, wherever the harness keeps it, the system's
+    credential store included, and leaves the chats. It exits 0 when no login
+    is left, also when there was none. It runs when the person disconnects or
+    deletes the account, and is ended after 50 seconds.
+- `sign_in` is `"page"` when the person only signs in on the page and `login`
+  notices by itself, or `"paste"` when the page may show a code, which `login`
+  reads as a line from its stdin.
+- `identity` (optional, default `true`): `false` says `status` can't tell whose
+  login it is and answers `null`. The console then says that a reconnect can't
+  be checked. With `true`, a signed-in answer without an identity is an error.
+
+A name in `home_env` or `remove_env` is letters, digits and underscores, not
+starting with a digit. `RMA_*`, `OPENREMOTE_*` and the system's own, such as
+`PATH`, `HOME`, `USERPROFILE` and `TEMP`, are refused at install.
+
+Three more things are the driver's part:
+
+- Bring the person's own setup (settings, skills) into a new account's folder
+  if they should apply there. Never copy a login.
+- Point the harness's credential store at the account too. A harness that
+  keeps one login per computer, whatever its folder, can't have accounts.
+- `--probe`, `--catalog` and `--commands` run without an account.
 
 ## Probe
 

@@ -944,6 +944,10 @@
   gap: 10px;
 }
 
+.af-account {
+  padding-top: 10px;
+}
+
 .af-modal .af-pick,
 .af-modal .af-chip {
   display: flex;

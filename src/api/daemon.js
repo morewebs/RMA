@@ -771,26 +771,31 @@ export class DaemonApi {
     )
   }
 
-  async switchChatApp(id, expectedHarness, harness) {
-    const receipt = await this.call('POST', `/sessions/${seg(id)}/app`, {
+  // An older daemon ignores an account it does not know and would go on with
+  // the existing sign-in, so naming one has a route only newer daemons answer.
+  async switchChatApp(id, expectedHarness, harness, appAccountId = null) {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/app${appAccountId ? '/with-app-account' : ''}`, {
       request_id: newRequestId(),
       expected_harness: expectedHarness,
       harness,
+      ...(appAccountId ? { app_account_id: appAccountId } : {}),
     }, { timeoutMs: BOOT_TIMEOUT_MS })
-    if (receipt?.result?.id !== id || receipt?.result?.harness !== harness) {
+    if (receipt?.result?.id !== id || receipt?.result?.harness !== harness
+      || (receipt.result.app_account_id ?? null) !== appAccountId) {
       throw new Error('Could not confirm the App switch. Refresh the chat before trying again.')
     }
     return receipt.result
   }
 
-  // What the chat goes on with after the reply it is writing: an App, a model
-  // there, and that model's connection. Null forgets the pick.
+  // What the chat goes on with after the reply it is writing: an App, its
+  // account, a model there, and that model's connection. Null forgets the pick.
   async setNextApp(id, next) {
-    const receipt = await this.call('POST', `/sessions/${seg(id)}/next-app`, {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/next-app${next?.appAccountId ? '/with-app-account' : ''}`, {
       request_id: newRequestId(),
       ...(next ? { harness: next.harness } : {}),
       ...(next?.endpointId ? { endpoint_id: next.endpointId } : {}),
       ...(next?.model ? { model: next.model } : {}),
+      ...(next?.appAccountId ? { app_account_id: next.appAccountId } : {}),
     })
     if (receipt?.result?.id !== id) throw new Error('Could not confirm the change. Refresh the chat before trying again.')
     return receipt.result
@@ -1253,6 +1258,8 @@ export class DaemonApi {
       machine: rule.machine,
       task: rule.task,
       ...(rule.priority ? { priority: rule.priority } : {}),
+      // Null is the existing sign-in. Left out, the rule keeps its account.
+      ...(rule.app_account_id !== undefined ? { app_account_id: rule.app_account_id } : {}),
       pause_on_failures: rule.pause_on_failures === true,
       ...(rule.id ? { id: rule.id, enabled: rule.enabled } : {}),
     })
@@ -1568,6 +1575,23 @@ export class DaemonApi {
     return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/signin/${seg(runId)}/stop`, {
       request_id: newRequestId(),
     })
+  }
+
+  // The code a sign-in page gave the person, for the run that asked for it.
+  feedAppAccountSignIn(harnessId, accountId, runId, line) {
+    return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/signin/${seg(runId)}/input`, {
+      request_id: newRequestId(),
+      line,
+    })
+  }
+
+  // Only the machine that keeps the key takes one, so this never crosses the relay.
+  saveAppAccountKey(harnessId, accountId, { key, extra = null }) {
+    return this.call('PUT', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/key`, {
+      request_id: newRequestId(),
+      key,
+      ...(extra ? { extra } : {}),
+    }, { timeoutMs: BOOT_TIMEOUT_MS })
   }
 
   // Start the harness's own login command, relayed: the returned view is

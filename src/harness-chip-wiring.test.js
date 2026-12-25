@@ -15,7 +15,7 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /onClick=\{togglePicker\('harness'\)\}/)
   assert.match(view, /aria-expanded=\{picker\?\.kind === 'harness'\}/)
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
-  assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id\)/)
+  assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id, appAccountId\)/)
   assert.doesNotMatch(view, /onChooseApp/)
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)

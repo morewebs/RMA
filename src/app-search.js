@@ -63,9 +63,9 @@ const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appear
 export function searchSettingRows({ mobile = false, web = false, paired = false, browser = false, archived, chats, plugins } = {}) {
   const sections = new Set(visibleSections(mobile, { web }).map(({ id }) => id))
   return [...SETTINGS_ENTRIES, ...dynamicEntries({ archived, chats, plugins })]
-    .filter(({ key, section }) => paired
+    .filter(({ key, section, only }) => paired
       ? PAIRED_WEB_SETTINGS.has(key)
-      : sections.has(section) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
+      : sections.has(section) && (only !== 'desktop' || !(mobile || web)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
     .map(({ key, section, label, detail, terms }) => ({
       key: `setting:${key}`,
       section: section === 'archived' && key !== section && !key.endsWith('-action') ? 'Archived chats' : 'Settings',

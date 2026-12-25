@@ -61,7 +61,7 @@ test('service controls live in Diagnostics, apart from version and updates', () 
     assert.ok(entry, `${key} is indexed`)
     assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
-  assert.equal(settingLocation('diagnostics'), 'Account & about / Diagnostics')
+  assert.equal(settingLocation('diagnostics'), 'Diagnostics')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
@@ -95,6 +95,13 @@ test('a section name opens that section first', () => {
   )
 })
 
+test('a word that names settings leaves out rows that only share its letters', () => {
+  const labels = searchSettings('motion').map((e) => e.label)
+  assert.equal(labels[0], 'Reduce motion')
+  assert.ok(!labels.includes('Clear bookmarks'))
+  assert.equal(searchSettings('reduc motn')[0].key, 'appearance-motion', 'a misspelling still finds it')
+})
+
 test('nonsense matches nothing rather than guessing', () => {
   assert.deepEqual(searchSettings('zzzxq'), [])
 })
@@ -113,31 +120,46 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['preferences', 'window', 'notifications', 'chats', 'integrations', 'models', 'extensions', 'tools', 'browser', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Appearance', 'Window & shortcuts', 'Notifications', 'Chats', 'Apps', 'Models', 'Extensions', 'Focus & recap', 'Browser', 'Account & about'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup', 'Window', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus timer', 'Keyboard shortcuts', 'New chat defaults', 'Projects', 'Archived chats', 'Chats outside RMA', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'Voice', 'MCP servers', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Machine MCP', 'Diagnostics', 'About'])
+  assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats', 'Coding', 'Extensions', 'Browser', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['preferences', 'window', 'notifications', 'chats', 'integrations', 'models', 'extensions', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['preferences', 'window', 'notifications', 'chats', 'integrations', 'models', 'extensions', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Models')
-  assert.equal(settingLocation('sidebar'), 'Appearance / Sidebar')
-  assert.equal(settingLocation('mcp-servers'), 'Extensions / MCP servers')
-  assert.equal(settingLocation('plugins'), 'Extensions / Plugins')
-  assert.equal(settingLocation('cloud'), 'Account & about / Cloud account')
-  assert.equal(settingLocation('browser'), 'Browser / Browsing & privacy')
-  assert.equal(settingLocation('browser-data'), 'Browser / Data & downloads')
+  assert.equal(settingLocation('sidebar'), 'Sidebar')
+  assert.equal(settingLocation('mcp-servers'), 'MCP servers')
+  assert.equal(settingLocation('plugins'), 'Plugins')
+  assert.equal(settingLocation('cloud'), 'Account')
+  assert.equal(settingLocation('browser'), 'Browsing & privacy')
+  assert.equal(settingLocation('browser-data'), 'Data & downloads')
+})
+
+test('every page is about one thing, under a heading', () => {
+  for (const group of SETTING_GROUPS) {
+    const own = SECTIONS.filter((section) => section.group === group.id)
+    assert.equal(own.length, 1, `${group.label} holds ${own.map(({ label }) => label).join(' and ')}`)
+    assert.equal(own[0].label, group.label, 'the tab and its page share a name')
+    assert.ok(group.rail, `${group.label} has a heading`)
+  }
 })
 
 test('misplaced settings now live in their dedicated tabs', () => {
-  assert.equal(SECTIONS.find((s) => s.id === 'sidebar')?.group, 'preferences')
+  assert.equal(SECTIONS.find((s) => s.id === 'sidebar')?.group, 'sidebar')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-search')?.section, 'sidebar')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-tools')?.section, 'sidebar')
-  assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'extensions')
-  assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'tools')
-  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'tools')
+  assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'machine-mcp')
+  assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'focus')
+  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'recap')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-tray')?.section, 'window')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-above')?.section, 'window')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'voice-servers')?.section, 'voice')
+  assert.equal(SECTIONS.find((s) => s.id === 'island')?.group, 'island')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'sign-in-pages')?.section, 'harnesses')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-first-run')?.section, 'this-install')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'browser-history')?.section, 'browser-data')
 })
@@ -152,6 +174,9 @@ test('previous category names still find their settings', () => {
     ['Apps & integrations', 'harnesses'],
     ['Account & devices', 'cloud'],
     ['About & support', 'this-install'],
+    ['Window & startup', 'startup'],
+    ['Focus & recap', 'focus'],
+    ['Focus', 'focus'],
   ]) {
     assert.equal(searchSettings(query)[0]?.section, section, query)
   }
@@ -216,7 +241,7 @@ test('the words a person types find the control, in the right order', () => {
   // A key belongs to a source, and Models is where one is replaced.
   assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
   assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
-  // Voice models are for plugins, and sit on the Models page.
+  // Voice models are for plugins, and have a page of their own.
   assert.equal(searchSettings('speech to text', index)[0].key, 'voice-servers')
 })
 
@@ -270,7 +295,7 @@ test('a renamed source is findable by the new name and not the old', () => {
 test('with no sources only the section and its own rows are indexed', () => {
   for (const connections of [undefined, null, []]) {
     const rows = withData({ connections }).filter((e) => e.section === 'models')
-    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage', 'voice-servers'])
+    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
   }
 })
 
@@ -306,7 +331,7 @@ test('Enter opens the first row, and nothing at all when there is no row', () =>
 test('asking before a chat moves is found by the words a person would use', () => {
   const section = SECTIONS.find((s) => s.id === 'confirmations')
   assert.equal(section.label, 'Projects')
-  assert.equal(section.group, 'chats')
+  assert.equal(section.group, 'projects')
   assert.equal(section.phone, true, 'the phone moves chats too')
   for (const q of ['move', 'confirm', "don't show", 'project']) {
     assert.ok(
@@ -332,5 +357,5 @@ test('project folders and move confirmations resolve to the same section', () =>
   assert.ok(together('confirmations'), 'the Projects rows are one run')
   assert.equal(searchSettings('remove project')[0].section, 'confirmations')
   assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
-  assert.equal(settingLocation('confirmations'), 'Chats / Projects')
+  assert.equal(settingLocation('confirmations'), 'Projects')
 })

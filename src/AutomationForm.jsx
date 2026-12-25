@@ -23,6 +23,10 @@ import './automations.css'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { pickable } from './harness-manager.js'
+import { pickedAccountId } from './app-accounts.js'
+import { useSavedAccountChoice } from './use-app-accounts.js'
+import { hasTauri, isMobile } from './platform.js'
+import MotionFold from './MotionFold.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { errorCopy } from './error-copy.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -68,6 +72,8 @@ export default function AutomationForm({ rule, onClose }) {
     projects,
     saveAutomation,
     api,
+    apiFor,
+    capabilitiesFor,
   } = useConsole()
   // A saved rule carries its id (an edit); a prefilled draft from the
   // starter, the pill or a chat carries only fields.
@@ -97,6 +103,8 @@ export default function AutomationForm({ rule, onClose }) {
   const [priority, setPriority] = useState(rule?.priority ?? null)
   const [pauseOnFailures, setPauseOnFailures] = useState(rule?.pause_on_failures ?? false)
   const [harness, setHarness] = useState(rule?.harness ?? available[0]?.id ?? null)
+  // The App account the rule's chats use. None is the App's existing sign-in.
+  const [accountId, setAccountId] = useState(rule?.app_account_id ?? null)
   const [model, setModel] = useState(rule?.model ?? null)
   // The rule's effort tier - the picked model's own word, carried to the
   // chat the rule fires. Unset means the model's own default holds.
@@ -190,7 +198,7 @@ export default function AutomationForm({ rule, onClose }) {
   // render. `dirty` is then a comparison, not a flag each setter has to
   // remember to raise: a field added later is covered by adding it here.
   const opened = useRef(null)
-  const fields = { name, kind, time, cadence, once, harness, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures }
+  const fields = { name, kind, time, cadence, once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures }
   if (opened.current === null) opened.current = fields
   const dirty = formDiffers(fields, opened.current)
   const [closeHint, setCloseHint] = useState(false)
@@ -237,6 +245,16 @@ export default function AutomationForm({ rule, onClose }) {
     ? CADENCES
     : [...CADENCES, { id: cadence, name: `Every ${cadence} minutes` }]
   const currentMachine = online.find((m) => m.machine.id === machineId)
+  // Accounts live on the machine the rule runs on.
+  const ruleMachine = (machines ?? []).find((m) => m.machine?.id === machineId)
+  const ruleDevice = machineId && !ruleMachine?.machine.this_machine ? machineId : null
+  const accountChoice = useSavedAccountChoice({
+    apiFor, capabilities, capabilitiesFor,
+    deviceId: ruleDevice,
+    appId: harness,
+    savedId: accountId,
+    planHere: hasTauri && !isMobile && !ruleDevice,
+  })
   // What the picker shows for the current choice: the online machine's own
   // name, or the saved machine's words when it is asleep or gone (never an id),
   // or nothing when there is no machine at all.
@@ -308,6 +326,7 @@ export default function AutomationForm({ rule, onClose }) {
                 ...(rule?.trigger?.key ? { key: rule.trigger.key } : {}),
               },
         harness,
+        app_account_id: accountId,
         model: model ?? undefined,
         effort: (modelsPending || modelsUnavailable) && harness === rule?.harness && model === (rule?.model ?? null)
           ? effort ?? undefined : chosenEffort(effort, efforts),
@@ -549,6 +568,7 @@ export default function AutomationForm({ rule, onClose }) {
                     groups={null}
                     selectedId={harness ?? ''}
                     onChoose={(id) => {
+                      if (id !== harness) setAccountId(null)
                       setHarness(id)
                       setPicker(null)
                     }}
@@ -632,6 +652,7 @@ export default function AutomationForm({ rule, onClose }) {
                     groups={null}
                     selectedId={machineId ?? ''}
                     onChoose={(id) => {
+                      if (id !== machineId) setAccountId(null)
                       setMachineId(id)
                       setPicker(null)
                     }}
@@ -671,6 +692,41 @@ export default function AutomationForm({ rule, onClose }) {
                 )}
               </div>
             </div>
+            <MotionFold open={Boolean(accountChoice)}>
+              {accountChoice && (
+                <div className="af-then af-account">
+                  <div className="af-then-cell">
+                    <span className="af-label">App account</span>
+                    <button
+                      type="button"
+                      className="af-pick" aria-label={`App account: ${accountChoice.selected.name}`}
+                      onClick={openPicker('account')}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker?.kind === 'account'}
+                    >
+                      <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                    {accountChoice.problem && <p className="af-when-note" role="status">{accountChoice.problem}</p>}
+                  </div>
+                </div>
+              )}
+            </MotionFold>
+            {picker?.kind === 'account' && accountChoice && (
+              <PickerMenu
+                label="App account"
+                hideSearch={accountChoice.items.length < 6}
+                items={accountChoice.items}
+                groups={null}
+                selectedId={accountChoice.selected.id}
+                onChoose={(id) => {
+                  setAccountId(pickedAccountId(id))
+                  setPicker(null)
+                }}
+                onClose={() => setPicker(null)}
+                anchor={{ left: picker.x, top: picker.y }}
+              />
+            )}
             {modelsPending && <LoadingIndicator label="Loading models" size="small" className="af-loading" />}
             {modelsUnavailable && (
               <p className="af-when-note" role="status">

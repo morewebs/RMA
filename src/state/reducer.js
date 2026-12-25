@@ -52,7 +52,12 @@ function appBinding(session) {
     fast: session.fast ?? false,
     // Picked while a reply was running: what the next message goes to.
     nextApp: session.next_app
-      ? { harness: session.next_app.harness, endpointId: session.next_app.endpoint_id ?? null, model: session.next_app.model ?? null }
+      ? {
+          harness: session.next_app.harness,
+          appAccountId: session.next_app.app_account_id ?? null,
+          endpointId: session.next_app.endpoint_id ?? null,
+          model: session.next_app.model ?? null,
+        }
       : null,
     approvedTools: session.approved_tools ?? [],
     resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null,

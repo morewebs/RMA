@@ -18,3 +18,5 @@ pub mod global_keys;
 pub mod island;
 #[cfg(desktop)]
 pub mod island_settings;
+#[cfg(desktop)]
+pub mod system_notify;

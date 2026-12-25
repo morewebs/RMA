@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-262 rows: 5 Sync, 215 Machine, 38 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+265 rows: 5 Sync, 216 Machine, 40 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,12 +72,12 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (215)
+### Machine tier (216)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses (with a plugin App's mark as an image), platforms, and what the daemon can do | change anything |
-| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | read credentials or raw billing responses, choose a destination, or run a model turn |
+| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | see local-only ChatGPT plan accounts, read credentials or raw billing responses, choose a destination, or run a model turn |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
@@ -95,12 +95,13 @@ sessions.
 | `POST /harnesses/{id}/signin/stop` | Machine | abandon that login | stop a local Codex browser sign-in |
 | `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
-| `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename or disconnect a managed account | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
+| `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename a managed account, or disconnect it, which signs it out and stops the chats running on it | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
 | `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |
 | `POST /harnesses/{id}/accounts/{account}/remove` | Machine | delete a managed account and erase its saved sign-in on this machine, stopping the chats running on it | delete its chats or transcripts, a ChatGPT plan account, or the App's own sign-in |
-| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization in a separate configuration | start a local browser or ChatGPT plan sign-in, complete provider approval, or reconnect to a different provider identity |
-| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching device run's provider verification link, one-time code and result | view a local browser sign-in, read the CLI's raw diagnostics, or read saved credentials |
-| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching device sign-in run | stop a local browser sign-in or a different or newer run |
+| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization, or another App's own login command, in a separate configuration | start a local Codex browser or ChatGPT plan sign-in, add a key (`PUT /harnesses/{id}/accounts/{account}/key` is not a peer route), complete provider approval, or reconnect to a different provider identity |
+| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's sign-in link, one-time code and result. For an App other than Codex these are the lines its login command prints | view a local Codex browser sign-in, get the page that returns to a server on this machine, read Codex's raw diagnostics, or read saved credentials |
+| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching sign-in run | stop a local Codex browser sign-in or a different or newer run |
+| `POST /harnesses/{id}/accounts/{account}/signin/{run}/input` | Machine | paste one line, such as a sign-in code, into the matching run of a named account, so that account ends up signed in as whoever the code belongs to | reach a run it cannot see, reconnect an account to a different provider identity where the App names one, read the line back (the receipt says only that it was delivered), or type into the App's existing sign-in here |
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
 | `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
 | `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |
@@ -150,7 +151,7 @@ sessions.
 | `POST /mcp-servers/{id}/enabled` | Machine | enable or disable an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/key` | Machine | acknowledge an MCP server's changed key or fingerprint | - |
 | `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets, or learn the id of a private chat a run opened |
-| `POST /automations` | Machine | create or update an automation rule on this machine | - |
+| `POST /automations` | Machine | create or update an automation rule on this machine, and choose which managed account of its App the rule runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
 | `DELETE /automations/{id}` | Machine | delete an automation rule on this machine | delete past chats created by the rule |
 | `POST /automations/{id}/enabled` | Machine | enable or disable an automation rule on this machine | - |
 | `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine. The chat it opens is private, so the answer is empty | start overlapping runs for the same rule, or learn the new chat's id or anything of its record |
@@ -158,12 +159,12 @@ sessions.
 | `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
 | `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
 | `GET /bots` | Machine | list bots on this machine (optionally with full config, soul, memory) | - |
-| `POST /bots` | Machine | create a bot on this machine | - |
+| `POST /bots` | Machine | create a bot on this machine, and choose which managed account of its App it runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
 | `GET /bots/templates` | Machine | list starter bot templates | - |
 | `POST /bots/import` | Machine | scan or import a bot from a folder on this machine | import raw secrets rejected by the bot validator |
 | `GET /bots/{id}` | Machine | read a bot's configuration on this machine | - |
-| `PATCH /bots/{id}` | Machine | update a bot's configuration on this machine | - |
-| `PUT /bots/{id}` | Machine | replace or update a bot's configuration on this machine | - |
+| `PATCH /bots/{id}` | Machine | update a bot's configuration on this machine, and choose which managed account of its App it runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
+| `PUT /bots/{id}` | Machine | replace or update a bot's configuration on this machine, and choose which managed account of its App it runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
 | `DELETE /bots/{id}` | Machine | delete a bot on this machine | - |
 | `GET /bots/{id}/soul` | Machine | read a bot's `SOUL.md` on this machine | - |
 | `PUT /bots/{id}/soul` | Machine | update a bot's `SOUL.md` on this machine | - |
@@ -304,7 +305,7 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (38)
+### Chat tier (40)
 
 They all require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
@@ -328,6 +329,8 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
 | `POST /sessions/{id}/next-app` | Chat | save the App, stored model connection and model the chat moves to when the running reply ends, or clear that pick; with no reply running the chat moves at once. The move passes the same checks as `POST /sessions/{id}/app` and `POST /sessions/{id}/endpoint` | interrupt the running reply; pick an App that is not enabled and installed here, or switch Apps while this computer is in Direct mode; invent an endpoint |
+| `POST /sessions/{id}/app/with-app-account` | Chat | switch an idle chat as `POST /sessions/{id}/app` does, onto a signed-in managed account of the new App on this computer, named by ID. The chat never falls back to the App's existing login | choose an account that is signed out, deleted, of another App or a local-only ChatGPT plan; change the account without changing the App; read credentials |
+| `POST /sessions/{id}/next-app/with-app-account` | Chat | save an App and one of its managed accounts for when the running reply ends, as `POST /sessions/{id}/next-app` does. The account is checked now and again when the chat moves | everything the two rows above refuse; combine an account with a model connection |
 | `POST /sessions/{id}/team/stop` | Chat | stop every chat under a synced chat running here, workers still starting included, and the chat itself with `include_self`; roots first, and the answer names each member's outcome | touch a private chat or another lead's workers; stop more than the chat's own `POST /sessions/{id}/stop` and its workers' would |
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |

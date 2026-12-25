@@ -1224,8 +1224,6 @@
   overflow-wrap: anywhere;
 }
 
-.dv-apps--embedded + [data-stg="native-history"] { margin-top: 16px; }
-
 .dv-apps-head-check {
   display: flex;
   align-items: center;
@@ -1498,6 +1496,10 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
+.dv-apps--window .dv-apps-account-list ~ .dv-apps-account-help {
+  margin-top: 12px;
+}
+
 .dv-apps--window :is(.dv-apps-overview > p, .dv-apps-account-help, .manager-usage > small, .usage-status) {
   max-width: 62ch;
 }
@@ -1589,7 +1591,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: rgb(var(--ink-rgb) / 2.5%);
+  background: var(--surface-card);
   color: var(--text-1);
   text-align: start;
   cursor: pointer;
@@ -1652,7 +1654,7 @@
 .dv-apps--tiled .dv-apps-pane {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: rgb(var(--ink-rgb) / 2.5%);
+  background: var(--surface-card);
 }
 
 .dv-apps--tiled .dv-apps-app-head {

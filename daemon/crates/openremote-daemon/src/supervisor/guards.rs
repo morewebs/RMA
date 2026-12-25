@@ -307,6 +307,35 @@ pub(super) fn refusal(decision: &Decision) -> Option<DecisionReply> {
         .map(|no| DecisionReply::Choice(no.into()))
 }
 
+/// The answer that allows a request this once, in its App's own words. None
+/// for what is no permission: a question, a plan to agree to, or a page or a
+/// form a tool server wants confirmed.
+pub(super) fn one_time_yes(decision: &Decision) -> Option<String> {
+    if decision.kind != openremote_core::DecisionKind::Approval
+        || decision.tool_name.as_deref() == Some("ExitPlanMode")
+    {
+        return None;
+    }
+    // ACP Apps name their own ids and say what each one means.
+    let by_kind = decision
+        .harness_request
+        .pointer("/params/options")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|option| option["kind"] == "allow_once")
+        .and_then(|option| option["optionId"].as_str());
+    decision
+        .options
+        .iter()
+        .find(|option| {
+            by_kind == Some(option.id.as_str())
+                || (matches!(option.id.as_str(), "allow" | "accept" | "once")
+                    && option.label != "Continue")
+        })
+        .map(|option| option.id.clone())
+}
+
 impl DecisionReply {
     pub(super) fn for_decision(
         self,
@@ -486,3 +515,72 @@ pub(super) const STDERR_REASON_LINES: usize = 4;
 /// One line's bound on capture - a single runaway stderr line must not
 /// ride into the session record whole.
 pub(super) const STDERR_LINE_BOUND: usize = 300;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn asked(kind: &str, tool: Option<&str>, request: Value, options: &[(&str, &str)]) -> Decision {
+        let options: Vec<Value> = options
+            .iter()
+            .map(|(id, label)| json!({ "id": id, "label": label }))
+            .collect();
+        serde_json::from_value(json!({
+            "id": DecisionId::new(), "session_id": SessionId::new(), "turn": 1,
+            "kind": kind, "state": "pending", "harness_request": request,
+            "tool_name": tool, "options": options, "created_at": 0
+        }))
+        .expect("a decision")
+    }
+
+    #[test]
+    fn bypass_answers_permissions_and_nothing_else() {
+        let yes = |kind, tool, request, options: &[(&str, &str)]| {
+            one_time_yes(&asked(kind, tool, request, options))
+        };
+        let plain = [
+            ("allow", "Allow"),
+            ("allow_always", "Always allow"),
+            ("deny", "Deny"),
+        ];
+        assert_eq!(
+            yes("approval", Some("Bash"), json!({}), &plain).as_deref(),
+            Some("allow")
+        );
+        // An ACP App says which of its own ids allows once.
+        let acp = json!({ "params": { "options": [
+            { "optionId": "p-1", "kind": "allow_always" },
+            { "optionId": "p-2", "kind": "allow_once" },
+            { "optionId": "p-3", "kind": "reject_once" }
+        ] } });
+        let named = [("p-1", "Always"), ("p-2", "Yes"), ("p-3", "No")];
+        assert_eq!(
+            yes("approval", Some("edit"), acp, &named).as_deref(),
+            Some("p-2")
+        );
+        // The user answers these: a question, a plan, a server's page.
+        assert_eq!(
+            yes("question", Some("AskUserQuestion"), json!({}), &plain),
+            None
+        );
+        assert_eq!(
+            yes("approval", Some("ExitPlanMode"), json!({}), &plain),
+            None
+        );
+        assert_eq!(
+            yes(
+                "approval",
+                None,
+                json!({}),
+                &[("accept", "Continue"), ("decline", "Decline")]
+            ),
+            None
+        );
+        // Nothing here allows just once.
+        assert_eq!(
+            yes("approval", Some("Bash"), json!({}), &[("deny", "Deny")]),
+            None
+        );
+    }
+}

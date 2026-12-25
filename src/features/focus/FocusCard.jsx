@@ -58,13 +58,6 @@ export default function FocusCard({ state, onAction, pending = false, unavailabl
       </div>
       <div className="pn-actions focus-card-actions">
         <button
-          className="pn-btn focus-primary"
-          type="button"
-          disabled={!state?.enabled}
-          aria-disabled={pending || undefined}
-          onClick={() => { if (!pending) onAction(action.toLowerCase()) }}
-        >{action}</button>
-        <button
           className="pn-btn focus-stop"
           type="button"
           data-active={active}
@@ -72,6 +65,13 @@ export default function FocusCard({ state, onAction, pending = false, unavailabl
           aria-disabled={pending || undefined}
           onClick={() => { if (!pending) onAction('stop') }}
         >Stop</button>
+        <button
+          className="pn-btn focus-primary"
+          type="button"
+          disabled={!state?.enabled}
+          aria-disabled={pending || undefined}
+          onClick={() => { if (!pending) onAction(action.toLowerCase()) }}
+        >{action}</button>
       </div>
       <div className="focus-notice" role="status">
         {notice && <span key={state.noticeId}>{notice}</span>}

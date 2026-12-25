@@ -42,6 +42,7 @@ mod connections;
 mod context;
 mod guards;
 mod next_app;
+mod permissions;
 mod reading;
 mod switch_harness;
 mod usage;
@@ -242,7 +243,7 @@ pub(crate) struct NewChat {
     pub(crate) id: SessionId,
     backend: Backend,
     binding: Option<crate::models::binding::Bound>,
-    codex_home: Option<std::path::PathBuf>,
+    account: Option<openremote_harness::AccountLaunch>,
     plan: Option<crate::app_accounts::PlanLease>,
     mark: StartMark,
 }
@@ -289,8 +290,8 @@ pub struct Supervisor {
     /// Live sign-in relays, one per harness: the console polls their view
     /// and feeds the human's answers through.
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
-    app_accounts: crate::app_accounts::AppAccounts,
-    usage_cache: AsyncMutex<Option<(std::time::Instant, serde_json::Value)>>,
+    app_accounts: crate::app_accounts::Stores,
+    usage_cache: AsyncMutex<Option<(std::time::Instant, Vec<usage::Usage>)>>,
     claude_usage: AsyncMutex<Option<usage::ClaudeUsage>>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
     /// The model gateway, started by the first chat that needs it.
@@ -298,6 +299,7 @@ pub struct Supervisor {
     /// Whether a ChatGPT plan may be used through the gateway. Unset is no.
     sharing: std::sync::OnceLock<Arc<crate::models::sharing::Sharing>>,
     pub(crate) account_mutations: StdMutex<()>,
+    account_gates: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     installing: StdMutex<HashSet<String>>,
     updating: StdMutex<HashSet<String>>,
     app_updates: StdMutex<crate::app_updates::AppUpdateCache>,
@@ -624,11 +626,12 @@ impl Supervisor {
             evicted: StdMutex::new(Vec::new()),
             check_task: StdMutex::new(None),
             signins: StdMutex::new(HashMap::new()),
-            app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
+            app_accounts: crate::app_accounts::Stores::open(&data_dir),
             usage_cache: AsyncMutex::new(None),
             claude_usage: AsyncMutex::new(None),
             app_signins: StdMutex::new(HashMap::new()),
             account_mutations: StdMutex::new(()),
+            account_gates: Default::default(),
             installing: StdMutex::new(HashSet::new()),
             updating: StdMutex::new(HashSet::new()),
             app_updates: StdMutex::new(crate::app_updates::AppUpdateCache::default()),
@@ -1514,6 +1517,10 @@ impl Supervisor {
         }
 
         if matches!(kind, SignInKind::Pi) {
+            {
+                let _mutation = lock_recovering(&self.account_mutations);
+                self.callback_port_free("pi")?;
+            }
             let supervisor = Arc::clone(self);
             let run = crate::signin::spawn_pi_chatgpt_login(move || async move {
                 supervisor.swap_in_fresh_registry().await;
@@ -1532,6 +1539,9 @@ impl Supervisor {
             // The CLI's loopback server is shared by the machine and named
             // accounts. Device login may also try to bind it on fallback.
             let _mutation = lock_recovering(&self.account_mutations);
+            if method == crate::signin::CodexSignInMethod::BrowserOauth {
+                self.callback_port_free("codex")?;
+            }
             let mut signins = lock_recovering(&self.signins);
             if let Some(view) = signins.get(harness_id).map(|run| run.view()) {
                 if view.run_id.as_deref() == Some(request_id) {
@@ -2106,6 +2116,20 @@ impl Supervisor {
                 "the workspace must be an absolute path to an existing directory".into(),
             ));
         }
+        // A newly chosen account must be here. One the rule already had may be
+        // gone by now, which its next run says; the rule can still be edited.
+        if let Some(account) = &rule.app_account_id {
+            let kept = existing.is_some_and(|id| {
+                self.with_store(|s| {
+                    s.rule(&id).is_ok_and(|old| {
+                        old.harness == rule.harness && old.app_account_id.as_ref() == Some(account)
+                    })
+                })
+            });
+            if !kept && rule.machine == self.this_machine {
+                self.account_label(&rule.harness, account)?;
+            }
+        }
         match rule.trigger.kind {
             TriggerKind::Schedule => {
                 match (
@@ -2363,7 +2387,8 @@ impl Supervisor {
         {
             Ok(result) => result,
             Err(err) => {
-                let _ = self.with_store(|s| s.fail_rule_run(&rule.id, run_id));
+                let why = "the automation could not start";
+                let _ = self.with_store(|s| s.fail_rule_run(&rule.id, run_id, why));
                 eprintln!(
                     "automation {}: launch task ended unexpectedly: {err}",
                     rule.id
@@ -2391,21 +2416,31 @@ impl Supervisor {
                     false,
                     None,
                     None,
-                    None,
+                    rule.app_account_id.clone(),
                 )
                 .await?;
             self.with_store(|s| s.attach_rule_chat(&rule.id, run_id, session.id))
                 .map_err(store_error)?;
+            // The chat says why its App could not start, better than a
+            // message to it would.
+            if session.status == SessionStatus::Failed {
+                if let Some(why) = &session.last_error {
+                    return Err(SupervisorError::Conflict(why.clone()));
+                }
+            }
             self.prompt(&session.id, rule.task.trim()).await?;
             Ok(session)
         }
         .await;
-        if result.is_err() {
-            if let Err(err) = self.with_store(|s| s.fail_rule_run(&rule.id, run_id)) {
+        result.map_err(|err| {
+            let account = rule.app_account_id.as_deref();
+            let err = self.unattended_failure(&rule.harness, account, err);
+            let why = err.to_string();
+            if let Err(err) = self.with_store(|s| s.fail_rule_run(&rule.id, run_id, &why)) {
                 eprintln!("automation {}: could not record failed run: {err}", rule.id);
             }
-        }
-        result
+            err
+        })
     }
 
     /// The clock: the rule's stored run anchors its interval and prevents
@@ -2791,7 +2826,7 @@ impl Supervisor {
         let connection_id = endpoint_id
             .as_deref()
             .filter(|id| *id != openremote_core::APP_SOURCE);
-        let codex_home = self.account_home(harness, app_account_id.as_deref(), connection_id)?;
+        let account = self.account_launch(harness, app_account_id.as_deref(), connection_id)?;
         let permission_mode = if plan.is_some() {
             Some("plan".into())
         } else {
@@ -2803,7 +2838,7 @@ impl Supervisor {
                 "harness '{harness}' is not available"
             )));
         };
-        let connection = if codex_home.is_some() {
+        let connection = if account.is_some() {
             None
         } else {
             self.new_chat_connection(harness, endpoint_id.as_deref())?
@@ -2825,13 +2860,11 @@ impl Supervisor {
         // when given, the harness's own pairing otherwise.
         let (model, effort) = match (model, effort) {
             (Some(picked), user_effort) => (Some(picked), user_effort),
-            (None, user_effort)
-                if apps_own && codex_home.is_none() && !self.is_fixture(harness) =>
-            {
+            (None, user_effort) if apps_own && !self.is_fixture(harness) => {
                 // The harness's own default pairing - a real backend's
                 // default_model() names its model, a fixture's absence
                 // leaves both unpicked.
-                match backend.default_model() {
+                match backend.default_model(account.as_ref().map(|a| a.home.as_path())) {
                     Some((dm, de)) => (Some(dm), user_effort.or(de)),
                     None => (None, user_effort),
                 }
@@ -2882,7 +2915,7 @@ impl Supervisor {
             id,
             backend,
             binding,
-            codex_home,
+            account,
             plan,
             mark,
         })
@@ -2898,7 +2931,7 @@ impl Supervisor {
             id,
             backend,
             binding,
-            codex_home,
+            account,
             plan,
             mark,
         } = new;
@@ -2930,13 +2963,19 @@ impl Supervisor {
             plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
             allowed_tools: self.allowed_tools(&id, &current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
-            codex_home,
+            account,
             codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
             tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
         };
         let tool_hook = opts.tool_hook.is_some();
-        match backend.spawn(opts).await {
+        let started = opts.account.clone();
+        let account = current.app_account_id.as_deref();
+        let spawned = match self.confirm_account(harness, account).await {
+            Ok(()) => backend.spawn(opts).await.map_err(SupervisorError::from),
+            Err(lost) => Err(lost),
+        };
+        match spawned {
             Ok((mut driver, rx)) => {
                 let mut sessions = self.sessions.lock().await;
                 // Under the map's lock: a stop that finds no entry and then
@@ -2959,6 +2998,9 @@ impl Supervisor {
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
+                    // The account can have gone, or have another key, before
+                    // the chat was in the list. It says so itself, stopped.
+                    let _ = self.leave_lost_account(&id, started.as_ref()).await;
                 }
             }
             Err(e) => {
@@ -3532,7 +3574,7 @@ impl Supervisor {
         // plugin's tools either: words about them wait until it is.
         let without = !lock_recovering(&entry.process).tool_hook
             && self.session(id).is_ok_and(|s| {
-                let on_plan = s.app_account_id.is_some();
+                let on_plan = self.on_plan(&s);
                 self.tool_hook_for(id, &s.harness, on_plan).is_some()
             });
         let room = {
@@ -3585,10 +3627,7 @@ impl Supervisor {
             },
         };
         // A chat on a ChatGPT plan runs without RMA's tools.
-        let on_plan = self.session(id).is_ok_and(|s| {
-            let account = s.app_account_id.as_deref();
-            account.is_some_and(|account| self.is_plan_account(account))
-        });
+        let on_plan = self.session(id).is_ok_and(|s| self.on_plan(&s));
         let given = self.controls.get().is_some() && !self.integration_level().is_direct();
         let mut driver = entry.driver.lock().await;
         let takes = ledger::Takes {
@@ -3676,11 +3715,17 @@ impl Supervisor {
             openremote_core::validate_argv_word(mode).map_err(SupervisorError::Conflict)?;
             if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
                 let order = self.order_of(id).await;
-                let _guard = match &order {
-                    Some(order) => Some(order.lock().await),
-                    None => None,
+                let updated = {
+                    let _guard = match &order {
+                        Some(order) => Some(order.lock().await),
+                        None => None,
+                    };
+                    self.store_settings(id, &settings)?
                 };
-                return self.store_settings(id, &settings);
+                // Answering takes the order lock itself.
+                self.allow_after_bypass(id).await;
+                self.workers_follow(&updated).await;
+                return Ok(updated);
             }
         }
         let session = self.session(id)?;
@@ -4261,6 +4306,63 @@ impl Supervisor {
         }
     }
 
+    /// Whether the user chose Bypass permissions while the App still runs with
+    /// what the chat had before. The App takes it from its next turn on; until
+    /// then it goes on asking for what the user has already allowed. An App
+    /// that runs with Bypass and asks all the same means to ask.
+    async fn bypass_waits(&self, id: &SessionId) -> bool {
+        let bypass = |word: Option<&str>| {
+            word.and_then(permissions::shared_word)
+                == Some(openremote_core::model::PERMISSION_BYPASS)
+        };
+        if !self
+            .session(id)
+            .is_ok_and(|session| bypass(session.permission_mode.as_deref()))
+        {
+            return false;
+        }
+        let Ok(entry) = self.entry(id).await else {
+            return false;
+        };
+        let running = lock_recovering(&entry.process).permission.clone();
+        !bypass(running.as_deref())
+    }
+
+    /// Allow what the chat's App asked before the user chose Bypass
+    /// permissions, so the turn goes on instead of waiting for an answer the
+    /// user has just given.
+    async fn allow_after_bypass(&self, id: &SessionId) {
+        if !self.bypass_waits(id).await {
+            return;
+        }
+        for decision in self.decisions(id) {
+            if decision.state == DecisionState::Pending {
+                self.allow_one_after_bypass(id, &decision.id).await;
+            }
+        }
+    }
+
+    async fn allow_one_after_bypass(&self, id: &SessionId, decision: &DecisionId) {
+        // The choice may have been taken back since.
+        if !self.bypass_waits(id).await {
+            return;
+        }
+        let Some(yes) = self
+            .decision(decision)
+            .ok()
+            .as_ref()
+            .and_then(guards::one_time_yes)
+        else {
+            return;
+        };
+        if let Err(err) = self
+            .answer_decision(decision, DecisionReply::Choice(yes))
+            .await
+        {
+            eprintln!("session {id}: could not allow a request after Bypass: {err}");
+        }
+    }
+
     /// Close a request nobody can answer any more. The last one a chat waited
     /// on lets it go on. The caller holds the chat's order lock.
     fn close_request(&self, id: &SessionId, harness_ref: &str) -> Result<(), SupervisorError> {
@@ -4437,8 +4539,11 @@ impl Supervisor {
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
         self.app_needed(&session.harness).await?;
+        self.confirm_account(&session.harness, session.app_account_id.as_deref())
+            .await?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let started = opts.account.clone();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -4472,6 +4577,7 @@ impl Supervisor {
         );
         self.emit_all(id, events)?;
         self.spawn_pump(*id, generation, rx);
+        self.leave_lost_account(id, started.as_ref()).await?;
         self.session(id)
     }
 
@@ -4491,12 +4597,12 @@ impl Supervisor {
         let backend = self.backend(&session.harness).ok_or_else(|| {
             SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
         })?;
-        let codex_home = self.account_home(
+        let account = self.account_launch(
             &session.harness,
             session.app_account_id.as_deref(),
             session.endpoint_id.as_deref(),
         )?;
-        let connection = if codex_home.is_some() {
+        let connection = if account.is_some() {
             None
         } else {
             self.chat_connection(session)?
@@ -4525,7 +4631,7 @@ impl Supervisor {
                 plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
                 allowed_tools: self.allowed_tools(&session.id, &session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
-                codex_home,
+                account,
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
@@ -4564,6 +4670,12 @@ impl Supervisor {
         } else {
             self.plan_lease(session.app_account_id.as_deref()).await?
         };
+        // An added account that is signed out takes no more turns.
+        if !busy && plan.is_none() {
+            if let Some(why) = self.account_lost(&session).await {
+                return Err(SupervisorError::Conflict(why));
+            }
+        }
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
@@ -4577,7 +4689,7 @@ impl Supervisor {
             && !lock_recovering(&entry.process).tool_hook
             && (session.harness_session_ref.is_some() || session.next_turn == 0))
             .then(|| {
-                let on_plan = session.app_account_id.is_some();
+                let on_plan = self.on_plan(&session);
                 self.tool_hook_for(id, &session.harness, on_plan)
             })
             .flatten()
@@ -4621,10 +4733,17 @@ impl Supervisor {
             lock_recovering(&entry.process).permission = session.permission_mode;
             return Ok(());
         }
+        // As in `start_again`: a fork, or a chat that moved, has not reached
+        // this App yet. What the App named at its start holds nothing, and it
+        // refuses to go back to it. The next message carries the chat so far.
+        let starts_fresh = session.carry_transcript.is_some();
+        if starts_fresh {
+            self.ledger.started_over(id);
+        }
         let conversation = session
             .harness_session_ref
             .clone()
-            .filter(|_| session.next_turn > 0);
+            .filter(|_| session.next_turn > 0 && !starts_fresh);
         let (backend, opts, grant) =
             self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
@@ -5804,6 +5923,7 @@ impl Supervisor {
                     answer: None,
                 };
                 let blocking = decision.blocks_turn();
+                let decision_id = decision.id;
                 let mut events = vec![EventPayload::DecisionRequested { decision }];
                 if blocking {
                     events.push(EventPayload::SessionStatusChanged {
@@ -5812,6 +5932,14 @@ impl Supervisor {
                     });
                 }
                 self.emit_all(id, events)?;
+                // Its own task: the pump holds the order lock an answer takes.
+                if self.bypass_waits(id).await {
+                    let supervisor = Arc::clone(self);
+                    let id = *id;
+                    tokio::spawn(async move {
+                        supervisor.allow_one_after_bypass(&id, &decision_id).await;
+                    });
+                }
             }
             DriverEvent::DecisionClosed { harness_ref } => {
                 self.close_request(id, &harness_ref)?;
@@ -6348,9 +6476,19 @@ impl Supervisor {
         before_message_id: &str,
         exclusive: bool,
     ) -> Result<openremote_core::store::ForkedSession, SupervisorError> {
-        let forked = self
+        // Settled before there is a copy: accounts that can't be read right
+        // now fail the fork instead of taking the account off it.
+        let source = self.session(id)?;
+        let known = match source.app_account_id.as_deref() {
+            Some(account) => self.knows_account(&source.harness, account)?,
+            None => true,
+        };
+        let mut forked = self
             .with_store(|s| s.fork_chat_before_message(id, before_message_id, exclusive))
             .map_err(store_error)?;
+        if !known {
+            self.drop_account(&mut forked.session)?;
+        }
         if let Ok(events) = self.with_store(|s| s.events_after(&forked.session.id, None)) {
             for event in &events {
                 if let Ok(raw) = serde_json::to_string(event) {
@@ -6359,6 +6497,24 @@ impl Supervisor {
             }
         }
         Ok(forked)
+    }
+
+    /// A copied chat may name an account of the machine the original runs on.
+    /// This one cannot run it, so the copy goes on without it and says so. A
+    /// deleted account stays named: the chat then stops and says why.
+    fn drop_account(&self, session: &mut Session) -> Result<(), SupervisorError> {
+        session.app_account_id = None;
+        let events = vec![
+            EventPayload::SessionUpdated {
+                session: session.clone(),
+            },
+            EventPayload::NoteAdded {
+                text: "The original chat runs on an account of another machine. This copy uses the App's existing sign-in here.".into(),
+            },
+        ];
+        self.with_store(|store| store.append_batch(session.id, events))
+            .map_err(store_error)?;
+        Ok(())
     }
 }
 

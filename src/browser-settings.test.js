@@ -19,7 +19,7 @@ test('the Browser is a category of its own', () => {
   const data = SECTIONS.find((s) => s.id === 'browser-data')
   assert.ok(data, 'a Browser data section is in the tab list')
   assert.equal(data.label, 'Data & downloads')
-  assert.equal(data.group, 'browser')
+  assert.equal(data.group, 'browser-data')
   assert.equal(data.phone, false)
   // The section's own row answers the words a person types for its contents.
   const own = SETTINGS_ENTRIES.find((e) => e.key === 'browser')
@@ -61,8 +61,8 @@ test('the rows say where the browser keeps each thing', () => {
 })
 
 test('the view draws the section and calls the store its rules live in', () => {
-  const view = readFileSync(new URL('./SettingsView.jsx', import.meta.url), 'utf8')
-  assert.match(view, /data-stg="browser"/)
+  const view = readFileSync(new URL('./settings-pages/BrowserData.jsx', import.meta.url), 'utf8')
+  assert.match(view, /<Page\s+id="browser-data"/)
   for (const key of [
     'browser-bookmarks',
     'browser-history',
@@ -75,7 +75,7 @@ test('the view draws the section and calls the store its rules live in', () => {
     assert.match(view, new RegExp(`data-stg="${key}"`), `${key} is drawn`)
   }
   // Clearing reads the store: its clear, its remove, its state. No second copy.
-  assert.match(view, /from '\.\/browser-store\.js'/)
+  assert.match(view, /from '\.\.\/browser-store\.js'/)
   assert.match(view, /clearHistory\(\)/)
   assert.match(view, /removeBookmark\(mark\.id\)/)
   assert.match(view, /useSyncExternalStore\(subscribeBrowser, getBrowserState\)/)

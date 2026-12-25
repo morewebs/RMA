@@ -8,13 +8,16 @@ import { HarnessMark } from './brand-marks.jsx'
 import MotionFold from './MotionFold.jsx'
 import { harnessName } from './harness-names.js'
 import { quotaTone } from './acp-manager.js'
+import { NO_ACCOUNT_LIMITS, accountSupport } from './app-accounts.js'
 import { UsageDetails, useAppUsage } from './UsageDetails.jsx'
 import './app-usage.css'
 
 export default function AppUsage({ chat, onMetrics }) {
-  const { apiFor, machineId, thisDevice } = useConsole()
+  const { apiFor, capabilities, machineId, thisDevice } = useConsole()
   const target = chat?.executor && chat.executor !== thisDevice ? chat.executor : null
-  return <UsageButton key={target ?? machineId ?? 'local'} apiFor={apiFor} target={target} chat={chat} onMetrics={onMetrics} />
+  const support = accountSupport(capabilities?.harnesses?.find((app) => app.id === chat?.harness))
+  const unreported = Boolean(chat?.appAccountId && support.supported && !support.usage)
+  return <UsageButton key={target ?? machineId ?? 'local'} apiFor={apiFor} target={target} chat={chat} unreported={unreported} onMetrics={onMetrics} />
 }
 
 function UsageAccount({ account, now }) {
@@ -45,7 +48,7 @@ function LimitArc({ path, left }) {
   )
 }
 
-function UsageButton({ apiFor, target, chat, onMetrics }) {
+function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
   const phone = usePhoneLayout()
   const id = useId()
   const trigger = useRef(null)
@@ -85,6 +88,7 @@ function UsageButton({ apiFor, target, chat, onMetrics }) {
           onClick={refresh}><ArrowClockwise size={16} /></button>
       </header>
       <div className="usage-list" aria-busy={busy} key={`${opening}:${chat?.id}:${chat?.harness}:${chat?.appAccountId}`}>
+        {unreported && <p className="usage-status"><small>{NO_ACCOUNT_LIMITS}</small></p>}
         {loading ? 'Checking limits…' : failed ? 'Usage unavailable. Try refreshing.' :
           !accounts.length ? 'Connect Codex, Claude Code or Grok to see usage.' :
           accounts.map(account => <UsageAccount key={`${account.app}:${account.id}`} account={account} now={now} />)}

@@ -154,25 +154,15 @@ impl Driver {
             }
         }
         let mut command = Command::new(program);
-        command.envs(
-            self.opts
-                .extra_env
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str())),
-        );
         command
             .args(&prefix)
+            .args(self.opts.account.iter().flat_map(|account| &account.args))
             .args(&args)
             .current_dir(&cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // A key set in the user environment is a sign-in. This process may
-        // have been started before that variable existed, so hand it to
-        // the child when it is missing here.
-        for (name, value) in crate::auth::missing_api_keys() {
-            command.env(name, value);
-        }
+        set_environment(&mut command, &self.opts, crate::auth::missing_api_keys);
         // Windows: no console flash, no Ctrl-C from a shared console; the
         // why lives on openremote_harness::creation_flags.
         #[cfg(windows)]
@@ -255,6 +245,23 @@ impl Driver {
         Err(DriverError::Protocol(
             "grok print mode has no remote approval channel".into(),
         ))
+    }
+}
+
+/// A key set in the user environment is a sign-in. This process may have been
+/// started before that variable existed, so `missing_keys` hands it to the
+/// child. An added account has its own login, and nothing else counts there.
+fn set_environment(
+    command: &mut Command,
+    opts: &SpawnOptions,
+    missing_keys: impl FnOnce() -> Vec<(String, std::ffi::OsString)>,
+) {
+    command.envs(opts.extra_env.iter().map(|(name, value)| (name, value)));
+    match &opts.account {
+        Some(account) => account.apply(command),
+        None => {
+            command.envs(missing_keys());
+        }
     }
 }
 
@@ -400,7 +407,8 @@ fn remove_turn_files(prompt_file: &std::path::Path) {
 fn agent_definition(opts: &SpawnOptions) -> Option<String> {
     let hook = opts.tool_hook.as_ref()?;
     let named = std::env::var("GROK_AGENT").ok();
-    let agent = match config::home() {
+    let home = opts.account_home().map(std::path::Path::to_path_buf);
+    let agent = match home.or_else(config::home) {
         Some(home) => config::default_agent(&home, &opts.cwd, named.as_deref()),
         None => DefaultAgent::Grok,
     };
@@ -829,6 +837,29 @@ mod tests {
             permission_mode: mode.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_key_in_the_environment_is_for_the_persons_own_login_only() {
+        let mut opts = opts(None, None);
+        opts.extra_env = vec![("XAI_API_KEY".into(), "made-up".into())];
+        let key = |opts: &SpawnOptions| {
+            let mut command = Command::new("grok");
+            set_environment(&mut command, opts, || {
+                vec![("XAI_API_KEY".into(), "also-made-up".into())]
+            });
+            command
+                .as_std()
+                .get_envs()
+                .find(|(name, _)| *name == "XAI_API_KEY")
+                .map(|(_, value)| value.is_some())
+        };
+        assert_eq!(key(&opts), Some(true));
+        opts.account = Some(openremote_harness::AccountLaunch {
+            remove_env: vec!["XAI_API_KEY".into()],
+            ..Default::default()
+        });
+        assert_eq!(key(&opts), Some(false));
     }
 
     #[test]

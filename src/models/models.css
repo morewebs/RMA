@@ -42,58 +42,36 @@
 .mdl-card {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: rgb(var(--ink-rgb) / 2.5%);
+  background: var(--surface-card);
 }
 
 .mdl-card > * + * {
   border-top: 1px solid var(--line);
+  border-image: var(--row-rule, none);
 }
 
-/* The tab says Models, and each part below has its own name. */
-#stg-models > .stg-head {
+/* One source has its own name for a title, under the way back. */
+:is(#stg-models, #stg-voice):has(.mdl-one) > .stg-head {
   position: absolute;
-  float: none;
   width: 1px;
   height: 1px;
   margin: 0;
-  padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
 }
 
-/* With room for it Settings sets names beside their cards (settings.css), and
-   so does this page. Its own parts do that, not the one section around them. */
-.settings--roomy #stg-models {
-  padding-inline-start: 0;
+/* Headings follow the page's own title here, not a card. */
+#stg-models:not(:has(.mdl-one)) > .stg-head {
+  margin-bottom: 32px;
 }
 
-.settings--roomy #stg-models > :not(.stg-head, .dv-apps),
-.settings--roomy .dv-apps--embedded:has(> .mdl-panel) > .dv-apps-head,
-.settings--roomy .mdl-page > :is(.mdl-loading, .mdl-notice, .mdl-line-error),
-.settings--roomy .mdl-one-acts {
-  margin-inline-start: 252px;
+.settings .mdl-page {
+  gap: 40px;
 }
 
-.settings--roomy .mdl-page {
-  gap: 44px;
-}
-
-.settings--roomy :is(.mdl-page > section, .mdl-block) {
-  display: grid;
-  grid-template-columns: 212px minmax(0, 1fr);
-  column-gap: 40px;
-}
-
-.settings--roomy :is(.mdl-page > section, .mdl-block) > :not(.mdl-side) {
-  grid-column: 2;
-}
-
-.settings--roomy .mdl-side {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  margin: 0;
-  padding-block: 12px;
+.settings .mdl-one-head h3 {
+  font: 600 24px/32px var(--font-sans);
+  letter-spacing: -0.02em;
 }
 
 .dv-apps-head > .mdl-back {
@@ -104,7 +82,7 @@
 .mdl-connect h3 {
   margin: 0;
   color: var(--text-1);
-  font: 650 var(--type-section) var(--font-sans);
+  font: 600 var(--type-section) var(--font-sans);
 }
 
 .mdl-quiet {
@@ -128,6 +106,16 @@
   margin-top: 14px;
 }
 
+.mdl-none.mdl-card {
+  margin: 0;
+  padding: 16px;
+}
+
+/* The machine's name sits in the sentence, not on a row of its own. */
+.mdl-none.mdl-card > * + * {
+  border: 0;
+}
+
 /* ---- what was added ---- */
 
 .mdl-page > section:focus {
@@ -145,8 +133,8 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 48px;
-  padding: 6px 16px;
+  min-height: 52px;
+  padding: 8px 16px;
   border: 0;
   border-radius: calc(var(--radius-panel) - 1px);
   background: transparent;
@@ -181,7 +169,7 @@
 .mdl-item-name strong {
   flex: 0 1 auto;
   color: var(--text-1);
-  font-weight: 550;
+  font: 500 var(--type-label) var(--font-sans);
 }
 
 .mdl-item-name small {
@@ -210,7 +198,7 @@
 
 .mdl-one {
   display: grid;
-  gap: 22px;
+  gap: 32px;
 }
 
 .mdl-back-link {
@@ -219,7 +207,7 @@
   justify-self: start;
   gap: 6px;
   min-height: 28px;
-  margin-bottom: -10px;
+  margin-bottom: -24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -310,8 +298,8 @@
 .mdl-block h4,
 .mdl-block h5 {
   margin: 0;
-  color: var(--text-2);
-  font: 600 var(--type-ui) var(--font-sans);
+  color: var(--text-1);
+  font: 600 var(--type-section) var(--font-sans);
 }
 
 .mdl-block h5 {
@@ -352,9 +340,14 @@
   padding-inline: 16px;
 }
 
+/* Room for two lines, so a test's answer moves no row below it. */
 .mdl-models li {
-  min-height: 34px;
-  padding-block: 2px;
+  min-height: 46px;
+  padding-block: 4px;
+}
+
+.mdl-models li + li {
+  border-top: 1px solid var(--line);
 }
 
 .mdl-app-name {
@@ -403,43 +396,64 @@
 }
 
 .mdl-model-name {
+  display: grid;
   flex: 1;
   min-width: 0;
   color: var(--text-1);
-  font: 400 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-ui) var(--font-sans);
   overflow-wrap: anywhere;
 }
 
-/* The name comes first: long facts wrap beside it. */
-.mdl-model-facts {
-  flex: 0 1 auto;
-  max-width: 55%;
-  text-align: right;
+.mdl-model-name small {
   color: var(--text-3);
   font: 400 var(--type-caption) var(--font-sans);
 }
 
-.mdl-sort {
-  margin: 6px 0 0 -6px;
-}
-
-.mdl-type {
+.mdl-model-result {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 5px;
-  min-height: 28px;
-  padding: 0 8px;
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.mdl-model-result[data-state='failed'] {
+  color: var(--attention);
+}
+
+.mdl-model-result[data-state='ok'] > svg {
+  color: var(--green);
+}
+
+/* One on every row, so it is quiet until the row is in hand. */
+.settings .mdl-model-test {
+  flex: none;
+  min-height: var(--control-compact);
+  border-color: transparent;
+}
+
+.mdl-refresh {
+  margin: 6px 0 0 -6px;
+}
+
+.mdl-model-more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: -4px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-3);
-  font: 400 var(--type-caption) var(--font-sans);
   cursor: pointer;
 }
 
-.mdl-type:hover,
-.mdl-type[aria-expanded='true'] {
+.mdl-model-more:hover,
+.mdl-model-more[aria-expanded='true'] {
   background: var(--surface-hover);
   color: var(--text-1);
 }
@@ -520,7 +534,7 @@
 
 .mdl-default {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
   align-items: center;
   gap: 16px;
   min-height: 52px;
@@ -533,7 +547,7 @@
   gap: 12px;
   min-width: 0;
   color: var(--text-1);
-  font: 500 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-label) var(--font-sans);
 }
 
 .mdl-default-name {
@@ -853,7 +867,6 @@
     margin-left: 0;
   }
 
-  .mdl-type,
   .mdl-back-link,
   .mdl-default-value.dv-select,
   .mdl-page .dv-act,
@@ -869,6 +882,11 @@
   }
 
   .mdl-search {
+    height: var(--control-touch);
+  }
+
+  .mdl-model-more {
+    width: 36px;
     height: var(--control-touch);
   }
 }

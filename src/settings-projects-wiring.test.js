@@ -8,11 +8,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 
-const source = readFileSync(new URL('./SettingsView.jsx', import.meta.url), 'utf8')
+const source = readFileSync(new URL('./settings-pages/Projects.jsx', import.meta.url), 'utf8')
 
 test('the project chip arms the row instead of removing it', () => {
   assert.ok(
-    source.includes("from './row-confirm.js'"),
+    source.includes("from '../row-confirm.js'"),
     'the settings row uses the shared armed-row rules',
   )
   assert.ok(

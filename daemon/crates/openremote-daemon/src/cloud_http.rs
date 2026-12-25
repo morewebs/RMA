@@ -516,6 +516,16 @@ fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+/// The chat a fork on another device made, from that device's answer.
+fn forked_chat(method: &Method, rest: &str, body: &[u8]) -> Option<openremote_core::SessionId> {
+    let of = rest.strip_prefix("sessions/")?.strip_suffix("/fork")?;
+    if method != Method::POST || of.contains('/') {
+        return None;
+    }
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    openremote_core::SessionId::parse(answer["session"]["id"].as_str()?)
+}
+
 /// The console's request to another device, carried over the mesh and
 /// answered by that device's own API (through its gate).
 pub async fn passthrough(
@@ -553,6 +563,13 @@ pub async fn passthrough(
         .await
     {
         Ok(response) => {
+            // A fork is a new chat there. Copied here before the answer, as a
+            // new chat is, so it opens, streams and takes changes at once.
+            if response.status == 201 {
+                if let Some(id) = forked_chat(&method, &rest, &response.body) {
+                    crate::sync::pull(&app, device, id, device).await;
+                }
+            }
             let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::BAD_GATEWAY);
             let content_type = response
                 .content_type
@@ -617,6 +634,20 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
     }
 }
 
+/// What a machine whose RMA does not know of App accounts yet comes to.
+const UPDATE_FOR_ACCOUNTS: &str = "Update OpenRemote on that machine to use an App account.";
+
+/// Whether the machine answered that it has no such route. One that has it
+/// says in JSON what else is wrong, and that is for the person to read.
+fn lacks_route(response: &openremote_cloud::rpc::Response) -> bool {
+    match serde_json::from_slice::<Value>(&response.body) {
+        Err(_) => matches!(response.status, 404 | 405),
+        // An older one took `/sessions/with-app-account` for a chat's own
+        // address, which it does not open to other devices.
+        Ok(said) => response.status == 403 && said["error"] == crate::http::NOT_FOR_PEERS,
+    }
+}
+
 /// A new chat on another of the user's devices: created there (it runs
 /// there), then copied here so it opens at once.
 pub async fn create_remote(
@@ -649,11 +680,8 @@ pub async fn create_remote(
         .request(device, request, std::time::Duration::from_secs(90))
         .await;
     if let Ok(response) = &result {
-        if managed && matches!(response.status, 403 | 404) {
-            return json_error(
-                StatusCode::CONFLICT,
-                "Update OpenRemote on that machine to use an App account.",
-            );
+        if managed && lacks_route(response) {
+            return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
         }
         if response.status == 201 {
             let created: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
@@ -683,6 +711,8 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/workspace",
     "/sessions/{id}/app",
     "/sessions/{id}/next-app",
+    "/sessions/{id}/app/with-app-account",
+    "/sessions/{id}/next-app/with-app-account",
     "/decisions/{id}/answer",
 ];
 
@@ -734,13 +764,24 @@ pub async fn forward_remote(
     let Ok(body) = axum::body::to_bytes(body, openremote_cloud::rpc::MAX_REQUEST).await else {
         return json_error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
     };
+    let on_account = path.ends_with("/with-app-account");
+    let names_account = matches!(path, "/sessions/{id}/app" | "/sessions/{id}/next-app")
+        && serde_json::from_slice::<Value>(&body).is_ok_and(|body| {
+            body["app_account_id"]
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty())
+        });
     let forwarded = openremote_cloud::rpc::Request {
         method: "POST".into(),
-        path: parts
-            .uri
-            .path_and_query()
-            .map(|p| p.as_str().to_string())
-            .unwrap_or_default(),
+        path: if names_account {
+            format!("{}/with-app-account", parts.uri.path())
+        } else {
+            parts
+                .uri
+                .path_and_query()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_default()
+        },
         content_type: parts
             .headers
             .get(header::CONTENT_TYPE)
@@ -748,10 +789,13 @@ pub async fn forward_remote(
             .map(str::to_string),
         body: body.to_vec(),
     };
-    mesh_response(
-        mesh.request(executor, forwarded, std::time::Duration::from_secs(30))
-            .await,
-    )
+    let result = mesh
+        .request(executor, forwarded, std::time::Duration::from_secs(30))
+        .await;
+    if (on_account || names_account) && result.as_ref().is_ok_and(lacks_route) {
+        return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
+    }
+    mesh_response(result)
 }
 
 /// A one-time install command that adds a machine (Linux for now) to the
@@ -787,8 +831,56 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{page, team_route_allowed};
+    use super::{forked_chat, lacks_route, page, team_route_allowed};
     use axum::http::{Method, StatusCode};
+    use openremote_cloud::rpc::Response;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_machine_without_the_route_is_told_to_update() {
+        let bare = |status| Response {
+            status,
+            content_type: None,
+            body: Vec::new(),
+        };
+        let said = |status, error: &str| Response::json(status, &json!({ "error": error }));
+        for older in [
+            bare(404),
+            bare(405),
+            said(403, "not available to your other devices"),
+        ] {
+            assert!(lacks_route(&older), "{older:?}");
+        }
+        for answer in [
+            bare(200),
+            bare(500),
+            said(403, "this computer has not consented to remote control"),
+            said(404, "no such chat"),
+            said(409, "That App account is not on this machine."),
+        ] {
+            assert!(!lacks_route(&answer), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_fork_made_on_another_device_is_known_from_its_answer() {
+        let id = openremote_core::SessionId::new();
+        let answer = json!({ "session": { "id": id } }).to_string();
+        let found =
+            |method: Method, rest: &str, body: &str| forked_chat(&method, rest, body.as_bytes());
+        assert_eq!(
+            found(Method::POST, "sessions/a-chat/fork", &answer),
+            Some(id)
+        );
+        assert_eq!(found(Method::GET, "sessions/a-chat/fork", &answer), None);
+        assert_eq!(
+            found(Method::POST, "sessions/a-chat/prompts", &answer),
+            None
+        );
+        assert_eq!(found(Method::POST, "sessions/a/b/fork", &answer), None);
+        assert_eq!(found(Method::POST, "sessions/a-chat/fork", "{}"), None);
+        assert_eq!(found(Method::POST, "sessions/a-chat/fork", "no"), None);
+    }
 
     #[test]
     fn teams_reach_only_their_closed_set_of_routes() {

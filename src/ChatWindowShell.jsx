@@ -101,6 +101,7 @@ export default function ChatWindowShell({ initialChatId }) {
   const [everConnected, setEverConnected] = useState(false)
   const popoutActionsRef = useRef(null)
   const [teamSlot, setTeamSlot] = useState(null)
+  const [accountName, setAccountName] = useState(null)
 
   useEffect(() => {
     if (connection.state === 'connected') setEverConnected(true)
@@ -411,7 +412,7 @@ export default function ChatWindowShell({ initialChatId }) {
   const waitingForChat = !chat && !sessionsAnswered && connection.state !== 'error'
   const folderHint = chat?.workspace ? folderName(chat.workspace) : null
   const branchHint = popoutActionsRef.current?.gitPlace?.branch ?? null
-  const metaHint = [folderHint, branchHint].filter(Boolean).join(' · ')
+  const metaHint = [folderHint, branchHint, accountName].filter(Boolean).join(' · ')
 
   return (
     <PhoneLayoutContext.Provider value={false}>
@@ -544,6 +545,7 @@ export default function ChatWindowShell({ initialChatId }) {
                   onSideChatOpenChange={setSideChatOpen}
                   popoutActionsRef={popoutActionsRef}
                   teamSlot={teamSlot}
+                  onAccountName={setAccountName}
                   onRename={openRename}
                   onOpenPlugins={() => forwardChatWindowAction('view', { id: 'plugins' }).catch(() => {})}
                 />

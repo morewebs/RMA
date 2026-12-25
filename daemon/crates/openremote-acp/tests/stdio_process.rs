@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use openremote_acp::{AcpHarnessConfig, Driver, DriverEvent, Resolution, SpawnOptions};
 use openremote_core::TurnOutcome;
-use openremote_harness::Prompt;
+use openremote_harness::{AccountLaunch, Prompt};
 use serde_json::{Value, json};
 
 const MOCK_ENV_KEY: &str = "OPENREMOTE_ACP_MOCK_MODE";
@@ -32,9 +32,11 @@ fn main() {
     runtime.block_on(async {
         test_real_stdio_session_lifecycle().await;
         test_handshake_crash_surfaces_stderr_promptly().await;
+        test_an_account_wins_over_every_other_credential().await;
+        test_an_app_the_person_added_refuses_an_account().await;
     });
 
-    println!("stdio_process: 2 passed, 0 failed");
+    println!("stdio_process: 4 passed, 0 failed");
 }
 
 fn write_stdout(value: &Value) {
@@ -52,7 +54,11 @@ fn run_mock_acp_child(mode: &str) {
 
     let argv: Vec<String> = std::env::args().collect();
     let custom_env = std::env::var("OPENREMOTE_ACP_TEST_TOKEN").unwrap_or_default();
-    eprintln!("mock-acp booted args={} token={}", argv.len(), custom_env);
+    let other = std::env::var("OPENREMOTE_ACP_TEST_OTHER").is_ok();
+    eprintln!(
+        "mock-acp booted args={} token={custom_env} other={other}",
+        argv[1..].join(",")
+    );
 
     let stdin = io::stdin().lock();
     let mut active_prompt_id: Option<Value> = None;
@@ -351,4 +357,75 @@ async fn test_handshake_crash_surfaces_stderr_promptly() {
         msg.contains("missing auth token"),
         "expected stderr tail spliced into error, got: {msg}"
     );
+}
+
+/// GitHub Copilot's entry, with this test's own program in its place.
+fn copilot(env: &[(&str, &str)]) -> (AcpHarnessConfig, Resolution) {
+    let mut config = openremote_acp::find_preset("copilot").expect("preset");
+    config.env = env
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let exe = std::env::current_exe().expect("current_exe");
+    (config, Resolution::Executable(exe))
+}
+
+fn on_account(cwd: &std::path::Path) -> SpawnOptions {
+    let secret = openremote_core::EndpointSecret::new("the-accounts".to_string());
+    SpawnOptions {
+        cwd: cwd.to_path_buf(),
+        extra_env: vec![("OPENREMOTE_ACP_TEST_TOKEN".into(), "rmas".into())],
+        account: Some(AccountLaunch {
+            home: cwd.to_path_buf(),
+            args: vec!["--first".into()],
+            secret: Some(("OPENREMOTE_ACP_TEST_TOKEN".into(), secret)),
+            remove_env: vec!["OPENREMOTE_ACP_TEST_OTHER".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+async fn test_an_account_wins_over_every_other_credential() {
+    let (config, resolution) = copilot(&[
+        (MOCK_ENV_KEY, "serve"),
+        ("OPENREMOTE_ACP_TEST_TOKEN", "the-entrys"),
+        ("OPENREMOTE_ACP_TEST_OTHER", "the-entrys"),
+    ]);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (mut driver, mut rx) = Driver::spawn(&config, &resolution, on_account(temp.path()))
+        .await
+        .expect("spawn on an account");
+    let booted = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let DriverEvent::Stderr { line } = rx.recv().await.expect("channel open") {
+                return line;
+            }
+        }
+    })
+    .await
+    .expect("the child says how it was started");
+    assert_eq!(
+        booted.trim(),
+        "mock-acp booted args=--first,--acp token=the-accounts other=false"
+    );
+    driver.shutdown().await.expect("shutdown and reap child");
+}
+
+async fn test_an_app_the_person_added_refuses_an_account() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (known, resolution) = copilot(&[(MOCK_ENV_KEY, "serve")]);
+    let mut other_id = known.clone();
+    other_id.id = "my-agent".to_string();
+    // An ID RMA knows does not make it the App RMA knows.
+    let mut other_program = known;
+    other_program.command = "my-agent".to_string();
+    for config in [other_id, other_program] {
+        let refused = Driver::spawn(&config, &resolution, on_account(temp.path())).await;
+        let Err(error) = refused else {
+            panic!("an account was ignored");
+        };
+        let said = error.to_string();
+        assert!(said.contains("can't use added accounts yet"), "{said}");
+    }
 }

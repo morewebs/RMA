@@ -4,10 +4,25 @@ import test from 'node:test'
 import {
   CANONICAL_PERMISSION_MODES,
   canonicalPermissionId,
+  carriedPermissionWord,
   permissionModeItems,
   permissionModeLabel,
   resolvePermissionWord,
 } from './permission-modes.js'
+
+test('a carried permission is the same mode, in the words of today, and never more', () => {
+  const rows = CANONICAL_PERMISSION_MODES.map((mode) => ({ w: mode.id, l: mode.label }))
+  for (const { id } of CANONICAL_PERMISSION_MODES) assert.equal(carriedPermissionWord(rows, id), id)
+  assert.equal(carriedPermissionWord(rows, 'bypassPermissions'), 'bypass_permissions')
+  assert.equal(carriedPermissionWord(rows, 'default'), 'manual')
+  // These ask nothing and still refuse, so they are not Bypass.
+  assert.equal(carriedPermissionWord(rows, 'never'), null)
+  assert.equal(carriedPermissionWord(rows, 'dontAsk'), null)
+  assert.equal(carriedPermissionWord([{ w: 'never', l: 'Never ask' }], 'never'), 'never')
+  assert.equal(carriedPermissionWord([{ w: 'plan', l: 'Plan', native: true }], 'manual'), null)
+  assert.equal(carriedPermissionWord(rows, null), null)
+  assert.equal(carriedPermissionWord(null, 'plan'), null)
+})
 
 test('Kilo modes keep their native order and do not become approval policies', () => {
   const modes = ['Code', 'Ask', 'Debug', 'Orchestrator', 'Plan']
@@ -161,7 +176,7 @@ test('resolvePermissionWord and permissionModeLabel bridge legacy saved values o
 })
 
 test('all permission pickers translate backend modes through permissionModeItems', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'SettingsView.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     assert.match(src, /permissionModeItems\(/, `${file} translates permission modes`)
   }
