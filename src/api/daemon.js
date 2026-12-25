@@ -103,6 +103,8 @@ const RECEIPT_DELAY_MS = 1000
 // is the wedged daemon the mutation already timed out on, and the person has
 // waited once: a full call budget per ask would double that wait.
 const RECEIPT_TIMEOUT_MS = 3000
+// The App may finish its sign-in before it answers the address it is given.
+const FEED_TIMEOUT_MS = 30000
 
 /// A chat create's answer: the session itself, or, when the daemon answered
 /// a repeated request id from its receipt, the session that receipt keeps.
@@ -1585,7 +1587,7 @@ export class DaemonApi {
     return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/signin/${seg(runId)}/input`, {
       request_id: newRequestId(),
       line,
-    })
+    }, { timeoutMs: FEED_TIMEOUT_MS })
   }
 
   // Only the machine that keeps the key takes one, so this never crosses the relay.
@@ -1615,7 +1617,7 @@ export class DaemonApi {
     return this.call('POST', `/harnesses/${seg(harnessId)}/signin/input`, {
       request_id: newRequestId(),
       text,
-    })
+    }, { timeoutMs: FEED_TIMEOUT_MS })
   }
 
   // Stop a running sign-in relay - the abandoned-browser-flow answer.

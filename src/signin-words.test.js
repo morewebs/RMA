@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addressLabel, addressToOpen, appDeviceCode, asideAbout, readCodexSignIn, readSignInWords } from './signin-words.js'
+import { addressLabel, addressToOpen, appDeviceCode, asideAbout, pasteAsked, readCodexSignIn, readSignInWords, returnsToItsComputer } from './signin-words.js'
 
 // The shape codex prints, shortened: a local server, an authorize address, and
 // an aside for machines without a desktop.
@@ -102,4 +102,25 @@ test('ChatGPT plan handoff only offers its dedicated authorize page', () => {
   ]) {
     assert.equal(readCodexSignIn([rejected], 'chatgpt_plan').address, null)
   }
+})
+
+test('a page that returns to the computer of its App is told from one that ends anywhere', () => {
+  const page = (back) => `https://auth.example.test/authorize?redirect_uri=${encodeURIComponent(back)}`
+  for (const back of ['http://127.0.0.1:49152/auth/callback', 'http://localhost:1455/']) assert.equal(returnsToItsComputer(page(back)), true)
+  for (const address of [page('https://example.test/done'), page('nothing'), 'https://auth.example.test/device', null]) {
+    assert.equal(returnsToItsComputer(address), false)
+  }
+})
+
+test('the address a page ended on is asked for in a browser that is not on the computer of the App', () => {
+  const address = 'https://auth.example.test/authorize'
+  const asked = (words, more) => pasteAsked(words, { address, pastesAddress: true, browserHere: false, codeExpected: true, ...more })
+  assert.equal(asked([address]), 'address')
+  assert.equal(asked([address], { browserHere: true }), null, 'it returns by itself there')
+  assert.equal(asked([], { address: null }), null)
+  const pi = [address, 'If the automatic return does not complete, paste the final redirect URL below.']
+  assert.equal(asked(pi, { browserHere: true }), 'redirect')
+  assert.equal(asked(pi), 'address')
+  assert.equal(asked([address], { pastesAddress: false }), 'code')
+  assert.equal(asked([address], { pastesAddress: false, codeExpected: false }), null)
 })

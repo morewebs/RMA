@@ -20,7 +20,7 @@ export const APP_ACCOUNTS = {
   codex: appAccounts('codex', { models: true, usage: true }),
   grok: appAccounts('own_page', { models: true, usage: true }),
   pi: appAccounts('paste', { models: true }),
-  opencode: appAccounts('page', { models: true }),
+  opencode: appAccounts('paste', { models: true }),
   agy: appAccounts('paste', { identity_checked: false, caution: 'Signing in here may sign you out of your usual Antigravity account.' }),
   kilo: appAccounts('key', {
     identity_checked: false,
@@ -28,6 +28,9 @@ export const APP_ACCOUNTS = {
   }),
   freehand: appAccounts('page', { supported: false, reason: 'Update Freehand to add accounts.' }),
 }
+// Apps whose page returns to a server on their own computer, and where to.
+const WAITS_HERE = new Set(['pi', 'opencode'])
+const ENDS_ON = 'http://127.0.0.1:49152/auth/callback'
 // What an added account of these lists. Codex accounts list the plan's models.
 const ACCOUNT_MODELS = {
   grok: [['grok-4.7', 'Grok 4.7']],
@@ -568,6 +571,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (method === 'browser_oauth') return [authorize('/oauth/authorize', 'localhost')]
     if (method === 'device_code') return ['https://auth.openai.com/codex/device', 'MOCK-1234']
     const open = 'Open this page to sign in: https://signin.example.test/authorize'
+    if (account && WAITS_HERE.has(app)) return [`${open}?redirect_uri=${encodeURIComponent(ENDS_ON)}&state=mock`]
     return account && APP_ACCOUNTS[app].sign_in === 'paste' ? [open, 'Paste the code from that page here.'] : [open]
   }
 
@@ -577,6 +581,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     const ready = Date.now() - run.startedAt >= Math.min(900, signInMs / 4)
     return {
       running: !run.done, ...(run.method ? { method: run.method } : {}), run_id: run.id,
+      ...(run.account && WAITS_HERE.has(run.app) ? { pastes_address: true } : {}),
       // An account's lines go once its run has ended.
       lines: ready && !(run.account && run.done) ? signInLines(run) : [], ...(run.done ? { done: run.done } : {}),
     }
@@ -644,6 +649,9 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (!id && method === 'POST') {
       const label = String(body.label ?? '').trim()
       if (!label) throw new Refusal(400, 'Name this account.')
+      if (list.some((a) => a.label.toLowerCase() === label.toLowerCase())) {
+        throw new Refusal(409, `Another ${APP_NAME.get(app) ?? app} account has this name. Choose a different one.`)
+      }
       const account = { id: randomUUID(), label, status: 'disconnected' }
       list.push(account)
       return done(account)
@@ -687,6 +695,9 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (method === 'POST' && runAction === 'input') {
       if (support.sign_in !== 'paste') throw new Refusal(409, 'This sign-in takes no code.')
       if (!String(body.line ?? '').trim()) throw new Refusal(400, 'Paste the code first.')
+      if (WAITS_HERE.has(app) && !String(body.line).startsWith(`${ENDS_ON}?`)) {
+        throw new Refusal(409, 'Paste the whole address your browser shows after you sign in.')
+      }
       finish(run)
     }
     return runAction === 'stop' && method === 'POST' ? stopRun(run) : runView(run)
