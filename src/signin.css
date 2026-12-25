@@ -31,8 +31,9 @@
 
 .si-modal--codex {
   grid-template-rows: auto minmax(0, 1fr) auto;
-  /* One height for every step, so choosing a method resizes nothing. */
-  height: 424px;
+  /* One height for every step, so choosing a method resizes nothing. It fits
+     the tallest: a link, a code to paste and a two-line hint. */
+  height: 440px;
 }
 
 .si-content {
