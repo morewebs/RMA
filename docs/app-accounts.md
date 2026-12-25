@@ -88,7 +88,9 @@ An App that is not in this table has its existing sign-in only.
   to check. Your Claude Code plugins don't come along. An organization's managed
   settings go before the account's, so RMA can't replace a key set there.
 - **Grok Build.** Two people signed in to the same Grok team count as one
-  account, because the login names the team only.
+  account, because the login names the team only. A project's own
+  `.grok/config.toml` can't name a key or an address: Grok reads only MCP
+  servers, plugins and permissions from it.
 - **Pi Agent** needs 0.99.0 or later. An account uses ChatGPT only. Your other
   providers and their keys stay with the existing sign-in.
 - **Pi and Codex** both wait for their browser sign-in on port 1455, so finish one

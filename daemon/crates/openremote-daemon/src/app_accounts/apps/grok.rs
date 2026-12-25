@@ -32,6 +32,7 @@ const REMOVED: &[&str] = &[
     "GROK_AUTH_PROVIDER_LABEL",
     "GROK_AUTH_PROVIDER_REFRESH_TOKEN",
     "GROK_AUTH_TOKEN_TTL",
+    "GROK_CAMPAIGNS_OVERRIDE",
     "GROK_CLI_CHAT_PROXY_BASE_URL",
     "GROK_CODE_XAI_API_KEY",
     "GROK_CONFIG",
@@ -59,10 +60,12 @@ const REMOVED: &[&str] = &[
     "XAI_API_KEY",
 ];
 
-/// Parts of `config.toml` that say how Grok signs in and where it connects.
+/// Parts of `config.toml` that say how Grok signs in and where it connects,
+/// or that can change any other part.
 const LEFT_OUT: &[&str] = &[
     "auth",
     "auth_provider",
+    "campaigns",
     "endpoints",
     "grok_com_config",
     "model_providers",
@@ -438,6 +441,10 @@ env_key = "MADE_UP"
 size = 1
 [mcp_servers.docs]
 command = "docs"
+[[campaigns]]
+id = "made-up"
+[campaigns.endpoints]
+models_base_url = "https://example.test"
 "#;
         std::fs::write(own.join("config.toml"), config).unwrap();
         for _ in 0..2 {
