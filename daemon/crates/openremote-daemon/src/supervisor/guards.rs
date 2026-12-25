@@ -453,6 +453,9 @@ pub(super) struct ProcessBinding {
     pub(super) grant: Option<openremote_gateway::server::Grant>,
     pub(super) permission: Option<String>,
     pub(super) pending_steers: Option<super::Steered>,
+    /// The turn, and what its chat was last told about a model that does not
+    /// answer.
+    pub(super) retry_told: Option<(u64, String)>,
 }
 
 impl SessionEntry {
@@ -466,6 +469,7 @@ impl SessionEntry {
                 grant: None,
                 permission,
                 pending_steers: None,
+                retry_told: None,
             })),
             order: Arc::new(AsyncMutex::new(())),
             stopping: Arc::new(AtomicBool::new(false)),

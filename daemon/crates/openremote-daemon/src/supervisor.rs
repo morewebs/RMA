@@ -4865,6 +4865,7 @@ impl Supervisor {
             generation,
             permission: session.permission_mode,
             pending_steers: None,
+            retry_told: None,
             plan_generation: new_plan_generation,
             tool_hook,
             grant,
@@ -6177,6 +6178,9 @@ impl Supervisor {
                 let turn = Some(self.current_turn(id));
                 self.emit_all(id, vec![EventPayload::UsageCost { cost_usd, turn }])?;
             }
+            DriverEvent::Retrying { reason, wait_ms } => {
+                self.tell_retry(id, &reason, wait_ms).await?;
+            }
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the
                 // transcript says so where it happened.
@@ -6336,6 +6340,45 @@ impl Supervisor {
                 tail.join(" | ")
             )
         }
+    }
+
+    /// Say that the App waits for its model, so the chat does not just look
+    /// busy. An App tries many times: the same reason is told once a turn, and
+    /// again when the wait gets long.
+    async fn tell_retry(
+        &self,
+        id: &SessionId,
+        reason: &str,
+        wait_ms: Option<u64>,
+    ) -> Result<(), SupervisorError> {
+        let entry = self.entry(id).await?;
+        let minutes = wait_ms.map_or(0, |ms| ms.div_ceil(60_000));
+        let long = wait_ms.is_some_and(|ms| ms >= 60_000);
+        let mut reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if reason.chars().count() > STDERR_LINE_BOUND {
+            reason = reason.chars().take(STDERR_LINE_BOUND).collect();
+            reason.push_str(" ...");
+        }
+        // Attempts and times change with every try, and say nothing new.
+        let same: String = reason.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let told = (self.current_turn(id), format!("{long} {same}"));
+        {
+            let mut process = lock_recovering(&entry.process);
+            if process.retry_told.as_ref() == Some(&told) {
+                return Ok(());
+            }
+            process.retry_told = Some(told);
+        }
+        let app = self.app_of(id);
+        let mut text = format!("{app} got no answer from its model and is trying again: {reason}");
+        if long {
+            if !text.ends_with(['.', '!', '?']) {
+                text.push('.');
+            }
+            text.push_str(&format!(" The next try is in about {minutes} min."));
+        }
+        self.emit_all(id, vec![EventPayload::NoteAdded { text }])?;
+        Ok(())
     }
 
     fn current_turn(&self, id: &SessionId) -> u64 {

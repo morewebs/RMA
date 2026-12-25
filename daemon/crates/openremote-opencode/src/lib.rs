@@ -18,6 +18,7 @@ mod connection;
 pub mod driver;
 pub mod http;
 pub mod listen;
+mod missed;
 mod reader;
 pub mod resolve;
 

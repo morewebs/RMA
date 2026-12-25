@@ -897,6 +897,14 @@ impl Run {
                 self.on_assistant_end(frame)
             }
             "agent_settled" => self.settle(frame.get("aborted") == Some(&json!(true))),
+            "auto_retry_start" => vec![DriverEvent::Retrying {
+                reason: frame
+                    .get("errorMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("no message")
+                    .to_string(),
+                wait_ms: frame.get("delayMs").and_then(Value::as_u64),
+            }],
             "compaction_end" if frame.get("result").is_some_and(|r| !r.is_null()) => {
                 vec![DriverEvent::Compacted]
             }
@@ -1415,6 +1423,16 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn a_call_pi_tries_again_is_told() {
+        let events = Run::default().on_frame(&json!({"type": "auto_retry_start", "attempt": 1,
+            "maxAttempts": 3, "delayMs": 2000, "errorMessage": "529 overloaded"}));
+        assert!(matches!(
+            &events[..],
+            [DriverEvent::Retrying { reason, wait_ms: Some(2000) }] if reason == "529 overloaded"
+        ));
     }
 
     #[test]

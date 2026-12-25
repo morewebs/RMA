@@ -134,6 +134,13 @@ pub enum DriverEvent {
     TurnCost {
         cost_usd: f64,
     },
+    /// The App's model did not answer, and the App tries again by itself.
+    /// `reason` is in its own words; `wait_ms` is how long until it does,
+    /// where it says. Nothing else happens in the chat meanwhile.
+    Retrying {
+        reason: String,
+        wait_ms: Option<u64>,
+    },
     /// The harness compacted the conversation (claude's own
     /// `compact_boundary` marker, codex `thread/compacted`).
     Compacted,

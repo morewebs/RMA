@@ -17,19 +17,21 @@ use crate::driver::{
 };
 use crate::http::HttpClient;
 use crate::listen::Wire;
+use crate::missed::Told;
 
 /// How far up a session's parents are followed. Subagents nest a few deep.
 const MAX_DEPTH: usize = 16;
 
 pub(crate) struct EventReader {
-    wire: Wire,
-    session_id: String,
-    client: HttpClient,
-    turn_open: Arc<AtomicBool>,
-    usage: Arc<Mutex<TurnUsage>>,
+    pub(crate) wire: Wire,
+    pub(crate) session_id: String,
+    pub(crate) client: HttpClient,
+    pub(crate) turn_open: Arc<AtomicBool>,
+    pub(crate) usage: Arc<Mutex<TurnUsage>>,
     tool_names: Mutex<HashMap<String, String>>,
     /// The subagents' sessions, and what each still waits to be answered.
-    subagents: HashMap<String, HashSet<String>>,
+    pub(crate) subagents: HashMap<String, HashSet<String>>,
+    pub(crate) told: Told,
 }
 
 impl EventReader {
@@ -48,11 +50,17 @@ impl EventReader {
             usage,
             tool_names: Mutex::default(),
             subagents: HashMap::new(),
+            told: Told::default(),
         }
     }
 
     pub(crate) async fn read(&mut self, event: Value) -> Vec<DriverEvent> {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        // The first word on a new connection. What happened between two
+        // connections is in no stream.
+        if kind == "server.connected" {
+            return self.catch_up().await;
+        }
         let Some(properties) = payload(&event) else {
             return Vec::new();
         };
@@ -67,6 +75,28 @@ impl EventReader {
             let session = session.to_string();
             return self.read_other(kind, &session, &event).await;
         }
+        let (turn, started) = {
+            let usage = self.usage.lock().expect("turn usage");
+            (usage.turns, usage.started)
+        };
+        // The end of a turn that was read back already, when the next one has
+        // begun since.
+        if kind.starts_with("session.execution.")
+            && event
+                .get("created")
+                .and_then(Value::as_i64)
+                .is_some_and(|created| created < started)
+        {
+            return Vec::new();
+        }
+        if !self.told.heard(turn, kind, properties) {
+            return Vec::new();
+        }
+        self.own(event)
+    }
+
+    /// An event of the chat's own session, as the driver tells it.
+    pub(crate) fn own(&mut self, event: Value) -> Vec<DriverEvent> {
         remember_tool(&self.tool_names, &event);
         let event = with_remembered_tool(&self.tool_names, event);
         let mapped = map_wire_events(self.wire, &event, &self.session_id);
@@ -84,7 +114,12 @@ impl EventReader {
     }
 
     /// An event of a session that is not the chat's own.
-    async fn read_other(&mut self, kind: &str, session: &str, event: &Value) -> Vec<DriverEvent> {
+    pub(crate) async fn read_other(
+        &mut self,
+        kind: &str,
+        session: &str,
+        event: &Value,
+    ) -> Vec<DriverEvent> {
         // Its execution is over, however it ended: OpenCode drops what was
         // still asked without a word.
         if kind.starts_with("session.execution.") && kind != "session.execution.started"
@@ -113,7 +148,10 @@ impl EventReader {
             .into_iter()
             .filter_map(|mut ev| match &mut ev {
                 DriverEvent::ApprovalRequested { approval } => {
-                    open.insert(approval.harness_ref.clone());
+                    // Read back already, and now told by its own event.
+                    if !open.insert(approval.harness_ref.clone()) {
+                        return None;
+                    }
                     // It can still be waiting when the chat's own turn ends.
                     approval.request["openremote_from_subagent"] = Value::Bool(true);
                     Some(ev)
@@ -121,6 +159,8 @@ impl EventReader {
                 DriverEvent::DecisionClosed { harness_ref } => {
                     open.remove(harness_ref).then_some(ev)
                 }
+                // The chat waits for the subagent, and so for this.
+                DriverEvent::Retrying { .. } => Some(ev),
                 _ => None,
             })
             .collect()
@@ -147,7 +187,7 @@ impl EventReader {
     /// Whether a session works for this chat. One whose start was not heard
     /// (an agent can go on with a subagent of before a restart, and events
     /// are missed while the stream is redialled) is asked for its parents.
-    async fn is_subagent(&mut self, session: &str) -> bool {
+    pub(crate) async fn is_subagent(&mut self, session: &str) -> bool {
         let mut line = Vec::new();
         let mut at = session.to_string();
         while at != self.session_id && !self.subagents.contains_key(&at) {
@@ -197,6 +237,9 @@ pub(crate) struct TurnUsage {
     steps: Vec<(Option<String>, Spent)>,
     /// The steps of the turn before, which can still be repeated late.
     settled: HashSet<String>,
+    /// When the turn began, and how many there were.
+    pub(crate) started: i64,
+    pub(crate) turns: u64,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -212,6 +255,8 @@ impl TurnUsage {
             .into_iter()
             .filter_map(|(id, _)| id)
             .collect();
+        self.started = openremote_core::now_ms();
+        self.turns += 1;
     }
 
     fn total(&self) -> Spent {

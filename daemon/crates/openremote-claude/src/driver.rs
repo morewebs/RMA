@@ -1277,6 +1277,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 context.compacted();
                 Some(DriverEvent::Compacted)
             }
+            Frame::Retry { reason, wait_ms } => Some(DriverEvent::Retrying { reason, wait_ms }),
             Frame::Result {
                 subtype,
                 terminal_reason,

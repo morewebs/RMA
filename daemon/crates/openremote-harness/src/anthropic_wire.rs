@@ -62,12 +62,35 @@ pub enum Frame {
     /// `system` with `subtype: "compact_boundary"` - the conversation was
     /// compacted here (the SDK's own marker).
     CompactBoundary,
+    /// `system` with `subtype: "api_retry"` - a call to the model failed and
+    /// the CLI waits before the next one.
+    Retry {
+        reason: String,
+        wait_ms: Option<u64>,
+    },
     /// CLI → host control request, e.g. `can_use_tool`.
     ControlRequest { request_id: String, request: Value },
     /// host ↔ CLI control response (ours out; theirs in for interrupts).
     ControlResponse { response: Value },
     /// Something else (`keep_alive`, hidden lifecycle frames, future types).
     Other { kind: String, raw: Value },
+}
+
+/// Why a model call is tried again: the CLI's word for it (`rate_limit`,
+/// `overloaded`) and the HTTP status it got.
+fn retry_reason(raw: &Value) -> String {
+    let word = raw
+        .get("error")
+        .and_then(|e| e.as_str())
+        .filter(|word| !word.is_empty() && *word != "unknown")
+        .map(|word| word.replace('_', " "));
+    let status = raw.get("error_status").and_then(|s| s.as_u64());
+    match (word, status) {
+        (Some(word), Some(status)) => format!("{word} (HTTP {status})"),
+        (Some(word), None) => word,
+        (None, Some(status)) => format!("HTTP {status}"),
+        (None, None) => "no connection".into(),
+    }
 }
 
 /// Content block helpers shared by assistant/user frames.
@@ -215,6 +238,13 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                     .unwrap_or_default(),
             }),
             Some("compact_boundary") => Some(Frame::CompactBoundary),
+            Some("api_retry") => Some(Frame::Retry {
+                reason: retry_reason(&raw),
+                wait_ms: raw
+                    .get("retry_delay_ms")
+                    .and_then(|ms| ms.as_f64())
+                    .map(|ms| ms as u64),
+            }),
             _ => Some(Frame::Other { kind, raw }),
         },
         "assistant" => Some(Frame::Assistant {
@@ -541,6 +571,16 @@ mod tests {
         ));
         let boundary = parse_frame(r#"{"type":"system","subtype":"compact_boundary"}"#).unwrap();
         assert_eq!(boundary, Frame::CompactBoundary);
+        let retry = parse_frame(
+            r#"{"type":"system","subtype":"api_retry","attempt":3,"max_retries":10,"retry_delay_ms":4200.5,"error_status":429,"error":"rate_limit"}"#,
+        );
+        assert_eq!(
+            retry.unwrap(),
+            Frame::Retry {
+                reason: "rate limit (HTTP 429)".into(),
+                wait_ms: Some(4200),
+            }
+        );
         let delta = parse_frame(
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}"#,
         )

@@ -1853,7 +1853,9 @@ fn chat_event(
                 .and_then(Value::as_str)
                 .unwrap_or("failed")
                 .to_string();
-            let is_error = params.pointer("/turn/error").is_some();
+            let is_error = params
+                .pointer("/turn/error")
+                .is_some_and(|error| !error.is_null());
             let error_message = if managed_account {
                 is_error.then(|| {
                     "Codex reported a turn error. Check the account on this machine.".into()
@@ -1872,6 +1874,18 @@ fn chat_event(
                 coarse: coarse_outcome(&status),
                 is_error,
                 error_message,
+            })
+        }
+        // The stream to the model broke and Codex dials again. An error it
+        // gives up on comes with the end of the turn.
+        "error" if params.get("willRetry") == Some(&json!(true)) => {
+            let said = params.pointer("/error/message").and_then(Value::as_str);
+            Some(DriverEvent::Retrying {
+                reason: match said {
+                    Some(said) if !managed_account => said.to_string(),
+                    _ => "no connection to the model".into(),
+                },
+                wait_ms: None,
             })
         }
         "item/agentMessage/delta" => {
@@ -2304,6 +2318,39 @@ mod tests {
 
     fn turn_of(chat: &ChatState) -> Option<String> {
         chat.active_turn.lock().unwrap().id.clone()
+    }
+
+    #[test]
+    fn an_error_codex_tries_again_after_is_told_and_ends_nothing() {
+        let chat = running_chat();
+        let error = |again: bool| {
+            json!({"threadId": "main", "turnId": "t1", "willRetry": again, "error":
+                {"message": "Reconnecting... 1/5", "codexErrorInfo": null, "additionalDetails": null}})
+        };
+        assert!(matches!(
+            tell(&chat, "error", error(true)),
+            Some(DriverEvent::Retrying { reason, .. }) if reason == "Reconnecting... 1/5"
+        ));
+        assert!(turn_of(&chat).is_some());
+        assert!(tell(&chat, "error", error(false)).is_none());
+    }
+
+    #[test]
+    fn a_turn_that_ended_well_is_no_error() {
+        let chat = running_chat();
+        let end = tell(
+            &chat,
+            "turn/completed",
+            json!({"threadId": "main", "turn": {"id": "t1", "status": "completed", "error": null}}),
+        );
+        assert!(matches!(
+            end,
+            Some(DriverEvent::TurnCompleted {
+                is_error: false,
+                error_message: None,
+                ..
+            })
+        ));
     }
 
     #[test]
