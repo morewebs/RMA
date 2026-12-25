@@ -174,6 +174,48 @@ export function parseSseFrame(lines) {
   }
 }
 
+// Reads one chat's frames: hands each event on and keeps the place to resume
+// from. A garbage `after` is deliberately no place: one clean full replay
+// rather than a resume that can never find its position.
+export function chatFrames(id, after, onEvent) {
+  let cursor = parseCursor(after)
+  let skipped = 0
+  return {
+    cursor: () => cursor,
+    read: (text) => {
+      const parsed = parseSseFrame(text)
+      if (!parsed) return
+      if (parsed.event) {
+        // A read frame ends the run of skips: the next unreadable frame
+        // is a new hole and gets its own note.
+        skipped = 0
+        // The event's own seq when it carries a sane one; the frame's
+        // id line otherwise. Either way the cursor only moves
+        // forward to a real position.
+        cursor = parseCursor(parsed.event.seq) ?? parsed.seq ?? cursor
+        onEvent(parsed.event)
+        return
+      }
+      if (parsed.malformed) {
+        // A frame the console cannot read is skipped, not fatal: its
+        // seq arrived with the frame, so the cursor still moves past
+        // it and a reconnect never replays into the same bad line
+        // forever.
+        skipped += 1
+        if (skipped === 1 || skipped === 10) {
+          console.error(`RMA: skipped ${skipped} unreadable event frames in session ${id}`)
+        }
+        // The transcript hears about the hole once per run: the reducer
+        // turns this into one note, so the gap is visible instead of
+        // silent.
+        if (skipped === 1) onEvent({ type: 'stream_gap' })
+        cursor = parsed.seq ?? cursor
+      }
+      // An id with no data behind it is not a frame: the cursor stays.
+    },
+  }
+}
+
 // Whether a stream close means the session itself is gone: the daemon
 // answered 404 ("no such session"), a chat deleted here or on another
 // device. No retry can outlive that - every other close (a dropped
@@ -1667,12 +1709,22 @@ export class DaemonApi {
   // data must not claim that seq, or the resume steps over an event the
   // console never folded and it is lost for good. Returns a stop function.
   events(id, { after = null, onEvent, onOpen, onClose, idleMs = STREAM_IDLE_MS }) {
+    const reader = chatFrames(id, after, onEvent)
+    const query = reader.cursor() == null ? '' : `?after=${reader.cursor()}`
+    return this.follow(`/sessions/${seg(id)}/events${query}`, {
+      idleMs,
+      onOpen,
+      onFrame: reader.read,
+      onEnd: (...err) => onClose?.(reader.cursor(), ...err),
+    })
+  }
+
+  // One SSE request, read until it ends: `onFrame` gets the lines of every
+  // finished frame, `onEnd` the error that ended the stream, if one did. The
+  // returned function stops it, and then `onEnd` is not called.
+  follow(path, { onOpen, onFrame, onEnd, idleMs = STREAM_IDLE_MS }) {
     const controller = new AbortController()
     const run = async () => {
-      // A garbage cursor is deliberately absent: one clean full replay
-      // rather than a resume that can never find its position.
-      let cursor = parseCursor(after)
-      let skipped = 0
       // The watchdog. Every chunk restarts it and nothing else does: silence
       // past the deadline is a half-open socket, and waiting on a body that
       // will never speak again is the frozen chat. The wait is raced here
@@ -1701,11 +1753,10 @@ export class DaemonApi {
       }
       let reader = null
       try {
-        const query = cursor == null ? '' : `?after=${cursor}`
         // No limit on the whole request: its lifetime is the stream itself
         // (the stop handle and the poll decide when it ends). The first
         // answer has the same limit as every later word.
-        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}/sessions/${seg(id)}/events${query}`, {
+        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}${path}`, {
           headers: { Authorization: `Bearer ${this.token}` },
           signal: controller.signal,
         }))
@@ -1726,37 +1777,6 @@ export class DaemonApi {
         // half written - which is why a frame still open when the stream
         // dies is dropped rather than parsed.
         let frame = ''
-        const fold = (text) => {
-          const parsed = parseSseFrame(text)
-          if (!parsed) return
-          if (parsed.event) {
-            // A read frame ends the run of skips: the next unreadable frame
-            // is a new hole and gets its own note.
-            skipped = 0
-            // The event's own seq when it carries a sane one; the frame's
-            // id line otherwise. Either way the cursor only moves
-            // forward to a real position.
-            cursor = parseCursor(parsed.event.seq) ?? parsed.seq ?? cursor
-            onEvent(parsed.event)
-            return
-          }
-          if (parsed.malformed) {
-            // A frame the console cannot read is skipped, not fatal: its
-            // seq arrived with the frame, so the cursor still moves past
-            // it and a reconnect never replays into the same bad line
-            // forever.
-            skipped += 1
-            if (skipped === 1 || skipped === 10) {
-              console.error(`RMA: skipped ${skipped} unreadable event frames in session ${id}`)
-            }
-            // The transcript hears about the hole once per run: the reducer
-            // turns this into one note, so the gap is visible instead of
-            // silent.
-            if (skipped === 1) onEvent({ type: 'stream_gap' })
-            cursor = parsed.seq ?? cursor
-          }
-          // An id with no data behind it is not a frame: the cursor stays.
-        }
         while (true) {
           const { done, value } = await orQuiet(reader.read())
           if (done) break
@@ -1766,27 +1786,25 @@ export class DaemonApi {
             const line = buffer.slice(0, index).replace(/\r$/, '')
             buffer = buffer.slice(index + 1)
             if (line === '') {
-              fold(frame)
+              onFrame(frame)
               frame = ''
             } else {
               frame += (frame ? '\n' : '') + line
             }
           }
         }
-        onClose?.(cursor)
+        onEnd?.()
       } catch (err) {
         if (idleError || err?.idle) {
           // The watchdog's own close: the caller must see it, or the chat
           // never re-dials and never says anything again. Whichever error
           // won the race, the idle one is the reason.
           reader?.cancel?.().catch(() => {})
-          onClose?.(cursor, idleError ?? err)
+          onEnd?.(idleError ?? err)
         } else if (err?.name !== 'AbortError') {
-          // Anything that is not this handle's stop reports the last
-          // cursor, and the error itself rides along as the second
-          // argument so the caller can stop retrying when the session is
-          // gone.
-          onClose?.(cursor, err)
+          // Anything that is not this handle's stop reports its error, so
+          // the caller can stop retrying when the session is gone.
+          onEnd?.(err)
         }
       } finally {
         clearTimeout(quiet)

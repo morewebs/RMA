@@ -1025,6 +1025,36 @@ pub fn event_stream(
     event_stream_every(app, session_id, after, SSE_KEEP_ALIVE)
 }
 
+/// The SSE streams of several chats as one (`GET /chat-events`): what
+/// [`event_stream`] sends for each, with the chat's id as the frame's event
+/// name. A browser opens six connections to a daemon and no more, and a stream
+/// keeps one for good: four chats side by side left none to send with.
+pub fn chats_stream(
+    app: &Arc<App>,
+    chats: Vec<(SessionId, Option<u64>)>,
+) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
+    use futures_util::StreamExt as _;
+    let streams = chats.into_iter().map(|(id, after)| {
+        let named = move |frame: Vec<u8>| {
+            // A keep-alive comment is for the connection, not for a chat.
+            if frame.starts_with(b":") {
+                return frame;
+            }
+            let mut named = format!("event: {id}\n").into_bytes();
+            named.extend(frame);
+            named
+        };
+        if app.supervisor.session(&id).is_err() {
+            let gone = named(b"data: {\"type\":\"stream_gone\"}\n\n".to_vec());
+            return futures_util::stream::once(async move { Ok(gone) }).boxed();
+        }
+        event_stream(Arc::clone(app), id, after)
+            .map(move |frame| frame.map(&named))
+            .boxed()
+    });
+    futures_util::stream::select_all(streams)
+}
+
 /// How often a stream writes a keep-alive comment. The console takes two
 /// missed ones and a margin (35 s) for a dead socket and re-dials.
 const SSE_KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -1757,6 +1787,37 @@ mod tests {
         assert!(next_frame(&mut stream).await.contains("session.created"));
         write_note(&app, id, "note-untold");
         assert!(next_frame(&mut stream).await.contains("note-untold"));
+        drop(stream);
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn one_stream_carries_several_chats_and_says_which_is_gone() {
+        let (app, dir, id) = app_with_notes(&["note-one", "note-two"]).await;
+        let gone = SessionId::new();
+        let mut stream = Box::pin(chats_stream(&app, vec![(id, Some(0)), (gone, None)]));
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            frames.push(next_frame(&mut stream).await);
+        }
+        let of = |id: SessionId| {
+            let name = format!("event: {id}\n");
+            frames
+                .iter()
+                .filter(|frame| frame.starts_with(&name))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        // Each chat goes on from its own place.
+        let told = of(id);
+        assert_eq!(told.len(), 2, "{frames:?}");
+        assert!(told[0].contains("note-one") && told[1].contains("note-two"));
+        assert!(of(gone)[0].contains("stream_gone"), "{frames:?}");
+        // And the chat that is there goes on live.
+        let more = write_note(&app, id, "note-three");
+        announce(&app, &more);
+        assert!(next_frame(&mut stream).await.contains("note-three"));
         drop(stream);
         drop(app);
         let _ = std::fs::remove_dir_all(dir);

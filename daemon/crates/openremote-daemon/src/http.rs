@@ -121,6 +121,7 @@ pub fn router(app: Arc<App>) -> Router {
         // Local workspace revision SSE stream so consoles react to changes
         // immediately and back off full-list REST polling.
         .route("/stream", get(workspace_stream))
+        .route("/chat-events", get(chat_events))
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",
@@ -6044,6 +6045,44 @@ async fn session_events(
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// The most chats one stream carries: more than a window can show.
+const CHATS_PER_STREAM: usize = 32;
+
+/// `GET /chat-events?watch=<id>:<seq>,<id>` - the events of several chats on
+/// one connection, each from its own cursor.
+async fn chat_events(
+    State(app): State<Arc<App>>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Response {
+    let Some(chats) = query.as_deref().and_then(watched_chats) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "watch must list chat ids, each with an optional :seq",
+        );
+    };
+    let stream = crate::app::chats_stream(&app, chats);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn watched_chats(query: &str) -> Option<Vec<(SessionId, Option<u64>)>> {
+    let list = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("watch="))?;
+    let chats = list
+        .split(',')
+        .map(|chat| match chat.split_once(':') {
+            Some((id, seq)) => Some((SessionId::parse(id)?, Some(seq.parse().ok()?))),
+            None => Some((SessionId::parse(chat)?, None)),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (chats.len() <= CHATS_PER_STREAM).then_some(chats)
 }
 
 /// The `after` cursor: absent (a fresh connect - full replay), a valid seq,

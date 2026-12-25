@@ -7,6 +7,7 @@ import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon,
 import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, rowFromSession, titleFrom, vanishedChatIds } from './reducer.js'
 import { attachWorkspaceStream, createBeatLoop } from './beat.js'
 import { scheduleFold } from './fold-clock.js'
+import { createChatStreams } from '../api/chat-streams.js'
 import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
@@ -34,6 +35,9 @@ const dial = (url, token, prefix = '') => new DaemonApi(url, token, prefix, webF
 // When to enable the waiting state's recovery poll on a slow startup.
 // Both states show the same startup indicator, not a failure.
 const BOOT_GRACE_MS = 2500
+
+// How often a chat whose stream the daemon refuses is asked for again.
+const REFUSED_RETRY_MS = 30000
 
 export function ConsoleProvider({ children }) {
   const [api, setApi] = useState(() => {
@@ -716,6 +720,7 @@ export function ConsoleProvider({ children }) {
   // cursor is the fold's (`foldedSeq`), never a separate transport count: an
   // event that arrived while the chat had no record was not folded, and a
   // transport cursor would move past it and into a permanent gap.
+  const chatStreams = useMemo(() => createChatStreams(api), [api])
   const openStream = useCallback(
     (id) => {
       const stream = { cancelled: false, stop: null, retry: null, retryDelay: 0 }
@@ -730,11 +735,13 @@ export function ConsoleProvider({ children }) {
         queueEvent(id, event)
       }
       const follow = (after) => {
-        stream.stop = api.events(id, {
+        stream.stop = chatStreams.events(id, {
           after,
           onEvent: apply,
           onOpen: () => {
-            if (!stream.cancelled) markReconnecting(id, false)
+            if (stream.cancelled) return
+            stream.refused = false
+            markReconnecting(id, false)
           },
           onClose: (_cursor, err) => {
             if (stream.cancelled) return
@@ -758,6 +765,13 @@ export function ConsoleProvider({ children }) {
               err.status !== 429
             if (refused) {
               markReconnecting(id, false)
+              // What refuses now can pass later (a token that changed, a
+              // sign-in): ask again now and then, and say it once.
+              stream.retry = setTimeout(() => {
+                if (!stream.cancelled) follow(chatsRef.current[id]?.foldedSeq ?? null)
+              }, REFUSED_RETRY_MS)
+              if (stream.refused) return
+              stream.refused = true
               // Written by the console, so it carries its own id and no seq: a
               // synthesized seq would move the fold cursor and a synthesized `at` would
               // outrank the poll beat.
@@ -805,14 +819,17 @@ export function ConsoleProvider({ children }) {
         // Events the frame had not folded yet are dropped with the stream: the
         // chat is not watched any more, and the cursor still sits at the last
         // folded seq, so a later open asks for them again and folds them once.
-        pendingRef.current.delete(id)
+        // A note the console wrote itself has no seq and comes only once.
+        const notes = (pendingRef.current.get(id) ?? []).filter((event) => event.seq == null && event.id != null)
+        if (notes.length) pendingRef.current.set(id, notes)
+        else pendingRef.current.delete(id)
         // A closed stream is not backing off, whatever it was doing: the row
         // and the header stop saying so with it.
         markReconnecting(id, false)
       }
       return stream
     },
-    [api, queueEvent, markReconnecting],
+    [api, chatStreams, queueEvent, markReconnecting],
   )
 
   // A new connection (or none) drops every stream; the next effect reopens
@@ -822,8 +839,7 @@ export function ConsoleProvider({ children }) {
     return () => {
       for (const stream of streams.values()) stream.close()
       streams.clear()
-      pendingRef.current.clear()
-      if (frameRef.current !== null) {
+      if (frameRef.current !== null && !pendingRef.current.size) {
         frameRef.current()
         frameRef.current = null
       }

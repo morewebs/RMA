@@ -1225,6 +1225,32 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/chat-events": {
+            "parameters": [
+                {
+                    "name": "watch",
+                    "in": "query",
+                    "required": true,
+                    "description": "Comma-separated Session UUIDs, at most 32. Add `:seq` to one to replay strictly after that sequence number.",
+                    "schema": { "type": "string" }
+                }
+            ],
+            "get": {
+                "operationId": "streamChatEvents",
+                "summary": "Stream the events of several chats on one connection; each frame's event name is the chat's id",
+                "responses": {
+                    "200": {
+                        "description": "SSE event stream",
+                        "content": {
+                            "text/event-stream": {
+                                "schema": { "type": "string" }
+                            }
+                        }
+                    },
+                    "400": json_response("Unreadable list of chats", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/sessions/{id}/stop": {
             "parameters": [path_id_param("id", "Session UUID")],
             "post": {

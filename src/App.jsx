@@ -544,6 +544,16 @@ function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions])
 
+  // A step back or forward, or a daemon that came back on another port, can
+  // put a chat on screen whose record is not there. It is only not loaded.
+  useEffect(() => {
+    for (const id of [view, ...secondaryChatIds(layout, isChatView)]) {
+      if (!isChatView(id) || chats[id]) continue
+      const session = (sessions ?? []).find((s) => s.id === id)
+      if (session) ensureChat(session)
+    }
+  }, [view, layout, chats, sessions, ensureChat])
+
   useEffect(() => {
     try {
       sessionStorage.setItem(STORE_KEY, JSON.stringify({ history, hIndex }))
