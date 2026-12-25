@@ -1,20 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="1024" height="1024" role="img" aria-label="RMA">
-  <!-- RMA's mark: five arcs and three dots, one colour each. This is the
-       same geometry the console draws on launch (src/Splash.jsx), kept here so
-       the mark exists as a file: an installable icon, a slide, a post.
-       Transparent background; the strokes are round-capped so the arcs read as
-       one broken ring. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024" role="img" aria-label="RMA">
+  <!-- RMA's icon: four pieces around one centre, on its own dark tile.
+       src/Splash.jsx draws the same geometry. -->
   <title>RMA</title>
-  <g fill="none" stroke-width="24" stroke-linecap="round">
-    <path d="M117.8 26.11A76 76 0 0 1 139.66 35.17" stroke="#FF5A2C"/>
-    <path d="M164.83 60.34A76 76 0 0 1 173.89 82.2" stroke="#FFC324"/>
-    <path d="M173.89 117.8A76 76 0 0 1 117.8 173.89" stroke="#4AD295"/>
-    <path d="M82.2 173.89A76 76 0 0 1 60.34 164.83" stroke="#42C6FF"/>
-    <path d="M35.17 139.66A76 76 0 0 1 26.11 117.8" stroke="#5983FC"/>
+  <rect width="512" height="512" rx="104" fill="#12121C"/>
+  <g fill="#FEFBF7">
+    <path d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+    <path transform="rotate(90 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+    <path transform="rotate(180 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
+    <path transform="rotate(270 256 256)" d="M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z"/>
   </g>
-  <g>
-    <circle cx="26.85" cy="79.37" r="12" fill="#C65CE0"/>
-    <circle cx="46.26" cy="46.26" r="12" fill="#5983FC"/>
-    <circle cx="79.37" cy="26.85" r="12" fill="#42C6FF"/>
-  </g>
+  <path fill="#4F3AFC" d="M250 188Q256 182 262 188L324 250Q330 256 324 262L262 324Q256 330 250 324L188 262Q182 256 188 250Z"/>
 </svg>

@@ -254,6 +254,7 @@ mod tests {
         gate.background(Some(&at_work(&["local_bash"])));
         assert!(gate.run_ended(end(TurnOutcome::Completed)).is_some());
 
+        assert!(gate.went_on(), "another turn, which starts a subagent");
         gate.background(Some(&at_work(&["local_agent", "local_bash"])));
         assert!(gate.run_ended(end(TurnOutcome::Completed)).is_none());
         assert_eq!(gate.patience(), None, "a subagent takes the time it takes");
