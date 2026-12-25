@@ -66,7 +66,7 @@ Turn off the switch. Assistants lose access at once, and the commands they were 
 
 **New link** makes a new address and stops the old one at once. Every assistant then needs the new link.
 
-You can also pause or delete the link from the [RMA web app](https://rma.sh/app/), in Settings under **Cloud MCP**. Turning off Cloud features there stops every link on your account.
+You can also pause or delete the link on your [RMA dashboard](https://rma.sh/dashboard/#mcp), under **Cloud MCP**. Turning off Cloud features under **Security** stops every link on your account.
 
 ## When something is wrong
 

@@ -32,3 +32,11 @@ test('sign-in goes straight to the workspace without a machine or a second set o
   assert.doesNotMatch(source, /web-signin-topbar|listMachines|requestedMachine/)
   assert.match(source, /onReady\(gateway, next\)/)
 })
+
+test('arriving signed out goes straight to the account page, once, and only on rma.sh', () => {
+  const source = view()
+  assert.match(source, /!embeddedAccount && redirect === APP_REDIRECT && !signInSeen\(\)/)
+  assert.match(source, /markSignInSeen\(\)\n    if \(direct\) \{ void signIn\(\); return \}/)
+  // Back from the account page restores the button, not a stuck message.
+  assert.match(source, /event\.persisted[\s\S]*setDirect\(false\)/)
+})

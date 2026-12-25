@@ -94,6 +94,15 @@ export function authorizeUrl({ issuer, redirect, state, challenge }) {
   return `${issuer.replace(/\/+$/, '')}/oauth/authorize?${query.toString()}`
 }
 
+/**
+ * The same sign-in, asking who is signing in. It ends the browser's moreweb
+ * sign-in first; without that the account page continues as the same person.
+ */
+export function otherAccountUrl(issuer, authorize) {
+  const { pathname, search } = new URL(authorize)
+  return `${issuer.replace(/\/+$/, '')}/logout?${new URLSearchParams({ return_to: pathname + search })}`
+}
+
 /** The token endpoint a browser exchanges its code at. */
 export function tokenUrl(issuer) {
   return `${issuer.replace(/\/+$/, '')}/oauth/token`

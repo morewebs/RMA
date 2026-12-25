@@ -19,6 +19,7 @@ import {
   tokenBody,
   tokenUrl,
   verifierFor,
+  otherAccountUrl,
 } from './cloud.js'
 
 test('a page that sets nothing talks to production', () => {
@@ -92,6 +93,13 @@ test('the authorize URL is the PKCE shape the gateway reads', () => {
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
   assert.equal(url.searchParams.get('scope'), 'openid profile email')
   assert.equal(tokenUrl('https://auth.moreweb.space/v1/auth/'), 'https://auth.moreweb.space/v1/auth/oauth/token')
+})
+
+test('using another account signs the browser out first and then asks again', () => {
+  const issuer = 'https://auth.moreweb.space/v1/auth'
+  const url = new URL(otherAccountUrl(issuer, `${issuer}/oauth/authorize?state=s&scope=openid+email`))
+  assert.equal(url.origin + url.pathname, `${issuer}/logout`)
+  assert.equal(url.searchParams.get('return_to'), '/v1/auth/oauth/authorize?state=s&scope=openid+email')
 })
 
 test('the token exchange carries the verifier and the same redirect', () => {

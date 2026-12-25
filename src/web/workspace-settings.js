@@ -38,24 +38,11 @@ export function workspaceSettingIndex(data, mobile = false) {
   ]
 }
 
-/** The address a hosted endpoint answers on; the gateway names its own path. */
-export function endpointUrl(api, endpoint) {
-  const path = text(endpoint?.path)
-  return /^\/(?!\/)/.test(path) ? new URL(path, api).href : `${api}/mcp/${encodeURIComponent(text(endpoint?.slug))}`
-}
+const dashboardPanels = { 'workspace-security': 'security', 'workspace-integrations': 'mcp' }
 
-/**
- * What an endpoint's row says. A Machine MCP link belongs to one computer,
- * which decides on its own what assistants may do, so it has no permissions
- * to edit from here.
- */
-export function endpointView(endpoint, devices) {
-  const state = endpoint.enabled ? 'Enabled' : 'Paused'
-  if (endpoint.kind !== 'machine') {
-    return { machine: false, name: text(endpoint.name), detail: `${state} · ${endpoint.machine_scope === 'all' ? 'All machines' : 'Selected machines'}` }
-  }
-  const device = (Array.isArray(devices) ? devices : []).find(row => row?.id && row.id === endpoint.device_id)
-  return { machine: true, name: text(device?.name) || text(endpoint.name) || 'A computer', detail: `Machine MCP · ${state}` }
+/** Where the account's dashboard keeps what this settings page used to hold. */
+export function dashboardUrl(section) {
+  return `https://rma.sh/dashboard/#${dashboardPanels[section] ?? 'overview'}`
 }
 
 export function linkedDeviceGroups(devices, thisDevice) {

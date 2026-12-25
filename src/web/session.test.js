@@ -13,7 +13,13 @@ globalThis.localStorage = {
   removeItem: (key) => store.delete(key),
 }
 
-const { clearPending, loadPending, savePending } = await import('./session.js')
+const tab = new Map()
+globalThis.sessionStorage = {
+  getItem: (key) => tab.get(key) ?? null,
+  setItem: (key, value) => tab.set(key, String(value)),
+}
+
+const { clearPending, clearTokens, loadPending, markSignInSeen, savePending, signInSeen } = await import('./session.js')
 
 const pending = (state, verifier = `v-${state}`) => ({
   state,
@@ -65,4 +71,14 @@ test('storage that refuses the write says so instead of pretending', () => {
   }
   assert.equal(savePending(pending('a')), false)
   globalThis.localStorage.setItem = setItem
+})
+
+test('a tab goes straight to the account page once, and never after signing out', () => {
+  tab.clear()
+  assert.equal(signInSeen(), false)
+  markSignInSeen()
+  assert.equal(signInSeen(), true)
+  tab.clear()
+  clearTokens()
+  assert.equal(signInSeen(), true, 'signing out must not sign the same person back in')
 })

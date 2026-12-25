@@ -9,6 +9,7 @@
 const TOKENS = 'openremote-web-tokens'
 const PENDING = 'openremote-web-signin'
 const DEVICE = 'openremote-web-device'
+const SEEN = 'openremote-web-signin-seen'
 
 let namespace = ''
 export function configureDashboardSession(account) {
@@ -50,7 +51,20 @@ export function saveTokens(tokens) {
 }
 
 export function clearTokens() {
+  markSignInSeen()
   return write(TOKENS, null)
+}
+
+/// Whether this tab may go straight to the account page. Arriving signed out
+/// does so once. After that, and after signing out, the sign-in screen waits
+/// for a click: otherwise Back would loop, and signing out would sign the same
+/// person straight back in.
+export function signInSeen() {
+  try { return sessionStorage.getItem(SEEN) === '1' } catch { return true }
+}
+
+export function markSignInSeen() {
+  try { sessionStorage.setItem(SEEN, '1') } catch { /* The screen then always waits. */ }
 }
 
 // A sign-in that is older than this cannot still be in flight: the gateway's

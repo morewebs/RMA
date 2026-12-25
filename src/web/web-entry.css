@@ -1,144 +1,91 @@
-/* The product's midnight palette ends at the door. The workspace keeps its app theme. */
+/* The night summit of rma.sh ends at the door. The workspace keeps its app theme.
+   The account page this opens looks the same (rma_theme.html in the daemon). */
 .rma-entry {
   --entry-night: #080e1c;
-  --entry-surface: #101b30;
   --entry-cloud: #f1f4f8;
   --entry-mist: #b6c5dc;
   --entry-signal: #ffc792;
-  --entry-line: #405675;
+  --entry-line: #2f4061;
+  display: flex;
+  flex-direction: column;
   height: 100dvh;
   overflow: auto;
-  scrollbar-gutter: stable;
+  padding: 0 max(5vw, 16px) max(20px, env(safe-area-inset-bottom));
   color-scheme: dark;
   color: var(--entry-cloud);
-  background: var(--entry-night);
-  font: 400 1rem/1.55 var(--font-sans, Inter, system-ui, sans-serif);
-}
-.rma-entry-header, .rma-entry-layout {
-  width: min(66rem, 100% - 2 * clamp(1rem, 5vw, 3rem));
-  margin-inline: auto;
+  background: linear-gradient(#080e1c80, #080e1c00 30%), url('../assets/summit.webp') center bottom / cover no-repeat var(--entry-night);
+  font: 400 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
 }
 .rma-entry-header {
+  flex: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0 .5rem;
-  min-height: 4.6rem;
+  gap: 16px;
+  width: min(72rem, 100%);
+  min-height: 80px;
+  margin-inline: auto;
   padding-block-start: env(safe-area-inset-top);
-  border-bottom: 1px solid var(--entry-line);
 }
 .rma-entry-brand, .rma-entry-link {
   display: inline-flex;
   align-items: center;
-  gap: .5rem;
+  gap: 9px;
   min-block-size: 44px;
   color: inherit;
   text-decoration: none;
 }
-.rma-entry-brand { font-size: 1.5rem; font-weight: 650; letter-spacing: -.055em; }
-.rma-entry-brand span span { color: var(--entry-mist); }
-.rma-entry-link { font-size: .9rem; font-weight: 580; }
-.rma-entry-link svg { flex: none; color: var(--entry-signal); }
-.rma-entry-link:hover { text-decoration: underline; text-underline-offset: .22em; }
-.rma-entry :is(a, button):focus-visible { outline: 2px solid var(--entry-signal); outline-offset: 3px; }
-.rma-entry-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: 1.5rem clamp(1.5rem, 7vw, 6rem);
-  align-items: start;
-  padding-block: clamp(2rem, 15dvh, 9.25rem) max(2rem, env(safe-area-inset-bottom));
+.rma-entry-brand { font-size: 24px; font-weight: 730; letter-spacing: -.055em; }
+.rma-entry-brand span span { color: #cedcb8; font-weight: 540; }
+.rma-entry-link { font-weight: 580; }
+.rma-entry-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.rma-entry :is(a, button):focus-visible { outline: 2px solid #dce8b4; outline-offset: 3px; }
+.rma-entry-status { margin: auto; padding-block-end: 80px; font-size: 17px; }
+.rma-entry-panel {
+  width: min(440px, 100%);
+  margin: auto;
+  padding: 36px;
+  border: 1px solid var(--entry-line);
+  border-radius: 16px;
+  background: #0b1427f5;
 }
 .rma-entry h1 {
-  margin: 0;
-  max-width: 12ch;
-  font-size: clamp(2.1rem, 4.5vw, 4.35rem);
-  font-weight: 650;
-  letter-spacing: -.055em;
-  line-height: 1.04;
+  margin: 0 0 8px;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -.04em;
+  line-height: 1.12;
   text-wrap: balance;
 }
-.rma-entry-intro { color: var(--entry-mist); max-width: 34ch; margin: .9rem 0 1.65rem; }
-.rma-entry .web-signin-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .7rem;
-  min-height: 48px;
-  width: min(18rem, 100%);
-  padding: .5rem .9rem .5rem 1.1rem;
-  border-color: var(--entry-signal);
-  border-radius: 8px;
-  background: var(--entry-signal);
-  color: var(--entry-night);
-  font-size: .95rem;
-  font-weight: 650;
-  text-align: start;
+.rma-entry-panel > p { margin: 0 0 24px; color: var(--entry-mist); }
+.rma-entry-panel > button {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.rma-entry .web-signin-primary:hover:not(:disabled) { background: #ffdab7; border-color: #ffdab7; }
-.rma-entry .web-signin-primary svg { flex: none; }
-.rma-entry-provider, .rma-entry-new { font-size: .9rem; color: var(--entry-mist); }
-.rma-entry-provider { margin: .75rem 0 1rem; max-width: 36ch; }
-.rma-entry-new { display: flex; flex-wrap: wrap; column-gap: .65rem; align-items: center; margin: 0; }
-.rma-entry-new a { color: var(--entry-cloud); }
-.rma-entry-recovery { display: grid; grid-template-rows: 0fr; }
-.rma-entry-recovery[data-open='true'] { grid-template-rows: 1fr; }
-.rma-entry-recovery > div { min-height: 0; overflow: hidden; }
-.rma-entry-recovery .web-signin-problem { width: 100%; margin: .55rem 0 0; overflow-wrap: anywhere; }
-.rma-entry-map {
-  margin: 0;
-  border-block: 1px solid var(--entry-line);
-  background-color: var(--entry-surface);
-}
-.rma-entry-connection {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding: clamp(1.2rem, 3.6vw, 2.8rem) clamp(1rem, 4vw, 3rem);
-  background-image: radial-gradient(circle, #405675 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-.rma-entry-connection > div {
-  display: flex;
-  align-items: center;
-  gap: .8rem;
-  width: fit-content;
-  max-width: 100%;
-  padding: .75rem 1rem;
-  border: 1px solid var(--entry-line);
-  background: var(--entry-surface);
-  border-radius: 6px;
-  font-weight: 570;
-}
-.rma-entry-connection > div span { overflow-wrap: anywhere; }
-.rma-entry-connection svg { color: var(--entry-signal); flex: none; }
-.rma-entry-wire {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: clamp(1.65rem, 4vw, 3rem);
-  margin-inline-start: 1.25rem;
-  border-inline-start: 1px dashed #93aed4;
-  translate: 9px;
-}
-.rma-entry-wire svg { translate: -9px; background: var(--entry-surface); }
-.rma-entry-map figcaption {
-  padding: .9rem clamp(1rem, 4vw, 3rem);
-  border-top: 1px solid var(--entry-line);
-  color: var(--entry-mist);
-  font-size: .94rem;
-}
-.rma-entry-map strong { color: var(--entry-cloud); font-weight: 640; }
+.rma-entry-panel > .web-signin-primary { background: var(--entry-signal); color: #1c1206; }
+.rma-entry-panel > .web-signin-primary:hover:not(:disabled) { background: #ffd6ae; border-color: transparent; }
+.rma-entry-other { margin-block-start: 8px; background: transparent; color: var(--entry-cloud); }
+.rma-entry-other:hover:not(:disabled) { background: #1b2a47; }
+.rma-entry-other:disabled { opacity: .65; cursor: default; }
+.rma-entry-panel > .rma-entry-new { margin: 16px 0 0; text-align: center; }
+.rma-entry-new a { color: var(--entry-signal); text-underline-offset: 4px; }
+.rma-entry-panel > .web-signin-problem { width: 100%; margin: 0 0 20px; color: #ffc7ce; border-color: #7d4552; background: #3a1f2a; font-size: 15px; overflow-wrap: anywhere; }
 
-@media (max-width: 43rem) {
-  .rma-entry-header { min-height: 4rem; }
-  .rma-entry-layout { grid-template-columns: minmax(0, 1fr); padding-block-start: clamp(1.5rem, 7dvh, 3rem); }
-  .rma-entry h1 { max-width: 18ch; }
-  .rma-entry-connection { padding-block: .85rem; }
+@media (max-width: 760px) {
+  .rma-entry-header { min-height: 68px; }
+  .rma-entry-brand { font-size: 20px; }
+  .rma-entry-panel { margin-block: 12px auto; padding: 28px 22px; }
+  .rma-entry h1 { font-size: 29px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rma-entry .web-signin-primary { transition: none; transform: none; }
 }
 html[data-reduce-motion] .rma-entry .web-signin-primary { transition: none; transform: none; }
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .rma-entry-recovery { transition: grid-template-rows 180ms ease-out; }
-}
