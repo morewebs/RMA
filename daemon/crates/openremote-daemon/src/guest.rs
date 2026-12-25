@@ -781,9 +781,9 @@ mod tests {
             ("GET", "/features/machine-mcp/v1/describe", 403),
             ("GET", "/harnesses/codex/accounts", 403),
             ("POST", "/sessions/with-app-account", 403),
-            ("POST", &switch, 403),
-            ("POST", &switch_account, 403),
-            ("POST", &next, 403),
+            ("POST", switch.as_str(), 403),
+            ("POST", switch_account.as_str(), 403),
+            ("POST", next.as_str(), 403),
         ] {
             let request = packet(
                 &id,
