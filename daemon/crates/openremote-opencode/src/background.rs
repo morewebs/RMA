@@ -127,9 +127,7 @@ impl EventReader {
     /// that was missed would leave the chat waiting for good. Answers the end
     /// of the turn when nobody is.
     pub(crate) async fn check_background(&mut self) -> Option<DriverEvent> {
-        if self.background.lock().expect("background").held.is_none() {
-            return None;
-        }
+        self.background.lock().expect("background").held.as_ref()?;
         let active = self.asked("/session/active").await?;
         let active = active.get("data")?.as_object()?;
         if active.contains_key(&self.session_id) {
