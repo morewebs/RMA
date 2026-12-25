@@ -17,16 +17,22 @@ const appAccounts = (sign_in, more = {}) => ({
 })
 export const APP_ACCOUNTS = {
   claude: appAccounts('paste'),
-  codex: appAccounts('codex', { usage: true }),
-  grok: appAccounts('own_page', { identity_checked: false }),
-  pi: appAccounts('paste', { identity_checked: false }),
-  opencode: appAccounts('page'),
+  codex: appAccounts('codex', { models: true, usage: true }),
+  grok: appAccounts('own_page', { models: true, usage: true }),
+  pi: appAccounts('paste', { models: true }),
+  opencode: appAccounts('page', { models: true }),
   agy: appAccounts('paste', { identity_checked: false, caution: 'Signing in here may sign you out of your usual Antigravity account.' }),
   kilo: appAccounts('key', {
     identity_checked: false,
     key: { label: 'Kilo API key', help_url: 'https://kilo.example.test/keys', extra: { label: 'Organization ID', required: false } },
   }),
   freehand: appAccounts('page', { supported: false, reason: 'Update Freehand to add accounts.' }),
+}
+// What an added account of these lists. Codex accounts list the plan's models.
+const ACCOUNT_MODELS = {
+  grok: [['grok-4.7', 'Grok 4.7']],
+  pi: [['openai/gpt-6.1-sol', 'GPT-6.1 Sol']],
+  opencode: [['openai/gpt-6.1-sol', 'GPT-6.1 Sol']],
 }
 // The one format each of these takes. The other Apps speak all of them.
 const SPEAKS = { claude: 'messages', codex: 'responses' }
@@ -669,8 +675,11 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       account.status = 'ready'
       return done(account)
     }
-    if (action === 'models' && app === 'codex' && method === 'GET') {
-      return PLAN_MODELS.map((m, i) => ({ model: m.id, display_name: m.name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'] }))
+    if (action === 'models' && method === 'GET') {
+      if (!support.models) throw new Refusal(409, `${APP_NAME.get(app) ?? app} lists its models for its existing sign-in only.`)
+      if (account.status !== 'ready') throw new Refusal(409, `Reconnect the account ‘${account.label}’ to continue.`)
+      const listed = ACCOUNT_MODELS[app] ?? PLAN_MODELS.map((m) => [m.id, m.name])
+      return listed.map(([model, display_name], i) => ({ model, display_name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'] }))
     }
     if (action === 'signin' && !runId && method === 'POST') return startRun(app, id, body.method)
     const run = runs.get(runId)

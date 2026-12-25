@@ -366,6 +366,12 @@ test('added accounts sign in on every kind of App, and a chat, App switch and ru
   assert.equal((await relay.promise).done.ok, true)
   assert.deepEqual((await api.appAccounts('claude')).accounts, [{ id: account.id, label: 'Team', status: 'ready' }])
   assert.equal((await api.appAccounts('grok')).accounts.length, 0, 'every App keeps its own list')
+  const listing = Object.entries(await support()).filter(([, row]) => row.models).map(([id]) => id)
+  assert.deepEqual(listing.sort(), ['codex', 'grok', 'opencode', 'pi'])
+  assert.ok((await api.appAccountModels('codex', 'work')).length > 0)
+  for (const [app, id] of [['claude', account.id], ['codex', 'client']]) {
+    await assert.rejects(api.appAccountModels(app, id), (error) => error.status === 409)
+  }
 
   const chat = await api.createSession({ harness: 'codex', workspace: '/preview/rma' })
   const moved = await api.switchChatApp(chat.id, 'codex', 'claude', account.id)
