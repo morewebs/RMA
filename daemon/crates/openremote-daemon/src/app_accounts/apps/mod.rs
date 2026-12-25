@@ -21,6 +21,7 @@ mod codex;
 pub(crate) mod fixture;
 mod freehand;
 mod grok;
+mod hermes;
 mod opencode;
 mod pi;
 mod plugin;
@@ -148,7 +149,7 @@ pub(crate) trait AccountApp: Send + Sync {
 /// The Apps with an adapter.
 #[cfg(not(test))]
 const APPS: &[&str] = &[
-    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand",
+    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand", "hermes",
 ];
 #[cfg(test)]
 const APPS: &[&str] = &[
@@ -159,6 +160,7 @@ const APPS: &[&str] = &[
     "opencode",
     "agy",
     "freehand",
+    "hermes",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -182,6 +184,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "opencode" => Some(Arc::new(opencode::OpenCode)),
         "agy" => Some(Arc::new(agy::Antigravity)),
         "freehand" => Some(Arc::new(freehand::Freehand)),
+        "hermes" => Some(Arc::new(hermes::Hermes)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
