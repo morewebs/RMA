@@ -93,6 +93,19 @@ export function chatAccountName({ state, account }) {
   return account?.label ?? (state === 'missing' ? 'Deleted account' : 'Added account')
 }
 
+/**
+ * What choosing App `id` in a chat's menu does, given the App that is running
+ * and the one that takes the next message: `close`, `back` to the running App,
+ * `switch`, or `ask` which account goes on. `rechosen` is the App already
+ * waiting, whose pick is only changed by another account.
+ */
+export function appPick(id, { chatApp, nextApp = null, accounts = false }) {
+  const waiting = nextApp && nextApp.harness !== chatApp ? nextApp.harness : null
+  if (id === (waiting ?? chatApp)) return waiting && accounts ? { act: 'ask', rechosen: true } : { act: 'close' }
+  if (id === chatApp) return { act: 'back' }
+  return { act: accounts ? 'ask' : 'switch', rechosen: false }
+}
+
 /** What stops the next message of a chat, and the one way on. */
 export function chatAccountNotice({ state, account, reason }, appName) {
   if (state === 'signed_out') {

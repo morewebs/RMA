@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
-  CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
+  CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
+  chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
   setupAccount, setupAccountFits, signInNotes,
 } from './app-accounts.js'
@@ -276,6 +277,18 @@ test('an account offers its own models, or says that the list is not its own', a
   await assert.rejects(read({ own: refused(502) }), 'a failed read is asked again, not replaced')
   await assert.rejects(read({ plan: true, own: refused(404) }), 'a plan never shows the list of an API key')
   assert.equal((await read({ plan: true, support: { models: false } })).borrowed, false)
+})
+
+test('choosing the waiting App again asks for its account, and changes nothing by itself', () => {
+  const pick = (id, nextHarness, accounts = true) =>
+    appPick(id, { chatApp: 'claude', nextApp: nextHarness && { harness: nextHarness }, accounts })
+  assert.deepEqual(pick('codex', 'codex'), { act: 'ask', rechosen: true })
+  assert.deepEqual(pick('codex', 'codex', false), { act: 'close' })
+  assert.deepEqual(pick('codex', null), { act: 'ask', rechosen: false })
+  assert.deepEqual(pick('codex', 'pi', false), { act: 'switch', rechosen: false })
+  assert.deepEqual(pick('claude', 'codex'), { act: 'back' })
+  assert.deepEqual(pick('claude', null), { act: 'close' })
+  assert.deepEqual(pick('claude', 'claude'), { act: 'close' }, 'only a model is waiting')
 })
 
 test('the account of a saved setup is asked for only by its App on its machine', () => {

@@ -37,7 +37,7 @@ import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import {
   BORROWED_MODELS, CHATGPT_PLAN, accountModels, accountSupport, chatAccountName, chatAccountNotice, chatAccountState,
-  pickedAccountId, savedAccountChoice,
+  appPick, pickedAccountId, savedAccountChoice,
 } from './app-accounts.js'
 import SignInModal from './SignInModal.jsx'
 import { isCommandRun, shellInner } from './command-card.js'
@@ -1080,6 +1080,11 @@ export default function ChatView({
   const nextAccountId = changesApp ? nextApp.appAccountId ?? null : null
   const nextAccounts = useAppAccounts(apiFor, chatExecutor, !paired && reachable && nextAccountId ? runApp : null)
   const nextAccount = nextAccounts.accounts.find((account) => account.id === nextAccountId) ?? null
+  // The name from the menu stands in until the machine's list is read again.
+  const [pickedAccount, setPickedAccount] = useState(null)
+  const nextAccountName = nextAccountId
+    ? nextAccount?.label ?? (pickedAccount?.id === nextAccountId ? pickedAccount.name : 'Added account')
+    : null
   const runConnections = takesConnections(runApp, machineModels?.connections) ? machineModels.connections : null
   const runPick = nextApp ?? { model: chat.model, endpointId: chat.endpointId }
   const runSourceId = runConnections ? connectionOf(runPick.endpointId) : null
@@ -1490,7 +1495,12 @@ export default function ChatView({
   useEffect(() => { if (!picker?.checking) accountsAsk.current?.abort() }, [picker])
   const chooseApp = async (id) => {
     const row = availableApps.find((app) => app.id === id)
-    if (id === chat.harness || appsOnExecutor?.app_account_choice !== true || !accountSupport(row).supported) return switchApp(id)
+    const { act, rechosen } = appPick(id, {
+      chatApp: chat.harness, nextApp,
+      accounts: appsOnExecutor?.app_account_choice === true && accountSupport(row).supported,
+    })
+    if (act === 'close') return hidePicker()
+    if (act !== 'ask') return switchApp(id)
     accountsAsk.current?.abort()
     const ask = new AbortController()
     accountsAsk.current = ask
@@ -1499,14 +1509,22 @@ export default function ChatView({
     try {
       const { accounts } = await apiFor(chatExecutor).appAccounts(id, ask.signal)
       if (ask.signal.aborted) return
-      const choice = savedAccountChoice(accounts, null, { planHere })
-      if (choice) setPicker({ kind: 'app-account', opener, app: id, choice })
+      const choice = savedAccountChoice(accounts, rechosen ? nextAccountId : null, { planHere })
+      if (choice) setPicker({ kind: 'app-account', opener, app: id, choice, rechosen })
+      else if (rechosen) hidePicker()
       else switchApp(id)
     } catch (err) {
       if (ask.signal.aborted) return
       hidePicker()
       setError(`Could not check the ${harnessLabel(row)} accounts, so the App was not switched. ${errorCopy(err)}`)
     }
+  }
+  const chooseAppAccount = (id) => {
+    const accountId = pickedAccountId(id)
+    // The same account again keeps the model picked with it.
+    if (picker.rechosen && accountId === nextAccountId) return hidePicker()
+    setPickedAccount({ id: accountId, name: picker.choice.items.find((item) => item.id === id)?.name })
+    switchApp(picker.app, accountId)
   }
   const leaveApps = () => {
     accountsAsk.current?.abort()
@@ -2428,11 +2446,12 @@ export default function ChatView({
                 aria-haspopup="listbox"
                 aria-expanded={picker?.kind === 'harness'}
                 data-picker="harness"
-                aria-label={`App: ${runAppText}`}
+                aria-label={nextAccountName ? `App: ${runAppText}, account: ${nextAccountName}` : `App: ${runAppText}`}
                 title={changesApp ? `Your next message goes to ${runAppText}` : 'Switch App in this chat'}
               >
                 <HarnessMark harness={runApp} size={16} />
                 {!compactControls && <span className="nc-app-name">{runAppText}</span>}
+                {nextAccountName && <span className="cv-next-account pv">{nextAccountName}</span>}
                 {compactControls && <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />}
               </button>
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
@@ -2443,7 +2462,7 @@ export default function ChatView({
                 onChoose={id => {
                   if (pickerLeaving) return
                   if (picker.checking) return
-                  if (id === runApp && !nextApp?.appAccountId) { hidePicker(); return }
+                  if (id === runApp && !(changesApp && appSwitch.allowed)) { hidePicker(); return }
                   if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
                   void chooseApp(id)
                 }}
@@ -2451,9 +2470,9 @@ export default function ChatView({
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
               {picker?.kind === 'app-account' && <PickerMenu label={`${harnessLabel(picker.app, availableApps)} account`} portal place="above" hideSearch
-                items={picker.choice.items} selectedId={null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
+                items={picker.choice.items} selectedId={picker.rechosen ? picker.choice.selected.id : null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
                 note={`Choose which ${harnessLabel(picker.app, availableApps)} sign-in this chat goes on with.`}
-                onChoose={id => { if (!pickerLeaving) switchApp(picker.app, pickedAccountId(id)) }}
+                onChoose={id => { if (!pickerLeaving) chooseAppAccount(id) }}
               />}
               <button
                 type="button"
