@@ -8,11 +8,10 @@ use std::sync::Arc;
 
 pub(crate) use openremote_core::model::AccountKeyForm as KeyForm;
 use openremote_core::model::{AccountSignIn, HarnessAccounts};
-use openremote_harness::AccountLaunch;
+use openremote_harness::{AccountLaunch, ModelDescriptor, Resolution};
 
 use super::keys::AccountKey;
 use super::program::Program;
-use crate::plugins::HarnessSpec;
 
 mod agy;
 mod codex;
@@ -22,7 +21,6 @@ mod freehand;
 mod grok;
 mod opencode;
 mod pi;
-mod plugin;
 mod provider_env;
 
 /// Where an account's login is made and kept.
@@ -121,13 +119,18 @@ pub(crate) trait AccountApp: Send + Sync {
     fn identity_checked(&self) -> bool {
         true
     }
-    /// Whether an update of its plugin can change how it runs while RMA does.
-    fn may_change(&self) -> bool {
-        false
-    }
-    /// Whether every added account has its own model list.
+    /// Whether every added account has its own model list ([`Self::models`]).
     fn reports_models(&self) -> bool {
         false
+    }
+    /// The models an account can use, asked on `launch`. `None` for an App
+    /// that is only asked on the person's existing sign-in.
+    fn models<'a>(
+        &'a self,
+        _launch: &'a AccountLaunch,
+        _program: &'a Program,
+    ) -> Option<Asked<'a, Vec<ModelDescriptor>>> {
+        None
     }
     /// Whether added accounts report their limits.
     fn reports_usage(&self) -> bool {
@@ -152,14 +155,7 @@ const APPS: &[&str] = &[
     fixture::KEY,
 ];
 
-/// The App a plugin adds, when its manifest says how it runs on accounts. Its
-/// ID is a plain name (`plugins::valid_name`), so it can be a folder's.
-pub(crate) fn of_plugin(spec: &HarnessSpec) -> Option<Arc<dyn AccountApp>> {
-    Some(Arc::new(plugin::PluginApp::new(spec)?))
-}
-
-/// The adapter of an App that RMA itself knows. Only an ID known here, or one
-/// [`of_plugin`] takes, ever becomes a folder name.
+/// Only an ID known here ever becomes a folder name.
 pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     match app_id {
         "codex" => Some(Arc::new(codex::Codex)),
@@ -191,6 +187,25 @@ fn worded(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "The path of RMA's data folder has characters this App can't use.".into())
 }
 
+/// The program of an App that is a command on this machine.
+fn cli(program: &Program) -> Result<&Resolution, String> {
+    match program {
+        Program::Cli(found) => Ok(found),
+        _ => Err("The App is not a program on this machine.".into()),
+    }
+}
+
+/// What a provider serves, out of a list that may have others.
+fn served_by(provider: &str, models: Vec<ModelDescriptor>) -> Vec<ModelDescriptor> {
+    let theirs = |model: &ModelDescriptor| {
+        model
+            .model
+            .split_once('/')
+            .is_some_and(|(from, _)| from == provider)
+    };
+    models.into_iter().filter(theirs).collect()
+}
+
 fn owned(words: &[&str]) -> Vec<String> {
     words.iter().map(ToString::to_string).collect()
 }
@@ -203,7 +218,7 @@ fn warn(errors: Vec<String>) {
     }
 }
 
-/// Every App that can have accounts, but for those of plugins.
+/// Every App that can have accounts.
 pub(crate) fn all() -> impl Iterator<Item = Arc<dyn AccountApp>> {
     APPS.iter().filter_map(|id| adapter(id))
 }
@@ -265,6 +280,17 @@ mod tests {
             (command(true, false), AccountSignIn::OwnPage),
         ] {
             assert_eq!(sign_in(login).0, said);
+        }
+    }
+
+    /// The console asks for an account's list when the App's row says so.
+    #[test]
+    fn an_app_that_says_it_lists_models_can_be_asked() {
+        let nothing = Program::Cli(Resolution::Unavailable);
+        let launch = AccountLaunch::default();
+        for app in all() {
+            let asked = app.models(&launch, &nothing).is_some();
+            assert_eq!(app.reports_models(), asked, "{}", app.id());
         }
     }
 
