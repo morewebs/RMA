@@ -17,6 +17,8 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
+use crate::turn::Turn;
+
 /// Maximum pictures accepted per Antigravity prompt (matching composer limits).
 const MAX_PROMPT_IMAGES: usize = 10;
 
@@ -346,6 +348,7 @@ async fn read_prompt(
     shared: Arc<Shared>,
 ) {
     let mut saw_result = false;
+    let mut turn = Turn::new(format!("agy-{}", openremote_core::now_ms()));
     loop {
         // Bounded, lossy reads: an over-long line is
         // dropped and invalid UTF-8 decodes lossily, never a fatal break.
@@ -382,61 +385,20 @@ async fn read_prompt(
                 }
             }
             "step_update" => {
-                // Agent text streams as deltas; the result frame carries
-                // the full response - deltas stream for live views.
-                if let Some(delta) = frame
-                    .pointer("/step_update/text_delta")
-                    .and_then(Value::as_str)
+                for event in frame
+                    .get("step_update")
+                    .map(|step| turn.step(step))
+                    .unwrap_or_default()
                 {
-                    let _ = tx
-                        .send(DriverEvent::TextDelta {
-                            text: delta.to_string(),
-                        })
-                        .await;
+                    let _ = tx.send(event).await;
                 }
             }
             "result" => {
                 saw_result = true;
-                let result = frame.get("result").cloned().unwrap_or(Value::Null);
-                let status = result
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("FAILURE")
-                    .to_string();
-                if let Some(response) = result.get("response").and_then(Value::as_str) {
-                    let text = response.trim_end_matches('\n').to_string();
-                    if !text.is_empty() {
-                        let _ = tx.send(DriverEvent::AssistantText { text }).await;
-                    }
+                let result = frame.get("result").unwrap_or(&Value::Null);
+                for event in turn.result(result) {
+                    let _ = tx.send(event).await;
                 }
-                // The result frame's usage is the same input usage the
-                // Anthropic wire carries; only status, response and error
-                // were read before, so the context ring stayed empty.
-                if let Some(used) =
-                    openremote_harness::anthropic_wire::context_used(result.get("usage"))
-                {
-                    let _ = tx
-                        .send(DriverEvent::ContextUsed { used, window: None })
-                        .await;
-                }
-                let coarse = if status == "SUCCESS" {
-                    TurnOutcome::Completed
-                } else {
-                    TurnOutcome::Failed
-                };
-                let error_message = result
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_string);
-                let _ = tx
-                    .send(DriverEvent::TurnCompleted {
-                        subtype: status.clone(),
-                        coarse,
-                        is_error: coarse == TurnOutcome::Failed,
-                        error_message,
-                    })
-                    .await;
             }
             _ => {}
         }
