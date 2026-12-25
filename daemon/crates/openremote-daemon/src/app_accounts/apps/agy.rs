@@ -165,6 +165,7 @@ impl AccountApp for Antigravity {
         }
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &[
             "antigravity-cli/settings.json",

@@ -109,6 +109,7 @@ impl AccountApp for Fixture {
     fn prepare(&self, home: &Path) -> Result<(), String> {
         std::fs::write(home.join("prepared"), "").map_err(|error| error.to_string())
     }
+
     fn brought(&self) -> &[&str] {
         &["prepared"]
     }

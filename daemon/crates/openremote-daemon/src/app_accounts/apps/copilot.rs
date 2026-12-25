@@ -120,6 +120,7 @@ impl AccountApp for Copilot {
         }
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &[
             "agents",

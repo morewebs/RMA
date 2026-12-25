@@ -215,6 +215,7 @@ impl AccountApp for Hermes {
         // stays.
         setup::copy_file(&home.join(WRITTEN), home, CONFIG).map_err(|_| failed.into())
     }
+
     fn brought(&self) -> &[&str] {
         &[
             ".rma-config.yaml",

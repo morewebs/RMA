@@ -276,6 +276,7 @@ impl AccountApp for Kilo {
         }
         write_private(&database, b"").map_err(|_| "Couldn't prepare the Kilo Code account.".into())
     }
+
     fn brought(&self) -> &[&str] {
         &["rma-models.json"]
     }

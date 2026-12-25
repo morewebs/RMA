@@ -115,6 +115,7 @@ impl AccountApp for Cursor {
         }
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &["cli-config.json"]
     }

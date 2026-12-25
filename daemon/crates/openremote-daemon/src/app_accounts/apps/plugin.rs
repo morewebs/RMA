@@ -94,6 +94,7 @@ impl AccountApp for PluginApp {
     fn prepare(&self, _home: &Path) -> Result<(), String> {
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &[]
     }

@@ -60,6 +60,7 @@ impl AccountApp for Codex {
         }
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &["config.toml", "prompts", "rules", "skills"]
     }

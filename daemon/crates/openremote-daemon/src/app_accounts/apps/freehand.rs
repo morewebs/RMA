@@ -173,6 +173,7 @@ impl AccountApp for Freehand {
         }
         Ok(())
     }
+
     fn brought(&self) -> &[&str] {
         &[".rma-from-wsl", "config.json", "skills"]
     }
