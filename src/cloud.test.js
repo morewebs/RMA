@@ -34,6 +34,16 @@ test('a chat on another device is reachable only through a machine that is onlin
   assert.equal(signedIn({ state: 'offline' }), true, 'offline is still signed in')
 })
 
+test('a chat elsewhere is out of reach because this device is offline, not the other', () => {
+  const away = { state: 'offline' }
+  const nobody = devices.map((device) => ({ ...device, online: false }))
+  assert.equal(chatAccess({ executor: 'dev-box' }, nobody, me, away), 'cut-off')
+  assert.equal(chatAccess({ executor: 'dev-box' }, [], me, away), 'cut-off')
+  assert.equal(chatAccess({ executor: me }, nobody, me, away), 'here', 'its own chats go on')
+  assert.equal(chatAccess({ executor: 'dev-box' }, devices, me, away), 'remote', 'a link that comes straight back')
+  assert.equal(chatAccess({ executor: 'dev-gone' }, nobody, me, away), 'gone')
+})
+
 test('an unanswered device list is unknown, not evidence that a device left', () => {
   // The list is [] before the first read lands, and the daemon answers [] while
   // its relay link is still coming up: both are silence, not an answer.

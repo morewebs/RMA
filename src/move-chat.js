@@ -70,6 +70,8 @@ export function unreachableNote(access, where) {
       return null
     case 'offline':
       return `${where} is offline`
+    case 'cut-off':
+      return 'This device is offline'
     case 'not-machine':
       return `${where} isn't a machine`
     case 'signed-out':

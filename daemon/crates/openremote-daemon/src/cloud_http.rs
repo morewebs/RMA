@@ -585,7 +585,7 @@ pub async fn passthrough(
             )
                 .into_response()
         }
-        Err(e @ MeshError::Offline(_)) => {
+        Err(e @ (MeshError::Offline(_) | MeshError::CutOff)) => {
             json_error(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())
         }
         Err(e @ (MeshError::Unknown | MeshError::KeyChanged(_))) => {
@@ -605,6 +605,10 @@ fn check_device(
         None => Err((
             StatusCode::NOT_FOUND,
             "that device isn't one of yours".into(),
+        )),
+        Some(p) if !p.online && mesh.is_cut_off() => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            MeshError::CutOff.to_string(),
         )),
         Some(p) if !p.online => Err((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -631,7 +635,7 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
             )
                 .into_response()
         }
-        Err(e @ MeshError::Offline(_)) => {
+        Err(e @ (MeshError::Offline(_) | MeshError::CutOff)) => {
             json_error(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())
         }
         Err(e) => json_error(StatusCode::BAD_GATEWAY, &e.to_string()),

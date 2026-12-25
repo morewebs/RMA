@@ -88,6 +88,7 @@ export function sessionsForMode(sessions, mode, thisDevice) {
  * - 'here': it runs on this computer;
  * - 'remote': it runs on a machine that can take requests now;
  * - 'offline': its device is offline (the copy stays readable);
+ * - 'cut-off': this device is the one offline, so it can't tell or reach it;
  * - 'not-machine': it runs on a desktop that isn't a machine;
  * - 'signed-out': this computer isn't in Cloud, so it can't reach it;
  * - 'unknown': the account is signed in but the device list has not answered,
@@ -107,8 +108,10 @@ export function chatAccess(session, devices, thisDevice, cloud) {
   if (!signedIn(cloud)) return 'signed-out'
   const rows = list(devices)
   const device = rows.find((d) => d.id === session.executor)
-  if (!device) return rows.length === 0 ? 'unknown' : 'gone'
-  if (!device.online) return 'offline'
+  const cutOff = cloud.state === 'offline'
+  if (!device) return rows.length > 0 ? 'gone' : cutOff ? 'cut-off' : 'unknown'
+  // A link that comes straight back leaves the list as it was.
+  if (!device.online) return cutOff ? 'cut-off' : 'offline'
   if (device.kind !== 'machine') return 'not-machine'
   return 'remote'
 }
