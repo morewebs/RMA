@@ -117,6 +117,11 @@ impl Stores {
         stores
     }
 
+    /// The App's accounts, if it ever had one here.
+    pub fn kept(&self, app: Arc<dyn AccountApp>) -> Option<Arc<AppAccounts>> {
+        any(&self.data_dir, app.id()).then(|| self.of(app))
+    }
+
     /// The Apps that have saved accounts here.
     pub fn saved(&self) -> Vec<Arc<AppAccounts>> {
         apps::all()

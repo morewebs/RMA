@@ -261,6 +261,49 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   )
 }
 
+/** Accounts saved for an App that can't have any now, here to be taken away. */
+export function KeptAccounts({ row, deviceId, apiFor, revision }) {
+  const { accounts, actions, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
+    signInRevision: revision,
+    keepListWhileRefreshing: true,
+  })
+  const [editor, setEditor] = useState(null)
+  const [warning, setWarning] = useState(null)
+  const save = async () => {
+    const api = apiFor(deviceId)
+    const answer = editor.kind === 'delete'
+      ? await api.removeAppAccount(row.id, editor.account.id)
+      : await api.updateAppAccount(row.id, editor.account.id, { disconnect: true })
+    setEditor(null)
+    setWarning((answer?.result ?? answer)?.warning ?? null)
+    refresh()
+  }
+  return <>
+    <KeptAccountList name={row.name} accounts={accounts} canDelete={actions.includes('delete')} warning={warning} onEdit={setEditor} />
+    {editor && <AccountEditor editor={editor} appName={row.name} onSave={save} onClose={() => setEditor(null)} />}
+  </>
+}
+
+export function KeptAccountList({ name, accounts, canDelete, warning, onEdit }) {
+  if (!accounts.length && !warning) return null
+  return (
+    <section className="dv-apps-accounts" aria-label={`Saved ${name} accounts`}>
+      <div className="dv-apps-account-head"><h4>Saved accounts</h4></div>
+      <p className="dv-apps-account-help">{name} can’t use these now. You can still remove their sign-ins from this machine.</p>
+      <ul className="dv-apps-account-list">
+        {accounts.map((account) => {
+          const ready = account.status === 'ready'
+          return <AccountRow key={account.id} label={account.label} status={ready ? 'Sign-in saved' : 'Signed out'} accountId={account.id} authKind={account.auth_kind}>
+            {ready && <button type="button" className="dv-act" aria-label={`Disconnect ${account.label}`} onClick={() => onEdit({ kind: 'disconnect', account })}>Disconnect…</button>}
+            {canDelete && <button type="button" className="dv-act" aria-label={`Delete ${account.label}`} onClick={() => onEdit({ kind: 'delete', account })}>Delete…</button>}
+          </AccountRow>
+        })}
+      </ul>
+      {warning && <p className="dv-apps-account-help" role="status">{warning}</p>}
+    </section>
+  )
+}
+
 function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind, drag, movable, dragging, drop }) {
   const isPlan = authKind === CHATGPT_PLAN
   const showUsage = ready && usage && !isPlan

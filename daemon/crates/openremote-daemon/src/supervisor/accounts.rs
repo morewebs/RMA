@@ -3,7 +3,7 @@ use crate::app_accounts::apps::{self, AccountApp, Custody, Identity, Login};
 use crate::app_accounts::keys::{self, AccountKey};
 use crate::app_accounts::program::Program;
 use crate::app_accounts::{AppAccountView, AppAccounts};
-use crate::registry::NO_ACCOUNTS_HERE;
+use crate::registry::{NO_ACCOUNTS_HERE, is_own_acp};
 use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -116,6 +116,16 @@ impl Supervisor {
         Ok(self.app_accounts.of(app))
     }
 
+    /// The App's accounts, to look at or to take away. Saved ones stay within
+    /// reach when their App is gone, or too old to have any.
+    fn kept_accounts(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
+        self.accounts_of(harness).or_else(|refused| {
+            self.account_app(harness)
+                .and_then(|app| self.app_accounts.kept(app))
+                .ok_or(refused)
+        })
+    }
+
     /// ChatGPT plans are Codex accounts, whatever Codex on this machine can do.
     fn codex_accounts(&self) -> Arc<AppAccounts> {
         self.app_accounts
@@ -206,9 +216,13 @@ impl Supervisor {
         })
     }
 
-    /// The App's own program, for commands about one account.
+    /// The App's own program, for commands about one account. An ACP App of
+    /// the person's own may have its ID, and knows nothing of these.
     fn account_program(&self, harness: &str) -> Option<Program> {
-        self.backend(harness).as_ref().map(Program::of)
+        self.backend(harness)
+            .filter(|backend| !is_own_acp(backend))
+            .as_ref()
+            .map(Program::of)
     }
 
     /// Held while an account is signed out, so no sign-in starts under it.
@@ -358,7 +372,7 @@ impl Supervisor {
         &self,
         harness: &str,
     ) -> Result<Vec<AppAccountView>, SupervisorError> {
-        self.accounts_of(harness)?
+        self.kept_accounts(harness)?
             .list()
             .map_err(SupervisorError::Conflict)
     }
@@ -489,7 +503,7 @@ impl Supervisor {
         id: &str,
         label: Option<&str>,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of("codex")?;
+        let accounts = self.kept_accounts("codex")?;
         if lock_recovering(&self.app_signins)
             .get(id)
             .is_some_and(|login| login.run.view().running)
@@ -545,7 +559,7 @@ impl Supervisor {
         id: &str,
         label: Option<&str>,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of(harness)?;
+        let accounts = self.kept_accounts(harness)?;
         let (supervisor, id) = (self.clone(), id.to_owned());
         let label = label.map(str::to_owned);
         outlive_the_caller(async move {
@@ -590,7 +604,7 @@ impl Supervisor {
         harness: &str,
         id: &str,
     ) -> Result<AppAccountView, SupervisorError> {
-        let accounts = self.accounts_of(harness)?;
+        let accounts = self.kept_accounts(harness)?;
         let (supervisor, id) = (self.clone(), id.to_owned());
         outlive_the_caller(async move { supervisor.delete_whole(&accounts, &id).await }).await
     }
@@ -1305,6 +1319,44 @@ mod tests {
         let chat = chat.id;
         let resumed = supervisor.resume(&chat).await;
         assert!(resumed.is_err());
+    }
+
+    /// A key must not be stuck here because its App was uninstalled, or is
+    /// too old by now.
+    #[tokio::test]
+    async fn accounts_of_an_app_that_is_gone_can_still_be_taken_away() {
+        let app = fixture::KEY;
+        for version in [None, Some("1.0.0")] {
+            let (_dir, supervisor) = machine(app);
+            let [work, home] =
+                ["Work", "Home"].map(|name| supervisor.create_app_account(app, name).unwrap().id);
+            for id in [&work, &home] {
+                let saved = supervisor.save_app_account_key(app, id, "made-up-key", None);
+                saved.await.unwrap();
+            }
+            match version {
+                None => supervisor.evict_app(app),
+                old => {
+                    let old = HarnessRegistry::found(app, old).offered_for_test();
+                    *supervisor.registry.write().unwrap() = old;
+                }
+            }
+            assert_eq!(supervisor.app_accounts(app).unwrap().len(), 2);
+            refusal(supervisor.create_app_account(app, "Other"));
+            refusal(supervisor.account_launch(app, Some(&work), None));
+
+            let gone = supervisor.disconnect_app_account(app, &work, None).await;
+            let gone = gone.unwrap();
+            assert_eq!((gone.status, gone.warning), ("disconnected", None));
+            let gone = supervisor.delete_app_account(app, &home).await.unwrap();
+            assert_eq!((gone.status, gone.warning), ("deleted", None));
+            let left = supervisor.app_accounts(app).unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].status, "disconnected");
+        }
+        let (_dir, supervisor) = machine(app);
+        supervisor.evict_app(app);
+        assert_eq!(refusal(supervisor.app_accounts(app)), NO_ACCOUNTS_HERE);
     }
 
     #[tokio::test]

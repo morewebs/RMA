@@ -12,7 +12,7 @@ import BetaTag from './BetaTag.jsx'
 import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
-import AppAccounts from './AppAccounts.jsx'
+import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
 import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
@@ -746,6 +746,8 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           )}
         </details>
       )}
+      {/* Last, so that nothing moves when the machine has some. */}
+      {!managesAccounts && <KeptAccounts row={row} deviceId={deviceId} apiFor={apiFor} revision={accountRevision} />}
     </div>
   )
 }

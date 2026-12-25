@@ -594,7 +594,12 @@ pub struct HarnessRegistry {
 /// Whether the row is an ACP App of the person's own, which has no accounts,
 /// under whatever ID they gave it.
 fn added_by_hand(entry: &RegistryEntry) -> bool {
-    matches!(&entry.backend, Some(Backend::Acp(acp)) if !acp.config.is_known_app())
+    entry.backend.as_ref().is_some_and(is_own_acp)
+}
+
+/// Whether it runs an ACP App of the person's own.
+pub(crate) fn is_own_acp(backend: &Backend) -> bool {
+    matches!(backend, Backend::Acp(acp) if !acp.config.is_known_app())
 }
 
 /// What each built-in driver actually reads. Fast is the version's fact;
