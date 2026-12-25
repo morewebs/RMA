@@ -13,7 +13,8 @@
 //! `reconnect-once` finishes the turn on the next connection; `missed-v2`
 //! finishes it between two connections, so only its list of messages tells
 //! (`missed-ask-v2` asks for a permission there); `waits-v2` reports the
-//! tries of a model that does not answer; `gone` has
+//! tries of a model that does not answer; `background-v2` starts a subagent
+//! that reports after the agent's own run is over; `gone` has
 //! none of the sessions it is asked about.
 
 use std::io::{BufRead, Read, Write};
@@ -41,6 +42,7 @@ pub fn main_opencode() {
         model: Mutex::new(Value::Null),
         messages: Mutex::new(Vec::new()),
         asks: Mutex::new(Vec::new()),
+        active: Mutex::new(Vec::new()),
     });
     let listener = match TcpListener::bind(("127.0.0.1", 0)) {
         Ok(l) => l,
@@ -78,6 +80,7 @@ struct Server {
     /// What the session's lists answer, the newest message first.
     messages: Mutex<Vec<Value>>,
     asks: Mutex<Vec<Value>>,
+    active: Mutex<Vec<String>>,
 }
 
 enum EventStreamFault {
@@ -175,7 +178,9 @@ impl Server {
                     let session = session_of(p);
                     respond_json(&mut stream, 200, json!({}))?;
                     crate::record("fixture-opencode-replies", p);
-                    if self.is_v2() {
+                    if self.scenario == "background-v2" {
+                        self.stop_run(&session);
+                    } else if self.is_v2() {
                         self.broadcast(json!({
                             "id": evt(), "type": "session.execution.interrupted",
                             "data": {"sessionID": session}
@@ -241,7 +246,10 @@ impl Server {
                     respond_json(&mut stream, 200, models)?;
                 }
                 ("GET", "/session/active") if self.is_v2() => {
-                    respond_json(&mut stream, 200, json!({"data": {}}))?;
+                    let active: serde_json::Map<_, _> = (self.active.lock().unwrap().iter())
+                        .map(|id| (id.clone(), json!({"type": "running"})))
+                        .collect();
+                    respond_json(&mut stream, 200, json!({"data": active}))?;
                 }
                 ("GET", p) if self.is_v2() && p.contains("/message?") => {
                     let messages = self.messages.lock().unwrap().clone();
@@ -496,6 +504,35 @@ impl Server {
                     "data": {"sessionID": session}
                 }));
             }
+            "background-v2" => {
+                self.set_active(session, true);
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.created",
+                    "data": {"sessionID": CHILD, "parentID": session}
+                }));
+                self.set_active(CHILD, true);
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.tool.success",
+                    "data": {"sessionID": session, "assistantMessageID": "msg_a", "id": "call_1",
+                        "content": [{"type": "text", "text": "It works in the background."}],
+                        "metadata": {"sessionID": CHILD, "status": "running"}}
+                }));
+                self.end_run(session, "succeeded");
+                if text == "wait for it" {
+                    // Until it is stopped.
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                self.end_run(CHILD, "succeeded");
+                self.report(session);
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.text.ended",
+                    "data": {"sessionID": session, "assistantMessageID": "msg_b",
+                        "text": "The subagent is done."}
+                }));
+                self.end_run(session, "succeeded");
+            }
             "missed-v2" | "missed-ask-v2" => {
                 let said = |ordinal: u64, text: &str| {
                     json!({"id": evt(), "type": "session.text.ended", "data": {"sessionID": session,
@@ -555,6 +592,46 @@ impl Server {
                     "properties": {"sessionID": session, "finish": "stop"}
                 }));
             }
+        }
+    }
+
+    fn set_active(&self, session: &str, active: bool) {
+        let mut sessions = self.active.lock().unwrap();
+        sessions.retain(|id| id != session);
+        if active {
+            sessions.push(session.to_string());
+        }
+    }
+
+    fn end_run(&self, session: &str, how: &str) {
+        self.set_active(session, false);
+        self.broadcast(json!({
+            "id": evt(), "type": format!("session.execution.{how}"),
+            "data": {"sessionID": session}
+        }));
+    }
+
+    /// The subagent's report goes in and starts the agent again.
+    fn report(&self, session: &str) {
+        self.set_active(session, true);
+        self.broadcast(json!({
+            "id": evt(), "type": "session.inbox.enqueued",
+            "data": {"sessionID": session, "item": {"type": "synthetic", "payload":
+                {"metadata": {"source": "subagent", "childID": CHILD}}}}
+        }));
+        self.broadcast(json!({
+            "id": evt(), "type": "session.execution.started", "data": {"sessionID": session}
+        }));
+    }
+
+    /// Only a session at work can be stopped. A stopped subagent reports too.
+    fn stop_run(&self, session: &str) {
+        if !self.active.lock().unwrap().iter().any(|id| id == session) {
+            return;
+        }
+        self.end_run(session, "interrupted");
+        if session == CHILD {
+            self.report("ses_fixture_1");
         }
     }
 
@@ -623,6 +700,8 @@ impl Server {
     }
 }
 
+const CHILD: &str = "ses_child_1";
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -645,6 +724,7 @@ fn is_v2_scenario(scenario: &str) -> bool {
             | "waits-v2"
             | "missed-v2"
             | "missed-ask-v2"
+            | "background-v2"
     )
 }
 

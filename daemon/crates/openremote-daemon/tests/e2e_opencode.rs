@@ -721,6 +721,54 @@ async fn a_chat_says_that_its_model_does_not_answer() {
     );
 }
 
+/// The agent's own run ends while its subagent works on. The chat called that
+/// the end, and everything after it came into a chat that looked finished.
+#[tokio::test]
+async fn a_chat_works_until_its_background_subagent_has_reported() {
+    let (daemon, ws) = opencode_daemon(Some("background-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-bg", "text": "hand it on"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let at =
+        |wanted: &dyn Fn(&serde_json::Value) -> bool| events.iter().position(|(_, p)| wanted(p));
+    let said = at(&|p| p["message"]["text"] == "The subagent is done.");
+    let ended = at(&|p| kind(p) == "turn.completed");
+    assert!(said.is_some() && said < ended, "{}", dump(&events));
+
+    // Stop reaches the subagent, and the run its report starts.
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-bg2", "text": "wait for it"})),
+    )
+    .await;
+    until_count(&daemon, &path, "tool.result", 2).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({"request_id": "oc-bg-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 2).await;
+    let last = events
+        .iter()
+        .rfind(|(_, p)| kind(p) == "turn.completed")
+        .expect("ended");
+    assert_eq!(last.1["coarse"], "interrupted", "{}", dump(&events));
+    until_status(&daemon, &id, &["idle"]).await;
+}
+
 #[tokio::test]
 async fn a_brief_event_stream_close_does_not_stop_the_open_turn() {
     let (daemon, ws) = opencode_daemon(Some("reconnect-once")).await;

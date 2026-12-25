@@ -110,6 +110,7 @@ pub const SCENARIOS: &[&str] = &[
     "waits-v2",
     "missed-v2",
     "missed-ask-v2",
+    "background-v2",
     "reconnect-once",
     "refused",
     "no-key",

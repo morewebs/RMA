@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use openremote_harness::DriverEvent;
 use serde_json::Value;
 
+use crate::background::{Background, is_end};
 use crate::driver::{
     event_session, map_events, map_wire_events, payload, remember_tool, with_remembered_tool,
 };
@@ -32,6 +33,7 @@ pub(crate) struct EventReader {
     /// The subagents' sessions, and what each still waits to be answered.
     pub(crate) subagents: HashMap<String, HashSet<String>>,
     pub(crate) told: Told,
+    pub(crate) background: Arc<Mutex<Background>>,
 }
 
 impl EventReader {
@@ -51,6 +53,7 @@ impl EventReader {
             tool_names: Mutex::default(),
             subagents: HashMap::new(),
             told: Told::default(),
+            background: Arc::default(),
         }
     }
 
@@ -73,7 +76,9 @@ impl EventReader {
         };
         if session != self.session_id {
             let session = session.to_string();
-            return self.read_other(kind, &session, &event).await;
+            let mut events = self.read_other(kind, &session, &event).await;
+            events.extend(self.background_ended(kind, &session).await);
+            return events;
         }
         let (turn, started) = {
             let usage = self.usage.lock().expect("turn usage");
@@ -92,7 +97,16 @@ impl EventReader {
         if !self.told.heard(turn, kind, properties) {
             return Vec::new();
         }
-        self.own(event)
+        if self.wire != Wire::V2 {
+            return self.own(event);
+        }
+        self.note_background(kind, properties).await;
+        let ends = is_end(kind);
+        let mut events = self.own(event);
+        if ends {
+            events.extend(self.check_background().await);
+        }
+        events
     }
 
     /// An event of the chat's own session, as the driver tells it.
@@ -106,6 +120,7 @@ impl EventReader {
             .expect("turn usage")
             .add(step, mapped)
             .into_iter()
+            .filter_map(|ev| self.background.lock().expect("background").boundary(ev))
             .filter(|ev| {
                 !matches!(ev, DriverEvent::TurnCompleted { .. })
                     || self.turn_open.swap(false, Ordering::SeqCst)

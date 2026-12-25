@@ -117,7 +117,7 @@ impl EventReader {
         events
     }
 
-    async fn asked(&self, path: &str) -> Option<Value> {
+    pub(crate) async fn asked(&self, path: &str) -> Option<Value> {
         match self.client.get(&self.wire.path(path)).await {
             Ok(answer) => Some(answer),
             Err(e) => {
@@ -170,8 +170,10 @@ impl EventReader {
                 *self.told.told.entry(key.clone()).or_default() += 1;
                 *self.told.read_back.entry(key).or_default() += 1;
             }
+            self.note_background(kind, &data).await;
             events.extend(self.own(json!({"type": kind, "data": data})));
         }
+        events.extend(self.check_background().await);
         events
     }
 
@@ -305,6 +307,9 @@ fn steps_of(own: &str, message: &Value) -> Vec<(&'static str, Value)> {
                 if let Some(content) = part.pointer("/state/content") {
                     data["content"] = content.clone();
                 }
+                if let Some(metadata) = part.pointer("/state/metadata") {
+                    data["metadata"] = metadata.clone();
+                }
                 match status {
                     "completed" => found.push(("session.tool.success", data)),
                     "error" => {
@@ -328,7 +333,7 @@ fn steps_of(own: &str, message: &Value) -> Vec<(&'static str, Value)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
@@ -339,11 +344,11 @@ mod tests {
     use super::*;
     use crate::http::HttpClient;
 
-    type Answers = Arc<Mutex<HashMap<String, Value>>>;
+    pub(crate) type Answers = Arc<Mutex<HashMap<String, Value>>>;
 
     /// A server that answers each path with what `answers` holds for it, and
     /// 404 for the rest. The query is left out.
-    async fn served() -> (EventReader, Answers) {
+    pub(crate) async fn served() -> (EventReader, Answers) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let answers = Answers::default();
@@ -375,12 +380,12 @@ mod tests {
         (reader, answers)
     }
 
-    fn answer(answers: &Answers, path: &str, data: Value) {
+    pub(crate) fn answer(answers: &Answers, path: &str, data: Value) {
         let mut answers = answers.lock().unwrap();
         answers.insert(format!("/api{path}"), json!({"data": data}));
     }
 
-    fn event(kind: &str, data: Value) -> Value {
+    pub(crate) fn event(kind: &str, data: Value) -> Value {
         json!({"type": kind, "data": data})
     }
 
@@ -401,12 +406,12 @@ mod tests {
         message
     }
 
-    async fn connect(reader: &mut EventReader) -> Vec<String> {
+    pub(crate) async fn connect(reader: &mut EventReader) -> Vec<String> {
         let events = reader.read(event("server.connected", json!({}))).await;
         events.iter().map(short).collect()
     }
 
-    fn short(event: &DriverEvent) -> String {
+    pub(crate) fn short(event: &DriverEvent) -> String {
         match event {
             DriverEvent::ApprovalRequested { approval } => format!("asks {}", approval.harness_ref),
             DriverEvent::DecisionClosed { harness_ref } => format!("closed {harness_ref}"),
