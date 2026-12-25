@@ -23,7 +23,7 @@ pub fn configured_model(picked: Option<&str>, account: Option<&Path>) -> Option<
 fn process_env(account: Option<&Path>) -> impl Fn(&str) -> Option<String> {
     let unset = account.map_or_else(Vec::new, |_| crate::account::unset_env());
     move |key| {
-        if unset.iter().any(|name| *name == key) {
+        if unset.contains(&key) {
             return None;
         }
         std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())

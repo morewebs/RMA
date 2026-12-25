@@ -922,7 +922,7 @@ fn write_login(home: &Path, login: &[(&str, Option<Vec<u8>>)]) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::apps::{self, fixture};
-    use super::{AccountKey, AppAccounts, Program, Stores};
+    use super::{AccountKey, AppAccounts, Identity, Program, Stores};
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::json;
