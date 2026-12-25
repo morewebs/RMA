@@ -108,6 +108,7 @@ pub const SCENARIOS: &[&str] = &[
     "stats-v2",
     "retry-v2",
     "reconnect-once",
+    "refused",
     "boot-crash",
     "dialog",
     "die",
