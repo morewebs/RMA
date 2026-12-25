@@ -21,7 +21,7 @@ uuid = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # DPAPI, which seals the keys of model connections. The version tokio
 # already links, so nothing new ships.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
 ] }
