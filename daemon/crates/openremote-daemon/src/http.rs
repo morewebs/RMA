@@ -1936,10 +1936,14 @@ async fn put_app_account_key(
     AxumPath((id, account)): AxumPath<(String, String)>,
     Json(body): Json<AccountKeyBody>,
 ) -> Response {
-    app_account_mutation(&app, body.request_id, || {
-        app.supervisor
-            .save_app_account_key(&id, &account, &body.key, body.extra.as_deref())
-    })
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let result = app
+        .supervisor
+        .save_app_account_key(&id, &account, &body.key, body.extra.as_deref())
+        .await;
+    app_account_mutation(&app, body.request_id, || result)
 }
 
 fn account_sign_in_response(

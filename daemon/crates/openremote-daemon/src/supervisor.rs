@@ -2968,6 +2968,7 @@ impl Supervisor {
             tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
         };
         let tool_hook = opts.tool_hook.is_some();
+        let started = opts.account.clone();
         let account = current.app_account_id.as_deref();
         let spawned = match self.confirm_account(harness, account).await {
             Ok(()) => backend.spawn(opts).await.map_err(SupervisorError::from),
@@ -2996,9 +2997,9 @@ impl Supervisor {
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
-                    // The account can have gone before the chat was in the
-                    // list. It says so itself, stopped.
-                    let _ = self.leave_lost_account(&id).await;
+                    // The account can have gone, or have another key, before
+                    // the chat was in the list. It says so itself, stopped.
+                    let _ = self.leave_lost_account(&id, started.as_ref()).await;
                 }
             }
             Err(e) => {
@@ -4478,6 +4479,7 @@ impl Supervisor {
             .await?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let started = opts.account.clone();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -4511,7 +4513,7 @@ impl Supervisor {
         );
         self.emit_all(id, events)?;
         self.spawn_pump(*id, generation, rx);
-        self.leave_lost_account(id).await?;
+        self.leave_lost_account(id, started.as_ref()).await?;
         self.session(id)
     }
 

@@ -109,6 +109,11 @@ pub(crate) trait AccountApp: Send + Sync {
     fn credential_files(&self) -> &[&str];
     /// Who is signed in at `home`, by its files. An error means nobody is.
     fn identity(&self, home: &Path) -> Result<Identity, String>;
+    /// Asks the App's service, before a key is saved, whose it is. An error
+    /// refuses the key. `None` for an App whose service names nobody.
+    fn key_owner<'a>(&'a self, _key: &'a AccountKey) -> Option<Asked<'a, Identity>> {
+        None
+    }
     /// Asks the App itself who is signed in at `home`. `None` for an App
     /// whose files say it all. A "signed out" is asked again before it counts.
     fn status<'a>(&'a self, _home: &'a Path, _program: &'a Program) -> Option<Asked<'a, Status>> {

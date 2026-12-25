@@ -1,6 +1,6 @@
 use super::{Supervisor, SupervisorError, backend_resolution, lock_recovering, outlive_the_caller};
-use crate::app_accounts::apps::{self, AccountApp, Custody, Login};
-use crate::app_accounts::keys::AccountKey;
+use crate::app_accounts::apps::{self, AccountApp, Custody, Identity, Login};
+use crate::app_accounts::keys::{self, AccountKey};
 use crate::app_accounts::program::Program;
 use crate::app_accounts::{AppAccountView, AppAccounts};
 use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
@@ -267,17 +267,37 @@ impl Supervisor {
     }
 
     /// Stops a chat whose App came up on an account that was disconnected or
-    /// deleted meanwhile. Called once the chat is in the list as running, so
-    /// either this or `stop_account_chats` finds it.
+    /// deleted meanwhile, or on a key that was replaced: `started` is how it
+    /// was started. Called once the chat is in the list as running, so either
+    /// this or the change itself finds it.
     pub(super) async fn leave_lost_account(
         &self,
         id: &openremote_core::SessionId,
+        started: Option<&openremote_harness::AccountLaunch>,
     ) -> Result<(), SupervisorError> {
-        let Some(why) = self.account_lost(&self.session(id)?).await else {
+        let session = self.session(id)?;
+        let lost = match self.account_lost(&session).await {
+            None => self.key_replaced(&session, started),
+            lost => lost,
+        };
+        let Some(why) = lost else {
             return Ok(());
         };
         self.stop_for_account(id, &why).await;
         Err(SupervisorError::Conflict(why))
+    }
+
+    /// Why a chat that was started this way must not go on, when its account
+    /// has another key by now.
+    fn key_replaced(
+        &self,
+        session: &openremote_core::Session,
+        started: Option<&openremote_harness::AccountLaunch>,
+    ) -> Option<String> {
+        let started = started.filter(|launch| launch.secret.is_some())?;
+        let accounts = self.app_accounts.of(self.account_app(&session.harness)?);
+        let now = accounts.launch(session.app_account_id.as_deref()?).ok()?;
+        (!keys::same(started, &now)).then(|| old_key(accounts.app().name()))
     }
 
     /// Stops the chat and says why in it.
@@ -620,18 +640,25 @@ impl Supervisor {
         Ok(view)
     }
 
+    /// The chats that are up on the account.
+    fn chats_on(&self, id: &str) -> Vec<openremote_core::Session> {
+        let mut chats = self.sessions();
+        chats.retain(|session| {
+            session.status.is_alive()
+                && [&session.app_account_id, &session.endpoint_id]
+                    .into_iter()
+                    .any(|source| source.as_deref() == Some(id))
+        });
+        chats
+    }
+
     async fn stop_account_chats(&self, id: &str) {
         let why = |session: &openremote_core::Session| {
             session.app_account_id.as_deref().filter(|own| *own == id)?;
             let accounts = self.app_accounts.of(self.account_app(&session.harness)?);
             accounts.resolve(id).err()
         };
-        for session in self.sessions().into_iter().filter(|session| {
-            session.status.is_alive()
-                && [&session.app_account_id, &session.endpoint_id]
-                    .into_iter()
-                    .any(|source| source.as_deref() == Some(id))
-        }) {
+        for session in self.chats_on(id) {
             match why(&session) {
                 Some(why) => self.stop_for_account(&session.id, &why).await,
                 None => {
@@ -930,10 +957,12 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Saves the key an account runs on. Called with the account mutations
-    /// lock held.
-    pub(crate) fn save_app_account_key(
-        &self,
+    /// Saves the key an account runs on. When it takes the place of another
+    /// one, the chats on that one stop, also in the middle of a reply: an App
+    /// is given its key when it starts, and would go on with the old one for
+    /// as long as it runs. Each goes on with the new key when it is continued.
+    pub(crate) async fn save_app_account_key(
+        self: &Arc<Self>,
         harness: &str,
         id: &str,
         key: &str,
@@ -959,10 +988,36 @@ impl Supervisor {
             }
             _ => {}
         }
-        accounts
-            .save_key(id, &key)
-            .map_err(SupervisorError::Conflict)
+        // A key is shown to nobody for an account that is not here.
+        self.account_label(harness, id)?;
+        let (supervisor, id) = (self.clone(), id.to_owned());
+        outlive_the_caller(async move {
+            let gate = supervisor.account_gate(&id);
+            let _change = gate.lock().await;
+            let owner = match accounts.app().key_owner(&key) {
+                Some(asked) => asked.await.map_err(SupervisorError::Conflict)?,
+                None => Identity::Unavailable,
+            };
+            let (view, replaced) = {
+                let _mutation = lock_recovering(&supervisor.account_mutations);
+                accounts
+                    .save_key(&id, &key, owner)
+                    .map_err(SupervisorError::Conflict)?
+            };
+            if replaced {
+                let why = old_key(accounts.app().name());
+                for session in supervisor.chats_on(&id) {
+                    supervisor.stop_for_account(&session.id, &why).await;
+                }
+            }
+            Ok(view)
+        })
+        .await
     }
+}
+
+fn old_key(app: &str) -> String {
+    format!("The key of its {app} account was replaced. Continue the chat to use the new one.")
 }
 
 /// The run, when it is this account's and this console may see it.
@@ -1069,7 +1124,7 @@ mod tests {
             let answers = [
                 refusal(supervisor.app_accounts(app)),
                 refusal(supervisor.create_app_account(app, "Work")),
-                refusal(supervisor.save_app_account_key(app, "x", "key", None)),
+                refusal(supervisor.save_app_account_key(app, "x", "key", None).await),
                 refusal(supervisor.account_launch(app, Some("x"), None)),
             ];
             for answer in answers {
@@ -1180,10 +1235,15 @@ mod tests {
         let id = supervisor.create_app_account(app, "Work").unwrap().id;
         let sign_in = supervisor.start_app_account_sign_in(app, &id, "r".into(), None, true);
         assert!(refusal(sign_in).contains("Add a key"));
-        refusal(supervisor.save_app_account_key(app, &id, "  ", None));
+        refusal(supervisor.save_app_account_key(app, &id, "  ", None).await);
+        let refused = supervisor.save_app_account_key(app, &id, "refused-key", None);
+        assert!(refusal(refused.await).contains("didn't take this key"));
+        let nowhere = supervisor.save_app_account_key(app, "x", "refused-key", None);
+        assert!(refusal(nowhere.await).contains("not on this machine"));
 
         let saved = supervisor
             .save_app_account_key(app, &id, "made-up-key", Some("made-up-team"))
+            .await
             .unwrap();
         assert_eq!(saved.status, "ready");
         let shown = serde_json::to_string(&saved).unwrap();
@@ -1199,7 +1259,7 @@ mod tests {
             .unwrap()
             .id;
         let key = other.save_app_account_key(fixture::STAGED, &id, "made-up-key", None);
-        assert!(refusal(key).contains("signs in without a key"));
+        assert!(refusal(key.await).contains("signs in without a key"));
     }
 
     /// A chat on the account, recorded as running with no App behind it.
@@ -1230,6 +1290,7 @@ mod tests {
         let id = supervisor.create_app_account(app, "Work").unwrap().id;
         supervisor
             .save_app_account_key(app, &id, "made-up-key", None)
+            .await
             .unwrap();
         let chat = chat_on(&supervisor, app, &id);
         let gone = supervisor
@@ -1250,6 +1311,59 @@ mod tests {
         assert!(resumed.is_err());
     }
 
+    #[tokio::test]
+    async fn chats_do_not_go_on_with_a_key_that_was_replaced() {
+        let app = fixture::KEY;
+        let (_dir, supervisor) = machine(app);
+        let id = supervisor.create_app_account(app, "Work").unwrap().id;
+        let save = async |text: &str| supervisor.save_app_account_key(app, &id, text, None).await;
+        save("of-a-one").await.unwrap();
+        let chat = chat_on(&supervisor, app, &id).id;
+        let other = supervisor.create_app_account(app, "Home").unwrap().id;
+        supervisor
+            .save_app_account_key(app, &other, "of-a-one", None)
+            .await
+            .unwrap();
+        let elsewhere = chat_on(&supervisor, app, &other).id;
+        let status = |chat| supervisor.session(chat).unwrap().status;
+
+        // The same key again, and one that is refused, change nothing.
+        save("of-a-one").await.unwrap();
+        assert!(refusal(save("of-b-one").await).contains("a different Fixture account"));
+        assert!(status(&chat).is_alive());
+
+        save("of-a-two").await.unwrap();
+        assert_eq!(status(&chat), SessionStatus::Stopped);
+        let said = notes(&supervisor, &chat);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("was replaced"), "{said:?}");
+        assert!(!said[0].contains("of-a"), "{said:?}");
+        assert!(status(&elsewhere).is_alive());
+    }
+
+    /// The key was replaced after the App was given the old one, and before
+    /// its chat was running.
+    #[tokio::test]
+    async fn a_chat_that_comes_up_on_an_old_key_stops() {
+        let app = fixture::KEY;
+        let (_dir, supervisor) = machine(app);
+        let id = supervisor.create_app_account(app, "Work").unwrap().id;
+        let save = async |text: &str| supervisor.save_app_account_key(app, &id, text, None).await;
+        save("one").await.unwrap();
+        let launch = || supervisor.account_launch(app, Some(&id), None).unwrap();
+        let old = launch();
+        save("two").await.unwrap();
+        let chat = chat_on(&supervisor, app, &id).id;
+        let come_up = async |started: Option<openremote_harness::AccountLaunch>| {
+            supervisor.leave_lost_account(&chat, started.as_ref()).await
+        };
+        come_up(launch()).await.unwrap();
+        assert!(supervisor.session(&chat).unwrap().status.is_alive());
+        assert!(refusal(come_up(old).await).contains("was replaced"));
+        let session = supervisor.session(&chat).unwrap();
+        assert_eq!(session.status, SessionStatus::Stopped);
+    }
+
     /// An App that came up after its account went: the chat was not running
     /// yet when the others were stopped.
     #[tokio::test]
@@ -1259,13 +1373,14 @@ mod tests {
         let id = supervisor.create_app_account(app, "Work").unwrap().id;
         supervisor
             .save_app_account_key(app, &id, "made-up-key", None)
+            .await
             .unwrap();
         let chat = chat_on(&supervisor, app, &id);
-        supervisor.leave_lost_account(&chat.id).await.unwrap();
+        supervisor.leave_lost_account(&chat.id, None).await.unwrap();
         assert!(supervisor.session(&chat.id).unwrap().status.is_alive());
         let accounts = supervisor.accounts_of(app).unwrap();
         accounts.delete(&id).unwrap();
-        let lost = refusal(supervisor.leave_lost_account(&chat.id).await);
+        let lost = refusal(supervisor.leave_lost_account(&chat.id, None).await);
         assert!(lost.contains("was deleted"), "{lost}");
         let session = supervisor.session(&chat.id).unwrap();
         assert_eq!(session.status, SessionStatus::Stopped);

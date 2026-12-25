@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use openremote_core::fsx::{create_private_dir, write_private};
 use openremote_core::{EndpointSecret, protected};
+use openremote_harness::AccountLaunch;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -47,6 +48,16 @@ impl AccountKey {
             extra: extra.map(str::to_owned),
         })
     }
+}
+
+/// Whether an App started one way runs on the same key as one started the
+/// other way. The other value an App asks for travels in its variables.
+pub(crate) fn same(one: &AccountLaunch, other: &AccountLaunch) -> bool {
+    let key = |launch: &AccountLaunch| {
+        let (_, key) = launch.secret.as_ref()?;
+        Some(key.expose_secret().to_owned())
+    };
+    key(one) == key(other) && one.env == other.env
 }
 
 fn file(id: Uuid) -> String {

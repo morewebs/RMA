@@ -546,8 +546,15 @@ impl AppAccounts {
         self.app.launch(&home, key)
     }
 
-    /// Saves the key an account runs on, in place of the one before.
-    pub fn save_key(&self, id: &str, key: &AccountKey) -> Result<AppAccountView, String> {
+    /// Saves the key an account runs on, in place of the one before. `owner`
+    /// is whose it is. Also answers whether chats may still run on another
+    /// key, which was the account's until now.
+    pub fn save_key(
+        &self,
+        id: &str,
+        key: &AccountKey,
+        owner: Identity,
+    ) -> Result<(AppAccountView, bool), String> {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let mut registry = self.load()?;
@@ -555,12 +562,22 @@ impl AppAccounts {
         if self.app.custody() != Custody::Key {
             return Err(format!("{} signs in without a key.", self.app.name()));
         }
+        if !same_person(row.provider_identity.as_deref(), &owner) {
+            return Err(format!(
+                "This key is of a different {} account. Use Add account for it.",
+                self.app.name()
+            ));
+        }
+        let kept = keys::read(&self.root, id).is_ok_and(|before| {
+            before.key.expose_secret() == key.key.expose_secret() && before.extra == key.extra
+        });
+        let replaced = row.connected && !kept;
         self.make_home(id)?;
         keys::save(&self.root, id, key)?;
-        row.connected = true;
+        row.connect(owner);
         let view = self.view(id, row);
         self.save(&registry)?;
-        Ok(view)
+        Ok((view, replaced))
     }
 
     /// The folder the App signs in to: a temporary one, or the account's own.
@@ -1348,7 +1365,9 @@ mod tests {
         assert!(refused.contains("Reconnect the Fixture account"));
 
         let key = AccountKey::typed("made-up-key", Some("team")).unwrap();
-        assert_eq!(accounts.save_key(&id, &key).unwrap().status, "ready");
+        let nobody = || Identity::Unavailable;
+        let (saved, replaced) = accounts.save_key(&id, &key, nobody()).unwrap();
+        assert_eq!((saved.status, replaced), ("ready", false));
         let launch = open_app(data.path(), fixture::KEY).launch(&id).unwrap();
         assert!(!format!("{launch:?}").contains("made-up-key"));
         let (name, secret) = launch.secret.unwrap();
@@ -1356,12 +1375,24 @@ mod tests {
         assert_eq!(secret.expose_secret(), "made-up-key");
         assert_eq!(launch.env[1], ("FIXTURE_TEAM".into(), "team".into()));
 
+        // Another key, or the same one for another team, is a replacement.
+        for (text, team, replaces) in [
+            ("made-up-key", Some("team"), false),
+            ("made-up-key", None, true),
+            ("another-key", None, true),
+        ] {
+            let typed = AccountKey::typed(text, team).unwrap();
+            let (_, replaced) = accounts.save_key(&id, &typed, nobody()).unwrap();
+            assert_eq!(replaced, replaces, "{text} {team:?}");
+        }
+
         accounts.update(&id, None, true).unwrap();
         assert!(accounts.launch(&id).is_err());
-        accounts.save_key(&id, &key).unwrap();
+        let (_, replaced) = accounts.save_key(&id, &key, nobody()).unwrap();
+        assert!(!replaced, "nothing ran on a disconnected account");
         accounts.delete(&id).unwrap();
         accounts.erase_sign_in(&id).await.unwrap();
-        assert!(accounts.save_key(&id, &key).is_err());
+        assert!(accounts.save_key(&id, &key, nobody()).is_err());
         let keys = data
             .path()
             .join("app-accounts")
@@ -1371,7 +1402,24 @@ mod tests {
 
         let codex = open(data.path());
         let id = codex.create("Work").unwrap().id;
-        assert!(codex.save_key(&id, &key).is_err());
+        assert!(codex.save_key(&id, &key, nobody()).is_err());
+    }
+
+    #[test]
+    fn a_key_of_someone_else_does_not_take_the_place_of_one() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::KEY);
+        let id = accounts.create("Work").unwrap().id;
+        let of = |who: &str| Identity::Known(who.into());
+        let key = |text: &str| AccountKey::typed(text, None).unwrap();
+        accounts.save_key(&id, &key("one"), of("a")).unwrap();
+        for owner in [of("b"), Identity::Unavailable] {
+            let refused = accounts.save_key(&id, &key("two"), owner).unwrap_err();
+            assert!(refused.contains("a different Fixture account"), "{refused}");
+        }
+        let secret = accounts.launch(&id).unwrap().secret.unwrap().1;
+        assert_eq!(secret.expose_secret(), "one");
+        assert!(accounts.save_key(&id, &key("two"), of("a")).unwrap().1);
     }
 
     #[test]

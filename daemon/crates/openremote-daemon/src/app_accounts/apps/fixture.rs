@@ -143,6 +143,19 @@ impl AccountApp for Fixture {
         who(home).ok_or_else(|| "Nobody is signed in to Fixture.".into())
     }
 
+    /// A key that starts with `of-<who>-` names its owner, and nobody takes
+    /// one that starts with `refused-`.
+    fn key_owner<'a>(&'a self, key: &'a AccountKey) -> Option<Asked<'a, Identity>> {
+        let key = key.key.expose_secret();
+        let answer = if key.starts_with("refused-") {
+            Err("Fixture didn't take this key.".into())
+        } else {
+            let (who, _) = key.strip_prefix("of-")?.split_once('-')?;
+            Ok(Identity::Known(who.into()))
+        };
+        Some(Box::pin(async move { answer }))
+    }
+
     fn status<'a>(&'a self, home: &'a Path, program: &'a Program) -> Option<Asked<'a, Status>> {
         (self.id == ASKED).then(|| {
             Box::pin(async move {
