@@ -67,6 +67,21 @@ async fn a_managed_account_request_never_falls_back_to_the_default() {
     assert!(sessions.body.as_array().unwrap().is_empty());
 }
 
+/// The Apps that RMA itself can run on several accounts.
+const WITH_ACCOUNTS: &[&str] = &[
+    "codex",
+    "claude",
+    "grok",
+    "pi",
+    "opencode",
+    "agy",
+    "freehand",
+    "hermes",
+    "copilot",
+    "cursor-agent",
+    "kilo",
+];
+
 #[tokio::test]
 async fn an_app_without_accounts_refuses_every_account_route() {
     let daemon = start_daemon(&[]).await;
@@ -96,7 +111,7 @@ async fn an_app_without_accounts_refuses_every_account_route() {
     let caps = call(&daemon, "GET", "/capabilities", None).await;
     for row in caps.body["harnesses"].as_array().unwrap() {
         let id = row["id"].as_str().unwrap();
-        if !["codex", "claude", "grok", "pi", "opencode", "agy"].contains(&id) {
+        if !WITH_ACCOUNTS.contains(&id) {
             assert!(row["app_accounts"].is_null(), "{row}");
         }
     }
