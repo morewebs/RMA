@@ -744,16 +744,8 @@ async fn read_prompt(
                         return;
                     }
                 }
-                let coarse = if subtype == "success" {
-                    TurnOutcome::Completed
-                } else if terminal_reason
-                    .as_deref()
-                    .is_some_and(|r| r.starts_with("aborted"))
-                {
-                    TurnOutcome::Interrupted
-                } else {
-                    TurnOutcome::Failed
-                };
+                let coarse = wire::run_outcome(&subtype, terminal_reason.as_deref(), is_error);
+                let subtype = wire::outcome_word(subtype, terminal_reason, coarse);
                 // Grok shares claude's wire - the turn's cost rides the
                 // result frame the same way, when the harness reports it.
                 if let Some(cost) = cost_usd {

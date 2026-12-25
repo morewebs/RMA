@@ -6154,6 +6154,23 @@ impl Supervisor {
                     });
                 }
             }
+            DriverEvent::WentOn => {
+                // Work with no turn around it would land on a chat that
+                // reads idle, and end a turn that was over already.
+                if self.session(id)?.status == SessionStatus::Idle {
+                    let (turn, _) = self.begin_prompt_turn(id)?;
+                    self.emit_all(
+                        id,
+                        vec![
+                            EventPayload::SessionStatusChanged {
+                                status: SessionStatus::Working,
+                                reason: None,
+                            },
+                            EventPayload::TurnStarted { turn },
+                        ],
+                    )?;
+                }
+            }
             DriverEvent::DecisionClosed { harness_ref } => {
                 self.close_request(id, &harness_ref)?;
             }

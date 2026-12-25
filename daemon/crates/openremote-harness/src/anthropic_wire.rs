@@ -101,6 +101,38 @@ fn failure(raw: &Value) -> Option<String> {
     (!told.is_empty()).then(|| told.join("\n"))
 }
 
+/// How a `result` frame's run ended. A model call that failed for good (a
+/// usage limit, a lost sign-in) ends as a `success` that `is_error`.
+pub fn run_outcome(
+    subtype: &str,
+    terminal_reason: Option<&str>,
+    is_error: bool,
+) -> openremote_core::TurnOutcome {
+    use openremote_core::TurnOutcome;
+    if subtype == "success" && !is_error {
+        TurnOutcome::Completed
+    } else if terminal_reason.is_some_and(|reason| reason.starts_with("aborted")) {
+        TurnOutcome::Interrupted
+    } else {
+        TurnOutcome::Failed
+    }
+}
+
+/// The word for that end: a failure is never called a success.
+pub fn outcome_word(
+    subtype: String,
+    terminal_reason: Option<String>,
+    outcome: openremote_core::TurnOutcome,
+) -> String {
+    if outcome == openremote_core::TurnOutcome::Failed && subtype == "success" {
+        terminal_reason
+            .filter(|reason| !reason.is_empty() && reason != "completed")
+            .unwrap_or_else(|| "error".into())
+    } else {
+        subtype
+    }
+}
+
 /// Why a model call is tried again: the CLI's word for it (`rate_limit`,
 /// `overloaded`) and the HTTP status it got.
 fn retry_reason(raw: &Value) -> String {

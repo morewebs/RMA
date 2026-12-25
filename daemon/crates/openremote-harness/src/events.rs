@@ -109,6 +109,11 @@ pub enum DriverEvent {
     DecisionClosed {
         harness_ref: String,
     },
+    /// The agent took up work again by itself after its turn was over, for
+    /// one because a command it left in the background has ended (Claude
+    /// Code). Sent before the words and calls that follow; the end of this
+    /// work is a [`Self::TurnCompleted`] like any other.
+    WentOn,
     /// The turn boundary. `subtype` is the harness's own outcome string
     /// verbatim (claude `result.subtype`, codex `turn.status`, …); `coarse`
     /// is the grid-facing enum. `error_message` is the harness's own

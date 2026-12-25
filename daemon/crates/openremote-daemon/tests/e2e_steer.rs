@@ -232,3 +232,117 @@ async fn a_message_claude_takes_up_after_the_run_stays_in_the_same_turn() {
         assert_eq!(turn_of(event), started[0].1, "{}", dump(&events));
     }
 }
+
+async fn background_chat() -> (TestDaemon, tempfile::TempDir, String) {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("background-claude"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "bg-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    (daemon, ws, id)
+}
+
+async fn say(daemon: &TestDaemon, id: &str, request: &str, text: &str) {
+    let sent = call(
+        daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": request, "text": text})),
+    )
+    .await;
+    assert!(sent.status < 300, "raw: {}", sent.raw);
+}
+
+/// The kinds of the turns' boundaries and the agent's words, in order.
+fn story(events: &[(u64, Value)]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|(_, event)| match kind(event).as_str() {
+            "turn.started" => Some("started".to_string()),
+            "turn.completed" => event["coarse"].as_str().map(String::from),
+            _ if event["message"]["role"] == "assistant" => {
+                event["message"]["text"].as_str().map(String::from)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Claude Code ends its own run while a subagent works on in the background.
+/// The chat called that the end, and the subagent's report came into a chat
+/// that looked finished.
+#[tokio::test]
+async fn a_claude_chat_works_until_its_background_agent_has_reported() {
+    let (daemon, ws, id) = background_chat().await;
+    let path = format!("/sessions/{id}/events");
+    say(&daemon, &id, "bg-1", "hand it on").await;
+    std::fs::write(ws.path().join("fixture-release"), "").expect("release");
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    assert_eq!(
+        story(&events),
+        ["started", "Handed on.", "It is done.", "completed"],
+        "{}",
+        dump(&events)
+    );
+    until_status(&daemon, &id, &["idle"]).await;
+}
+
+/// Stopped while it only waits, Claude Code ends the subagent and sends no
+/// result: the chat would say it was working for good.
+#[tokio::test]
+async fn stop_ends_a_claude_chat_that_waits_for_its_background_agent() {
+    let (daemon, _ws, id) = background_chat().await;
+    let path = format!("/sessions/{id}/events");
+    say(&daemon, &id, "bg-2", "hand it on").await;
+    // The user's words, then the agent's: its run's result is right behind.
+    until_count(&daemon, &path, "message.added", 2).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({"request_id": "bg-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    assert_eq!(
+        story(&events),
+        ["started", "Handed on.", "interrupted"],
+        "{}",
+        dump(&events)
+    );
+    until_status(&daemon, &id, &["idle"]).await;
+}
+
+/// A command in the background may never end, so the turn does not wait for
+/// it. What the agent says when it does end is a turn of its own.
+#[tokio::test]
+async fn a_claude_chat_that_goes_on_by_itself_shows_it_as_work() {
+    let (daemon, ws, id) = background_chat().await;
+    let path = format!("/sessions/{id}/events");
+    say(&daemon, &id, "bg-3", "build").await;
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    std::fs::write(ws.path().join("fixture-release"), "").expect("release");
+    let events = until_count(&daemon, &path, "turn.completed", 2).await;
+    assert_eq!(
+        story(&events),
+        [
+            "started",
+            "Handed on.",
+            "completed",
+            "started",
+            "It is done.",
+            "completed"
+        ],
+        "{}",
+        dump(&events)
+    );
+    until_status(&daemon, &id, &["idle"]).await;
+}
