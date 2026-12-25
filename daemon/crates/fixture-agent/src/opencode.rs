@@ -199,8 +199,8 @@ impl Server {
                         .and_then(Value::as_str)
                         .unwrap_or("reject")
                         .to_string();
-                    respond_json(&mut stream, 200, json!({}))?;
                     crate::record("fixture-opencode-replies", &format!("{p} {choice}"));
+                    respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("permission", choice);
                 }
                 ("POST", p)
