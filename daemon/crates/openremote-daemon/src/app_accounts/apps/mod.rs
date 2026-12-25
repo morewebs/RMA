@@ -17,6 +17,7 @@ use crate::plugins::HarnessSpec;
 mod agy;
 mod claude;
 mod codex;
+mod copilot;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod freehand;
@@ -26,6 +27,7 @@ mod opencode;
 mod pi;
 mod plugin;
 mod provider_env;
+mod web;
 
 /// Where an account's login is made and kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +37,6 @@ pub(crate) enum Custody {
     /// The App signs in to the account's own folder, and nothing is moved.
     InPlace,
     /// RMA keeps a key and hands it to the App.
-    // No App takes one yet.
-    #[allow(dead_code)]
     Key,
 }
 
@@ -75,8 +75,6 @@ pub(crate) enum Login {
     },
     /// RMA's own ChatGPT exchange for Pi.
     PiChatGpt,
-    // No App takes one yet.
-    #[allow(dead_code)]
     Key(KeyForm),
 }
 
@@ -154,7 +152,7 @@ pub(crate) trait AccountApp: Send + Sync {
 /// The Apps with an adapter.
 #[cfg(not(test))]
 const APPS: &[&str] = &[
-    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand", "hermes",
+    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand", "hermes", "copilot",
 ];
 #[cfg(test)]
 const APPS: &[&str] = &[
@@ -166,6 +164,7 @@ const APPS: &[&str] = &[
     "agy",
     "freehand",
     "hermes",
+    "copilot",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -190,6 +189,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "agy" => Some(Arc::new(agy::Antigravity)),
         "freehand" => Some(Arc::new(freehand::Freehand)),
         "hermes" => Some(Arc::new(hermes::Hermes)),
+        "copilot" => Some(Arc::new(copilot::Copilot)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
