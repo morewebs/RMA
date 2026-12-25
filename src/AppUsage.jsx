@@ -10,12 +10,17 @@ import { harnessName } from './harness-names.js'
 import { quotaTone } from './acp-manager.js'
 import { NO_ACCOUNT_LIMITS, accountSupport } from './app-accounts.js'
 import { UsageDetails, useAppUsage } from './UsageDetails.jsx'
+import { useDeviceCapabilities } from './use-app-accounts.js'
 import './app-usage.css'
 
 export default function AppUsage({ chat, onMetrics }) {
-  const { apiFor, capabilities, machineId, thisDevice } = useConsole()
+  const { apiFor, capabilities, capabilitiesFor, lastCapabilities, machineId, thisDevice } = useConsole()
   const target = chat?.executor && chat.executor !== thisDevice ? chat.executor : null
-  const support = accountSupport(capabilities?.harnesses?.find((app) => app.id === chat?.harness))
+  // The machine the chat runs on says it, not this one. Only an account asks.
+  const caps = useDeviceCapabilities({
+    capabilities, capabilitiesFor, lastCapabilities, deviceId: chat?.appAccountId ? target : null,
+  })
+  const support = accountSupport(caps?.harnesses?.find((app) => app.id === chat?.harness))
   const unreported = Boolean(chat?.appAccountId && support.supported && !support.usage)
   return <UsageButton key={target ?? machineId ?? 'local'} apiFor={apiFor} target={target} chat={chat} unreported={unreported} onMetrics={onMetrics} />
 }
