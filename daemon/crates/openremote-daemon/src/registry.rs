@@ -1253,6 +1253,23 @@ static CANONICAL_MODES_BASE: std::sync::LazyLock<Vec<PermissionWord>> =
 static CANONICAL_MODES_WITH_AUTO: std::sync::LazyLock<Vec<PermissionWord>> =
     std::sync::LazyLock::new(|| openremote_core::model::canonical_permission_modes(true));
 
+/// The modes of an App that runs once for each message and has no way to ask
+/// meanwhile: it refuses what it would have asked about.
+static MODES_THAT_CANNOT_ASK: std::sync::LazyLock<Vec<PermissionWord>> =
+    std::sync::LazyLock::new(|| {
+        use openremote_core::model::{PERMISSION_ACCEPT_EDITS, PERMISSION_MANUAL};
+        let mut modes = openremote_core::model::canonical_permission_modes(true);
+        for mode in &mut modes {
+            let says = match mode.word.as_str() {
+                PERMISSION_MANUAL => "Refuses what needs permission, as this App can't ask you",
+                PERMISSION_ACCEPT_EDITS => "Accepts file edits, refuses what else needs permission",
+                _ => continue,
+            };
+            mode.description = Some(says.into());
+        }
+        modes
+    });
+
 /// The canonical permission mode each App runs when none is explicitly picked.
 /// `None` where the App has no permission controls at all (Pi).
 fn default_permission(id: &str) -> Option<&'static str> {
@@ -1441,7 +1458,8 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
 /// text, a command the binary does not have - is unknown, not signed out.
 fn permission_modes(id: &str) -> &'static [PermissionWord] {
     match id {
-        "claude" | "codex" | "grok" | "agy" => CANONICAL_MODES_WITH_AUTO.as_slice(),
+        "claude" | "codex" => CANONICAL_MODES_WITH_AUTO.as_slice(),
+        "grok" | "agy" => MODES_THAT_CANNOT_ASK.as_slice(),
         "opencode" => CANONICAL_MODES_BASE.as_slice(),
         _ => &[],
     }
@@ -1571,12 +1589,26 @@ mod tests {
         let with_auto = openremote_core::model::canonical_permission_modes(true);
         let without_auto = openremote_core::model::canonical_permission_modes(false);
 
-        for id in ["claude", "codex", "grok", "agy"] {
+        for id in ["claude", "codex"] {
             assert_eq!(
                 permission_modes(id),
                 with_auto.as_slice(),
                 "{id} exposes the four base modes plus Auto"
             );
+        }
+        // Grok and Antigravity have the same modes and no way to ask: their
+        // picker never promises a question that cannot come.
+        for id in ["grok", "agy"] {
+            let modes = permission_modes(id);
+            assert!(
+                modes
+                    .iter()
+                    .map(|m| &m.word)
+                    .eq(with_auto.iter().map(|m| &m.word)),
+                "{id}: {modes:?}"
+            );
+            let manual = modes[0].description.as_deref().unwrap_or_default();
+            assert!(manual.contains("can't ask"), "{id}: {manual}");
         }
         assert_eq!(default_permission("claude"), Some("manual"));
         assert_eq!(default_permission("codex"), Some("accept_edits"));

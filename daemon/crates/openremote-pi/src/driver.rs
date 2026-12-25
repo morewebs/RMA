@@ -987,21 +987,17 @@ impl Run {
             .and_then(Value::as_str)
             .unwrap_or("no message")
             .to_string();
-        let note = DriverEvent::Stderr {
-            line: format!("pi rejected the prompt: {why}"),
-        };
         if self.running {
-            vec![note]
+            vec![DriverEvent::Problem {
+                message: format!("Pi did not take the message you sent while it worked: {why}"),
+            }]
         } else {
-            vec![
-                note,
-                DriverEvent::TurnCompleted {
-                    subtype: "rejected".into(),
-                    coarse: TurnOutcome::Failed,
-                    is_error: true,
-                    error_message: Some(format!("Pi did not take the message: {why}")),
-                },
-            ]
+            vec![DriverEvent::TurnCompleted {
+                subtype: "rejected".into(),
+                coarse: TurnOutcome::Failed,
+                is_error: true,
+                error_message: Some(format!("Pi did not take the message: {why}")),
+            }]
         }
     }
 
@@ -1560,9 +1556,8 @@ mod tests {
         let refused = json!({"type": "response", "command": "prompt", "success": false,
                              "error": "No model selected"});
         let events = run.on_frame(&refused);
-        assert_eq!(kinds(&events), ["stderr", "turn_completed"]);
-        let DriverEvent::TurnCompleted { coarse, .. } = &events[1] else {
-            unreachable!()
+        let [DriverEvent::TurnCompleted { coarse, .. }] = events.as_slice() else {
+            panic!("{events:?}")
         };
         assert_eq!(*coarse, TurnOutcome::Failed);
 
@@ -1575,10 +1570,14 @@ mod tests {
         };
         assert_eq!(*coarse, TurnOutcome::Completed);
 
-        // During a run, a refusal is a steer that did not land: a note, and
-        // the run's own turn goes on.
+        // During a run, a refusal is a steer that did not land: the chat says
+        // so, and the run's own turn goes on.
         run.on_frame(&json!({"type": "agent_start"}));
-        assert_eq!(kinds(&run.on_frame(&refused)), ["stderr"]);
+        let events = run.on_frame(&refused);
+        assert!(
+            matches!(&events[..], [DriverEvent::Problem { message }] if message.contains("No model selected")),
+            "{events:?}"
+        );
         assert!(run.on_frame(&handled).is_empty());
         let started = json!({"type": "response", "command": "prompt", "success": true,
                              "data": {"disposition": "queued"}});
