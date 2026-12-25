@@ -59,7 +59,7 @@ code can't choose accounts.
 | **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Not shown |
 | **Grok Build** | A page Grok opens itself | `GROK_HOME` | Checked: person or team | Own list | Shown |
 | **Pi Agent** | ChatGPT, in the browser. You may have to paste the address you land on | `PI_CODING_AGENT_DIR` | Checked | Own list | Not shown |
-| **OpenCode** | ChatGPT, on a page | `OPENCODE_DB` | Checked if OpenCode names an email or organization | Own list | Not shown |
+| **OpenCode** | ChatGPT, on a page | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | Checked if OpenCode names an email or organization | Own list | Not shown |
 | **Freehand** | ChatGPT, on a page | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
 | **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
 | **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | Existing sign-in's | Not shown |
@@ -88,10 +88,14 @@ An App that is not in this table has its existing sign-in only.
   providers and their keys stay with the existing sign-in.
 - **Pi and Codex** both wait for their browser sign-in on port 1455, so finish one
   before you start the other.
-- **OpenCode** needs 2.0.20 or later. An account uses the `openai` provider only.
-  Its settings are not copied: OpenCode reads your `opencode.json` where it is, so
-  options you set for the `openai` provider there, such as another address, apply
-  to accounts too.
+- **OpenCode** needs 2.0.20 or later. An account uses the `openai` provider only,
+  at OpenAI's own address, and runs OpenAI models only. Your settings come along
+  without your providers, their keys and addresses, and models of other providers.
+  A file that you named in `OPENCODE_CONFIG` stays behind. A project's own
+  `opencode.json` is still read. If it gives the `openai` provider another
+  address, key or header, RMA refuses to run an account there and names the file.
+  An organization's managed settings go before the account's, so RMA can't replace
+  an address set there.
 - **Freehand** inside WSL gets a copy of your setup from WSL before each chat.
 - **Hermes** is held to Nous Portal. Settings for other services stay behind.
 - **Antigravity** needs 1.6.0 or later. **Signing in to an added account may sign

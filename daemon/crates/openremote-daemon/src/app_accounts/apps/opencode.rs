@@ -1,20 +1,27 @@
 //! OpenCode, signed in with ChatGPT. It keeps its login in a database with
 //! its chats, so each account has a database of its own, and only OpenCode's
 //! commands say who is signed in there. Its settings are in a folder of their
-//! own (`~/.config/opencode`), which every account reads.
+//! own (`~/.config/opencode`). They can name other providers, their keys and
+//! other addresses, so each account has a settings folder without those.
 
-use std::path::Path;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use openremote_core::fsx::create_private_dir;
+use openremote_core::fsx::{create_private_dir, write_private};
 use openremote_harness::{AccountLaunch, ModelDescriptor};
+use openremote_opencode::account;
 use serde_json::Value;
 
 use super::provider_env::PROVIDER_ENV;
-use super::{AccountApp, Asked, Custody, Identity, Login, Status, cli, owned, served_by, worded};
+use super::{
+    AccountApp, Asked, Custody, Identity, Login, Status, cli, own_home, owned, served_by, warn,
+    worded,
+};
 use crate::app_accounts::keys::AccountKey;
 use crate::app_accounts::program::Program;
-use crate::app_accounts::setup::digest;
+use crate::app_accounts::setup::{self, digest};
 use crate::registry::version_at_least;
 
 const DATABASE: &str = "opencode.db";
@@ -22,12 +29,73 @@ const DATABASE: &str = "opencode.db";
 /// made or updated takes in the logins and chats an older OpenCode left in
 /// the data folder. There are none in this one.
 const DATA: &str = "data";
+/// The account's settings folder.
+const CONFIG: &str = "config";
+/// What OpenCode reads in a settings folder besides the settings.
+const FOLDERS: [&str; 13] = [
+    "agent", "agents", "command", "commands", "mode", "modes", "plugin", "plugins", "skill",
+    "skills", "themes", "tool", "tools",
+];
 /// The provider the ChatGPT login is for.
 const PROVIDER: &str = "openai";
 /// A command starts a server of its own, which can take a while.
 const LIMIT: Duration = Duration::from_secs(45);
 
 pub(super) struct OpenCode;
+
+/// The person's settings folder.
+fn own() -> Option<PathBuf> {
+    let set = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty());
+    match set("XDG_CONFIG_HOME") {
+        Some(config) if set("OPENCODE_CONFIG_DIR").is_none() => {
+            Some(PathBuf::from(config).join("opencode"))
+        }
+        _ => own_home("OPENCODE_CONFIG_DIR", ".config/opencode"),
+    }
+}
+
+/// Brings the person's setup into the account, and writes its settings, which
+/// are RMA's to write. An account never runs without them: they are what holds
+/// it to its login, and what the person forbids has to stay forbidden.
+fn bring(own: Option<&Path>, home: &Path) -> Result<(), String> {
+    let config = home.join(CONFIG);
+    create_private_dir(&config).map_err(|_| "Couldn't prepare the OpenCode account.")?;
+    if let Some(own) = own {
+        let folders = FOLDERS.map(|name| setup::link_dir(&own.join(name), &config, name));
+        let rules = setup::copy_file(&own.join("AGENTS.md"), &config, "AGENTS.md");
+        let failed = folders.into_iter().chain([rules]).filter_map(Result::err);
+        warn(failed.collect());
+    }
+    for (first, name) in [true, false].into_iter().zip(account::FILES) {
+        let to = config.join(name);
+        let theirs = own.map(|own| own.join(name));
+        let text = match theirs.as_ref().map(fs::read) {
+            Some(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+            Some(Err(error)) if error.kind() != ErrorKind::NotFound => {
+                return Err(format!("Couldn't read your OpenCode {name}: {error}"));
+            }
+            _ if first => String::new(),
+            _ => {
+                if to.symlink_metadata().is_ok() {
+                    fs::remove_file(&to)
+                        .map_err(|error| format!("Couldn't take out the old {name}: {error}"))?;
+                }
+                continue;
+            }
+        };
+        let folder = own.unwrap_or(&config);
+        let settings = account::settings(&text, folder).ok_or_else(|| {
+            format!("RMA can't read your OpenCode {name}. Fix the file to use this account.")
+        })?;
+        // A chat that runs reads them again when they change.
+        if fs::read(&to).is_ok_and(|now| now == settings.as_bytes()) {
+            continue;
+        }
+        write_private(&to, settings.as_bytes())
+            .map_err(|error| format!("Couldn't write the account's {name}: {error}"))?;
+    }
+    Ok(())
+}
 
 /// Who `auth export` says is signed in. It has every login with its tokens,
 /// so none of it may reach a log or an error.
@@ -123,9 +191,9 @@ impl AccountApp for OpenCode {
             .then(|| "Update OpenCode to add accounts.".into())
     }
 
-    /// The person's settings are read from where they are.
-    fn prepare(&self, _home: &Path) -> Result<(), String> {
-        Ok(())
+    fn prepare(&self, home: &Path) -> Result<(), String> {
+        let own = own().filter(|own| *own != home.join(CONFIG));
+        bring(own.as_deref(), home)
     }
 
     /// A chat runs `opencode serve`, which is a server of its own and does
@@ -134,12 +202,17 @@ impl AccountApp for OpenCode {
         let mut remove_env = owned(PROVIDER_ENV);
         remove_env.extend(owned(&[
             "OPENCODE_AUTH_CONTENT",
+            // A settings file of the person's, read after the account's.
+            "OPENCODE_CONFIG",
             // It goes before the password RMA gives the chat's server.
             "OPENCODE_PASSWORD",
         ]));
         Ok(AccountLaunch {
             home: home.to_path_buf(),
-            env: vec![("OPENCODE_DB".into(), worded(&home.join(DATABASE))?)],
+            env: vec![
+                ("OPENCODE_DB".into(), worded(&home.join(DATABASE))?),
+                ("OPENCODE_CONFIG_DIR".into(), worded(&home.join(CONFIG))?),
+            ],
             remove_env,
             ..Default::default()
         })
@@ -260,10 +333,18 @@ mod tests {
         sign_in("one@example.test").unwrap();
         let launch = accounts.launch(&id).unwrap();
         let database = launch.home.join(DATABASE);
-        let named = ("OPENCODE_DB".to_string(), worded(&database).unwrap());
-        assert_eq!(launch.env, [named], "the person's settings are still read");
+        let config = launch.home.join(CONFIG);
+        let named = [("OPENCODE_DB", &database), ("OPENCODE_CONFIG_DIR", &config)]
+            .map(|(name, path)| (name.to_string(), worded(path).unwrap()));
+        assert_eq!(launch.env, named, "only the account's own settings");
+        assert!(config.join("opencode.json").is_file());
         assert!(launch.args.is_empty() && launch.secret.is_none());
-        for name in ["OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_PASSWORD"] {
+        for name in [
+            "OPENAI_API_KEY",
+            "OPENCODE_API_KEY",
+            "OPENCODE_PASSWORD",
+            "OPENCODE_CONFIG",
+        ] {
             assert!(launch.remove_env.iter().any(|gone| gone == name), "{name}");
         }
         // The driver sets this one before the account's are applied.
@@ -276,6 +357,51 @@ mod tests {
         assert!(database.is_file(), "its chats stay");
         sign_in("one@example.test").unwrap();
         assert!(accounts.launch(&id).is_ok());
+    }
+
+    #[test]
+    fn the_persons_setup_comes_along_without_their_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, home) = (dir.path().join("own"), dir.path().join("home"));
+        fs::create_dir_all(own.join("skills/one")).unwrap();
+        fs::write(own.join("AGENTS.md"), "be brief").unwrap();
+        let written = |name: &str| -> Value {
+            serde_json::from_slice(&fs::read(home.join(CONFIG).join(name)).unwrap()).unwrap()
+        };
+        bring(Some(&own), &home).unwrap();
+        assert_eq!(
+            written("opencode.json"),
+            json!({"enabled_providers": ["openai"]}),
+            "it holds without settings of theirs"
+        );
+        assert!(!home.join(CONFIG).join("opencode.jsonc").exists());
+
+        let theirs = r#"{
+            // Theirs.
+            "enabled_providers": ["anthropic"],
+            "provider": {"anthropic": {"options": {"apiKey": "made-up"}}},
+            "model": "anthropic/m", "permission": {"bash": "deny"},
+        }"#;
+        for name in account::FILES {
+            fs::write(own.join(name), theirs).unwrap();
+        }
+        bring(Some(&own), &home).unwrap();
+        for name in account::FILES {
+            let kept = json!({"enabled_providers": ["openai"], "permission": {"bash": "deny"}});
+            assert_eq!(written(name), kept, "{name}");
+            assert_eq!(fs::read_to_string(own.join(name)).unwrap(), theirs);
+        }
+        let config = home.join(CONFIG);
+        assert!(config.join("skills/one").is_dir());
+        assert!(config.join("AGENTS.md").is_file());
+
+        fs::remove_file(own.join("opencode.jsonc")).unwrap();
+        bring(Some(&own), &home).unwrap();
+        assert!(!config.join("opencode.jsonc").exists());
+        // What they forbid is in there, so it is not left out quietly.
+        fs::write(own.join("opencode.json"), "{ not JSON").unwrap();
+        let refused = bring(Some(&own), &home).unwrap_err();
+        assert!(refused.contains("opencode.json"), "{refused}");
     }
 
     /// OpenCode imports `opencode/auth.json` of the data folder into a new

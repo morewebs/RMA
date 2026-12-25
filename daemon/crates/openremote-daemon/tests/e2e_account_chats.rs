@@ -82,7 +82,13 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
         )
         .await;
         assert_eq!(created.status, 201, "{app}: {}", created.raw);
-        say(&daemon, created.body["id"].as_str().unwrap()).await;
+        let chat = created.body["id"].as_str().unwrap();
+        say(&daemon, chat).await;
+        if app == "opencode" {
+            // Nobody picked one, and OpenCode was still told which.
+            let row = call(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
+            assert_eq!(row.body["model"], model, "{}", row.raw);
+        }
 
         let runs = std::fs::read_to_string(home.join("fixture-account-runs")).unwrap();
         for run in runs.lines() {
@@ -96,6 +102,8 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
                 let config = run["config"].as_str().expect("OpenCode's settings");
                 let config: Value = serde_json::from_str(config).unwrap();
                 assert_eq!(config["enabled_providers"], json!(["openai"]));
+                let address = &config["provider"]["openai"]["options"]["baseURL"];
+                assert_eq!(address, "https://api.openai.com/v1");
             }
             assert!(app != "opencode" || served || run["argv"][0] == "auth");
         }
