@@ -1106,6 +1106,9 @@
   color: var(--text-3);
 }
 
+/* Room for a saved account's lines, so the form stays put when they come. */
+.bt-account-note { min-height: 4em; }
+
 /* Segmented memory mode control */
 .bt-seg {
   display: inline-flex;

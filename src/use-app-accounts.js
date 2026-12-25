@@ -76,8 +76,16 @@ export function useDeviceCapabilities({ capabilities, capabilitiesFor, lastCapab
 export function useSavedAccountChoice({ apiFor, capabilities, capabilitiesFor, deviceId = null, appId, savedId = null, planHere = false }) {
   const caps = useDeviceCapabilities({ capabilities, capabilitiesFor, deviceId })
   const row = caps?.harnesses?.find((app) => app.id === appId)
-  const offered = Boolean(apiFor && caps?.app_account_choice === true && accountSupport(row).supported)
+  const support = accountSupport(row)
+  const offered = Boolean(apiFor && caps?.app_account_choice === true && support.supported)
   const list = useAppAccounts(apiFor, deviceId, offered ? appId : null, { keepListWhileRefreshing: true })
   const known = offered && !list.loading && !list.error
-  return savedAccountChoice(known ? list.accounts : null, savedId, { planHere })
+  return savedAccountChoice(known ? list.accounts : null, savedId, {
+    planHere,
+    // Only Codex has them, and another device's list leaves them out.
+    plansHidden: !planHere && appId === 'codex',
+    refused: !appId || !caps || !apiFor || offered ? null
+      : support.reason ?? 'This App can’t use added accounts on this machine.',
+    failed: Boolean(offered && list.error),
+  })
 }

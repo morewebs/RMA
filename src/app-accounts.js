@@ -125,9 +125,11 @@ export function chatAccountNotice({ state, account, reason }, appName) {
  * switch). Null when there is nothing to choose: the App has no added account
  * and none is saved. `accounts` is null while the list cannot be read. A saved
  * account that is gone or signed out stays the choice and says so, and is never
- * swapped for another.
+ * swapped for another. `refused` is why this App cannot use accounts on the
+ * machine, `failed` that its list did not load. `lost` means that nothing can
+ * run on the saved account, so another choice is due before it is saved.
  */
-export function savedAccountChoice(accounts, savedId, { planHere = false } = {}) {
+export function savedAccountChoice(accounts, savedId, { planHere = false, plansHidden = false, refused = null, failed = false } = {}) {
   const offered = (accounts ?? []).filter((account) => planHere || account.auth_kind !== CHATGPT_PLAN)
   if (!offered.length && !savedId) return null
   const items = [
@@ -143,15 +145,52 @@ export function savedAccountChoice(accounts, savedId, { planHere = false } = {})
   const saved = savedId ? items.find((item) => item.id === savedId) : items[0]
   if (saved) {
     return {
-      items, selected: saved,
+      items, selected: saved, lost: false,
       problem: saved.detail ? 'This account is signed out. Reconnect it in Apps, or choose another one.' : null,
     }
   }
-  const selected = { id: savedId, name: accounts ? 'Unavailable account' : 'Added account', disabled: true }
+  const gone = Boolean(accounts || refused)
+  const selected = { id: savedId, name: gone ? 'Unavailable account' : 'Added account', disabled: true }
   return {
     items: [...items, selected], selected,
-    problem: accounts ? 'This account isn’t available on this machine anymore. Choose another one.' : null,
+    lost: gone && !(accounts && plansHidden),
+    problem: refused ? `${refused} Choose another sign-in.`
+      : accounts
+        ? plansHidden
+          ? 'This account isn’t on this machine, or is a ChatGPT plan, which is chosen only there. Choose another one if it is gone.'
+          : 'This account isn’t on this machine. Choose another one.'
+        : failed ? 'Couldn’t check this account. It stays the choice.' : null,
   }
+}
+
+/**
+ * The account a new chat should run on: the one a setup asked for, else the one
+ * last chosen for this App and machine. `lost` says why it cannot be: its App is
+ * not there (`app`), it is on another machine (`machine`), or the App cannot use
+ * accounts there (`unsupported`). Nothing takes its place until the person
+ * chooses. Whether an account that is not lost still exists is for the
+ * machine's list to say (`accountChoice`).
+ */
+export function wantedAccount({ asked = null, chosenId = null, app = null, apps = [], supported = false, target = null, thisDevice = null }) {
+  if (asked && app && (asked.harness === app || !apps.includes(asked.harness))) {
+    const lost = asked.harness !== app ? 'app'
+      : !setupAccountFits(asked, { harness: app, target, thisDevice }) ? 'machine'
+        : supported ? null : 'unsupported'
+    return { id: asked.id, from: 'setup', lost }
+  }
+  return { id: chosenId, from: 'choice', lost: app && pickedAccountId(chosenId) && !supported ? 'unsupported' : null }
+}
+
+/** Why a wanted account is not the choice, in the one line there is for it. */
+export function wantedAccountWords(wanted, { account = null, appName, where = 'this computer' }) {
+  const whose = wanted.from === 'setup' ? 'this setup’s' : 'your last'
+  const start = wanted.from === 'setup' ? 'This setup’s' : 'Your last'
+  const says = (text, name = null) => ({ name, text })
+  if (wanted.lost === 'app') return says(`This setup’s account is for an App that isn’t on ${where}`)
+  if (wanted.lost === 'unsupported') return says(`${appName} can’t use ${whose} account on ${where}`)
+  if (!wanted.lost && !pickedAccountId(wanted.id)) return says('The existing sign-in is signed out')
+  if (!wanted.lost && account) return says(account.status === 'ready' ? ' can’t be used from here' : ' is signed out', account.label)
+  return says(`${start} ${appName} account isn’t on ${where}`)
 }
 
 export const BORROWED_MODELS = 'This list comes from the existing sign-in. This account may not have every model in it.'
@@ -248,18 +287,20 @@ export function rememberAppAccount(scope, accountId) {
   }
 }
 
-export function accountChoice(accounts, preferred, existingReady) {
+/** `lost`: the account asked for cannot be used here, so nothing is chosen. */
+export function accountChoice(accounts, preferred, existingReady, { lost = false } = {}) {
   const ready = accounts.filter((account) => account.status === 'ready')
   const choices = existingReady
     ? [{ id: EXISTING, label: 'Existing sign-in', status: 'ready' }, ...ready]
     : ready
-  const selected = preferred
-    ? choices.find((account) => account.id === preferred) ?? null
-    : choices[0] ?? null
+  const selected = lost ? null
+    : preferred
+      ? choices.find((account) => account.id === preferred) ?? null
+      : choices[0] ?? null
   return {
     choices,
     selected,
-    blocked: Boolean(preferred && !selected),
+    blocked: lost || Boolean(preferred && !selected),
     accountId: selected && selected.id !== EXISTING ? selected.id : null,
   }
 }

@@ -1058,6 +1058,9 @@
   accent-color: var(--accent);
 }
 
+/* Room for a saved account's two lines, so the form stays put when they come. */
+.af-account-note { min-height: calc(2 * 1.45em); }
+
 .af-when-note,
 .af-error,
 .af-validation {

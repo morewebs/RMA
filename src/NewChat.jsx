@@ -86,7 +86,7 @@ import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import {
   BORROWED_MODELS, CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, pickedAccountId,
-  rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits,
+  rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits, wantedAccount, wantedAccountWords,
 } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
@@ -520,33 +520,46 @@ export default function NewChat({
   const sharing = machineModels?.chatgptSharing ?? null
   const sourceId = connections ? connectionOf(source) : null
   const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections }) : null
-  const asksForAccount = setupAccountFits(askedAccount, { harness: currentHarness?.id, target, thisDevice })
-  const usesConnection = Boolean(sourceId || (source === null && appDefault && !asksForAccount))
   const accountsHere = accountSupport(currentHarness)
+  const accountsUsable = !paired && accountsHere.supported
+  const accountKey = accountScope(target ?? thisDevice, currentHarness?.id)
+  const [accountSelection, setAccountSelection] = useState(null)
+  const chosenHere = accountSelection?.key === accountKey
+  const wanted = wantedAccount({
+    asked: askedAccount,
+    chosenId: chosenHere ? accountSelection.id : rememberedAppAccount(accountKey),
+    app: currentHarness?.id,
+    apps: available.map((app) => app.id),
+    supported: accountsUsable,
+    target,
+    thisDevice,
+  })
+  const asksForAccount = wanted.from === 'setup'
+  const usesConnection = Boolean(sourceId || (source === null && appDefault && !asksForAccount))
+  // The account asked for cannot be used here. The chat waits for a choice,
+  // because the App's existing sign-in must not take its place unasked.
+  const accountLost = asksForAccount || !usesConnection ? wanted.lost : null
   const providerAccounts = Boolean(
     !paired && !usesConnection
       && accountsHere.supported && connection.state === 'connected' && !targetOffline,
   )
   const accountState = useAppAccounts(apiFor, target, providerAccounts ? currentHarness.id : null)
-  const accountKey = accountScope(target ?? thisDevice, currentHarness?.id)
   const accountPickerOpen = picker?.kind === 'account' && picker.accountKey === accountKey
-  const [accountSelection, setAccountSelection] = useState(null)
-  // An account a setup asks for stays the choice even when it is gone, so the
-  // person picks again instead of getting another one unasked.
-  const preferredAccount = asksForAccount
-    ? askedAccount.id
-    : accountSelection?.key === accountKey
-      ? accountSelection.id
-      : rememberedAppAccount(accountKey)
   const onThisComputer = target == null || target === thisDevice
   const planHere = hasTauri && !isMobile && !web && onThisComputer
   const chosenAccount = accountChoice(
     planHere ? accountState.accounts : accountState.accounts.filter((account) => account.auth_kind !== CHATGPT_PLAN),
-    providerAccounts ? preferredAccount : null,
-    currentHarness?.signed_in !== false || existingUsesApiKey,
+    providerAccounts || accountLost ? wanted.id : null,
+    // Where the App has no accounts it is the only choice, signed in or not.
+    !accountsUsable || currentHarness?.signed_in !== false || existingUsesApiKey,
+    { lost: Boolean(accountLost) },
   )
-  const previousAccount = chosenAccount.blocked
-    ? accountState.accounts.find((account) => account.id === preferredAccount)
+  const accountNote = chosenAccount.blocked
+    ? wantedAccountWords(wanted, {
+        account: accountState.accounts.find((account) => account.id === wanted.id),
+        appName: harnessLabel(currentHarness),
+        where: targetItem?.name ?? 'this computer',
+      })
     : null
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
@@ -562,7 +575,8 @@ export default function NewChat({
     if (focused) onUsageAccount?.({ harness: currentHarness?.id, appAccountId: managedAccountId, executor: target })
   }, [focused, onUsageAccount, currentHarness?.id, managedAccountId, target])
   const usingApiKey = existingUsesApiKey && !managedAccountId && !sourceId
-  const accountsBlocked = providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked)
+  const accountsBlocked = Boolean(accountLost)
+    || (providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked))
   // A connected model answers without the App's own sign-in.
   const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId && !sourceId
   const reloadAppSetup = () => {
@@ -573,7 +587,8 @@ export default function NewChat({
     setPicker(null)
     setManagingHarnesses(currentHarness.id)
   }
-  const appUpdate = !paired && !targetOffline && !needsSignIn && !accountsBlocked
+  // An App too old for accounts may only need its update.
+  const appUpdate = !paired && !targetOffline && !needsSignIn && (!accountsBlocked || accountLost === 'unsupported')
     ? selectedAppUpdate(currentHarness, dismissedUpdates, target ?? 'here')
     : null
   const appUpdateBusy = Boolean(
@@ -635,7 +650,7 @@ export default function NewChat({
     // Undefined while the account cannot be told: a dropped socket or a list
     // that is still loading is not a change of account.
     const known = providerAccounts && !waitingForAccount && (chosenAccount.selected || chosenAccount.blocked)
-    const account = known ? managedAccountId ?? (chosenAccount.blocked ? pickedAccountId(preferredAccount) : null) : undefined
+    const account = known ? managedAccountId ?? (chosenAccount.blocked ? pickedAccountId(wanted.id) : null) : undefined
     setupAtMount.current = { harness: harnessId, target, account: account === undefined && !changed ? before.account : account }
     const changedAccount = !changed && account !== undefined && before.account !== undefined && account !== before.account
     const pickedModel = model === pinnedModel.current ? null : model
@@ -889,7 +904,8 @@ export default function NewChat({
     : connection.state !== 'connected'
       ? 'Not connected.'
       : accountsBlocked
-        ? 'Check the App account first.'
+        ? accountLost || (chosenAccount.blocked && !accountState.loading && !accountState.error)
+          ? 'Choose an App account first.' : 'Check the App account first.'
       : planModelsBlocked
         ? modelsPending ? 'Wait for models available to this ChatGPT plan.' : 'No models are available with this ChatGPT plan.'
         : needsSignIn
@@ -994,6 +1010,9 @@ export default function NewChat({
     setArmedPreset(clearRow())
     const fastIds = available.filter((h) => h.fast_supported === true).map((h) => h.id)
     const harnessThere = available.some((h) => h.id === preset.harness)
+    // A setup that names no account keeps the one on screen.
+    const asked = setupAccount(preset)
+    if (asked) setAskedAccount(asked)
     if (!harnessThere) {
       // The harness is gone, so its model, effort and approval word have
       // nothing to attach to. The project still travels, and the note says
@@ -1007,12 +1026,14 @@ export default function NewChat({
         labels: presetLabels(preset),
       })
       if (slots.projectId) setProjectId(slots.projectId)
+      if (asked && connectionOf(sourceRef.current)) {
+        pinnedModel.current = null
+        setModel(null)
+        setSource(null)
+      }
       return
     }
-    // A setup that names no account keeps the one on screen.
-    const asked = setupAccount(preset)
     const asksHere = setupAccountFits(asked, { harness: preset.harness, target, thisDevice })
-    if (asksHere) setAskedAccount(asked)
     if (currentHarness && preset.harness !== currentHarness.id) {
       // A harness switch resets every slot below this line, so the preset
       // waits for the new harness's model list and settles in that effect.
@@ -1183,6 +1204,8 @@ export default function NewChat({
     ? sourceProblem({ app: currentHarness?.id, appName: harnessLabel(currentHarness), connection: chosenSource, sharing })
     : null
   const pickModel = ({ model: next, source: from }) => {
+    // A connected model runs on no account, so that is a choice too.
+    if (accountLost && connectionOf(from)) setAskedAccount(null)
     pinnedModel.current = null
     setModel(next || null)
     setSource(from)
@@ -1230,6 +1253,7 @@ export default function NewChat({
         return
       }
       pendingPreset.current = { harness: app, ...pick }
+      if (accountLost) setAskedAccount(null)
       setHarness(app)
     }
   }
@@ -1832,6 +1856,7 @@ export default function NewChat({
           groups={null}
           selectedId={currentHarness?.id ?? ''}
           onChoose={(id) => {
+            if (accountLost === 'app') setAskedAccount(null)
             if (id !== currentHarness?.id) {
               // Choosing by hand ends any setup still waiting for its App.
               pendingPreset.current = null
@@ -1860,13 +1885,18 @@ export default function NewChat({
   // Codex signs in through its accounts window, where a ChatGPT plan can be added.
   const signInFromAccounts = providerAccounts && accountsHere.signIn === 'codex'
   const signsInHere = SIGNIN_HARNESSES.has(currentHarness?.id)
-  const appAccountPicker = providerAccounts && !accountState.loading && !accountState.error
+  // An App without accounts keeps the place once a choice was asked for there.
+  const asksWithoutAccounts = !accountsUsable && Boolean(accountLost || (chosenHere && !sourceId))
+  const holdsAccountSlot = providerAccounts || asksWithoutAccounts
+  const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
     && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
       <div className="nc-app-account">
         <button
           type="button"
           className="nc-account-trigger"
-          aria-label={`${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`}
+          aria-label={accountNote
+            ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
+            : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`}
           aria-haspopup="listbox"
           aria-expanded={accountPickerOpen}
           onClick={(event) => setPicker(accountPickerOpen ? null : {
@@ -1877,7 +1907,9 @@ export default function NewChat({
         >
           <UserCircle size={18} aria-hidden="true" />
           <span className="nc-account-name">
-            <span>{planSelected ? 'Using ChatGPT plan' : `${harnessLabel(currentHarness)} account`}</span>
+            <span>{accountNote
+              ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
+              : planSelected ? 'Using ChatGPT plan' : `${harnessLabel(currentHarness)} account`}</span>
             <strong className={chosenAccount.selected ? 'pv' : undefined}>{chosenAccount.selected?.label ?? 'Choose account'}</strong>
           </span>
           <CaretDown size={13} aria-hidden="true" />
@@ -1896,12 +1928,14 @@ export default function NewChat({
               setAskedAccount(null)
               setAccountSelection({ key: accountKey, id })
               rememberAppAccount(accountKey, id)
+              // The App's default connection must not take over from this choice.
+              if (sourceRef.current === null && appDefault) setSource(APP_SOURCE)
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
             footer={<>
               {planSelected && <ChatGPTUsageLink />}
-              <button type="button" onClick={openAccounts}>Manage accounts…</button>
+              {!paired && <button type="button" onClick={openAccounts}>Manage accounts…</button>}
             </>}
           />
         )}
@@ -1922,7 +1956,12 @@ export default function NewChat({
           {mobileStatus?.title ?? 'New chat'}
         </h1>
         {/* Held open for an App that can have accounts, so the list arriving moves nothing. */}
-        {providerAccounts ? <div className="nc-account-slot">{appAccountPicker}</div> : null}
+        {holdsAccountSlot ? (
+          <div className="nc-account-slot">
+            {appAccountPicker}
+            <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
+          </div>
+        ) : null}
         {mobileStatus && (
           <div className="nc-mobile-guidance" role="status">
             <p>{mobileStatus.detail}</p>
@@ -2205,17 +2244,6 @@ export default function NewChat({
           <div className="nc-auth">
             <p className="nc-auth-note">Couldn’t load App accounts.</p>
             <button type="button" className="nc-auth-btn" onClick={accountState.refresh}>Retry</button>
-          </div>
-        )}
-        {providerAccounts && !accountState.loading && !accountState.error && chosenAccount.blocked && (
-          <div className="nc-auth">
-            <p className="nc-auth-note" role="status">
-              {previousAccount
-                ? <><span className="pv">{previousAccount.label}</span> isn’t ready on this computer.</>
-                : 'Your previous App account isn’t available on this computer.'}
-              {' '}Reconnect it or choose another account.
-            </p>
-            <button type="button" className="nc-auth-btn" onClick={openAccounts}>Manage accounts</button>
           </div>
         )}
         {usingApiKey && !accountsBlocked && (

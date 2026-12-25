@@ -5,7 +5,7 @@ import {
   CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
-  setupAccount, setupAccountFits, signInNotes,
+  setupAccount, setupAccountFits, signInNotes, wantedAccount, wantedAccountWords,
 } from './app-accounts.js'
 
 test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
@@ -300,6 +300,59 @@ test('the account of a saved setup is asked for only by its App on its machine',
   assert.equal(setupAccountFits(remote, { harness: 'pi', target: null, thisDevice: 'here' }), false)
   assert.equal(setupAccount({ harness: 'pi' }), null)
   assert.equal(setupAccountFits(null, { harness: 'pi' }), false)
+})
+
+test('a new chat never swaps the account it was asked to use for another sign-in', () => {
+  const asked = { harness: 'pi', id: 'work', device: null }
+  const want = (over) => wantedAccount({ asked, app: 'pi', apps: ['pi', 'codex'], supported: true, thisDevice: 'here', ...over })
+  assert.deepEqual(want({}), { id: 'work', from: 'setup', lost: null })
+  assert.equal(want({ supported: false }).lost, 'unsupported')
+  assert.equal(want({ target: 'box' }).lost, 'machine')
+  assert.equal(want({ app: 'codex', apps: ['codex'] }).lost, 'app')
+  assert.deepEqual(want({ app: 'codex' }), { id: null, from: 'choice', lost: null }, 'another App was picked by hand')
+  assert.equal(want({ app: null, apps: [] }).lost, null, 'the Apps are still loading')
+
+  const last = (chosenId, supported) => wantedAccount({ chosenId, app: 'pi', apps: ['pi'], supported }).lost
+  assert.deepEqual([last('work', false), last('work', true), last('existing', false), last(null, false)], ['unsupported', null, null, null])
+
+  const accounts = [{ id: 'other', label: 'Other', status: 'ready' }]
+  const lost = accountChoice(accounts, 'work', true, { lost: true })
+  assert.deepEqual([lost.selected, lost.accountId, lost.blocked], [null, null, true])
+  assert.deepEqual(lost.choices.map(({ id }) => id), ['existing', 'other'], 'and the person can choose')
+  assert.equal(accountChoice([], null, true, { lost: true }).selected, null)
+  // Deleted, though its App and machine are fine.
+  assert.deepEqual([accountChoice(accounts, 'work', true).blocked, accountChoice(accounts, 'work', true).selected], [true, null])
+})
+
+test('New chat says in one line why an account is not the choice', () => {
+  const says = (wanted, account) => {
+    const { name, text } = wantedAccountWords({ id: 'work', from: 'setup', lost: null, ...wanted }, { account, appName: 'Pi', where: 'Box' })
+    return `${name ?? ''}${text}`
+  }
+  assert.equal(says({ lost: 'unsupported' }), 'Pi can’t use this setup’s account on Box')
+  assert.equal(says({ lost: 'unsupported', from: 'choice' }), 'Pi can’t use your last account on Box')
+  assert.equal(says({ lost: 'machine' }), 'This setup’s Pi account isn’t on Box')
+  assert.equal(says({ lost: 'app' }), 'This setup’s account is for an App that isn’t on Box')
+  assert.equal(says({ from: 'choice' }), 'Your last Pi account isn’t on Box')
+  assert.equal(says({}, { label: 'Work', status: 'disconnected' }), 'Work is signed out')
+  assert.equal(says({ id: 'existing', from: 'choice' }), 'The existing sign-in is signed out')
+})
+
+test('a setting whose account cannot be used asks for another before it is saved', () => {
+  const work = { id: 'a', label: 'Work', status: 'ready' }
+  const refused = savedAccountChoice(null, 'a', { refused: 'Update Pi.' })
+  assert.deepEqual([refused.lost, refused.problem, refused.selected.id], [true, 'Update Pi. Choose another sign-in.', 'a'])
+  assert.deepEqual(refused.items.map(({ id, disabled }) => [id, Boolean(disabled)]), [['existing', false], ['a', true]])
+  assert.equal(savedAccountChoice(null, null, { refused: 'Update Pi.' }), null)
+
+  assert.equal(savedAccountChoice([work], 'gone').lost, true)
+  assert.equal(savedAccountChoice([work], 'a').lost, false)
+  assert.equal(savedAccountChoice([{ ...work, status: 'disconnected' }], 'a').lost, false, 'it can be reconnected')
+  assert.equal(savedAccountChoice(null, 'a').lost, false, 'an unread list proves nothing')
+  assert.match(savedAccountChoice(null, 'a', { failed: true }).problem, /Couldn’t check/)
+  const hidden = savedAccountChoice([work], 'plan', { plansHidden: true })
+  assert.equal(hidden.lost, false, 'the list of another device leaves plans out')
+  assert.match(hidden.problem, /ChatGPT plan/)
 })
 
 test('naming an account uses the routes an older machine refuses', async () => {

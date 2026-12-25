@@ -220,7 +220,7 @@ export default function BotEditorModal({
   const accountChoice = useSavedAccountChoice({
     apiFor, capabilities,
     appId: open && !draft?.config.backend ? appId : null,
-    savedId: draft?.config.app_account_id ?? null,
+    savedId: accountId,
     planHere: hasTauri && !isMobile,
   })
   const accountPlan = accountChoice?.selected.plan === true
@@ -527,6 +527,13 @@ export default function BotEditorModal({
     if (!handleRes.ok) {
       setTab('soul')
       setError(handleRes.error)
+      return
+    }
+
+    if (accountChoice?.lost) {
+      setTab('soul')
+      setOptionsOpen(true)
+      setError('Choose an App account for this bot.')
       return
     }
 
@@ -890,7 +897,9 @@ export default function BotEditorModal({
                       <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
                       <CaretDown size={12} aria-hidden="true" />
                     </button>
-                    {accountChoice.problem && <p className="bt-section-hint" role="status">{accountChoice.problem}</p>}
+                    {(accountChoice.problem || accountId || initialBot?.config.app_account_id) && (
+                      <p className="bt-section-hint bt-account-note" role="status">{accountChoice.problem}</p>
+                    )}
                   </div>}
                 </div>
               ) : (

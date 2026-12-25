@@ -35,6 +35,9 @@ What you can count on:
   be checked, the chat stops and says why. It never goes on with your existing
   sign-in, a key on the computer or another account. A chat can't be moved to
   another account of the same App.
+- **A choice stays a choice.** If the account that you last used, or that a setup,
+  bot or automation names, can't be used where it would run, RMA says so and asks
+  you to choose. It doesn't take the existing sign-in for you.
 - **A worker follows its lead.** When the agent of a chat on an account starts a
   worker on the same App, the worker is on that account too. A worker on another
   App uses that App's existing sign-in.

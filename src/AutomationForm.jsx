@@ -324,6 +324,7 @@ export default function AutomationForm({ rule, onClose }) {
     harness &&
     machineId &&
     !machineGone &&
+    !accountChoice?.lost &&
     (kind !== 'schedule' || cadence !== 'daily' || validTime) &&
     (kind !== 'schedule' || cadence !== 'once' || validOnce)
 
@@ -375,6 +376,7 @@ export default function AutomationForm({ rule, onClose }) {
     : !workspace.trim() ? 'Choose a project.'
     : !harness ? 'Choose an App.'
     : machineGone || !machineId ? 'Choose a machine.'
+    : accountChoice?.lost ? 'Choose an App account.'
     : cadence === 'once' ? 'Choose a future date and time.' : 'Choose a valid time.'
 
   return (
@@ -677,7 +679,8 @@ export default function AutomationForm({ rule, onClose }) {
                     groups={null}
                     selectedId={machineId ?? ''}
                     onChoose={(id) => {
-                      if (id !== machineId) setAccountId(null)
+                      // An account stays the choice: where the new machine does
+                      // not have it, the form says so and asks for another.
                       setMachineId(id)
                       setPicker(null)
                     }}
@@ -732,7 +735,9 @@ export default function AutomationForm({ rule, onClose }) {
                       <span className={accountChoice.selected.veiled ? 'pv' : undefined}>{accountChoice.selected.name}</span>
                       <CaretDown size={12} aria-hidden="true" />
                     </button>
-                    {accountChoice.problem && <p className="af-when-note" role="status">{accountChoice.problem}</p>}
+                    {(accountChoice.problem || accountId || rule?.app_account_id) && (
+                      <p className="af-when-note af-account-note" role="status">{accountChoice.problem}</p>
+                    )}
                   </div>
                 </div>
               )}
