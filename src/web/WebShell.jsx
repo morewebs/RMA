@@ -81,6 +81,7 @@ import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
+import StaleNotice from './StaleNotice.jsx'
 import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
 import { readStartupDraft } from './startup-draft.js'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
@@ -207,6 +208,8 @@ function Shell({
     retryMachine,
     refreshCloud,
     chatLoads,
+    reconnecting,
+    refreshChat,
     cloud,
     refreshConnections,
   } = useConsole()
@@ -1173,7 +1176,8 @@ function Shell({
       )
     }
     const paneChat = chats[paneView]
-    return paneChat && chatLoads[paneView] === 'ready' ? (
+    return paneChat && chatLoads[paneView] === 'ready' ? (<>
+      <StaleNotice stale={Boolean(reconnecting?.[paneChat.id])} onRetry={() => refreshChat(paneChat.id)} />
       <ChatView
         key={paneChat.id}
         chat={paneChat}
@@ -1188,7 +1192,7 @@ function Shell({
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
       />
-    ) : chatLoads[paneView] === 'error' ? (
+    </>) : chatLoads[paneView] === 'error' ? (
       <LoadingStatus pane>The chat could not be reached. Retrying...</LoadingStatus>
     ) : <ChatSkeleton />
   }

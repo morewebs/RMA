@@ -36,10 +36,53 @@ export function visibilityAction(state) {
   return state === 'hidden' ? 'pause' : 'catch-up'
 }
 
+/// How long an open chat may go without an answer before the screen says so.
+/// Shorter than one request's own time limit: a request that hangs is the
+/// usual way a phone loses its computer.
+export const STALE_MS = 8000
+
+export const STALE_NOTE = 'Not up to date. Trying to reach the computer again.'
+
+/// Watches whether an open chat still gets answers, and calls `onChange(true)`
+/// once it has waited too long for one, `onChange(false)` with the next answer.
+/// The wait starts with the first request after an answer and does not start
+/// over when that request fails. A hidden tab asks nothing, so it is not late.
+export function staleWatch(onChange, {
+  after = STALE_MS,
+  document: page = globalThis.document,
+  setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
+} = {}) {
+  let timer = null
+  let stale = false
+  const clear = () => {
+    if (timer !== null) cancel(timer)
+    timer = null
+  }
+  return {
+    asked() {
+      if (stale || timer !== null) return
+      timer = later(() => {
+        timer = null
+        if (page?.visibilityState === 'hidden') return
+        stale = true
+        onChange(true)
+      }, after)
+    },
+    answered() {
+      clear()
+      if (!stale) return
+      stale = false
+      onChange(false)
+    },
+    stop: clear,
+  }
+}
+
 // Completion-based scheduling prevents slow links from accumulating requests.
 export function startPolling(task, {
   interval = POLL_MS, maxDelay = POLL_MAX_MS,
   document: page = globalThis.document,
+  window: net = globalThis.window,
   setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
 } = {}) {
   let stopped = false
@@ -85,12 +128,19 @@ export function startPolling(task, {
     cancel(timer)
     if (visible()) tick()
   }
+  // A phone back on a network asks at once instead of waiting out the backoff.
+  const online = () => {
+    failures = 0
+    nudge()
+  }
   page?.addEventListener('visibilitychange', visibility)
+  net?.addEventListener?.('online', online)
   tick()
   const stop = () => {
     stopped = true
     cancel(timer)
     page?.removeEventListener('visibilitychange', visibility)
+    net?.removeEventListener?.('online', online)
   }
   return { stop, refresh, nudge }
 }
