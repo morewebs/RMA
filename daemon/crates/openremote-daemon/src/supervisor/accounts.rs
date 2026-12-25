@@ -203,11 +203,22 @@ impl Supervisor {
             return error;
         };
         let accounts = self.app_accounts.of(app);
-        if accounts.resolve(id).is_ok() {
-            return error;
-        }
         let name = accounts.app().name();
-        SupervisorError::Conflict(match accounts.list() {
+        let rows = accounts.list();
+        if accounts.resolve(id).is_ok() {
+            // The App could not say who is signed in, and that names it too.
+            let said = error.to_string();
+            let mut rows = rows.iter().flatten();
+            let named =
+                |row: &AppAccountView| row.id == id && said.contains(&format!("‘{}’", row.label));
+            if !rows.any(named) {
+                return error;
+            }
+            return SupervisorError::Conflict(format!(
+                "Couldn't check whether the {name} account this runs on is signed in. Try again."
+            ));
+        }
+        SupervisorError::Conflict(match rows {
             Ok(rows) if rows.iter().any(|row| row.id == id) => {
                 format!("The {name} account this runs on is signed out. Reconnect it to continue.")
             }
@@ -1590,6 +1601,25 @@ mod tests {
         assert!(place.join(fixture::SIGNED_OUT_FILE).exists());
         assert!(!place.join(fixture::LOGIN_FILE).exists());
         assert!(accounts.sign_outs_due().is_empty());
+    }
+
+    /// Other devices read why an unattended run failed.
+    #[tokio::test]
+    async fn an_account_that_could_not_be_checked_is_not_named() {
+        let app = fixture::ASKED;
+        let (dir, supervisor) = machine(app);
+        let (id, _) = signed_in(dir.path(), &supervisor, app).await;
+        let failure = |why: String| {
+            supervisor.unattended_failure(app, Some(&id), SupervisorError::Conflict(why))
+        };
+        let accounts = supervisor.accounts_of(app).unwrap();
+        let unsure = accounts.confirm(&id, None).await.unwrap_err();
+        assert!(unsure.contains("Work"), "{unsure}");
+        let said = failure(unsure).to_string();
+        assert!(said.contains("Couldn't check") && said.contains("Fixture"));
+        assert!(!said.contains("Work"), "{said}");
+        let other = failure("Work is out of disk space.".into()).to_string();
+        assert!(other.contains("Work is out of disk space."), "{other}");
     }
 
     /// Signs a new account in, and answers its ID and its folder.
