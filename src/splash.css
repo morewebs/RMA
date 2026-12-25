@@ -1,5 +1,5 @@
-/* The startup splash: 239ms total (see Splash.jsx), then gone. The dots
-   pop into place clockwise inside the hold; the arcs never move. */
+/* The startup splash: 239ms total (see Splash.jsx), then gone. The
+   centre pops into place inside the hold; the four pieces never move. */
 .splash {
   position: fixed;
   inset: 0;
@@ -21,26 +21,26 @@
   height: 96px;
 }
 
-.splash-dot {
+.splash-centre {
   transform-box: fill-box;
   transform-origin: center;
-  animation: splash-dot-in 0.12s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: splash-centre-in 0.12s cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
 }
 
-@keyframes splash-dot-in {
+@keyframes splash-centre-in {
   0% { opacity: 0; transform: scale(0); }
   72% { opacity: 1; transform: scale(1.12); }
   100% { opacity: 1; transform: scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash-dot { animation: none; }
+  .splash-centre { animation: none; }
   .splash { transition: none; }
 }
 
-/* The in-app switch, for someone who turned motion off in Settings: the dots
-   are simply there, and the splash leaves without a fade. */
-html[data-reduce-motion] .splash-dot {
+/* The in-app switch, for someone who turned motion off in Settings: the centre
+   is simply there, and the splash leaves without a fade. */
+html[data-reduce-motion] .splash-centre {
   animation: none;
 }
 

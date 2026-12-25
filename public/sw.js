@@ -206,7 +206,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: template.body,
     icon: new URL('./app-icon.svg', self.registration.scope).href,
-    badge: new URL('./app-icon.svg', self.registration.scope).href,
+    badge: new URL('./app-badge.svg', self.registration.scope).href,
     tag: chatIdHash ? `openremote-${eventType || 'event'}-${chatIdHash.slice(0, 12)}` : 'openremote-event',
     renotify: true,
     requireInteraction: eventType === 'approval_needed' || eventType === 'question',

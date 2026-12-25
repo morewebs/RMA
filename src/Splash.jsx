@@ -1,46 +1,26 @@
 import { useEffect, useState } from 'react'
 import './splash.css'
 
-// The locked mark: five static arcs, three dots. The dots are the only
-// thing that moves — they grow into place, clockwise, then the splash
-// leaves. Plays once per launch.
-const ARCS = [
-  ['#FF5A2C', 'M117.8 26.11A76 76 0 0 1 139.66 35.17'],
-  ['#FFC324', 'M164.83 60.34A76 76 0 0 1 173.89 82.2'],
-  ['#4AD295', 'M173.89 117.8A76 76 0 0 1 117.8 173.89'],
-  ['#42C6FF', 'M82.2 173.89A76 76 0 0 1 60.34 164.83'],
-  ['#5983FC', 'M35.17 139.66A76 76 0 0 1 26.11 117.8'],
-]
-
-const DOTS = [
-  ['#C65CE0', 26.85, 79.37],
-  ['#5983FC', 46.26, 46.26],
-  ['#42C6FF', 79.37, 26.85],
-]
+// The RMA icon: four pieces around one centre, on its own dark tile. Only the
+// centre moves - it grows into place, then the splash leaves. Plays once per
+// launch. The same geometry is in public/app-icon.svg.
+const PIECE = 'M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z'
+const CENTRE = 'M250 188Q256 182 262 188L324 250Q330 256 324 262L262 324Q256 330 250 324L188 262Q182 256 188 250Z'
 
 // The whole splash is 239ms: held fully opaque, then a quick fade. The
-// dots pop in inside the hold so the mark reads before it leaves.
+// centre pops in inside the hold so the mark reads before it leaves.
 const TOTAL_MS = 239
 const LEAVE_MS = 80
 const HOLD_MS = TOTAL_MS - LEAVE_MS
 
 export function SplashMark({ className = 'splash-mark', animate = false }) {
   return (
-    <svg viewBox="0 0 200 200" className={className} aria-hidden="true">
-      {ARCS.map(([color, d]) => (
-        <path key={color} d={d} stroke={color} strokeWidth="24" strokeLinecap="round" fill="none" />
+    <svg viewBox="0 0 512 512" className={className} aria-hidden="true">
+      <rect width="512" height="512" rx="104" fill="#12121C" />
+      {[0, 90, 180, 270].map((turn) => (
+        <path key={turn} d={PIECE} transform={`rotate(${turn} 256 256)`} fill="#FEFBF7" />
       ))}
-      {DOTS.map(([fill, cx, cy], i) => (
-        <circle
-          key={fill}
-          className={animate ? 'splash-dot' : undefined}
-          style={animate ? { animationDelay: `${20 + i * 30}ms` } : undefined}
-          cx={cx}
-          cy={cy}
-          r="12"
-          fill={fill}
-        />
-      ))}
+      <path className={animate ? 'splash-centre' : undefined} d={CENTRE} fill="#4F3AFC" />
     </svg>
   )
 }
