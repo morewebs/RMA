@@ -2819,9 +2819,12 @@ impl Supervisor {
             self.report_due(id);
         }
         let stopped = self.stop_driver(id, why).await;
+        // It starts again at once with other settings or in another folder,
+        // and its workers go on meanwhile.
+        let over = why != super::StopFor::Restart;
         // The team goes before the lead's own report is put together (that
         // reads its worktree), and goes too when the lead was down already.
-        if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
+        if over && self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
             self.stop_tree(id, false).await;
         }
         match &stopped {
@@ -2829,7 +2832,9 @@ impl Supervisor {
             Err(_) if working => self.report_made(id),
             _ => {}
         }
-        self.auto_clean_soon(id);
+        if over {
+            self.auto_clean_soon(id);
+        }
         stopped
     }
 

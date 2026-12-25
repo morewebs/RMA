@@ -2448,6 +2448,40 @@ async fn stopping_a_stopped_lead_again_takes_its_workers() {
     std::fs::write(ws.path().join("fixture-release"), "").unwrap();
 }
 
+/// An App that restarts for other settings or in another folder is not
+/// stopped, and neither is its team.
+#[tokio::test]
+async fn moving_a_lead_to_another_folder_leaves_its_workers_at_work() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+    let before = session(&daemon, &lead).await["workspace"].clone();
+    let moved = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/workspace"),
+        Some(json!({"request_id": "t-move", "project_id": null})),
+    )
+    .await;
+    assert_eq!(moved.status, 200, "raw: {}", moved.raw);
+    let after = until_status(&daemon, &lead, &["idle"]).await;
+    assert_ne!(after["workspace"], before, "it moved");
+    assert_eq!(session(&daemon, &worker).await["status"], "working");
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &worker, &["idle"]).await;
+}
+
 /// Whether a queued item is `worker`'s final report.
 fn final_report_from(item: &Value, worker: &str) -> bool {
     item["origin"]["chat"] == worker
