@@ -3183,32 +3183,39 @@ async fn a_resumed_worker_keeps_to_the_users_limits_apps_and_permission() {
     assert_eq!(back["permission_mode"], "plan", "{back}");
 }
 
-/// A chat the user lets run without asking starts workers that do not stop to
-/// ask either, in a chat nobody looks at. A permission the user set for
-/// workers on that App comes first.
+/// Workers run at the level of the chat that starts them, and go with it when
+/// the user changes that. A permission the user set for workers on that App
+/// comes first.
 #[tokio::test]
 async fn a_worker_runs_with_its_leads_permission_unless_the_user_set_one() {
     let daemon = start_daemon(&[]).await;
     let ws = workspace(None);
     let lead = chat(&daemon, "claude", &ws).await;
-    let chosen = call(
-        &daemon,
-        "POST",
-        &format!("/sessions/{lead}/settings"),
-        Some(json!({"request_id": "t-lead-bypass", "permission_mode": "bypass_permissions"})),
-    )
-    .await;
-    assert_eq!(chosen.status, 200, "raw: {}", chosen.raw);
-    let (err, text) = tool(
-        &daemon,
-        &lead,
-        "agents_spawn",
-        json!({"harness": "codex", "brief": "first", "title": "First"}),
-    )
-    .await;
-    assert!(!err, "{text}");
-    let first = session(&daemon, &spawned(&text)).await;
-    assert_eq!(first["permission_mode"], "bypass_permissions", "{first}");
+    // Codex runs on Accept edits by itself, which is between these two.
+    let mut workers = Vec::new();
+    for word in ["manual", "bypass_permissions"] {
+        let chosen = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/settings"),
+            Some(json!({"request_id": format!("t-lead-{word}"), "permission_mode": word})),
+        )
+        .await;
+        assert_eq!(chosen.status, 200, "raw: {}", chosen.raw);
+        let (err, text) = tool(
+            &daemon,
+            &lead,
+            "agents_spawn",
+            json!({"harness": "codex", "brief": "work", "title": word}),
+        )
+        .await;
+        assert!(!err, "{text}");
+        workers.push(spawned(&text));
+        for id in &workers {
+            let worker = session(&daemon, id).await;
+            assert_eq!(worker["permission_mode"], word, "{worker}");
+        }
+    }
 
     set_team(&daemon, json!({"permissions": {"codex": "accept_edits"}})).await;
     let (err, text) = tool(

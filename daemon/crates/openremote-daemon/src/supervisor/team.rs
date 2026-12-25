@@ -91,8 +91,8 @@ pub struct TeamSettings {
     /// The harnesses a worker may use; none named means every installed one.
     pub harnesses: Vec<String>,
     /// The permission word workers run with, per harness. A harness not
-    /// named runs workers with its own default, or with the permission of
-    /// the chat that starts them where that allows more.
+    /// named runs workers with the permission of the chat that starts them,
+    /// or with its own default where it has no such mode.
     pub permissions: BTreeMap<String, String>,
     /// Workers under one lead may message each other.
     pub sideways: bool,
@@ -3763,7 +3763,53 @@ impl Supervisor {
         }
         let apps = self.harnesses();
         let lead_app = apps.iter().find(|app| app.id == lead.harness);
-        super::permissions::from_lead(lead.permission_mode.as_deref(), lead_app, harness)
+        super::permissions::carried(lead.permission_mode.as_deref(), lead_app, harness)
+    }
+
+    /// The user changed the permission of a chat: its workers go with it, so
+    /// one choice holds for the whole team. An App the user set a worker
+    /// permission for keeps that one.
+    pub(super) async fn workers_follow(&self, lead: &Session) {
+        let settings = self.team_settings();
+        let apps = self.harnesses();
+        let workers: Vec<SessionId> = Tree::new(self.sessions())
+            .descendants(&lead.id)
+            .into_iter()
+            .map(|worker| worker.id)
+            .collect();
+        for id in workers {
+            if self.ensure_here(&id).is_err() {
+                continue;
+            }
+            let order = self.order_of(&id).await;
+            {
+                let _guard = match &order {
+                    Some(order) => Some(order.lock().await),
+                    None => None,
+                };
+                let Ok(worker) = self.session(&id) else {
+                    continue;
+                };
+                let word = apps
+                    .iter()
+                    .find(|app| app.id == worker.harness)
+                    .filter(|app| self.worker_permission(app, &settings).is_none())
+                    .and_then(|app| self.leads_permission(lead, app));
+                if word.is_none() || word == worker.permission_mode || self.on_plan(&worker) {
+                    continue;
+                }
+                let change = openremote_harness::SessionSettings {
+                    permission_mode: word,
+                    ..Default::default()
+                };
+                if let Err(err) = self.store_settings(&id, &change) {
+                    eprintln!("session {id}: could not follow its lead's permission: {err}");
+                    continue;
+                }
+            }
+            // Answering takes the order lock itself.
+            self.allow_after_bypass(&id).await;
+        }
     }
 
     /// A harness's models, from the last look (ten minutes) or a fresh
@@ -4132,7 +4178,7 @@ pub(super) fn latitude(word: &str) -> Option<u8> {
 
 /// Whether a chat's permission word `had` surely allows less than `word`.
 /// A word of an App's own, or none, is not known to.
-pub(super) fn allows_less(had: Option<&str>, word: &str) -> bool {
+fn allows_less(had: Option<&str>, word: &str) -> bool {
     match (had.and_then(latitude), latitude(word)) {
         (Some(had), Some(word)) => had < word,
         _ => false,

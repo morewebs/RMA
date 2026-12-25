@@ -3724,6 +3724,7 @@ impl Supervisor {
                 };
                 // Answering takes the order lock itself.
                 self.allow_after_bypass(id).await;
+                self.workers_follow(&updated).await;
                 return Ok(updated);
             }
         }

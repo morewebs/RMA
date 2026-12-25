@@ -246,21 +246,25 @@ export default function AgentsSection() {
                   <div className="pn-row">
                     <div>
                       <div className="pn-name">Worker permissions</div>
-                      <div className="pn-detail">What workers can do without asking. Approval requests appear in the worker’s own chat. On an App’s default, a worker gets its lead chat’s permission when that allows more.</div>
+                      <div className="pn-detail">What workers can do without asking. Approval requests appear in the worker’s own chat. Workers follow the main chat’s permission unless you choose another here.</div>
                     </div>
                   </div>
                 )}
                 {permissionApps.map((app) => {
                   const name = harnessName(app.id)
                   const rows = permissionModeItems(app.permission_modes)
-                  const defaultWord = resolvePermissionWord(app.permission_modes, app.default_permission)
+                  // Modes of an App's own, like Kilo Code's agents, have no match
+                  // in the main chat, so its workers start on the App's default.
+                  const own = app.permission_modes?.some((row) => row?.native === true)
+                  const unset = own ? `${name} default` : 'Same as main chat'
+                  const defaultWord = own ? resolvePermissionWord(app.permission_modes, app.default_permission) : null
                   const word = resolvePermissionWord(app.permission_modes, settings.permissions?.[app.id])
                   const wordLabel = rows.find((row) => row.id === word)?.name ?? word
                   return pickerRow({
                     kind: `permission:${app.id}`,
                     label: name,
-                    value: wordLabel ?? 'App default',
-                    items: [{ id: DEFAULT_WORD, name: `${name} default` }, ...rows],
+                    value: wordLabel ?? unset,
+                    items: [{ id: DEFAULT_WORD, name: unset }, ...rows],
                     selectedId: word ?? DEFAULT_WORD,
                     onChoose: (id) => {
                       const next = { ...settings.permissions }

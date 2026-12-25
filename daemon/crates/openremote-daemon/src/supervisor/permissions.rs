@@ -9,7 +9,7 @@ use openremote_core::model::{
     PERMISSION_PLAN, PermissionWord, normalize_canonical_permission,
 };
 
-use super::team::{allows_less, latitude};
+use super::team::latitude;
 
 /// The shared mode a chat's word stands for: one of RMA's own, or the exact
 /// spelling an App has for it. Codex's `never` and Claude Code's `dontAsk`
@@ -86,27 +86,6 @@ pub(super) fn carried(had: Option<&str>, from: Option<&Harness>, to: &Harness) -
                 .max_by_key(|row| meant(row).and_then(latitude))
         })
         .map(|row| row.word.clone())
-}
-
-/// The word a worker on `app` gets from the chat that starts it, when that
-/// allows more than the App would by itself. Without it, a worker of a chat
-/// that asks nothing stops to ask, in a chat nobody is looking at. A chat
-/// that allows less leaves the App its default, as before.
-pub(super) fn from_lead(
-    had: Option<&str>,
-    lead_app: Option<&Harness>,
-    app: &Harness,
-) -> Option<String> {
-    let word = carried(had, lead_app, app)?;
-    let meant = app
-        .permission_modes
-        .iter()
-        .find(|row| row.word == word)
-        .and_then(|row| meaning(row, &app.permission_modes))?;
-    match app.default_permission.as_deref() {
-        Some(default) => allows_less(Some(default), meant).then_some(word),
-        None => Some(word),
-    }
 }
 
 /// What the note of an App switch says of the permission, with a space
@@ -231,25 +210,6 @@ mod tests {
         assert_eq!(to("bypass_permissions", &pi), None);
         assert_eq!(to("plan", &kilo), None);
         assert_eq!(carried(Some("plan"), Some(&kilo), &codex), None);
-    }
-
-    #[test]
-    fn a_worker_gets_its_leads_permission_only_where_that_allows_more() {
-        let claude = app("claude", canonical_permission_modes(true), Some("manual"));
-        let codex = app(
-            "codex",
-            canonical_permission_modes(true),
-            Some("accept_edits"),
-        );
-        let worker = |had: Option<&str>| from_lead(had, Some(&claude), &codex);
-        assert_eq!(
-            worker(Some("bypass_permissions")).as_deref(),
-            Some("bypass_permissions")
-        );
-        assert_eq!(worker(Some("auto")).as_deref(), Some("auto"));
-        for less in [Some("accept_edits"), Some("manual"), Some("plan"), None] {
-            assert_eq!(worker(less), None, "{less:?}");
-        }
     }
 
     #[test]
