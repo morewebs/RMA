@@ -8,6 +8,8 @@ description = "File-first Bot store, memory undo history, brief builder, determi
 
 [dependencies]
 chrono = "0.4"
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

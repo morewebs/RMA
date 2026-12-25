@@ -1151,7 +1151,9 @@ pub async fn dispatch_tool_async(
                 parsed.name,
                 parsed.instruction,
                 &parsed.cron_5,
-                parsed.timezone.unwrap_or_else(|| "UTC".to_string()),
+                parsed
+                    .timezone
+                    .unwrap_or_else(|| openremote_bots::local_zone().name().to_string()),
                 parsed.target_session_id,
                 parsed.goal_id,
                 parsed.enabled.unwrap_or(true),
@@ -1345,6 +1347,7 @@ fn ask_person(
         created_at: now_ms(),
         status: "open".to_string(),
         reply: None,
+        action: None,
     };
     state.record_question(&question)?;
     let _ = state.policy.record_audit(&AuditEvent {

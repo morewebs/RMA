@@ -17,8 +17,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{BotQuestion, write_json_private};
+use super::{BotQuestion, RunOf, write_json_private};
 use crate::supervisor::lock_recovering;
+
+/// How a check that found nothing starts its reply.
+const NOTHING: &str = "nothing to report";
+/// Said to every turn that only looks.
+pub(crate) const TELL_ONLY: &str = "Your reply is shown to the owner. If nothing needs their \
+    attention, reply with exactly: Nothing to report. Otherwise put a short title on the first \
+    line and what they need to know below it.";
 
 const LOOPS_JSON: &str = "bot-loops.json";
 /// A handoff's result, the words around it included: a worker's report.
@@ -60,6 +67,15 @@ pub(crate) enum On {
     Upkeep {
         worker: SessionId,
     },
+    /// The end of work a schedule started.
+    Run {
+        worker: SessionId,
+        of: RunOf,
+        /// The message that started it, by which its turn is found in a chat
+        /// that has others.
+        prompt: String,
+        max_steps: u32,
+    },
 }
 
 impl Wait {
@@ -82,7 +98,9 @@ impl Wait {
     /// The chat whose turn this waits for.
     pub fn worker(&self) -> Option<SessionId> {
         match self.on {
-            On::Handoff { worker, .. } | On::Upkeep { worker } => Some(worker),
+            On::Handoff { worker, .. } | On::Upkeep { worker } | On::Run { worker, .. } => {
+                Some(worker)
+            }
             On::Answer | On::Approval => None,
         }
     }
@@ -428,6 +446,69 @@ pub(super) fn end_of_work(events: &[Event], now: Now) -> Option<End> {
         }
         (None, None) => (!now.alive).then_some(End::NeverStarted),
     }
+}
+
+/// The part of a chat that belongs to a run: from the turn its message is in.
+/// None while the message is not there yet.
+pub(super) fn run_part<'e>(events: &'e [Event], prompt: &str, since: i64) -> Option<&'e [Event]> {
+    let prompt = prompt.trim();
+    let turn = events.iter().find_map(|event| match &event.payload {
+        EventPayload::MessageAdded { message }
+            if message.role == MessageRole::User
+                && event.at.unwrap_or(i64::MAX) >= since
+                && message.text.contains(prompt) =>
+        {
+            Some(message.turn)
+        }
+        _ => None,
+    })?;
+    let start = events.iter().position(
+        |event| matches!(&event.payload, EventPayload::TurnStarted { turn: t } if *t == turn),
+    )?;
+    Some(&events[start..])
+}
+
+/// What an agent did in a run, as far as its limits go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Steps {
+    pub made: u32,
+    /// The longest row of the very same call.
+    pub alike: u32,
+}
+
+pub(super) fn steps_in(events: &[Event]) -> Steps {
+    let mut steps = Steps::default();
+    let mut row = 0;
+    let mut last = None;
+    for event in events {
+        if let EventPayload::ToolStarted { name, input, .. } = &event.payload {
+            steps.made += 1;
+            row = if last == Some((name, input)) {
+                row + 1
+            } else {
+                1
+            };
+            steps.alike = steps.alike.max(row);
+            last = Some((name, input));
+        }
+    }
+    steps
+}
+
+/// What a check found: a short title and the rest, or None when it says there
+/// is nothing to tell.
+pub(super) fn finding(said: &str) -> Option<(String, String)> {
+    let said = said.trim();
+    let nothing = said
+        .trim_start_matches(['*', '_', '#', ' ', '"'])
+        .to_ascii_lowercase()
+        .starts_with(NOTHING);
+    let first = said.lines().next()?;
+    if nothing || first.is_empty() {
+        return None;
+    }
+    let title = quoted(first.trim_matches(['*', '#', ' ']), 120);
+    Some((title, said.to_string()))
 }
 
 /// What the App or RMA said went wrong with the turn that ended at `end`.
@@ -931,5 +1012,63 @@ mod tests {
         let text = late_text(&[late]);
         assert_eq!(text.matches("</rma-owner-answers>").count(), 1, "{text}");
         assert!(text.ends_with("</rma-owner-answers>"));
+    }
+
+    fn heard(turn: u64, text: &str) -> EventPayload {
+        let EventPayload::MessageAdded { mut message } = said(turn, text) else {
+            unreachable!()
+        };
+        message.role = MessageRole::User;
+        EventPayload::MessageAdded { message }
+    }
+
+    /// The chat of a routine can be the owner's own, with turns of theirs.
+    #[test]
+    fn a_run_is_the_turn_its_message_is_in() {
+        let events = history(vec![
+            started(0),
+            heard(0, "Sum up"),
+            ended(0, TurnOutcome::Completed),
+            started(1),
+            heard(1, "something else"),
+            ended(1, TurnOutcome::Failed),
+            started(2),
+            heard(2, "Sum up"),
+            said(2, "Done."),
+            ended(2, TurnOutcome::Completed),
+        ]);
+        assert!(run_part(&events[..6], "Sum up", 2_500).is_none());
+        let part = run_part(&events, "Sum up", 2_500).unwrap();
+        assert_eq!(end_of_work(part, RESTING), Some(End::Finished { turn: 2 }));
+        let first = run_part(&events, "Sum up", 0).unwrap();
+        assert_eq!(end_of_work(first, RESTING), Some(End::Finished { turn: 0 }));
+    }
+
+    #[test]
+    fn the_same_call_over_and_over_is_counted() {
+        let call = |input: &str| EventPayload::ToolStarted {
+            turn: 0,
+            name: "Read".into(),
+            input: json!({"path": input}),
+            call_id: None,
+            parent_call_id: None,
+        };
+        let events = history(vec![started(0), call("a"), call("b"), call("b"), call("a")]);
+        assert_eq!(steps_in(&events), Steps { made: 4, alike: 2 });
+        assert_eq!(steps_in(&[]), Steps::default());
+    }
+
+    #[test]
+    fn a_check_with_nothing_to_tell_tells_nothing() {
+        for nothing in [
+            "",
+            "Nothing to report.",
+            "**Nothing to report**\n\nAll is well.",
+        ] {
+            assert_eq!(finding(nothing), None, "{nothing}");
+        }
+        let found = finding("## Runner 3 is stuck\n\nIdle for 6 hours.").unwrap();
+        assert_eq!(found.0, "Runner 3 is stuck");
+        assert!(found.1.contains("Idle for 6 hours."));
     }
 }

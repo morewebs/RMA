@@ -12,9 +12,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use openremote_bots::{
-    AccessRequest, ArtifactError, BotAcl, BotBackend, BotConfig, BotError, BotVisibility,
-    ConnectorConfig, ConnectorKind, ConnectorsConfig, GuardAction, GuardRequest, GuardRule,
-    ImportOptions, MemoryMode, PermissionMode, PolicyError, RoutineError, SafetyGuard,
+    AccessRequest, ArtifactError, BotAcl, BotBackend, BotConfig, BotError, BotJob, BotVisibility,
+    ConnectorConfig, ConnectorKind, ConnectorsConfig, CronSchedule, GuardAction, GuardRequest,
+    GuardRule, ImportOptions, MemoryMode, PermissionMode, PolicyError, RoutineError, SafetyGuard,
     TargetGuardError, import_bot_folder, normalize_handle, scan_import_folder, starter_templates,
 };
 use serde::{Deserialize, Deserializer};
@@ -553,6 +553,10 @@ async fn create_bot(
     if let Some(account) = &app_account_id {
         check_account(&state, req.harness_id.trim(), account, peer.is_some())?;
     }
+    let look_around = req.look_around_cron.as_deref();
+    check_schedule("look_around_cron", look_around, &req.id, BotJob::LookAround)?;
+    let upkeep = req.memory_upkeep_cron.as_deref();
+    check_schedule("memory_upkeep_cron", upkeep, &req.id, BotJob::MemoryUpkeep)?;
 
     let record = if let Some(ref template_id) = req.template_id {
         let mut rec = state.store.create_from_template(
@@ -764,6 +768,20 @@ async fn import_bot(
     Ok((StatusCode::CREATED, Json(json!(report))))
 }
 
+/// A schedule that never fires, or fires too often, is refused when it is
+/// saved: nobody hears of it later.
+fn check_schedule(
+    field: &str,
+    cron: Option<&str>,
+    bot_id: &str,
+    job: BotJob,
+) -> Result<(), ApiError> {
+    match cron.map(|cron| CronSchedule::for_bot(cron, bot_id, job)) {
+        Some(Err(e)) => Err(ApiError::bad_request(format!("{field}: {e}"))),
+        _ => Ok(()),
+    }
+}
+
 async fn get_bot(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
@@ -879,10 +897,18 @@ async fn update_bot(
         cfg.app_account_id.as_deref(),
         cfg.default_model_connection_id.as_deref(),
     )?;
+    // One saved before they were checked may stay as it is.
     if let Some(cron) = req.look_around_cron {
+        if cron != cfg.look_around_cron {
+            check_schedule("look_around_cron", cron.as_deref(), &id, BotJob::LookAround)?;
+        }
         cfg.look_around_cron = cron;
     }
     if let Some(cron) = req.memory_upkeep_cron {
+        if cron != cfg.memory_upkeep_cron {
+            let job = BotJob::MemoryUpkeep;
+            check_schedule("memory_upkeep_cron", cron.as_deref(), &id, job)?;
+        }
         cfg.memory_upkeep_cron = cron;
     }
     if let Some(enabled) = req.enabled {
@@ -919,6 +945,10 @@ async fn delete_bot(
 ) -> ApiResult<Json<Value>> {
     if query.permanent {
         state.store.delete_bot(&id)?;
+        state.forget_deleted_bots();
+        if let Err(e) = state.webhook_queue.forget_bot(&id) {
+            eprintln!("warning: bot {id}: its webhook deliveries stay: {e}");
+        }
         return Ok(Json(json!({
             "deleted": true,
             "permanent": true,
@@ -926,6 +956,9 @@ async fn delete_bot(
         })));
     }
     let cfg = state.store.soft_delete_bot(&id)?;
+    if let Err(e) = state.routines.disable_bot(&id) {
+        eprintln!("warning: bot {id}: its routines were not turned off: {e}");
+    }
     let _ = state.record_activity(&BotActivityEntry::new(
         &id,
         "bot.soft_deleted",
@@ -1334,8 +1367,14 @@ async fn ingest_webhook(
         event: event.clone(),
         received_at_secs: now_secs,
         body: body_text,
+        attempts: 0,
+        not_before_secs: 0,
     };
-    state.webhook_queue.enqueue(&item, now_secs)?;
+    if let Err(e) = state.webhook_queue.enqueue(&item, now_secs) {
+        // It was not taken: the sender may bring it again.
+        state.replay_guard.forget(&replay_key);
+        return Err(e.into());
+    }
 
     let mut activity = BotActivityEntry::new(
         &id,

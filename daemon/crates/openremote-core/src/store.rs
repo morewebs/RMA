@@ -23,6 +23,19 @@ const RECEIPT_CAP: usize = 10_000;
 /// The grid's hostname slug: lowercase, alphanumerics and single dashes
 /// (runs of separators collapse - `Build  BOX` and `build-box` are the
 /// same machine).
+fn run_status(ended: TurnOutcome) -> AutomationRunStatus {
+    match ended {
+        TurnOutcome::Completed => AutomationRunStatus::Completed,
+        TurnOutcome::Interrupted => AutomationRunStatus::Interrupted,
+        TurnOutcome::Failed => AutomationRunStatus::Failed,
+    }
+}
+
+fn is_at_work(session: &Session) -> bool {
+    use SessionStatus::{Starting, Waiting, Working};
+    matches!(session.status, Starting | Working | Waiting)
+}
+
 fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -47,6 +60,9 @@ use crate::model::{
     Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
+/// How long a rule's chat and its agents have been at rest when its run is
+/// taken to be over.
+const RULE_RUN_REST_MS: i64 = 10_000;
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
 const AUTOMATION_HISTORY_LIMIT: usize = 30;
 
@@ -1317,18 +1333,90 @@ impl Store {
         changed
     }
 
+    /// The agents below a chat: its workers, theirs, and so on.
+    fn agents_below(&self, chat: &SessionId) -> Vec<&Session> {
+        let mut seen = std::collections::HashSet::from([*chat]);
+        let mut open = vec![*chat];
+        let mut below = Vec::new();
+        while let Some(lead) = open.pop() {
+            for session in self.state.sessions.values() {
+                let its_own = session.parent.as_ref().is_some_and(|p| p.chat == lead);
+                if its_own && seen.insert(session.id) {
+                    open.push(session.id);
+                    below.push(session);
+                }
+            }
+        }
+        below
+    }
+
+    /// Whether more is to come in a chat whose turn has ended: messages wait
+    /// in its queue, or an agent below it is at work.
+    pub fn goes_on(&self, chat: &SessionId) -> bool {
+        let queued = |s: &Session| s.status.is_alive() && !s.queue.is_empty() && !s.queue_paused;
+        self.state.sessions.get(chat).is_some_and(queued)
+            || self
+                .agents_below(chat)
+                .into_iter()
+                .any(|s| queued(s) || is_at_work(s))
+    }
+
+    /// End the runs whose chat and agents have all come to rest without
+    /// another turn of the chat: a worker that was stopped reports nothing.
+    pub fn settle_rule_runs(&mut self, now: i64) -> Result<(), StoreError> {
+        let mut over = Vec::new();
+        for rule in self.state.rules.values() {
+            let Some(run) = rule.runs.first() else {
+                continue;
+            };
+            let chat = run
+                .chat
+                .filter(|_| run.status == AutomationRunStatus::Running)
+                .and_then(|chat| self.state.sessions.get(&chat));
+            let Some(chat) = chat else {
+                continue;
+            };
+            // A report may be on its way from a worker that ended just now.
+            let moved = self
+                .agents_below(&chat.id)
+                .into_iter()
+                .map(|s| s.updated_at);
+            let moved = moved.fold(chat.updated_at.max(run.started_at), i64::max);
+            let settled =
+                !is_at_work(chat) && now - moved >= RULE_RUN_REST_MS && !self.goes_on(&chat.id);
+            if !settled {
+                continue;
+            }
+            let events = self.events_after(&chat.id, None)?;
+            let ended = events.iter().rev().find_map(|event| match &event.payload {
+                EventPayload::TurnCompleted { coarse, .. } => Some(run_status(*coarse)),
+                _ => None,
+            });
+            if let Some(status) = ended {
+                over.push((rule.id, run.id, status));
+            }
+        }
+        let mut changed = false;
+        for (rule, run, status) in over {
+            if let Some(rule) = self.state.rules.get_mut(&rule) {
+                changed |= Self::finish_rule_run(rule, run, status, now);
+            }
+        }
+        if changed {
+            self.persist()?;
+        }
+        Ok(())
+    }
+
     fn apply_rule_run_event(&mut self, event: &Event, at: i64) {
         let (status, cost) = match &event.payload {
+            // Its agents still work, or their reports wait in its queue: the
+            // chat goes on in another turn.
             EventPayload::TurnCompleted {
-                turn: 0, coarse, ..
-            } => (
-                Some(match coarse {
-                    TurnOutcome::Completed => AutomationRunStatus::Completed,
-                    TurnOutcome::Interrupted => AutomationRunStatus::Interrupted,
-                    TurnOutcome::Failed => AutomationRunStatus::Failed,
-                }),
-                None,
-            ),
+                coarse: TurnOutcome::Completed | TurnOutcome::Failed,
+                ..
+            } if self.goes_on(&event.session_id) => return,
+            EventPayload::TurnCompleted { coarse, .. } => (Some(run_status(*coarse)), None),
             EventPayload::SessionStatusChanged {
                 status: SessionStatus::Failed,
                 ..
@@ -2229,6 +2317,24 @@ impl Store {
         self.state.this_device = None;
         self.persist()?;
         Ok(synced.len())
+    }
+
+    /// Drop a private chat that failed before anything was said in it. Says
+    /// whether it did.
+    pub fn forget_unused(&mut self, session_id: &SessionId) -> Result<bool, StoreError> {
+        let Some(session) = self.state.sessions.get(session_id) else {
+            return Ok(false);
+        };
+        if session.status != SessionStatus::Failed || session.executor.is_some() {
+            return Ok(false);
+        }
+        let said = |event: &Event| matches!(event.payload, EventPayload::MessageAdded { .. });
+        if self.events_after(session_id, None)?.iter().any(said) {
+            return Ok(false);
+        }
+        self.forget_session(session_id)?;
+        self.persist()?;
+        Ok(true)
     }
 
     fn forget_session(&mut self, session_id: &SessionId) -> Result<(), StoreError> {

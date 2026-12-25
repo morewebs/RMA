@@ -95,6 +95,131 @@ fn a_run_that_could_not_start_keeps_the_reason() {
     assert_eq!(rule.runs[0].error.as_deref(), Some("It is signed out."));
 }
 
+/// The lead of a rule's run hands the work to agents and ends its turn at
+/// once. The rule fired again meanwhile, and its teams piled up.
+#[test]
+fn a_rules_run_goes_on_while_its_agents_work() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let id = RuleId::new();
+    let machine = store.ensure_this_machine();
+    let rule: AutomationRule = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": "Triage",
+        "trigger": {"kind": "schedule", "every_minutes": 15},
+        "harness": "claude",
+        "workspace": "/tmp/w",
+        "machine": machine,
+        "task": "Start a worker per issue.",
+        "created_at": 1,
+        "updated_at": 1
+    }))
+    .unwrap();
+    store.save_rule(rule).unwrap();
+    let add = |store: &mut Store, parent: Option<SessionId>| {
+        let mut chat = session();
+        chat.status = SessionStatus::Working;
+        chat.parent = parent.map(|chat| crate::ParentLink {
+            chat,
+            depth: 1,
+            role: None,
+            brief: String::new(),
+            spawned_at: 0,
+            start_id: None,
+            workspace_mode: None,
+            worktree_branch: None,
+            worktree_base: None,
+            worktree_repo: None,
+        });
+        let id = chat.id;
+        store
+            .append(id, EventPayload::SessionCreated { session: chat })
+            .unwrap();
+        id
+    };
+    let end_turn = |store: &mut Store, chat: SessionId, turn: u64| {
+        let ended = EventPayload::TurnCompleted {
+            turn,
+            outcome: "success".into(),
+            coarse: TurnOutcome::Completed,
+        };
+        store.append(chat, ended).unwrap();
+        let status = SessionStatus::Idle;
+        let idle = EventPayload::SessionStatusChanged {
+            status,
+            reason: None,
+        };
+        store.append(chat, idle).unwrap();
+    };
+    let status = |store: &Store| store.rule(&id).unwrap().runs[0].status;
+
+    // The worker reports, and the lead's next turn is the end.
+    let run = store.begin_rule_run(&id).unwrap();
+    let lead = add(&mut store, None);
+    store.attach_rule_chat(&id, run, lead).unwrap();
+    let worker = add(&mut store, Some(lead));
+    end_turn(&mut store, lead, 0);
+    assert_eq!(status(&store), AutomationRunStatus::Running);
+    assert!(store.begin_rule_run(&id).is_err(), "one run at a time");
+    end_turn(&mut store, worker, 0);
+    assert_eq!(status(&store), AutomationRunStatus::Running);
+    end_turn(&mut store, lead, 1);
+    assert_eq!(status(&store), AutomationRunStatus::Completed);
+
+    // The worker ends without a report: the clock sees that all is quiet.
+    let run = store.begin_rule_run(&id).unwrap();
+    let lead = add(&mut store, None);
+    store.attach_rule_chat(&id, run, lead).unwrap();
+    let worker = add(&mut store, Some(lead));
+    end_turn(&mut store, lead, 0);
+    let later = crate::now_ms() + 60_000;
+    store.settle_rule_runs(later).unwrap();
+    assert_eq!(status(&store), AutomationRunStatus::Running);
+    end_turn(&mut store, worker, 0);
+    store.settle_rule_runs(crate::now_ms()).unwrap();
+    assert_eq!(status(&store), AutomationRunStatus::Running, "too soon");
+    store.settle_rule_runs(later).unwrap();
+    assert_eq!(status(&store), AutomationRunStatus::Completed);
+}
+
+/// A webhook is tried again when its chat's App did not start. Each try left a
+/// chat with nothing in it.
+#[test]
+fn only_a_chat_that_failed_before_a_word_was_said_is_forgotten() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut add = |status: SessionStatus, text: Option<&str>| {
+        let mut chat = session();
+        chat.status = status;
+        let id = chat.id;
+        let made = EventPayload::SessionCreated { session: chat };
+        store.append(id, made).unwrap();
+        if let Some(text) = text {
+            let message = crate::model::ChatMessage {
+                id: "m".into(),
+                turn: 0,
+                role: crate::MessageRole::User,
+                text: text.into(),
+                origin: None,
+                images: Vec::new(),
+            };
+            store
+                .append(id, EventPayload::MessageAdded { message })
+                .unwrap();
+        }
+        id
+    };
+    let empty = add(SessionStatus::Failed, None);
+    let kept = [
+        add(SessionStatus::Failed, Some("hello")),
+        add(SessionStatus::Idle, None),
+    ];
+    assert!(store.forget_unused(&empty).unwrap());
+    assert!(store.session(&empty).is_err());
+    for chat in kept {
+        assert!(!store.forget_unused(&chat).unwrap());
+        assert!(store.session(&chat).is_ok());
+    }
+}
+
 pub(super) fn session() -> Session {
     Session {
         app_account_id: None,

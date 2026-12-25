@@ -5,13 +5,15 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use openremote_bots::validate_bot_id;
 use openremote_core::fsx;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::supervisor::lock_recovering;
 
 /// Default maximum allowed clock skew / webhook age in seconds (5 minutes).
 pub const DEFAULT_MAX_SKEW_SECS: i64 = 300;
@@ -27,6 +29,13 @@ pub const DEFAULT_MAX_QUEUED_ITEMS: usize = 500;
 
 /// Default maximum raw payload size stored for one queued webhook item (256 KiB).
 pub const DEFAULT_MAX_BODY_BYTES: usize = 256 * 1024;
+
+/// How often the chat for a delivery is tried before RMA gives up on it.
+pub const MAX_DELIVERY_ATTEMPTS: u32 = 5;
+
+/// The wait after the first failed try. Each one after it is four times as
+/// long: 30 seconds, 2 minutes, 8 minutes, 32 minutes.
+const FIRST_RETRY_SECS: i64 = 30;
 
 /// Errors returned while verifying or queuing inbound webhooks.
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -209,6 +218,13 @@ impl ReplayGuard {
         Ok(())
     }
 
+    /// This delivery was not taken after all, so the sender may bring it again.
+    pub fn forget(&self, delivery_key: &str) {
+        lock_recovering(&self.state)
+            .seen
+            .remove(delivery_key.trim());
+    }
+
     /// Returns the number of currently tracked delivery keys.
     pub fn len(&self) -> usize {
         self.state.lock().map(|g| g.seen.len()).unwrap_or(0)
@@ -230,6 +246,18 @@ pub struct QueuedWebhook {
     pub event: Option<String>,
     pub received_at_secs: i64,
     pub body: String,
+    /// How often its chat could not be started.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempts: u32,
+    /// It is not tried again before this.
+    #[serde(default)]
+    pub not_before_secs: i64,
+}
+
+// serde wants a reference here.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// File-backed JSONL offline queue at `<data_dir>/bots-webhook-queue/<bot-id>.jsonl`.
@@ -239,6 +267,8 @@ pub struct OfflineWebhookQueue {
     retention_secs: i64,
     max_items: usize,
     max_body_bytes: usize,
+    /// Held from reading a file to writing it.
+    lock: Arc<Mutex<()>>,
 }
 
 impl OfflineWebhookQueue {
@@ -249,6 +279,7 @@ impl OfflineWebhookQueue {
             retention_secs: DEFAULT_OFFLINE_RETENTION_SECS,
             max_items: DEFAULT_MAX_QUEUED_ITEMS,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            lock: Arc::default(),
         }
     }
 
@@ -275,6 +306,7 @@ impl OfflineWebhookQueue {
             });
         }
 
+        let _guard = lock_recovering(&self.lock);
         let mut existing = self.read_unexpired(&path, now_secs)?;
         if existing
             .iter()
@@ -327,19 +359,88 @@ impl OfflineWebhookQueue {
         self.read_unexpired(&path, now_secs)
     }
 
-    /// Drains and removes all pending items for `bot_id`, returning only items
-    /// still within the retention window.
+    /// The deliveries to deal with now, oldest first. They stay in the file
+    /// until `done`, so a daemon that ends in the middle loses none.
+    pub fn due(&self, bot_id: &str, now_secs: i64) -> Result<Vec<QueuedWebhook>, WebhookError> {
+        let mut items = self.peek_pending(bot_id, now_secs)?;
+        items.retain(|i| i.attempts < MAX_DELIVERY_ATTEMPTS && i.not_before_secs <= now_secs);
+        Ok(items)
+    }
+
+    /// This delivery is dealt with.
+    pub fn done(&self, item: &QueuedWebhook, now_secs: i64) -> Result<(), WebhookError> {
+        self.change(&item.bot_id, now_secs, |items| {
+            items.retain(|i| i.delivery_id != item.delivery_id);
+        })
+    }
+
+    /// The chat for this delivery could not be started. Says whether it is
+    /// tried again by itself, later each time. When it is not, it waits for
+    /// `try_again` until it is too old.
+    pub fn failed(&self, item: &QueuedWebhook, now_secs: i64) -> Result<bool, WebhookError> {
+        let attempts = item.attempts + 1;
+        self.change(&item.bot_id, now_secs, |items| {
+            for i in items
+                .iter_mut()
+                .filter(|i| i.delivery_id == item.delivery_id)
+            {
+                i.attempts = attempts;
+                i.not_before_secs = now_secs + FIRST_RETRY_SECS * 4_i64.pow(attempts.min(5) - 1);
+            }
+        })?;
+        Ok(attempts < MAX_DELIVERY_ATTEMPTS)
+    }
+
+    /// Try the deliveries again that were given up.
+    pub fn try_again(&self, bot_id: &str, now_secs: i64) -> Result<(), WebhookError> {
+        self.change(bot_id, now_secs, |items| {
+            for i in items
+                .iter_mut()
+                .filter(|i| i.attempts >= MAX_DELIVERY_ATTEMPTS)
+            {
+                i.attempts = 0;
+                i.not_before_secs = now_secs;
+            }
+        })
+    }
+
+    /// Take everything out of the queue, for the caller to deal with.
     pub fn drain_pending(
         &self,
         bot_id: &str,
         now_secs: i64,
     ) -> Result<Vec<QueuedWebhook>, WebhookError> {
+        let mut taken = Vec::new();
+        self.change(bot_id, now_secs, |items| taken = std::mem::take(items))?;
+        Ok(taken)
+    }
+
+    /// Forget what waits for a bot that is gone.
+    pub fn forget_bot(&self, bot_id: &str) -> Result<(), WebhookError> {
         let path = self.queue_path(bot_id)?;
-        let items = self.read_unexpired(&path, now_secs)?;
-        if path.exists() {
-            fs::remove_file(&path).map_err(|e| WebhookError::Storage(e.to_string()))?;
+        let _guard = lock_recovering(&self.lock);
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(WebhookError::Storage(e.to_string()))
+            }
+            _ => Ok(()),
         }
-        Ok(items)
+    }
+
+    fn change(
+        &self,
+        bot_id: &str,
+        now_secs: i64,
+        f: impl FnOnce(&mut Vec<QueuedWebhook>),
+    ) -> Result<(), WebhookError> {
+        let path = self.queue_path(bot_id)?;
+        let _guard = lock_recovering(&self.lock);
+        let mut items = self.read_unexpired(&path, now_secs)?;
+        if items.is_empty() {
+            return Ok(());
+        }
+        f(&mut items);
+        self.write_all(&path, &items)
     }
 
     fn queue_path(&self, bot_id: &str) -> Result<PathBuf, WebhookError> {
@@ -546,6 +647,8 @@ mod tests {
             event: Some("push".to_string()),
             received_at_secs: 1_000,
             body: "{}".to_string(),
+            attempts: 0,
+            not_before_secs: 0,
         };
         let fresh = QueuedWebhook {
             delivery_id: "fresh-2".to_string(),
@@ -554,6 +657,8 @@ mod tests {
             event: Some("workflow_run.completed".to_string()),
             received_at_secs: 100_000,
             body: r#"{"ok":true}"#.to_string(),
+            attempts: 0,
+            not_before_secs: 0,
         };
 
         queue.enqueue(&old, 1_000).unwrap();
@@ -571,8 +676,8 @@ mod tests {
         let pending = queue.peek_pending("ci-bot", 100_010).unwrap();
         assert_eq!(pending, vec![fresh.clone()]);
 
-        let drained = queue.drain_pending("ci-bot", 100_010).unwrap();
-        assert_eq!(drained, vec![fresh]);
+        assert_eq!(queue.due("ci-bot", 100_010).unwrap(), pending);
+        queue.done(&fresh, 100_010).unwrap();
         assert!(queue.peek_pending("ci-bot", 100_020).unwrap().is_empty());
 
         // Path traversal bot ids rejected.
@@ -580,5 +685,101 @@ mod tests {
             queue.peek_pending("../escape", 100_020),
             Err(WebhookError::InvalidBotId(_))
         ));
+    }
+
+    fn delivery(id: &str) -> QueuedWebhook {
+        QueuedWebhook {
+            delivery_id: id.to_string(),
+            bot_id: "ci-bot".to_string(),
+            webhook_id: "hook-1".to_string(),
+            event: None,
+            received_at_secs: 1_000,
+            body: "{}".to_string(),
+            attempts: 0,
+            not_before_secs: 0,
+        }
+    }
+
+    fn ids(items: &[QueuedWebhook]) -> Vec<&str> {
+        items.iter().map(|i| i.delivery_id.as_str()).collect()
+    }
+
+    /// The daemon can end between two of them: an update, a crash.
+    #[test]
+    fn a_delivery_stays_until_it_is_dealt_with() {
+        let tmp = TempDir::new().unwrap();
+        let queue = OfflineWebhookQueue::in_data_dir(tmp.path());
+        for id in ["a", "b", "c"] {
+            queue.enqueue(&delivery(id), 1_000).unwrap();
+        }
+        let due = queue.due("ci-bot", 1_010).unwrap();
+        queue.done(&due[0], 1_010).unwrap();
+        queue.enqueue(&delivery("d"), 1_011).unwrap();
+
+        let after_a_restart = OfflineWebhookQueue::in_data_dir(tmp.path());
+        let left = after_a_restart.due("ci-bot", 1_020).unwrap();
+        assert_eq!(ids(&left), ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_delivery_that_fails_is_tried_later_and_not_for_ever() {
+        let tmp = TempDir::new().unwrap();
+        let queue = OfflineWebhookQueue::in_data_dir(tmp.path());
+        queue.enqueue(&delivery("a"), 1_000).unwrap();
+        let mut now = 1_000;
+        let mut waits = Vec::new();
+        loop {
+            let due = queue.due("ci-bot", now).unwrap();
+            assert_eq!(ids(&due), ["a"]);
+            if !queue.failed(&due[0], now).unwrap() {
+                break;
+            }
+            let failed_at = now;
+            while queue.due("ci-bot", now).unwrap().is_empty() {
+                now += 1;
+            }
+            waits.push(now - failed_at);
+        }
+        assert_eq!(waits, [30, 120, 480, 1_920]);
+        assert!(queue.due("ci-bot", now + 40_000).unwrap().is_empty());
+        queue.try_again("ci-bot", now).unwrap();
+        assert_eq!(ids(&queue.due("ci-bot", now).unwrap()), ["a"]);
+    }
+
+    #[test]
+    fn deliveries_that_come_while_others_are_dealt_with_are_kept() {
+        let tmp = TempDir::new().unwrap();
+        let queue = OfflineWebhookQueue::in_data_dir(tmp.path());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 0..60 {
+                    queue.enqueue(&delivery(&format!("in-{n}")), 1_000).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..60 {
+                    for item in queue.due("ci-bot", 1_000).unwrap() {
+                        if item.delivery_id.ends_with('0') {
+                            queue.done(&item, 1_000).unwrap();
+                        }
+                    }
+                }
+            });
+        });
+        let left = queue.due("ci-bot", 1_000).unwrap();
+        let kept = left.iter().filter(|i| !i.delivery_id.ends_with('0'));
+        assert_eq!(kept.count(), 54);
+    }
+
+    #[test]
+    fn a_delivery_that_was_not_taken_may_come_again() {
+        let guard = ReplayGuard::new(60, 10);
+        guard.check_and_record("d-1", 100).unwrap();
+        guard.forget("d-1");
+        guard.check_and_record("d-1", 101).unwrap();
+        assert_eq!(
+            guard.check_and_record("d-1", 102),
+            Err(WebhookError::ReplayDetected)
+        );
     }
 }

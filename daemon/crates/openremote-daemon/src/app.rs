@@ -16,7 +16,7 @@ use tokio::sync::{broadcast, mpsc};
 use crate::app_checks::{Checks, Found};
 use crate::bots::loops::{Hops, On, Wait};
 use crate::bots::{
-    BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult,
+    BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult, RunOf,
     ScheduledTurnRequest, WebhookTurnRequest,
 };
 use crate::http;
@@ -277,12 +277,34 @@ async fn start_bot_session(
     mode: BriefMode,
     title: String,
 ) -> Result<openremote_core::Session, String> {
+    open_bot_session(app, config, workspace, permission_mode, mode, title)
+        .await
+        .map_err(|failed| failed.why)
+}
+
+/// Why a bot's chat did not start, and the chat that says so, if there is one.
+struct NotStarted {
+    why: String,
+    chat: Option<SessionId>,
+}
+
+async fn open_bot_session(
+    app: &App,
+    config: &openremote_bots::BotConfig,
+    workspace: Option<PathBuf>,
+    permission_mode: String,
+    mode: BriefMode,
+    title: String,
+) -> Result<openremote_core::Session, NotStarted> {
     let account = config.app_account_id.as_deref();
-    let failed = |error| {
+    let failed = |error, chat| {
         let error = app
             .supervisor
             .unattended_failure(&config.harness_id, account, error);
-        error.to_string()
+        NotStarted {
+            why: error.to_string(),
+            chat,
+        }
     };
     let session = app
         .supervisor
@@ -302,14 +324,28 @@ async fn start_bot_session(
             title: Some(title),
         })
         .await
-        .map_err(failed)?;
+        .map_err(|error| failed(error, None))?;
     if session.status == SessionStatus::Failed {
         let why = session.last_error;
-        return Err(failed(SupervisorError::Conflict(
-            why.unwrap_or_else(|| "the bot's chat could not start".to_string()),
-        )));
+        let why = why.unwrap_or_else(|| "the bot's chat could not start".to_string());
+        return Err(failed(SupervisorError::Conflict(why), Some(session.id)));
     }
     Ok(session)
+}
+
+/// Sends a scheduled message to a chat: at once, or behind the turn it is in.
+async fn send_scheduled(app: &App, chat: &SessionId, text: &str) -> Result<(), SupervisorError> {
+    let status = app.supervisor.session(chat)?.status;
+    match status {
+        SessionStatus::Stopped | SessionStatus::Failed => {
+            app.supervisor.resume(chat).await?;
+            app.supervisor.prompt(chat, text).await
+        }
+        SessionStatus::Working | SessionStatus::Waiting => {
+            app.supervisor.queue_add(chat, text).await.map(|_| ())
+        }
+        _ => app.supervisor.prompt(chat, text).await,
+    }
 }
 
 /// Live [`BotRuntimeBridge`] wired into `App` using a [`Weak<App>`] handle so
@@ -501,71 +537,54 @@ impl BotRuntimeBridge for DaemonBotBridge {
             // as the memory.
             let upkeep = req.mode == BriefMode::MemoryUpkeep;
             let target = req.target_session_id.as_deref().filter(|_| !upkeep);
-            if let Some(target_sid_raw) = target {
-                if let Some(sid) = SessionId::parse(target_sid_raw) {
-                    if let Ok(existing) = app.supervisor.session(&sid) {
-                        let _ = app
-                            .supervisor
-                            .set_session_brief_mode(&sid, Some(mode_str.clone()));
-                        if matches!(
-                            existing.status,
-                            SessionStatus::Stopped | SessionStatus::Failed
-                        ) {
-                            app.supervisor
-                                .resume(&sid)
-                                .await
-                                .map_err(|e| e.to_string())?;
-                        }
-                        if matches!(
-                            existing.status,
-                            SessionStatus::Working | SessionStatus::Waiting
-                        ) {
-                            app.supervisor
-                                .queue_add(&sid, &req.prompt)
-                                .await
-                                .map_err(|e| e.to_string())?;
-                        } else {
-                            app.supervisor
-                                .prompt(&sid, &req.prompt)
-                                .await
-                                .map_err(|e| e.to_string())?;
-                        }
-                        app.notify_data_changed("routines", Some(req.bot_id.clone()));
-                        return Ok(sid.to_string());
-                    }
+            let target = target
+                .and_then(SessionId::parse)
+                .filter(|chat| app.supervisor.session(chat).is_ok());
+            let chat = match target {
+                Some(chat) => {
+                    let _ = app.supervisor.set_session_brief_mode(&chat, Some(mode_str));
+                    chat
                 }
+                None => {
+                    let workspace = record
+                        .workspace_dir
+                        .is_dir()
+                        .then(|| record.workspace_dir.clone());
+                    let title = format!("{} ({})", record.config.name, req.mode.as_str());
+                    let config = &record.config;
+                    start_bot_session(&app, config, workspace, perm_word, req.mode, title)
+                        .await?
+                        .id
+                }
+            };
+            // Written before the work can end, so its end is always heard.
+            let wait = if upkeep {
+                Wait::new(chat, &req.bot_id, None, On::Upkeep { worker: chat })
+            } else {
+                let on = On::Run {
+                    worker: chat,
+                    of: req.run.clone(),
+                    prompt: req.prompt.clone(),
+                    max_steps: req.max_steps,
+                };
+                Wait::new(req.run.wait_id(&req.bot_id), &req.bot_id, None, on)
+            };
+            let starting = app.bots.loops.reserve(&wait.id);
+            let noted = app.bots.loops.wait_for(wait.clone());
+            noted.map_err(|e| e.to_string())?;
+            if let RunOf::Routine(id) = &req.run {
+                let _ = app.bots.routines.start_run(id);
             }
-
-            let workspace = record
-                .workspace_dir
-                .is_dir()
-                .then(|| record.workspace_dir.clone());
-            let session = start_bot_session(
-                &app,
-                &record.config,
-                workspace,
-                perm_word,
-                req.mode,
-                format!("{} ({})", record.config.name, req.mode.as_str()),
-            )
-            .await?;
-            let on = On::Upkeep { worker: session.id };
-            let wait = Wait::new(session.id, &req.bot_id, None, on);
-            let starting = app.bots.loops.reserve(session.id);
-            if upkeep {
-                let noted = app.bots.loops.wait_for(wait.clone());
-                noted.map_err(|e| e.to_string())?;
-            }
-            if let Err(e) = app.supervisor.prompt(&session.id, &req.prompt).await {
+            let sent = send_scheduled(&app, &chat, &req.prompt).await;
+            if let Err(e) = sent {
                 app.bots.loops.done(&wait);
                 return Err(e.to_string());
             }
             drop(starting);
-            if upkeep {
-                self.settle_waits();
-            }
+            // It may have ended while nobody could look.
+            self.settle_waits();
             app.notify_data_changed("routines", Some(req.bot_id.clone()));
-            Ok(session.id.to_string())
+            Ok(chat.to_string())
         })
     }
 
@@ -592,15 +611,19 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 .permission_mode
                 .to_canonical_session_word()
                 .to_string();
-            let session = start_bot_session(
-                &app,
-                &record.config,
-                workspace,
-                perm_word,
-                BriefMode::Interactive,
-                format!("Webhook: {}", req.webhook_id),
-            )
-            .await?;
+            let title = format!("Webhook: {}", req.webhook_id);
+            let mode = BriefMode::Interactive;
+            let config = &record.config;
+            // The delivery is tried again, and each try would leave a chat
+            // nobody can use.
+            let session = open_bot_session(&app, config, workspace, perm_word, mode, title)
+                .await
+                .map_err(|failed| {
+                    if let Some(chat) = failed.chat {
+                        app.supervisor.forget_unused(&chat);
+                    }
+                    failed.why
+                })?;
             // The bot can read the whole body in its workspace. A full disk
             // costs that, never the delivery.
             let saved = app
