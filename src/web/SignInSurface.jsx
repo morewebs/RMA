@@ -61,8 +61,9 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
     if (started.current) return
     started.current = true
     const params = new URLSearchParams(location.search)
-    markSignInSeen()
-    if (direct) { void signIn(); return }
+    const kept = markSignInSeen()
+    if (direct && kept) { void signIn(); return }
+    setDirect(false)
     if (!params.has('code') && !params.has('error')) return
     void finish.current(params, true)
       .catch((error) => setProblem(error.message || 'Could not finish sign-in.'))

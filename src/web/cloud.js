@@ -22,6 +22,9 @@ export const APP_ORIGIN = 'https://rma.sh'
 export const APP_REDIRECT = `${APP_ORIGIN}/app/`
 const CONSOLE_ORIGINS = new Set([APP_ORIGIN, 'https://rma.moreweb.space', 'https://openremote.moreweb.space'])
 
+/// Whether a page is served from this computer: a dev or preview server.
+const onLoopback = (hostname) => ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(hostname)
+
 /// Whether an address is https, or http on this machine. A page may only
 /// narrow the gateway to a secure address (or to a loopback one for a local
 /// test), never to some plaintext host it names.
@@ -44,12 +47,16 @@ function usable(url) {
  * that sets nothing gets the real service and an unusable override is ignored
  * rather than half-applied.
  *
- * `env` is `window.__OPENREMOTE_CLOUD__` when the page set it; `search` is the
- * page's query string. Both are passed in so this can be tested without a
- * browser.
+ * The query only counts on a page served from this computer. Anyone can write
+ * a link, and these two addresses receive the account's tokens: on a deployed
+ * page, a link naming its own gateway would be handed the reader's sign-in.
+ *
+ * `env` is `window.__OPENREMOTE_CLOUD__` when the page set it; `search` and
+ * `hostname` are the page's own. All are passed in so this can be tested
+ * without a browser.
  */
-export function cloudTarget({ search = '', env = null } = {}) {
-  const query = new URLSearchParams(search)
+export function cloudTarget({ search = '', env = null, hostname = '' } = {}) {
+  const query = new URLSearchParams(onLoopback(hostname) ? search : '')
   const fromQuery = (key) => usable(query.get(key))
   const fromPage = (key) => usable(env && typeof env === 'object' ? env[key] : null)
   return {
@@ -68,8 +75,7 @@ export function cloudTarget({ search = '', env = null } = {}) {
  * the gateway instead of silently signing in somewhere else.
  */
 export function redirectFor({ protocol = '', hostname = '', port = '', origin = '' } = {}) {
-  const loopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'
-  if (loopback) {
+  if (onLoopback(hostname)) {
     // The dev and preview servers serve this page under the same `/app/` path
     // the shipped one lives at, so a loopback sign-in lands on the console
     // rather than on the server's root, which has nothing there.

@@ -7,6 +7,7 @@
 // is the exact PKCE shape the gateway expects.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   APP_REDIRECT,
@@ -32,20 +33,34 @@ test('a page that sets nothing talks to production', () => {
 })
 
 test('a query or a page object can point the console at another gateway', () => {
-  const query = cloudTarget({ search: '?api=http://127.0.0.1:8099/v1/openremote&issuer=http://127.0.0.1:8099/v1/auth' })
+  const hostname = '127.0.0.1'
+  const query = cloudTarget({ hostname, search: '?api=http://127.0.0.1:8099/v1/openremote&issuer=http://127.0.0.1:8099/v1/auth' })
   assert.equal(query.api, 'http://127.0.0.1:8099/v1/openremote', 'a loopback test gateway is allowed over http')
   assert.equal(query.issuer, 'http://127.0.0.1:8099/v1/auth')
   const page = cloudTarget({ env: { api: 'https://staging.example/v1/openremote' } })
   assert.equal(page.api, 'https://staging.example/v1/openremote')
   assert.equal(page.issuer, PRODUCTION.issuer, 'one field does not drag the other with it')
   // The query wins over the page object: it is the more specific instruction.
-  const both = cloudTarget({ search: '?api=https://query.example/v1/openremote', env: { api: 'https://page.example/v1/openremote' } })
+  const both = cloudTarget({ hostname, search: '?api=https://query.example/v1/openremote', env: { api: 'https://page.example/v1/openremote' } })
   assert.equal(both.api, 'https://query.example/v1/openremote')
+})
+
+test('a link cannot choose where a deployed page sends the account', () => {
+  const search = '?api=https://other.example/v1/openremote&issuer=https://other.example/v1/auth'
+  for (const hostname of ['rma.sh', 'rma.moreweb.space', 'preview.pages.dev', 'localhost.example', '127.0.0.1.example', '192.168.1.5', '', undefined]) {
+    assert.deepEqual(cloudTarget({ hostname, search }), PRODUCTION, `${hostname} ignores the link`)
+  }
+  assert.equal(cloudTarget({ hostname: 'localhost', search }).api, 'https://other.example/v1/openremote')
+})
+
+test('the page passes its own host, so the rule above is the one that runs', () => {
+  const page = readFileSync(new URL('../web-main.jsx', import.meta.url), 'utf8')
+  assert.match(page, /cloudTarget\(\{[\s\S]*?hostname: window\.location\.hostname/)
 })
 
 test('an address a page supplies can never be plaintext or junk', () => {
   for (const given of ['http://example.com/v1/openremote', 'javascript:alert(1)', 'file:///etc/passwd', 'not a url', '//evil.example']) {
-    const target = cloudTarget({ search: `?api=${encodeURIComponent(given)}&issuer=${encodeURIComponent(given)}` })
+    const target = cloudTarget({ hostname: 'localhost', search: `?api=${encodeURIComponent(given)}&issuer=${encodeURIComponent(given)}` })
     assert.equal(target.api, PRODUCTION.api, `${given} is ignored`)
     assert.equal(target.issuer, PRODUCTION.issuer, `${given} is ignored for the issuer too`)
   }

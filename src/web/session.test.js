@@ -73,12 +73,29 @@ test('storage that refuses the write says so instead of pretending', () => {
   globalThis.localStorage.setItem = setItem
 })
 
-test('a tab goes straight to the account page once, and never after signing out', () => {
+// A second copy of the module is the same page after a reload.
+const reload = (name) => import(`./session.js?${name}`)
+
+test('a tab goes straight to the account page once, and never after signing out', async () => {
   tab.clear()
   assert.equal(signInSeen(), false)
-  markSignInSeen()
+  assert.equal(markSignInSeen(), true)
   assert.equal(signInSeen(), true)
+  assert.equal((await reload('arrived')).signInSeen(), true)
   tab.clear()
   clearTokens()
-  assert.equal(signInSeen(), true, 'signing out must not sign the same person back in')
+  assert.equal((await reload('signed-out')).signInSeen(), true, 'signing out must not sign the same person back in')
+})
+
+test('a browser that will not keep the mark is never sent on by itself', async () => {
+  tab.clear()
+  const setItem = globalThis.sessionStorage.setItem
+  globalThis.sessionStorage.setItem = () => { throw new Error('denied') }
+  try {
+    const page = await reload('denied')
+    assert.equal(page.signInSeen(), false)
+    page.clearTokens()
+    assert.equal(page.signInSeen(), true, 'signing out still waits for a click')
+    assert.equal(page.markSignInSeen(), false, 'and the page can tell that a reload would forget')
+  } finally { globalThis.sessionStorage.setItem = setItem }
 })

@@ -55,16 +55,23 @@ export function clearTokens() {
   return write(TOKENS, null)
 }
 
+// Kept beside the stored mark, for a browser that refuses to store it.
+let seenHere = false
+
 /// Whether this tab may go straight to the account page. Arriving signed out
 /// does so once. After that, and after signing out, the sign-in screen waits
 /// for a click: otherwise Back would loop, and signing out would sign the same
 /// person straight back in.
 export function signInSeen() {
+  if (seenHere) return true
   try { return sessionStorage.getItem(SEEN) === '1' } catch { return true }
 }
 
+/// False when the browser would not keep the mark. The screen must then wait
+/// for a click, because a reload or Back would not know it had been here.
 export function markSignInSeen() {
-  try { sessionStorage.setItem(SEEN, '1') } catch { /* The screen then always waits. */ }
+  seenHere = true
+  try { sessionStorage.setItem(SEEN, '1'); return true } catch { return false }
 }
 
 // A sign-in that is older than this cannot still be in flight: the gateway's
