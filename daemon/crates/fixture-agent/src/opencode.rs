@@ -176,8 +176,8 @@ impl Server {
                 }
                 ("POST", p) if p.starts_with("/session/") && p.ends_with("/interrupt") => {
                     let session = session_of(p);
-                    respond_json(&mut stream, 200, json!({}))?;
                     crate::record("fixture-opencode-replies", p);
+                    respond_json(&mut stream, 200, json!({}))?;
                     if self.scenario == "background-v2" {
                         self.stop_run(&session);
                     } else if self.is_v2() {
@@ -212,8 +212,8 @@ impl Server {
                         .and_then(Value::as_str)
                         .unwrap_or("reject")
                         .to_string();
-                    respond_json(&mut stream, 200, json!({}))?;
                     crate::record("fixture-opencode-replies", &format!("{p} {choice}"));
+                    respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("permission", choice);
                 }
                 ("POST", p)

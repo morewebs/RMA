@@ -271,6 +271,7 @@ pub fn run() {
             reveal_in_folder,
             tray::tray_prefs,
             tray::set_tray_prefs,
+            tray::set_working_chats,
             window_prefs::window_prefs,
             window_prefs::set_window_prefs,
             chat_windows::chat_window_open,
@@ -403,6 +404,8 @@ pub fn run() {
                 {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if tray::ask_before_quitting(window) {
+                    api.prevent_close();
                 } else {
                     // The island is no reason to stay running.
                     crate::features::island::close(window.app_handle());

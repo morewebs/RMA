@@ -1238,6 +1238,16 @@ export function ConsoleProvider({ children }) {
     })()
   }, [thisKind])
 
+  // The shell asks before it closes on chats at work here.
+  const workingHere = sessions.filter((s) =>
+    isActive(s.status) && !runsElsewhere(s.executor, cloud?.device?.id ?? null)).length
+  useEffect(() => {
+    if (!hasTauri || isMobile) return
+    import('@tauri-apps/api/core')
+      .then(({ invoke }) => invoke('set_working_chats', { count: workingHere }))
+      .catch(() => { /* an older shell */ })
+  }, [workingHere])
+
   // A private chat joins Cloud: every device copies it, transcript and
   // tool output included; it keeps running here.
   const syncChat = useCallback(

@@ -450,6 +450,8 @@ pub struct ToolMoment {
 }
 
 /// What a Grok agent reads in place of a question nobody can answer there.
+/// Why a chat failed that was at work when RMA closed.
+const CLOSED_AT_WORK: &str = "RMA was closed while this chat was working. Send a message to go on.";
 const NOBODY_TO_ASK: &str = "This tool did not run. It needs the user's approval, and this chat's permission mode cannot ask for it. Go on with your other tools.";
 
 /// What tools said before plugins put other words there for the agent, or a
@@ -4515,44 +4517,51 @@ impl Supervisor {
     /// The daemon is exiting: sweep every live session
     /// through the same bounded drain stop uses, so harness children do
     /// not outlive the daemon (opencode serve children have null stdin
-    /// and never see EOF). A few seconds per session, the whole sweep
-    /// bounded too - the exit must not hang on a wedged drain, and the
-    /// store's own reconcile heals whatever the bound cuts off.
+    /// and never see EOF). All at once: one App that hangs must not use up
+    /// the time the others have. The whole sweep is bounded by the caller,
+    /// and the store's own reconcile heals whatever the bound cuts off.
     pub async fn shutdown_all(self: &Arc<Self>) {
         self.leaving.store(true, AtomicOrdering::SeqCst);
         self.stop_app_checks().await;
         let ids: Vec<SessionId> = self.sessions.lock().await.keys().copied().collect();
+        let mut chats = tokio::task::JoinSet::new();
         for id in ids {
-            let entry = {
-                let sessions = self.sessions.lock().await;
-                sessions.get(&id).map(|e| Arc::clone(&e.driver))
-            };
-            let Some(driver) = entry else { continue };
-            let _ = driver.lock().await.shutdown().await;
-            // Drain with the same quiescence evidence stop uses: the
-            // transcript's tail lands before the process goes, and a
-            // quiet session (a print-mode harness between prompts, no
-            // process, nothing draining) is recognized by its seq
-            // stopping - not by burning the whole bound.
-            let bound = tokio::time::Instant::now() + STOP_DRAIN_BOUND;
-            let mut last_seq = self.with_store(|s| s.next_seq(&id));
-            let mut quiet = tokio::time::Instant::now() + STOP_DRAIN_QUIET;
-            loop {
-                let settled = self
-                    .session(&id)
-                    .map(|s| !s.status.is_alive())
-                    .unwrap_or(true);
-                if settled || tokio::time::Instant::now() >= bound {
-                    break;
-                }
-                tokio::time::sleep(STOP_DRAIN_SLICE).await;
-                let seq = self.with_store(|s| s.next_seq(&id));
-                if seq != last_seq {
-                    last_seq = seq;
-                    quiet = tokio::time::Instant::now() + STOP_DRAIN_QUIET;
-                } else if tokio::time::Instant::now() >= quiet {
-                    break;
-                }
+            let supervisor = Arc::clone(self);
+            chats.spawn(async move { supervisor.shut_down(&id).await });
+        }
+        while chats.join_next().await.is_some() {}
+    }
+
+    async fn shut_down(&self, id: &SessionId) {
+        let entry = {
+            let sessions = self.sessions.lock().await;
+            sessions.get(id).map(|e| Arc::clone(&e.driver))
+        };
+        let Some(driver) = entry else { return };
+        let _ = driver.lock().await.shutdown().await;
+        // Drain with the same quiescence evidence stop uses: the
+        // transcript's tail lands before the process goes, and a
+        // quiet session (a print-mode harness between prompts, no
+        // process, nothing draining) is recognized by its seq
+        // stopping - not by burning the whole bound.
+        let bound = tokio::time::Instant::now() + STOP_DRAIN_BOUND;
+        let mut last_seq = self.with_store(|s| s.next_seq(id));
+        let mut quiet = tokio::time::Instant::now() + STOP_DRAIN_QUIET;
+        loop {
+            let settled = self
+                .session(id)
+                .map(|s| !s.status.is_alive())
+                .unwrap_or(true);
+            if settled || tokio::time::Instant::now() >= bound {
+                break;
+            }
+            tokio::time::sleep(STOP_DRAIN_SLICE).await;
+            let seq = self.with_store(|s| s.next_seq(id));
+            if seq != last_seq {
+                last_seq = seq;
+                quiet = tokio::time::Instant::now() + STOP_DRAIN_QUIET;
+            } else if tokio::time::Instant::now() >= quiet {
+                break;
             }
         }
     }
@@ -6247,6 +6256,9 @@ impl Supervisor {
         id: &SessionId,
         stopping: bool,
     ) -> Result<(), SupervisorError> {
+        // RMA is closing and takes the App with it. As after a crash, only a
+        // chat it cut off in its work has failed.
+        let stopping = stopping || (self.is_leaving() && !self.turn_running(id).unwrap_or(false));
         let mut payloads: Vec<EventPayload> = if stopping {
             self.open_turn_boundary_with(id, TurnOutcome::Interrupted)
         } else {
@@ -6321,6 +6333,9 @@ impl Supervisor {
     /// otherwise. The ring's last few lines, joined - a reason is a
     /// sentence, not a log.
     fn death_reason(&self, id: &SessionId) -> String {
+        if self.is_leaving() {
+            return CLOSED_AT_WORK.to_string();
+        }
         let tail: Vec<String> = {
             let rings = lock_recovering(&self.stderr_ring);
             rings

@@ -27,6 +27,7 @@
     "allow-reveal-in-folder",
     "allow-tray-prefs",
     "allow-set-tray-prefs",
+    "allow-set-working-chats",
     "allow-window-prefs",
     "allow-set-window-prefs",
     "allow-chat-window-open",

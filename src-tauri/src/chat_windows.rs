@@ -560,8 +560,18 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
             .get_window("main")
             .and_then(|w| w.is_visible().ok())
             .unwrap_or(false);
+        // The last window on screen. The question needs one to stand over.
         if !main_visible {
-            app.exit(0);
+            let asked = app.get_window("main").is_some_and(|main| {
+                let asks = tray::ask_before_quitting(&main);
+                if asks {
+                    tray::show_main(app);
+                }
+                asks
+            });
+            if !asked {
+                app.exit(0);
+            }
         }
     }
 }

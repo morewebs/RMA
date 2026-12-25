@@ -403,3 +403,51 @@ async fn steer_on_a_one_process_per_prompt_harness_interrupts_and_runs_next() {
         "{after}"
     );
 }
+
+/// Quitting RMA ends every App. A chat that was at rest is only stopped, and
+/// one that was cut off says so in words the user understands.
+#[tokio::test]
+async fn a_quit_fails_only_the_chat_it_cuts_off() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let resting_ws = workspace(None);
+    let resting = session(&daemon, "claude", &resting_ws).await;
+    until_status(&daemon, &resting, &["idle"]).await;
+    let busy_ws = workspace(Some("hold"));
+    let created = post(
+        &daemon,
+        "/sessions",
+        json!({"request_id": "q-busy", "harness": "claude", "workspace": busy_ws.path()}),
+    )
+    .await;
+    let busy = created.body["id"].as_str().expect("session id").to_string();
+    post(
+        &daemon,
+        &format!("/sessions/{busy}/prompts"),
+        json!({"request_id": "q-busy-p", "text": "first"}),
+    )
+    .await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{busy}/events"),
+        &["tool.started"],
+    )
+    .await;
+
+    daemon.app().supervisor.shutdown_all().await;
+
+    let after = |id: String| {
+        let daemon = &daemon;
+        async move {
+            call(daemon, "GET", &format!("/sessions/{id}"), None)
+                .await
+                .body
+        }
+    };
+    let resting = after(resting).await;
+    assert_eq!(resting["status"], "stopped", "{resting}");
+    assert!(resting["last_error"].is_null(), "{resting}");
+    let busy = after(busy).await;
+    assert_eq!(busy["status"], "failed", "{busy}");
+    let why = busy["last_error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("RMA was closed while"), "{busy}");
+}

@@ -5,6 +5,7 @@
 //! computer is a machine; Quit is always one click away in the tray menu.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -41,6 +42,13 @@ pub struct TrayState {
     unavailable: Mutex<bool>,
     /// Lines above the menu's own items that say something and do nothing.
     notes: Mutex<Vec<String>>,
+    /// The chats at work on this computer, as the console last reported.
+    working: AtomicUsize,
+    /// The window was closed and its chats go on: here until it opens again,
+    /// whatever the setting says.
+    held: AtomicBool,
+    /// The question of `ask_before_quitting` is on screen.
+    asking: AtomicBool,
 }
 
 fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
@@ -72,11 +80,17 @@ fn save(app: &AppHandle, prefs: &TrayPrefs) {
 /// Whether closing the window should hide it instead of quitting.
 pub fn keeps_running(app: &AppHandle) -> bool {
     let state = app.state::<TrayState>();
-    let effective = state.prefs.lock().expect("tray lock").effective();
-    effective && state.icon.lock().expect("tray lock").is_some()
+    wanted(&state) && state.icon.lock().expect("tray lock").is_some()
+}
+
+fn wanted(state: &TrayState) -> bool {
+    state.held.load(Ordering::SeqCst) || state.prefs.lock().expect("tray lock").effective()
 }
 
 pub fn show_main(app: &AppHandle) {
+    if app.state::<TrayState>().held.swap(false, Ordering::SeqCst) {
+        apply(app);
+    }
     // get_window, not get_webview_window: once the built-in browser adds a
     // tab, the window holds more than one webview and is no longer a
     // "webview window", so the latter would find nothing.
@@ -180,7 +194,7 @@ fn build(app: &AppHandle) -> tauri::Result<TrayIcon> {
 /// so the build is caught and the setting quietly becomes unavailable.
 pub fn apply(app: &AppHandle) {
     let state = app.state::<TrayState>();
-    let effective = state.prefs.lock().expect("tray lock").effective();
+    let effective = wanted(&state);
     let mut icon = state.icon.lock().expect("tray lock");
     match (effective, icon.as_ref()) {
         (true, None) => {
@@ -201,6 +215,90 @@ pub fn apply(app: &AppHandle) {
         }
         (false, None) => {}
     }
+}
+
+/// How many chats closing RMA would cut off.
+#[tauri::command]
+pub fn set_working_chats(app: AppHandle, count: usize) {
+    app.state::<TrayState>()
+        .working
+        .store(count, Ordering::SeqCst);
+}
+
+const KEEP: &str = "Keep working";
+const QUIT: &str = "Stop and quit";
+const CANCEL: &str = "Cancel";
+
+fn question(working: usize, can_stay: bool) -> String {
+    let chats = match working {
+        1 => "1 chat is still working.".to_string(),
+        n => format!("{n} chats are still working."),
+    };
+    if !can_stay {
+        let them = if working == 1 { "it" } else { "them" };
+        return format!("{chats} Quitting RMA stops {them}.");
+    }
+    let place = if cfg!(target_os = "macos") {
+        "menu bar"
+    } else {
+        "tray"
+    };
+    format!("{chats} RMA can go on in the {place} until you quit it there.")
+}
+
+/// The window closes and RMA would quit with it. When chats are at work, ask
+/// first. Answers whether the window has to stay for that.
+pub fn ask_before_quitting(window: &tauri::Window) -> bool {
+    use tauri_plugin_dialog::{
+        DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+    };
+    let app = window.app_handle().clone();
+    let state = app.state::<TrayState>();
+    let working = state.working.load(Ordering::SeqCst);
+    if working == 0 {
+        return false;
+    }
+    if state.asking.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let can_stay = !*state.unavailable.lock().expect("tray lock");
+    let buttons = if can_stay {
+        MessageDialogButtons::YesNoCancelCustom(KEEP.into(), QUIT.into(), CANCEL.into())
+    } else {
+        MessageDialogButtons::OkCancelCustom(QUIT.into(), CANCEL.into())
+    };
+    let window = window.clone();
+    app.dialog()
+        .message(question(working, can_stay))
+        .title("Close RMA?")
+        .kind(MessageDialogKind::Warning)
+        .parent(&window)
+        .buttons(buttons)
+        .show_with_result(move |answer| {
+            let app = window.app_handle();
+            let state = app.state::<TrayState>();
+            state.asking.store(false, Ordering::SeqCst);
+            match answer {
+                MessageDialogResult::Custom(word) if word == QUIT => {
+                    crate::features::island::close(app);
+                    app.exit(0);
+                }
+                MessageDialogResult::Custom(word) if word == KEEP => {
+                    let app = app.clone();
+                    // The tray belongs to the main thread.
+                    let _ = window.clone().run_on_main_thread(move || {
+                        app.state::<TrayState>().held.store(true, Ordering::SeqCst);
+                        apply(&app);
+                        // Without an icon there is no way back to the window.
+                        if keeps_running(&app) {
+                            let _ = window.hide();
+                        }
+                    });
+                }
+                _ => {}
+            }
+        });
+    true
 }
 
 fn view(app: &AppHandle) -> TrayView {
@@ -244,6 +342,14 @@ pub fn set_tray_prefs(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_question_counts_the_chats() {
+        let one = super::question(1, false);
+        assert_eq!(one, "1 chat is still working. Quitting RMA stops it.");
+        let two = super::question(2, true);
+        assert!(two.starts_with("2 chats are still working. "), "{two}");
+    }
+
     #[test]
     fn the_notes_are_few_and_short() {
         let notes = super::trimmed_notes(vec!["x".repeat(200); 20]);
