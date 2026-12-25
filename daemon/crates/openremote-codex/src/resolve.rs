@@ -4,11 +4,10 @@
 //! wrapper around the platform binary - verified locally: `node
 //! bin/codex.js --version` → `codex-cli 0.148.0`).
 
-use std::env;
 use std::path::{Path, PathBuf};
 
 use openremote_harness::Resolution;
-use openremote_harness::paths::{first_file, home_dir, local_app_data, under, which};
+use openremote_harness::paths::{first_file, home_dir, local_app_data, npm_packages, under, which};
 
 pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     // An override is authoritative: an injected daemon never leaks to the
@@ -40,15 +39,9 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
         }
     }
     if cfg!(windows) {
-        // npm global layout: %APPDATA%\npm\node_modules\@openai\codex\bin\codex.js
-        if let Some(appdata) = env::var_os("APPDATA") {
-            let script = Path::new(&appdata)
-                .join("npm")
-                .join("node_modules")
-                .join("@openai")
-                .join("codex")
-                .join("bin")
-                .join("codex.js");
+        // A global install: node_modules\@openai\codex\bin\codex.js
+        for package in npm_packages("@openai/codex") {
+            let script = under(&package, &["bin", "codex.js"]);
             if script.is_file() {
                 if let Some(node) = which("node.exe").or_else(|| which("node")) {
                     return Resolution::NodeScript { node, script };

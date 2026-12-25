@@ -82,8 +82,26 @@ fn enroll_code(args: &[String]) -> Result<&str, String> {
     }
 }
 
+/// A desktop app is started without the PATH of the user's terminal. Add the
+/// folders tools are installed in to this process's own, so that every program
+/// it starts finds `node`, `git` and the Apps' other tools.
+#[allow(unsafe_code)]
+fn complete_path() {
+    if let Some(path) = openremote_harness::paths::search_path() {
+        // SAFETY: called at the top of `main`, before any other thread exists
+        // that could read the environment meanwhile.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        None | Some("serve" | "agent")
+    ) {
+        complete_path();
+    }
     // An App's login ran this in place of a browser (signin.rs).
     if let Some(file) = std::env::var_os(openremote_daemon::signin::PAGE_FILE_ENV) {
         return if openremote_daemon::signin::catch_page(file.as_ref(), &args) {

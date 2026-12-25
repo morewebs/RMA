@@ -25,3 +25,4 @@ pub use engine::{
     Admission, Call, Computer, Description, Engine, EngineOptions, TaskView, UndoError,
 };
 pub use observe::{CallEnd, CallStart, FileChange, NoObserver, Observer};
+pub use shell::user_path;

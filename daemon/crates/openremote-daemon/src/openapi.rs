@@ -1325,6 +1325,15 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/harnesses/check": {
+            "post": {
+                "operationId": "checkHarnesses",
+                "summary": "Ask every App on this computer about itself again",
+                "responses": {
+                    "204": { "description": "Asked; the answers are in /capabilities" }
+                }
+            }
+        },
         "/harnesses/{id}/catalog/refresh": {
             "parameters": [path_id_param("id", "App id")],
             "post": {
@@ -1923,6 +1932,7 @@ mod tests {
             "/sessions/{id}/wake",
             "/sessions/{id}/recovery",
             "/harnesses/{id}/models",
+            "/harnesses/check",
             "/harnesses/{id}/catalog/refresh",
             "/machines",
             "/plugins",

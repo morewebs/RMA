@@ -580,6 +580,20 @@ export default function NewChat({
     || (providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked))
   // A connected model answers without the App's own sign-in.
   const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId && !sourceId
+  // Signed in from a terminal meanwhile: ask again when the user comes back.
+  const looksSignedOut = Boolean(needsSignIn) && !paired && (!target || target === thisDevice)
+  useEffect(() => {
+    if (!looksSignedOut) return undefined
+    let asked = 0
+    const ask = () => {
+      if (Date.now() - asked < 10_000) return
+      asked = Date.now()
+      // An older RMA does not know the question; the notice then stays.
+      apiFor(null)?.checkApps?.().catch(() => {})
+    }
+    window.addEventListener('focus', ask)
+    return () => window.removeEventListener('focus', ask)
+  }, [looksSignedOut, apiFor])
   const reloadAppSetup = () => {
     accountState.refresh()
     if (target) setTargetRevision((revision) => revision + 1)
@@ -897,7 +911,7 @@ export default function NewChat({
   const bound = outgoing(text, attached, { images: takesImages, app: harnessLabel(currentHarness) ?? 'This App', remote: Boolean(target) && target !== thisDevice }).error
   const canSend =
     (text.trim().length > 0 || attached.length > 0) && !busy && currentHarness && connection.state === 'connected'
-    && !needsSignIn && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
+    && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
   // A disabled send says why, the way the rule composer's does; the enabled one
   // names the key.
   const sendWhy = !currentHarness
@@ -909,8 +923,6 @@ export default function NewChat({
           ? 'Choose an App account first.' : 'Check the App account first.'
       : planModelsBlocked
         ? modelsPending ? 'Wait for models available to this ChatGPT plan.' : 'No models are available with this ChatGPT plan.'
-        : needsSignIn
-        ? `Sign in to ${harnessLabel(currentHarness)} first.`
         : targetOffline
           ? 'That machine is offline.'
           : missingMachine
@@ -1382,7 +1394,7 @@ export default function NewChat({
     enabled: takesImages,
     onError: setError,
     refuse: currentHarness && !takesImages ? takesNoPictures(harnessLabel(currentHarness)) : null,
-    disabled: busy || !currentHarness || connection.state !== 'connected' || needsSignIn || targetOffline,
+    disabled: busy || !currentHarness || connection.state !== 'connected' || targetOffline,
     inputRef, setText, workspace,
     projectId: chosenProject?.id ?? null, deviceId: target || thisDevice,
     onReference: () => menus.begin('@'),
@@ -2273,7 +2285,7 @@ export default function NewChat({
             <p className="nc-auth-note">
               <span className="nc-auth-name">{harnessLabel(currentHarness)}</span>
               {SIGNIN_HARNESSES.has(currentHarness.id) ? (
-                <> isn’t signed in on {targetItem?.name ?? 'this computer'}.</>
+                <> isn’t signed in on {targetItem?.name ?? 'this computer'}. Send anyway if it uses its own key or a local model.</>
               ) : (
                 <> isn’t signed in - it signs in through its own setup.</>
               )}

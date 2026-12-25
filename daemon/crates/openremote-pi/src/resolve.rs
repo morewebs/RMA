@@ -8,7 +8,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use openremote_harness::Resolution;
-use openremote_harness::paths::{first_file, home_dir, local_app_data, under, which};
+use openremote_harness::paths::{first_file, home_dir, local_app_data, npm_packages, under, which};
 
 pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     // An override is authoritative: an injected daemon never leaks to the
@@ -27,7 +27,12 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
             return Resolution::Executable(exe);
         }
         let appdata = env::var_os("APPDATA").map(PathBuf::from);
-        let script = first_file(windows_scripts(home.as_deref(), appdata.as_deref()));
+        let elsewhere = npm_packages("@earendil-works/pi-coding-agent");
+        let script = first_file(
+            windows_scripts(home.as_deref(), appdata.as_deref())
+                .into_iter()
+                .chain(elsewhere.iter().flat_map(|package| npm_entries(package))),
+        );
         if let Some(script) = script {
             if let Some(node) = windows_node(local.as_deref()) {
                 return Resolution::NodeScript { node, script };

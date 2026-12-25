@@ -1362,6 +1362,12 @@ export class DaemonApi {
     return reply?.result ?? reply
   }
 
+  /** Ask every App about itself again: the user may have signed in to one in a
+      terminal. The next capabilities have the answer. */
+  checkApps() {
+    return this.call('POST', '/harnesses/check', undefined, { timeoutMs: 45_000 })
+  }
+
   harnessSettings(harnessId) {
     return this.call('GET', `/harnesses/${seg(harnessId)}/settings`)
   }

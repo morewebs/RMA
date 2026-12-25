@@ -11,6 +11,8 @@ pub(crate) mod system;
 mod task;
 mod tree;
 
+pub use env::user_path;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};

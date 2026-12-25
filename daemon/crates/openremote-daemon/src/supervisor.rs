@@ -284,6 +284,7 @@ pub struct Supervisor {
     /// unchanged, each time an App has answered (checks.rs).
     checking: tokio::sync::watch::Sender<bool>,
     check_tickets: AtomicU64,
+    app_look: StdMutex<checks::AppLook>,
     /// Where a chat says which App it waits for.
     check_wanted: StdMutex<Option<mpsc::UnboundedSender<String>>>,
     /// Apps found gone, with the last check that had begun by then.
@@ -634,6 +635,7 @@ impl Supervisor {
             registry: StdRwLock::new(registry),
             checking: tokio::sync::watch::Sender::new(false),
             check_tickets: AtomicU64::new(0),
+            app_look: StdMutex::default(),
             check_wanted: StdMutex::new(None),
             evicted: StdMutex::new(Vec::new()),
             check_task: StdMutex::new(None),
@@ -1917,7 +1919,9 @@ impl Supervisor {
                     ));
                     // A chat's shell also finds `rma-cli` by name, which is
                     // how the team skill and a worker's brief spell it.
-                    if let Some(path) = path_with_cli(std::env::var_os("PATH").as_deref(), dir) {
+                    if let Some(path) =
+                        path_with_cli(openremote_harness::paths::search_path().as_deref(), dir)
+                    {
                         env.push(("PATH".to_string(), path));
                     }
                 }

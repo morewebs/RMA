@@ -11,6 +11,19 @@ const AT_ONCE: usize = 3;
 /// How long the checks hold back when memory already answers everything.
 const HOLD: Duration = Duration::from_millis(1500);
 
+/// How often the console's visits make RMA look for Apps installed meanwhile.
+/// Only files are looked at.
+const LOOK_EVERY: Duration = Duration::from_secs(15);
+
+/// The last look for Apps installed since the last check.
+#[derive(Default)]
+pub(super) struct AppLook {
+    at: Option<Instant>,
+    /// The Apps it found that RMA does not offer. Asking them again did not
+    /// help, so the same ones are not asked at every look.
+    seen: Vec<String>,
+}
+
 /// The longest a chat waits for its App to be checked. An App waited for is
 /// asked at once, and the slowest answer, which of several OpenCodes to run,
 /// gives up on its own before this.
@@ -184,8 +197,81 @@ impl Supervisor {
         self.check_again(false).await;
     }
 
+    /// Notice an App that was installed, or put back, outside RMA. The console
+    /// asks what is here every few seconds, and that is when this looks.
+    pub(crate) fn look_for_new_apps(self: &Arc<Self>) {
+        // A daemon that was given its Apps (a phone's has none) keeps them.
+        if lock_recovering(&self.check_wanted).is_none() {
+            return;
+        }
+        {
+            let mut look = lock_recovering(&self.app_look);
+            if look.at.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
+                return;
+            }
+            look.at = Some(Instant::now());
+        }
+        if *self.checking.borrow() || self.is_leaving() {
+            return;
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(path) = openremote_machine::user_path().await {
+                openremote_harness::paths::also_search(&path);
+            }
+            let looking = Arc::clone(&this);
+            let new = tokio::task::spawn_blocking(move || looking.apps_not_offered())
+                .await
+                .unwrap_or_default();
+            let ask = {
+                let mut look = lock_recovering(&this.app_look);
+                let ask = new.iter().any(|id| !look.seen.contains(id));
+                look.seen = new;
+                ask
+            };
+            if ask {
+                this.swap_in_fresh_registry().await;
+            }
+        });
+    }
+
+    /// The Apps whose programs are on this machine and that RMA does not
+    /// offer.
+    fn apps_not_offered(&self) -> Vec<String> {
+        let (found, known) = self.look();
+        let offered: Vec<String> = self
+            .harnesses()
+            .into_iter()
+            .filter(|row| row.available)
+            .map(|row| row.id)
+            .collect();
+        HarnessRegistry::build(&found, &known)
+            .harnesses()
+            .iter()
+            .filter(|row| row.available && !offered.contains(&row.id))
+            .map(|row| row.id.clone())
+            .collect()
+    }
+
+    /// Ask every App about itself again, for a user who changed something
+    /// outside RMA.
+    pub(crate) async fn check_apps(&self) {
+        self.check_again(false).await;
+    }
+
     async fn check_again(&self, start_wsl: bool) {
         let ticket = self.check_ticket();
+        let (mut found, known) = self.look();
+        found.start_wsl = start_wsl;
+        let fresh = HarnessRegistry::probe_found(&found, known).await;
+        let checks = fresh.checks().clone();
+        if self.put_registry(fresh, ticket) {
+            self.remember_checks(&checks, ticket);
+        }
+    }
+
+    /// What is on this machine now, and what the Apps last said.
+    fn look(&self) -> (Found, Checks) {
         let plugins = self.plugin_harnesses();
         let data_dir = self.with_store(|store| store.dir().to_path_buf());
         let acp = match crate::registry::load_acp_harnesses(&data_dir) {
@@ -199,13 +285,7 @@ impl Supervisor {
             let registry = self.registry.read().expect("registry lock");
             (registry.overrides().clone(), registry.checks().clone())
         };
-        let mut found = Found::look(&overrides, &plugins, &acp);
-        found.start_wsl = start_wsl;
-        let fresh = HarnessRegistry::probe_found(&found, known).await;
-        let checks = fresh.checks().clone();
-        if self.put_registry(fresh, ticket) {
-            self.remember_checks(&checks, ticket);
-        }
+        (Found::look(&overrides, &plugins, &acp), known)
     }
 }
 

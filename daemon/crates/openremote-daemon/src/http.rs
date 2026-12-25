@@ -817,6 +817,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
         .route("/harnesses/{id}/models", get(harness_models))
+        .route("/harnesses/check", post(check_harnesses))
         .route(
             "/harnesses/{id}/catalog/refresh",
             post(refresh_harness_catalog),
@@ -1062,6 +1063,7 @@ async fn capabilities(
     State(app): State<Arc<App>>,
     peer: Option<Extension<PeerRequest>>,
 ) -> Response {
+    app.supervisor.look_for_new_apps();
     let integration_level = app.supervisor.integration_level();
     let mut harnesses = json!(app.supervisor.harnesses());
     advertise_sign_in_methods(&mut harnesses, peer.is_none());
@@ -1079,6 +1081,13 @@ async fn capabilities(
         "plugins_rev": app.supervisor.plugins_rev(),
     }))
     .into_response()
+}
+
+/// Ask every App about itself again: the user signed in to one, or changed its
+/// setup, outside RMA. The answer is in the next `/capabilities`.
+async fn check_harnesses(State(app): State<Arc<App>>) -> StatusCode {
+    app.supervisor.check_apps().await;
+    StatusCode::NO_CONTENT
 }
 
 fn advertise_sign_in_methods(harnesses: &mut Value, allow_browser: bool) {
