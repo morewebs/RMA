@@ -35,8 +35,9 @@
   color: inherit;
   text-decoration: none;
 }
-.rma-entry-brand { font-size: 28px; font-weight: 730; letter-spacing: -.02em; }
-.rma-entry-mark { display: block; width: 38px; height: 38px; flex: none; }
+.rma-entry-brand { font-size: 28px; font-weight: 730; letter-spacing: -.02em; gap: .3em; }
+/* As tall as the capitals beside it. */
+.rma-entry-mark { display: block; position: relative; top: .055em; width: .7em; height: .7em; flex: none; }
 .rma-entry-link { font-weight: 580; }
 .rma-entry-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .rma-entry :is(a, button):focus-visible { outline: 2px solid #dce8b4; outline-offset: 3px; }
@@ -82,7 +83,6 @@
 @media (max-width: 760px) {
   .rma-entry-header { min-height: 68px; }
   .rma-entry-brand { font-size: 23px; }
-  .rma-entry-mark { width: 32px; height: 32px; }
   .rma-entry-panel { margin-block: 12px auto; padding: 28px 22px; }
   .rma-entry h1 { font-size: 29px; }
 }
