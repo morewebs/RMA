@@ -207,7 +207,7 @@ function relayPair(frames, uintA, uintB) {
 
 /** Two peers wired to each other, with a machine behind B that answers one
  *  path and nothing else. */
-async function socketPair({ swap = false } = {}) {
+async function socketPair({ swap = false, options = {} } = {}) {
   const api = await loadWasm(await moduleBytes())
   const me = api.newPeer(key(1))
   const machine = api.newPeer(key(2))
@@ -225,6 +225,7 @@ async function socketPair({ swap = false } = {}) {
     credential: 'mwd_test',
     events: (event) => events.push(event.type),
     openSocket: () => transport.a(),
+    ...options,
   })
   const machinePeer = new WebPeer({
     api: 'http://relay.test',
@@ -235,6 +236,7 @@ async function socketPair({ swap = false } = {}) {
     credential: 'mwd_test',
     events: (event) => events.push(event.type),
     openSocket: () => transport.b(),
+    ...options,
   })
   client.knowDevices([{ id: idB, noise_pubkey: base64url(api.pub(machine)) }])
   machinePeer.knowDevices([{ id: idA, noise_pubkey: base64url(api.pub(me)) }])
@@ -460,4 +462,53 @@ test('a dropped relay reconnects automatically on the next request', async () =>
   const second = await client.fetchTo(idB)('http://link.openremote.invalid/capabilities')
   assert.deepEqual(await second.json(), { ok: true })
   assert.equal(opens, 2, 'reconnected cleanly on demand')
+})
+
+const SUMMARY = 'http://link.openremote.invalid/sync/summary'
+
+test('a machine back on the relay gets a new link from a tab that never saw it go', async () => {
+  // The relay says nothing when a device replaces its own socket, so the tab
+  // still holds a link the machine no longer has.
+  let now = 0
+  const { client, machinePeer, idA, idB } = await socketPair({ options: { now: () => now, attemptMs: 20 } })
+  assert.equal((await client.fetchTo(idB)(SUMMARY)).status, 200)
+  now += 60_000
+  machinePeer.links.clear()
+  await machinePeer.linkTo(idA, 500)
+  assert.equal((await client.fetchTo(idB)(SUMMARY)).status, 200, 'and the tab can ask again')
+})
+
+test('a nudge the machine ignores is followed by a handshake', async () => {
+  // A computer on an older RMA ignores a nudge while it believes in the link.
+  const { client, machinePeer, idB } = await socketPair({ swap: true, options: { attemptMs: 20 } })
+  const hear = machinePeer.plaintext.bind(machinePeer)
+  machinePeer.plaintext = (from, payload) => { if (payload[0] !== 4) hear(from, payload) }
+  await client.linkTo(idB, 500)
+  assert.equal((await client.fetchTo(idB)(SUMMARY)).status, 200)
+})
+
+test('a sealed frame for a link this tab lost brings a new one', async () => {
+  const { client, machinePeer, idA, idB } = await socketPair()
+  await client.linkTo(idB)
+  client.links.clear()
+  machinePeer.sendSealed(idA, new Uint8Array([1, 2, 3]))
+  assert.equal(client.links.get(idB), 'up')
+})
+
+test('the relay names devices its own way, and a device gone offline loses its link', async () => {
+  const { client, idB } = await socketPair()
+  const heard = []
+  client.events = (event) => heard.push(event)
+  client.onControl({ type: 'hello', online: [idB] })
+  assert.deepEqual(heard, [{ type: 'presence', id: idB, online: true }])
+  for (const message of [
+    { type: 'presence', device_id: idB, online: false },
+    { type: 'undeliverable', peer: idB },
+  ]) {
+    await client.linkTo(idB)
+    assert.equal(client.links.get(idB), 'up')
+    client.onControl(message)
+    assert.equal(client.links.get(idB), undefined, message.type)
+    assert.equal(heard.at(-1).id, idB)
+  }
 })
