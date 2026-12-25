@@ -560,7 +560,6 @@ async fn codex_describes_its_accounts_and_older_consoles_still_find_them() {
     for row in caps["harnesses"].as_array().unwrap() {
         let codex = row["id"] == "codex";
         assert_eq!(row["app_accounts_supported"] == true, codex, "{row}");
-        assert_eq!(row["app_accounts"].is_object(), codex, "{row}");
         if codex {
             assert_eq!(row["app_accounts"]["supported"], true);
             assert_eq!(row["app_accounts"]["sign_in"], "codex");

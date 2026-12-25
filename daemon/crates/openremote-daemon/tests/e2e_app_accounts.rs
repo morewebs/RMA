@@ -76,7 +76,7 @@ async fn an_app_without_accounts_refuses_every_account_route() {
         body["request_id"] = json!("request");
         Some(body)
     };
-    for app in ["claude", "grok", "pi", "no-such-app"] {
+    for app in ["claude", "agy", "no-such-app"] {
         let accounts = format!("/harnesses/{app}/accounts");
         let one = format!("{accounts}/{account}");
         for (method, path, body) in [
@@ -95,8 +95,57 @@ async fn an_app_without_accounts_refuses_every_account_route() {
     }
     let caps = call(&daemon, "GET", "/capabilities", None).await;
     for row in caps.body["harnesses"].as_array().unwrap() {
-        if row["id"] != "codex" {
+        let id = row["id"].as_str().unwrap();
+        if !["codex", "grok", "pi", "opencode"].contains(&id) {
             assert!(row["app_accounts"].is_null(), "{row}");
         }
     }
+}
+
+/// A key on the machine is a way in for the person's own chats only.
+#[tokio::test]
+async fn a_signed_out_account_does_not_start_on_the_machines_key() {
+    let agent = fixture_agent().to_str().unwrap().to_owned();
+    let mut env = ["GROK", "PI", "OPENCODE"]
+        .map(|app| (format!("OPENREMOTE_{app}_PATH"), agent.clone()))
+        .to_vec();
+    env.extend(
+        ["XAI_API_KEY", "OPENAI_API_KEY"].map(|name| (name.to_owned(), "made-up".to_owned())),
+    );
+    let env = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect::<Vec<_>>();
+    let daemon = spawn_daemon_process(&env).await;
+    let workspace = tempfile::tempdir().unwrap();
+    for app in ["grok", "pi", "opencode"] {
+        let accounts = format!("/harnesses/{app}/accounts");
+        // The Apps are looked for once the daemon is up.
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while call(&daemon, "GET", &accounts, None).await.status != 200 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{app} can have accounts"));
+        let body = json!({ "request_id": format!("create-{app}"), "label": "Work" });
+        let created = call(&daemon, "POST", &accounts, Some(body)).await;
+        let id = created.body["result"]["id"].as_str().expect("an account");
+        let refused = call(
+            &daemon,
+            "POST",
+            "/sessions/with-app-account",
+            Some(json!({
+                "request_id": format!("chat-{app}"),
+                "harness": app,
+                "app_account_id": id,
+                "workspace": workspace.path(),
+            })),
+        )
+        .await;
+        assert_eq!(refused.status, 409, "{app}: {}", refused.raw);
+        assert!(refused.raw.contains("Reconnect the"), "{}", refused.raw);
+    }
+    let sessions = call(&daemon, "GET", "/sessions", None).await;
+    assert!(sessions.body.as_array().unwrap().is_empty());
 }
