@@ -13,10 +13,11 @@ const TOTAL_MS = 239
 const LEAVE_MS = 80
 const HOLD_MS = TOTAL_MS - LEAVE_MS
 
-export function SplashMark({ className = 'splash-mark', animate = false }) {
+// Without its tile the mark is cropped to its own edges, for a dark page header.
+export function SplashMark({ className = 'splash-mark', animate = false, tile = true }) {
   return (
-    <svg viewBox="0 0 512 512" className={className} aria-hidden="true">
-      <rect width="512" height="512" rx="104" fill="#12121C" />
+    <svg viewBox={tile ? '0 0 512 512' : '94 94 324 324'} className={className} aria-hidden="true">
+      {tile && <rect width="512" height="512" rx="104" fill="#12121C" />}
       {[0, 90, 180, 270].map((turn) => (
         <path key={turn} d={PIECE} transform={`rotate(${turn} 256 256)`} fill="#FEFBF7" />
       ))}

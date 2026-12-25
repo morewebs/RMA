@@ -120,7 +120,7 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
       <main className="rma-entry">
         <header className="rma-entry-header">
           <a href="https://rma.sh/" className="rma-entry-brand" aria-label="RMA home">
-            <SplashMark className="web-signin-mark" /><span>rma<span>.sh</span></span>
+            <SplashMark className="rma-entry-mark" tile={false} /><span>RMA</span>
           </a>
           <a href="https://rma.sh/guides" className="rma-entry-link">Guides</a>
         </header>
