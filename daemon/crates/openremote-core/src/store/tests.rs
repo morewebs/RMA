@@ -2543,3 +2543,33 @@ fn a_state_far_behind_its_log_replays_all_of_what_it_missed() {
         Some("sonnet")
     );
 }
+
+#[test]
+fn a_failed_save_is_tried_again_without_another_event() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    block_state(&dir);
+    store.append(s.id, user_message(1, "Keep me")).unwrap();
+    unblock_state(&dir);
+    store.save_if_behind();
+    assert!(
+        !dir.join("state.json").exists(),
+        "not at once: a save that fails is slow, and the chats wait for it"
+    );
+    store
+        .save_again_at
+        .store(crate::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+    store.save_if_behind();
+    let saved = fs::read_to_string(dir.join("state.json")).unwrap();
+    assert!(saved.contains("Keep me"));
+    fs::remove_file(dir.join("state.json")).unwrap();
+    store.save_if_behind();
+    assert!(
+        !dir.join("state.json").exists(),
+        "nothing is due after a save that worked"
+    );
+}
