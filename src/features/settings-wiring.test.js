@@ -69,12 +69,12 @@ test("Settings and both searches pick up a feature's groups, tabs and rows", () 
   assert.deepEqual(s.problems, [])
   assert.deepEqual(s.viewProblems, [])
   assert.deepEqual(s.views, ['sample-group'])
-  // The new group sits before Account, with its own words and no glyph.
-  assert.deepEqual(s.groups, ['preferences', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'chats', 'integrations', 'models', 'extensions', 'browser', 'sample-group', 'account', 'support'])
+  // The new group sits before Browser, with its own words and no glyph.
+  assert.deepEqual(s.groups, ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'machine-mcp', 'plugins', 'sample-group', 'browser', 'browser-data', 'account', 'support', 'diagnostics'])
   assert.deepEqual(s.group, { id: 'sample-group', label: 'Sample group', detail: 'A group a feature adds' })
   assert.deepEqual(s.icons, { 'sample-group': 'Bell' })
   // A tab in an existing group follows that group's own tabs.
-  assert.deepEqual(s.desktop.find(([id]) => id === 'preferences')[1], ['appearance', 'sidebar', 'sample'])
+  assert.deepEqual(s.desktop.find(([id]) => id === 'preferences')[1], ['appearance', 'sample'])
   assert.deepEqual(s.desktop.find(([id]) => id === 'sample-group')[1], ['sample-group', 'sample-group-more'])
   assert.deepEqual(s.sections, s.desktop.flatMap(([, ids]) => ids), 'SECTIONS is in rail order')
   assert.deepEqual(s.sample, { id: 'sample', label: 'Sample cues', group: 'preferences', phone: true, web: true, machine: true })
@@ -138,8 +138,8 @@ test("each Settings.jsx draws every one of its folder's tabs", async () => {
 
 test('SettingsView draws each feature tab in the shared wrapper', () => {
   const view = read('src/SettingsView.jsx')
-  assert.match(view, /import \{ FEATURE_CATEGORY_ICONS, FeatureSettingsSection \} from '\.\/features\/settings-sections\.jsx'/)
-  assert.match(view, /const CATEGORY_ICONS = \{[^}]*\.\.\.FEATURE_CATEGORY_ICONS,\s*\}/)
+  assert.match(view, /import \{ FeatureSettingsSection \} from '\.\/features\/settings-sections\.jsx'/)
+  assert.match(read('src/settings-icons.js'), /const CATEGORY_ICONS = \{[^}]*\.\.\.FEATURE_CATEGORY_ICONS,\s*\}/)
   const block = view.slice(view.indexOf('FEATURE_SETTINGS.sections.filter((s) => sectionIds.has(s.id)).map((s) => ('))
   assert.ok(block.length < view.length, 'the feature tabs are mapped, and only the ones this console shows')
   const wrapper = block.slice(0, block.indexOf('</section>'))

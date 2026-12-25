@@ -19,7 +19,7 @@ test('the Browser is a category of its own', () => {
   const data = SECTIONS.find((s) => s.id === 'browser-data')
   assert.ok(data, 'a Browser data section is in the tab list')
   assert.equal(data.label, 'Data & downloads')
-  assert.equal(data.group, 'browser')
+  assert.equal(data.group, 'browser-data')
   assert.equal(data.phone, false)
   // The section's own row answers the words a person types for its contents.
   const own = SETTINGS_ENTRIES.find((e) => e.key === 'browser')

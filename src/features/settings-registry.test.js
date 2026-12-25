@@ -265,10 +265,10 @@ test('what joins is normalised and frozen: web defaults on, machine off', () => 
   assert.deepEqual(buildSettingsRegistry([{ folder: 'view-only', hasManifest: true, hasSettings: false }]).problems, [])
 })
 
-test('ordering: new groups go before Account and About, new tabs after the group\'s own', () => {
+test('ordering: new groups go before the last ones, new tabs after the group\'s own', () => {
   const own = [{ id: 'chats' }, { id: 'preferences' }, ...LAST_GROUPS.map((id) => ({ id }))]
   const placed = placeGroups(own, [{ id: 'a', icon: 'Bell' }, { id: 'b', icon: 'Bell' }])
-  assert.deepEqual(placed.map((g) => g.id), ['chats', 'preferences', 'a', 'b', 'account', 'support'])
+  assert.deepEqual(placed.map((g) => g.id), ['chats', 'preferences', 'a', 'b', ...LAST_GROUPS])
   assert.equal(Object.hasOwn(placed[2], 'icon'), false, 'the glyph lives in CATEGORY_ICONS, not the group')
   assert.deepEqual(placeGroups([{ id: 'chats' }], [{ id: 'a' }]).map((g) => g.id), ['chats', 'a'])
 

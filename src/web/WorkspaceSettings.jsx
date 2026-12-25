@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  ArrowLeft, ArrowSquareOut, Bell, CaretRight, ChatCircle, Cube, DesktopTower, GearSix, Info, Keyboard, MagnifyingGlass, Palette, Plugs, Power, PuzzlePiece, ShieldCheck, TerminalWindow, UserCircle, X,
-} from '@phosphor-icons/react'
+import { ArrowLeft, ArrowSquareOut, CaretRight, DesktopTower, GearSix, MagnifyingGlass, Plugs, ShieldCheck, UserCircle, X } from '@phosphor-icons/react'
 import CloudLegalSettings from '../CloudLegalSettings.jsx'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import SearchResetButton from '../SearchResetButton.jsx'
-import { railGroups } from '../SettingsCategoryNav.jsx'
+import { railGroups, showOpenPage } from '../SettingsCategoryNav.jsx'
+import { CATEGORY_ICONS } from '../settings-icons.js'
 import Toggle from '../Toggle.jsx'
 import { signOutNote } from '../cloud.js'
 import { focusables } from '../dialog-focus.js'
@@ -23,10 +22,9 @@ import { workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget }
 import './workspace-settings.css'
 
 const icons = {
+  ...CATEGORY_ICONS,
   'workspace-general': UserCircle, 'workspace-devices': DesktopTower, 'workspace-security': ShieldCheck,
-  'workspace-integrations': Plugs, preferences: Palette, startup: Power, keyboard: Keyboard, notifications: Bell,
-  chats: ChatCircle, integrations: TerminalWindow, models: Cube, extensions: PuzzlePiece,
-  support: Info,
+  'workspace-integrations': Plugs,
 }
 
 function AccountPage({ settings, onSignOut, cloud }) {
@@ -171,6 +169,11 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
       if (row) row.scrollIntoView({ block: 'nearest' })
     }
   }, [selection, scrollReset, atDirectory, directory, hasQuery, isCloud])
+
+  // The rail can be longer than the window: the open page's button stays in it.
+  useLayoutEffect(() => {
+    if (!compact) showOpenPage(rail.current?.querySelector('nav'))
+  }, [setting.id, compact, hasQuery])
 
   // The account pages each have a button; every other tab is one page of sections.
   const navButton = ({ id, label }, icon = id, current = setting.id === id) => {

@@ -143,7 +143,7 @@ export default function AgentsSection() {
         <div className="pn-name">{label}</div>
         <div className="pn-detail">{detail}</div>
       </div>
-      <Toggle checked={Boolean(settings[key])} onChange={() => change({ [key]: !settings[key] })} label={label} variant="inline" />
+      <Toggle checked={Boolean(settings[key])} onChange={() => change({ [key]: !settings[key] })} label={label} />
     </div>
   )
 
@@ -152,7 +152,7 @@ export default function AgentsSection() {
 
   return (
     <>
-      <div className="pn-list pn-list--tight stg-agents-master">
+      <div className="pn-list pn-list--tight">
         {toggleRow(
           'tools',
           'Allow agent delegation',

@@ -64,8 +64,13 @@
   scrollbar-color: var(--surface-menu) transparent;
 }
 .wst-rail { padding: 12px 13px 20px; background: var(--surface-rail); }
+/* The search stays put; the list of pages scrolls under it. */
+.wst:not([data-compact]) .wst-rail { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
+.wst:not([data-compact]) .wst-rail > nav { flex: 1; min-height: 0; margin: 8px -13px 0; padding: 0 13px 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--surface-menu) transparent; }
+.wst:not([data-compact]) .wst-rail .wst-nav-group:first-child { margin-top: 6px; }
 .wst-search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   min-height: 37px;
@@ -103,7 +108,7 @@
   font: 11px var(--font-mono);
 }
 
-.wst-nav-group { margin-top: 18px; }
+.wst-nav-group { margin-top: 14px; }
 .wst-nav-tabs { display: grid; gap: 1px; }
 .wst-nav-group h2 { margin: 0 10px 6px; color: var(--text-3); font: 500 var(--type-caption) var(--font-sans); }
 .wst-nav-button, .wst-advanced-button {
@@ -113,7 +118,7 @@
   gap: 9px;
   width: 100%;
   min-width: 0;
-  min-height: 31px;
+  min-height: 30px;
   padding: 5px 10px;
   border: 0;
   border-radius: var(--radius-compact);

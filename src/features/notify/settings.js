@@ -4,7 +4,7 @@ import { row } from '../settings-registry.js'
 export const sections = [
   { id: 'notify', label: N_('Notifications'), group: 'notifications', phone: true },
   // Quiet hours only silence sounds, and a phone plays none from here.
-  { id: 'notify-quiet', label: N_('Quiet hours'), group: 'notifications', phone: false },
+  { id: 'notify-quiet', label: N_('Quiet hours'), group: 'quiet-hours', phone: false },
 ]
 
 export const rows = [

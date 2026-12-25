@@ -23,43 +23,56 @@ import { buildSettingsRegistry, placeGroups, placeSections, row } from './featur
 // Category order and section order are shared by the rail, the compact
 // directory, and search. Section ids are stable even when labels change.
 // SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
-// Each group is one tab in the rail and one page: its sections stack under it.
-// `rail` heads the tabs from that one on; a tab without it joins the ones above.
+// Each group is one tab in the rail and one page, and each of the console's
+// own holds one section: two subjects never share a page. `rail` is the heading
+// a tab sits under; a tab without it joins the ones above.
 const OWN_GROUPS = [
-  { id: 'preferences', rail: 'General', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabels: ['General', 'App preferences'] },
-  { id: 'startup', label: 'Startup', detail: 'What opens, and what closing the window does', phoneDetail: 'What opens', previousLabels: ['Window & startup'] },
-  { id: 'notifications', label: 'Notifications', detail: 'Cards, quiet hours and sounds', phoneDetail: 'Cards' },
-  { id: 'island', label: 'Island', detail: 'The small window at the top of the screen' },
-  { id: 'focus', label: 'Focus', detail: 'Timed work with breaks', previousLabels: ['Focus & recap'] },
-  { id: 'keyboard', label: 'Keyboard shortcuts', detail: 'Keys for every action' },
-  { id: 'chats', rail: 'Coding', label: 'Chats', detail: 'New chat defaults, project folders, archive and history', previousLabels: ['Chats & projects'] },
-  { id: 'integrations', label: 'Apps', detail: 'Your Apps, integration mode and delegation', previousLabels: ['Coding Apps', 'Apps & integrations'] },
-  { id: 'models', label: 'Models', detail: 'What your Apps run on' },
-  { id: 'extensions', label: 'Extensions', detail: 'Plugins, MCP servers and Machine MCP' },
-  { id: 'browser', label: 'Browser', detail: 'Search, privacy, site access and data' },
+  { id: 'preferences', rail: 'General', label: 'Appearance', detail: 'Theme, density, motion and privacy', previousLabels: ['General', 'App preferences'] },
+  { id: 'sidebar', rail: 'General', label: 'Sidebar', detail: 'Search and shortcuts' },
+  { id: 'startup', rail: 'General', label: 'Startup', detail: 'What opens, and what closing the window does', phoneDetail: 'What opens', previousLabels: ['Window & startup'] },
+  { id: 'notifications', rail: 'General', label: 'Notifications', detail: 'What RMA tells you about' },
+  { id: 'sounds', rail: 'General', label: 'Sounds', detail: 'Cues and their volume' },
+  { id: 'quiet-hours', rail: 'General', label: 'Quiet hours', detail: 'When sounds stay off' },
+  { id: 'island', rail: 'General', label: 'Island', detail: 'The small window at the top of the screen' },
+  { id: 'focus', rail: 'General', label: 'Focus', detail: 'Timed work with breaks', previousLabels: ['Focus & recap'] },
+  { id: 'keyboard', rail: 'General', label: 'Keyboard shortcuts', detail: 'Keys for every action' },
+  { id: 'chats', rail: 'Chats', label: 'New chat defaults', detail: 'App, model, effort and permission', previousLabels: ['Chats & projects'] },
+  { id: 'projects', rail: 'Chats', label: 'Projects', detail: 'The folders that organize your chats' },
+  { id: 'archived', rail: 'Chats', label: 'Archived chats', detail: 'Chats you put away' },
+  { id: 'recap', rail: 'Chats', label: 'Week in review', detail: 'A weekly history of your activity' },
+  { id: 'integrations', rail: 'Coding', label: 'Apps', detail: 'Your Apps and their accounts', previousLabels: ['Coding Apps', 'Apps & integrations'] },
+  { id: 'integration-mode', rail: 'Coding', label: 'Integration mode', detail: 'How much RMA adds to your Apps' },
+  { id: 'agents', rail: 'Coding', label: 'Agent delegation', detail: 'What an agent may do with workers' },
+  { id: 'models', rail: 'Coding', label: 'Models', detail: 'What your Apps run on' },
+  { id: 'mcp-servers', rail: 'Extensions', label: 'MCP servers', detail: 'Tools your chats can use' },
+  { id: 'machine-mcp', rail: 'Extensions', label: 'Machine MCP', detail: 'Let other assistants work on this computer' },
+  { id: 'plugins', rail: 'Extensions', label: 'Plugins', detail: "Each plugin's own settings", previousLabels: ['Extensions'] },
+  { id: 'browser', rail: 'Browser', label: 'Browsing & privacy', detail: 'Search, ad blocking and site access' },
+  { id: 'browser-data', rail: 'Browser', label: 'Data & downloads', detail: 'What the browser keeps here' },
   { id: 'account', rail: 'RMA', label: 'Account', detail: 'Your moreweb sign-in and policies' },
-  { id: 'support', rail: 'RMA', label: 'About', detail: 'Version, updates and diagnostics', previousLabels: ['About RMA'] },
+  { id: 'support', rail: 'RMA', label: 'About', detail: 'Version and updates', previousLabels: ['About RMA'] },
+  { id: 'diagnostics', rail: 'RMA', label: 'Diagnostics', detail: 'The background service and bug reports' },
 ]
 
 const OWN_SECTIONS = [
   { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
-  { id: 'sidebar', label: 'Sidebar', group: 'preferences', phone: true },
+  { id: 'sidebar', label: 'Sidebar', group: 'sidebar', phone: true },
   { id: 'startup', label: 'Startup', group: 'startup', phone: true },
   { id: 'keyboard', label: 'Keyboard shortcuts', group: 'keyboard', phone: true },
   { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
-  { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
-  { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
+  { id: 'confirmations', label: 'Projects', group: 'projects', phone: true },
+  { id: 'archived', label: 'Archived chats', group: 'archived', phone: true },
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
-  { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
+  { id: 'integration-mode', label: 'Integration mode', group: 'integration-mode', phone: true },
   { id: 'models', label: 'Models', group: 'models', phone: true },
-  { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
-  { id: 'mcp-servers', label: 'MCP servers', group: 'extensions', phone: true },
-  { id: 'plugins', label: 'Plugins', group: 'extensions', phone: true },
-  { id: 'browser', label: 'Browsing & privacy', group: 'browser', phone: false },
-  { id: 'browser-data', label: 'Data & downloads', group: 'browser', phone: false },
+  { id: 'agents', label: 'Agent delegation', group: 'agents', phone: true },
+  { id: 'mcp-servers', label: 'MCP servers', group: 'mcp-servers', phone: true },
+  { id: 'plugins', label: 'Plugins', group: 'plugins', phone: true },
+  { id: 'browser', label: 'Browsing & privacy', group: 'browser', phone: false, web: false },
+  { id: 'browser-data', label: 'Data & downloads', group: 'browser-data', phone: false, web: false },
   { id: 'cloud', label: 'Account', group: 'account', phone: true },
   { id: 'this-install', label: 'About', group: 'support', phone: true },
-  { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: true },
+  { id: 'diagnostics', label: 'Diagnostics', group: 'diagnostics', phone: true },
 ]
 
 // A section's own search result: the tab itself is a destination, even
@@ -121,7 +134,7 @@ const ROWS = [
 
   row('sign-in-pages', 'harnesses', 'Open sign-in pages automatically', 'Signing in to an App opens your default browser without asking.', ['browser', 'account', 'sign in', 'login', 'link', 'copy', 'launch', 'oauth']),
   row('integration-mode-selector', 'integration-mode', 'RMA integration mode', 'Switch between Direct, Standard, and Ultra integration levels.', ['integration', 'mode', 'direct', 'standard', 'ultra', 'pure', 'power', 'minimal', 'plugins']),
-  row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
+  row('mcp-add', 'mcp-servers', 'Add a server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
   row('models-manage', 'models', 'Models you added', 'Your ChatGPT plan and servers, their models and keys.', ['endpoint', 'model endpoint', 'api key', 'manage models']),
   row('voice-servers', 'models', 'Voice', 'Speech to text and text to speech for plugins like Dictation.', ['speech to text', 'text to speech', 'dictation', 'whisper', 'transcribe', 'transcription', 'tts', 'stt', 'microphone']),
   row('models-connect', 'models', 'Add models', 'ChatGPT, or a server on this computer or network.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted', 'ollama', 'lm studio', 'chatgpt', 'openai compatible']),
@@ -207,7 +220,7 @@ if (FEATURE_SETTINGS.problems.length) {
   console.error(`[openremote] feature settings left out:\n${FEATURE_SETTINGS.problems.join('\n')}`)
 }
 
-// The features' new groups sit before Account; their tabs follow the
+// The features' new groups sit after Plugins, before Browser; their tabs follow the
 // console's own inside each group, in folder order.
 export const SETTING_GROUPS = placeGroups(OWN_GROUPS, FEATURE_SETTINGS.groups)
 export const SECTIONS = placeSections(SETTING_GROUPS, OWN_SECTIONS, FEATURE_SETTINGS.sections)
@@ -406,11 +419,11 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
   return (plain.length ? plain : found).map((r) => r.entry)
 }
 
-// A phone sees the tabs marked `phone`; the web console every tab but the
-// Browser and a feature's tabs marked `web: false`.
+// A phone sees the tabs marked `phone`; the web console every tab not marked
+// `web: false`.
 export function visibleSections(mobile, { web = false } = {}) {
   if (mobile) return SECTIONS.filter((s) => s.phone)
-  if (web) return SECTIONS.filter((s) => s.group !== 'browser' && s.web !== false)
+  if (web) return SECTIONS.filter((s) => s.web !== false)
   return SECTIONS
 }
 

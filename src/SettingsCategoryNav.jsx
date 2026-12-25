@@ -1,4 +1,15 @@
+import { useLayoutEffect } from 'react'
 import { CaretLeft, CaretRight, GearSix } from '@phosphor-icons/react'
+
+/** Scrolls a rail by as little as shows its open page's button, and nothing around it. */
+export function showOpenPage(nav) {
+  const open = nav?.querySelector('[aria-current]')
+  if (!open || nav.scrollHeight <= nav.clientHeight) return
+  const view = nav.getBoundingClientRect()
+  const button = open.getBoundingClientRect()
+  if (button.top < view.top) nav.scrollTop -= view.top - button.top + 28
+  else if (button.bottom > view.bottom) nav.scrollTop += button.bottom - view.bottom + 12
+}
 
 /** The tabs in runs under one heading: `[{ rail, categories }]`. */
 export function railGroups(categories) {
@@ -21,6 +32,11 @@ export function SettingsCategoryNav({
   selectSection,
   notes = {},
 }) {
+  // The rail can be longer than the window: a page opened by a link or a
+  // search still shows where it is.
+  useLayoutEffect(() => {
+    if (!compact) showOpenPage(directoryRef.current)
+  }, [active, compact, query, directoryRef])
   return (
     <nav ref={directoryRef} className="stg-nav" aria-label="Settings sections" hidden={compact && !!query}>
       {railGroups(categories).map(({ rail, categories: tabs }) => (

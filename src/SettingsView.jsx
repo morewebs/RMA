@@ -4,7 +4,7 @@ import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { selectCatalogModel } from './harness-carry.js'
 import {
-  Archive, Bell, CaretDown, CaretLeft, ChatCircle, CircleNotch, Cloud, Cube, Globe, Info, Keyboard, MagnifyingGlass, Palette, PictureInPicture, Power, PuzzlePiece, TerminalWindow, Timer, UserCircle, X,
+  CaretDown, CaretLeft, CircleNotch, MagnifyingGlass, Plus, UserCircle, X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
 import AccountSignIn from './AccountSignIn.jsx'
@@ -33,7 +33,8 @@ import { Segmented, SettingsFold, SettingsGroup, openFolds } from './settings-co
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
 import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
-import { FEATURE_CATEGORY_ICONS, FeatureSettingsSection } from './features/settings-sections.jsx'
+import { CATEGORY_ICONS } from './settings-icons.js'
+import { FeatureSettingsSection } from './features/settings-sections.jsx'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
 import { chatTitle } from './shape.js'
@@ -95,23 +96,6 @@ const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
   distribution,
 })
 
-const CATEGORY_ICONS = {
-  preferences: Palette,
-  startup: Power,
-  notifications: Bell,
-  island: PictureInPicture,
-  focus: Timer,
-  keyboard: Keyboard,
-  chats: ChatCircle,
-  integrations: TerminalWindow,
-  models: Cube,
-  extensions: PuzzlePiece,
-  browser: Globe,
-  account: UserCircle,
-  support: Info,
-  // A group a feature folder adds names its glyph in its settings.js.
-  ...FEATURE_CATEGORY_ICONS,
-}
 const COMPACT_WIDTH = 680
 // Inside the web console's own frame there is no rail to leave room for.
 const COMPACT_PAGE_WIDTH = 480
@@ -823,9 +807,9 @@ export default function SettingsView({
   const keysMissing = (mcpServers ?? []).filter((p) => p.enabled && p.needs_key && !p.has_key).length
   const notes = {
     ...(appUpdates > 0 && { integrations: { tone: 'news', text: `${appUpdates} ${appUpdates === 1 ? 'update' : 'updates'}` } }),
-    ...(keysMissing > 0 && { extensions: { text: keysMissing === 1 ? 'Needs a key' : 'Need keys' } }),
-    ...(connection.state === 'error' ? { support: { text: 'Not connected' } }
-      : updates.available && { support: { tone: 'news', text: 'Update ready' } }),
+    ...(keysMissing > 0 && { 'mcp-servers': { text: keysMissing === 1 ? 'Needs a key' : 'Need keys' } }),
+    ...(connection.state === 'error' && { diagnostics: { text: 'Not connected' } }),
+    ...(updates.available && { support: { tone: 'news', text: 'Update ready' } }),
   }
 
   const searchable = useMemo(
@@ -1570,6 +1554,7 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-integration-mode">Integration mode</h2>
             <p className="stg-lead">How much RMA adds to your Apps. Switching keeps your plugins, bots and chats.</p>
           </header>
+          {machineControl}
           <div data-stg="integration-mode-selector">
             <IntegrationModeSection
               capabilities={capabilities}
@@ -1589,6 +1574,7 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
             <p className="stg-lead">What a chat&apos;s agent may do with worker chats of its own.</p>
           </header>
+          {machineControl}
           {(!embedded || !off('agents')) && <AgentsSection />}
         </section>
 
@@ -2031,9 +2017,10 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
             <p className="stg-lead">Manage the folders that organize your chats and what happens when chats move.</p>
           </header>
+          {machineControl}
           <SettingsGroup data-stg="new-tasks-projects">
               {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
-              {projectsList.length ? projectsList.map((p) => {
+              {projectsList.map((p) => {
                 const name = projectName(p)
                 const armed = rowIsArmed(armedProject, p.id)
                 return (
@@ -2085,15 +2072,12 @@ export default function SettingsView({
                     </div>
                   </div>
                 )
-              }) : (
-                <div className="pn-row">
-                  <div>
-                    <div className="pn-name">No projects yet</div>
-                    <div className="pn-detail">Add a folder to organize chats by project.</div>
-                  </div>
-                  {onAddProject && <button type="button" className="pn-btn" onClick={onAddProject}>Add project</button>}
-                </div>
-              )}
+              })}
+              {onAddProject ? (
+                <button type="button" className="stg-add-row" onClick={onAddProject}>
+                  <Plus size={16} aria-hidden="true" />Add a project
+                </button>
+              ) : !projectsList.length && <p className="pn-empty">No projects yet.</p>}
           </SettingsGroup>
           <SettingsGroup>
             <div className="pn-row" data-stg="confirmations-move">
@@ -2131,6 +2115,7 @@ export default function SettingsView({
               Deleting a synced chat removes it from your other devices too.
             </p>
           </header>
+          {machineControl}
           {archiveRefused && (
             <p className="stg-note" role="status">
               This computer refused to save that change, so the chat is still archived.

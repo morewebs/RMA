@@ -61,7 +61,7 @@ test('service controls live in Diagnostics, apart from version and updates', () 
     assert.ok(entry, `${key} is indexed`)
     assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
-  assert.equal(settingLocation('diagnostics'), 'About / Diagnostics')
+  assert.equal(settingLocation('diagnostics'), 'Diagnostics')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
@@ -120,31 +120,40 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['preferences', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'chats', 'integrations', 'models', 'extensions', 'browser', 'account', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Appearance', 'Startup', 'Notifications', 'Island', 'Focus', 'Keyboard shortcuts', 'Chats', 'Apps', 'Models', 'Extensions', 'Browser', 'Account', 'About'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'machine-mcp', 'plugins', 'browser', 'browser-data', 'account', 'support', 'diagnostics'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Appearance', 'Sidebar', 'Startup', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus', 'Keyboard shortcuts', 'New chat defaults', 'Projects', 'Archived chats', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'MCP servers', 'Machine MCP', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Account', 'About', 'Diagnostics'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['preferences', 'startup', 'notifications', 'keyboard', 'chats', 'integrations', 'models', 'extensions', 'account', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'plugins', 'account', 'support', 'diagnostics'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['preferences', 'startup', 'notifications', 'keyboard', 'chats', 'integrations', 'models', 'extensions', 'account', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'plugins', 'account', 'support', 'diagnostics'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Models')
-  assert.equal(settingLocation('sidebar'), 'Appearance / Sidebar')
-  assert.equal(settingLocation('mcp-servers'), 'Extensions / MCP servers')
-  assert.equal(settingLocation('plugins'), 'Extensions / Plugins')
+  assert.equal(settingLocation('sidebar'), 'Sidebar')
+  assert.equal(settingLocation('mcp-servers'), 'MCP servers')
+  assert.equal(settingLocation('plugins'), 'Plugins')
   assert.equal(settingLocation('cloud'), 'Account')
-  assert.equal(settingLocation('browser'), 'Browser / Browsing & privacy')
-  assert.equal(settingLocation('browser-data'), 'Browser / Data & downloads')
+  assert.equal(settingLocation('browser'), 'Browsing & privacy')
+  assert.equal(settingLocation('browser-data'), 'Data & downloads')
+})
+
+test('every page is about one thing, under a heading', () => {
+  for (const group of SETTING_GROUPS) {
+    const own = SECTIONS.filter((section) => section.group === group.id)
+    assert.equal(own.length, 1, `${group.label} holds ${own.map(({ label }) => label).join(' and ')}`)
+    assert.equal(own[0].label, group.label, 'the tab and its page share a name')
+    assert.ok(group.rail, `${group.label} has a heading`)
+  }
 })
 
 test('misplaced settings now live in their dedicated tabs', () => {
-  assert.equal(SECTIONS.find((s) => s.id === 'sidebar')?.group, 'preferences')
+  assert.equal(SECTIONS.find((s) => s.id === 'sidebar')?.group, 'sidebar')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-search')?.section, 'sidebar')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-tools')?.section, 'sidebar')
-  assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'extensions')
+  assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'machine-mcp')
   assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'focus')
-  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'chats')
+  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'recap')
   assert.equal(SECTIONS.find((s) => s.id === 'island')?.group, 'island')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'sign-in-pages')?.section, 'harnesses')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-first-run')?.section, 'this-install')
@@ -317,7 +326,7 @@ test('Enter opens the first row, and nothing at all when there is no row', () =>
 test('asking before a chat moves is found by the words a person would use', () => {
   const section = SECTIONS.find((s) => s.id === 'confirmations')
   assert.equal(section.label, 'Projects')
-  assert.equal(section.group, 'chats')
+  assert.equal(section.group, 'projects')
   assert.equal(section.phone, true, 'the phone moves chats too')
   for (const q of ['move', 'confirm', "don't show", 'project']) {
     assert.ok(
@@ -343,5 +352,5 @@ test('project folders and move confirmations resolve to the same section', () =>
   assert.ok(together('confirmations'), 'the Projects rows are one run')
   assert.equal(searchSettings('remove project')[0].section, 'confirmations')
   assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
-  assert.equal(settingLocation('confirmations'), 'Chats / Projects')
+  assert.equal(settingLocation('confirmations'), 'Projects')
 })

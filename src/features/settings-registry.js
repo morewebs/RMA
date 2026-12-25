@@ -21,8 +21,9 @@ export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms']
 // with one: a server or a plugin named like its row would answer twice.
 export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'models', 'connection', 'keyboard']
 
-// The groups that stay last: a feature's new groups are placed before them.
-export const LAST_GROUPS = ['account', 'support']
+// The groups that stay last: a feature's new groups are placed before them,
+// under the Extensions heading.
+export const LAST_GROUPS = ['browser', 'browser-data', 'account', 'support', 'diagnostics']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40
@@ -262,7 +263,7 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
   return freeze({
     features: freeze(features),
     problems: freeze(problems),
-    // Joins SETTING_GROUPS, before Account (see placeGroups).
+    // Joins SETTING_GROUPS, before Browser (see placeGroups).
     groups,
     // Joins SECTIONS, each inside its group after the console's own tabs.
     sections: all('sections'),
@@ -272,12 +273,12 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
     terms: merged('terms'),
     // Which folder draws each tab: SettingsView finds its Settings.jsx by it.
     owners: new Map(features.flatMap((f) => f.sections.map((s) => [s.id, f.folder]))),
-    // The glyph for each new group, by group id (CATEGORY_ICONS in SettingsView).
+    // The glyph for each new group, by group id (CATEGORY_ICONS in settings-icons.js).
     icons: freeze(Object.fromEntries(groups.map((g) => [g.id, g.icon]))),
   })
 }
 
-/** The console's groups with the features' new ones before Account and About. */
+/** The console's groups with the features' new ones before Browser and what follows it. */
 export function placeGroups(builtIn, added) {
   const at = builtIn.findIndex((g) => LAST_GROUPS.includes(g.id))
   const cut = at === -1 ? builtIn.length : at

@@ -11,17 +11,17 @@
 }
 
 :is(.stg-panel, .pg-panel) .pn-list,
-.stg-panel :is(.mcp-creator, .mm-list) {
+.stg-panel .mm-list {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
 }
 
-.stg-panel :is(.pn-list, .mcp-creator, .mm-list) {
+.stg-panel :is(.pn-list, .mm-list) {
   background: var(--surface-card);
 }
 
 :is(.stg-panel, .pg-panel) .pn-list > .pn-row,
-.stg-panel :is(.stg-fold-body, .mcp-creator) > .pn-row {
+.stg-panel .stg-fold-body > .pn-row {
   border-width: 0;
   border-radius: 0;
   background: none;
@@ -58,21 +58,21 @@
   margin-block-start: 0;
 }
 
-.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row {
+.stg-panel :is(.pn-list, .stg-fold-body) > .pn-row {
   min-block-size: 52px;
   padding: 14px var(--space-4);
 }
 
-.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row > div:first-child {
+.stg-panel :is(.pn-list, .stg-fold-body) > .pn-row > div:first-child {
   flex: 1 1 12ch;
   min-inline-size: 0;
 }
 
-.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row--stack {
+.stg-panel :is(.pn-list, .stg-fold-body) > .pn-row--stack {
   row-gap: var(--space-3);
 }
 
-.stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row--stack > div:first-child {
+.stg-panel :is(.pn-list, .stg-fold-body) > .pn-row--stack > div:first-child {
   flex: none;
 }
 
@@ -84,6 +84,11 @@
 
 .stg-panel .pn-list > .pn-detail:empty {
   display: none;
+}
+
+.stg-panel .pn-actions {
+  align-items: center;
+  column-gap: 12px;
 }
 
 .stg-panel .pn-name {
@@ -112,17 +117,32 @@
   outline-offset: 2px;
 }
 
-.stg-panel .mcp-creator {
-  display: grid;
-  margin-block-start: var(--space-3);
+/* The last row of a list a person fills: the whole row adds one. */
+.stg-panel .stg-add-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: 52px;
+  padding: 10px var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--text-accent);
+  font: 500 var(--type-label) var(--font-sans);
+  text-align: start;
+  cursor: pointer;
 }
 
-.stg-panel .mcp-creator > [role='status'] {
-  margin: 0;
-  padding: 14px var(--space-4);
+.stg-panel .stg-add-row:hover {
+  background: var(--surface-hover);
 }
 
-.stg-panel .mcp-creator > [role='status'] + .pn-row {
+.stg-panel .stg-add-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.stg-panel .pn-list > * + .stg-add-row {
   border-block-start: 1px solid var(--line);
   border-image: var(--row-rule);
 }
