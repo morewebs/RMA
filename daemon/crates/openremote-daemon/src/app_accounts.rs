@@ -84,6 +84,15 @@ fn root(data_dir: &Path, app_id: &str) -> PathBuf {
     data_dir.join("app-accounts").join(app_id)
 }
 
+fn load(root: &Path) -> Result<Registry, String> {
+    match fs::read(root.join("registry.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| "Couldn't read the saved App accounts.".to_string()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Registry::new()),
+        Err(_) => Err("Couldn't read the saved App accounts.".to_string()),
+    }
+}
+
 /// Whether this machine has ever saved an account of the App. Only looks for
 /// the file; what is in it stays with [`AppAccounts`].
 pub(crate) fn any(data_dir: &Path, app_id: &str) -> bool {
@@ -118,6 +127,15 @@ impl Stores {
 
     pub fn of(&self, app: Arc<dyn AccountApp>) -> Arc<AppAccounts> {
         let mut open = self.open.lock().unwrap_or_else(|err| err.into_inner());
+        if app.may_change() {
+            if let Some(before) = open.get(app.id()) {
+                return Arc::new(AppAccounts {
+                    app,
+                    root: before.root.clone(),
+                    lock: before.lock.clone(),
+                });
+            }
+        }
         open.entry(app.id().to_owned())
             .or_insert_with(|| Arc::new(AppAccounts::open(&self.data_dir, app)))
             .clone()
@@ -126,7 +144,17 @@ impl Stores {
     /// Whether this machine ever had the account, deleted ones included. An
     /// error means its accounts could not be read, so nobody can say.
     pub fn has(&self, app_id: &str, id: &str) -> Result<bool, String> {
-        apps::adapter(app_id).map_or(Ok(false), |app| self.of(app).has(id))
+        if let Some(app) = apps::adapter(app_id) {
+            return self.of(app).has(id);
+        }
+        // A plugin's App, which may not be here any more.
+        let Some(id) = account_id(id)
+            .ok()
+            .filter(|_| crate::plugins::valid_name(app_id))
+        else {
+            return Ok(false);
+        };
+        Ok(load(&root(&self.data_dir, app_id))?.contains_key(&id))
     }
 }
 
@@ -173,7 +201,7 @@ fn arranged(registry: &Registry) -> Vec<Uuid> {
 pub struct AppAccounts {
     app: Arc<dyn AccountApp>,
     root: PathBuf,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
 }
 
 impl AppAccounts {
@@ -188,7 +216,7 @@ impl AppAccounts {
         Self {
             root: root(data_dir, app.id()),
             app,
-            lock: Mutex::new(()),
+            lock: Arc::default(),
         }
     }
 
@@ -732,12 +760,7 @@ impl AppAccounts {
     }
 
     fn load(&self) -> Result<Registry, String> {
-        match fs::read(self.root.join("registry.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|_| "Couldn't read the saved App accounts.".to_string()),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Registry::new()),
-            Err(_) => Err("Couldn't read the saved App accounts.".to_string()),
-        }
+        load(&self.root)
     }
 
     fn save(&self, registry: &Registry) -> Result<(), String> {

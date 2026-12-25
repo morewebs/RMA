@@ -1,5 +1,5 @@
 use super::{Supervisor, SupervisorError, backend_resolution, lock_recovering, outlive_the_caller};
-use crate::app_accounts::apps::{self, Custody, Login};
+use crate::app_accounts::apps::{self, AccountApp, Custody, Login};
 use crate::app_accounts::keys::AccountKey;
 use crate::app_accounts::program::Program;
 use crate::app_accounts::{AppAccountView, AppAccounts};
@@ -94,9 +94,17 @@ impl Supervisor {
         Ok(())
     }
 
+    /// How the App runs on added accounts, if RMA or its plugin knows.
+    fn account_app(&self, harness: &str) -> Option<Arc<dyn AccountApp>> {
+        self.registry
+            .read()
+            .expect("registry lock")
+            .account_app(harness)
+    }
+
     /// The App's accounts, when the App can have them here.
     fn accounts_of(&self, harness: &str) -> Result<Arc<AppAccounts>, SupervisorError> {
-        let app = apps::adapter(harness).ok_or_else(|| {
+        let app = self.account_app(harness).ok_or_else(|| {
             SupervisorError::Conflict(
                 "managed accounts are unavailable for this App on this machine".into(),
             )
@@ -168,7 +176,7 @@ impl Supervisor {
         account: Option<&str>,
         error: SupervisorError,
     ) -> SupervisorError {
-        let Some((id, app)) = account.zip(apps::adapter(harness)) else {
+        let Some((id, app)) = account.zip(self.account_app(harness)) else {
             return error;
         };
         let accounts = self.app_accounts.of(app);
@@ -187,7 +195,7 @@ impl Supervisor {
 
     /// The App's own program, for commands about one account.
     fn account_program(&self, harness: &str) -> Option<Program> {
-        Program::of(&self.backend(harness)?)
+        self.backend(harness).as_ref().map(Program::of)
     }
 
     /// Held while an account is signed out, so no sign-in starts under it.
@@ -210,7 +218,7 @@ impl Supervisor {
         harness: &str,
         id: Option<&str>,
     ) -> Result<(), SupervisorError> {
-        let Some((id, app)) = id.zip(apps::adapter(harness)) else {
+        let Some((id, app)) = id.zip(self.account_app(harness)) else {
             return Ok(());
         };
         let accounts = self.app_accounts.of(app);
@@ -235,7 +243,7 @@ impl Supervisor {
     /// Why a chat may not go on with the account it runs on, if it may not.
     pub(super) async fn account_lost(&self, session: &openremote_core::Session) -> Option<String> {
         let id = session.app_account_id.as_deref()?;
-        let accounts = self.app_accounts.of(apps::adapter(&session.harness)?);
+        let accounts = self.app_accounts.of(self.account_app(&session.harness)?);
         if accounts.resolve(id).is_ok() {
             return None;
         }
@@ -274,7 +282,14 @@ impl Supervisor {
 
     /// Finishes the sign-outs an earlier run could not.
     pub(crate) async fn finish_account_sign_outs(&self) {
-        for accounts in self.app_accounts.saved() {
+        let plugins = self
+            .registry
+            .read()
+            .expect("registry lock")
+            .plugin_account_apps();
+        let mut stores = self.app_accounts.saved();
+        stores.extend(plugins.into_iter().map(|app| self.app_accounts.of(app)));
+        for accounts in stores {
             for id in accounts.sign_outs_due() {
                 let gate = self.account_gate(&id);
                 let _change = gate.lock().await;
@@ -594,7 +609,7 @@ impl Supervisor {
     async fn stop_account_chats(&self, id: &str) {
         let why = |session: &openremote_core::Session| {
             session.app_account_id.as_deref().filter(|own| *own == id)?;
-            let accounts = self.app_accounts.of(apps::adapter(&session.harness)?);
+            let accounts = self.app_accounts.of(self.account_app(&session.harness)?);
             accounts.resolve(id).err()
         };
         for session in self.sessions().into_iter().filter(|session| {

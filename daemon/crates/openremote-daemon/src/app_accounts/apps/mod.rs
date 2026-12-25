@@ -12,6 +12,7 @@ use openremote_harness::AccountLaunch;
 
 use super::keys::AccountKey;
 use super::program::Program;
+use crate::plugins::HarnessSpec;
 
 mod agy;
 mod codex;
@@ -21,6 +22,7 @@ mod freehand;
 mod grok;
 mod opencode;
 mod pi;
+mod plugin;
 mod provider_env;
 
 /// Where an account's login is made and kept.
@@ -119,6 +121,10 @@ pub(crate) trait AccountApp: Send + Sync {
     fn identity_checked(&self) -> bool {
         true
     }
+    /// Whether an update of its plugin can change how it runs while RMA does.
+    fn may_change(&self) -> bool {
+        false
+    }
     /// Whether every added account has its own model list.
     fn reports_models(&self) -> bool {
         false
@@ -146,7 +152,14 @@ const APPS: &[&str] = &[
     fixture::KEY,
 ];
 
-/// Only an ID known here ever becomes a folder name.
+/// The App a plugin adds, when its manifest says how it runs on accounts. Its
+/// ID is a plain name (`plugins::valid_name`), so it can be a folder's.
+pub(crate) fn of_plugin(spec: &HarnessSpec) -> Option<Arc<dyn AccountApp>> {
+    Some(Arc::new(plugin::PluginApp::new(spec)?))
+}
+
+/// The adapter of an App that RMA itself knows. Only an ID known here, or one
+/// [`of_plugin`] takes, ever becomes a folder name.
 pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     match app_id {
         "codex" => Some(Arc::new(codex::Codex)),
@@ -190,7 +203,7 @@ fn warn(errors: Vec<String>) {
     }
 }
 
-/// Every App that can have accounts.
+/// Every App that can have accounts, but for those of plugins.
 pub(crate) fn all() -> impl Iterator<Item = Arc<dyn AccountApp>> {
     APPS.iter().filter_map(|id| adapter(id))
 }

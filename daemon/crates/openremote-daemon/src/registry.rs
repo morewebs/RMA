@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use openremote_core::Harness;
 use openremote_core::model::PermissionWord;
@@ -541,6 +542,17 @@ struct RegistryEntry {
     backend: Option<Backend>,
 }
 
+impl RegistryEntry {
+    /// How the App runs on added accounts. A plugin's own manifest says so.
+    fn account_app(&self) -> Option<Arc<dyn AccountApp>> {
+        match &self.backend {
+            Some(Backend::Plugin(plugin)) => apps::of_plugin(&plugin.spec),
+            _ if self.harness.plugin.is_some() => None,
+            _ => apps::adapter(&self.harness.id),
+        }
+    }
+}
+
 pub struct HarnessRegistry {
     entries: Vec<RegistryEntry>,
     /// The overrides this registry was probed with - an install re-probes
@@ -1043,7 +1055,8 @@ impl HarnessRegistry {
         for index in 0..self.entries.len() {
             let entry = &self.entries[index];
             let harness = &entry.harness;
-            let described = apps::adapter(&harness.id)
+            let described = entry
+                .account_app()
                 .filter(|_| harness.available && !added_by_hand(entry))
                 .map(|app| {
                     let reason = self.no_accounts(app.as_ref(), harness);
@@ -1081,6 +1094,23 @@ impl HarnessRegistry {
                 .entries
                 .iter()
                 .all(|e| !e.harness.available || e.harness.version.is_some())
+    }
+
+    /// How the App runs on added accounts, if RMA or its plugin knows.
+    pub(crate) fn account_app(&self, id: &str) -> Option<Arc<dyn AccountApp>> {
+        match self.entries.iter().find(|entry| entry.harness.id == id) {
+            Some(entry) => entry.account_app(),
+            None => apps::adapter(id),
+        }
+    }
+
+    /// The plugins' Apps here that can have accounts.
+    pub(crate) fn plugin_account_apps(&self) -> Vec<Arc<dyn AccountApp>> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.harness.plugin.is_some())
+            .filter_map(RegistryEntry::account_app)
+            .collect()
     }
 
     /// Whether the App can have added accounts here, or the reason to give.
@@ -1760,6 +1790,64 @@ mod tests {
         };
         assert_eq!(answer("kilo"), (true, true));
         assert_eq!(answer("my-agent"), (false, false));
+    }
+
+    #[test]
+    fn a_plugins_row_has_the_accounts_its_manifest_declares() {
+        use crate::plugins::{HarnessTraits, PluginAccounts, PluginSignIn};
+
+        // Also under an ID that RMA knows: the manifest is what counts.
+        for id in ["toy", "grok"] {
+            for declared in [true, false] {
+                let command = |word: &str| vec![word.to_owned()];
+                let accounts = declared.then(|| PluginAccounts {
+                    home_env: "TOY_HOME".into(),
+                    remove_env: Vec::new(),
+                    login: command("login"),
+                    status: command("status"),
+                    logout: command("logout"),
+                    sign_in: PluginSignIn::Paste,
+                    identity: false,
+                });
+                let mut registry = HarnessRegistry::found(id, Some("1.0.0"));
+                let entry = &mut registry.entries[0];
+                entry.harness.plugin = Some("toy@local".into());
+                entry.backend = Some(Backend::Plugin(Box::new(PluginBackend {
+                    spec: HarnessSpec {
+                        id: id.into(),
+                        name: "Toy".into(),
+                        plugin: "toy@local".into(),
+                        dir: PathBuf::new(),
+                        driver: PathBuf::new(),
+                        args: Vec::new(),
+                        models: None,
+                        default_model: None,
+                        models_captured_at: None,
+                        settings_live: false,
+                        traits: HarnessTraits {
+                            accounts,
+                            ..HarnessTraits::default()
+                        },
+                        enabled: true,
+                        icon: None,
+                        problem: None,
+                    },
+                })));
+                let mut registry = registry.offered_for_test();
+                assert_eq!(registry.account_app(id).is_some(), declared);
+                let known = registry.plugin_account_apps().len();
+                assert_eq!(known, usize::from(declared));
+                let row = registry.harnesses().remove(0).app_accounts;
+                assert_eq!(row.is_some(), declared);
+                if let Some(row) = row {
+                    assert!(row.supported && !row.identity_checked);
+                    let said = serde_json::to_value(row).unwrap();
+                    assert_eq!(said["sign_in"], "paste");
+                }
+                registry.mark_unavailable(id);
+                assert!(registry.account_app(id).is_none());
+            }
+        }
     }
 
     #[test]

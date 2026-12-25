@@ -2,6 +2,7 @@
 //! is signed in, and to sign out.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -26,6 +27,12 @@ pub(crate) enum Program {
         resolution: Resolution,
         env: BTreeMap<String, String>,
     },
+    /// A plugin's driver, started in the plugin's folder like for a chat.
+    Plugin {
+        driver: PathBuf,
+        args: Vec<String>,
+        dir: PathBuf,
+    },
 }
 
 /// What a command said. It may name the person, so it is never logged.
@@ -35,9 +42,8 @@ pub(crate) struct Answer {
 }
 
 impl Program {
-    /// `None` for a plugin's App, which RMA has no program of.
-    pub fn of(backend: &Backend) -> Option<Self> {
-        Some(match backend {
+    pub fn of(backend: &Backend) -> Self {
+        match backend {
             Backend::Claude(found)
             | Backend::Codex(found)
             | Backend::Grok(found)
@@ -49,12 +55,16 @@ impl Program {
                 resolution: app.resolution.clone(),
                 env: app.config.env.clone(),
             },
-            Backend::Plugin(_) => return None,
-        })
+            Backend::Plugin(plugin) => Self::Plugin {
+                driver: plugin.spec.driver.clone(),
+                args: plugin.spec.args.clone(),
+                dir: plugin.spec.dir.clone(),
+            },
+        }
     }
 
-    /// `args` on the account and on nothing else, started in its own folder:
-    /// a project's settings could name another credential.
+    /// `args` on the account and on nothing else, never started in a project:
+    /// its settings could name another credential.
     pub fn command(&self, launch: &AccountLaunch, args: &[String]) -> Result<Command, String> {
         let mut command = match self {
             Self::Freehand(target) => target
@@ -79,8 +89,19 @@ impl Program {
                 launch.apply(&mut command);
                 command
             }
+            Self::Plugin {
+                driver,
+                args: own,
+                dir,
+            } => {
+                let mut command = Command::new(driver);
+                command.args(own).args(&launch.args).args(args);
+                command.current_dir(dir);
+                launch.apply(&mut command);
+                command
+            }
         };
-        if launch.home.is_dir() {
+        if launch.home.is_dir() && !matches!(self, Self::Plugin { .. }) {
             command.current_dir(&launch.home);
         }
         #[cfg(windows)]
@@ -134,7 +155,7 @@ async fn read(mut pipe: impl AsyncRead + Unpin) -> String {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     fn launch(home: &Path) -> AccountLaunch {
         AccountLaunch {
@@ -206,6 +227,25 @@ mod tests {
         let shared = shared.split(':').collect::<Vec<_>>();
         assert!(shared.contains(&"APP_HOME/p"), "a path is translated");
         assert!(shared.contains(&"APP_MODE"));
+    }
+
+    #[test]
+    fn a_plugins_driver_runs_in_the_plugins_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let program = Program::Plugin {
+            driver: "driver".into(),
+            args: vec!["--quiet".into()],
+            dir: "plugin".into(),
+        };
+        let command = program
+            .command(&launch(home.path()), &["login".into()])
+            .unwrap();
+        assert_eq!(words(&command), ["--quiet", "--first", "login"]);
+        assert_eq!(variable(&command, "APP_KEY"), Some(None));
+        assert_eq!(
+            command.as_std().get_current_dir(),
+            Some(Path::new("plugin"))
+        );
     }
 
     #[tokio::test]

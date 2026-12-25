@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use common::*;
 use openremote_core::PluginPower;
 use openremote_core::model::PermissionWord;
-use openremote_daemon::plugins::{HarnessSpec, HarnessTraits};
+use openremote_daemon::plugins::{HarnessSpec, HarnessTraits, PluginAccounts, PluginSignIn};
 use serde_json::{Value, json};
 
 /// The driver fixture, built once per test process - the same rescue the
@@ -1366,6 +1366,145 @@ async fn second_prompt_status(traits: HarnessTraits, tag: &str) -> u16 {
     )
     .await;
     second.status
+}
+
+/// Signs the account in and answers how it ended: `(ok, text)`.
+async fn signed_in(daemon: &TestDaemon, account: &str, request: &str) -> (bool, String) {
+    let started = call(
+        daemon,
+        "POST",
+        &format!("{account}/signin"),
+        Some(json!({ "request_id": request })),
+    )
+    .await;
+    assert_eq!(started.status, 200, "{}", started.raw);
+    let run = started.body["run_id"].as_str().expect("a run");
+    let path = format!("{account}/signin/{run}");
+    for _ in 0..600 {
+        let view = call(daemon, "GET", &path, None).await;
+        let done = &view.body["done"];
+        if let Some(ok) = done["ok"].as_bool() {
+            return (ok, done["text"].as_str().unwrap_or_default().to_string());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the sign-in never ended");
+}
+
+/// A driver whose manifest declares `accounts` signs each one in in a folder
+/// of its own, and a chat on it never runs on another login.
+#[tokio::test]
+async fn a_plugin_harness_runs_chats_on_the_accounts_its_manifest_declares() {
+    let folder = tempfile::tempdir().expect("plugin folder");
+    let next = folder.path().join("next-login");
+    let command = |word: &str| vec![word.to_string()];
+    let harness = HarnessSpec {
+        args: command("echo-account"),
+        traits: HarnessTraits {
+            accounts: Some(PluginAccounts {
+                home_env: "FIXTURE_ACCOUNT_HOME".into(),
+                // One that `cargo test` sets for this process.
+                remove_env: command("CARGO_PKG_NAME"),
+                login: command("account-login"),
+                status: command("account-status"),
+                logout: command("account-logout"),
+                sign_in: PluginSignIn::Page,
+                identity: true,
+            }),
+            ..HarnessTraits::default()
+        },
+        ..spec(folder.path())
+    };
+    let daemon = start_daemon_with_plugins(&[], &[harness]).await;
+    let capabilities = call(&daemon, "GET", "/capabilities", None).await;
+    let rows = capabilities.body["harnesses"]
+        .as_array()
+        .expect("harnesses");
+    let row = rows.iter().find(|row| row["id"] == "fixture-harness");
+    let described = &row.expect("the plugin harness")["app_accounts"];
+    assert_eq!(described["supported"], true, "{described}");
+    assert_eq!(described["sign_in"], "page", "{described}");
+
+    let accounts = "/harnesses/fixture-harness/accounts";
+    let body = json!({ "request_id": "pa-create", "label": "Work" });
+    let created = call(&daemon, "POST", accounts, Some(body)).await;
+    let id = created.body["result"]["id"].as_str().expect("an account");
+    let account = format!("{accounts}/{id}");
+    let login = daemon
+        .data_dir()
+        .join("app-accounts/fixture-harness/homes")
+        .join(id)
+        .join("login.json");
+
+    let workspace = tempfile::tempdir().expect("workspace");
+    let chat = |request: &str| {
+        Some(json!({
+            "request_id": request,
+            "harness": "fixture-harness",
+            "app_account_id": id,
+            "workspace": workspace.path(),
+        }))
+    };
+    let refused = call(&daemon, "POST", "/sessions/with-app-account", chat("pa-0")).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+
+    // Nobody signed in: the command fails.
+    assert!(!signed_in(&daemon, &account, "pa-in-0").await.0);
+    std::fs::write(&next, "someone").unwrap();
+    let (ok, text) = signed_in(&daemon, &account, "pa-in-1").await;
+    assert!(ok, "{text}");
+    assert!(login.is_file(), "the login is in the account's own folder");
+
+    let started = call(&daemon, "POST", "/sessions/with-app-account", chat("pa-1")).await;
+    assert_eq!(started.status, 201, "{}", started.raw);
+    let session = started.body["id"].as_str().expect("a session");
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{session}/prompts"),
+        Some(json!({"request_id": "pa-prompt", "text": "who are you"})),
+    )
+    .await;
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{session}/events"),
+        &["message.added", "turn.completed"],
+    )
+    .await;
+    let reply = events
+        .iter()
+        .filter(|(_, payload)| payload["message"]["role"] == "assistant")
+        .find_map(|(_, payload)| payload["message"]["text"].as_str())
+        .expect("an assistant message");
+    assert_eq!(
+        reply,
+        r#"fixture account: {"who":"someone"} removed:true"#,
+        "{}",
+        dump(&events)
+    );
+
+    // Someone else signs in to the same account: it is signed out, and its
+    // chats stop.
+    std::fs::write(&next, "another").unwrap();
+    let (ok, text) = signed_in(&daemon, &account, "pa-in-2").await;
+    assert!(!ok && text.contains("a different account"), "{text}");
+    assert!(!login.exists(), "the driver's logout ran");
+    let refused = call(&daemon, "POST", "/sessions/with-app-account", chat("pa-2")).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+
+    std::fs::write(&next, "someone").unwrap();
+    let (ok, text) = signed_in(&daemon, &account, "pa-in-3").await;
+    assert!(ok, "{text}");
+    let gone = call(
+        &daemon,
+        "POST",
+        &format!("{account}/remove"),
+        Some(json!({ "request_id": "pa-remove" })),
+    )
+    .await;
+    assert_eq!(gone.status, 200, "{}", gone.raw);
+    assert!(gone.body["result"]["warning"].is_null(), "{}", gone.raw);
+    assert!(!login.exists(), "deleting an account signs it out");
 }
 
 /// The manifest decides the prompt gate: by default a second message waits

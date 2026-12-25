@@ -22,6 +22,12 @@
 //! `reuses-ask` argument closes an ask and opens a new one under the same
 //! reference, and its answer names the reference and the choice it got.
 //!
+//! `account-login`, `account-status` and `account-logout` are the commands of a
+//! manifest's `accounts`: they keep `login.json` in the folder that
+//! `FIXTURE_ACCOUNT_HOME` names. The login is of whoever the file `next-login`
+//! in the plugin folder names. The `echo-account` argument makes a turn's
+//! reply name the account the chat runs on.
+//!
 //! `--plugin-rpc` makes it a process plugin's program instead: OpenRemote's
 //! plugin protocol (JSON-RPC lines) with two agent tools - `echo`, which
 //! names what it was handed, and `ask`, which asks OpenRemote for its chats
@@ -40,6 +46,9 @@ fn main() {
     if args.iter().any(|argument| argument == "--plugin-rpc") {
         plugin_rpc();
         return;
+    }
+    if let Some(command) = args.last().and_then(|word| word.strip_prefix("account-")) {
+        std::process::exit(i32::from(!account(command)));
     }
     if args.iter().any(|argument| argument == "--probe") {
         // A probe is one line and an exit: no chat, no account reached.
@@ -73,6 +82,7 @@ fn main() {
     }
     let hold = args.iter().any(|argument| argument == "--hold");
     let echo_spawn = args.iter().any(|argument| argument == "echo-spawn");
+    let echo_account = args.iter().any(|argument| argument == "echo-account");
     let mut spawned = serde_json::Value::Null;
     let refuse_settings = args.iter().any(|argument| argument == "--refuse-settings");
 
@@ -132,6 +142,29 @@ fn main() {
                     serde_json::json!({
                         "type": "text",
                         "text": format!("fixture spawn: mcp=[{}] allowed={allowed}", ids.join(","))
+                    }),
+                );
+                emit(
+                    &mut stdout,
+                    serde_json::json!({
+                        "type": "turn_completed",
+                        "subtype": "finished",
+                        "coarse": "completed",
+                        "is_error": false
+                    }),
+                );
+            }
+            "prompt" if echo_account => {
+                let who = account_login().and_then(|login| std::fs::read_to_string(login).ok());
+                let removed = std::env::var_os("CARGO_PKG_NAME").is_none();
+                emit(
+                    &mut stdout,
+                    serde_json::json!({
+                        "type": "text",
+                        "text": format!(
+                            "fixture account: {} removed:{removed}",
+                            who.as_deref().unwrap_or("none")
+                        )
                     }),
                 );
                 emit(
@@ -402,6 +435,41 @@ fn main() {
             "shutdown" => break,
             other => eprintln!("fixture-driver: unknown command '{other}'"),
         }
+    }
+}
+
+/// The login of the account this process was started on, if it was.
+fn account_login() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("FIXTURE_ACCOUNT_HOME")?;
+    Some(std::path::Path::new(&home).join("login.json"))
+}
+
+/// One of the manifest's account commands. Answers whether it worked.
+fn account(command: &str) -> bool {
+    let Some(login) = account_login() else {
+        return false;
+    };
+    match command {
+        "login" => {
+            println!("Open https://example.invalid/sign-in to sign in.");
+            std::fs::read_to_string("next-login").is_ok_and(|who| {
+                let who = serde_json::json!({ "who": who.trim() });
+                std::fs::write(login, who.to_string()).is_ok()
+            })
+        }
+        "status" => {
+            let who = std::fs::read_to_string(login)
+                .ok()
+                .and_then(|login| serde_json::from_str::<serde_json::Value>(&login).ok());
+            let answer = serde_json::json!({
+                "signed_in": who.is_some(),
+                "identity": who.map(|who| who["who"].clone())
+            });
+            println!("{answer}");
+            true
+        }
+        "logout" => std::fs::remove_file(&login).is_ok() || !login.exists(),
+        _ => false,
     }
 }
 
