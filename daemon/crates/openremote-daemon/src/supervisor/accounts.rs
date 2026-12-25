@@ -777,7 +777,7 @@ impl Supervisor {
                 .account_program(&app)
                 .ok_or_else(|| format!("{name} is unavailable on this machine."))
                 .and_then(|program| {
-                    let launch = accounts.app().launch(&place, None)?;
+                    let launch = accounts.app().sign_in_launch(&place)?;
                     let command = program.command(&launch, &args)?;
                     crate::signin::spawn_account_login(&name, command, opens_own_page, pastes_code)
                         .map(|started| (program, started))

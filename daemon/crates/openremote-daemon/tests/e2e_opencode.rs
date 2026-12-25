@@ -472,6 +472,37 @@ async fn opencode_interrupts_and_resumes() {
     );
 }
 
+/// A chat whose session OpenCode no longer has would go on empty.
+#[tokio::test]
+async fn a_chat_that_is_gone_from_opencode_is_not_started_over() {
+    let (daemon, ws) = opencode_daemon(None).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/stop"),
+        Some(json!({"request_id": "gone-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.body["status"], "stopped", "raw: {}", stopped.raw);
+    std::fs::write(ws.path().join("fixture-scenario"), "gone").unwrap();
+    let resumed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/resume"),
+        Some(json!({"request_id": "gone-resume"})),
+    )
+    .await;
+    assert_ne!(resumed.status, 200, "raw: {}", resumed.raw);
+    assert!(
+        resumed
+            .raw
+            .contains("This chat isn't in OpenCode's history on this machine."),
+        "raw: {}",
+        resumed.raw
+    );
+}
+
 #[tokio::test]
 async fn a_failed_step_ends_the_turn_with_opencodes_own_error() {
     // A provider failure: step.failed is the only boundary - no

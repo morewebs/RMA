@@ -1719,7 +1719,6 @@ mod tests {
         };
         for backend in [
             Backend::Claude(gone.clone()),
-            Backend::Opencode(gone.clone()),
             Backend::Agy(gone.clone()),
             Backend::Acp(Box::new(acp)),
         ] {
@@ -1778,6 +1777,10 @@ mod tests {
         assert!(row("pi", "0.99.0").0.app_accounts.unwrap().supported);
         let pi = row("pi", "0.98.9").0.app_accounts.unwrap();
         assert!(pi.reason.unwrap().contains("Update Pi Agent"));
+
+        assert!(row("opencode", "2.0.20").0.app_accounts.unwrap().supported);
+        let old = row("opencode", "1.4.0").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update OpenCode"));
 
         // Codex answers for itself, not by its version.
         let (codex, answer) = row("codex", "9.9.9");

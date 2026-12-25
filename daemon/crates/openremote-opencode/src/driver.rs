@@ -60,7 +60,6 @@ impl Driver {
         resolution: &Resolution,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
-        opts.refuse_account()?;
         let program = match resolution {
             Resolution::Executable(path) => path.clone(),
             Resolution::NodeScript { node, script } => {
@@ -634,6 +633,7 @@ async fn spawn_serve(
     apply_config_content(&mut command, &opts)?;
     let password = Uuid::new_v4().to_string();
     command
+        .args(opts.account.iter().flat_map(|account| &account.args))
         .args(["serve", "--port", "0", "--hostname", "127.0.0.1"])
         .env("OPENCODE_SERVER_PASSWORD", &password)
         .current_dir(&opts.cwd)
@@ -647,6 +647,9 @@ async fn spawn_serve(
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
+    if let Some(account) = &opts.account {
+        account.apply(&mut command);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| DriverError::Spawn(format!("opencode: {e}")))?;
@@ -698,6 +701,17 @@ async fn spawn_serve(
     tokio::spawn(drain_stderr(BufReader::new(stderr), tx.clone()));
 
     let client = crate::http::HttpClient::new(port, &password);
+    if let Some(resume) = &opts.resume {
+        // Asked to create a session it does not have, OpenCode starts an
+        // empty one under the same id, and the chat has forgotten everything.
+        let path = wire.path(&format!("/session/{resume}"));
+        client.get(&path).await.map_err(|error| match error {
+            DriverError::NotFound(_) => DriverError::Harness(
+                "This chat isn't in OpenCode's history on this machine.".into(),
+            ),
+            other => other,
+        })?;
+    }
     // Create (or resume) the session; the id is OpenCode's own. A pinned
     // model takes `{"id", "providerID"}` (verified live against the
     // installed opencode's own 400s - `modelID` is its old shape).

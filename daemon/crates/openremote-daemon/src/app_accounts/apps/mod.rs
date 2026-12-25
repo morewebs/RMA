@@ -17,11 +17,11 @@ mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod grok;
+mod opencode;
 mod pi;
 mod provider_env;
 
 /// Where an account's login is made and kept.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Custody {
     /// The App signs in to a temporary folder, and the checked login is saved.
@@ -29,11 +29,12 @@ pub(crate) enum Custody {
     /// The App signs in to the account's own folder, and nothing is moved.
     InPlace,
     /// RMA keeps a key and hands it to the App.
+    // No App takes one yet.
+    #[allow(dead_code)]
     Key,
 }
 
 /// Who an account's login belongs to.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Identity {
     Known(String),
@@ -45,7 +46,6 @@ pub(crate) enum Identity {
 }
 
 /// What an App answers about the account it is run on.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     SignedIn(Identity),
@@ -55,7 +55,6 @@ pub(crate) enum Status {
 /// An App's own command at work. An error means it gave no answer.
 pub(crate) type Asked<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) enum Login {
     /// Codex's own methods (`CodexSignInMethod`).
@@ -70,6 +69,8 @@ pub(crate) enum Login {
     },
     /// RMA's own ChatGPT exchange for Pi.
     PiChatGpt,
+    // No App takes one yet.
+    #[allow(dead_code)]
     Key(KeyForm),
 }
 
@@ -92,6 +93,11 @@ pub(crate) trait AccountApp: Send + Sync {
     /// How the App starts on `home`. A sign-in asks with its own folder and
     /// no key.
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String>;
+    /// How the App's login command starts on `home`, when a chat starts in
+    /// another way.
+    fn sign_in_launch(&self, home: &Path) -> Result<AccountLaunch, String> {
+        self.launch(home, None)
+    }
     /// Files the login is made of, relative to the home. They are what a
     /// staged sign-in saves, and what disconnecting erases.
     fn credential_files(&self) -> &[&str];
@@ -123,12 +129,13 @@ pub(crate) trait AccountApp: Send + Sync {
 
 /// The Apps with an adapter.
 #[cfg(not(test))]
-const APPS: &[&str] = &["codex", "grok", "pi"];
+const APPS: &[&str] = &["codex", "grok", "pi", "opencode"];
 #[cfg(test)]
 const APPS: &[&str] = &[
     "codex",
     "grok",
     "pi",
+    "opencode",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -141,6 +148,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "codex" => Some(Arc::new(codex::Codex)),
         "grok" => Some(Arc::new(grok::Grok)),
         "pi" => Some(Arc::new(pi::Pi)),
+        "opencode" => Some(Arc::new(opencode::OpenCode)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]

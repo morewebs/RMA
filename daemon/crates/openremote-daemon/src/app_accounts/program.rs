@@ -1,7 +1,5 @@
 //! An App's own program, run for one added account: to sign in, to ask who
 //! is signed in, and to sign out.
-// No App asks its program about an account yet. Their adapters will.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::process::Stdio;
@@ -34,7 +32,6 @@ pub(crate) enum Program {
 pub(crate) struct Answer {
     pub ok: bool,
     pub stdout: String,
-    pub stderr: String,
 }
 
 impl Program {
@@ -114,14 +111,13 @@ impl Program {
             tokio::join!(child.wait(), read(stdout), read(stderr))
         })
         .await;
-        let Ok((status, stdout, stderr)) = finished else {
+        let Ok((status, stdout, _)) = finished else {
             kill_tree(&mut child).await;
             return Err("The App took too long to answer.".into());
         };
         Ok(Answer {
             ok: status.is_ok_and(|status| status.success()),
             stdout,
-            stderr,
         })
     }
 }
@@ -224,7 +220,7 @@ mod tests {
         let answer = program.run(&launch, &["--version"], limit).await.unwrap();
         assert!(answer.ok && answer.stdout.contains("cargo"));
         let refused = program.run(&launch, &["--no-such-flag"], limit).await;
-        assert!(refused.is_ok_and(|answer| !answer.ok && !answer.stderr.is_empty()));
+        assert!(refused.is_ok_and(|answer| !answer.ok));
         let late = program.run(&launch, &["--version"], Duration::ZERO).await;
         assert!(late.is_err());
     }
