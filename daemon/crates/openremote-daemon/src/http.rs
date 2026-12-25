@@ -1691,9 +1691,19 @@ async fn update_app_account(
             return app_account_mutation(&app, body.request_id, || result);
         }
     }
+    if body.disconnect {
+        if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+            return receipt_response(&receipt);
+        }
+        let result = app
+            .supervisor
+            .disconnect_app_account(&id, &account, body.label.as_deref())
+            .await;
+        return app_account_mutation(&app, body.request_id, || result);
+    }
     app_account_mutation(&app, body.request_id, || {
         app.supervisor
-            .update_app_account(&id, &account, body.label.as_deref(), body.disconnect)
+            .rename_app_account(&id, &account, body.label.as_deref())
     })
 }
 

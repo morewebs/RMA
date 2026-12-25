@@ -405,6 +405,41 @@ async fn deleting_an_account_stops_its_chat_and_keeps_it_readable() {
     request(&daemon, "GET", &format!("/sessions/{chat}"), None).await;
 }
 
+#[tokio::test]
+async fn disconnecting_an_account_stops_its_chat_and_says_why() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    let root = daemon.data_dir().join("app-accounts").join("codex");
+    let work = add_account(&daemon, &root, "Work", false).await;
+    let body = json!({
+        "request_id": "start",
+        "harness": "codex",
+        "workspace": workspace.path(),
+        "app_account_id": work,
+    });
+    let started = request(&daemon, "POST", "/sessions/with-app-account", Some(body)).await;
+    let chat = started["id"].as_str().unwrap().to_owned();
+    until_status(&daemon, &chat, &["idle"]).await;
+
+    let account = format!("{ACCOUNTS}/{work}");
+    for _ in 0..2 {
+        let body = json!({ "request_id": "disconnect", "disconnect": true });
+        let gone = request(&daemon, "PATCH", &account, Some(body)).await;
+        assert_eq!(gone["result"]["status"], "disconnected", "{gone}");
+    }
+    until_status(&daemon, &chat, &["stopped"]).await;
+    assert!(!root.join("homes").join(&work).join("auth.json").exists());
+    let resume = json!({ "request_id": "resume" });
+    let path = format!("/sessions/{chat}/resume");
+    let refused = call(&daemon, "POST", &path, Some(resume)).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
+    assert!(
+        refused.raw.contains("Reconnect the Codex account"),
+        "{}",
+        refused.raw
+    );
+}
+
 /// Starts a device sign-in on a saved account: its path, and the folder the
 /// provider writes to.
 async fn reconnect(daemon: &TestDaemon, root: &Path, id: &str) -> (String, PathBuf) {

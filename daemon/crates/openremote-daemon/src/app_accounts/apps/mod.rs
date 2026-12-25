@@ -1,7 +1,9 @@
 //! What each App needs to run on several accounts. The store, the sign-in
 //! runner and the console are the same for all of them.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 
 pub(crate) use openremote_core::model::AccountKeyForm as KeyForm;
@@ -9,14 +11,11 @@ use openremote_core::model::{AccountSignIn, HarnessAccounts};
 use openremote_harness::AccountLaunch;
 
 use super::keys::AccountKey;
+use super::program::Program;
 
 mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
-
-/// Turns on Apps whose accounts are built but not proven yet: App IDs
-/// separated by commas, or `all`.
-const PREVIEW_ENV: &str = "OPENREMOTE_ACCOUNT_PREVIEW";
 
 /// Where an account's login is made and kept.
 // Codex uses one of each. The other Apps' adapters use the rest.
@@ -38,7 +37,21 @@ pub(crate) enum Identity {
     Known(String),
     /// Signed in, and the App names nobody.
     Unavailable,
+    /// The files don't tell. Only the App's own command does
+    /// ([`AccountApp::status`]), so it must have one.
+    AskApp,
 }
+
+/// What an App answers about the account it is run on.
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    SignedIn(Identity),
+    SignedOut,
+}
+
+/// An App's own command at work. An error means it gave no answer.
+pub(crate) type Asked<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -64,8 +77,10 @@ pub(crate) trait AccountApp: Send + Sync {
     fn name(&self) -> &str;
     fn custody(&self) -> Custody;
     fn login(&self) -> Login;
-    /// Passed a test with two real accounts. False keeps it off unless previewed.
-    fn proven(&self) -> bool;
+    /// What the person should know before signing in to an added account.
+    fn caution(&self) -> Option<&str> {
+        None
+    }
     /// Why this installed version cannot have accounts, if it cannot. `None`
     /// is a version nobody has asked for yet.
     fn unsupported(&self, version: Option<&str>) -> Option<String>;
@@ -78,8 +93,18 @@ pub(crate) trait AccountApp: Send + Sync {
     /// Files the login is made of, relative to the home. They are what a
     /// staged sign-in saves, and what disconnecting erases.
     fn credential_files(&self) -> &[&str];
-    /// Who is signed in at `home`. An error means nobody is.
+    /// Who is signed in at `home`, by its files. An error means nobody is.
     fn identity(&self, home: &Path) -> Result<Identity, String>;
+    /// Asks the App itself who is signed in at `home`. `None` for an App
+    /// whose files say it all. A "signed out" is asked again before it counts.
+    fn status<'a>(&'a self, _home: &'a Path, _program: &'a Program) -> Option<Asked<'a, Status>> {
+        None
+    }
+    /// Signs `home` out with the App's own command, before anything there is
+    /// erased. `None` for an App that is signed out by erasing its login.
+    fn sign_out<'a>(&'a self, _home: &'a Path, _program: &'a Program) -> Option<Asked<'a, ()>> {
+        None
+    }
     /// Whether a reconnect can be checked to be the same account.
     fn identity_checked(&self) -> bool {
         true
@@ -95,7 +120,16 @@ pub(crate) trait AccountApp: Send + Sync {
 }
 
 /// The Apps with an adapter.
+#[cfg(not(test))]
 const APPS: &[&str] = &["codex"];
+#[cfg(test)]
+const APPS: &[&str] = &[
+    "codex",
+    fixture::STAGED,
+    fixture::IN_PLACE,
+    fixture::ASKED,
+    fixture::KEY,
+];
 
 /// Only an ID known here ever becomes a folder name.
 pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
@@ -108,23 +142,28 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     }
 }
 
-/// Every App whose accounts this machine offers.
-pub(crate) fn offered() -> impl Iterator<Item = Arc<dyn AccountApp>> {
-    APPS.iter()
-        .filter_map(|id| adapter(id))
-        .filter(|app| is_offered(app.as_ref()))
+/// Every App that can have accounts.
+pub(crate) fn all() -> impl Iterator<Item = Arc<dyn AccountApp>> {
+    APPS.iter().filter_map(|id| adapter(id))
 }
 
-/// Whether this machine offers the App's accounts at all.
-pub(crate) fn is_offered(app: &dyn AccountApp) -> bool {
-    app.proven() || std::env::var(PREVIEW_ENV).is_ok_and(|previewed| names(&previewed, app.id()))
-}
-
-fn names(previewed: &str, app_id: &str) -> bool {
-    previewed
-        .split(',')
-        .map(str::trim)
-        .any(|name| name == "all" || name == app_id)
+/// How the console signs an account in, and the key it asks for.
+fn sign_in(login: Login) -> (AccountSignIn, Option<KeyForm>) {
+    match login {
+        Login::Codex => (AccountSignIn::Codex, None),
+        Login::Command {
+            opens_own_page: true,
+            ..
+        } => (AccountSignIn::OwnPage, None),
+        // Pi's page returns to a port that may be taken, or be on another
+        // machine than the browser. Its address is pasted then.
+        Login::Command {
+            pastes_code: true, ..
+        }
+        | Login::PiChatGpt => (AccountSignIn::Paste, None),
+        Login::Command { .. } => (AccountSignIn::Page, None),
+        Login::Key(form) => (AccountSignIn::Key, Some(form)),
+    }
 }
 
 /// What the console is told about an App's accounts. `reason` says why this
@@ -134,21 +173,10 @@ pub(crate) fn describe(
     supported: bool,
     reason: Option<String>,
 ) -> HarnessAccounts {
-    let (sign_in, key) = match app.login() {
-        Login::Codex => (AccountSignIn::Codex, None),
-        Login::Command {
-            opens_own_page: true,
-            ..
-        } => (AccountSignIn::OwnPage, None),
-        Login::Command {
-            pastes_code: true, ..
-        } => (AccountSignIn::Paste, None),
-        Login::Command { .. } | Login::PiChatGpt => (AccountSignIn::Page, None),
-        Login::Key(form) => (AccountSignIn::Key, Some(form)),
-    };
+    let (sign_in, key) = sign_in(app.login());
     HarnessAccounts {
         supported,
-        preview: !app.proven(),
+        caution: app.caution().map(str::to_owned),
         reason,
         sign_in,
         key,
@@ -163,16 +191,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_app_is_previewed_by_name_or_with_all_the_others() {
-        assert!(names("grok, pi", "pi"));
-        assert!(names("all", "pi"));
-        assert!(!names("", "pi"));
-        assert!(!names("pilot,grok", "pi"));
+    fn a_console_is_told_when_something_may_have_to_be_pasted() {
+        let command = |opens_own_page, pastes_code| Login::Command {
+            args: Vec::new(),
+            opens_own_page,
+            pastes_code,
+        };
+        for (login, said) in [
+            (Login::PiChatGpt, AccountSignIn::Paste),
+            (command(false, true), AccountSignIn::Paste),
+            (command(false, false), AccountSignIn::Page),
+            (command(true, false), AccountSignIn::OwnPage),
+        ] {
+            assert_eq!(sign_in(login).0, said);
+        }
     }
 
     #[test]
     fn only_a_known_app_has_accounts() {
-        assert!(adapter("codex").is_some_and(|app| app.proven()));
+        assert!(adapter("codex").is_some());
+        assert_eq!(all().count(), APPS.len());
         for unknown in ["", "..", "codex/../claude", "CODEX", "my-acp-app"] {
             assert!(adapter(unknown).is_none(), "{unknown}");
         }

@@ -95,7 +95,7 @@ sessions.
 | `POST /harnesses/{id}/signin/stop` | Machine | abandon that login | stop a local Codex browser sign-in |
 | `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
-| `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename or disconnect a managed account | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
+| `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename a managed account, or disconnect it, which signs it out and stops the chats running on it | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
 | `POST /harnesses/{id}/accounts/order` | Machine | put the managed accounts it can see in a new order | see, move or confirm the existence of a local-only ChatGPT plan account |
 | `POST /harnesses/{id}/accounts/{account}/remove` | Machine | delete a managed account and erase its saved sign-in on this machine, stopping the chats running on it | delete its chats or transcripts, a ChatGPT plan account, or the App's own sign-in |
 | `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization, or another App's own login command, in a separate configuration | start a local Codex browser or ChatGPT plan sign-in, add a key (`PUT /harnesses/{id}/accounts/{account}/key` is not a peer route), complete provider approval, or reconnect to a different provider identity |

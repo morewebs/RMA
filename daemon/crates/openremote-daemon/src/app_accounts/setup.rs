@@ -1,9 +1,7 @@
 //! Brings the person's own setup into an account's home: folders as links,
 //! files as copies. The App may write in its home, and what it wrote stays.
-// Codex shares nothing yet. The other Apps' adapters use all of this.
-#![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -15,6 +13,8 @@ use crate::plugin_runtime::scope::is_link;
 
 /// What the files copied into a home looked like when they were copied.
 const COPIED: &str = ".rma-setup.json";
+/// Setup files are small. A larger one in a shared folder is something else.
+const MAX_SHARED_BYTES: u64 = 1024 * 1024;
 
 /// `name` under `home`, when no folder on the way there is a link. `name` is
 /// relative, with forward slashes.
@@ -58,13 +58,7 @@ pub(crate) fn link_dir(from: &Path, home: &Path, name: &str) -> Result<(), Strin
         if same(&to, from) == Some(true) {
             return Ok(());
         }
-        // Only the link goes, never what it leads to.
-        let removed = if cfg!(windows) {
-            fs::remove_dir(&to).or_else(|_| fs::remove_file(&to))
-        } else {
-            fs::remove_file(&to)
-        };
-        removed.map_err(|error| failed(name, &error))?;
+        unlink(&to).map_err(|error| failed(name, &error))?;
     } else if to.symlink_metadata().is_ok() {
         return Ok(());
     }
@@ -73,6 +67,58 @@ pub(crate) fn link_dir(from: &Path, home: &Path, name: &str) -> Result<(), Strin
     }
     let from = std::path::absolute(from).map_err(|error| failed(name, &error))?;
     make_link(&from, &to).map_err(|error| failed(name, &error))
+}
+
+/// Only the link goes, never what it leads to.
+fn unlink(link: &Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        fs::remove_dir(link).or_else(|_| fs::remove_file(link))
+    } else {
+        fs::remove_file(link)
+    }
+}
+
+/// Brings what is in the folder `from` into the folder `name` of the
+/// account's home, for an App that keeps things of its own there: folders as
+/// links, files as copies. Hidden ones are the App's. What is gone from
+/// `from` goes from the account too.
+pub(crate) fn share_dir(from: &Path, home: &Path, name: &str) -> Result<(), String> {
+    let to = home.join(name);
+    if is_link(&to) || (!from.is_dir() && !to.is_dir()) {
+        return Ok(());
+    }
+    let named = |path: &Path| {
+        let name = path.file_name()?.to_str()?;
+        (!name.starts_with('.')).then(|| name.to_owned())
+    };
+    // What the account has first, so that what is gone is noticed.
+    let there = fs::read_dir(&to).into_iter().flatten().flatten();
+    let mut names = there
+        .filter(|entry| is_link(&entry.path()) && !entry.path().exists())
+        .filter_map(|entry| named(&entry.path()))
+        .collect::<BTreeSet<_>>();
+    let copied = copies(home);
+    names.extend(
+        copied
+            .keys()
+            .filter_map(|copy| copy.strip_prefix(name)?.strip_prefix('/'))
+            .map(str::to_owned),
+    );
+    let theirs = fs::read_dir(from).into_iter().flatten().flatten();
+    names.extend(theirs.filter_map(|entry| named(&entry.path())));
+    for child in names {
+        let source = from.join(&child);
+        let child = format!("{name}/{child}");
+        let size = fs::metadata(&source).map(|meta| (meta.is_file(), meta.len()));
+        match size {
+            Ok((true, size)) if size > MAX_SHARED_BYTES => {}
+            Ok((true, _)) => copy_file(&source, home, &child)?,
+            Ok((false, _)) => link_dir(&source, home, &child)?,
+            Err(_) if copied.contains_key(&child) => copy_file(&source, home, &child)?,
+            Err(_) => link_dir(&source, home, &child)?,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -98,20 +144,38 @@ fn make_link(from: &Path, to: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("Windows could not make the link"))
 }
 
+fn copies(home: &Path) -> BTreeMap<String, String> {
+    fs::read(home.join(COPIED))
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_copies(home: &Path, name: &str, copied: &BTreeMap<String, String>) -> Result<(), String> {
+    let copied = serde_json::to_vec(copied).map_err(|error| error.to_string())?;
+    write_private(&home.join(COPIED), &copied).map_err(|error| failed(name, &error))
+}
+
 /// Copies the file `from` to `name` in the account's home, and again whenever
-/// it changes. A file the App wrote or changed there stays, and a `from` that
-/// is not there is skipped.
+/// it changes. A file the App wrote or changed there stays. Without a `from`
+/// there is no copy.
 pub(crate) fn copy_file(from: &Path, home: &Path, name: &str) -> Result<(), String> {
+    let mut copied = copies(home);
     let bytes = match fs::read(from) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let Some(before) = copied.remove(name) else {
+                return Ok(());
+            };
+            let to = place(home, name)?;
+            if !is_link(&to) && fs::read(&to).is_ok_and(|now| digest(&now) == before) {
+                fs::remove_file(&to).map_err(|error| failed(name, &error))?;
+            }
+            return save_copies(home, name, &copied);
+        }
         Err(error) => return Err(failed(name, &error)),
     };
     let to = place(home, name)?;
-    let mut copied: BTreeMap<String, String> = fs::read(home.join(COPIED))
-        .ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_default();
     let wanted = digest(&bytes);
     if let Ok(there) = to.symlink_metadata() {
         if !there.is_file() {
@@ -124,11 +188,10 @@ pub(crate) fn copy_file(from: &Path, home: &Path, name: &str) -> Result<(), Stri
     }
     write_private(&to, &bytes).map_err(|error| failed(name, &error))?;
     copied.insert(name.into(), wanted);
-    let copied = serde_json::to_vec(&copied).map_err(|error| error.to_string())?;
-    write_private(&home.join(COPIED), &copied).map_err(|error| failed(name, &error))
+    save_copies(home, name, &copied)
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -190,6 +253,41 @@ mod tests {
         fs::write(home.join("trust"), "the App's").unwrap();
         copy_file(&from, &home, "trust").unwrap();
         assert_eq!(read(&home.join("trust")), "the App's");
+    }
+
+    #[test]
+    fn a_shared_folder_keeps_what_the_app_has_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, skills) = (dir.path().join("home"), dir.path().join("skills"));
+        fs::create_dir(&home).unwrap();
+        share_dir(&skills, &home, "skills").unwrap();
+        assert!(!home.join("skills").exists());
+
+        for name in ["one", "own", ".system"] {
+            fs::create_dir_all(skills.join(name)).unwrap();
+            fs::write(skills.join(name).join("text"), "theirs").unwrap();
+        }
+        fs::write(skills.join("note"), "theirs").unwrap();
+        fs::write(skills.join("changed"), "theirs").unwrap();
+        fs::create_dir_all(home.join("skills").join("own")).unwrap();
+        fs::write(home.join("skills").join("own").join("text"), "app").unwrap();
+        for _ in 0..2 {
+            share_dir(&skills, &home, "skills").unwrap();
+            let read = |name: &str| read(&home.join("skills").join(name).join("text"));
+            assert_eq!((read("one"), read("own")), ("theirs".into(), "app".into()));
+            assert!(!home.join("skills").join(".system").exists());
+        }
+        assert_eq!(read(&home.join("skills").join("note")), "theirs");
+
+        fs::write(home.join("skills").join("changed"), "app").unwrap();
+        fs::remove_dir_all(skills.join("one")).unwrap();
+        fs::remove_file(skills.join("note")).unwrap();
+        fs::remove_file(skills.join("changed")).unwrap();
+        share_dir(&skills, &home, "skills").unwrap();
+        assert!(!is_link(&home.join("skills").join("one")));
+        assert!(!home.join("skills").join("note").exists());
+        assert_eq!(read(&home.join("skills").join("changed")), "app");
+        assert!(home.join("skills").join("own").exists());
     }
 
     #[test]

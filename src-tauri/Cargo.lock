@@ -3399,6 +3399,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+ "toml",
  "tower",
  "tower-http",
  "uuid",

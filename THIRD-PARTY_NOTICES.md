@@ -201,6 +201,7 @@ Compiled into the daemon, which ships as the Windows sidecar, the Android librar
 - serde_core 1.0.229 - MIT OR Apache-2.0
 - serde_json 1.0.151 - MIT OR Apache-2.0
 - serde_path_to_error 0.1.20 - MIT OR Apache-2.0
+- serde_spanned 1.1.1 - MIT OR Apache-2.0
 - serde_urlencoded 0.7.1 - MIT/Apache-2.0
 - sha1 0.10.7 - MIT OR Apache-2.0
 - sha2 0.10.9 - MIT OR Apache-2.0
@@ -218,6 +219,10 @@ Compiled into the daemon, which ships as the Windows sidecar, the Android librar
 - tokio 1.53.1 - MIT
 - tokio-rustls 0.26.6 - MIT OR Apache-2.0
 - tokio-tungstenite 0.29.0 - MIT
+- toml 1.1.6+spec-1.1.0 - MIT OR Apache-2.0
+- toml_datetime 1.1.1+spec-1.1.0 - MIT OR Apache-2.0
+- toml_parser 1.1.3+spec-1.1.0 - MIT OR Apache-2.0
+- toml_writer 1.1.2+spec-1.1.0 - MIT OR Apache-2.0
 - tower 0.5.3 - MIT
 - tower-http 0.6.11 - MIT
 - tower-layer 0.3.3 - MIT
@@ -238,6 +243,7 @@ Compiled into the daemon, which ships as the Windows sidecar, the Android librar
 - webpki-roots 1.0.9 - CDLA-Permissive-2.0
 - windows-link 0.2.1 - MIT OR Apache-2.0
 - windows-sys 0.61.2 - MIT OR Apache-2.0
+- winnow 1.0.4 - MIT
 - xattr 1.6.1 - MIT OR Apache-2.0 (the Linux daemon and the Android library; the
   Windows build has no extended attributes to read)
 - zerocopy 0.8.61 - BSD-2-Clause OR Apache-2.0 OR MIT
@@ -336,7 +342,6 @@ Compiled into the desktop shell and the Android shell (not the standalone daemon
 - selectors 0.38.0 - MPL-2.0
 - serde-untagged 0.1.9 - MIT OR Apache-2.0
 - serde_derive_internals 0.29.1 - MIT OR Apache-2.0
-- serde_spanned 1.1.1 - MIT OR Apache-2.0
 - serde_with 3.24.0 - MIT OR Apache-2.0
 - serialize-to-javascript 0.1.2 - MIT OR Apache-2.0
 - servo_arc 0.4.3 - MIT OR Apache-2.0
@@ -357,10 +362,6 @@ Compiled into the desktop shell and the Android shell (not the standalone daemon
 - time-core 0.1.9 - MIT OR Apache-2.0
 - tinystr 0.8.4 - Unicode-3.0
 - tokio-util 0.7.19 - MIT
-- toml 1.1.6+spec-1.1.0 - MIT OR Apache-2.0
-- toml_datetime 1.1.1+spec-1.1.0 - MIT OR Apache-2.0
-- toml_parser 1.1.3+spec-1.1.0 - MIT OR Apache-2.0
-- toml_writer 1.1.2+spec-1.1.0 - MIT OR Apache-2.0
 - typeid 1.0.3 - MIT OR Apache-2.0
 - url 2.5.8 - MIT OR Apache-2.0
 - urlpattern 0.6.0 - MIT
@@ -369,7 +370,6 @@ Compiled into the desktop shell and the Android shell (not the standalone daemon
 - web-time 1.1.0 - MIT OR Apache-2.0
 - web_atoms 0.2.6 - MIT OR Apache-2.0
 - winapi-util 0.1.11 - Unlicense OR MIT
-- winnow 1.0.4 - MIT
 - writeable 0.6.4 - Unicode-3.0
 - wry 0.57.0 - Apache-2.0 OR MIT
 - yoke 0.8.3 - Unicode-3.0

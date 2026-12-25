@@ -1733,3 +1733,28 @@ async fn a_copied_chat_keeps_an_account_this_machine_had() {
         assert_eq!(copy.app_account_id.as_ref(), Some(&account));
     }
 }
+
+/// Accounts that can't be read right now are not another machine's: the copy
+/// is refused, and never goes on with the existing sign-in.
+#[tokio::test]
+async fn a_chat_is_not_copied_while_its_accounts_cannot_be_read() {
+    let supervisor = supervisor();
+    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
+    let account = supervisor.app_accounts.of(codex).create("Work").unwrap().id;
+    let data = supervisor.with_store(|store| store.dir().to_path_buf());
+    std::fs::write(data.join("app-accounts/codex/registry.json"), "damaged").unwrap();
+    let mut chat = session(SessionStatus::Stopped);
+    chat.harness = "codex".into();
+    chat.app_account_id = Some(account);
+    let id = chat.id;
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session: chat }])
+        .unwrap();
+    let refused = supervisor.fork_chat_before_message(&id, "m1", true);
+    let why = refused.err().expect("the copy is refused").to_string();
+    assert!(
+        why.contains("Couldn't read the saved App accounts"),
+        "{why}"
+    );
+    assert_eq!(supervisor.sessions().len(), 1);
+}

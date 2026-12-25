@@ -298,6 +298,7 @@ pub struct Supervisor {
     /// Whether a ChatGPT plan may be used through the gateway. Unset is no.
     sharing: std::sync::OnceLock<Arc<crate::models::sharing::Sharing>>,
     pub(crate) account_mutations: StdMutex<()>,
+    account_gates: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     installing: StdMutex<HashSet<String>>,
     updating: StdMutex<HashSet<String>>,
     app_updates: StdMutex<crate::app_updates::AppUpdateCache>,
@@ -629,6 +630,7 @@ impl Supervisor {
             claude_usage: AsyncMutex::new(None),
             app_signins: StdMutex::new(HashMap::new()),
             account_mutations: StdMutex::new(()),
+            account_gates: Default::default(),
             installing: StdMutex::new(HashSet::new()),
             updating: StdMutex::new(HashSet::new()),
             app_updates: StdMutex::new(crate::app_updates::AppUpdateCache::default()),
@@ -2934,7 +2936,12 @@ impl Supervisor {
             tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
         };
         let tool_hook = opts.tool_hook.is_some();
-        match backend.spawn(opts).await {
+        let account = current.app_account_id.as_deref();
+        let spawned = match self.confirm_account(harness, account).await {
+            Ok(()) => backend.spawn(opts).await.map_err(SupervisorError::from),
+            Err(lost) => Err(lost),
+        };
+        match spawned {
             Ok((mut driver, rx)) => {
                 let mut sessions = self.sessions.lock().await;
                 // Under the map's lock: a stop that finds no entry and then
@@ -2957,6 +2964,9 @@ impl Supervisor {
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
+                    // The account can have gone before the chat was in the
+                    // list. It says so itself, stopped.
+                    let _ = self.leave_lost_account(&id).await;
                 }
             }
             Err(e) => {
@@ -4432,6 +4442,8 @@ impl Supervisor {
         let notes = self.rerun_plugin_commands(&session.harness).await;
         let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
         self.app_needed(&session.harness).await?;
+        self.confirm_account(&session.harness, session.app_account_id.as_deref())
+            .await?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let (driver, rx) = match backend.spawn(opts).await {
@@ -4467,6 +4479,7 @@ impl Supervisor {
         );
         self.emit_all(id, events)?;
         self.spawn_pump(*id, generation, rx);
+        self.leave_lost_account(id).await?;
         self.session(id)
     }
 
@@ -4559,6 +4572,12 @@ impl Supervisor {
         } else {
             self.plan_lease(session.app_account_id.as_deref()).await?
         };
+        // An added account that is signed out takes no more turns.
+        if !busy && plan.is_none() {
+            if let Some(why) = self.account_lost(&session).await {
+                return Err(SupervisorError::Conflict(why));
+            }
+        }
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
@@ -6343,10 +6362,19 @@ impl Supervisor {
         before_message_id: &str,
         exclusive: bool,
     ) -> Result<openremote_core::store::ForkedSession, SupervisorError> {
+        // Settled before there is a copy: accounts that can't be read right
+        // now fail the fork instead of taking the account off it.
+        let source = self.session(id)?;
+        let known = match source.app_account_id.as_deref() {
+            Some(account) => self.knows_account(&source.harness, account)?,
+            None => true,
+        };
         let mut forked = self
             .with_store(|s| s.fork_chat_before_message(id, before_message_id, exclusive))
             .map_err(store_error)?;
-        self.drop_unknown_account(&mut forked.session)?;
+        if !known {
+            self.drop_account(&mut forked.session)?;
+        }
         if let Ok(events) = self.with_store(|s| s.events_after(&forked.session.id, None)) {
             for event in &events {
                 if let Ok(raw) = serde_json::to_string(event) {
@@ -6360,14 +6388,7 @@ impl Supervisor {
     /// A copied chat may name an account of the machine the original runs on.
     /// This one cannot run it, so the copy goes on without it and says so. A
     /// deleted account stays named: the chat then stops and says why.
-    fn drop_unknown_account(&self, session: &mut Session) -> Result<(), SupervisorError> {
-        let unknown = session
-            .app_account_id
-            .as_deref()
-            .is_some_and(|account| !self.knows_account(&session.harness, account));
-        if !unknown {
-            return Ok(());
-        }
+    fn drop_account(&self, session: &mut Session) -> Result<(), SupervisorError> {
         session.app_account_id = None;
         let events = vec![
             EventPayload::SessionUpdated {

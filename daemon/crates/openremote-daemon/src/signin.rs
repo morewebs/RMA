@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use openremote_core::fsx::{create_private_dir, write_private};
-use openremote_harness::{AccountLaunch, Resolution};
+use openremote_harness::Resolution;
 use sha2::{Digest as _, Sha256};
 
 const PI_AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -107,6 +107,9 @@ pub struct SignInView {
     /// Until then, a printed link waits for the better page to arrive.
     #[serde(skip)]
     page_due: Option<Instant>,
+    /// An account's run that is over. What its App still says is dropped.
+    #[serde(skip)]
+    closed: bool,
     /// Set when the run settled: `(ok, the CLI's own closing words)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<SignInDone>,
@@ -234,6 +237,7 @@ impl SignInRun {
         let mut state = self.state.lock().expect("signin state lock");
         state.lines.clear();
         state.page = None;
+        state.closed = true;
         state.running = false;
         state.done = Some(match result {
             Ok(()) => SignInDone {
@@ -550,6 +554,9 @@ impl PageCatcher {
                 .and_then(|text| sign_in_page(&text));
             {
                 let mut state = run.state.lock().expect("signin state lock");
+                if state.closed {
+                    return;
+                }
                 if page.is_some() || !state.running {
                     state.page = page;
                     return;
@@ -601,32 +608,18 @@ pub async fn spawn_login(
     Ok((run, child))
 }
 
-/// Runs an App's own login command on one added account: started like the
-/// account's chats, so it can only write the login where they read it.
+/// Runs an App's own login command on one added account. `command` is made
+/// like the account's chats (`Program::command`), so it can only write the
+/// login where they read it.
 pub fn spawn_account_login(
     name: &str,
-    resolution: &Resolution,
-    launch: &AccountLaunch,
-    args: &[String],
+    mut command: tokio::process::Command,
     opens_own_page: bool,
     pastes_code: bool,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
-    let mut command = match resolution {
-        Resolution::Executable(path) => tokio::process::Command::new(path),
-        Resolution::NodeScript { node, script } => {
-            let mut command = tokio::process::Command::new(node);
-            command.arg(script);
-            command
-        }
-        Resolution::Unavailable => {
-            return Err(format!("{name} is not installed on this machine."));
-        }
-    };
-    command.args(&launch.args).args(args).kill_on_drop(true);
     let catcher = (!opens_own_page)
         .then(|| PageCatcher::install(&mut command))
         .flatten();
-    launch.apply(&mut command);
     // The page caught returns by itself, so it is the better one to show.
     let page_wait = (catcher.is_some() && pastes_code).then_some(PAGE_WAIT);
     let (run, child) = spawn_piped_command(command, page_wait)
@@ -690,8 +683,9 @@ fn spawn_piped_command(
                 }
                 let mut state = run.state.lock().expect("signin state lock");
                 // The transcript is bounded - a login that chatters
-                // cannot grow the daemon's memory.
-                if state.lines.len() < 200 {
+                // cannot grow the daemon's memory. An account's ends with
+                // its run, and the pipe is still read to its end.
+                if !state.closed && state.lines.len() < 200 {
                     if state.page_due.is_none() && clean.contains("https://") {
                         state.page_due = page_wait.map(|wait| Instant::now() + wait);
                     }
@@ -946,16 +940,21 @@ where
         tokio::pin!(deadline);
 
         let result: Result<(), String> = 'wait: loop {
-            tokio::select! {
+            // A code to exchange. A stop or the deadline ends that too, so a
+            // sign-in given up at the last moment saves nothing.
+            let (code, issued_client) = tokio::select! {
+                biased;
                 _ = run_task.stopped() => {
                     break 'wait Err("stopped".to_string());
                 }
                 _ = &mut deadline => {
                     break 'wait Err("login timed out after ten minutes".to_string());
                 }
-                maybe_cb = cb_rx.recv() => {
-                    match maybe_cb {
-                        Some(Ok(cb)) => {
+                // Without a server of its own nothing ever arrives here, and
+                // the pasted line below must still get its turn.
+                Some(returned) = cb_rx.recv() => {
+                    match returned {
+                        Ok(cb) => {
                             if cb.state.as_deref() != Some(state_token.as_str()) {
                                 let mut s = run_task.state.lock().expect("signin state lock");
                                 if s.lines.len() < 200 {
@@ -964,19 +963,12 @@ where
                                 continue;
                             }
                             let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
-                            match exchange_pi_token(&token_url, &cb.code, &verifier, &redirect_uri, &issued_client).await {
-                                Ok(entry) => break 'wait save_pi_openai_auth(&agent_dir, entry),
-                                Err(err) => break 'wait Err(err),
-                            }
+                            (cb.code, issued_client)
                         }
-                        Some(Err(err)) => break 'wait Err(err),
-                        None => {}
+                        Err(err) => break 'wait Err(err),
                     }
                 }
-                maybe_line = stdin_rx.recv() => {
-                    let Some(line) = maybe_line else {
-                        continue;
-                    };
+                Some(line) = stdin_rx.recv() => {
                     match parse_redirect_input(&line) {
                         Ok(cb) => {
                             if let Some(given_state) = cb.state.as_deref() {
@@ -989,20 +981,27 @@ where
                                 }
                             }
                             let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
-                            match exchange_pi_token(&token_url, &cb.code, &verifier, &redirect_uri, &issued_client).await {
-                                Ok(entry) => break 'wait save_pi_openai_auth(&agent_dir, entry),
-                                Err(err) => break 'wait Err(err),
-                            }
+                            (cb.code, issued_client)
                         }
                         Err(msg) => {
                             let mut s = run_task.state.lock().expect("signin state lock");
                             if s.lines.len() < 200 {
                                 s.lines.push(msg);
                             }
+                            continue;
                         }
                     }
                 }
-            }
+            };
+            let exchange =
+                exchange_pi_token(&token_url, &code, &verifier, &redirect_uri, &issued_client);
+            let result = tokio::select! {
+                biased;
+                _ = run_task.stopped() => Err("stopped".to_string()),
+                _ = &mut deadline => Err("login timed out after ten minutes".to_string()),
+                entry = exchange => entry,
+            };
+            break 'wait result.and_then(|entry| save_pi_openai_auth(&agent_dir, entry));
         };
 
         if let Some(tx) = callback_server {
@@ -1708,6 +1707,70 @@ mod tests {
         let done = run.view().done.expect("done");
         assert!(!done.ok);
         assert_eq!(done.text, "stopped");
+    }
+
+    #[tokio::test]
+    async fn pi_chatgpt_oauth_cancelled_during_the_exchange_saves_nothing() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let (asked_tx, mut asked) = tokio::sync::mpsc::channel::<()>(1);
+        let token_router = axum::Router::new().route(
+            "/oauth/token",
+            axum::routing::post(move || {
+                let asked_tx = asked_tx.clone();
+                async move {
+                    let _ = asked_tx.send(()).await;
+                    std::future::pending::<()>().await;
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, token_router).await;
+        });
+        let run = spawn_pi_chatgpt_login_with(
+            "https://auth.example.test/authorize",
+            &format!("http://{mock_addr}/oauth/token"),
+            "127.0.0.1:0".parse().unwrap(),
+            dir.path().to_path_buf(),
+            Duration::from_secs(20),
+            || async {},
+        )
+        .await
+        .expect("spawn");
+        run.feed("http://127.0.0.1:1455/auth/callback?code=made-up")
+            .expect("feed");
+        asked.recv().await.expect("the exchange began");
+        run.stop();
+        for _ in 0..100 {
+            if !run.view().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(run.view().done.expect("done").text, "stopped");
+        assert!(!dir.path().join("auth.json").exists());
+    }
+
+    /// An App's last words can still be in the pipe when it is gone.
+    #[tokio::test]
+    async fn a_finished_account_sign_in_stays_silent() {
+        let mut command = tokio::process::Command::new(env!("CARGO"));
+        command.arg("--version");
+        let (run, mut child) = spawn_piped_command(command, None).unwrap();
+        run.finish_account("Fixture", Ok(()));
+        child.wait().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(run.view().lines.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let catcher = PageCatcher {
+            dir: dir.path().join("caught"),
+        };
+        std::fs::create_dir(&catcher.dir).unwrap();
+        std::fs::write(catcher.file(), "https://example.test/late").unwrap();
+        catcher.watch(run.clone()).await;
+        assert!(run.view().page.is_none());
     }
 
     #[test]

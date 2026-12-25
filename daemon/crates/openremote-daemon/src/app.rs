@@ -744,6 +744,8 @@ impl App {
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);
         app.supervisor.start_app_checks(found);
+        let supervisor = Arc::clone(&app.supervisor);
+        tokio::spawn(async move { supervisor.finish_account_sign_outs().await });
         app
     }
 

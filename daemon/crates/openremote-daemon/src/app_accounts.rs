@@ -18,13 +18,19 @@ use uuid::Uuid;
 pub(crate) mod apps;
 pub(crate) mod keys;
 mod plan;
+pub(crate) mod program;
 pub(crate) mod setup;
-use apps::{AccountApp, Custody, Identity};
+use apps::{AccountApp, Custody, Identity, Status};
 use keys::AccountKey;
 pub(crate) use plan::PlanLease;
+use program::Program;
 
 const MAX_AUTH_BYTES: u64 = 128 * 1024;
 const STALE_SIGN_IN_AGE: Duration = Duration::from_secs(60 * 60);
+/// An App can say "signed out" for a moment while it renews its login.
+const ASK_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
+/// However long an App takes to sign out, the account is erased after this.
+const SIGN_OUT_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AppAccountView {
@@ -49,6 +55,10 @@ struct AccountRecord {
     /// listed and readable, and can say which account they need.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+    /// The account's own folder may still hold a login that the App has to
+    /// sign out. Kept until it did, a restart included.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sign_out_due: bool,
 }
 
 impl AccountRecord {
@@ -57,6 +67,13 @@ impl AccountRecord {
             self.provider_identity = Some(identity);
         }
         self.connected = true;
+        self.sign_out_due = false;
+    }
+
+    /// Nothing runs on the account from here on.
+    fn disconnect(&mut self, custody: Custody) {
+        self.connected = false;
+        self.sign_out_due = custody == Custody::InPlace;
     }
 }
 
@@ -86,10 +103,16 @@ impl Stores {
             data_dir: data_dir.to_path_buf(),
             open: Mutex::default(),
         };
-        for app in apps::offered().filter(|app| any(data_dir, app.id())) {
-            stores.of(app);
-        }
+        stores.saved();
         stores
+    }
+
+    /// The Apps that have saved accounts here.
+    pub fn saved(&self) -> Vec<Arc<AppAccounts>> {
+        apps::all()
+            .filter(|app| any(&self.data_dir, app.id()))
+            .map(|app| self.of(app))
+            .collect()
     }
 
     pub fn of(&self, app: Arc<dyn AccountApp>) -> Arc<AppAccounts> {
@@ -99,16 +122,17 @@ impl Stores {
             .clone()
     }
 
-    /// Whether this machine ever had the account, deleted ones included.
-    pub fn has(&self, app_id: &str, id: &str) -> bool {
-        apps::adapter(app_id).is_some_and(|app| any(&self.data_dir, app_id) && self.of(app).has(id))
+    /// Whether this machine ever had the account, deleted ones included. An
+    /// error means its accounts could not be read, so nobody can say.
+    pub fn has(&self, app_id: &str, id: &str) -> Result<bool, String> {
+        apps::adapter(app_id).map_or(Ok(false), |app| self.of(app).has(id))
     }
 }
 
 /// Where the chats of added accounts are kept, by App: its ID, and each
 /// account's home, ID and label.
 pub(crate) fn histories(data_dir: &Path) -> Vec<(String, PathBuf, String, String)> {
-    apps::offered()
+    apps::all()
         .flat_map(|app| {
             let accounts = AppAccounts::at(data_dir, app);
             let app_id = accounts.app.id().to_owned();
@@ -130,6 +154,8 @@ fn same_person(before: Option<&str>, now: &Identity) -> bool {
         (None, _) => true,
         (Some(before), Identity::Known(now)) => before == now,
         (Some(_), Identity::Unavailable) => false,
+        // Settled when the App is asked.
+        (Some(_), Identity::AskApp) => true,
     }
 }
 
@@ -193,8 +219,18 @@ impl AppAccounts {
         format!("The {} account ‘{label}’ was deleted.", self.app.name())
     }
 
-    fn has(&self, id: &str) -> bool {
-        account_id(id).is_ok_and(|id| self.load().is_ok_and(|rows| rows.contains_key(&id)))
+    fn has(&self, id: &str) -> Result<bool, String> {
+        let Ok(id) = account_id(id) else {
+            return Ok(false);
+        };
+        Ok(self.load()?.contains_key(&id))
+    }
+
+    fn reconnect(&self, label: &str) -> String {
+        format!(
+            "Reconnect the {} account ‘{label}’ to continue.",
+            self.app.name()
+        )
     }
 
     pub fn list(&self) -> Result<Vec<AppAccountView>, String> {
@@ -253,7 +289,7 @@ impl AppAccounts {
         let mut registry = self.load()?;
         let row = self.live_mut(&mut registry, id)?;
         row.deleted = true;
-        row.connected = false;
+        row.disconnect(self.app.custody());
         row.position = None;
         let view = AppAccountView {
             id: id.to_string(),
@@ -292,18 +328,106 @@ impl AppAccounts {
     }
 
     // A delete that was cut short, or a provider process that wrote its
-    // credentials back while stopping, must not leave a sign-in behind. Nor
-    // must a sign-in in the account's own folder that never finished.
+    // credentials back while stopping, must not leave a sign-in behind. One
+    // in the account's own folder is signed out first (`sign_outs_due`).
     fn cleanup_leftovers(&self) {
-        let in_place = self.app.custody() == Custody::InPlace;
         for (id, row) in self.load().unwrap_or_default() {
-            if row.deleted || (in_place && !row.connected) {
-                let _ = self.erase_auth(id);
-            }
             if row.deleted {
+                if !row.sign_out_due {
+                    let _ = self.erase_auth(id);
+                }
                 let _ = self.erase_plan_file(id);
             }
         }
+    }
+
+    /// Asks the App who is signed in at `place`. `None` when its files say.
+    pub(crate) async fn ask(
+        &self,
+        place: &Path,
+        program: Option<&Program>,
+    ) -> Option<Result<Status, String>> {
+        let Some(program) = program else {
+            let unknown = self.app.identity(place) == Ok(Identity::AskApp);
+            return unknown.then(|| Err("The App is not available on this machine.".into()));
+        };
+        let answer = self.app.status(place, program)?.await;
+        if answer != Ok(Status::SignedOut) {
+            return Some(answer);
+        }
+        tokio::time::sleep(ASK_AGAIN).await;
+        Some(self.app.status(place, program)?.await)
+    }
+
+    /// Checks with the App, right before a chat starts, that the account is
+    /// still signed in as the same person. If it is not, it is disconnected.
+    pub(crate) async fn confirm(&self, id: &str, program: Option<&Program>) -> Result<(), String> {
+        let home = self.resolve(id)?;
+        let Some(answer) = self.ask(&home, program).await else {
+            return Ok(());
+        };
+        let _lock = self.lock()?;
+        let id = account_id(id)?;
+        let mut registry = self.load()?;
+        let row = self.live_mut(&mut registry, id)?;
+        match answer {
+            Err(_) | Ok(Status::SignedIn(Identity::AskApp)) => Err(format!(
+                "Couldn't check whether the {} account ‘{}’ is signed in. Try again.",
+                self.app.name(),
+                row.label
+            )),
+            Ok(Status::SignedIn(now)) if same_person(row.provider_identity.as_deref(), &now) => {
+                Ok(())
+            }
+            Ok(_) => {
+                row.disconnect(self.app.custody());
+                let refused = self.reconnect(&row.label);
+                self.save(&registry)?;
+                Err(refused)
+            }
+        }
+    }
+
+    /// The accounts whose folder may still hold a login nobody uses.
+    pub(crate) fn sign_outs_due(&self) -> Vec<String> {
+        let rows = self.load().unwrap_or_default().into_iter();
+        rows.filter(|(_, row)| row.sign_out_due)
+            .map(|(id, _)| id.to_string())
+            .collect()
+    }
+
+    /// Has the App sign a disconnected or deleted account out, then erases
+    /// what is left of its login. An error means it could not be done whole.
+    pub(crate) async fn sign_out(&self, id: &str, program: Option<&Program>) -> Result<(), String> {
+        let id = account_id(id)?;
+        let home = self.home(id);
+        if self.load()?.get(&id).is_none_or(|row| row.connected) {
+            return Ok(());
+        }
+        let in_place = self.app.custody() == Custody::InPlace;
+        let signed_out = match program {
+            _ if !home.is_dir() => Ok(()),
+            None if in_place => Err("The App is not available on this machine.".into()),
+            None => Ok(()),
+            Some(program) => match self.app.sign_out(&home, program) {
+                Some(asked) => tokio::time::timeout(SIGN_OUT_LIMIT, asked)
+                    .await
+                    .unwrap_or_else(|_| Err("The App took too long to sign out.".into())),
+                None => Ok(()),
+            },
+        };
+        let _lock = self.lock()?;
+        let mut registry = self.load()?;
+        let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+        if row.connected {
+            return Ok(());
+        }
+        let erased = self.erase_auth(id);
+        if signed_out.is_ok() && erased.is_ok() && row.sign_out_due {
+            row.sign_out_due = false;
+            self.save(&registry)?;
+        }
+        signed_out.and(erased)
     }
 
     pub fn create(&self, label: &str) -> Result<AppAccountView, String> {
@@ -316,6 +440,7 @@ impl AppAccounts {
             connected: false,
             position: None,
             deleted: false,
+            sign_out_due: false,
         };
         let view = self.view(id, &row);
         registry.insert(id, row);
@@ -323,6 +448,8 @@ impl AppAccounts {
         Ok(view)
     }
 
+    /// Renames an account, disconnects it, or both. `sign_out` follows a
+    /// disconnect, when the chats running on it have stopped.
     pub fn update(
         &self,
         id: &str,
@@ -343,14 +470,13 @@ impl AppAccounts {
             row.label = valid_label(label)?;
         }
         if disconnect {
-            row.connected = false;
+            row.disconnect(self.app.custody());
         }
         let view = self.view(id, row);
         self.save(&registry)?;
-        if disconnect {
-            self.erase_auth(id).map_err(
-                |_| "The account was disconnected, but its local credentials could not be cleared.",
-            )?;
+        if disconnect && self.app.custody() != Custody::InPlace {
+            // Gone at once. `sign_out` tries again, and says so if it can't.
+            let _ = self.erase_auth(id);
         }
         Ok(view)
     }
@@ -363,11 +489,7 @@ impl AppAccounts {
             format!("{gone} Its chats stay readable. Start a new chat to continue.")
         })?;
         if !self.is_ready(id, row) {
-            return Err(format!(
-                "Reconnect the {} account ‘{}’ to continue.",
-                self.app.name(),
-                row.label
-            ));
+            return Err(self.reconnect(&row.label));
         }
         Ok(self.home(id))
     }
@@ -381,7 +503,10 @@ impl AppAccounts {
         } else {
             None
         };
-        self.app.prepare(&home)?;
+        // A ChatGPT plan runs in a bare home, which its driver insists on.
+        if !self.is_plan(id) {
+            self.app.prepare(&home)?;
+        }
         self.app.launch(&home, key)
     }
 
@@ -407,7 +532,8 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let run = Uuid::parse_str(run_id).map_err(|_| "Invalid sign-in ID.")?;
-        self.live(&self.load()?, id)?;
+        let mut registry = self.load()?;
+        let row = self.live_mut(&mut registry, id)?;
         if self.plan_exists(id) {
             return Err("Reconnect this account with Continue with ChatGPT.".into());
         }
@@ -416,6 +542,11 @@ impl AppAccounts {
             Custody::InPlace => {
                 let home = self.make_home(id)?;
                 self.app.prepare(&home)?;
+                if !row.connected {
+                    // Until it finishes, whatever it leaves is nobody's.
+                    row.sign_out_due = true;
+                    self.save(&registry)?;
+                }
                 return Ok(home);
             }
             Custody::Key => return Err("Add a key to this account instead.".into()),
@@ -455,6 +586,9 @@ impl AppAccounts {
         create_private_dir(&checked).map_err(|_| failed())?;
         write_login(&checked, &login).ok_or_else(failed)?;
         let identity = self.app.identity(&checked)?;
+        if identity == Identity::AskApp {
+            return Err(failed());
+        }
         if !same_person(row.provider_identity.as_deref(), &identity) {
             return Err(format!(
                 "Sign in with the original {name} account to reconnect. Use Add account for a different sign-in."
@@ -467,15 +601,21 @@ impl AppAccounts {
     }
 
     /// Ends a sign-in that `begin_sign_in` started, whichever way it went.
-    /// Nothing half done is left behind.
+    /// Nothing half done is left behind, except in the account's own folder,
+    /// where `sign_out` follows if one is due. `answer` is what `ask` got.
     pub fn finish_sign_in(
         &self,
         id: &str,
         place: &Path,
         outcome: Result<(), String>,
+        answer: Option<Result<Status, String>>,
     ) -> Result<(), String> {
         if self.app.custody() == Custody::InPlace {
-            return self.finish_in_place(id, outcome);
+            let found = answer.unwrap_or_else(|| match self.app.identity(place) {
+                Ok(identity) => Ok(Status::SignedIn(identity)),
+                Err(_) => Ok(Status::SignedOut),
+            });
+            return self.finish_in_place(id, outcome, found);
         }
         let result = outcome.and_then(|()| self.complete_sign_in(id, place));
         self.discard_sign_in(place);
@@ -484,47 +624,44 @@ impl AppAccounts {
 
     /// The App wrote to the account's own folder, so its login may have
     /// changed even when the sign-in failed or was cancelled.
-    fn finish_in_place(&self, id: &str, outcome: Result<(), String>) -> Result<(), String> {
+    fn finish_in_place(
+        &self,
+        id: &str,
+        outcome: Result<(), String>,
+        found: Result<Status, String>,
+    ) -> Result<(), String> {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let mut registry = self.load()?;
-        let row = match self.live_mut(&mut registry, id) {
-            Ok(row) => row,
-            Err(gone) => {
-                let _ = self.erase_auth(id);
-                return Err(gone);
+        let row = self.live_mut(&mut registry, id)?;
+        let name = self.app.name();
+        let before = row.provider_identity.as_deref();
+        let refused = match (outcome, found) {
+            (_, Ok(Status::SignedIn(now))) if !same_person(before, &now) => {
+                let why = if now == Identity::Unavailable {
+                    format!("{name} didn't say which account signed in")
+                } else {
+                    format!("{name} signed in to a different account")
+                };
+                format!(
+                    "{why}, so this account is disconnected. Sign in with the original account to reconnect. Use Add account for a different sign-in."
+                )
+            }
+            (Err(error), Ok(Status::SignedOut)) => error,
+            // The login that was there, or one `confirm` looks at first.
+            (Err(error), _) => return Err(error),
+            (Ok(()), Ok(Status::SignedOut)) => format!("{name} isn't signed in. Try again."),
+            (Ok(()), Err(_) | Ok(Status::SignedIn(Identity::AskApp))) => {
+                format!("Couldn't check who signed in to {name}. Try again.")
+            }
+            (Ok(()), Ok(Status::SignedIn(now))) => {
+                row.connect(now);
+                return self.save(&registry);
             }
         };
-        let identity = self.app.identity(&self.home(id));
-        if let Ok(now) = &identity {
-            if !same_person(row.provider_identity.as_deref(), now) {
-                row.connected = false;
-                self.save(&registry)?;
-                let _ = self.erase_auth(id);
-                let name = self.app.name();
-                let why = match now {
-                    Identity::Known(_) => format!("{name} signed in to a different account"),
-                    Identity::Unavailable => {
-                        format!("{name} didn't say which account signed in")
-                    }
-                };
-                return Err(format!(
-                    "{why}, so this account is disconnected. Sign in with the original account to reconnect. Use Add account for a different sign-in."
-                ));
-            }
-        }
-        match outcome.and(identity) {
-            Ok(identity) => {
-                row.connect(identity);
-                self.save(&registry)
-            }
-            Err(error) => {
-                if !row.connected {
-                    let _ = self.erase_auth(id);
-                }
-                Err(error)
-            }
-        }
+        row.disconnect(Custody::InPlace);
+        self.save(&registry)?;
+        Err(refused)
     }
 
     pub fn discard_sign_in(&self, stage: &Path) {
@@ -737,7 +874,7 @@ fn write_login(home: &Path, login: &[(&str, Option<Vec<u8>>)]) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::apps::{self, fixture};
-    use super::{AccountKey, AppAccounts, Stores};
+    use super::{AccountKey, AppAccounts, Program, Stores};
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use serde_json::json;
@@ -996,7 +1133,9 @@ mod tests {
         let accounts = open_app(data.path(), fixture::STAGED);
         let id = accounts.create("Work").unwrap().id;
         let place = begin(&accounts, &id);
-        let missing = accounts.finish_sign_in(&id, &place, Ok(())).unwrap_err();
+        let missing = accounts
+            .finish_sign_in(&id, &place, Ok(()), None)
+            .unwrap_err();
         assert_eq!(missing, "Fixture didn't save sign-in credentials.");
         assert!(!place.exists());
 
@@ -1004,7 +1143,7 @@ mod tests {
         fixture::sign_in(&place, Some("one"));
         std::fs::create_dir(place.join("nested")).unwrap();
         std::fs::write(place.join(fixture::EXTRA_FILE), "first").unwrap();
-        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
         let home = accounts.launch(&id).unwrap().home;
         assert!(home.starts_with(data.path().join("app-accounts").join(fixture::STAGED)));
         assert!(home.join("prepared").exists());
@@ -1014,59 +1153,146 @@ mod tests {
         for who in [Some("two"), None] {
             let place = begin(&accounts, &id);
             fixture::sign_in(&place, who);
-            let refused = accounts.finish_sign_in(&id, &place, Ok(())).unwrap_err();
+            let refused = accounts
+                .finish_sign_in(&id, &place, Ok(()), None)
+                .unwrap_err();
             assert!(refused.contains("original Fixture account"), "{refused}");
             assert!(accounts.launch(&id).is_ok());
             assert!(home.join(fixture::EXTRA_FILE).exists());
         }
         let place = begin(&accounts, &id);
         fixture::sign_in(&place, Some("one"));
-        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
         assert!(!home.join(fixture::EXTRA_FILE).exists());
     }
 
-    #[test]
-    fn a_login_in_place_by_someone_else_disconnects_the_account() {
+    fn program() -> Program {
+        Program::Cli(openremote_harness::Resolution::Executable(
+            env!("CARGO").into(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn a_login_in_place_by_someone_else_disconnects_the_account() {
         let data = tempfile::tempdir().unwrap();
         let accounts = open_app(data.path(), fixture::IN_PLACE);
         let id = accounts.create("Work").unwrap().id;
         let home = begin(&accounts, &id);
         let login = home.join(fixture::LOGIN_FILE);
+        let program = program();
 
         // Cancelled, or cut short by a restart: no half login stays.
         fixture::sign_in(&home, Some("one"));
-        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()));
+        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()), None);
         assert_eq!(cancelled.unwrap_err(), "Cancelled.");
-        assert!(!login.exists());
-        fixture::sign_in(&home, Some("one"));
-        let accounts = open_app(data.path(), fixture::IN_PLACE);
-        assert!(!login.exists());
         assert!(accounts.launch(&id).is_err());
+        let accounts = open_app(data.path(), fixture::IN_PLACE);
+        assert!(accounts.launch(&id).is_err());
+        assert_eq!(accounts.sign_outs_due(), [id.clone()]);
+        accounts.sign_out(&id, Some(&program)).await.unwrap();
+        assert!(!login.exists() && accounts.sign_outs_due().is_empty());
 
         begin(&accounts, &id);
         fixture::sign_in(&home, Some("one"));
-        accounts.finish_sign_in(&id, &home, Ok(())).unwrap();
+        accounts.finish_sign_in(&id, &home, Ok(()), None).unwrap();
         // Cancelling a reconnect that changed nothing keeps the account.
         begin(&accounts, &id);
-        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()));
+        let cancelled = accounts.finish_sign_in(&id, &home, Err("Cancelled.".into()), None);
         assert!(cancelled.is_err());
         assert_eq!(accounts.launch(&id).unwrap().home, home);
+        assert!(accounts.sign_outs_due().is_empty());
 
         // Another person's login is there even if RMA stopped right then.
         begin(&accounts, &id);
         fixture::sign_in(&home, Some("two"));
         let accounts = open_app(data.path(), fixture::IN_PLACE);
         assert!(accounts.launch(&id).is_err());
-        let refused = accounts.finish_sign_in(&id, &home, Ok(())).unwrap_err();
+        let refused = accounts
+            .finish_sign_in(&id, &home, Ok(()), None)
+            .unwrap_err();
         assert!(refused.contains("a different account"), "{refused}");
         assert!(refused.contains("is disconnected"), "{refused}");
         assert_eq!(accounts.list().unwrap()[0].status, "disconnected");
+        accounts.sign_out(&id, Some(&program)).await.unwrap();
         assert!(!login.exists());
 
         begin(&accounts, &id);
         fixture::sign_in(&home, Some("one"));
-        accounts.finish_sign_in(&id, &home, Ok(())).unwrap();
+        accounts.finish_sign_in(&id, &home, Ok(()), None).unwrap();
         assert_eq!(accounts.list().unwrap()[0].status, "ready");
+        // A late sign-out never touches an account that is connected again.
+        accounts.sign_out(&id, Some(&program)).await.unwrap();
+        assert!(login.exists());
+    }
+
+    /// Signs in to `ASKED` as `who`, by its own answer.
+    async fn sign_in_asked(accounts: &AppAccounts, id: &str, who: &str) -> Result<(), String> {
+        let home = begin(accounts, id);
+        fixture::sign_in(&home, Some(who));
+        let answer = accounts.ask(&home, Some(&program())).await;
+        accounts.finish_sign_in(id, &home, Ok(()), answer)
+    }
+
+    #[tokio::test]
+    async fn an_app_that_must_be_asked_is_asked_twice_before_it_counts_as_signed_out() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::ASKED);
+        let id = accounts.create("Work").unwrap().id;
+        let program = program();
+        // Its files alone never connect it.
+        let home = begin(&accounts, &id);
+        let unasked = accounts
+            .finish_sign_in(&id, &home, Ok(()), None)
+            .unwrap_err();
+        assert!(unasked.contains("Couldn't check who"), "{unasked}");
+        sign_in_asked(&accounts, &id, "one").await.unwrap();
+        accounts.confirm(&id, Some(&program)).await.unwrap();
+
+        std::fs::write(home.join(fixture::BLINK_FILE), "").unwrap();
+        accounts.confirm(&id, Some(&program)).await.unwrap();
+        // No answer is not "signed out".
+        let unsure = accounts.confirm(&id, None).await.unwrap_err();
+        assert!(unsure.contains("Couldn't check"), "{unsure}");
+        assert!(accounts.launch(&id).is_ok());
+
+        std::fs::remove_file(home.join(fixture::LOGIN_FILE)).unwrap();
+        let gone = accounts.confirm(&id, Some(&program)).await.unwrap_err();
+        assert!(gone.contains("Reconnect the Fixture account"), "{gone}");
+        assert!(accounts.launch(&id).is_err());
+
+        let other = sign_in_asked(&accounts, &id, "two").await.unwrap_err();
+        assert!(other.contains("a different account"), "{other}");
+        sign_in_asked(&accounts, &id, "one").await.unwrap();
+        // Someone else signed in behind RMA's back.
+        fixture::sign_in(&home, Some("two"));
+        assert!(accounts.confirm(&id, Some(&program)).await.is_err());
+        assert!(accounts.launch(&id).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_app_signs_out_before_anything_is_erased() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::ASKED);
+        let id = accounts.create("Work").unwrap().id;
+        for deleted in [false, true] {
+            sign_in_asked(&accounts, &id, "one").await.unwrap();
+            let home = accounts.resolve(&id).unwrap();
+            let _ = std::fs::remove_file(home.join(fixture::SIGNED_OUT_FILE));
+            if deleted {
+                accounts.delete(&id).unwrap();
+            } else {
+                accounts.update(&id, None, true).unwrap();
+            }
+            // Without its program it can't, so it stays due for next time.
+            assert!(accounts.sign_out(&id, None).await.is_err());
+            fixture::sign_in(&home, Some("one"));
+            let accounts = open_app(data.path(), fixture::ASKED);
+            assert_eq!(accounts.sign_outs_due(), [id.clone()]);
+            accounts.sign_out(&id, Some(&program())).await.unwrap();
+            assert!(home.join(fixture::SIGNED_OUT_FILE).exists());
+            assert!(!home.join(fixture::LOGIN_FILE).exists());
+            assert!(accounts.sign_outs_due().is_empty());
+        }
     }
 
     #[test]
@@ -1076,7 +1302,7 @@ mod tests {
         let id = accounts.create("Work").unwrap().id;
         let place = begin(&accounts, &id);
         fixture::sign_in(&place, None);
-        accounts.finish_sign_in(&id, &place, Ok(())).unwrap();
+        accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
         assert!(accounts.launch(&id).is_ok());
     }
 
@@ -1125,19 +1351,22 @@ mod tests {
         let codex = of("codex").create("Work").unwrap().id;
         let other = of(fixture::STAGED).create("Work").unwrap().id;
         assert!(std::sync::Arc::ptr_eq(&of("codex"), &of("codex")));
-        assert!(stores.has("codex", &codex) && stores.has(fixture::STAGED, &other));
-        assert!(!stores.has("codex", &other) && !stores.has("claude", &codex));
+        let has = |app: &str, id: &str| stores.has(app, id).unwrap();
+        assert!(has("codex", &codex) && has(fixture::STAGED, &other));
+        assert!(!has("codex", &other) && !has("claude", &codex));
         assert!(of(fixture::STAGED).launch(&codex).is_err());
         of("codex").delete(&codex).unwrap();
-        assert!(
-            stores.has("codex", &codex),
-            "a deleted account is still known"
-        );
+        assert!(has("codex", &codex), "a deleted account is still known");
         let homes = super::histories(data.path());
-        assert_eq!(homes.len(), 1);
+        let homes = homes.iter().map(|home| (&*home.0, &*home.2));
         assert_eq!(
-            (homes[0].0.as_str(), homes[0].2.as_str()),
-            ("codex", &*codex)
+            homes.collect::<Vec<_>>(),
+            [("codex", &*codex), (fixture::STAGED, &*other)]
         );
+
+        // Accounts that can't be read are not accounts that aren't there.
+        let registry = data.path().join("app-accounts/codex/registry.json");
+        std::fs::write(registry, "damaged").unwrap();
+        assert!(stores.has("codex", &codex).is_err());
     }
 }

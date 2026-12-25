@@ -1036,7 +1036,7 @@ impl HarnessRegistry {
         for index in 0..self.entries.len() {
             let harness = &self.entries[index].harness;
             let described = apps::adapter(&harness.id)
-                .filter(|app| harness.available && apps::is_offered(app.as_ref()))
+                .filter(|_| harness.available)
                 .map(|app| {
                     let reason = self.no_accounts(app.as_ref(), harness);
                     // A Codex nobody asked yet is not promised to a console.
@@ -1083,7 +1083,6 @@ impl HarnessRegistry {
             .iter()
             .map(|entry| &entry.harness)
             .find(|harness| harness.id == app.id() && harness.available)
-            .filter(|_| apps::is_offered(app))
             .ok_or(unavailable)?;
         match self.no_accounts(app, harness) {
             Some(_) if app.id() == "codex" => Err(unavailable.into()),
@@ -1741,7 +1740,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_what_accounts_the_app_can_have_and_an_unproven_app_says_nothing() {
+    fn a_row_says_what_accounts_the_app_can_have() {
         use crate::app_accounts::apps::fixture;
         use openremote_core::model::AccountSignIn;
 
@@ -1754,7 +1753,7 @@ mod tests {
         assert_eq!(answer, Some(Ok(())));
         assert!(!key.app_accounts_supported, "older consoles read this one");
         let accounts = key.app_accounts.unwrap();
-        assert!(accounts.supported && !accounts.preview && !accounts.identity_checked);
+        assert!(accounts.supported && !accounts.identity_checked);
         assert_eq!(accounts.sign_in, AccountSignIn::Key);
         assert_eq!(accounts.key.unwrap().label, "Fixture key");
 
@@ -1763,12 +1762,16 @@ mod tests {
         assert_eq!(accounts["supported"], false);
         assert_eq!(accounts["reason"], "Update Fixture to 2 or later.");
         assert_eq!(accounts["sign_in"], "paste");
+        assert!(accounts["caution"].is_null() && accounts.get("preview").is_none());
         assert!(accounts["key"].is_null());
         assert!(answer.unwrap().unwrap_err().starts_with("Update Fixture"));
 
-        let (unproven, answer) = row(fixture::UNPROVEN, "2.0.0");
-        assert!(unproven.app_accounts.is_none());
-        assert!(answer.unwrap().unwrap_err().contains("unavailable"));
+        let warned = row(fixture::ASKED, "2.0.0").0.app_accounts.unwrap();
+        assert!(warned.supported);
+        assert_eq!(
+            warned.caution.as_deref(),
+            Some("This may sign you out elsewhere.")
+        );
         assert!(row("grok", "2.0.0").0.app_accounts.is_none());
 
         // Codex answers for itself, not by its version.

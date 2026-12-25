@@ -140,7 +140,7 @@ pub enum AccountSignIn {
     Codex,
     /// A page to open. Nothing has to be brought back.
     Page,
-    /// A page to open, whose code is pasted back.
+    /// A page to open, whose code or address may have to be pasted back.
     Paste,
     /// The App opens its page itself.
     OwnPage,
@@ -167,8 +167,8 @@ pub struct AccountKeyExtra {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub struct HarnessAccounts {
     pub supported: bool,
-    /// Built, and not yet proven with two real accounts.
-    pub preview: bool,
+    /// What the person should know before signing in to an added account.
+    pub caution: Option<String>,
     /// Why the installed version cannot have them, when it cannot.
     pub reason: Option<String>,
     pub sign_in: AccountSignIn,
