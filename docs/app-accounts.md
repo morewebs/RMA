@@ -62,6 +62,7 @@ code can't choose accounts.
 | **Freehand** | ChatGPT, on a page | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
 | **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
 | **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | Existing sign-in's | Not shown |
+| **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | Existing sign-in's | Not shown |
 | **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | Existing sign-in's | Not shown |
 | **Plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
 
@@ -100,7 +101,11 @@ An App that is not in this table has its existing sign-in only.
   Models of your own provider (`COPILOT_PROVIDER_...`, `providers.json`) stay with
   the existing sign-in. The folders you trust may stay behind too, because Copilot
   can keep them in the same file as its login.
-- **Cursor and Kilo Code** are designed to take a key for each account
+- **Cursor Agent** is told to keep its login in memory, so an added account never
+  reads or changes the login on the computer. Cursor reads MCP servers, skills
+  and plugins from your own `.cursor` folder, whichever account runs, so accounts
+  share the sign-ins of your MCP servers.
+- **Kilo Code** is designed to take a key for each account
   instead of a login. The console offers this once the App's row says so.
 
 ## Where things are kept

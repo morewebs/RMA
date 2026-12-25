@@ -18,6 +18,7 @@ mod agy;
 mod claude;
 mod codex;
 mod copilot;
+mod cursor;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod freehand;
@@ -152,7 +153,16 @@ pub(crate) trait AccountApp: Send + Sync {
 /// The Apps with an adapter.
 #[cfg(not(test))]
 const APPS: &[&str] = &[
-    "codex", "claude", "grok", "pi", "opencode", "agy", "freehand", "hermes", "copilot",
+    "codex",
+    "claude",
+    "grok",
+    "pi",
+    "opencode",
+    "agy",
+    "freehand",
+    "hermes",
+    "copilot",
+    "cursor-agent",
 ];
 #[cfg(test)]
 const APPS: &[&str] = &[
@@ -165,6 +175,7 @@ const APPS: &[&str] = &[
     "freehand",
     "hermes",
     "copilot",
+    "cursor-agent",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -190,6 +201,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "freehand" => Some(Arc::new(freehand::Freehand)),
         "hermes" => Some(Arc::new(hermes::Hermes)),
         "copilot" => Some(Arc::new(copilot::Copilot)),
+        "cursor-agent" => Some(Arc::new(cursor::Cursor)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
