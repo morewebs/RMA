@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
-  CHATGPT_PLAN, accountChoice, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
+  CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords, signInNotes,
 } from './app-accounts.js'
 
@@ -258,6 +258,23 @@ test('a setting offers accounts only where the App has added ones', () => {
   assert.equal(gone.selected.id, 'gone', 'a lost account is never swapped for another')
   assert.match(gone.problem, /Choose another/)
   assert.equal(savedAccountChoice(null, 'gone').problem, null, 'an unread list proves nothing')
+})
+
+test('an account offers its own models, or says that the list is not its own', async () => {
+  const lists = { own: async () => [{ model: 'own' }], existing: async () => [{ model: 'existing' }] }
+  const read = (over) => accountModels({ accountId: 'a', support: { models: true }, ...lists, ...over })
+  const refused = (status) => async () => { throw Object.assign(new Error('no'), { status }) }
+
+  assert.deepEqual(await read({ accountId: null }), { models: [{ model: 'existing' }], borrowed: false })
+  assert.deepEqual(await read(), { models: [{ model: 'own' }], borrowed: false })
+  assert.deepEqual(await read({ support: { models: false } }), { models: [{ model: 'existing' }], borrowed: true })
+  assert.deepEqual(await read({ own: async () => null }), { models: [], borrowed: false }, 'an empty list is an answer')
+  for (const status of [403, 404, 405]) {
+    assert.deepEqual(await read({ own: refused(status) }), { models: [{ model: 'existing' }], borrowed: true }, 'an older machine')
+  }
+  await assert.rejects(read({ own: refused(502) }), 'a failed read is asked again, not replaced')
+  await assert.rejects(read({ plan: true, own: refused(404) }), 'a plan never shows the list of an API key')
+  assert.equal((await read({ plan: true, support: { models: false } })).borrowed, false)
 })
 
 test('naming an account uses the routes an older machine refuses', async () => {

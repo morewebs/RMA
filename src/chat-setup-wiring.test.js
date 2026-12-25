@@ -56,5 +56,5 @@ test('New chat settles a seed through the preset path rather than a second one',
   assert.match(view, /if \(waiting && !switching\) \{\s*pendingPreset\.current = null/)
   // The model list effect has to run again for a seed, or a same-harness seed
   // would wait for a fetch that never comes.
-  assert.match(view, /\}, \[currentHarness\?\.id, connection\.state, target, setupSeed\?\.nonce, waitingForAccount, planCatalogKey\]\)/)
+  assert.match(view, /\}, \[currentHarness\?\.id, connection\.state, target, setupSeed\?\.nonce, waitingForAccount, accountCatalogKey\]\)/)
 })

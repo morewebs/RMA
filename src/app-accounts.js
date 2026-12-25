@@ -123,6 +123,7 @@ export function savedAccountChoice(accounts, savedId, { planHere = false } = {})
       id: account.id,
       name: account.label,
       veiled: true,
+      ...(account.auth_kind === CHATGPT_PLAN ? { plan: true } : {}),
       ...(account.status === 'ready' ? {} : { detail: 'Needs sign-in', disabled: account.id !== savedId }),
     })),
   ]
@@ -138,6 +139,27 @@ export function savedAccountChoice(accounts, savedId, { planHere = false } = {})
     items: [...items, selected], selected,
     problem: accounts ? 'This account isn’t available on this machine anymore. Choose another one.' : null,
   }
+}
+
+export const BORROWED_MODELS = 'This list comes from the existing sign-in. This account may not have every model in it.'
+
+/**
+ * The models to offer for an account, and whether they are its own. Where the
+ * App or its machine cannot list them for one account, the list is the one of
+ * the existing sign-in and `borrowed` says so: it may be shown with
+ * BORROWED_MODELS, and never decides a model. A ChatGPT plan borrows nothing.
+ */
+export async function accountModels({ accountId, support, plan = false, own, existing }) {
+  if (!accountId) return { models: (await existing()) ?? [], borrowed: false }
+  if (plan || support?.models) {
+    try {
+      return { models: (await own()) ?? [], borrowed: false }
+    } catch (error) {
+      // A machine from before other devices could ask refuses the question.
+      if (plan || ![403, 404, 405].includes(error?.status)) throw error
+    }
+  }
+  return { models: (await existing()) ?? [], borrowed: true }
 }
 
 /** The account ID a picker's row stands for. The existing sign-in has none. */
