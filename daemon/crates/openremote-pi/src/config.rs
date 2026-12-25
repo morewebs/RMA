@@ -1,7 +1,7 @@
 //! Pi Agent configuration, auth, and model-store paths (`~/.pi/agent` or
 //! `$PI_CODING_AGENT_DIR`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use openremote_harness::paths::home_dir;
 use serde_json::Value;
@@ -78,7 +78,12 @@ fn read_json_object(path: Option<PathBuf>) -> Option<serde_json::Map<String, Val
 /// Configured default `(provider/model, defaultThinkingLevel)` from Pi's
 /// `settings.json`, if set.
 pub fn default_model() -> Option<(String, Option<String>)> {
-    let settings = read_json_object(settings_path())?;
+    default_model_in(&agent_dir()?)
+}
+
+/// The same read of another agent directory.
+pub(crate) fn default_model_in(dir: &Path) -> Option<(String, Option<String>)> {
+    let settings = read_json_object(Some(dir.join("settings.json")))?;
     let raw_model = settings
         .get("defaultModel")
         .and_then(Value::as_str)

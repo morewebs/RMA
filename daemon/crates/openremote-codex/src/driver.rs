@@ -2109,8 +2109,17 @@ fn file_change_notification(method: &str, item: &Value) -> Option<DriverEvent> {
 pub async fn models(
     resolution: &Resolution,
 ) -> Result<Vec<openremote_harness::ModelDescriptor>, DriverError> {
+    models_on(resolution, None).await
+}
+
+/// The same list as an added account has it, when one is given.
+pub async fn models_on(
+    resolution: &Resolution,
+    account: Option<&openremote_harness::AccountLaunch>,
+) -> Result<Vec<openremote_harness::ModelDescriptor>, DriverError> {
     let opts = SpawnOptions {
         cwd: std::env::temp_dir(),
+        account: account.cloned(),
         ..Default::default()
     };
     let (mut driver, mut rx) = Driver::spawn(resolution, opts).await?;

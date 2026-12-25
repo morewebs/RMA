@@ -23,7 +23,7 @@ mod tool_hook;
 
 use std::path::Path;
 
-pub use driver::{Driver, commands, models};
+pub use driver::{Driver, commands, models, models_on};
 pub use managed_account::{
     configure_managed_account, managed_identity, managed_identity_from_auth,
 };

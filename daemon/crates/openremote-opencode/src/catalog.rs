@@ -5,7 +5,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use openremote_harness::{DriverError, ModelDescriptor, Resolution};
+use openremote_harness::{AccountLaunch, DriverError, ModelDescriptor, Resolution};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -14,6 +14,14 @@ use uuid::Uuid;
 use crate::listen::parse_listen_line;
 
 pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, DriverError> {
+    models_on(resolution, None).await
+}
+
+/// The same list as an added account has it, when one is given.
+pub async fn models_on(
+    resolution: &Resolution,
+    account: Option<&AccountLaunch>,
+) -> Result<Vec<ModelDescriptor>, DriverError> {
     let mut command = match resolution {
         Resolution::Executable(path) => Command::new(path),
         Resolution::NodeScript { node, script } => {
@@ -27,6 +35,7 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
     };
     let password = Uuid::new_v4().to_string();
     command
+        .args(account.iter().flat_map(|account| &account.args))
         .args(["serve", "--port", "0", "--hostname", "127.0.0.1"])
         .env("OPENCODE_SERVER_PASSWORD", &password)
         .current_dir(std::env::temp_dir())
@@ -34,6 +43,13 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(account) = account {
+        command.env(
+            "OPENCODE_CONFIG_CONTENT",
+            format!("{{{}}}", crate::driver::ACCOUNT_PROVIDERS),
+        );
+        account.apply(&mut command);
+    }
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
     let mut child = command

@@ -290,7 +290,7 @@ pub fn default_model() -> Option<(String, Option<String>)> {
 }
 
 /// The same read against a given grok home.
-fn default_model_in(home: &std::path::Path) -> Option<(String, Option<String>)> {
+pub fn default_model_in(home: &std::path::Path) -> Option<(String, Option<String>)> {
     let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
     // A hand-rolled read of the `[models]` table only - no toml dependency
     // for two keys.

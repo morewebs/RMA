@@ -478,6 +478,9 @@ fn apply_permission(
 /// child process.
 fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
     let mut sections = Vec::new();
+    if opts.account.is_some() {
+        sections.push(ACCOUNT_PROVIDERS.to_owned());
+    }
     if let Some((_, config)) = permission_config(opts)? {
         sections.push(format!(r#""permission":{config}"#));
     }
@@ -531,6 +534,10 @@ fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<()
     );
     Ok(())
 }
+
+/// An added account is a ChatGPT login. The person's settings are read too, and
+/// may have keys and servers of other providers, which no account may run on.
+pub(crate) const ACCOUNT_PROVIDERS: &str = r#""enabled_providers":["openai"]"#;
 
 /// Tells the plugin of [`write_tool_hook`] what to run.
 const TOOL_HOOK_ENV: &str = "OPENREMOTE_TOOL_HOOK";
@@ -2091,6 +2098,18 @@ mod tests {
         assert_eq!(parsed["permission"]["edit"], "deny");
         assert_eq!(parsed["permission"]["*"], "ask");
         assert_eq!(parsed["mcp"]["openremote"]["type"], "local");
+    }
+
+    #[test]
+    fn an_added_account_runs_on_its_own_provider_only() {
+        let mut opts = opts_with(Some("plan"));
+        opts.account = Some(openremote_harness::AccountLaunch::default());
+        let mut command = Command::new("opencode");
+        apply_config_content(&mut command, &opts).expect("a valid config");
+        let raw = config_env(&command).flatten().expect("config set");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["enabled_providers"], json!(["openai"]));
+        assert_eq!(parsed["permission"]["edit"], "deny");
     }
 
     #[test]
