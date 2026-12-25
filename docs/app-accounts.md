@@ -121,11 +121,14 @@ An App that is not in this table has its existing sign-in only.
   share the sign-ins of your MCP servers.
 - **Kilo Code** since 7.9 takes only the login on the computer for its own
   provider, and no key. So an account runs on a provider that RMA sets up for the
-  same service, with Kilo's own one and all others turned off. It looks the same
-  in the model list. RMA reads that list from Kilo's public address about once a
+  same service, with Kilo's own one and all others turned off. Providers in your
+  settings or a project's can't change it or run beside it. It looks the same in
+  the model list. RMA reads that list from Kilo's public address about once a
   day and sends no key there. Kilo reads your settings where they are, but not a
   file that you named in `KILO_CONFIG`, and accounts share the sign-ins of your
-  MCP servers. A new chat without a model of its own starts on Kilo's Auto Free.
+  MCP servers. An organization's managed settings go before the account's, so RMA
+  can't replace a provider set there. A new chat without a model of its own starts
+  on Kilo's Auto Free.
 - **Freebuff** runs on Windows only. A new account starts with a copy of your
   Freebuff settings, without the connection to a model key of your own.
 
