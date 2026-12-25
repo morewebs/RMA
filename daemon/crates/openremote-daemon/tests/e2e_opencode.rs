@@ -477,6 +477,20 @@ async fn opencode_interrupts_and_resumes() {
 async fn a_chat_that_is_gone_from_opencode_is_not_started_over() {
     let (daemon, ws) = opencode_daemon(None).await;
     let id = create_opencode(&daemon, &ws).await;
+    // Before its first message a chat has nothing to go back to.
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "gone-prompt", "text": "hello"})),
+    )
+    .await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
     let stopped = call(
         &daemon,
         "POST",
