@@ -41,7 +41,7 @@ export function visibilityAction(state) {
 /// usual way a phone loses its computer.
 export const STALE_MS = 8000
 
-export const STALE_NOTE = 'Not up to date. Trying to reach the computer again.'
+export const STALE_NOTE = 'Not up to date. Reconnecting...'
 
 /// Watches whether an open chat still gets answers, and calls `onChange(true)`
 /// once it has waited too long for one, `onChange(false)` with the next answer.
