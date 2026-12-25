@@ -1050,7 +1050,7 @@ pub fn chats_stream(
             return futures_util::stream::once(async move { Ok(gone) }).boxed();
         }
         event_stream(Arc::clone(app), id, after)
-            .map(move |frame| frame.map(&named))
+            .map(move |frame| frame.map(named))
             .boxed()
     });
     futures_util::stream::select_all(streams)

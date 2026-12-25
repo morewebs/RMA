@@ -335,7 +335,7 @@ mod tests {
             roaming: None,
         };
         let beside = local.join("nodejs");
-        let roots = npm_roots(&machine, &[beside.clone()], "@openai/codex");
+        let roots = npm_roots(&machine, std::slice::from_ref(&beside), "@openai/codex");
         for wanted in [
             beside.join("node_modules"),
             under(&local, &["pnpm", "global", "5", "node_modules"]),
