@@ -533,6 +533,8 @@ impl Backend {
             // would price every chat).
             Backend::Claude(_) => openremote_claude::config::configured_model(None, account)
                 .map(|model| (model, None)),
+            // A plugin's comes from its manifest, whoever is signed in.
+            Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
             _ if account.is_some() => None,
             Backend::Codex(_) => None, // the thread/start echo at create is the fact
             // Grok's config.toml [models] table: default + its own effort.
@@ -546,7 +548,6 @@ impl Backend {
             // banner shows, verbatim (the effort rides inside the name).
             Backend::Agy(_) => openremote_agy::config::default_model().map(|m| (m, None)),
             Backend::Freehand(target) => crate::freehand::native_default_model(target),
-            Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
             Backend::Acp(_) => None,
         }
     }
