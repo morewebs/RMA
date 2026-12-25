@@ -194,19 +194,19 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     connections = []
     defaults = { speech_to_text: null, text_to_speech: null, plugins: {} }
     accounts = [{ id: 'work', label: 'Work', status: 'ready' }, { id: 'client', label: 'Client project', status: 'disconnected' }]
-    sharing = chatgptSharing ? { on: true, reason: null } : { on: false, reason: 'Sharing ChatGPT across Apps is off right now.' }
-    found = scenario === 'empty' ? [] : [{ name: 'Ollama', base_url: OLLAMA, model_count: OLLAMA_MODELS.length }]
     // Codex keeps its list apart: a ChatGPT plan is a connection too.
     otherAccounts = {}
+    sharing = chatgptSharing ? { on: true, reason: null } : { on: false, reason: 'Sharing ChatGPT across Apps is off right now.' }
+    found = scenario === 'empty' ? [] : [{ name: 'Ollama', base_url: OLLAMA, model_count: OLLAMA_MODELS.length }]
     moves = []
     if (scenario !== 'models') return
     moves.push({ plugin: 'dictation', address: '127.0.0.1:8080', model: 'whisper-1', has_key: true })
     accounts.push({ id: 'chatgpt-personal', label: 'alex@example.test', status: 'ready', auth_kind: 'chatgpt_plan' })
     addPlan(accounts.at(-1), now - 6 * day)
-    const mine = server('my-server', 'My server', 'http://localhost:4000/v1', ['messages', 'chat'], SERVER_MODELS, now - 3 * day)
-    // Every App state a row can show, on connections a person might have.
     otherAccounts.claude = [{ id: 'claude-team', label: 'Team', status: 'ready' }, { id: 'claude-old', label: 'Old client', status: 'disconnected' }]
     otherAccounts.kilo = [{ id: 'kilo-work', label: 'Work', status: 'ready' }]
+    const mine = server('my-server', 'My server', 'http://localhost:4000/v1', ['messages', 'chat'], SERVER_MODELS, now - 3 * day)
+    // Every App state a row can show, on connections a person might have.
     mine.apps.pi.is_default = true
     mine.apps.freehand = { enabled: true, is_default: false, state: 'untested', reason: 'Not tested yet' }
     mine.apps.kilo.enabled = false
@@ -734,15 +734,15 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
 
   const NEEDS_REQUEST_ID = /^\/(connections(?!\/(detect|checks)\b)|model-defaults|model-endpoints)/
 
+  /** Whether a chat, bot or rule may name this account. */
+  const hasAccount = (app, id) => accountsOf(app).some((account) => account.id === id && account.status === 'ready')
+
   /** An answer for these routes, or undefined when the route is not one of them. A refusal throws. */
   function route(method, path, query, body) {
     settleChecks()
     settleRuns()
     const mutation = method !== 'GET' && NEEDS_REQUEST_ID.test(path)
     const requestId = body.request_id ?? query.get('request_id')
-  /** Whether a chat, bot or rule may name this account. */
-  const hasAccount = (app, id) => accountsOf(app).some((account) => account.id === id && account.status === 'ready')
-
     if (mutation && !requestId) throw new Refusal(400, 'request_id is required')
     // A repeated request is answered from its receipt, never done twice.
     if (mutation && receipts.has(requestId)) return structuredClone(receipts.get(requestId))

@@ -336,19 +336,6 @@ test('a ChatGPT plan sign-in gives the real relay its page and adds one connecti
   assert.deepEqual((await api.connections()).connections, [])
 })
 
-test('ChatGPT sharing can be shown turned off', async t => {
-  const { api, origin } = await fixture(t, MODELS)
-  await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'models', chatgpt_sharing: false }) })
-  const { connections: [plan], chatgpt_sharing: sharing } = await api.connections()
-  assert.equal(sharing.on, false)
-  assert.deepEqual([plan.apps.codex.state, plan.apps.opencode.state], ['ready', 'unsupported'])
-})
-
-test('Machine MCP answers every route its page uses, through the page’s own client', async t => {
-  const { api, origin } = await fixture(t)
-  const client = createMachineMcpClient(api)
-  const reset = machine_mcp => fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud', machine_mcp }) })
-  const read = () => client.read({ limit: 30 })
 test('added accounts sign in on every kind of App, and a chat, App switch and rule can name one', async t => {
   const { api } = await fixture(t, { ...MODELS, scenario: 'default' })
   const support = async () => Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
@@ -394,6 +381,19 @@ test('an App that signs in with a key takes one for an account and never gives i
   assert.ok(!JSON.stringify([saved, await api.appAccounts('kilo')]).includes('made-up'))
 })
 
+test('ChatGPT sharing can be shown turned off', async t => {
+  const { api, origin } = await fixture(t, MODELS)
+  await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'models', chatgpt_sharing: false }) })
+  const { connections: [plan], chatgpt_sharing: sharing } = await api.connections()
+  assert.equal(sharing.on, false)
+  assert.deepEqual([plan.apps.codex.state, plan.apps.opencode.state], ['ready', 'unsupported'])
+})
+
+test('Machine MCP answers every route its page uses, through the page’s own client', async t => {
+  const { api, origin } = await fixture(t)
+  const client = createMachineMcpClient(api)
+  const reset = machine_mcp => fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud', machine_mcp }) })
+  const read = () => client.read({ limit: 30 })
   assert.equal((await reset('nonsense')).status, 400)
 
   await reset('e2ee')
