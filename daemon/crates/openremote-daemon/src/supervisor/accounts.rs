@@ -1318,27 +1318,27 @@ mod tests {
         let id = supervisor.create_app_account(app, "Work").unwrap().id;
         let save = async |text: &str| supervisor.save_app_account_key(app, &id, text, None).await;
         save("of-a-one").await.unwrap();
-        let chat = chat_on(&supervisor, app, &id).id;
+        let chat = chat_on(&supervisor, app, &id);
         let other = supervisor.create_app_account(app, "Home").unwrap().id;
         supervisor
             .save_app_account_key(app, &other, "of-a-one", None)
             .await
             .unwrap();
-        let elsewhere = chat_on(&supervisor, app, &other).id;
+        let elsewhere = chat_on(&supervisor, app, &other);
         let status = |chat| supervisor.session(chat).unwrap().status;
 
         // The same key again, and one that is refused, change nothing.
         save("of-a-one").await.unwrap();
         assert!(refusal(save("of-b-one").await).contains("a different Fixture account"));
-        assert!(status(&chat).is_alive());
+        assert!(status(&chat.id).is_alive());
 
         save("of-a-two").await.unwrap();
-        assert_eq!(status(&chat), SessionStatus::Stopped);
-        let said = notes(&supervisor, &chat);
+        assert_eq!(status(&chat.id), SessionStatus::Stopped);
+        let said = notes(&supervisor, &chat.id);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("was replaced"), "{said:?}");
         assert!(!said[0].contains("of-a"), "{said:?}");
-        assert!(status(&elsewhere).is_alive());
+        assert!(status(&elsewhere.id).is_alive());
     }
 
     /// The key was replaced after the App was given the old one, and before
@@ -1353,14 +1353,16 @@ mod tests {
         let launch = || supervisor.account_launch(app, Some(&id), None).unwrap();
         let old = launch();
         save("two").await.unwrap();
-        let chat = chat_on(&supervisor, app, &id).id;
+        let chat = chat_on(&supervisor, app, &id);
         let come_up = async |started: Option<openremote_harness::AccountLaunch>| {
-            supervisor.leave_lost_account(&chat, started.as_ref()).await
+            supervisor
+                .leave_lost_account(&chat.id, started.as_ref())
+                .await
         };
         come_up(launch()).await.unwrap();
-        assert!(supervisor.session(&chat).unwrap().status.is_alive());
+        assert!(supervisor.session(&chat.id).unwrap().status.is_alive());
         assert!(refusal(come_up(old).await).contains("was replaced"));
-        let session = supervisor.session(&chat).unwrap();
+        let session = supervisor.session(&chat.id).unwrap();
         assert_eq!(session.status, SessionStatus::Stopped);
     }
 
