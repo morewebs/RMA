@@ -1761,31 +1761,28 @@ async fn a_chat_is_not_copied_while_its_accounts_cannot_be_read() {
     assert_eq!(supervisor.sessions().len(), 1);
 }
 
-/// A rule is saved only with an account this machine has. One it already runs
-/// on may be deleted later, and the rule can still be edited.
+/// A rule is not saved with an account this machine doesn't have. One it
+/// already runs on may be gone by now, and the rule can still be edited.
 #[tokio::test]
-async fn a_rule_is_given_only_an_account_this_machine_has() {
+async fn a_rule_takes_no_unknown_account_and_stays_editable_without_its_own() {
     let supervisor = supervisor();
-    let codex = crate::app_accounts::apps::adapter("codex").unwrap();
-    let accounts = supervisor.app_accounts.of(codex);
-    let account = accounts.create("Work").unwrap().id;
     let mut rule = interval_rule(60, None, 0);
     rule.harness = "codex".into();
     rule.machine = supervisor.this_machine;
-    rule.app_account_id = Some(Uuid::new_v4().to_string());
-    let refused = supervisor.save_rule(rule.clone(), None, None).unwrap_err();
-    assert!(
-        refused.to_string().contains("not on this machine"),
-        "{refused}"
-    );
+    rule.app_account_id = Some("gone".into());
+    supervisor.save_rule(rule.clone(), None, None).unwrap_err();
+    assert!(supervisor.rules().is_empty());
 
-    rule.app_account_id = Some(account.clone());
-    let saved = supervisor.save_rule(rule, None, None).unwrap();
-    accounts.delete(&account).unwrap();
+    let saved = supervisor.with_store(|s| s.save_rule(rule)).unwrap();
     let mut edited = saved.clone();
     edited.name = "Another name".into();
     let edited = supervisor.save_rule(edited, Some(saved.id), None).unwrap();
-    assert_eq!(edited.app_account_id, Some(account));
+    assert_eq!(edited.app_account_id.as_deref(), Some("gone"));
+    let mut moved = edited.clone();
+    moved.app_account_id = Some("another".into());
+    supervisor
+        .save_rule(moved, Some(saved.id), None)
+        .unwrap_err();
 }
 
 /// Other devices read why an unattended run failed, so the reason leaves out
