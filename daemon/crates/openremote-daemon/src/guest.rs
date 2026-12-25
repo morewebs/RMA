@@ -655,7 +655,7 @@ async fn revoke(State(host): State<Arc<GuestHost>>, Path(id): Path<Uuid>) -> Res
 mod tests {
     use super::*;
     use crate::{app::AppOptions, registry::HarnessRegistry, supervisor::Supervisor};
-    use openremote_core::Store;
+    use openremote_core::{EventPayload, Store};
 
     fn host(dir: &std::path::Path) -> Arc<GuestHost> {
         let store = Arc::new(Mutex::new(Store::open(dir.to_path_buf()).unwrap()));
@@ -825,6 +825,46 @@ mod tests {
             fresh.inner().host_needed().is_none(),
             "no guest means no relay link"
         );
+    }
+
+    /// `from` is the next event the phone wants. One left out is never asked
+    /// for again, and the chat on the phone goes without it for good.
+    #[tokio::test]
+    async fn a_paired_phone_reads_every_event_from_the_one_it_asks_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path());
+        let id = SessionId::new();
+        {
+            let mut store = host.app.store.lock().unwrap();
+            let session = serde_json::from_value(json!({
+                "id": id, "harness": "codex", "status": "idle", "created_at": 1, "updated_at": 1,
+            }))
+            .unwrap();
+            store
+                .append(id, EventPayload::SessionCreated { session })
+                .unwrap();
+            for n in 1..=5 {
+                let text = format!("note {n}");
+                store.append(id, EventPayload::NoteAdded { text }).unwrap();
+            }
+        }
+        for (from, expected) in [
+            (0, vec![0, 1, 2, 3, 4, 5]),
+            (3, vec![3, 4, 5]),
+            (5, vec![5]),
+        ] {
+            let path = format!("/sync/sessions/{id}/events?from={from}");
+            let page = host
+                .workspace(Uuid::new_v4(), "room", "GET", &path, Value::Null, now_ms())
+                .await;
+            let seqs: Vec<u64> = page["body"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| event["seq"].as_u64().unwrap())
+                .collect();
+            assert_eq!(seqs, expected, "from={from}");
+        }
     }
 
     #[test]

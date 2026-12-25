@@ -22,7 +22,7 @@ import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
-import { advanceCursor, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
+import { advanceCursor, createPairedRange, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
@@ -117,6 +117,7 @@ export function WebConsoleProvider({
   const foldedSeq = useRef(new Map())
   const rowReadAt = useRef(new Map())
   const chatPages = useMemo(createChatPageCache, [peer, pairedMachine])
+  const pairedRange = useMemo(createPairedRange, [peer, pairedMachine])
   const cursors = useRef(new Map())
   const chatPolls = useRef(new Map())
   const summaryInFlight = useRef(false)
@@ -154,11 +155,12 @@ export function WebConsoleProvider({
   const api = useMemo(() => apiFor(machineId), [apiFor, machineId])
 
   const readChatPage = useCallback((executor, id, from, { warm = false } = {}) => {
-    const load = () => apiFor(executor).call(
-      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${from}`, null, { timeoutMs: 20000 },
+    const read = (seq) => apiFor(executor).call(
+      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000 },
     )
+    const load = () => (pairedMachine ? pairedRange(read, from) : read(from))
     return from === 0 ? chatPages.read(executor, id, load, { warm }) : load()
-  }, [apiFor, chatPages])
+  }, [apiFor, chatPages, pairedMachine, pairedRange])
 
   // A page of a hydrated row's log, folded into its row: the events past the
   // last one it took, when they follow on from it. Both the summary poll and

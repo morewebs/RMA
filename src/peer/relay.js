@@ -26,6 +26,10 @@ const NUDGE = 4
 
 /** How long one device gets to answer a handshake before the caller is told. */
 export const LINK_TIMEOUT_MS = 12000
+/** How long one handshake or nudge is given before the next try. */
+const ATTEMPT_MS = 4000
+/** A nudge this soon after a link came up was sent before it did. */
+const NUDGE_CROSSING_MS = 2000
 
 /** A socket to the account's relay, authenticating with the credential. */
 export function openRelay({ api, credential }) {
@@ -42,7 +46,7 @@ export function openRelay({ api, credential }) {
  * injectable so a test can wire two peers to each other without a network.
  */
 export class WebPeer {
-  constructor({ api, wasm, handle, privateKey = null, deviceId, accountId, credential, events = () => {}, openSocket = openRelay }) {
+  constructor({ api, wasm, handle, privateKey = null, deviceId, accountId, credential, events = () => {}, openSocket = openRelay, now = Date.now, attemptMs = ATTEMPT_MS }) {
     this.api = api
     this.wasm = wasm
     this.handle = handle
@@ -52,9 +56,12 @@ export class WebPeer {
     this.credential = credential
     this.events = events
     this.openSocket = openSocket
+    this.now = now
+    this.attemptMs = attemptMs
     this.peers = new Map() // device id text -> public key bytes
     this.peerHandles = new Map() // device id text -> dedicated wasm handle
     this.links = new Map() // device id text -> 'up'
+    this.linkedAt = new Map() // device id text -> when it came up
     this.rpc = new Map() // device id text -> Rpc
     this.waiting = new Map() // device id text -> { resolve, reject, timer }
     this.socket = null
@@ -118,6 +125,7 @@ export class WebPeer {
   closed(event = {}) {
     this.links.clear()
     this.linking.clear()
+    this.linkedAt.clear()
     for (const peer of [...this.waiting.keys()]) this.refuse(peer, new Error('the relay closed'))
     for (const rpc of this.rpc.values()) {
       if (typeof rpc.abortAll === 'function') rpc.abortAll('the relay closed')
@@ -147,10 +155,11 @@ export class WebPeer {
     if (!message) return
     switch (message.type) {
       case 'hello':
-        for (const id of message.devices ?? []) this.events({ type: 'presence', id, online: true })
+        for (const id of message.online ?? []) this.events({ type: 'presence', id, online: true })
         break
       case 'presence':
-        this.events({ type: 'presence', id: message.id, online: Boolean(message.online) })
+        if (!message.online) this.gone(message.device_id)
+        this.events({ type: 'presence', id: message.device_id, online: Boolean(message.online) })
         break
       case 'devices_changed':
         // The device list moved: the caller reloads it, the relay does not
@@ -162,8 +171,8 @@ export class WebPeer {
         this.events({ type: 'revoked' })
         break
       case 'undeliverable':
-        this.refuse(message.id, new Error('that device is not online'))
-        this.events({ type: 'undeliverable', id: message.id })
+        this.gone(message.peer)
+        this.events({ type: 'undeliverable', id: message.peer })
         break
       case 'error':
         this.events({ type: 'error', message: String(message.error ?? message.message ?? '') })
@@ -171,6 +180,21 @@ export class WebPeer {
       default:
         break
     }
+  }
+
+  /** A device left the relay: nothing sent to it now arrives. */
+  gone(peer) {
+    this.unlink(peer, 'that device is not online')
+    this.refuse(peer, new Error('that device is not online'))
+  }
+
+  /** Forgets the link to `peer`, and ends the calls that were riding it. */
+  unlink(peer, why) {
+    this.links.delete(peer)
+    this.linkedAt.delete(peer)
+    this.linking.delete(peer)
+    const rpc = this.rpc.get(peer)
+    if (typeof rpc?.abortAll === 'function') rpc.abortAll(why)
   }
 
   /** A payload from one peer: a handshake step, or a request frame. */
@@ -182,12 +206,18 @@ export class WebPeer {
       // unsealed, because this is what makes a link exist.
       const key = this.peers.get(from)
       if (!key) return
+      // Both sides started at once: the lower id's handshake stands, and the
+      // other side answers it.
+      if (this.linking.has(from) && this.before(from)) return
       let hs2
       try {
         hs2 = this.wasm.respond(this.handleFor(from), key, this.accountId, idBytes(this.deviceId), idBytes(from), payload)
       } catch {
         return
       }
+      // A new handshake means the peer started over: calls on the old link
+      // will not be answered.
+      if (this.links.get(from) === 'up') this.unlink(from, 'the link was renewed')
       this.send(from, hs2)
       this.up(from)
       return
@@ -208,7 +238,19 @@ export class WebPeer {
       // The higher id asks the lower one to start. Answering means starting,
       // and only the side that is meant to initiate may do so; a nudge that
       // arrives while that handshake is already under way changes nothing.
-      if (!this.linking.has(from) && this.before(from)) this.invite(from)
+      if (!this.before(from)) return
+      // The peer has no link. If this side has one, the peer's reconnect went
+      // unnoticed here, and nothing sent on that link arrives any more.
+      if (this.links.get(from) === 'up') {
+        if (this.now() - (this.linkedAt.get(from) ?? 0) < NUDGE_CROSSING_MS) return
+        this.unlink(from, 'the link was lost')
+      }
+      this.relink(from)
+      return
+    }
+    if (this.links.get(from) !== 'up') {
+      // The peer still believes in a link this side lost. Ask for a new one.
+      this.relink(from)
       return
     }
     // A request frame is the only payload the link seals, so this is the one
@@ -228,6 +270,7 @@ export class WebPeer {
   up(from) {
     if (this.links.get(from) === 'up') return
     this.links.set(from, 'up')
+    this.linkedAt.set(from, this.now())
     this.linking.delete(from)
     this.answer(from)
     this.events({ type: 'up', id: from })
@@ -265,13 +308,20 @@ export class WebPeer {
     }
   }
 
-  /** Starts a link to `peer`: this side initiates when its id is the lower. */
-  invite(peer) {
+  /** Starts a link a peer's frame showed is needed, if none is under way. */
+  relink(peer) {
+    if (!this.peers.has(peer) || this.linking.has(peer) || this.waiting.has(peer)) return
+    this.linkTo(peer).catch(() => {})
+  }
+
+  /** Starts a link to `peer`: this side initiates when its id is the lower,
+   *  or when `start` says the nudge went unanswered. */
+  invite(peer, start = this.before(peer)) {
     if (this.links.get(peer) === 'up' || this.linking.has(peer)) return
     const key = this.peers.get(peer)
     if (!key) throw new Error('that device has no key on this account yet')
     this.linking.add(peer)
-    if (this.before(peer)) {
+    if (start) {
       try {
         this.send(peer, this.wasm.initiate(this.handleFor(peer), key, this.accountId, idBytes(this.deviceId), idBytes(peer)))
       } catch (error) {
@@ -312,7 +362,18 @@ export class WebPeer {
       reject = no
     })
     const timer = setTimeout(() => this.refuse(peer, new Error('that device did not answer')), timeoutMs)
-    this.waiting.set(peer, { resolve, reject, timer, promise })
+    // A frame can be lost, and a computer on an older RMA ignores a nudge while
+    // it believes in a link this side lost. It answers a handshake whoever
+    // starts it.
+    const retry = setInterval(() => {
+      this.linking.delete(peer)
+      try {
+        this.invite(peer, true)
+      } catch (error) {
+        this.refuse(peer, error)
+      }
+    }, this.attemptMs)
+    this.waiting.set(peer, { resolve, reject, timer, retry, promise })
     try {
       this.invite(peer)
     } catch (error) {
@@ -325,6 +386,7 @@ export class WebPeer {
     const pending = this.waiting.get(peer)
     if (!pending) return
     clearTimeout(pending.timer)
+    clearInterval(pending.retry)
     this.waiting.delete(peer)
     pending.resolve()
   }
@@ -334,6 +396,7 @@ export class WebPeer {
     this.linking.delete(peer)
     if (!pending) return
     clearTimeout(pending.timer)
+    clearInterval(pending.retry)
     this.waiting.delete(peer)
     pending.reject(error)
   }

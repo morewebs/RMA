@@ -190,9 +190,7 @@ impl GuestHost {
                     .and_then(|value| value.parse::<u64>().ok())
                     .unwrap_or(0);
                 let stored = self.app.store.lock().unwrap_or_else(|e| e.into_inner());
-                let Ok((lines, head)) =
-                    stored.raw_range(&session.id, from.saturating_add(1), 12 * 1024)
-                else {
+                let Ok((lines, head)) = stored.raw_range(&session.id, from, 12 * 1024) else {
                     return refuse(404, "This chat is no longer available.");
                 };
                 let events = lines.into_iter().filter_map(|line| {

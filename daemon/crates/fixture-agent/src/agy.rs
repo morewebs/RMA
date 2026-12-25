@@ -127,6 +127,23 @@ pub fn main_agy(argv: &[String]) {
         eprintln!("fixture-agy: dying mid-turn");
         return;
     }
+    // A command print mode may not run: agy stops there and calls it a success.
+    if scenario == "refused" {
+        for state in ["ACTIVE", "DONE"] {
+            out(json!({
+                "event": "step_update",
+                "step_update": {"conversation_id": conversation, "step_index": 1, "state": state,
+                                "step_type": "tool", "tool_name": "run_command", "tool_info":
+                                {"name": "run_command", "parameters": {"CommandLine": "npm test"}}}
+            }));
+        }
+        out(json!({
+            "event": "result",
+            "result": {"conversation_id": conversation, "status": "SUCCESS", "response": "",
+                       "num_turns": 1, "denied_actions": [{"action": "command", "display_name": "Bash"}]}
+        }));
+        return;
+    }
     out(json!({
         "event": "step_update",
         "step_update": {"conversation_id": conversation, "step_index": 1, "state": "ACTIVE",

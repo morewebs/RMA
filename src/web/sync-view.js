@@ -169,6 +169,23 @@ export function advanceCursor(cursor, page) {
   return next
 }
 
+/// Reads a paired computer's range so that no event is left out. Computers up to
+/// RMA 0.6.21 answer from the event after the one asked for, so asking for the
+/// next event skipped it for good. This asks one event back until an answer
+/// holds that event: only a computer that answers exactly sends it, and from
+/// then on it is asked exactly. Asking back every time would not do, because a
+/// large event fills a page by itself and nothing after it would ever come.
+export function createPairedRange() {
+  let exact = false
+  return async (read, from) => {
+    if (exact || from === 0) return read(from)
+    const page = await read(from - 1)
+    if (!page?.events?.some((event) => event?.seq < from)) return page
+    exact = true
+    return read(from)
+  }
+}
+
 /// Whether the page brought anything at all, so the view can say "catching up"
 /// only when there is something to catch.
 export function pageSize(page) {

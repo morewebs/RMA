@@ -379,3 +379,26 @@ async fn an_agy_turn_reports_context_used() {
         .expect("antigravity reports the context it saw");
     assert_eq!(context.1["used"], 12, "events:\n{}", dump(&events));
 }
+
+/// Antigravity cannot ask for permission in print mode. It drops the command,
+/// stops, and calls that a success, and the chat showed nothing at all.
+#[tokio::test]
+async fn a_command_antigravity_may_not_run_is_shown_and_explained() {
+    let (daemon, ws) = agy_daemon(Some("refused")).await;
+    let id = create_agy(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "a-refused", "text": "run the tests"})),
+    )
+    .await;
+    let events = until_count(&daemon, &path, "daemon.error", 1).await;
+    let find = |name: &str| events.iter().find(|(_, p)| kind(p) == name).map(|(_, p)| p);
+    let tool = find("tool.started").expect("the command shows");
+    assert_eq!(tool["input"]["command"], "npm test");
+    assert_eq!(find("turn.completed").expect("ended")["coarse"], "failed");
+    let why = find("daemon.error").expect("explained")["message"].to_string();
+    assert!(why.contains("needed permission for Bash"), "{why}");
+}

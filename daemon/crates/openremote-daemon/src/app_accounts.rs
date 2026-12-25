@@ -1185,8 +1185,8 @@ mod tests {
         assert_eq!(
             visible,
             json!([
-                { "id": personal.id, "label": "Personal", "status": "ready" },
-                { "id": work.id, "label": "Work", "status": "ready" }
+                { "id": personal.id, "label": "Personal", "status": "ready", "identity_known": true },
+                { "id": work.id, "label": "Work", "status": "ready", "identity_known": true }
             ])
         );
         let other_machine = tempfile::tempdir().unwrap();

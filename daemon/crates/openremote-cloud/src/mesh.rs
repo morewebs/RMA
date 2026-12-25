@@ -134,6 +134,9 @@ struct State {
     /// When the current HS1 was sent. Concurrent callers wait on the same
     /// retry instead of replacing the pending Noise state with another HS1.
     handshake_sent: HashMap<DeviceId, tokio::time::Instant>,
+    /// When each link came up, to tell a nudge that crossed the handshake
+    /// from one that says the link is gone.
+    linked_at: HashMap<DeviceId, Instant>,
     waiters: HashMap<DeviceId, Vec<oneshot::Sender<()>>>,
     calls: HashMap<(DeviceId, u32), Call>,
     inbound: HashMap<(DeviceId, u32), Inbound>,
@@ -172,6 +175,9 @@ const MAX_INBOUND_PER_PEER: usize = 32;
 const LINK_ATTEMPT: Duration = Duration::from_secs(4);
 /// `ensure_link` tries this many times, `LINK_ATTEMPT` apart.
 const LINK_ATTEMPTS: u32 = 3;
+/// A nudge this soon after a link came up was sent before it did. Shorter than
+/// `LINK_ATTEMPT`, so a peer that really lost the link is heard the next time.
+const NUDGE_CROSSING: Duration = Duration::from_secs(2);
 /// How long a link attempt counts as in flight for the nudge coalescing: the
 /// whole retry budget, because every retry is still one attempt from the
 /// nudging device's point of view.
@@ -551,7 +557,7 @@ impl Mesh {
     }
 
     async fn attempt_links(&self, peer: DeviceId) -> Result<(), MeshError> {
-        for _ in 0..LINK_ATTEMPTS {
+        for attempt in 0..LINK_ATTEMPTS {
             let rx = {
                 let mut st = self.state();
                 if st.links.get(&peer).is_some_and(Link::is_up) {
@@ -566,7 +572,10 @@ impl Mesh {
                 }
                 let (tx, rx) = oneshot::channel();
                 st.waiters.entry(peer).or_default().push(tx);
-                if link::initiates(self.me, peer) {
+                // A nudge that went unanswered met a peer that ignores it (an
+                // older RMA does, while it believes in a link this side lost).
+                // It answers a handshake whoever starts it.
+                if link::initiates(self.me, peer) || attempt > 0 {
                     let now = tokio::time::Instant::now();
                     let restart = st
                         .handshake_sent
@@ -704,6 +713,17 @@ impl Mesh {
                     self.refresh.notify_one();
                     return;
                 };
+                // Both sides started at once: the lower id's handshake stands,
+                // and the other side answers it.
+                if link::initiates(self.me, from)
+                    && matches!(st.links.get(&from), Some(Link::Initiating(_)))
+                    && st
+                        .handshake_sent
+                        .get(&from)
+                        .is_some_and(|sent| sent.elapsed() < LINK_ATTEMPT)
+                {
+                    return;
+                }
                 let prologue = link::prologue(&self.account, self.me, from);
                 let Ok((up, _hello, hs2)) =
                     link::respond(&self.private, &info.pubkey, &prologue, body, &self.hello())
@@ -711,11 +731,14 @@ impl Mesh {
                     return;
                 };
                 // A new handshake means the peer started over: the old
-                // link's streams are gone.
+                // link's streams are gone, and callers waiting for a link
+                // have one now.
+                let waiters = st.waiters.remove(&from).unwrap_or_default();
                 fail_peer(&mut st, from, "renewed");
                 st.links.insert(from, up);
+                st.linked_at.insert(from, Instant::now());
                 let _ = self.out.send((from, hs2));
-                for waiter in st.waiters.remove(&from).unwrap_or_default() {
+                for waiter in waiters {
                     let _ = waiter.send(());
                 }
                 drop(st);
@@ -735,6 +758,7 @@ impl Mesh {
                     Ok((up, _hello)) => {
                         st.handshake_sent.remove(&from);
                         st.links.insert(from, up);
+                        st.linked_at.insert(from, Instant::now());
                         for waiter in st.waiters.remove(&from).unwrap_or_default() {
                             let _ = waiter.send(());
                         }
@@ -746,6 +770,13 @@ impl Mesh {
             }
             MSG => {
                 let mut st = self.state();
+                // The peer still believes in a link this side lost, and every
+                // frame it sends would go unread. Ask for a new one.
+                if !st.links.contains_key(&from) {
+                    drop(st);
+                    self.relink(from);
+                    return;
+                }
                 // The previous transport may still have frames in flight.
                 // They cannot be read with a pending handshake, and must not
                 // discard it before its answer arrives.
@@ -764,41 +795,57 @@ impl Mesh {
                 }
             }
             NUDGE if link::initiates(self.me, from) => {
-                let now = Instant::now();
                 {
-                    let mut st = self.state();
                     // A nudge is a peer asking for a link it does not have. If
-                    // this one is up there is nothing to do, and spawning a
-                    // task per frame to discover that is the churn this
-                    // coalescing exists to stop.
+                    // this side has one, the peer's reconnect went unnoticed
+                    // here: the relay does not say when a device replaces its
+                    // own socket. Nothing sent on that link arrives any more.
+                    let mut st = self.state();
                     if st.links.get(&from).is_some_and(Link::is_up) {
-                        return;
+                        let crossed = st
+                            .linked_at
+                            .get(&from)
+                            .is_some_and(|at| at.elapsed() < NUDGE_CROSSING);
+                        if crossed {
+                            return;
+                        }
+                        fail_peer(&mut st, from, "the peer lost it");
                     }
-                    // A device the list doesn't know yet knocked: fetch the
-                    // list again, as a handshake from one does. An attempt
-                    // now would fail at once for want of its key, and the
-                    // list's arrival is what links it.
-                    if !st.peers.contains_key(&from) {
-                        self.refresh.notify_one();
-                        return;
-                    }
-                    st.attempts.retain(|_, until| now < *until);
-                    if st.attempts.contains_key(&from) {
-                        // An attempt to this peer is already in flight, and its
-                        // own retries cover this nudge. Coalescing here is what
-                        // keeps a device of the account from costing one task
-                        // per frame it sends.
-                        return;
-                    }
-                    st.attempts.insert(from, now + ATTEMPT_WINDOW);
                 }
-                let mesh = Arc::clone(self);
-                tokio::spawn(async move {
-                    let _ = mesh.ensure_link(from).await;
-                });
+                self.relink(from);
             }
             _ => {}
         }
+    }
+
+    /// Start a link to a peer that showed it needs one, once however many
+    /// frames say so.
+    fn relink(self: &Arc<Self>, peer: DeviceId) {
+        let now = Instant::now();
+        {
+            let mut st = self.state();
+            // A device the list doesn't know yet knocked: fetch the list
+            // again, as a handshake from one does. An attempt now would fail
+            // at once for want of its key, and the list's arrival is what
+            // links it.
+            if !st.peers.contains_key(&peer) {
+                self.refresh.notify_one();
+                return;
+            }
+            st.attempts.retain(|_, until| now < *until);
+            if st.attempts.contains_key(&peer) {
+                // An attempt to this peer is already in flight, and its own
+                // retries cover this frame. Coalescing here is what keeps a
+                // device of the account from costing one task per frame it
+                // sends.
+                return;
+            }
+            st.attempts.insert(peer, now + ATTEMPT_WINDOW);
+        }
+        let mesh = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = mesh.ensure_link(peer).await;
+        });
     }
 
     fn on_rpc(self: &Arc<Self>, from: DeviceId, plaintext: &[u8]) {
@@ -998,6 +1045,7 @@ fn reclaim_expired(inbound: &mut HashMap<(DeviceId, u32), Inbound>, now: Instant
 fn fail_peer(st: &mut State, peer: DeviceId, _why: &str) {
     st.links.remove(&peer);
     st.handshake_sent.remove(&peer);
+    st.linked_at.remove(&peer);
     // A waiter is waiting for a link that will not come up: drop it rather
     // than leave the sender behind. The attempt window goes too, so the next
     // nudge starts a fresh attempt instead of being coalesced into this one.
@@ -2443,12 +2491,11 @@ mod tests {
         );
     }
 
-    /// A nudge on a link that is already up is ordinary: the other side's
-    /// reconnect went unnoticed here. Nothing has to be attempted, and
-    /// spawning a task per frame to discover that is churn; the window exists
-    /// for attempts that have somewhere to go.
+    /// The other side's reconnect can go unnoticed here: a nudge on a link
+    /// that is up says the peer no longer has it. However many nudges come,
+    /// one attempt replaces the link.
     #[tokio::test]
-    async fn a_nudge_on_a_link_that_is_up_spawns_no_attempt() {
+    async fn a_nudge_on_a_link_the_peer_lost_replaces_it_once() {
         let (mesh, _dir) = test_mesh();
         let mesh = Arc::new(mesh);
         // The higher-numbered device nudges, so ours has to be the lower one
@@ -2464,14 +2511,118 @@ mod tests {
             st.online.insert(peer);
             st.links.insert(peer, up);
         }
+        mesh.on_frame(peer, &[NUDGE]);
+        // Read before anything is awaited: the arm decides synchronously.
+        let first = mesh.state().attempts.get(&peer).copied();
+        assert!(first.is_some(), "the dead link is being replaced");
+        assert!(!mesh.state().links.get(&peer).is_some_and(Link::is_up));
         for _ in 0..50 {
             mesh.on_frame(peer, &[NUDGE]);
         }
-        // Read before anything is awaited: the arm decides synchronously.
-        assert!(
-            !mesh.state().attempts.contains_key(&peer),
-            "a nudge on a live link records no attempt and spawns no task"
-        );
+        assert_eq!(mesh.state().attempts.get(&peer).copied(), first);
+    }
+
+    /// Two devices of one account, the lower id first, wired as the relay
+    /// wires them: what one sends reaches the other, but for what is `lost`.
+    fn wired(lost: fn(&[u8]) -> bool) -> (Arc<Mesh>, Arc<Mesh>) {
+        async fn carry(
+            mut sent: mpsc::UnboundedReceiver<(DeviceId, Vec<u8>)>,
+            from: DeviceId,
+            to: Arc<Mesh>,
+            lost: fn(&[u8]) -> bool,
+        ) {
+            while let Some((_, frame)) = sent.recv().await {
+                if !lost(&frame) {
+                    to.on_frame(from, &frame);
+                }
+            }
+        }
+        let keys = || {
+            snow::Builder::new(crate::identity::NOISE_PARAMS.parse().unwrap())
+                .generate_keypair()
+                .unwrap()
+        };
+        let (mut low, from_low, _) = mesh_over(Arc::new(Nop));
+        let (mut high, from_high, _) = mesh_over(Arc::new(Nop));
+        if !link::initiates(low.me, high.me) {
+            std::mem::swap(&mut low.me, &mut high.me);
+        }
+        let (low_keys, high_keys) = (keys(), keys());
+        low.private = low_keys.private;
+        high.private = high_keys.private;
+        let (low, high) = (Arc::new(low), Arc::new(high));
+        for (mesh, peer, pubkey) in [
+            (&low, high.me, high_keys.public),
+            (&high, low.me, low_keys.public),
+        ] {
+            let mut st = mesh.state();
+            st.peers.insert(
+                peer,
+                Peer {
+                    pubkey,
+                    ..listed(peer)
+                },
+            );
+            st.online.insert(peer);
+        }
+        tokio::spawn(carry(from_low, low.me, Arc::clone(&high), lost));
+        tokio::spawn(carry(from_high, high.me, Arc::clone(&low), lost));
+        (low, high)
+    }
+
+    /// Whether `peer` answers a request before a person would give up.
+    async fn answers(mesh: &Arc<Mesh>, peer: DeviceId) -> bool {
+        let request = Request {
+            method: "GET".into(),
+            path: "/health".into(),
+            content_type: None,
+            body: Vec::new(),
+        };
+        let wait = Duration::from_secs(10);
+        matches!(
+            tokio::time::timeout(wait, mesh.request(peer, request, wait)).await,
+            Ok(Ok(response)) if response.status == 200
+        )
+    }
+
+    /// A phone that changes networks comes back on a new socket while the
+    /// relay still holds the old one, so its peers are told nothing.
+    #[tokio::test]
+    async fn a_device_back_on_the_relay_reaches_a_peer_that_never_saw_it_go() {
+        let (low, high) = wired(|_| false);
+        assert!(answers(&low, high.me).await, "linked to begin with");
+        high.drop_links();
+        assert!(answers(&high, low.me).await, "the one that came back");
+        assert!(answers(&low, high.me).await, "the one that never knew");
+
+        low.drop_links();
+        assert!(answers(&low, high.me).await, "and the other way around");
+        assert!(answers(&high, low.me).await);
+    }
+
+    /// The side that still believes in the link may be the first to speak.
+    #[tokio::test]
+    async fn a_sealed_frame_for_a_lost_link_brings_a_new_one() {
+        let (low, high) = wired(|_| false);
+        assert!(answers(&low, high.me).await, "linked to begin with");
+        high.drop_links();
+        low.note(high.me, &json!({"kind": "head"})).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !high.state().links.get(&low.me).is_some_and(Link::is_up) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the device that lost the link asks for a new one");
+    }
+
+    /// A peer on an older RMA ignores a nudge while it thinks the link is up,
+    /// but it answers a handshake whoever starts it.
+    #[tokio::test]
+    async fn a_nudge_nobody_acts_on_is_followed_by_a_handshake() {
+        let (low, high) = wired(|frame| frame == [NUDGE]);
+        assert!(answers(&high, low.me).await);
+        assert!(answers(&low, high.me).await);
     }
 
     /// A mesh that cannot be built says so. `mesh::start` used to answer
