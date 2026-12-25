@@ -87,6 +87,11 @@
   from { opacity: 0; }
 }
 
+/* A chat that loads at once shows no word of it. */
+.cv-loading {
+  animation: cv-status-arrive 110ms linear 400ms backwards;
+}
+
 .cv-activity-note {
   display: flex;
   align-items: center;

@@ -1388,14 +1388,16 @@ export function ConsoleProvider({ children }) {
   // its own request id, so the daemon answers from its receipt rather than
   // saying it twice. A chat another device runs keeps that receipt there:
   // this daemon only passes the prompt on, so it is not asked for one.
+  const runsAway = useCallback((chatId) => {
+    const thisDevice = cloud?.device?.id ?? null
+    const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+    return Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
+  }, [cloud])
   const sendPrompt = useCallback(
     async (chatId, text, mentionedChats = [], attachments = [], options = {}) => {
-      const thisDevice = cloud?.device?.id ?? null
-      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
-      const elsewhere = Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
-      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere })
+      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) })
     },
-    [api, cloud],
+    [api, runsAway],
   )
 
   // Model, effort, or fast on a live chat. The session.updated event folds
@@ -1439,16 +1441,16 @@ export function ConsoleProvider({ children }) {
   // a message sent while a turn is working waits and runs when the turn
   // ends. Steer puts one into the running turn now.
   const queueMessage = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = []) =>
-      api.queue(chatId, text.trim(), mentionedChats, attachments),
-    [api],
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) =>
+      api.queue(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) }),
+    [api, runsAway],
   )
   const removeQueued = useCallback(async (chatId, itemId) => api.queueRemove(chatId, itemId), [api])
   const steerQueued = useCallback(async (chatId, itemId) => api.queueSteer(chatId, itemId), [api])
   const steerMessage = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = [], options) =>
-      api.steer(chatId, text.trim(), mentionedChats, attachments, options),
-    [api],
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) =>
+      api.steer(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere: runsAway(chatId) }),
+    [api, runsAway],
   )
   const resumeQueue = useCallback(async (chatId) => api.queueResume(chatId), [api])
 

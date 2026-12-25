@@ -37,6 +37,7 @@ import { onBrowserRequest, openedKey, shouldAutoOpen } from './browser-placement
 import { DEFAULT_PANE_WIDTH, MIN_PANE_WIDTH, clampPaneWidth, loadPaneWidth, savePaneWidth } from './pane-width.js'
 import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
+import StaleNotice from './StaleNotice.jsx'
 import { defaultMachine, machinePickerItems, resolveScopeMachine, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
 import { hasTauri, isIOS, isMobile } from './platform.js'
@@ -215,6 +216,8 @@ function Shell() {
     projects,
     thisDevice,
     refreshConnections,
+    reconnecting,
+    refreshChat,
   } = useConsole()
   const nativeCatalog = useNativeCatalog(isMobile ? null : api)
   const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
@@ -1485,6 +1488,9 @@ function Shell() {
     ) : node
   }
 
+  // The daemon answers, but this chat's stream does not come back.
+  const staleNotice = (id) => <StaleNotice stale={Boolean(reconnecting?.[id])} after={4000} onRetry={() => refreshChat(id)} />
+
   const primaryContent = (
     view === 'settings' ? (
       wrapMobileSettings(
@@ -1680,14 +1686,15 @@ function Shell() {
           />
         )}
         {!STATIC_VIEWS.includes(view) &&
-          (chat ? (
+          (chat ? (<>
+            {staleNotice(chat.id)}
             <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
               onRename={() => openRename(chat.id)}
               onRetitle={(next) => renameTo(chat.id, next)}
               onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
               searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
               onSearchMessageRevealed={clearSearchMessage} />
-          ) : (
+          </>) : (
             <div className="cv-none">That chat is no longer in this workspace.</div>
           ))}
       </>
@@ -1751,14 +1758,15 @@ function Shell() {
       )
     }
     const paneChat = chats[paneView]
-    return paneChat ? (
+    return paneChat ? (<>
+      {staleNotice(paneChat.id)}
       <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope}
         onRename={() => openRename(paneChat.id)}
         onRetitle={(next) => renameTo(paneChat.id, next)}
         onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage} />
-    ) : (
+    </>) : (
       <div className="cv-none">That chat is no longer in this workspace.</div>
     )
   }

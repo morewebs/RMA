@@ -899,11 +899,19 @@ export class DaemonApi {
 
   // The chat's queue - the daemon keeps it, so every device sees the same
   // one. A queued message runs as its own turn when the running one ends.
-  queue(id, text, mentionedChats = [], attachments = []) {
-    return this.sendMessage(
+  // An answer that never came is asked about as for `prompt`.
+  queue(id, text, mentionedChats = [], attachments = [], { requestId = null, elsewhere = false } = {}) {
+    const body = this.messageBody(text, mentionedChats, attachments, requestId)
+    const asked = this.sendMessage(
       `/sessions/${seg(id)}/queue`,
-      this.messageBody(text, mentionedChats, attachments),
+      body,
       attachments.length ? UPLOAD_TIMEOUT_MS : CALL_TIMEOUT_MS,
+    )
+    return this.settled(
+      body.request_id,
+      asked,
+      (receipt) => (receipt.status === 'completed' ? receipt : null),
+      { ask: !elsewhere },
     )
   }
 
@@ -926,11 +934,18 @@ export class DaemonApi {
   }
 
   // A message straight into the running turn, never through the queue.
-  steer(id, text, mentionedChats = [], attachments = [], { dismissQuestions = false } = {}) {
-    return this.sendMessage(
+  steer(id, text, mentionedChats = [], attachments = [], { dismissQuestions = false, requestId = null, elsewhere = false } = {}) {
+    const body = this.messageBody(text, mentionedChats, attachments, requestId)
+    const asked = this.sendMessage(
       `/sessions/${seg(id)}/steer`,
-      { ...this.messageBody(text, mentionedChats, attachments), ...(dismissQuestions && { dismiss_questions: true }) },
+      { ...body, ...(dismissQuestions && { dismiss_questions: true }) },
       BOOT_TIMEOUT_MS,
+    )
+    return this.settled(
+      body.request_id,
+      asked,
+      (receipt) => (receipt.status === 'completed' ? receipt : null),
+      { ask: !elsewhere },
     )
   }
 
@@ -1661,7 +1676,7 @@ export class DaemonApi {
       // a real fetch fails the pending read with an AbortError at once, so
       // that error, not this one, is the one that settles the race below.
       let idleError = null
-      const readOrQuiet = async (reader) => {
+      const orQuiet = async (answer) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the event stream went quiet')
@@ -1672,7 +1687,7 @@ export class DaemonApi {
           }, idleMs)
         })
         try {
-          return await Promise.race([reader.read(), deadline])
+          return await Promise.race([answer, deadline])
         } finally {
           clearTimeout(quiet)
         }
@@ -1680,12 +1695,13 @@ export class DaemonApi {
       let reader = null
       try {
         const query = cursor == null ? '' : `?after=${cursor}`
-        const response = await this.fetch(`${this.url}${this.prefix}/sessions/${seg(id)}/events${query}`, {
+        // No limit on the whole request: its lifetime is the stream itself
+        // (the stop handle and the poll decide when it ends). The first
+        // answer has the same limit as every later word.
+        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}/sessions/${seg(id)}/events${query}`, {
           headers: { Authorization: `Bearer ${this.token}` },
-          // No timeout: this connection's lifetime is the stream itself
-          // (the stop handle and the poll decide when it ends).
           signal: controller.signal,
-        })
+        }))
         if (!response.ok || !response.body) {
           // The status rides the error (the same shape as call()): the
           // close callback must be able to tell a dead session from a
@@ -1735,7 +1751,7 @@ export class DaemonApi {
           // An id with no data behind it is not a frame: the cursor stays.
         }
         while (true) {
-          const { done, value } = await readOrQuiet(reader)
+          const { done, value } = await orQuiet(reader.read())
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           let index
@@ -1785,7 +1801,7 @@ export class DaemonApi {
       // As in events(): the abort fails the read first, so the catch needs
       // the watchdog's own error to know this close was the watchdog's.
       let idleError = null
-      const readOrQuiet = async (reader) => {
+      const orQuiet = async (answer) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the workspace stream went quiet')
@@ -1796,7 +1812,7 @@ export class DaemonApi {
           }, idleMs)
         })
         try {
-          return await Promise.race([reader.read(), deadline])
+          return await Promise.race([answer, deadline])
         } finally {
           clearTimeout(quiet)
         }
@@ -1804,10 +1820,10 @@ export class DaemonApi {
       let reader = null
       let lastRev = null
       try {
-        const response = await this.fetch(`${this.url}${this.prefix}${path}`, {
+        const response = await orQuiet(this.fetch(`${this.url}${this.prefix}${path}`, {
           headers: { Authorization: `Bearer ${this.token}` },
           signal: controller.signal,
-        })
+        }))
         if (!response.ok || !response.body) {
           const error = new Error(`SSE HTTP ${response.status}`)
           error.status = response.status
@@ -1837,7 +1853,7 @@ export class DaemonApi {
           }
         }
         while (true) {
-          const { done, value } = await readOrQuiet(reader)
+          const { done, value } = await orQuiet(reader.read())
           if (done) break
           buffer += decoder.decode(value, { stream: true })
           let index

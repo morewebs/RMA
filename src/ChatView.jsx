@@ -84,6 +84,7 @@ import { openChanges } from './ChangesModal.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
+import { sendOnce } from './send-again.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft } from './useComposerDraft.js'
@@ -1607,6 +1608,15 @@ export default function ChatView({
     }
   }
 
+  // `way` is 'prompt', 'queue', 'steer' or 'dismiss' (a steer that drops the
+  // open question).
+  const deliver = (way, { message, pointed, attachments }) =>
+    sendOnce(composerKey, [message.trim(), pointed, attachments], way, (by, requestId) => {
+      if (by === 'queue') return queueMessage(chat.id, message, pointed, attachments, { requestId })
+      if (by === 'prompt') return sendPrompt(chat.id, message, pointed, attachments, { requestId })
+      return steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: by === 'dismiss', requestId })
+    })
+
   const send = async () => {
     if (!canSend) return
     const btw = !paired ? parseBtwCommand(text) : null
@@ -1628,9 +1638,8 @@ export default function ChatView({
       if (message || attachments.length) {
         followLatest.current = true
         await resumeForSend()
-        if (delivery.send === 'queue') await queueMessage(chat.id, message, pointed, attachments)
-        else if (delivery.send === 'dismiss') await steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: true })
-        else await sendPrompt(chat.id, message, pointed, attachments)
+        const way = delivery.send === 'queue' || delivery.send === 'dismiss' ? delivery.send : 'prompt'
+        await deliver(way, { message, pointed, attachments })
       }
       clearSent(sent)
       clearSentDraft()
@@ -1854,7 +1863,7 @@ export default function ChatView({
     const clearSentDraft = captureDraft()
     try {
       const { message, pointed, attachments, sent } = await prepare()
-      if (message || attachments.length) await steerMessage(chat.id, message, pointed, attachments)
+      if (message || attachments.length) await deliver('steer', { message, pointed, attachments })
       clearSent(sent)
       clearSentDraft()
     } catch (err) {
@@ -2227,7 +2236,9 @@ export default function ChatView({
             followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32
           }}>
             <div className="cv-thread" ref={threadRef}>
-              {rail.length === 0 && !activity?.label && <p className="cv-node cv-note">The transcript will appear here.</p>}
+              {rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
+                {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
+              </p>}
               {quiet.map(renderRailItem)}
               {activity?.label && <ComponentBoundary key={activity.waitKey} label="Activity indicator" fallback={null}>
                 <ChatWait label={activity.label} />

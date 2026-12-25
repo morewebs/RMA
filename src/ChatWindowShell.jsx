@@ -48,6 +48,7 @@ import { usePrivacyMode } from './privacy.js'
 import { overlayStale, shownTitle } from './rename-chat.js'
 import { chatTitle } from './shape.js'
 import { useConsole } from './state/console.jsx'
+import StaleNotice from './StaleNotice.jsx'
 import { useLookingPresence } from './features/notify/NotifyWatcher.jsx'
 import { displayWord } from './status-words.js'
 import { onBesideRequest } from './team-placement.js'
@@ -85,6 +86,8 @@ export default function ChatWindowShell({ initialChatId }) {
     firstNameFor,
     setChatArchived,
     retryDaemon,
+    reconnecting,
+    refreshChat,
   } = useConsole()
   const privacy = usePrivacyMode()
   const [activeChatId, setActiveChatId] = useState(initialChatId)
@@ -536,6 +539,7 @@ export default function ChatWindowShell({ initialChatId }) {
           ) : chat ? (
             <ViewBoundary key={chat.id} onNewChat={revealMain}>
               <ComponentBoundary label="Chat">
+                <StaleNotice stale={Boolean(reconnecting?.[chat.id])} after={4000} onRetry={() => refreshChat(chat.id)} />
                 <ChatView
                   key={chat.id}
                   chat={chat}

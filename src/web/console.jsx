@@ -845,8 +845,8 @@ export function WebConsoleProvider({
   )
   const resumeChat = useCallback((chatId) => chatAction(chatId, (client) => client.resume(chatId)), [chatAction])
   const queueMessage = useCallback(
-    (chatId, text, mentioned = [], attachments = []) =>
-      chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments)),
+    (chatId, text, mentioned = [], attachments = [], options) =>
+      chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments, options)),
     [chatAction],
   )
   const removeQueued = useCallback(
