@@ -1751,7 +1751,7 @@ async fn a_chat_is_not_copied_while_its_accounts_cannot_be_read() {
         .emit_all(&id, vec![EventPayload::SessionCreated { session: chat }])
         .unwrap();
     let refused = supervisor.fork_chat_before_message(&id, "m1", true);
-    let why = refused.err().expect("the copy is refused").to_string();
+    let why = refused.expect_err("the copy is refused").to_string();
     assert!(
         why.contains("Couldn't read the saved App accounts"),
         "{why}"

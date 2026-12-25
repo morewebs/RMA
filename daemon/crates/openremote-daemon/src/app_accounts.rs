@@ -1188,7 +1188,7 @@ mod tests {
         assert!(accounts.launch(&id).is_err());
         let accounts = open_app(data.path(), fixture::IN_PLACE);
         assert!(accounts.launch(&id).is_err());
-        assert_eq!(accounts.sign_outs_due(), [id.clone()]);
+        assert_eq!(accounts.sign_outs_due(), std::slice::from_ref(&id));
         accounts.sign_out(&id, Some(&program)).await.unwrap();
         assert!(!login.exists() && accounts.sign_outs_due().is_empty());
 
@@ -1287,7 +1287,7 @@ mod tests {
             assert!(accounts.sign_out(&id, None).await.is_err());
             fixture::sign_in(&home, Some("one"));
             let accounts = open_app(data.path(), fixture::ASKED);
-            assert_eq!(accounts.sign_outs_due(), [id.clone()]);
+            assert_eq!(accounts.sign_outs_due(), std::slice::from_ref(&id));
             accounts.sign_out(&id, Some(&program())).await.unwrap();
             assert!(home.join(fixture::SIGNED_OUT_FILE).exists());
             assert!(!home.join(fixture::LOGIN_FILE).exists());
