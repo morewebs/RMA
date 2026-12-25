@@ -17,6 +17,7 @@ import {
   canAnswerDecision,
   canSend,
   chatRefusal,
+  createPairedRange,
   decisionOptions,
   groupByDay,
   hydrateTitles,
@@ -466,4 +467,50 @@ test('a page folds only the events the row has not taken, and only when they fol
   assert.equal(late.session.status, 'stopped')
   assert.equal(late.folded, 4)
   assert.equal(foldPage(late.session, row, [logged(2, 'session.status_changed', { status: 'working' })], 4), null)
+})
+
+/// A paired computer's log behind its range route. `skips` is RMA up to 0.6.21,
+/// which leaves out the event asked for; `perPage` stands in for the byte limit.
+function pairedComputer({ skips, perPage = 1 }) {
+  const log = [0]
+  const asked = []
+  return {
+    log,
+    asked,
+    read: async (from) => {
+      asked.push(from)
+      const seqs = log.filter((seq) => seq >= from + (skips ? 1 : 0)).slice(0, perPage)
+      return { events: seqs.map((seq) => ({ seq })), head: log.length }
+    },
+  }
+}
+
+for (const skips of [true, false]) {
+  test(`a paired phone gets every event, one at a time or in bursts, from ${skips ? 'an older' : 'this'} RMA`, async () => {
+    // One event to a page is the hard case: a large event fills a page alone.
+    const computer = pairedComputer({ skips })
+    const range = createPairedRange()
+    let cursor = 0
+    const seen = []
+    for (const burst of [1, 1, 3, 0, 1]) {
+      for (let n = 0; n < burst; n += 1) computer.log.push(computer.log.length)
+      for (;;) {
+        const got = await range(computer.read, cursor + 1)
+        const next = advanceCursor(cursor, got)
+        if (next === cursor) break
+        seen.push(...got.events.map((event) => event.seq))
+        cursor = next
+      }
+    }
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6])
+  })
+}
+
+test('a computer that answers exactly is asked one event back only once', async () => {
+  const computer = pairedComputer({ skips: false })
+  computer.log.push(1, 2)
+  const range = createPairedRange()
+  await range(computer.read, 1)
+  await range(computer.read, 2)
+  assert.deepEqual(computer.asked, [0, 1, 2])
 })
