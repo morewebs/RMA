@@ -180,7 +180,7 @@ enum Job {
     Routine(Routine),
     /// One of a bot's own schedules. The name is an automation's.
     Own {
-        bot: BotConfig,
+        bot: Box<BotConfig>,
         run: RunOf,
         name: String,
         prompt: String,
@@ -358,7 +358,7 @@ fn due_of_bot(
             continue;
         }
         jobs.push(Job::Own {
-            bot: bot.clone(),
+            bot: Box::new(bot.clone()),
             run,
             name,
             prompt,
