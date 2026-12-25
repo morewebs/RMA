@@ -3,7 +3,8 @@
 One path for everything the console tells a person: `notify(kind, payload)`.
 It decides quiet hours, pause and "already looking" once, then fans out to the
 cards in the corner, the sound cue and whichever channels are registered.
-Settings > Notifications holds the switches, and Settings > Quiet hours the
+Settings > Notifications holds where each kind shows, Settings > Sounds which
+ones ring, and Settings > Quiet hours the
 hours (not on a phone, which plays no console cues).
 
 ## Sending
@@ -60,14 +61,14 @@ switches to Settings.
 
 | Call | For |
 |---|---|
-| `registerChannel('os' \| 'island' \| 'push', { deliver(said), retract?(key) })` | A surface. None is registered yet. `os` is only asked while the window is not focused. `push` is off by default. |
+| `registerChannel('os' \| 'island' \| 'push', { deliver(said), retract?(key) })` | A surface. `os` is registered by the desktop's main window (`system.js`); `island` and `push` are not registered yet. `os` is only asked while the window is not focused. `push` is off by default. |
 | `registerLooking(fn(kind, payload))` | Another way of already looking, such as a watched session's own terminal in front. |
 | `registerHold(fn(kind, payload))` | Pause. |
 | `onNotify(fn(said))` | Hear everything, including what was too quiet to show. |
 | `isLooking(kind, payload)`, `isQuietHours()` | The same decisions for surfaces that draw their own state. |
-| `notifyStore` | `read()` gives `{ cards, kinds, quiet }`. |
+| `notifyStore` | `read()` gives `{ cards, system, kinds, quiet }`. |
 
-`said` is `{ kind, key, payload, title, body, urgent, silent, quietHours,
+`said` is `{ kind, key, payload, heading, title, body, urgent, silent, quietHours,
 looking, focused }`.
 
 ## What the console sends on its own
@@ -80,6 +81,16 @@ Nothing from the first list after connecting,
 nothing older than ten minutes, no finishes from workers (their lead reports),
 none for a turn the person stopped. Push to phones and the web stays the
 daemon's own and is separate from the `push` channel here.
+
+It also says when the Focus timer moves from work to rest and back (`focus`).
+
+## Desktop notifications
+
+`system.js` hands what the bus says to the shell (`system_notify.rs`), only
+while no RMA window has the focus. They are silent, as RMA's own sound has
+already played, and one that is answered is taken back. On Windows pressing one
+brings RMA forward on the chat; on a Mac and Linux it only tells. In privacy
+mode the App's name stands in for the chat's title.
 
 ## The stack
 

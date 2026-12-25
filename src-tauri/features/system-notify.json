@@ -1,0 +1,4 @@
+{
+  "commands": ["system_notify_show", "system_notify_clear"],
+  "platform": "desktop"
+}

@@ -5,8 +5,9 @@ import { KINDS, kindById } from './kinds.js'
 
 export const NOTIFY_KEY = 'openremote-notify'
 
-// Push leaves the computer, so it starts off.
-export const CHANNEL_DEFAULTS = Object.freeze({ toast: true, sound: true, os: true, island: true, push: false })
+// Push leaves the computer, so it starts off. Whether a kind rings is its
+// sound's own switch, in Settings > Sounds.
+export const CHANNEL_DEFAULTS = Object.freeze({ toast: true, os: true, island: true, push: false })
 
 export const QUIET_STEP = 30
 export const QUIET_DEFAULT = Object.freeze({ on: false, from: 22 * 60, to: 8 * 60 })
@@ -41,6 +42,7 @@ function parse(raw) {
   const quiet = stored?.quiet
   return Object.freeze({
     cards: stored?.cards !== false,
+    system: stored?.system !== false,
     kinds: Object.freeze(kinds),
     quiet: Object.freeze({
       on: quiet?.on === true,
@@ -88,6 +90,7 @@ export function createNotifyStore({ storage, events = null }) {
   return {
     read,
     setCards: (on) => write({ cards: on === true }),
+    setSystem: (on) => write({ system: on === true }),
     setKind(id, channel, on) {
       if (!kindById(id) || !Object.hasOwn(CHANNEL_DEFAULTS, channel)) return false
       const { kinds } = read()
@@ -98,5 +101,23 @@ export function createNotifyStore({ storage, events = null }) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+  }
+}
+
+// Notifications used to have a sound switch per kind of its own, beside the
+// one in Sounds. A kind switched off there keeps its sound off here, once.
+export function moveSoundSwitches(storage, sounds) {
+  try {
+    const stored = JSON.parse(storage?.getItem(NOTIFY_KEY) ?? 'null')
+    const kinds = Object.entries(stored?.kinds ?? {})
+    if (!kinds.some(([, channels]) => typeof channels?.sound === 'boolean')) return
+    for (const [id, channels] of kinds) {
+      const kind = kindById(id)
+      if (kind?.listed && kind.cue && channels?.sound === false && !sounds.setCue(kind.cue, false)) return
+      delete channels?.sound
+    }
+    storage.setItem(NOTIFY_KEY, JSON.stringify(stored))
+  } catch {
+    /* damaged or refusing storage has nothing to move */
   }
 }

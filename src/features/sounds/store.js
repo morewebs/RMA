@@ -1,5 +1,5 @@
-// The sound preferences: the master switch, the volume and the per-cue
-// switches, under their own localStorage key so every window of the console
+// The sound preferences: the master switch, the volume, the per-cue switches
+// and the names of the person's own files (the files are in files.js), under their own localStorage key so every window of the console
 // reads the same ones at the moment it plays.
 
 import { cueByName, resolveCueName } from './cues.js'
@@ -30,10 +30,15 @@ function parse(raw) {
   for (const [name, on] of Object.entries(stored?.cues ?? {})) {
     if (typeof on === 'boolean' && cueByName(name)) cues[name] = on
   }
+  const files = {}
+  for (const [name, file] of Object.entries(stored?.files ?? {})) {
+    if (cueByName(name) && typeof file?.name === 'string') files[name] = Object.freeze({ name: file.name, at: Number(file.at) || 0 })
+  }
   return Object.freeze({
     on: stored?.on !== false,
     volume: clampVolume(stored?.volume ?? DEFAULT_VOLUME),
     cues: Object.freeze(cues),
+    files: Object.freeze(files),
   })
 }
 
@@ -77,6 +82,12 @@ export function createSoundStore({ storage, events = null }) {
     return cue ? write({ cues: { ...read().cues, [cue]: on === true } }) : false
   }
 
+  /** `file` is `{ name, at }`: `at` tells two choices of one name apart. Null goes back to RMA's own sound. */
+  function setFile(name, file) {
+    const { [name]: _was, ...files } = read().files
+    return write({ files: file ? { ...files, [name]: file } : files })
+  }
+
   // Changes made here, and by another window.
   events?.addEventListener('storage', (event) => { if (event.key === SOUNDS_KEY || event.key === null) tell() })
 
@@ -85,5 +96,5 @@ export function createSoundStore({ storage, events = null }) {
     return () => listeners.delete(listener)
   }
 
-  return { read, write, setCue, subscribe }
+  return { read, write, setCue, setFile, subscribe }
 }

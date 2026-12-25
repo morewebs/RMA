@@ -25,6 +25,8 @@ export const RECIPES = Object.freeze({
   unmuted: [note(1174.66, 0, 0.09)],
   message: run([698.46, 932.33], 0.07, 0.14, { partial: 0.1 }),
 
+  phase: run([659.25, 880], 0.16, 0.42, { partial: 0.1 }),
+
   peek: [note(440, 0, 0.14, { to: 660, partial: 0.08 })],
   open: [note(330, 0, 0.16, { to: 495, gain: 0.8 })],
   close: [note(495, 0, 0.16, { to: 330, gain: 0.8 })],

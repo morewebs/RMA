@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { NOTIFY_KEY, createNotifyStore, isQuietAt, quietTimes } from './prefs.js'
+import { NOTIFY_KEY, createNotifyStore, isQuietAt, moveSoundSwitches, quietTimes } from './prefs.js'
 
 const memory = () => {
   const map = new Map()
@@ -13,16 +13,17 @@ test('defaults: cards on, push off, quiet hours off at 22:00 to 08:00', () => {
   assert.equal(prefs.cards, true)
   assert.deepEqual(prefs.quiet, { on: false, from: 1320, to: 480 })
   assert.equal(prefs.kinds.approval.toast, true)
-  assert.equal(prefs.kinds.approval.sound, true)
+  assert.equal(prefs.system, true)
+  assert.equal(prefs.kinds.approval.os, true)
   assert.equal(prefs.kinds.approval.push, false)
 })
 
 test('a switch per kind and channel is kept', () => {
   const storage = memory()
   const store = createNotifyStore({ storage })
-  assert.equal(store.setKind('finished', 'sound', false), true)
-  assert.equal(createNotifyStore({ storage }).read().kinds.finished.sound, false)
-  assert.equal(store.setKind('nope', 'sound', false), false)
+  assert.equal(store.setKind('finished', 'os', false), true)
+  assert.equal(createNotifyStore({ storage }).read().kinds.finished.os, false)
+  assert.equal(store.setKind('nope', 'os', false), false)
   assert.equal(store.setKind('finished', 'nope', false), false)
 })
 
@@ -35,6 +36,22 @@ test('damaged storage reads as the defaults and a refusal is reported', () => {
   assert.equal(prefs.kinds.approval.toast, true)
   const full = { getItem: () => null, setItem: () => { throw new Error('full') } }
   assert.equal(createNotifyStore({ storage: full }).setCards(false), false)
+})
+
+test('a sound switched off under Notifications stays off in Sounds, once', () => {
+  const storage = memory()
+  storage.setItem(NOTIFY_KEY, '{"cards":false,"kinds":{"finished":{"sound":false,"toast":false},"failed":{"sound":true}}}')
+  const off = []
+  const sounds = { setCue: (name, on) => { off.push([name, on]); return true } }
+  moveSoundSwitches(storage, sounds)
+  assert.deepEqual(off, [['finished', false]])
+  assert.deepEqual(JSON.parse(storage.getItem(NOTIFY_KEY)), { cards: false, kinds: { finished: { toast: false }, failed: {} } })
+  moveSoundSwitches(storage, sounds)
+  assert.equal(off.length, 1)
+  storage.setItem(NOTIFY_KEY, '{')
+  moveSoundSwitches(storage, sounds)
+  moveSoundSwitches(null, sounds)
+  assert.equal(off.length, 1)
 })
 
 test('quiet hours may cross midnight, and equal ends mean never', () => {

@@ -21,6 +21,7 @@ function cardWords(kind, payload) {
   const heading = t(kind.words)
   const phase = kind.id === 'focus' && Object.hasOwn(PHASES, payload.phase ?? '') ? PHASES[payload.phase]() : ''
   return {
+    heading,
     title: payload.title || heading,
     body: payload.body || payload.line || phase || (payload.title ? heading : ''),
   }
@@ -104,9 +105,9 @@ export function createNotifyBus({
     const held = [...holds].some((fn) => safely(() => fn(kind.id, payload), false))
     const hushed = quietHours && !kind.request
     const skipped = Array.isArray(payload.quiet) ? payload.quiet : []
-    const { title, body } = cardWords(kind, payload)
+    const { heading, title, body } = cardWords(kind, payload)
     const said = {
-      kind: kind.id, key, payload, title, body,
+      kind: kind.id, key, payload, heading, title, body,
       urgent: kind.request, silent: hushed, quietHours, looking: seen, focused: isFocused(),
     }
     for (const listener of [...listeners]) safely(() => listener(said))
@@ -135,7 +136,7 @@ export function createNotifyBus({
 
     let cue = null
     const name = cueFor(kind.id, payload)
-    if (name && wanted.sound && payload.sound !== false && !skipped.includes('sound')
+    if (name && payload.sound !== false && !skipped.includes('sound')
       && !held && !hushed && mayRing(name, key)) {
       cue = name
       safely(() => play(name))?.catch?.(() => {})
@@ -144,7 +145,7 @@ export function createNotifyBus({
     for (const [channel, adapter] of channels) {
       if (!wanted[channel] || skipped.includes(channel)) continue
       // The system notification is for a window nobody is in.
-      if (channel === 'os' && (seen || said.focused || (key != null && !claim(`os:${key}`)))) continue
+      if (channel === 'os' && (!prefs.system || seen || said.focused || (key != null && !claim(`os:${key}`)))) continue
       if (channel === 'island' && (held || hushed)) continue
       if (channel === 'push' && payload.practice) continue
       safely(() => adapter.deliver(said))?.catch?.((error) => console.error('RMA: a notification channel failed', error))

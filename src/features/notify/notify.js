@@ -2,10 +2,12 @@
 // notify('service', { title, body }), and docs/notifications.md has the rest.
 
 import { toastStore } from '../../toasts.js'
-import { playCue, soundsPrimed } from '../sounds/sounds.js'
+import { loadPrefs } from '../../settings.js'
+import { playCue, soundStore, soundsPrimed } from '../sounds/sounds.js'
 import { createNotifyBus } from './bus.js'
 import { createPresence } from './looking.js'
-import { createNotifyStore } from './prefs.js'
+import { createNotifyStore, moveSoundSwitches } from './prefs.js'
+import { systemAvailable, systemChannel } from './system.js'
 
 const win = typeof window === 'undefined' ? null : window
 const doc = typeof document === 'undefined' ? null : document
@@ -20,6 +22,7 @@ const storage = (() => {
 
 const isFocused = () => Boolean(doc && !doc.hidden && doc.hasFocus())
 
+moveSoundSwitches(storage, soundStore)
 export const notifyStore = createNotifyStore({ storage, events: win })
 
 export const presence = createPresence({
@@ -30,6 +33,7 @@ export const presence = createPresence({
 
 const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, canPlay: soundsPrimed, storage, isFocused })
 bus.registerLooking((_kind, payload) => Boolean(payload.chatId) && presence.sees(payload.chatId))
+if (systemAvailable) bus.registerChannel('os', systemChannel(() => loadPrefs().privacy_mode))
 
 export const {
   notify, settle, isLooking, isQuietHours, registerLooking, registerHold, registerChannel, hasChannel, onNotify,

@@ -1,3 +1,5 @@
+import { t, tn } from '../../i18n/index.js'
+
 export function remainingSeconds(state, now = Date.now()) {
   const seconds = state?.deadline == null ? state?.remaining ?? 0 : (state.deadline - now) / 1000
   return Math.max(0, seconds)
@@ -15,6 +17,20 @@ export function phaseName(phase) {
 
 export function noticeLabel(state, now = Date.now()) {
   return state?.notice && now < state.noticeUntil ? `Focus timer · ${phaseName(state.notice)}` : null
+}
+
+/** What to tell when one phase gives way to the next. Starting the timer is not news. */
+export function phaseNews(before, now) {
+  if (!before?.phase || !now?.phase || now.noticeId == null || before.noticeId === now.noticeId || before.phase === now.phase) return null
+  const rest = now.phase === 'rest'
+  const count = rest ? now.restMinutes : now.workMinutes
+  return {
+    // The id starts over with each launch, so the time goes with it.
+    key: `focus:${now.noticeId}:${now.noticeUntil}`,
+    phase: now.phase,
+    title: rest ? t('Time for a break') : t('Back to work'),
+    body: tn('{count} minute', '{count} minutes', count),
+  }
 }
 
 // The compact label and placement rule are also available to other Focus card hosts.

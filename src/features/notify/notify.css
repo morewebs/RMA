@@ -38,6 +38,11 @@
   text-align: center;
 }
 
+.ntf-kinds :is(td, thead th):last-child {
+  inline-size: 60px;
+  text-align: end;
+}
+
 .ntf-kinds td > .tg-switch {
   vertical-align: middle;
 }

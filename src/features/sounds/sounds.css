@@ -1,6 +1,10 @@
-.stg-panel .stg-fold-body > .snd-cue {
-  min-block-size: 40px;
-  padding-block: 4px;
+.stg-panel .pn-list > .snd-cue {
+  min-block-size: 44px;
+  padding-block: 6px;
+}
+
+[data-stg='sounds-cues'] {
+  margin-block-start: var(--space-6, 24px);
 }
 
 .snd-volume,
@@ -29,7 +33,7 @@
   text-align: end;
 }
 
-.snd-play {
+.snd-button {
   display: inline-grid;
   place-items: center;
   inline-size: var(--control-compact);
@@ -41,21 +45,26 @@
   cursor: pointer;
 }
 
-.snd-play:hover:not(:disabled) {
+.snd-button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
-.snd-play:focus-visible {
+.snd-button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.snd-play:disabled {
+.snd-button:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
-/* Reserved, so a message never moves what is above it. */
-.snd-status {
-  min-block-size: 1lh;
+.snd-problem {
+  color: var(--red);
+}
+
+.snd-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -14,7 +14,7 @@ const REQUIRED_EXPORTS = ['sections', 'rows', 'blurbs']
 
 export const GROUP_FIELDS = ['id', 'label', 'detail', 'phoneDetail', 'icon']
 export const SECTION_FIELDS = ['id', 'label', 'group', 'phone', 'web', 'machine']
-export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms']
+export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms', 'only']
 
 // The key shapes settings-search.js builds from daemon data (`harness-<id>`,
 // `mcp-<id>`, `plugin-<slug>` and so on). A feature's section may not start
@@ -37,8 +37,12 @@ const MAX_TERM = 40
 const ICON = /^[A-Z][A-Za-z0-9]*$/
 const EM_DASH = /\u2014/
 
-/** One searchable row, in the shape settings-search.js indexes. */
-export const row = (key, section, label, detail, terms) => ({ key, section, label, detail, terms })
+/**
+ * One searchable row, in the shape settings-search.js indexes. `only` is
+ * 'desktop' for a row its page draws only in the desktop app: no search offers
+ * it anywhere else.
+ */
+export const row = (key, section, label, detail, terms, only) => ({ key, section, label, detail, terms, ...(only && { only }) })
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value, max) =>
@@ -146,6 +150,7 @@ export function settingsProblems({ folder, settings, hasSettings, hasSettingsVie
       else if (saysHarness(entry.label)) problems.push(at('`label` says harness; on screen it is an App'))
       if (!text(entry.detail, MAX_DETAIL)) problems.push(at(`\`detail\` must be 1 to ${MAX_DETAIL} characters with no em dash`))
       else if (saysHarness(entry.detail)) problems.push(at('`detail` says harness; on screen it is an App'))
+      if (Object.hasOwn(entry, 'only') && entry.only !== 'desktop') problems.push(at('`only` may only be "desktop"'))
       if (!terms(entry.terms)) problems.push(at(`\`terms\` must be a list of search words, each 1 to ${MAX_TERM} characters`))
     })
   } else if (Object.hasOwn(settings, 'rows')) {
