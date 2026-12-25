@@ -66,7 +66,8 @@ code can't choose accounts.
 | **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | Existing sign-in's | Not shown |
 | **Kilo Code** | An API key you paste, and an organization ID if you use one | `KILO_API_KEY`, `KILO_DB`, a provider of RMA's own | Can't be checked | Own list | Not shown |
 | **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | Existing sign-in's | Not shown |
-| **Plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
+| **Freebuff** (plugin) | A page | `FREEBUFF_CONFIG_DIR` | Checked | Existing sign-in's | Not shown |
+| **Other plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
 
 An App that is not in this table has its existing sign-in only.
 
@@ -114,6 +115,8 @@ An App that is not in this table has its existing sign-in only.
   day and sends no key there. Kilo reads your settings where they are, but not a
   file that you named in `KILO_CONFIG`, and accounts share the sign-ins of your
   MCP servers. A new chat without a model of its own starts on Kilo's Auto Free.
+- **Freebuff** runs on Windows only. A new account starts with a copy of your
+  Freebuff settings, without the connection to a model key of your own.
 
 ## Where things are kept
 
