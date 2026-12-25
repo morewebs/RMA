@@ -54,7 +54,6 @@ impl Driver {
         resolution: &Resolution,
         opts: SpawnOptions,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
-        opts.refuse_account()?;
         if !resolution.is_available() {
             return Err(DriverError::Spawn("agy CLI not found".to_string()));
         }
@@ -101,19 +100,9 @@ impl Driver {
                 return Err(DriverError::Spawn("agy CLI not found".to_string()));
             }
         };
-        let cwd = self.opts.cwd.clone();
         let conversation = self.shared.conversation.lock().unwrap().clone();
-        let args = build_args(&self.opts, conversation.as_deref())?;
-        let mut command = Command::new(program);
-        command.envs(
-            self.opts
-                .extra_env
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str())),
-        );
+        let mut command = prompt_command(&program, &self.opts, conversation.as_deref())?;
         command
-            .args(&args)
-            .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -199,7 +188,27 @@ impl Driver {
     }
 }
 
-/// The argv after the executable: every flag, then `--print=` last.
+/// The process of one prompt. Each of them is started on the chat's added
+/// account, when it has one, and on nothing else.
+fn prompt_command(
+    program: &std::path::Path,
+    opts: &SpawnOptions,
+    conversation: Option<&str>,
+) -> Result<Command, DriverError> {
+    let mut command = Command::new(program);
+    command
+        .args(opts.account.iter().flat_map(|account| &account.args))
+        .args(build_args(opts, conversation)?)
+        .current_dir(&opts.cwd)
+        .envs(opts.extra_env.iter().map(|(name, value)| (name, value)));
+    if let Some(account) = &opts.account {
+        account.apply(&mut command);
+    }
+    Ok(command)
+}
+
+/// The argv after the executable, and after what an added account puts first:
+/// every flag, then `--print=` last.
 ///
 /// Print mode reads its prompt from stdin when `--print` carries none of its
 /// own: `--input-format stream-json` reads one NDJSON message per line and runs
@@ -689,6 +698,33 @@ mod tests {
             }],
         };
         assert!(prompt_frame(&bad_b64).is_err());
+    }
+
+    #[test]
+    fn every_prompt_starts_on_the_added_account_and_on_no_key() {
+        let mut opts = opts(None, None);
+        opts.extra_env = vec![("GEMINI_API_KEY".into(), "made-up".into())];
+        let start = |opts: &SpawnOptions| {
+            let program = std::path::Path::new("agy");
+            let command = prompt_command(program, opts, Some("earlier")).expect("a command");
+            let command = command.as_std();
+            let first = command.get_args().next().unwrap().to_owned();
+            let key = command
+                .get_envs()
+                .find(|(name, _)| *name == "GEMINI_API_KEY")
+                .map(|(_, value)| value.is_some());
+            (first, key)
+        };
+        assert_eq!(start(&opts), ("--output-format".into(), Some(true)));
+        opts.account = Some(openremote_harness::AccountLaunch {
+            args: vec!["--gemini_dir=/accounts/one".into()],
+            remove_env: vec!["GEMINI_API_KEY".into()],
+            ..Default::default()
+        });
+        assert_eq!(
+            start(&opts),
+            ("--gemini_dir=/accounts/one".into(), Some(false))
+        );
     }
 
     #[test]

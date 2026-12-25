@@ -1719,7 +1719,6 @@ mod tests {
         };
         for backend in [
             Backend::Claude(gone.clone()),
-            Backend::Agy(gone.clone()),
             Backend::Acp(Box::new(acp)),
         ] {
             let opts = SpawnOptions {
@@ -1781,6 +1780,12 @@ mod tests {
         assert!(row("opencode", "2.0.20").0.app_accounts.unwrap().supported);
         let old = row("opencode", "1.4.0").0.app_accounts.unwrap();
         assert!(old.reason.unwrap().contains("Update OpenCode"));
+
+        let agy = row("agy", "1.6.0").0.app_accounts.unwrap();
+        assert!(agy.supported && agy.sign_in == AccountSignIn::Paste);
+        assert!(agy.caution.unwrap().contains("sign you out"));
+        let old = row("agy", "1.5.32").0.app_accounts.unwrap();
+        assert!(old.reason.unwrap().contains("Update Antigravity"));
 
         // Codex answers for itself, not by its version.
         let (codex, answer) = row("codex", "9.9.9");

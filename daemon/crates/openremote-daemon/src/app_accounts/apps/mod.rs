@@ -13,6 +13,7 @@ use openremote_harness::AccountLaunch;
 use super::keys::AccountKey;
 use super::program::Program;
 
+mod agy;
 mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -129,13 +130,14 @@ pub(crate) trait AccountApp: Send + Sync {
 
 /// The Apps with an adapter.
 #[cfg(not(test))]
-const APPS: &[&str] = &["codex", "grok", "pi", "opencode"];
+const APPS: &[&str] = &["codex", "grok", "pi", "opencode", "agy"];
 #[cfg(test)]
 const APPS: &[&str] = &[
     "codex",
     "grok",
     "pi",
     "opencode",
+    "agy",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -149,6 +151,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "grok" => Some(Arc::new(grok::Grok)),
         "pi" => Some(Arc::new(pi::Pi)),
         "opencode" => Some(Arc::new(opencode::OpenCode)),
+        "agy" => Some(Arc::new(agy::Antigravity)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
