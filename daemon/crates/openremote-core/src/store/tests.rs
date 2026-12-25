@@ -682,6 +682,53 @@ fn a_crashed_session_fails_on_reopen_and_its_decisions_retire() {
     );
 }
 
+/// No turn of a chat that is down will end and send its queue on. Held, the
+/// chat offers to.
+#[test]
+fn a_restart_holds_the_queue_of_every_chat_that_is_down() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let waiting = |text: &str| crate::model::QueuedMessage {
+        id: text.into(),
+        text: text.into(),
+        at: 1,
+        origin: None,
+        images: Vec::new(),
+    };
+    let mut ids = Vec::new();
+    for status in [
+        SessionStatus::Working,
+        SessionStatus::Idle,
+        SessionStatus::Stopped,
+    ] {
+        let s = session();
+        ids.push(s.id);
+        let queue = vec![waiting("next")];
+        for payload in [
+            EventPayload::SessionCreated { session: s.clone() },
+            EventPayload::QueueChanged {
+                queue,
+                paused: false,
+            },
+            EventPayload::SessionStatusChanged {
+                status,
+                reason: None,
+            },
+        ] {
+            store.append(s.id, payload).unwrap();
+        }
+    }
+    drop(store);
+
+    let reopened = Store::open(dir).unwrap();
+    for id in ids {
+        let chat = reopened.session(&id).unwrap();
+        assert!(!chat.status.is_alive());
+        assert_eq!(chat.queue.len(), 1);
+        assert!(chat.queue_paused, "{:?}", chat.status);
+    }
+}
+
 #[test]
 fn a_chats_pictures_reload_by_hash_and_go_when_the_chat_does() {
     let dir = tempdir();

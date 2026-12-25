@@ -194,6 +194,51 @@ async fn stop_runs_pending_steers_once_and_keeps_the_queue_paused() {
     assert_eq!(held["queue"][0]["text"], "later");
 }
 
+/// An App can take a while to start. What is queued meanwhile runs once it is
+/// up: no turn ends then to send it on.
+#[tokio::test]
+async fn a_message_queued_while_the_app_starts_runs_once_it_is_up() {
+    let daemon = start_daemon(&[("codex", fixture_agent())]).await;
+    let ws = workspace(Some("hold-start"));
+    let create = session(&daemon, "codex", &ws);
+    let queue = async {
+        let held = ws.path().join("fixture-start-held");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !held.is_file() {
+            assert!(std::time::Instant::now() < deadline, "no start was held");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let listed = call(&daemon, "GET", "/sessions", None).await.body;
+        let id = listed
+            .as_array()
+            .or_else(|| listed["sessions"].as_array())
+            .and_then(|chats| chats.first())
+            .and_then(|chat| chat["id"].as_str())
+            .unwrap_or_else(|| panic!("no chat listed: {listed}"))
+            .to_string();
+        let queued = post(
+            &daemon,
+            &format!("/sessions/{id}/queue"),
+            json!({"request_id": "q-start", "text": "are you up"}),
+        )
+        .await;
+        release(&ws);
+        queued
+    };
+    let (id, queued) = tokio::join!(create, queue);
+    let chat = &queued.body["result"];
+    assert_eq!(queue_len(chat), 1, "{}", queued.raw);
+    assert_ne!(chat["queue_paused"], true, "{}", queued.raw);
+    let path = format!("/sessions/{id}/events");
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        until_count(&daemon, &path, "turn.completed", 1),
+    )
+    .await
+    .expect("the queued message never ran");
+    assert_eq!(user_texts(&events), ["are you up"]);
+}
+
 #[tokio::test]
 async fn an_interrupt_holds_the_queue_until_resume() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
