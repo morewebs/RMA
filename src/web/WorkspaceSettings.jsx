@@ -16,7 +16,7 @@ import { useBack } from '../use-back.js'
 import { usePlugins } from '../plugins-host.jsx'
 import { archivedSessions } from '../archive.js'
 import { isMobile } from '../platform.js'
-import { WorkspaceMcp, WorkspacePrivacy, useAccountSettings } from './WorkspaceAccountSettings.jsx'
+import { DashboardPage, useAccountSettings } from './WorkspaceAccountSettings.jsx'
 import WorkspaceDevices from './WorkspaceDevices.jsx'
 import { workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget } from './workspace-settings.js'
 import './workspace-settings.css'
@@ -28,7 +28,7 @@ const icons = {
 }
 
 function AccountPage({ settings, onSignOut, cloud }) {
-  const { prefs, prefsError, reloadPrefs, busy, write, report } = settings
+  const { prefs, prefsError, reloadPrefs, busy, writePrefs, report } = settings
   const [confirm, setConfirm] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState(false)
@@ -56,7 +56,7 @@ function AccountPage({ settings, onSignOut, cloud }) {
           <div><h4>Update linked apps automatically</h4><p>Keep coding apps on your linked machines up to date.</p></div>
           {prefs ? <Toggle label="Update linked apps automatically" checked={Boolean(prefs.auto_update)} pending={busy}
             onChange={async () => {
-              const problem = await write('/prefs', 'PUT', { auto_update: !prefs.auto_update }, 'Update preference saved.')
+              const problem = await writePrefs({ auto_update: !prefs.auto_update }, 'Update preference saved.')
               if (problem) report(problem, true)
             }} />
             : <span className="wst-row-state" role="status">{prefsError ? 'Unavailable' : 'Loading…'}</span>}
@@ -241,8 +241,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
             <div className="wst-page-body">
             {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} />}
             {setting.id === 'workspace-devices' && <WorkspaceDevices activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
-            {setting.id === 'workspace-security' && <WorkspacePrivacy settings={settings} openMcp={() => show({ section: 'workspace-integrations' })} />}
-            {setting.id === 'workspace-integrations' && <WorkspaceMcp settings={settings} gateway={gateway} openPrivacy={() => show({ section: 'workspace-security' })} />}
+            {(setting.id === 'workspace-security' || setting.id === 'workspace-integrations') && <DashboardPage section={setting.id} />}
             </div>
           </div> : <ComponentBoundary key={setting.id} label={setting.label}>{renderPreference(selection, show)}</ComponentBoundary>}
         </div>
