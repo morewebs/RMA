@@ -53,8 +53,10 @@ const previewApp = ([id, name]) => ({
   ...(id === 'codex' ? { sign_in_methods: ['device_code', 'browser_oauth', 'chatgpt_plan'] } : {}),
   custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
   honors: { attachments: true, effort: true, model: true },
-  permission_modes: [{ w: 'default', l: 'Default' }, { w: 'plan', l: 'Plan' }],
-  default_permission: 'default',
+  // The daemon's own rows (canonical_permission_modes in openremote-core).
+  permission_modes: [{ w: 'manual', l: 'Manual' }, { w: 'accept_edits', l: 'Accept edits' }, { w: 'plan', l: 'Plan' },
+    { w: 'auto', l: 'Auto' }, { w: 'bypass_permissions', l: 'Bypass permissions' }],
+  default_permission: 'manual',
 })
 export const harnesses = [
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok'],
@@ -353,7 +355,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
     delete chat.endpoint_id
     Object.assign(chat, { harness: app.id, model: null, effort: null,
-      fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1 })
+      fast: false, harness_session_ref: null, carry_transcript: chat.events.length + 1 })
     if (account) chat.app_account_id = account
     else delete chat.app_account_id
     addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
@@ -892,7 +894,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           const from = apps.find(row => row.id === chat.harness)?.name ?? chat.harness
           delete chat.endpoint_id
           Object.assign(chat, { harness: app.id, status: 'stopped', model: null, effort: null,
-            fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1,
+            fast: false, harness_session_ref: null, carry_transcript: chat.events.length + 1,
             queue_paused: Boolean(chat.queue.length) })
           const { events: _history, ...session } = chat
           addEvent(chat, { type: 'session.updated', session })
@@ -954,6 +956,19 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           chat.queue = chat.queue.filter((item) => item.id !== remove[1])
           addEvent(chat, { type: 'queue.changed', queue: chat.queue, paused: false })
           return reply(res, chat)
+        }
+        if (action === 'fork' && method === 'POST') {
+          const at = chat.events.findIndex((event) => event.type === 'message.added' && event.message.id === body.before_message_id)
+          if (at < 0) return reply(res, { error: 'That message is not in this chat.' }, 404)
+          const { events, queue: _queue, parent: _parent, ...kept } = chat
+          const said = events.slice(0, body.exclusive === false ? at + 1 : at).filter((event) => event.type === 'message.added')
+          const fork = { ...kept, id: randomUUID(), title: `${chat.title} (fork)`, status: 'stopped', queue: [],
+            harness_session_ref: null, carry_transcript: said.length + 1, created_at: Date.now(), updated_at: Date.now(),
+            events: said.map((event, index) => ({ ...event, seq: index + 1 })) }
+          sessions.unshift(fork)
+          const { events: _history, ...session } = fork
+          return reply(res, { session, source_session_id: chat.id, before_message_id: body.before_message_id,
+            exclusive: body.exclusive !== false, copied_messages: said.length }, 201)
         }
         if (action === 'title') chat.title = body.title
         else if (action === 'settings') {

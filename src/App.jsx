@@ -1189,6 +1189,11 @@ function Shell() {
         const destination = scopedComposerKey(payload.chatId, scope)
         composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), payload.draft))
       }
+      // A fork can live in the other mode than the window is in, and there the
+      // window would put New chat, with New chat's permission, in its place.
+      // A split pane shows a chat of either mode, so only the primary one asks.
+      const compatible = focused?.view === null ? promotionMode(mode, payload.session, thisDevice) : mode
+      if (compatible !== mode) keepMode(compatible)
       openInFocus(payload.chatId)
     }
   }

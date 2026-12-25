@@ -5,6 +5,7 @@ import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
 import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from '../src/app-accounts.js'
 import { readCodexSignIn } from '../src/signin-words.js'
+import { forkBeforeMessage } from '../src/turn-revert.js'
 import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
 import { parseDiff } from '../src/features/machine-mcp/diff.js'
 
@@ -56,6 +57,26 @@ test('chat mutations and SSE work without an agent, with state reset between sce
   assert.equal(reset.status, 200)
   assert.deepEqual(await api.sessions(), [])
   assert.deepEqual(await api.projects(), [])
+})
+
+test('a fork and an App switch keep the permission of the chat', async t => {
+  const { api } = await fixture(t)
+  const chat = await api.createSession({ harness: 'claude', workspace: '/preview/rma', permissionMode: 'bypass_permissions' })
+  await api.prompt(chat.id, 'First')
+  const events = []
+  t.after(api.events(chat.id, { onEvent: event => events.push(event) }))
+  const until = Date.now() + 3000
+  while (!events.some(e => e.type === 'message.added' && e.message.role === 'assistant') && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const asked = events.find(e => e.type === 'message.added' && e.message.role === 'user').message.id
+  const forked = await forkBeforeMessage(api, chat.id, asked, { exclusive: false })
+  assert.equal(forked.copied_messages, 1)
+  assert.equal(forked.session.permission_mode, 'bypass_permissions')
+  assert.notEqual(forked.session.id, chat.id)
+  assert.ok((await api.sessions()).some(s => s.id === forked.session.id))
+  const moved = await api.switchChatApp(forked.session.id, 'claude', 'opencode')
+  assert.equal(moved.permission_mode, 'bypass_permissions')
 })
 
 test('unsupported routes fail explicitly and scenarios recover cleanly', async t => {

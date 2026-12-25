@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
+import { CATALOG_RETRY_MS } from './catalog-read.js'
 import { accountScope, accountSupport, savedAccountChoice } from './app-accounts.js'
+
+// A machine that refused will refuse again; any other failure may pass.
+const passing = ({ status }) =>
+  typeof status !== 'number' || status < 400 || status >= 500 || status === 408 || status === 429
 
 export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, keepListWhileRefreshing = false } = {}) {
   const [revision, setRevision] = useState(0)
@@ -10,13 +15,22 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
     if (!appId) return
     const controller = new AbortController()
     const { signal } = controller
-    apiFor(deviceId).appAccounts(appId, signal).then((response) => {
+    let timer = null
+    const read = (attempt) => apiFor(deviceId).appAccounts(appId, signal).then((response) => {
       if (!Array.isArray(response?.accounts)) throw new Error('The machine did not return its App accounts.')
       if (!signal.aborted) setResult({ key, revision, signInRevision, accounts: response.accounts, actions: response.actions })
     }).catch((error) => {
-      if (!signal.aborted) setResult({ key, revision, signInRevision, error })
+      if (signal.aborted) return
+      setResult({ key, revision, signInRevision, error })
+      if (passing(error)) {
+        timer = setTimeout(read, CATALOG_RETRY_MS[Math.min(attempt, CATALOG_RETRY_MS.length - 1)], attempt + 1)
+      }
     })
-    return () => controller.abort()
+    read(0)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
   }, [apiFor, deviceId, appId, key, revision, signInRevision])
 
   const scoped = appId && result?.key === key ? result : null

@@ -515,6 +515,9 @@ export function WebConsoleProvider({
     [apiFor],
   )
 
+  // The last answer of a device, to draw with while it is asked again.
+  const lastCapabilities = useCallback((deviceId) => capsRef.current[deviceId] ?? null, [])
+
   const refreshCapabilities = useCallback(
     async (deviceId = null) => capabilitiesFor(deviceId ?? machineRef.current, { force: true }),
     [capabilitiesFor],
@@ -666,6 +669,8 @@ export function WebConsoleProvider({
 
   const ensureChat = useCallback((session) => {
     if (!session?.id || (deviceScope && session.executor !== deviceScope)) return
+    // A fork opens before any list carries it, like a chat made here.
+    setSessions((current) => (current.some((row) => row.id === session.id) ? current : [session, ...current]))
     setChats((current) =>
       current[session.id] ? current : { ...current, [session.id]: chatFromSession(session, { statusSnapshot: Boolean(pairedMachine) }) },
     )
@@ -769,13 +774,31 @@ export function WebConsoleProvider({
     [apiFor, catchUpChat, executorOf],
   )
 
+  // A chat as its machine just answered it, into its row and its open record.
+  // A machine can leave out that the chat runs on it.
+  const takeSession = useCallback((id, answer) => {
+    if (answer?.id !== id) return
+    const session = answer.executor ? answer : { ...answer, executor: executorOf(id) }
+    const cached = hydrated.current.get(id)
+    if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
+      hydrated.current.set(id, rowFromSession(cached, session))
+    }
+    setSessions(current => current.map(row =>
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
+    ))
+    setChats(current => current[id]
+      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
+      : current)
+  }, [executorOf])
+
   const updateChatSettings = useCallback(
     async (chatId, settings) => {
       const reply = await apiForChat(chatId).updateSettings(chatId, settings)
+      if (alive.current) takeSession(chatId, reply?.result ?? reply)
       catchUpChat(chatId)
       return reply
     },
-    [apiForChat, catchUpChat],
+    [apiForChat, catchUpChat, takeSession],
   )
 
   const answerDecision = useCallback(
@@ -859,34 +882,16 @@ export function WebConsoleProvider({
   const switchChatApp = useCallback(async (id, expected, harness, appAccountId = null) => {
     const session = await chatAction(id, client => client.switchChatApp(id, expected, harness, appAccountId))
     if (!alive.current) return
-    const cached = hydrated.current.get(id)
-    if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
-      hydrated.current.set(id, rowFromSession(cached, session))
-    }
-    setSessions(current => current.map(row =>
-      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
-    ))
-    setChats(current => current[id]
-      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
-      : current)
+    takeSession(id, session)
     catchUpChat(id)
-  }, [catchUpChat, chatAction])
+  }, [catchUpChat, chatAction, takeSession])
 
   const setNextApp = useCallback(async (id, next) => {
     const session = await chatAction(id, client => client.setNextApp(id, next))
     if (!alive.current) return
-    const cached = hydrated.current.get(id)
-    if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
-      hydrated.current.set(id, rowFromSession(cached, session))
-    }
-    setSessions(current => current.map(row =>
-      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? rowFromSession(row, session) : row,
-    ))
-    setChats(current => current[id]
-      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
-      : current)
+    takeSession(id, session)
     catchUpChat(id)
-  }, [catchUpChat, chatAction])
+  }, [catchUpChat, chatAction, takeSession])
 
   // The client for the machine that runs a chat: the chat's own executor,
   // or the selected machine for a chat it lists as its own.
@@ -1486,6 +1491,7 @@ export function WebConsoleProvider({
       setNextApp,
       firstNameFor,
       capabilitiesFor,
+      lastCapabilities,
       refreshCloud: refreshDevices,
       signInCloud: UNAVAILABLE,
       cancelCloudSignIn: NOOP,
@@ -1603,6 +1609,7 @@ export function WebConsoleProvider({
       setNextApp,
       firstNameFor,
       capabilitiesFor,
+      lastCapabilities,
       refreshDevices,
       onSignOut,
       setDeviceKind,

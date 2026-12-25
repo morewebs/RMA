@@ -629,6 +629,7 @@ export default function ChatView({
   const {
     capabilities,
     capabilitiesFor,
+    lastCapabilities,
     connection,
     sendPrompt,
     updateChatSettings,
@@ -890,7 +891,8 @@ export default function ChatView({
       if (seed.chatId) {
         requestApp('open-chat', {
           chatId: seed.chatId,
-          session: seed.session,
+          // It runs where this chat runs, whether or not the answer says so.
+          session: elsewhere && !seed.session.executor ? { ...seed.session, executor: chat.executor } : seed.session,
           draft: seed.draft,
         })
       }
@@ -960,18 +962,25 @@ export default function ChatView({
   // picked in the browser (attachments.js keeps them per composer).
   const attached = useAttachments(composerKey)
   const localHarness = (capabilities?.harnesses ?? []).find((h) => h.id === chat.harness)
-  const appCaps = remoteCatalog?.device === chat.executor ? remoteCatalog?.caps : null
+  // Until this view's own read answers, the list the console last had from
+  // that device stands in, so the controls are there from the first frame.
+  const appCaps = remoteCatalog?.device === chat.executor
+    ? remoteCatalog?.caps
+    : elsewhere ? lastCapabilities?.(chat.executor) ?? null : null
   useEffect(() => {
     if (!elsewhere) return
-    let cancelled = false
     setAppError(null)
     if (!reachable) { setAppError(`Connect to ${where} to choose an App.`); return }
-    capabilitiesFor(chat.executor).then(caps => {
-      if (cancelled) return
-      if (caps) setRemoteCatalog({ device: chat.executor, caps })
-      else setAppError(`Could not load Apps on ${where}.`)
-    }).catch(() => { if (!cancelled) setAppError(`Could not load Apps on ${where}.`) })
-    return () => { cancelled = true }
+    return readCatalog(
+      () => capabilitiesFor(chat.executor).then((caps) => {
+        if (!caps) throw new Error('No answer')
+        return caps
+      }),
+      {
+        onList: (caps) => { setRemoteCatalog({ device: chat.executor, caps }); setAppError(null) },
+        onFail: () => setAppError(`Could not load Apps on ${where}.`),
+      },
+    )
   }, [elsewhere, chat.executor, reachable, capabilitiesFor, appAttempt, where])
   const appsOnExecutor = elsewhere ? appCaps : capabilities
   const availableApps = (appsOnExecutor?.harnesses ?? []).filter(pickable)
@@ -1002,7 +1011,7 @@ export default function ChatView({
   // Only the account's own machine reads the models of one account.
   const ownCatalog = planAccount || (chatAccount.state === 'ready' && !elsewhere && accountSupport(harness).models)
   useEffect(() => { onAccountName?.(accountName) }, [accountName, onAccountName])
-  const permissionWords = planAccount || waitingForBoundAccount ? [] : attachmentHarness?.permission_modes ?? []
+  const permissionWords = planAccount ? [] : attachmentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
@@ -1672,11 +1681,16 @@ export default function ChatView({
     permissionValue,
     attachmentHarness?.default_permission,
   )
-  const canPickPermission = permissionItems.length > 0 && reachable && !savingPermission
+  // The chat's own permission shows as soon as the chat does. Picking another
+  // waits for the App's list, and for the account the chat runs on.
+  const showsPermission = !planAccount && (attachmentHarness
+    ? permissionItems.length > 0 && Boolean(permissionValue || !waitingForBoundAccount)
+    : Boolean(permissionValue))
+  const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   // What a folded box keeps behind Chat options.
   const foldedOptions = [
     ...(!changesApp && canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
-    ...(!changesApp && permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+    ...(!changesApp && showsPermission ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
   ]
   const changePermission = async (id) => {
     if (!canPickPermission) return
@@ -2478,7 +2492,7 @@ export default function ChatView({
                   onClose={leaveEffort}
                 />
               )}
-              {!compactControls && !changesApp && permissionItems.length > 0 && (
+              {!compactControls && !changesApp && showsPermission && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2492,7 +2506,7 @@ export default function ChatView({
                   title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
-                    <PermissionIcon mode={resolvedPermission ?? defaultPermission} />
+                    <PermissionIcon mode={resolvedPermission ?? permissionValue ?? defaultPermission} />
                     <span className="nc-control-label">{permissionLabel}</span>
                   </span>
                 </button>
@@ -2532,7 +2546,7 @@ export default function ChatView({
                   groups={null}
                   selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={changePermission}
-                  note="Applies to the next prompt. A reply already in progress keeps its current permission."
+                  note="Applies to the next prompt. A reply already in progress keeps its permission, but Bypass permissions stops it from asking."
                   {...composerMenu}
                   renderSubline={(item) =>
                     item.id === defaultPermission ? (
