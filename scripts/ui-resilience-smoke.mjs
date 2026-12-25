@@ -753,7 +753,18 @@ try {
       await send('Input.insertText', { text: 'Privacy mode' })
       await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Privacy mode'")
       await evalPage("document.querySelector('.kb-item.cursor').click()")
-      await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
+      try {
+        await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
+      } catch (error) {
+        const state = await evalPage(`({
+          focus: document.activeElement?.outerHTML.slice(0, 150),
+          shown: Boolean(document.querySelector('[data-stg=appearance-privacy]')?.getClientRects().length),
+          hidden: document.querySelector('[data-stg=appearance-privacy]')?.closest('[hidden]')?.className,
+          landed: document.querySelector('.stg-found')?.dataset.stg,
+          title: document.querySelector('.wst-frame-head h1')?.textContent,
+        })`)
+        throw new Error(`${error.message} (${JSON.stringify(state)})`)
+      }
       assert.equal(await evalPage("Boolean(document.querySelector('.drawer-open, .kb-palette'))"), false)
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
