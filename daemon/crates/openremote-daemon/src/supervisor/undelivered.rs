@@ -87,8 +87,11 @@ impl Supervisor {
             return;
         };
         let id = *id;
+        let ended = self.current_turn(&id);
         tokio::spawn(async move {
-            let _ = this.drain_queue(&id).await;
+            if let Err(why) = this.drain_queue(&id).await {
+                this.team_unsent(&id, ended, &why.to_string()).await;
+            }
         });
     }
 

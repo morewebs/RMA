@@ -43,8 +43,8 @@ use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
-    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Project, QueuedMessage, Receipt,
-    ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
+    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, Project, QueuedMessage,
+    Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
@@ -428,6 +428,7 @@ impl Store {
             .filter(|s| s.status.is_alive() && self.executes_here(s))
             .map(|s| (s.id, s.status, s.executor.is_some()))
             .collect();
+        let mut cut_off = Vec::new();
         for (id, was, synced) in &crashed {
             let mid_turn = match was {
                 SessionStatus::Working => true,
@@ -448,8 +449,67 @@ impl Store {
                 session.updated_at = crate::now_ms();
             }
             self.forget_process(id);
+            if mid_turn {
+                cut_off.push(*id);
+            }
+        }
+        for worker in &cut_off {
+            self.tell_lead_of_cut_off(worker)?;
         }
         Ok(!crashed.is_empty())
+    }
+
+    /// The chat that started a worker waits for its report, and a worker cut
+    /// off by a crash sends none: say so in the lead's queue.
+    fn tell_lead_of_cut_off(&mut self, worker: &SessionId) -> Result<(), StoreError> {
+        let Some(session) = self.state.sessions.get(worker) else {
+            return Ok(());
+        };
+        let Some(lead) = session.parent.as_ref().map(|parent| parent.chat) else {
+            return Ok(());
+        };
+        let title = session
+            .title
+            .clone()
+            .unwrap_or_else(|| "Untitled chat".to_string());
+        let Some((mut queue, synced)) = self
+            .state
+            .sessions
+            .get(&lead)
+            .filter(|s| self.executes_here(s))
+            .map(|s| (s.queue.clone(), s.executor.is_some()))
+        else {
+            return Ok(());
+        };
+        queue.push(QueuedMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            text: format!(
+                "Report from your worker \"{title}\" (id {worker}): it was cut off before it finished, because RMA stopped. What it did until then is in its chat."
+            ),
+            at: crate::now_ms(),
+            origin: Some(Origin {
+                kind: "agent".into(),
+                chat: *worker,
+                title,
+                report: true,
+                note: false,
+                message: None,
+            }),
+            images: Vec::new(),
+        });
+        if synced {
+            self.append(
+                lead,
+                EventPayload::QueueChanged {
+                    queue,
+                    paused: true,
+                },
+            )?;
+        } else if let Some(session) = self.state.sessions.get_mut(&lead) {
+            session.queue = queue;
+            session.queue_paused = true;
+        }
+        Ok(())
     }
 
     /// Hold the queues of chats that are down. No turn will end and send them

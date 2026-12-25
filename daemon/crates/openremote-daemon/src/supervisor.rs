@@ -4530,6 +4530,7 @@ impl Supervisor {
             chats.spawn(async move { supervisor.shut_down(&id).await });
         }
         while chats.join_next().await.is_some() {}
+        self.put_reports_away().await;
     }
 
     async fn shut_down(&self, id: &SessionId) {
@@ -5749,6 +5750,7 @@ impl Supervisor {
         };
         if let Err(err) = sent {
             eprintln!("session {id}: queue: {err}");
+            self.team_unsent(id, ended_turn, &err.to_string()).await;
         }
     }
 
@@ -6315,7 +6317,7 @@ impl Supervisor {
         let Some(order) = entry else {
             return; // already settled and removed
         };
-        let _guard = order.lock().await;
+        let guard = order.lock().await;
         if !self.is_current_process(id, generation).await {
             return;
         }
@@ -6323,8 +6325,13 @@ impl Supervisor {
             .entry(id)
             .await
             .is_ok_and(|entry| entry.stopping.load(AtomicOrdering::SeqCst));
+        let team_end = self.team_ending(id, &DriverEvent::StdoutClosed, stopping);
         if let Err(err) = self.settle_terminal_locked(id, stopping).await {
             eprintln!("session {id}: zombie settle failed: {err}");
+        }
+        drop(guard);
+        if let Some(end) = team_end {
+            self.team_turn_ended(id, end).await;
         }
     }
 

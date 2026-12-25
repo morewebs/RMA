@@ -682,6 +682,52 @@ fn a_crashed_session_fails_on_reopen_and_its_decisions_retire() {
     );
 }
 
+/// A lead waits for its workers' reports, and one cut off by a crash sends
+/// none.
+#[test]
+fn a_restart_tells_a_lead_which_workers_it_cut_off() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let lead = session();
+    let worker_of = |title: &str| {
+        let mut worker = session();
+        worker.title = Some(title.into());
+        worker.parent = Some(
+            serde_json::from_value(serde_json::json!({
+                "chat": lead.id, "depth": 1, "brief": "work", "spawned_at": 1
+            }))
+            .unwrap(),
+        );
+        worker
+    };
+    let (busy, idle) = (worker_of("Busy"), worker_of("Idle"));
+    for (chat, status) in [
+        (&lead, SessionStatus::Idle),
+        (&busy, SessionStatus::Working),
+        (&idle, SessionStatus::Idle),
+    ] {
+        let created = EventPayload::SessionCreated {
+            session: chat.clone(),
+        };
+        let now = EventPayload::SessionStatusChanged {
+            status,
+            reason: None,
+        };
+        store.append_batch(chat.id, vec![created, now]).unwrap();
+    }
+    drop(store);
+
+    let store = Store::open(dir.clone()).unwrap();
+    let told = store.session(&lead.id).unwrap();
+    assert!(told.queue_paused);
+    assert_eq!(told.queue.len(), 1, "{:?}", told.queue);
+    assert!(told.queue[0].text.contains("\"Busy\""), "{:?}", told.queue);
+    assert_eq!(told.queue[0].origin.as_ref().unwrap().chat, busy.id);
+    drop(store);
+    let again = Store::open(dir).unwrap();
+    assert_eq!(again.session(&lead.id).unwrap().queue.len(), 1, "said once");
+}
+
 /// No turn of a chat that is down will end and send its queue on. Held, the
 /// chat offers to.
 #[test]
