@@ -45,12 +45,14 @@ mod next_app;
 mod permissions;
 mod reading;
 mod switch_harness;
+mod undelivered;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 pub use reading::ReadPage;
+use undelivered::{FORCE_STOP_WAIT, STOP_WAIT};
 mod team;
 mod tell;
 pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
@@ -559,6 +561,14 @@ struct Steered {
     origin: Option<Origin>,
     images: Vec<ImageRef>,
     delivered: Option<oneshot::Sender<Result<(), SupervisorError>>>,
+}
+
+/// A message whose place in the chat is written, on its way to the App.
+struct Opened {
+    /// Set while plugins' hooks hold it.
+    held: Option<oneshot::Receiver<()>>,
+    /// It joined the turn that was running, and opened none.
+    joined: bool,
 }
 
 /// One poisoning policy for every mutex that routes through this helper
@@ -2998,6 +3008,8 @@ impl Supervisor {
                     sessions.insert(id, entry);
                     drop(sessions);
                     self.spawn_pump(id, generation, rx);
+                    // What was queued while it started.
+                    self.drain_soon(&id);
                     // The account can have gone, or have another key, before
                     // the chat was in the list. It says so itself, stopped.
                     let _ = self.leave_lost_account(&id, started.as_ref()).await;
@@ -3014,13 +3026,12 @@ impl Supervisor {
                 self.evict_harness_if_gone(harness);
                 // A chat stopped while it started stays stopped.
                 if !stopped {
-                    self.emit_all(
-                        &id,
-                        vec![EventPayload::SessionStatusChanged {
-                            status: SessionStatus::Failed,
-                            reason: Some(reason),
-                        }],
-                    )?;
+                    let mut payloads = vec![EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Failed,
+                        reason: Some(reason),
+                    }];
+                    payloads.extend(self.hold_payload(&id));
+                    self.emit_all(&id, payloads)?;
                 }
             }
         }
@@ -3190,7 +3201,7 @@ impl Supervisor {
         // leaves no turn behind.
         let pictures = self.harness_images(entry, images).await?;
         self.bind_prompt_permission(id, entry).await?;
-        let held = self
+        let opened = self
             .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
@@ -3199,7 +3210,7 @@ impl Supervisor {
                 self.run_command_turn(id, entry, action, &args).await
             }
             _ => {
-                self.send_prompt_text(id, entry, text, origin, pictures, held)
+                self.send_prompt_text(id, entry, text, origin, pictures, opened)
                     .await
             }
         };
@@ -3247,7 +3258,17 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         let ran = {
             let mut driver = entry.driver.lock().await;
-            driver.run_command(action, args).await
+            let leave = entry.leave.notified();
+            tokio::pin!(leave);
+            leave.as_mut().enable();
+            if entry.stopping.load(AtomicOrdering::SeqCst) {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                _ = leave => return Ok(()),
+                ran = driver.run_command(action, args) => ran,
+            }
         };
         let mut payloads = Vec::new();
         let order = entry.order.lock().await;
@@ -3362,7 +3383,7 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: &[ImageRef],
-    ) -> Result<Option<oneshot::Receiver<()>>, SupervisorError> {
+    ) -> Result<Opened, SupervisorError> {
         self.require_no_question(id)?;
         self.refuse_pointless(id, text)?;
         // The Working gate: a driver that runs one
@@ -3399,10 +3420,11 @@ impl Supervisor {
         // (the tool results of the turn still running) would be filed
         // under the wrong turn.
         let steering = steers_mid_turn && turn_open;
-        let turn = if steering {
-            self.current_turn(id)
+        let (turn, turn_start_seq) = if steering {
+            (self.current_turn(id), None)
         } else {
-            self.begin_prompt_turn(id).await?
+            let (turn, seq) = self.begin_prompt_turn(id)?;
+            (turn, Some(seq))
         };
         let message = EventPayload::MessageAdded {
             message: openremote_core::ChatMessage {
@@ -3427,6 +3449,11 @@ impl Supervisor {
             ]
         };
         self.emit_all(id, payloads)?;
+        // The user sees the message before Git reads the project, and the App
+        // gets it after.
+        if let Some(seq) = turn_start_seq {
+            self.capture_pre_turn_snapshot(id, turn, seq).await;
+        }
         // Native steering sends straight into the current run. Keep the
         // user's follow-ups together until that run answers or is stopped.
         if steering && origin.is_none() {
@@ -3448,20 +3475,22 @@ impl Supervisor {
         }
         // Only a message that opens a turn on an idle chat is held: one that
         // joins a running turn goes straight on.
-        Ok(if turn_open {
-            None
-        } else {
-            self.hold_for_hooks(id, entry, text)
+        let held = match turn_open {
+            true => None,
+            false => self.hold_for_hooks(id, entry, text),
+        };
+        Ok(Opened {
+            held,
+            joined: steering,
         })
     }
 
-    async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
+    /// The next turn's number, and where in the chat's log it starts.
+    fn begin_prompt_turn(&self, id: &SessionId) -> Result<(u64, u64), SupervisorError> {
         self.ledger.set_stopped(id, false);
         let turn_start_seq = self.with_store(|s| s.next_seq(id));
         let turn = self.with_store(|s| s.bump_turn(id))?;
-        self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
-            .await;
-        Ok(turn)
+        Ok((turn, turn_start_seq))
     }
 
     /// A harness's name as the harness spells it, for words the user reads.
@@ -3609,12 +3638,13 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: Vec<openremote_harness::Image>,
-        held: Option<oneshot::Receiver<()>>,
+        opened: Opened,
     ) -> Result<(), SupervisorError> {
+        let Opened { held, joined } = opened;
         // Messages of one chat reach its App in the order they were sent,
         // however long the hooks take over one of them.
         let cancels = entry.cancels.load(AtomicOrdering::SeqCst);
-        let _sending = entry.sending.lock().await;
+        let sending = entry.sending.lock().await;
         if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
             return Ok(());
         }
@@ -3641,7 +3671,21 @@ impl Supervisor {
             text: std::mem::take(&mut message.text),
             images,
         };
-        let sent = driver.send_prompt(&prompt).await;
+        // A stop does not wait for an App that is not answering: the message
+        // is given up on, and the stop settles its turn.
+        let sent = {
+            let leave = entry.leave.notified();
+            tokio::pin!(leave);
+            leave.as_mut().enable();
+            if entry.stopping.load(AtomicOrdering::SeqCst) {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                _ = leave => return Ok(()),
+                sent = driver.send_prompt(&prompt) => sent,
+            }
+        };
         drop(driver);
         if sent.is_ok() {
             self.ledger.owed_arrived(id, text);
@@ -3657,6 +3701,29 @@ impl Supervisor {
             }
         }
         if let Err(e) = sent {
+            if joined && self.session(id).is_ok_and(|s| s.status.is_alive()) {
+                drop(sending);
+                let order = entry.order.lock().await;
+                // The turn it was meant for ended while it was on its way:
+                // it gets one of its own.
+                if !self.turn_running(id)?
+                    && !self.ledger.is_stopped(id)
+                    && !entry.stopping.load(AtomicOrdering::SeqCst)
+                    && self.session(id)?.status.is_alive()
+                {
+                    return Box::pin(self.go_on_with(
+                        id,
+                        entry,
+                        order,
+                        text,
+                        origin,
+                        prompt.images,
+                    ))
+                    .await;
+                }
+                self.refused_mid_turn(id, entry, text, &e)?;
+                return Err(e.into());
+            }
             // The turn's existence is already durable: a write that
             // failed must not leave it open forever. The boundary rides
             // through open_turn_boundary (a no-op when the turn is
@@ -3966,9 +4033,25 @@ impl Supervisor {
         if lock_recovering(&self.steer_next).contains_key(id) {
             return Ok(());
         }
-        entry.driver.lock().await.interrupt().await?;
-        if let Some(pending) = lock_recovering(&entry.process).pending_steers.take() {
+        if !self.ask_to_stop(&entry).await? {
+            // It answers nothing: only ending it stops what it does.
+            drop(order);
+            let message = format!(
+                "{} did not react to Stop, so RMA closed it. Your next message starts it again.",
+                self.app_of(id)
+            );
+            let turn = self.current_turn(id);
+            self.stop_only(id).await?;
+            self.emit_all(id, vec![EventPayload::DaemonError { message }])?;
+            // A worker's lead hears that it was cut short.
+            self.team_held_turn_interrupted(id, turn).await;
+            return Ok(());
+        }
+        let pending = lock_recovering(&entry.process).pending_steers.take();
+        if let Some(pending) = pending {
+            let ticket = pending.ticket;
             lock_recovering(&self.steer_next).insert(*id, pending);
+            self.expect_turn_end(id, ticket);
         }
         drop(order);
         self.refuse_subagent_requests(id, false).await;
@@ -3995,6 +4078,7 @@ impl Supervisor {
                     if why == StopFor::Wish {
                         self.ledger.set_stopped(id, true);
                     }
+                    self.hold_queue(id)?;
                     if self.session(id)?.status.is_alive() {
                         self.emit_all(
                             id,
@@ -4034,7 +4118,7 @@ impl Supervisor {
                 e.done = Some(tx);
             }
         }
-        entry.driver.lock().await.shutdown().await?;
+        self.end_app(&entry, STOP_WAIT).await?;
         // The pump answering at any point below is the true quiescence:
         // it drained to StdoutClosed and settled the session itself
         // (stopped, or failed - a process that died before the kill).
@@ -4054,6 +4138,9 @@ impl Supervisor {
             return self.session(id);
         }
         self.sessions.lock().await.remove(id);
+        if let Some(waiting) = self.hold_waiting(id) {
+            self.emit_all(id, vec![waiting])?;
+        }
         lock_recovering(&self.stderr_ring).remove(id);
         forget_live_settings(id);
         self.session(id)
@@ -4087,20 +4174,21 @@ impl Supervisor {
                         });
                     }
                 }
+                payloads.extend(self.hold_waiting(id));
                 if !payloads.is_empty() {
                     let _ = self.emit_all(id, payloads);
                 }
                 let _ = self.with_store(|s| s.retire_pending(id));
-                lock_recovering(&self.steer_next).remove(id);
                 lock_recovering(&self.stderr_ring).remove(id);
                 forget_live_settings(id);
                 return self.session(id);
             }
         };
         entry.stopping.store(true, AtomicOrdering::SeqCst);
-        lock_recovering(&self.steer_next).remove(id);
-        let _ = self.hold_queue(id);
-        let _ = entry.driver.lock().await.shutdown().await;
+        if let Some(waiting) = self.hold_waiting(id) {
+            let _ = self.emit_all(id, vec![waiting]);
+        }
+        let _ = self.end_app(&entry, FORCE_STOP_WAIT).await;
         // Take a bounded short lock on `entry.order` (500ms) so a responsive
         // pump can finish its in-flight event cleanly; if wedged, force-settle
         // anyway so the user is never stuck behind an unresponsive process.
@@ -5055,6 +5143,10 @@ impl Supervisor {
             }
             self.emit_all(&session_id, payloads)?;
         }
+        // The queue waited for the answer when no turn runs to end.
+        if !self.turn_running(&session_id)? {
+            self.drain_soon(&session_id);
+        }
         self.decision(decision_id)
     }
 
@@ -5085,6 +5177,7 @@ impl Supervisor {
             process: Arc::clone(&entry.process),
             order: Arc::clone(&entry.order),
             stopping: Arc::clone(&entry.stopping),
+            leave: Arc::clone(&entry.leave),
             sending: Arc::clone(&entry.sending),
             cancels: Arc::clone(&entry.cancels),
             hooking: Arc::clone(&entry.hooking),
@@ -5169,6 +5262,7 @@ impl Supervisor {
         origin: Option<Origin>,
         images: Vec<NewImage>,
     ) -> Result<Session, SupervisorError> {
+        let from_agent = origin.is_some();
         // A command that can't run here is refused now, not when its turn
         // comes and nobody is looking.
         if origin.is_none() {
@@ -5195,7 +5289,18 @@ impl Supervisor {
             self.emit_queue(id, queue, session.queue_paused)?;
         }
         self.wake_waits_of(id);
-        self.drain_queue(id).await?;
+        // The message is kept either way, and the chat says what went wrong.
+        // Told that it failed, the user would write it a second time. An
+        // agent reads no notes, so it is told.
+        let sent = self.drain_queue(id).await;
+        if from_agent {
+            sent?;
+        }
+        // With no App up, no turn will end and send it on. One that is still
+        // starting sends it once it is up.
+        if self.entry(id).await.is_err() && !self.is_starting(id) && self.entry(id).await.is_err() {
+            self.hold_queue(id)?;
+        }
         self.session(id)
     }
 
@@ -5353,9 +5458,20 @@ impl Supervisor {
                     },
                 );
             }
-            if let Err(err) = entry.driver.lock().await.interrupt().await {
+            let asked = match self.ask_to_stop(&entry).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(SupervisorError::Conflict(format!(
+                    "{} does not react, so your message was not sent. Stop the chat to start it again.",
+                    self.app_of(id)
+                ))),
+                Err(err) => Err(err),
+            };
+            if let Err(err) = asked {
                 lock_recovering(&self.steer_next).remove(id);
-                return Err(err.into());
+                return Err(err);
+            }
+            if receiver.is_none() {
+                self.expect_turn_end(id, ticket);
             }
             drop(order);
             if let Some(mut receiver) = receiver {
@@ -5471,7 +5587,17 @@ impl Supervisor {
     /// Send the next queued message when nothing is running and the queue
     /// isn't held. Taking it off the queue and opening its turn happen
     /// under one lock, so two turn ends never fire the same slot twice.
+    ///
+    /// A message that cannot go in stays in the queue, which is then held.
     pub async fn drain_queue(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        let sent = self.send_next_queued(id).await;
+        if let Err(why) = &sent {
+            self.undelivered(id, None, why).await;
+        }
+        sent
+    }
+
+    async fn send_next_queued(&self, id: &SessionId) -> Result<(), SupervisorError> {
         let Ok(entry) = self.entry(id).await else {
             return Ok(());
         };
@@ -5485,6 +5611,8 @@ impl Supervisor {
             || session.queue.is_empty()
             || !session.status.is_alive()
             || self.turn_running(id)?
+            // Its answer sends the queue on.
+            || self.require_no_question(id).is_err()
         {
             return Ok(());
         }
@@ -5503,6 +5631,7 @@ impl Supervisor {
         if queue.len() != waiting {
             self.emit_queue(id, queue.clone(), false)?;
         }
+        let whole = queue.clone();
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
@@ -5517,9 +5646,16 @@ impl Supervisor {
         let pictures = self.harness_images(&entry, &next.images).await?;
         self.bind_prompt_permission(id, &entry).await?;
         self.emit_queue(id, queue, false)?;
-        let held = self
+        let opened = match self
             .open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
-            .await?;
+            .await
+        {
+            Ok(opened) => opened,
+            Err(why) => {
+                self.emit_queue(id, whole, true)?;
+                return Err(why);
+            }
+        };
         drop(order);
         // A queued command was checked when it was queued; one the App runs
         // through its protocol goes that way now.
@@ -5530,8 +5666,15 @@ impl Supervisor {
                 return Box::pin(self.run_command_turn(id, &entry, action, &args)).await;
             }
         }
-        self.send_prompt_text(id, &entry, &next.text, next.origin.as_ref(), pictures, held)
-            .await
+        self.send_prompt_text(
+            id,
+            &entry,
+            &next.text,
+            next.origin.as_ref(),
+            pictures,
+            opened,
+        )
+        .await
     }
 
     /// A turn ended: a steered message goes first, then the App picked for the
@@ -5553,7 +5696,11 @@ impl Supervisor {
         };
         let sent = match steered {
             Some(pending) if pending.already_shown => {
-                self.continue_steers(id, &entry, order, pending).await
+                let sent = self.continue_steers(id, &entry, order, pending).await;
+                if let Err(why) = &sent {
+                    self.undelivered(id, None, why).await;
+                }
+                sent
             }
             Some(Steered {
                 text,
@@ -5568,6 +5715,17 @@ impl Supervisor {
                 if let Some(delivered) = delivered {
                     let _ = delivered.send(result);
                     return;
+                }
+                if let Err(why) = &result {
+                    // Its own turn is the sign that the chat shows it.
+                    let back = (self.current_turn(id) == ended_turn).then(|| QueuedMessage {
+                        id: Uuid::new_v4().to_string(),
+                        text,
+                        at: now_ms(),
+                        origin,
+                        images,
+                    });
+                    self.undelivered(id, back, why).await;
                 }
                 result
             }
@@ -5617,7 +5775,7 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         self.bind_prompt_permission(id, entry).await?;
         self.refuse_pointless(id, text)?;
-        let turn = self.begin_prompt_turn(id).await?;
+        let (turn, turn_start_seq) = self.begin_prompt_turn(id)?;
         self.emit_all(
             id,
             vec![
@@ -5628,14 +5786,19 @@ impl Supervisor {
                 EventPayload::TurnStarted { turn },
             ],
         )?;
+        self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
+            .await;
         // This turn adds no message of its own; the hooks are told the
         // words it carries on with.
         if self.turn_hooks.get().is_some() {
             lock_recovering(&self.continued).insert((*id, turn), text.to_string());
         }
-        let held = self.hold_for_hooks(id, entry, text);
+        let opened = Opened {
+            held: self.hold_for_hooks(id, entry, text),
+            joined: false,
+        };
         drop(order);
-        self.send_prompt_text(id, entry, text, origin, pictures, held)
+        self.send_prompt_text(id, entry, text, origin, pictures, opened)
             .await
     }
 
@@ -6082,7 +6245,7 @@ impl Supervisor {
         } else {
             self.open_turn_boundary(id)
         };
-        payloads.extend(self.hold_payload(id));
+        payloads.extend(self.hold_waiting(id));
         let alive = self
             .session(id)
             .map(|s| s.status.is_alive())
@@ -6102,7 +6265,6 @@ impl Supervisor {
         }
         self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
-        lock_recovering(&self.steer_next).remove(id);
         let retired = self.with_store(|s| s.retire_pending(id))?;
         if retired > 0 {
             eprintln!("session {id}: retired {retired} pending decision(s) with the process");
@@ -6211,15 +6373,15 @@ impl Supervisor {
             return;
         };
         let repo_lock = self.repo_snapshot_lock(&place.root);
-        let _repo_guard = repo_lock.lock().await;
         let chat_key = id.to_string();
         let turn_key = format!("{turn}-pre");
-        match tokio::time::timeout(
-            crate::snapshots::CAPTURE_TIMEOUT,
-            crate::snapshots::capture_snapshot(&workspace, &chat_key, &turn_key),
-        )
-        .await
-        {
+        // The wait for other chats' snapshots of this project counts too: the
+        // message waits for all of it.
+        let capture = async {
+            let _repo_guard = repo_lock.lock().await;
+            crate::snapshots::capture_snapshot(&workspace, &chat_key, &turn_key).await
+        };
+        match tokio::time::timeout(crate::snapshots::CAPTURE_TIMEOUT, capture).await {
             Ok(Ok(Some(captured))) => {
                 let record = openremote_core::model::TurnSnapshot {
                     session_id: *id,

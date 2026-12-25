@@ -43,8 +43,8 @@ use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
-    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Project, Receipt, ReceiptStatus,
-    Session, SessionStatus, TurnOutcome, TurnSnapshot,
+    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Project, QueuedMessage, Receipt,
+    ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
@@ -299,7 +299,7 @@ impl Store {
         let discovered = store.discover_logs()?;
         let pruned = store.prune_receipts();
         let recovered_runs = store.reconcile_rule_runs();
-        let reconciled = store.reconcile_crashed()?;
+        let reconciled = store.reconcile_crashed()? | store.hold_stranded_queues()?;
         let connected = store.migrate_model_endpoints()?;
         let titled = store.backfill_titles();
         let had_this_machine = store.machines().iter().any(|m| m.this_machine);
@@ -450,6 +450,34 @@ impl Store {
             self.forget_process(id);
         }
         Ok(!crashed.is_empty())
+    }
+
+    /// Hold the queues of chats that are down. No turn will end and send them
+    /// on, and only a held queue offers the user to do it.
+    fn hold_stranded_queues(&mut self) -> Result<bool, StoreError> {
+        let stranded: Vec<(SessionId, Vec<QueuedMessage>, bool)> = self
+            .state
+            .sessions
+            .values()
+            .filter(|s| !s.queue.is_empty() && !s.queue_paused)
+            .filter(|s| !s.status.is_alive() && self.executes_here(s))
+            .map(|s| (s.id, s.queue.clone(), s.executor.is_some()))
+            .collect();
+        for (id, queue, synced) in &stranded {
+            if *synced {
+                let queue = queue.clone();
+                self.append(
+                    *id,
+                    EventPayload::QueueChanged {
+                        queue,
+                        paused: true,
+                    },
+                )?;
+            } else if let Some(session) = self.state.sessions.get_mut(id) {
+                session.queue_paused = true;
+            }
+        }
+        Ok(!stranded.is_empty())
     }
 
     /// A chat's App process is gone, and with it everything it held: nothing

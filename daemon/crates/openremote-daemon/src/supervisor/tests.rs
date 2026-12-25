@@ -2082,3 +2082,21 @@ async fn a_message_shows_before_git_has_read_the_project() {
         .await
         .expect("the message goes on");
 }
+
+/// An App that takes the interrupt and never says its turn is over must not
+/// keep the chat from ever sending again.
+#[tokio::test]
+async fn a_turn_that_never_ends_gives_the_waiting_message_back() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = open_turn(&supervisor, &id);
+    let waiting = waits_for_the_turn(turn, "now");
+    let ticket = waiting.ticket;
+    lock_recovering(&supervisor.steer_next).insert(id, waiting);
+    // One that waited earlier changes nothing for this one.
+    supervisor.turn_never_ended(&id, Uuid::new_v4()).await;
+    assert!(queue_of(&supervisor, &id).0.is_empty());
+    supervisor.turn_never_ended(&id, ticket).await;
+    assert_eq!(queue_of(&supervisor, &id), (vec!["now".to_string()], true));
+    assert!(!lock_recovering(&supervisor.steer_next).contains_key(&id));
+    assert_eq!(complaints(&supervisor, &id).len(), 1);
+}
