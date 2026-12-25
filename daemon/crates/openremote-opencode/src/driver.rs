@@ -1415,9 +1415,17 @@ fn tool_text(properties: &Value) -> String {
     match properties.get("content") {
         Some(Value::Array(parts)) => parts
             .iter()
-            .filter_map(|part| match part.get("text").and_then(Value::as_str) {
-                Some(text) => Some(text.to_string()),
-                None => part.get("name").and_then(Value::as_str).map(String::from),
+            .map(|part| {
+                let word = |name: &str| part.get(name).and_then(Value::as_str);
+                match part.as_str().or_else(|| word("text")) {
+                    Some(text) => text.to_string(),
+                    // Its address can hold the whole file.
+                    None if word("type") == Some("file") => {
+                        let name = word("name").or_else(|| word("mime"));
+                        format!("[{}]", name.unwrap_or("file"))
+                    }
+                    None => part.to_string(),
+                }
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -2628,11 +2636,13 @@ mod tests {
         let done = event(
             "session.tool.success",
             json!({"sessionID": "ses_1", "id": "call_1",
-                "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]}),
+                "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"},
+                    {"type": "file", "uri": "data:image/png;base64,AAAA", "mime": "image/png"},
+                    {"type": "new", "n": 1}]}),
         );
         assert!(matches!(
             map_event(&done, "ses_1"),
-            Some(DriverEvent::ToolResult { text, .. }) if text == "one\ntwo"
+            Some(DriverEvent::ToolResult { text, .. }) if text == "one\ntwo\n[image/png]\n{\"n\":1,\"type\":\"new\"}"
         ));
     }
 

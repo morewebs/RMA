@@ -412,12 +412,9 @@ mod tests {
             DriverEvent::DecisionClosed { harness_ref } => format!("closed {harness_ref}"),
             DriverEvent::TurnCompleted { coarse, .. } => format!("{coarse:?}"),
             DriverEvent::ToolResult { text, .. } => format!("result {text}"),
-            other => {
-                let said = format!("{other:?}");
-                let texts = ["one", "two", "ls"];
-                let text = texts.iter().find(|text| said.contains(*text));
-                text.map_or(said.clone(), |text| text.to_string())
-            }
+            DriverEvent::AssistantText { text } => text.clone(),
+            DriverEvent::ToolStarted { input, .. } => format!("runs {}", input["command"]),
+            other => format!("{other:?}"),
         }
     }
 
@@ -442,7 +439,10 @@ mod tests {
             "/session/active",
             json!({"ses_1": {"type": "running"}}),
         );
-        assert_eq!(connect(&mut reader).await, ["ls", "result a.txt", "two"]);
+        assert_eq!(
+            connect(&mut reader).await,
+            [r#"runs "ls""#, "result a.txt", "two"]
+        );
         // The event of a text that was read back comes after all.
         assert!(reader.read(said("m1", "two")).await.is_empty());
         assert!(connect(&mut reader).await.is_empty());
