@@ -28,6 +28,8 @@ import { text } from './shape.js'
 ///
 /// - `harness`: the record's harness, only while this console can offer it
 ///   (`harnesses` is the list New chat's own picker shows);
+/// - `appAccountId`: the App account the chat ran on, which only the chat's
+///   own machine holds;
 /// - `model`: the record's model, verbatim;
 /// - `effort`: the record's effort, only when there is a model, because an
 ///   effort tier is a property of the model it was chosen on;
@@ -50,6 +52,8 @@ export function chatSetup(record, { harnesses = [], projects = [], thisDevice = 
     : null
   if (row) {
     setup.harness = harnessId
+    const account = text(record.appAccountId ?? record.app_account_id).trim()
+    if (account) setup.appAccountId = account
     const model = text(record.model).trim()
     if (model) {
       setup.model = model

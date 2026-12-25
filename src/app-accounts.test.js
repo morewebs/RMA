@@ -3,7 +3,8 @@ import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
   CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, arrangeAccounts, chatAccountName, chatAccountNotice, chatAccountState,
-  codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords, signInNotes,
+  codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
+  setupAccount, setupAccountFits, signInNotes,
 } from './app-accounts.js'
 
 test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
@@ -275,6 +276,17 @@ test('an account offers its own models, or says that the list is not its own', a
   await assert.rejects(read({ own: refused(502) }), 'a failed read is asked again, not replaced')
   await assert.rejects(read({ plan: true, own: refused(404) }), 'a plan never shows the list of an API key')
   assert.equal((await read({ plan: true, support: { models: false } })).borrowed, false)
+})
+
+test('the account of a saved setup is asked for only by its App on its machine', () => {
+  const asked = setupAccount({ harness: 'pi', appAccountId: 'work' })
+  const fits = (at) => setupAccountFits(asked, { harness: 'pi', thisDevice: 'here', ...at })
+  assert.deepEqual([fits({}), fits({ target: 'here' }), fits({ target: 'box' }), fits({ harness: 'codex' })], [true, true, false, false])
+  const remote = setupAccount({ harness: 'pi', appAccountId: 'work', target: 'box' })
+  assert.equal(setupAccountFits(remote, { harness: 'pi', target: 'box', thisDevice: 'here' }), true)
+  assert.equal(setupAccountFits(remote, { harness: 'pi', target: null, thisDevice: 'here' }), false)
+  assert.equal(setupAccount({ harness: 'pi' }), null)
+  assert.equal(setupAccountFits(null, { harness: 'pi' }), false)
 })
 
 test('naming an account uses the routes an older machine refuses', async () => {

@@ -206,6 +206,19 @@ export function accountScope(deviceId, appId) {
   return JSON.stringify([deviceId ?? null, appId])
 }
 
+/** The account a saved setup or another chat's setup names, with its machine. */
+export function setupAccount(setup) {
+  return setup?.appAccountId && setup.harness
+    ? { harness: setup.harness, id: setup.appAccountId, device: setup.target ?? null }
+    : null
+}
+
+/** Whether that account is the one to ask for here. `null` is this computer. */
+export function setupAccountFits(account, { harness, target = null, thisDevice = null }) {
+  return Boolean(account) && account.harness === harness
+    && (account.device ?? thisDevice) === (target ?? thisDevice)
+}
+
 export function rememberedAppAccount(scope) {
   try {
     return localStorage.getItem(`openremote.app-account.${scope}`)

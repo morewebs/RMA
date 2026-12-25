@@ -409,6 +409,7 @@ export default function AutomationForm({ rule, onClose }) {
             <p className="af-when-note">
               {jobSourceLine({
                 shortened: rule?.shortened === true,
+                accountLeftOut: rule?.accountLeftOut === true,
                 needsProject: !workspace.trim() && (projects ?? []).length > 0,
                 when: kind,
                 timed: Boolean(time.trim()),

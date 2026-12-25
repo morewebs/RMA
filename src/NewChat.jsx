@@ -37,6 +37,7 @@ import { readCatalog } from './catalog-read.js'
 // missing because the read failed, not because the App has no models, and
 // the read keeps asking until it answers.
 const MODELS_DID_NOT_LOAD = 'The model list did not load yet. Trying again…'
+const ACCOUNT_NOT_SAVED = 'The App account is not part of this setup, because it belongs to another machine.'
 import {
   NAME_LIMIT,
   defaultPreset,
@@ -84,7 +85,8 @@ import './composer.css'
 import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import {
-  BORROWED_MODELS, CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, rememberAppAccount, rememberedAppAccount,
+  BORROWED_MODELS, CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, pickedAccountId,
+  rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits,
 } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
@@ -219,6 +221,7 @@ export default function NewChat({
   // The preset waiting for a harness switch to finish: its slots can only
   // be settled once the new harness has answered with its model list.
   const pendingPreset = useRef(setupSeed ?? openingPreset ?? null)
+  const [askedAccount, setAskedAccount] = useState(() => setupAccount(setupSeed ?? openingPreset))
   // A saved setup that no longer matches this machine settles to what is available here
   // without narrating the difference: the founder's call, and the right one. The two
   // notes below stay, because they are about the chat in front of you rather than about
@@ -351,6 +354,7 @@ export default function NewChat({
     if (!setupSeed?.nonce || seedApplied.current === setupSeed.nonce) return
     seedApplied.current = setupSeed.nonce
     pendingPreset.current = setupSeed
+    setAskedAccount(setupAccount(setupSeed))
     if (cloudMode && Object.hasOwn(setupSeed, 'target')) {
       // A project belongs to one machine.
       if (setupSeed.target !== target) setProjectId(null)
@@ -516,7 +520,8 @@ export default function NewChat({
   const sharing = machineModels?.chatgptSharing ?? null
   const sourceId = connections ? connectionOf(source) : null
   const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections }) : null
-  const usesConnection = Boolean(sourceId || (source === null && appDefault))
+  const asksForAccount = setupAccountFits(askedAccount, { harness: currentHarness?.id, target, thisDevice })
+  const usesConnection = Boolean(sourceId || (source === null && appDefault && !asksForAccount))
   const accountsHere = accountSupport(currentHarness)
   const providerAccounts = Boolean(
     !paired && !usesConnection
@@ -526,10 +531,15 @@ export default function NewChat({
   const accountKey = accountScope(target ?? thisDevice, currentHarness?.id)
   const accountPickerOpen = picker?.kind === 'account' && picker.accountKey === accountKey
   const [accountSelection, setAccountSelection] = useState(null)
-  const preferredAccount = accountSelection?.key === accountKey
-    ? accountSelection.id
-    : rememberedAppAccount(accountKey)
-  const planHere = hasTauri && !isMobile && !web && (target == null || target === thisDevice)
+  // An account a setup asks for stays the choice even when it is gone, so the
+  // person picks again instead of getting another one unasked.
+  const preferredAccount = asksForAccount
+    ? askedAccount.id
+    : accountSelection?.key === accountKey
+      ? accountSelection.id
+      : rememberedAppAccount(accountKey)
+  const onThisComputer = target == null || target === thisDevice
+  const planHere = hasTauri && !isMobile && !web && onThisComputer
   const chosenAccount = accountChoice(
     planHere ? accountState.accounts : accountState.accounts.filter((account) => account.auth_kind !== CHATGPT_PLAN),
     providerAccounts ? preferredAccount : null,
@@ -624,7 +634,8 @@ export default function NewChat({
     const changed = before.harness !== harnessId || before.target !== target
     // Undefined while the account cannot be told: a dropped socket or a list
     // that is still loading is not a change of account.
-    const account = providerAccounts && !waitingForAccount && chosenAccount.selected ? managedAccountId : undefined
+    const known = providerAccounts && !waitingForAccount && (chosenAccount.selected || chosenAccount.blocked)
+    const account = known ? managedAccountId ?? (chosenAccount.blocked ? pickedAccountId(preferredAccount) : null) : undefined
     setupAtMount.current = { harness: harnessId, target, account: account === undefined && !changed ? before.account : account }
     const changedAccount = !changed && account !== undefined && before.account !== undefined && account !== before.account
     const pickedModel = model === pinnedModel.current ? null : model
@@ -636,6 +647,7 @@ export default function NewChat({
       setPermission(null)
     } else if (changedAccount) {
       // Another account has another list. A pick comes back if it is in there.
+      setCarryNote(null)
       pinnedModel.current = null
       pendingCarry.current = pickedModel
       setModel(null)
@@ -658,6 +670,7 @@ export default function NewChat({
           permissionModes: currentHarness?.permission_modes ?? [],
         },
       )
+      setCarryNote(null)
       const also = [...(fast ? ['fast'] : []), ...(connectionOf(sourceRef.current) ? ['endpoint'] : [])]
       pinnedModel.current = null
       setModel(kept.model)
@@ -811,14 +824,14 @@ export default function NewChat({
   // source are in the picker before the first message, not decided after it.
   // Its models can still be on their way, and then its first one follows.
   useEffect(() => {
-    if (!appDefault || pendingPreset.current) return
+    if (!appDefault || asksForAccount || pendingPreset.current) return
     if (source !== null && (source !== appDefault.source || model || !appDefault.model)) return
     setSource(appDefault.source)
     pinnedModel.current = null
     setModel(appDefault.model)
     setEffort(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, appDefault?.source, appDefault?.model, currentHarness?.id, nativeModelsPending])
+  }, [source, appDefault?.source, appDefault?.model, asksForAccount, currentHarness?.id, nativeModelsPending])
 
   const chosenProject = targetProjects.find((p) => p.id === projectId && !folderless(p)) ?? null
   // The chat's workspace is the project's folder; no project, no
@@ -996,11 +1009,21 @@ export default function NewChat({
       if (slots.projectId) setProjectId(slots.projectId)
       return
     }
+    // A setup that names no account keeps the one on screen.
+    const asked = setupAccount(preset)
+    const asksHere = setupAccountFits(asked, { harness: preset.harness, target, thisDevice })
+    if (asksHere) setAskedAccount(asked)
     if (currentHarness && preset.harness !== currentHarness.id) {
       // A harness switch resets every slot below this line, so the preset
       // waits for the new harness's model list and settles in that effect.
       pendingPreset.current = preset
       setHarness(preset.harness)
+      return
+    }
+    if (asksHere && asked.id !== managedAccountId
+      && (accountState.loading || accountState.accounts.some(({ id, status }) => id === asked.id && status === 'ready'))) {
+      // Another account has another list, and the setup settles on that one.
+      pendingPreset.current = preset
       return
     }
     const { slots, notes } = settlePreset(preset, {
@@ -1048,8 +1071,10 @@ export default function NewChat({
         permission: chosenPermission,
         projectId,
         fast,
+        appAccountId: onThisComputer ? managedAccountId : null,
       })
       if (!preset) return
+      if (managedAccountId && !onThisComputer) setCarryNote(ACCOUNT_NOT_SAVED)
       setPresets(storePresets([...presets, preset]))
       return
     }
@@ -1868,6 +1893,7 @@ export default function NewChat({
             selectedId={chosenAccount.selected?.id ?? ''}
             opener={picker.opener}
             onChoose={(id) => {
+              setAskedAccount(null)
               setAccountSelection({ key: accountKey, id })
               rememberAppAccount(accountKey, id)
               setPicker(null)
