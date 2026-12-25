@@ -254,6 +254,34 @@ async fn wsl_output(mut cmd: Command, limit: Duration) -> Option<(bool, String)>
     ))
 }
 
+/// Copies the setup of the Freehand inside WSL, and no login, to the folder
+/// `to` on this system. What was there before goes.
+pub(crate) async fn mirror_setup(target: &FreehandTarget, to: &Path) -> Result<(), String> {
+    #[cfg(any(windows, test))]
+    if let FreehandTarget::Wsl { wsl, .. } = target {
+        const SCRIPT: &str = r#"from="${FREEHAND_HOME:-$HOME/.freehand}"
+to="$1"
+rm -rf "$to.new" && mkdir -p "$to.new" || exit 1
+for name in config.json AGENTS.md skills; do
+  [ ! -e "$from/$name" ] || cp -RL "$from/$name" "$to.new/$name" || :
+done
+[ ! -d "$HOME/.agents/skills" ] || cp -RL "$HOME/.agents/skills" "$to.new/agents-skills" || :
+rm -rf "$to" && mv "$to.new" "$to"
+"#;
+        let failed = "Couldn't bring your Freehand settings from WSL into the account.";
+        let to = windows_to_wsl_path(to).ok_or(failed)?;
+        let mut command = Command::new(wsl);
+        // Not `--`, which hands the script to a shell of its own first.
+        command.args(["--exec", "sh", "-c", SCRIPT, "sh", to.as_str()]);
+        return match wsl_output(command, Duration::from_secs(20)).await {
+            Some((true, _)) => Ok(()),
+            _ => Err(failed.into()),
+        };
+    }
+    let _ = (target, to);
+    Ok(())
+}
+
 /// Translate a Windows drive path (`C:\Users\...` or `\\?\C:\Users\...`) to `/mnt/c/Users/...`.
 pub fn windows_to_wsl_path(path: &Path) -> Option<String> {
     let raw = path.to_str()?;
@@ -322,7 +350,10 @@ pub async fn spawn(
     }
     args.push("acp".to_string());
 
-    let mut command = target.command(&args)?;
+    let mut command = match &opts.account {
+        Some(account) => target.account_command(account, &args)?,
+        None => target.command(&args)?,
+    };
     connection.set_env(&mut command);
     let acp_cwd = if target.is_wsl() {
         let translated = windows_to_wsl_path(&opts.cwd).ok_or_else(|| {
