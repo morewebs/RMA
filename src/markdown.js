@@ -55,6 +55,13 @@ function isPathAddress(address) {
   return !/^[a-z][a-z0-9+.-]+:/i.test(address)
 }
 
+/// The path in a file:/// address of this computer, or null. Antigravity
+/// points at every file this way.
+function filePath(address) {
+  const path = /^file:\/\/(\/.+)$/i.exec(address)?.[1].replace(/%20/g, ' ')
+  return path ? path.replace(/^\/(?=[a-z]:)/i, '') : null
+}
+
 function safeHref(url) {
   return /^https?:\/\//i.test(url) ? url : null
 }
@@ -117,8 +124,9 @@ function inline(text) {
       const href = safeHref(address)
       if (href != null) return `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`
       // Only a path is a reference. An address with any other scheme
-      // (javascript:, data:, file:) stays as the text it was, in plain view.
-      return isPathAddress(address) ? `<span class="md-ref" title="${address}">${label}</span>` : match
+      // (javascript:, data:) stays as the text it was, in plain view.
+      const path = filePath(address) ?? (isPathAddress(address) ? address : null)
+      return path ? `<span class="md-ref" title="${path}">${label}</span>` : match
     },
   )
   // Bare http(s) URLs autolink - trailing sentence punctuation stays out

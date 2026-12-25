@@ -24,7 +24,7 @@ import {
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
 import { railItems } from './state/reducer.js'
-import { railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
+import { groupsAtWork, railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
 import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -327,13 +327,13 @@ function useSteadyWords(words, live) {
 /// A run of the agent's work: one line that says what it did (or, while it
 /// runs, what it is doing and for how long), opening to one row per step.
 // Work row for a turn. Named at module scope so the rail can render it.
-function WorkCluster({ items, active, chat }) {
+function WorkCluster({ items, active, atWork, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
   const id = useId()
   const mounted = useRef(Date.now())
   const tools = items.filter((item) => item.kind === 'tool')
-  const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools), active)
+  const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools, atWork), active)
   const since = items.find((item) => Number.isFinite(item.startedAt))?.startedAt ?? mounted.current
   return (
     <div className={`cv-node cv-work${active ? ' is-live' : ''}`}>
@@ -346,7 +346,7 @@ function WorkCluster({ items, active, chat }) {
       </button>
       <MotionFold open={open}>
         {open && <ol className="cv-steps" id={id}>
-          {items.map((item) => <WorkStepRow key={item.id} item={item} live={active} chat={chat} />)}
+          {items.map((item) => <WorkStepRow key={item.id} item={item} live={active || atWork} chat={chat} />)}
         </ol>}
       </MotionFold>
     </div>
@@ -944,6 +944,7 @@ export default function ChatView({
   const rail = railItems(chat)
   const quiet = workRail(rail)
   const activity = railActivity(quiet, chat.status, { reachable })
+  const atWork = groupsAtWork(quiet, chat.status, { reachable })
   // A worker's first message is the brief its lead gave it.
   const firstPrompt = rail.find((item) => item.kind === 'message' && item.role === 'user')
   const firstBrief = chat.parent ? firstPrompt?.id ?? null : null
@@ -1924,7 +1925,8 @@ export default function ChatView({
 
   const drawRailItem = (item) => {
     if (item.kind === 'work') {
-      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} chat={chat} />
+      return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id}
+        atWork={atWork.has(item.id)} chat={chat} />
     }
     if (item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
       // A turn can report usage for more than one thought block.

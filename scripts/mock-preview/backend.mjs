@@ -105,6 +105,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
+  // The windows that read all their chats on one connection.
+  const watchers = new Set()
+  const frame = (event) => `id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`
   const timers = new Set()
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
@@ -117,6 +120,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
     streams.clear()
+    for (const client of watchers) client.end()
+    watchers.clear()
     pairingInvite = null
     const stamp = Date.now() / 1000
     const monday = previousWeekStart(new Date())
@@ -339,7 +344,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     const event = { ...data, seq: (chat.events.at(-1)?.seq ?? 0) + 1, at: Date.now() }
     chat.events.push(event)
     chat.updated_at = event.at
-    for (const res of streams.get(chat.id) ?? []) res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`)
+    for (const res of streams.get(chat.id) ?? []) res.write(frame(event))
+    for (const res of watchers) if (res.watched.has(chat.id)) res.write(`event: ${chat.id}\n${frame(event)}`)
   }
   function status(chat, value) {
     chat.status = value
@@ -429,6 +435,21 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
+      if (path === '/chat-events') {
+        const watch = (url.searchParams.get('watch') ?? '').split(',').map((one) => one.split(':'))
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
+        res.write(': mock preview\n\n')
+        for (const [id, after = 0] of watch) {
+          const chat = sessions.find((s) => s.id === id)
+          if (!chat) res.write(`event: ${id}\ndata: {"type":"stream_gone"}\n\n`)
+          else for (const e of chat.events.filter((e) => e.seq > Number(after))) res.write(`event: ${id}\n${frame(e)}`)
+        }
+        res.watched = new Set(watch.map(([id]) => id))
+        watchers.add(res)
+        const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 10000)
+        res.on('close', () => { clearInterval(heartbeat); watchers.delete(res) })
+        return
+      }
       if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true, chat_next_app: true, app_account_choice: true })
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
@@ -872,7 +893,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           res.write(': mock preview\n\n')
           const after = Number(url.searchParams.get('after') ?? 0)
-          for (const e of chat.events.filter(e => e.seq > after)) res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`)
+          for (const e of chat.events.filter(e => e.seq > after)) res.write(frame(e))
           const clients = streams.get(id) ?? new Set()
           clients.add(res)
           streams.set(id, clients)

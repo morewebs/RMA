@@ -231,11 +231,20 @@ test('a link to a file reads as its label with the path on hover, never as raw m
   assert.ok(rel.includes('>the spec</span>') && !rel.includes('href='))
 })
 
+test('a file address reads as the file it points at, and never links', () => {
+  const html = renderMarkdown('See [a.txt](file:///C:/Users/me/My%20Docs/a.txt) and [b](file:///home/me/b.txt#L3).')
+  assert.ok(html.includes('<span class="md-ref" title="C:/Users/me/My Docs/a.txt">a.txt</span>'), html)
+  assert.ok(html.includes('<span class="md-ref" title="/home/me/b.txt#L3">b</span>'), html)
+  assert.ok(!html.includes('href=') && !html.includes('file:'))
+  // Nothing in the address can leave the title it is put in.
+  assert.ok(!renderMarkdown('[a](file:///C:/x%22onclick=alert(1))').includes('"onclick'))
+})
+
 test('web links still link, with or without angle brackets, and nothing unsafe becomes one', () => {
   assert.ok(renderMarkdown('[site](https://example.com/a)').includes('href="https://example.com/a"'))
   assert.ok(renderMarkdown('[site](<https://example.com/a b>)').includes('href="https://example.com/a b"'))
   // Any other scheme stays the text it was, in plain view, and never links.
-  for (const hostile of ['[click](javascript:alert(1))', '[click](data:text/html,x)', '[click](file:///C:/x.md)']) {
+  for (const hostile of ['[click](javascript:alert(1))', '[click](data:text/html,x)', '[click](file://host/x.md)']) {
     const out = renderMarkdown(hostile)
     assert.ok(!out.includes('href='), `${hostile} is never a link`)
     assert.ok(!out.includes('md-ref'), `${hostile} is not read as a path`)
