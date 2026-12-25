@@ -1719,7 +1719,6 @@ mod tests {
         };
         for backend in [
             Backend::Claude(gone.clone()),
-            Backend::Grok(gone.clone()),
             Backend::Pi(gone.clone()),
             Backend::Opencode(gone.clone()),
             Backend::Agy(gone.clone()),
@@ -1772,7 +1771,10 @@ mod tests {
             warned.caution.as_deref(),
             Some("This may sign you out elsewhere.")
         );
-        assert!(row("grok", "2.0.0").0.app_accounts.is_none());
+        assert!(row("claude", "2.0.0").0.app_accounts.is_none());
+        let grok = row("grok", "2.0.0").0.app_accounts.unwrap();
+        assert!(grok.supported && grok.usage && grok.identity_checked);
+        assert_eq!(grok.sign_in, AccountSignIn::OwnPage);
 
         // Codex answers for itself, not by its version.
         let (codex, answer) = row("codex", "9.9.9");

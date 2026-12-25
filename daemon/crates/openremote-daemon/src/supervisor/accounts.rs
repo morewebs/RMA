@@ -961,8 +961,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_app_without_accounts_is_refused_everywhere() {
-        let (_dir, supervisor) = machine("grok");
-        for app in ["grok", fixture::STAGED, "../codex"] {
+        let (_dir, supervisor) = machine("claude");
+        for app in ["claude", fixture::STAGED, "../codex"] {
             let answers = [
                 refusal(supervisor.app_accounts(app)),
                 refusal(supervisor.create_app_account(app, "Work")),

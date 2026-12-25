@@ -2,7 +2,7 @@
 //! runner and the console are the same for all of them.
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -16,9 +16,9 @@ use super::program::Program;
 mod codex;
 #[cfg(test)]
 pub(crate) mod fixture;
+mod grok;
 
 /// Where an account's login is made and kept.
-// Codex uses one of each. The other Apps' adapters use the rest.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Custody {
@@ -121,10 +121,11 @@ pub(crate) trait AccountApp: Send + Sync {
 
 /// The Apps with an adapter.
 #[cfg(not(test))]
-const APPS: &[&str] = &["codex"];
+const APPS: &[&str] = &["codex", "grok"];
 #[cfg(test)]
 const APPS: &[&str] = &[
     "codex",
+    "grok",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -135,10 +136,39 @@ const APPS: &[&str] = &[
 pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
     match app_id {
         "codex" => Some(Arc::new(codex::Codex)),
+        "grok" => Some(Arc::new(grok::Grok)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
         _ => None,
+    }
+}
+
+/// The person's own home of an App: the folder `variable` names, or `folder`
+/// in their home.
+fn own_home(variable: &str, folder: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(openremote_harness::paths::home_dir()?.join(folder)))
+}
+
+/// A path inside an account's home, as a variable takes it.
+fn worded(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "The path of RMA's data folder has characters this App can't use.".into())
+}
+
+fn owned(words: &[&str]) -> Vec<String> {
+    words.iter().map(ToString::to_string).collect()
+}
+
+/// An account runs without the person's setup too, so what can't be brought
+/// along never keeps it from running.
+fn warn(errors: Vec<String>) {
+    for error in errors {
+        eprintln!("warning: {error}");
     }
 }
 

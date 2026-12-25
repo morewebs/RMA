@@ -1,20 +1,14 @@
 //! The person's `config.toml` in an added Codex account. Codex writes to the
 //! account's own one too (the folders it trusts, for one), so the two are
-//! merged entry by entry: what RMA brought follows the person's file, and
-//! what Codex wrote or changed there stays.
+//! merged (`merge.rs`).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use openremote_core::fsx::write_private;
 use toml::{Table, Value};
 
-use crate::app_accounts::setup::digest;
-use crate::plugin_runtime::scope::is_link;
+use crate::app_accounts::merge;
 
 const FILE: &str = "config.toml";
-/// What each entry RMA brought looked like, by its place in the file.
-const BROUGHT: &str = ".rma-config.json";
 
 /// Never brought: how Codex signs in, where it sends requests, where it keeps
 /// its state, and plugins, whose files are not brought either.
@@ -39,51 +33,11 @@ const FILES: &[&str] = &[
     "model_instructions_file",
 ];
 
-/// A top-level value, or one entry of a top-level table.
-type Place = (String, Option<String>);
-type Brought = BTreeMap<String, String>;
-
 pub(super) fn bring(own: &Path, home: &Path) -> Result<(), String> {
-    let failed = |_| "Couldn't bring your config.toml into the account.".to_string();
-    let to = home.join(FILE);
-    if is_link(&to) {
-        return Ok(());
-    }
-    let read = |path: &Path| match std::fs::read_to_string(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(failed(error)),
-        text => Ok(text.ok()),
-    };
-    let here = read(&to)?;
-    // Without the account's file, nothing in it was brought.
-    let mut brought: Brought = here
-        .as_ref()
-        .and_then(|_| std::fs::read(home.join(BROUGHT)).ok())
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_default();
-    let unreadable = |_| "Couldn't read config.toml, so it isn't in the account.".to_string();
-    let mut theirs: Table = read(&own.join(FILE))?
-        .unwrap_or_default()
-        .parse()
-        .map_err(unreadable)?;
-    clean(&mut theirs, None);
-    find_files(&mut theirs, own);
-    let before: Table = here
-        .as_deref()
-        .unwrap_or_default()
-        .parse()
-        .map_err(unreadable)?;
-    let mut after = before.clone();
-    let known = brought.clone();
-    merge(&theirs, &mut after, &mut brought);
-    if after != before {
-        let text = toml::to_string(&after).map_err(|_| "Couldn't write config.toml.")?;
-        write_private(&to, text.as_bytes()).map_err(failed)?;
-    }
-    if brought != known {
-        let bytes = serde_json::to_vec(&brought).map_err(|error| error.to_string())?;
-        write_private(&home.join(BROUGHT), &bytes).map_err(failed)?;
-    }
-    Ok(())
+    merge::bring_toml(own, home, FILE, |config| {
+        clean(config, None);
+        find_files(config, own);
+    })
 }
 
 /// Takes out what would sign in or connect the account another way.
@@ -122,96 +76,6 @@ fn find_files(config: &mut Table, own: &Path) {
             }
             Value::Table(table) if name != "mcp_servers" => find_files(table, own),
             _ => {}
-        }
-    }
-}
-
-fn entries(config: &Table) -> BTreeMap<Place, &Value> {
-    let mut entries = BTreeMap::new();
-    for (name, value) in config {
-        match value {
-            Value::Table(table) => entries.extend(
-                table
-                    .iter()
-                    .map(|(key, value)| ((name.clone(), Some(key.clone())), value)),
-            ),
-            value => {
-                entries.insert((name.clone(), None), value);
-            }
-        }
-    }
-    entries
-}
-
-fn key((name, entry): &Place) -> String {
-    serde_json::json!([name, entry]).to_string()
-}
-
-fn mark(value: &Value) -> String {
-    digest(value.to_string().as_bytes())
-}
-
-fn merge(theirs: &Table, here: &mut Table, brought: &mut Brought) {
-    let theirs = entries(theirs);
-    let there = entries(here)
-        .into_iter()
-        .map(|(place, value)| (place, mark(value)))
-        .collect::<BTreeMap<_, _>>();
-    for (place, value) in &theirs {
-        let key = key(place);
-        let follow = match (there.get(place), brought.get(&key)) {
-            // Codex took it out, or has one of its own.
-            (None, Some(_)) | (Some(_), None) => false,
-            (None, None) => true,
-            (Some(now), Some(before)) => now == before,
-        };
-        if follow && put(here, place, (*value).clone()) {
-            brought.insert(key, mark(value));
-        }
-    }
-    let kept = theirs.keys().map(key).collect::<Vec<_>>();
-    for (place, now) in &there {
-        let key = key(place);
-        if !kept.contains(&key) && brought.get(&key) == Some(now) {
-            take(here, place);
-        }
-    }
-    brought.retain(|key, _| kept.contains(key));
-}
-
-/// Whether it fits: a value never takes the place of a table, or a table of
-/// a value.
-fn put(here: &mut Table, (name, entry): &Place, value: Value) -> bool {
-    match entry {
-        None => {
-            if here.get(name).is_some_and(Value::is_table) {
-                return false;
-            }
-            here.insert(name.clone(), value);
-            true
-        }
-        Some(entry) => {
-            let table = here
-                .entry(name.clone())
-                .or_insert_with(|| Value::Table(Table::new()));
-            let Value::Table(table) = table else {
-                return false;
-            };
-            table.insert(entry.clone(), value);
-            true
-        }
-    }
-}
-
-fn take(here: &mut Table, (name, entry): &Place) {
-    let Some(entry) = entry else {
-        here.remove(name);
-        return;
-    };
-    if let Some(Value::Table(table)) = here.get_mut(name) {
-        table.remove(entry);
-        if table.is_empty() {
-            here.remove(name);
         }
     }
 }

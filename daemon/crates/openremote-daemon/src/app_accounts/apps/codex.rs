@@ -2,11 +2,11 @@
 //! (`openremote_codex::configure_managed_account`), for a chat and for the
 //! sign-in alike, so only the home travels.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use openremote_harness::AccountLaunch;
 
-use super::{AccountApp, Custody, Identity, Login};
+use super::{AccountApp, Custody, Identity, Login, own_home, warn};
 use crate::app_accounts::keys::AccountKey;
 use crate::app_accounts::{read_login_file, setup};
 
@@ -15,14 +15,6 @@ mod config;
 const AUTH_FILE: &str = "auth.json";
 
 pub(super) struct Codex;
-
-/// The home of the person's own Codex.
-fn own_home() -> Option<PathBuf> {
-    std::env::var_os("CODEX_HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| Some(openremote_harness::paths::home_dir()?.join(".codex")))
-}
 
 /// Brings the person's setup into the account, and answers what could not be
 /// brought. The login (`auth.json`) and the sign-ins to MCP servers stay.
@@ -61,13 +53,9 @@ impl AccountApp for Codex {
         None
     }
 
-    /// An account ran without any of this before, so what can't be brought
-    /// along never keeps it from running.
     fn prepare(&self, home: &Path) -> Result<(), String> {
-        if let Some(own) = own_home().filter(|own| own != home) {
-            for error in bring(&own, home) {
-                eprintln!("warning: {error}");
-            }
+        if let Some(own) = own_home("CODEX_HOME", ".codex").filter(|own| own != home) {
+            warn(bring(&own, home));
         }
         Ok(())
     }

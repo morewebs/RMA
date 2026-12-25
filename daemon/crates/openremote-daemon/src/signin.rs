@@ -601,7 +601,7 @@ pub async fn spawn_login(
     let catcher = PageCatcher::install(&mut command);
     // Only Claude Code prints a second link, one that needs a pasted code.
     let page_wait = (catcher.is_some() && harness_id == "claude").then_some(PAGE_WAIT);
-    let (run, child) = spawn_piped_command(command, page_wait)?;
+    let (run, child) = spawn_piped_command(command, page_wait, false)?;
     if let Some(catcher) = catcher {
         tokio::spawn(catcher.watch(run.clone()));
     }
@@ -622,7 +622,7 @@ pub fn spawn_account_login(
         .flatten();
     // The page caught returns by itself, so it is the better one to show.
     let page_wait = (catcher.is_some() && pastes_code).then_some(PAGE_WAIT);
-    let (run, child) = spawn_piped_command(command, page_wait)
+    let (run, child) = spawn_piped_command(command, page_wait, true)
         .map_err(|_| format!("{name} could not start its sign-in command."))?;
     if let Some(catcher) = catcher {
         tokio::spawn(catcher.watch(run.clone()));
@@ -635,12 +635,25 @@ pub fn spawn_freehand_login(
     target: &crate::freehand::FreehandTarget,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     let command = crate::freehand::login_command(target)?;
-    spawn_piped_command(command, None)
+    spawn_piped_command(command, None, false)
 }
 
+/// Whether a line has an email address in it, such as "Signed in as ...".
+fn names_someone(line: &str) -> bool {
+    line.split_whitespace()
+        .filter(|word| !word.contains("://"))
+        .any(|word| {
+            word.split_once('@')
+                .is_some_and(|(name, host)| !name.is_empty() && host.contains('.'))
+        })
+}
+
+/// `unnamed` leaves out what names the person: other devices can read how an
+/// account's sign-in goes.
 fn spawn_piped_command(
     mut command: tokio::process::Command,
     page_wait: Option<Duration>,
+    unnamed: bool,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     command
         .stdin(std::process::Stdio::piped())
@@ -678,7 +691,7 @@ fn spawn_piped_command(
             let mut lines = tokio::io::BufReader::new(pipe).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let clean = strip_ansi(&line);
-                if clean.trim().is_empty() {
+                if clean.trim().is_empty() || (unnamed && names_someone(&clean)) {
                     continue;
                 }
                 let mut state = run.state.lock().expect("signin state lock");
@@ -1757,7 +1770,7 @@ mod tests {
     async fn a_finished_account_sign_in_stays_silent() {
         let mut command = tokio::process::Command::new(env!("CARGO"));
         command.arg("--version");
-        let (run, mut child) = spawn_piped_command(command, None).unwrap();
+        let (run, mut child) = spawn_piped_command(command, None, true).unwrap();
         run.finish_account("Fixture", Ok(()));
         child.wait().await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1771,6 +1784,18 @@ mod tests {
         std::fs::write(catcher.file(), "https://example.test/late").unwrap();
         catcher.watch(run.clone()).await;
         assert!(run.view().page.is_none());
+    }
+
+    #[test]
+    fn an_email_is_told_from_a_page_and_a_code() {
+        assert!(names_someone("✓ Signed in as someone@example.test"));
+        for line in [
+            "https://example.test/device?hint=a@example.test",
+            "Enter this code: AB12-CD34",
+            "Installing @scope/package",
+        ] {
+            assert!(!names_someone(line), "{line}");
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 pub(crate) mod apps;
 pub(crate) mod keys;
+mod merge;
 mod plan;
 pub(crate) mod program;
 pub(crate) mod setup;
