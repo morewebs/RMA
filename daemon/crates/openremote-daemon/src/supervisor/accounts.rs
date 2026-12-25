@@ -511,6 +511,13 @@ impl Supervisor {
         Self::plan_catalog(&lease).await
     }
 
+    /// Whether the App lists the models of each account, not only those of
+    /// its existing sign-in.
+    pub(super) fn lists_account_models(&self, harness: &str) -> bool {
+        self.accounts_of(harness)
+            .is_ok_and(|accounts| accounts.app().reports_models())
+    }
+
     /// The models one account can use. The App is asked on that account, and
     /// a plan is asked itself.
     pub(crate) async fn account_models(

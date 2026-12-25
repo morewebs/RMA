@@ -28,6 +28,9 @@ What you can count on:
   be checked, the chat stops and says why. It never goes on with your existing
   sign-in, a key on the computer or another account. A chat can't be moved to
   another account of the same App.
+- **A worker follows its lead.** When the agent of a chat on an account starts a
+  worker on the same App, the worker is on that account too. A worker on another
+  App uses that App's existing sign-in.
 - **Your setup comes along** where the App allows it: settings, skills,
   instructions and MCP servers. Logins never do, and neither do settings that
   would send the App to another service or use another key. The sign-ins of your
