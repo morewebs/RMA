@@ -15,7 +15,7 @@ use openremote_core::{
 };
 use openremote_gateway::wire::{Format, plan, probe};
 
-use super::check::{Check, Failure, last_check};
+use super::check::{Check, Failure, check_after};
 use super::{APPS, NOT_YET};
 use crate::app::App;
 use crate::supervisor::{SupervisorError, lock_recovering};
@@ -229,6 +229,7 @@ pub(super) fn view(
 /// or two when the model does not use the tool.
 pub(super) async fn run(app: Arc<App>, check: Arc<Check>, id: String, picked: Option<String>) {
     let mut models = Vec::new();
+    let one_model = picked.is_some();
     let result = examine(&app, &check, &id, picked, &mut models).await;
     let failure = result.err();
     check.close(failure.as_ref());
@@ -245,7 +246,11 @@ pub(super) async fn run(app: Arc<App>, check: Arc<Check>, id: String, picked: Op
         if !models.is_empty() {
             connection.models = models;
         }
-        connection.last_check = Some(last_check(failure.as_ref()));
+        connection.last_check = Some(check_after(
+            connection.last_check.take(),
+            one_model,
+            failure.as_ref(),
+        ));
     });
     check.finish(None);
 }
