@@ -120,6 +120,16 @@ impl AccountApp for Copilot {
         }
         Ok(())
     }
+    fn brought(&self) -> &[&str] {
+        &[
+            "agents",
+            "hooks",
+            "instructions",
+            "permissions-config.json",
+            "settings.json",
+            "skills",
+        ]
+    }
 
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
@@ -263,5 +273,6 @@ mod tests {
         let settings = std::fs::read(home.join("settings.json")).unwrap();
         let settings: Value = serde_json::from_slice(&settings).unwrap();
         assert_eq!(settings, json!({"theme": "dark"}));
+        setup::assert_forgotten(&home, &Copilot, &[]);
     }
 }

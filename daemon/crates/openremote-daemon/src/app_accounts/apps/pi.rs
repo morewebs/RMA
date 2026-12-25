@@ -142,6 +142,22 @@ impl AccountApp for Pi {
         }
         Ok(())
     }
+    fn brought(&self) -> &[&str] {
+        &[
+            "bin",
+            "extensions",
+            "git",
+            "keybindings.json",
+            "mcp.json",
+            "models.json",
+            "npm",
+            "prompts",
+            "settings.json",
+            "skills",
+            "themes",
+            "trust.json",
+        ]
+    }
 
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let mut remove_env = owned(PROVIDER_ENV);
@@ -320,5 +336,6 @@ mod tests {
         for left in ["auth.json", "mcp-auth.json"] {
             assert!(!home.join(left).exists(), "{left}");
         }
+        setup::assert_forgotten(&home, &Pi, &[]);
     }
 }

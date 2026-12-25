@@ -96,6 +96,10 @@ pub(crate) trait AccountApp: Send + Sync {
     /// Links or copies the person's setup in. Never credentials. Safe to
     /// repeat before each launch.
     fn prepare(&self, home: &Path) -> Result<(), String>;
+    /// Every file and folder `prepare` puts in the home, relative to it. They
+    /// go when the account is deleted. What `setup::copy_file` copied goes
+    /// anyway, so it may be left out.
+    fn brought(&self) -> &[&str];
     /// How the App starts on `home`. A sign-in asks with its own folder and
     /// no key.
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String>;

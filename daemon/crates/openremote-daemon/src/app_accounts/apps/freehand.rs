@@ -173,6 +173,9 @@ impl AccountApp for Freehand {
         }
         Ok(())
     }
+    fn brought(&self) -> &[&str] {
+        &[".rma-from-wsl", "config.json", "skills"]
+    }
 
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let mut remove_env = owned(PROVIDER_ENV);
@@ -338,6 +341,8 @@ mod tests {
             "mcp_servers": {"docs": {"command": "docs"}},
         });
         assert_eq!(brought, wanted);
+        std::fs::create_dir_all(home.join(MIRROR).join(SHARED_SKILLS)).unwrap();
+        setup::assert_forgotten(&home, &Freehand, &[]);
     }
 
     #[tokio::test]

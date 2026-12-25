@@ -200,6 +200,27 @@ impl AccountApp for OpenCode {
         bring(own.as_deref(), home)
     }
 
+    fn brought(&self) -> &[&str] {
+        &[
+            "config/AGENTS.md",
+            "config/agent",
+            "config/agents",
+            "config/command",
+            "config/commands",
+            "config/mode",
+            "config/modes",
+            "config/opencode.json",
+            "config/opencode.jsonc",
+            "config/plugin",
+            "config/plugins",
+            "config/skill",
+            "config/skills",
+            "config/themes",
+            "config/tool",
+            "config/tools",
+        ]
+    }
+
     /// A chat runs `opencode serve`, which is a server of its own and does
     /// not know `--standalone`.
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
@@ -406,6 +427,7 @@ mod tests {
         fs::write(own.join("opencode.json"), "{ not JSON").unwrap();
         let refused = bring(Some(&own), &home).unwrap_err();
         assert!(refused.contains("opencode.json"), "{refused}");
+        setup::assert_forgotten(&home, &OpenCode, &[]);
     }
 
     /// OpenCode imports `opencode/auth.json` of the data folder into a new

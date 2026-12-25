@@ -229,6 +229,19 @@ impl AccountApp for Grok {
         }
         Ok(())
     }
+    fn brought(&self) -> &[&str] {
+        &[
+            "agents",
+            "commands",
+            "config.toml",
+            "hooks",
+            "installed-plugins",
+            "plugins",
+            "rules",
+            "skills",
+            "trusted_folders.toml",
+        ]
+    }
 
     fn launch(&self, home: &Path, _key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
@@ -454,5 +467,6 @@ command = "docs"
         .parse()
         .unwrap();
         assert_eq!(brought, wanted);
+        setup::assert_forgotten(&home, &Grok, &[]);
     }
 }

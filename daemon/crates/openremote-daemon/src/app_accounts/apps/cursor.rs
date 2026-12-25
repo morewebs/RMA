@@ -115,6 +115,9 @@ impl AccountApp for Cursor {
         }
         Ok(())
     }
+    fn brought(&self) -> &[&str] {
+        &["cli-config.json"]
+    }
 
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         Ok(AccountLaunch {
@@ -211,5 +214,6 @@ mod tests {
         assert_eq!(brought, expected);
         assert!(home.join("permissions.json").is_file());
         assert!(!home.join("auth.json").exists());
+        setup::assert_forgotten(&home, &Cursor, &[]);
     }
 }

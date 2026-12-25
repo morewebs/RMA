@@ -41,7 +41,8 @@ What you can count on:
   login under its chats, so they stop first. Continue them when you are done.
 - **Disconnect** signs the account out and stops the chats that run on it. They
   stay readable.
-- **Delete** does the same and takes the account off the list. Its chats stay too.
+- **Delete** does the same, takes the account off the list and removes the copy of
+  your setup that came along. Its chats stay too.
 - **Models and limits** are the account's own where the App can report them.
   Elsewhere the console says that the model list comes from the existing sign-in,
   or that there are no limits to show.
@@ -142,7 +143,8 @@ accounts, except for ChatGPT plans ([trust model](cloud-trust-model.md)).
 
 Disconnecting erases the login. Claude Code, OpenCode and plugin Apps are asked to
 sign out first, and RMA tries again at its next start if they could not. The
-folder stays, because the chats are in it.
+folder stays, because the chats are in it. Deleting also removes the setup that
+RMA put there: links and settings files, with what the App changed in them.
 
 ## For contributors
 
@@ -158,7 +160,8 @@ An adapter says:
   and nothing is moved, `Key` when RMA keeps a key.
 - **`login`**: the command, or the exchange, that signs in.
 - **`prepare`**: which of the person's files are linked, copied or merged into the
-  account. It runs before every start and never brings a credential.
+  account. It runs before every start and never brings a credential. **`brought`**
+  names what it puts there, so that deleting the account can take it out.
 - **`launch`**: the arguments and variables that start the App on the account, and
   the variables to remove. Every variable that names another credential or service
   belongs in `remove_env`.

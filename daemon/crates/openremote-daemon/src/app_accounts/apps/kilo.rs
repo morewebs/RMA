@@ -276,6 +276,9 @@ impl AccountApp for Kilo {
         }
         write_private(&database, b"").map_err(|_| "Couldn't prepare the Kilo Code account.".into())
     }
+    fn brought(&self) -> &[&str] {
+        &["rma-models.json"]
+    }
 
     fn launch(&self, home: &Path, key: Option<AccountKey>) -> Result<AccountLaunch, String> {
         let organization = key.as_ref().and_then(|key| key.extra.clone());

@@ -364,12 +364,15 @@ impl AppAccounts {
         Ok(view)
     }
 
-    /// Erases a deleted account's credentials, never its transcripts. Answers
-    /// the ChatGPT plan grant still to be revoked, if it had one.
+    /// Erases a deleted account's credentials and the setup that came along,
+    /// never its transcripts. Answers the ChatGPT plan grant still to be
+    /// revoked, if it had one.
     pub(crate) async fn erase_sign_in(&self, id: &str) -> Result<Option<PlanGrant>, String> {
         let id = account_id(id)?;
         let grant = self.erase_plan(id).await?;
+        let forgotten = setup::forget(&self.home(id), self.app.brought());
         self.erase_auth(id)?;
+        forgotten?;
         Ok(grant)
     }
 
@@ -397,6 +400,7 @@ impl AppAccounts {
             if row.deleted {
                 if !row.sign_out_due {
                     let _ = self.erase_auth(id);
+                    let _ = setup::forget(&self.home(id), self.app.brought());
                 }
                 let _ = self.erase_plan_file(id);
             }
@@ -1485,6 +1489,29 @@ mod tests {
             assert!(!home.join(fixture::LOGIN_FILE).exists());
             assert!(accounts.sign_outs_due().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_deleted_account_keeps_its_chats_and_not_the_setup() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = open_app(data.path(), fixture::STAGED);
+        let id = accounts.create("Work").unwrap().id;
+        let place = begin(&accounts, &id);
+        fixture::sign_in(&place, Some("one"));
+        accounts.finish_sign_in(&id, &place, Ok(()), None).unwrap();
+        let home = accounts.launch(&id).unwrap().home;
+        std::fs::write(home.join("chat.jsonl"), "a chat").unwrap();
+        accounts.update(&id, None, true).unwrap();
+        assert!(home.join("prepared").exists(), "it may be connected again");
+        accounts.delete(&id).unwrap();
+        accounts.erase_sign_in(&id).await.unwrap();
+        assert!(!home.join("prepared").exists());
+
+        // An App that was still stopping, or an RMA that left it there.
+        std::fs::write(home.join("prepared"), "").unwrap();
+        open_app(data.path(), fixture::STAGED);
+        assert!(!home.join("prepared").exists());
+        assert!(home.join("chat.jsonl").exists());
     }
 
     #[test]
