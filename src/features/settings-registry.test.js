@@ -260,6 +260,8 @@ test('what joins is normalised and frozen: web defaults on, machine off', () => 
   assert.deepEqual(built.sections, [{ id: 'pulse', label: 'Pulse', group: 'preferences', phone: true, web: true, machine: false }])
   assert.deepEqual(built.blurbs, { pulse: 'What plays when a chat needs you.' })
   assert.deepEqual(built.terms, { pulse: ['chime'] })
+  const marked = buildSettingsRegistry([entry('pulse', { rows: [row('pulse-volume', 'pulse', 'Cue volume', 'How loud.', [], 'desktop')] })], BUILT_IN)
+  assert.equal(marked.rows[0].only, 'desktop', 'where a row is drawn survives the join')
   assert.ok(Object.isFrozen(built.sections[0]) && Object.isFrozen(built.rows[0].terms) && Object.isFrozen(built.terms.pulse))
   // Folders that carry no settings at all are not the settings registry's.
   assert.deepEqual(buildSettingsRegistry([{ folder: 'view-only', hasManifest: true, hasSettings: false }]).problems, [])

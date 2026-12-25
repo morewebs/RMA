@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { readFeatureFolders } from './manifests.node.js'
 import { buildFeatureRegistry } from './registry.js'
@@ -70,7 +70,7 @@ test("Settings and both searches pick up a feature's groups, tabs and rows", () 
   assert.deepEqual(s.viewProblems, [])
   assert.deepEqual(s.views, ['sample-group'])
   // The new group sits before Browser, with its own words and no glyph.
-  assert.deepEqual(s.groups, ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'machine-mcp', 'plugins', 'sample-group', 'browser', 'browser-data', 'account', 'support', 'diagnostics'])
+  assert.deepEqual(s.groups, ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'sample-group', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
   assert.deepEqual(s.group, { id: 'sample-group', label: 'Sample group', detail: 'A group a feature adds' })
   assert.deepEqual(s.icons, { 'sample-group': 'Bell' })
   // A tab in an existing group follows that group's own tabs.
@@ -138,21 +138,30 @@ test("each Settings.jsx draws every one of its folder's tabs", async () => {
 
 test('SettingsView draws each feature tab in the shared wrapper', () => {
   const view = read('src/SettingsView.jsx')
+  const pages = [
+    view,
+    read('src/SettingsModelsSection.jsx'),
+    ...readdirSync(new URL('src/settings-pages/', repo)).map((name) => read(`src/settings-pages/${name}`)),
+  ].join('\n')
   assert.match(view, /import \{ FeatureSettingsSection \} from '\.\/features\/settings-sections\.jsx'/)
   assert.match(read('src/settings-icons.js'), /const CATEGORY_ICONS = \{[^}]*\.\.\.FEATURE_CATEGORY_ICONS,\s*\}/)
   const block = view.slice(view.indexOf('FEATURE_SETTINGS.sections.filter((s) => sectionIds.has(s.id)).map((s) => ('))
   assert.ok(block.length < view.length, 'the feature tabs are mapped, and only the ones this console shows')
-  const wrapper = block.slice(0, block.indexOf('</section>'))
+  const feature = block.slice(0, block.indexOf('</Page>'))
+  assert.match(feature, /<Page key=\{s\.id\} id=\{s\.id\} title=\{s\.label\} lead=\{FEATURE_SETTINGS\.blurbs\[s\.id\]\} machine=\{s\.machine\}>/)
+  assert.match(feature, /<FeatureSettingsSection id=\{s\.id\} label=\{s\.label\} web=\{web\} \/>/)
+  const wrapper = read('src/settings-pages/Page.jsx')
   assert.match(wrapper, /className="stg-section"/)
-  assert.match(wrapper, /id=\{`stg-\$\{s\.id\}`\}/)
-  assert.match(wrapper, /aria-labelledby=\{`stg-title-\$\{s\.id\}`\}/)
-  assert.match(wrapper, /data-stg=\{s\.id\}/)
-  assert.match(wrapper, /hidden=\{off\(s\.id\)\}/)
-  assert.match(wrapper, /<h2 className="stg-title" id=\{`stg-title-\$\{s\.id\}`\}>\{s\.label\}<\/h2>/)
-  assert.match(wrapper, /\{s\.machine && machineControl\}/)
-  assert.match(wrapper, /<FeatureSettingsSection id=\{s\.id\} label=\{s\.label\} web=\{web\} \/>/)
-  // The built-in tabs share the same wrapper shape.
-  assert.match(view, /className="stg-section"\s+id="stg-agents"\s+aria-labelledby="stg-title-agents"\s+data-stg="agents"\s+hidden=\{off\('agents'\)\}/)
+  assert.match(wrapper, /id=\{`stg-\$\{id\}`\}/)
+  assert.match(wrapper, /aria-labelledby=\{`stg-title-\$\{id\}`\}/)
+  assert.match(wrapper, /data-stg=\{id\}/)
+  assert.match(wrapper, /hidden=\{hidden \|\| off\(id\)\}/)
+  assert.match(wrapper, /<h2 className="stg-title" id=\{`stg-title-\$\{id\}`\}>\{title\}<\/h2>/)
+  assert.match(wrapper, /\{machine && machineControl\}/)
+  // The console's own pages are drawn in the same wrapper.
+  for (const { id, label } of OWN_SETTINGS.sections) {
+    assert.match(pages, new RegExp(`<Page\\s+id="${id}"\\s+title="${label}"`), `${id} has a page`)
+  }
 })
 
 test("a feature tab's body is found by its folder and fenced off when it fails", () => {

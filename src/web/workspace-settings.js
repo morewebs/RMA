@@ -33,7 +33,7 @@ export function workspaceSettingIndex(data, mobile = false) {
     ...accountSettings.map(({ id, detail, label, terms }) => ({ section: id, key: id, detail, label, terms })),
     { section: 'workspace-general', key: 'workspace-updates', label: 'Update linked apps automatically', detail: 'Keep coding apps up to date.', terms: ['auto update'] },
     ...[...SETTINGS_ENTRIES, ...dynamicEntries(data)]
-      .filter(({ section, key }) => sections.has(section) && key !== 'cloud' && !key.startsWith('keyboard-browser-'))
+      .filter(({ section, key, only }) => sections.has(section) && only !== 'desktop' && key !== 'cloud' && !key.startsWith('keyboard-browser-'))
       .map(entry => entry.section === 'cloud' ? { ...entry, section: 'workspace-general' } : entry),
   ]
 }

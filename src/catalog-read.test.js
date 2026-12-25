@@ -147,7 +147,7 @@ test('an open chat asks again after a failure, and its picker never waits foreve
 })
 
 test('Settings keeps its model row when the lookup fails', () => {
-  const settings = source('SettingsView.jsx')
+  const settings = source('settings-pages/NewChat.jsx')
   const body = between(settings, 'modelsFor(defaultHarness.id)', 'return () => {')
   assert.match(body, /\.catch\(/, 'a rejected lookup is handled, not left unhandled')
 })

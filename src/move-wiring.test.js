@@ -12,7 +12,7 @@ const modal = read('MoveChatModal.jsx')
 const hook = read('useMoveChat.jsx')
 const sidebar = read('Sidebar.jsx')
 const app = read('App.jsx')
-const settings = read('SettingsView.jsx')
+const settings = read('settings-pages/Projects.jsx')
 
 test('the confirm is a dialog like the others, and its failures are errorCopy', () => {
   assert.match(modal, /useDialog\(panelRef, onClose\)/)

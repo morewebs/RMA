@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 
-const source = readFileSync(new URL('./SettingsView.jsx', import.meta.url), 'utf8')
+const source = readFileSync(new URL('./settings-pages/Diagnostics.jsx', import.meta.url), 'utf8')
 // The connection row alone: from its own data attribute to the Connect by
 // address row that follows it.
 const row = source.slice(

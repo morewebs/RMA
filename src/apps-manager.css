@@ -1224,8 +1224,6 @@
   overflow-wrap: anywhere;
 }
 
-.dv-apps--embedded + [data-stg="native-history"] { margin-top: 16px; }
-
 .dv-apps-head-check {
   display: flex;
   align-items: center;

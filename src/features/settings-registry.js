@@ -23,7 +23,7 @@ export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'mo
 
 // The groups that stay last: a feature's new groups are placed before them,
 // under the Extensions heading.
-export const LAST_GROUPS = ['browser', 'browser-data', 'account', 'support', 'diagnostics']
+export const LAST_GROUPS = ['browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40
@@ -255,8 +255,8 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
         freeze({ id, label, detail, ...(phoneDetail ? { phoneDetail } : {}), icon }))),
       sections: freeze(settings.sections.map(({ id, label, group, phone, web = true, machine = false }) =>
         freeze({ id, label, group, phone, web, machine }))),
-      rows: freeze(settings.rows.map(({ key, section, label, detail, terms: words }) =>
-        freeze(row(key, section, label, detail, freeze([...words]))))),
+      rows: freeze(settings.rows.map(({ key, section, label, detail, terms: words, only }) =>
+        freeze(row(key, section, label, detail, freeze([...words]), only)))),
       blurbs: freeze({ ...settings.blurbs }),
       terms: freeze(Object.fromEntries(Object.entries(settings.terms ?? {}).map(([id, words]) => [id, freeze([...words])]))),
     }))

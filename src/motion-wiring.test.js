@@ -31,17 +31,24 @@ test('menus, dialogs and sidebar feedback opt into motion only if both settings 
 })
 
 test('closing a Settings picker does not delay the next interaction', () => {
-  const settings = read('./SettingsView.jsx')
-  assert.match(settings, /useAnchoredPicker\('settings'\)/)
+  const pages = ['NewChat', 'Browser'].map((name) => read(`./settings-pages/${name}.jsx`))
+  for (const page of pages) assert.match(page, /useAnchoredPicker\('settings'\)/)
   assert.match(read('./use-anchored-picker.js'), /const close = useCallback\(\(\) => setRequest\(null\), \[\]\)/)
-  assert.doesNotMatch(settings, /pickerLeaving|leaving=\{/)
+  for (const page of pages) assert.doesNotMatch(page, /pickerLeaving|leaving=\{/)
 })
 
 test('the compact Settings back shortcut defers to an open anchored picker', () => {
   const settings = read('./SettingsView.jsx')
-  assert.match(settings, /const pickerOpen = menus\.anyOpen/)
-  assert.match(settings, /if \(capturing \|\| pickerOpen \|\| deleting \|\| about\) return/)
-  assert.doesNotMatch(settings, /\bcapturing \|\| picker \|\|/)
+  assert.match(settings, /const pageBusy = Object\.values\(reports\)\.some\(\(\{ busy \}\) => busy\)/)
+  assert.match(settings, /if \(pageBusy\) return/)
+  // Every page with a menu, a dialog of its own or a key capture says so.
+  for (const [name, busy] of [
+    ['NewChat', /busy: menus\.anyOpen/],
+    ['Browser', /busy: menus\.anyOpen/],
+    ['Keyboard', /busy: Boolean\(capturing\)/],
+    ['Archived', /busy: Boolean\(deleting\)/],
+    ['About', /busy: about/],
+  ]) assert.match(read(`./settings-pages/${name}.jsx`), busy, name)
 })
 
 test('opening a project reveals its chat list, not the layout or project header', () => {

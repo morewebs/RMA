@@ -133,10 +133,10 @@ test('the view opens a waiting tab when shown; Settings offers On startup; a rel
   const store = read('./browser-store.js')
   assert.match(store, /if \(restoredThisRun\(\)\) setState\(\(\) => \(\{ tabs, active: restoredActive\(tabs, wasActive\(\)\) \}\)\)\s+else setState\(\(s\) => \(\{ tabs: \[\.\.\.s\.tabs, \.\.\.tabs\] \}\)\)/)
   assert.match(store, /browserSetting\(prefs\.settings, 'startup'\) === 'continue'/)
-  const settings = read('./SettingsView.jsx')
+  const settings = read('./settings-pages/Browser.jsx')
   assert.match(settings, /data-stg="browser-startup"/)
   assert.match(settings, /changeBrowserSetting\('startup', id\)/)
-  assert.match(settings, /keys\.add\('browser-startup'\)/)
+  assert.match(settings, /!hasTauri && \[[^\]]*'browser-startup'/)
   for (const word of ['on startup', 'restore', 'session']) {
     assert.ok(searchSettings(word, SETTINGS_ENTRIES).some((e) => e.key === 'browser-startup'), word)
   }

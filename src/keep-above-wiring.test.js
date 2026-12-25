@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('the console, the shell and the capability agree on the two commands', () => {
-  const view = read('./SettingsView.jsx')
+  const view = read('./settings-pages/Window.jsx')
   assert.match(view, /invoke\('window_prefs'\)/)
   assert.match(view, /invoke\('set_window_prefs', \{ keepAbove: wanted \}\)/)
 
@@ -29,11 +29,11 @@ test('the console, the shell and the capability agree on the two commands', () =
 })
 
 test('the row is drawn, and searchable, where it says it is', () => {
-  const view = read('./SettingsView.jsx')
+  const view = read('./settings-pages/Window.jsx')
   // One row, marked so a search result can land on it.
   assert.match(view, /data-stg="startup-above"/)
   assert.match(view, /checked=\{above\.keep_above\}/)
   // A row with no shell answer is absent rather than a switch that cannot act.
-  assert.match(view, /if \(!above\) keys\.add\('startup-above'\)/)
-  assert.match(read('./settings-search.js'), /row\('startup-above', 'startup',/)
+  assert.match(view, /!above && 'startup-above'/)
+  assert.match(read('./settings-search.js'), /row\('startup-above', 'window',/)
 })

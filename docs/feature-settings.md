@@ -5,7 +5,8 @@ The console's own pages each hold one section, about one thing, so give a new
 subject a group of its own rather than a second section on someone else's page.
 A feature folder adds its tabs without editing the shared files (`src/settings-search.js`,
 `src/SettingsView.jsx`, `src/settings-search-targets.test.js`). The console's
-own tabs stay where they are; the registry adds to their lists.
+own tabs, one file each in `src/settings-pages/`, stay where they are; the
+registry adds to their lists.
 
 ## The folder
 
@@ -66,11 +67,11 @@ export const terms = {
 | group `icon` | a Phosphor icon name, as `@phosphor-icons/react` exports it; joins `CATEGORY_ICONS` |
 | section `id` | the folder's name, or starts with `<folder>-`; never one of Settings' own ids, never starting like a row Settings builds from data (`harness`, `mcp`, `archived`, `plugin`, `models`, `endpoint`, `keyboard`) |
 | section `label` | 1 to 32 characters |
-| section `group` | a Settings group (`preferences`, `sidebar`, `startup`, `notifications`, `sounds`, `quiet-hours`, `island`, `focus`, `keyboard`, `chats`, `projects`, `archived`, `recap`, `integrations`, `integration-mode`, `agents`, `models`, `mcp-servers`, `machine-mcp`, `plugins`, `browser`, `browser-data`, `account`, `support`, `diagnostics`) or one a feature adds |
+| section `group` | a Settings group (`account`, `preferences`, `sidebar`, `startup`, `window`, `notifications`, `sounds`, `quiet-hours`, `island`, `focus`, `keyboard`, `chats`, `projects`, `archived`, `native-history`, `recap`, `integrations`, `integration-mode`, `agents`, `models`, `voice`, `mcp-servers`, `plugins`, `browser`, `browser-data`, `machine-mcp`, `diagnostics`, `support`) or one a feature adds |
 | section `phone` | `true` to show it on a phone |
 | section `web` | optional, default `true`; `false` keeps it off the web console |
 | section `machine` | optional, default `false`; `true` draws the Machine picker under the tab's header (the web console's `machineControl`), for settings a Machine keeps |
-| row | `row(key, section, label, detail, terms)`: `section` is one of this feature's tabs, `key` starts with `<section>-`, label 1 to 80 characters, detail 1 to 300, terms 1 to 40 characters each |
+| row | `row(key, section, label, detail, terms, only)`: `section` is one of this feature's tabs, `key` starts with `<section>-`, label 1 to 80 characters, detail 1 to 300, terms 1 to 40 characters each; `only` is optional, and `'desktop'` keeps a row its tab draws only in the desktop app out of every other search |
 
 A group must hold at least one tab. No label, detail or blurb has an em dash,
 and on screen it is an App, never a harness. An id taken twice is refused:
@@ -78,8 +79,8 @@ between two features, the first folder in name order keeps it and the second
 is left out whole.
 
 A row only exists where it is drawn. Put a row that only some consoles can
-show in a tab that only those consoles list (`phone`, `web`), so the search
-never offers a result that lands nowhere.
+show in a tab that only those consoles list (`phone`, `web`), or mark it
+`'desktop'`, so the search never offers a result that lands nowhere.
 
 ## Settings.jsx
 
@@ -107,7 +108,7 @@ export default {
 - Every row needs a `data-stg="<key>"` on the element it describes, in one of
   the folder's own `.jsx` files: the search lands on it, highlights it and
   moves focus to its first control.
-- SettingsView draws the wrapper: `<section className="stg-section"
+- `Page` (`src/settings-pages/Page.jsx`) draws the wrapper: `<section className="stg-section"
   data-stg="<id>">`, the `stg-head` header with the tab's label, and the
   Machine picker when the tab says `machine`. The component draws only the
   body, below the header. `web` says the web console draws it.
@@ -133,8 +134,8 @@ go to the daemon (see the implementer's notes on where a preference is stored).
 |---|---|
 | Groups (`SETTING_GROUPS`), tabs (`SECTIONS`), the index (`SETTINGS_ENTRIES`), blurbs and terms | `src/settings-search.js` (`FEATURE_SETTINGS`) |
 | Phone and web filters | `visibleSections` in `src/settings-search.js` |
-| Rail glyphs | `CATEGORY_ICONS` in `src/SettingsView.jsx`, from `FEATURE_CATEGORY_ICONS` |
-| Tab wrappers and bodies | `src/SettingsView.jsx`, `FeatureSettingsSection` in `src/features/settings-sections.jsx` |
+| Rail glyphs | `CATEGORY_ICONS` in `src/settings-icons.js`, from `FEATURE_CATEGORY_ICONS` |
+| Tab wrappers and bodies | `src/settings-pages/Page.jsx`, `src/SettingsView.jsx`, `FeatureSettingsSection` in `src/features/settings-sections.jsx` |
 | App-wide search | `searchSettingRows` in `src/app-search.js` (through `SETTINGS_ENTRIES`) |
 | Search targets guard | `src/settings-search-targets.test.js` |
 

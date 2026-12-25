@@ -1,6 +1,7 @@
 // The Models page of one machine. It answers, in this order: what new chats in
 // each App run on, what the person added, and what plugins listen and speak
-// with. Everything about one plan or server is behind its name.
+// with. Everything about one plan or server is behind its name. Settings gives
+// the voice rows a page of their own; the Apps window shows both.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -36,7 +37,8 @@ const MOST_ASKS = 8
  * `connectAtOnce` the add dialog opens over the page, once: `onConnectSeen`
  * tells the window not to ask again. `onConnected` hears about each one added.
  * `openAt` is the connection whose page is shown first. `voice` scrolls to the
- * voice rows and adds voice servers. `onUseModel` starts a chat.
+ * voice rows and adds voice servers. `part` draws one of the two alone:
+ * 'models' or 'voice'. `onUseModel` starts a chat.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -50,6 +52,7 @@ export default function ModelsManager({
   onConnected = null,
   openAt = null,
   voice = false,
+  part = null,
   onUseModel = null,
 }) {
   const {
@@ -147,8 +150,8 @@ export default function ModelsManager({
 
   const ready = connections !== null
   useEffect(() => {
-    if (voice && ready) voiceRef.current?.scrollIntoView({ block: 'start' })
-  }, [voice, ready])
+    if (voice && !part && ready) voiceRef.current?.scrollIntoView({ block: 'start' })
+  }, [voice, part, ready])
 
   const chatgpt = chatGptHere(harnesses, { here, web })
   const one = connections?.find((entry) => entry.id === open) ?? null
@@ -325,7 +328,7 @@ export default function ModelsManager({
 
   const empty = here && connections?.length === 0
   // Rows that arrive later would push the list down under the pointer.
-  const appsToCome = !harnesses && !appsError && connections?.length > 0
+  const appsToCome = part !== 'voice' && !harnesses && !appsError && connections?.length > 0
   const starts = connections?.length ? startRows({ apps, connections, sharing: chatgptSharing }) : []
   const dialogs = dialog && (
     dialog.kind === 'add' ? (
@@ -414,13 +417,13 @@ export default function ModelsManager({
               </div>
             )}
 
-            {!harnesses && appsError && connections.length > 0 && (
+            {part !== 'voice' && !harnesses && appsError && connections.length > 0 && (
               <div className="mdl-notice" data-tone="warn" role="alert">
                 <p><strong>What new chats run on could not be loaded.</strong><span>{appsError}</span></p>
                 {onRetryApps && <button type="button" className="dv-act" onClick={onRetryApps}>Try again</button>}
               </div>
             )}
-            {starts.length > 0 && (
+            {part !== 'voice' && starts.length > 0 && (
               <section aria-label="What new chats run on">
                 <div className="mdl-side">
                   <h3>New chats run on</h3>
@@ -437,7 +440,7 @@ export default function ModelsManager({
               </section>
             )}
 
-            <section aria-label="Models you added" data-stg="models-manage" ref={addedRef} tabIndex={-1}>
+            {part !== 'voice' && <section aria-label="Models you added" data-stg="models-manage" ref={addedRef} tabIndex={-1}>
               {empty ? (
                 <>
                   <div className="mdl-side">
@@ -499,10 +502,10 @@ export default function ModelsManager({
                   {!here && <p className={`mdl-quiet ${connections.length ? 'mdl-foot-note' : 'mdl-card mdl-none'}`}>To add one, open RMA on {machineName ? <span className="pv">{machineName}</span> : 'that machine'}. Keys and sign-ins stay there.</p>}
                 </>
               )}
-            </section>
+            </section>}
 
-            <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
-              <div className="mdl-side"><h3>Voice</h3></div>
+            {part !== 'models' && <section aria-label="Voice" data-stg="voice-servers" ref={voiceRef}>
+              {!part && <div className="mdl-side"><h3>Voice</h3></div>}
               <VoiceDefaults
                 api={api}
                 connections={connections}
@@ -513,7 +516,7 @@ export default function ModelsManager({
                 declined={declined}
                 onDecline={(plugin) => setDeclined((now) => [...now, plugin])}
               />
-            </section>
+            </section>}
           </>
         )}
       </div>

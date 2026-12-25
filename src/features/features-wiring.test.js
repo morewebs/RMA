@@ -120,7 +120,7 @@ test('the sidebar, its settings and the palette read the registry', () => {
   assert.match(tools, /shortcutShown\(id, \{ web \}\)/)
   assert.match(read('src/Sidebar.jsx'), /<SidebarTools [^>]*paired=\{paired\} web=\{web\}>/)
   assert.match(read('src/SidebarShortcutsSetting.jsx'), /shortcutShown\(id, \{ web \}\)/)
-  assert.match(read('src/SettingsView.jsx'), /<SidebarShortcutsSetting tools=\{prefs\.sidebar_tools\} web=\{web\}/)
+  assert.match(read('src/settings-pages/Sidebar.jsx'), /<SidebarShortcutsSetting tools=\{prefs\.sidebar_tools\} web=\{web\}/)
   const palette = read('src/CommandPalette.jsx')
   assert.match(palette, /const viewGlyph = \{[^}]*\.\.\.FEATURE_ICONS,\s*\n\}/)
 })

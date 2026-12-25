@@ -120,14 +120,15 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'machine-mcp', 'plugins', 'browser', 'browser-data', 'account', 'support', 'diagnostics'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Appearance', 'Sidebar', 'Startup', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus', 'Keyboard shortcuts', 'New chat defaults', 'Projects', 'Archived chats', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'MCP servers', 'Machine MCP', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Account', 'About', 'Diagnostics'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup', 'Window', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus timer', 'Keyboard shortcuts', 'New chat defaults', 'Projects', 'Archived chats', 'Chats outside RMA', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'Voice', 'MCP servers', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Machine MCP', 'Diagnostics', 'About'])
+  assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats', 'Coding', 'Extensions', 'Browser', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'plugins', 'account', 'support', 'diagnostics'])
+  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'mcp-servers', 'plugins', 'account', 'support', 'diagnostics'])
+  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Models')
   assert.equal(settingLocation('sidebar'), 'Sidebar')
@@ -154,6 +155,9 @@ test('misplaced settings now live in their dedicated tabs', () => {
   assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'machine-mcp')
   assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'focus')
   assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'recap')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-tray')?.section, 'window')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-above')?.section, 'window')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'voice-servers')?.section, 'voice')
   assert.equal(SECTIONS.find((s) => s.id === 'island')?.group, 'island')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'sign-in-pages')?.section, 'harnesses')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-first-run')?.section, 'this-install')
@@ -172,6 +176,7 @@ test('previous category names still find their settings', () => {
     ['About & support', 'this-install'],
     ['Window & startup', 'startup'],
     ['Focus & recap', 'focus'],
+    ['Focus', 'focus'],
   ]) {
     assert.equal(searchSettings(query)[0]?.section, section, query)
   }
@@ -236,7 +241,7 @@ test('the words a person types find the control, in the right order', () => {
   // A key belongs to a source, and Models is where one is replaced.
   assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
   assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
-  // Voice models are for plugins, and sit on the Models page.
+  // Voice models are for plugins, and have a page of their own.
   assert.equal(searchSettings('speech to text', index)[0].key, 'voice-servers')
 })
 
@@ -290,7 +295,7 @@ test('a renamed source is findable by the new name and not the old', () => {
 test('with no sources only the section and its own rows are indexed', () => {
   for (const connections of [undefined, null, []]) {
     const rows = withData({ connections }).filter((e) => e.section === 'models')
-    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage', 'voice-servers'])
+    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
   }
 })
 

@@ -82,7 +82,7 @@ test('no surface feeds the chat-title fallback by hand any more', () => {
     'Sidebar.jsx',
     'CommandPalette.jsx',
     'App.jsx',
-    'SettingsView.jsx',
+    'settings-pages/Archived.jsx',
     'chat-markdown.js',
     'settings-search.js',
   ]

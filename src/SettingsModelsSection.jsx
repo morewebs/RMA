@@ -1,21 +1,18 @@
 // Settings > Models: the page itself, not a list that points somewhere else.
 
 import { AppsManager } from './HarnessManagerModal.jsx'
+import Page from './settings-pages/Page.jsx'
+import { useShell } from './settings-pages/shell.js'
 
 /**
- * `shown` is false while another section, or a search, is on screen.
  * `onUseModel({ harness, model, source })` starts a chat; null where the
  * console cannot start one on this computer.
  */
-export default function SettingsModelsSection({ shown, web = false, machineId = null, headerSlot = null, onUseModel = null }) {
+export default function SettingsModelsSection({ machineId = null, onUseModel = null }) {
+  const { web, off } = useShell()
   return (
-    <section className="stg-section" id="stg-models" aria-labelledby="stg-title-models" data-stg="models" hidden={!shown}>
-      <header className="stg-head">
-        <h2 className="stg-title" id="stg-title-models">Models</h2>
-        <p className="stg-lead">What your Apps run on, and the models you add yourself.</p>
-      </header>
-      {headerSlot}
-      {shown && (
+    <Page id="models" title="Models" lead="What your Apps run on, and the models you add yourself." machine>
+      {!off('models') && (
         <AppsManager
           embedded
           initialTab="models"
@@ -24,6 +21,6 @@ export default function SettingsModelsSection({ shown, web = false, machineId = 
           onUseModel={onUseModel}
         />
       )}
-    </section>
+    </Page>
   )
 }

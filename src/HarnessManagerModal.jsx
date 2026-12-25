@@ -536,6 +536,7 @@ export function AppsManager({
             <ModelsManager
               key={deviceId ?? 'here'}
               voice={initialTab === 'voice'}
+              part={embedded ? initialTab : null}
               onUseModel={onUseModel}
               deviceId={deviceId}
               machineName={target.name}

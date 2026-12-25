@@ -167,7 +167,7 @@ test('Settings > Plugins has its own page', () => {
   assert.equal(section.group, 'plugins')
   const view = read('SettingsView.jsx')
   assert.match(read('settings-icons.js'), /plugins: PuzzlePiece/)
-  assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{off\('plugins'\)\}/)
+  assert.match(view, /<Page\s+id="plugins"\s+title="Plugins"/)
   assert.match(view, /<PluginSettings onBrowse=\{onBrowsePlugins\} \/>/)
   assert.match(view, /plugins: pluginSettingsList/)
   // A failed load or save reads in the console's own voice.

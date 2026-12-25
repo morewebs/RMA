@@ -161,7 +161,7 @@ test('resolvePermissionWord and permissionModeLabel bridge legacy saved values o
 })
 
 test('all permission pickers translate backend modes through permissionModeItems', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'SettingsView.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     assert.match(src, /permissionModeItems\(/, `${file} translates permission modes`)
   }

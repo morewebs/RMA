@@ -51,7 +51,7 @@
 }
 
 /* One source has its own name for a title, under the way back. */
-#stg-models:has(.mdl-one) > .stg-head {
+:is(#stg-models, #stg-voice):has(.mdl-one) > .stg-head {
   position: absolute;
   width: 1px;
   height: 1px;

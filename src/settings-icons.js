@@ -2,14 +2,16 @@
 // directory and the web console's rail all draw from here.
 
 import {
-  Archive, Bell, ChartBar, ChatCircle, Cube, Database, Desktop, FolderSimple, Globe, Info, Keyboard, Moon, Palette, PictureInPicture, Plugs, Power, Pulse, PuzzlePiece, SidebarSimple, SlidersHorizontal, SpeakerHigh, TerminalWindow, Timer, TreeStructure, UserCircle,
+  AppWindow, Archive, Bell, ChartBar, ChatCircle, ClockCounterClockwise, Cube, Database, Desktop, FolderSimple, Globe, Info, Keyboard, Microphone, Moon, Palette, PictureInPicture, Plugs, Power, Pulse, PuzzlePiece, SidebarSimple, SlidersHorizontal, SpeakerHigh, TerminalWindow, Timer, TreeStructure, UserCircle,
 } from '@phosphor-icons/react'
 import { FEATURE_CATEGORY_ICONS } from './features/settings-sections.jsx'
 
 export const CATEGORY_ICONS = {
+  account: UserCircle,
   preferences: Palette,
   sidebar: SidebarSimple,
   startup: Power,
+  window: AppWindow,
   notifications: Bell,
   sounds: SpeakerHigh,
   'quiet-hours': Moon,
@@ -19,19 +21,20 @@ export const CATEGORY_ICONS = {
   chats: ChatCircle,
   projects: FolderSimple,
   archived: Archive,
+  'native-history': ClockCounterClockwise,
   recap: ChartBar,
   integrations: TerminalWindow,
   'integration-mode': SlidersHorizontal,
   agents: TreeStructure,
   models: Cube,
+  voice: Microphone,
   'mcp-servers': Plugs,
-  'machine-mcp': Desktop,
   plugins: PuzzlePiece,
   browser: Globe,
   'browser-data': Database,
-  account: UserCircle,
-  support: Info,
+  'machine-mcp': Desktop,
   diagnostics: Pulse,
+  support: Info,
   // A group a feature folder adds names its glyph in its settings.js.
   ...FEATURE_CATEGORY_ICONS,
 }
