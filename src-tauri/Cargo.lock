@@ -3541,7 +3541,7 @@ dependencies = [
 
 [[package]]
 name = "openremote-ui-desktop"
-version = "0.6.22"
+version = "0.6.23"
 dependencies = [
  "adblock",
  "android_system_properties",
