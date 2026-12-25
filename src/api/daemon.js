@@ -780,8 +780,11 @@ export class DaemonApi {
       harness,
       ...(appAccountId ? { app_account_id: appAccountId } : {}),
     }, { timeoutMs: BOOT_TIMEOUT_MS })
-    if (receipt?.result?.id !== id || receipt?.result?.harness !== harness
-      || (receipt.result.app_account_id ?? null) !== appAccountId) {
+    const chat = receipt?.result
+    // A ChatGPT plan account comes back as the chat's connection.
+    const onAccount = (chat?.app_account_id ?? null) === appAccountId
+      || (appAccountId !== null && chat?.endpoint_id === appAccountId)
+    if (chat?.id !== id || chat.harness !== harness || !onAccount) {
       throw new Error('Could not confirm the App switch. Refresh the chat before trying again.')
     }
     return receipt.result

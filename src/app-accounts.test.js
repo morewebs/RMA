@@ -261,6 +261,10 @@ test('naming an account uses the routes an older machine refuses', async () => {
   api.call = async () => ({ result: { id: 'chat', harness: 'pi' } })
   await assert.rejects(api.switchChatApp('chat', 'codex', 'pi', 'a'), /Could not confirm/, 'an answer on another sign-in is no success')
 
+  api.call = async () => ({ result: { id: 'chat', harness: 'codex', endpoint_id: 'plan' } })
+  assert.equal((await api.switchChatApp('chat', 'pi', 'codex', 'plan')).endpoint_id, 'plan', 'a ChatGPT plan account is the chat’s connection')
+  await assert.rejects(api.switchChatApp('chat', 'pi', 'codex', 'other'), /Could not confirm/)
+
   const sent = []
   api.call = async (method, path, body) => { sent.push([method, path, body]) }
   await api.feedAppAccountSignIn('pi', 'a', 'run', 'code')
