@@ -696,8 +696,8 @@ export default function ChatView({
   const gitPlace = placeApi ? placeWords(placeOf(chat.workspace)) : null
   const blockedDevice = privacy ? 'The other device' : where
   const blocked = {
-    offline: `${blockedDevice} is offline - this copy is read-only until it is back`,
-    'cut-off': 'This device is offline - this copy is read-only until it is back',
+    offline: `${blockedDevice} is offline. Read-only until it is back`,
+    'cut-off': 'This device is offline. Read-only until it is back',
     unknown: 'Connecting to your Cloud',
     'not-machine': `${blockedDevice} can't run chats for your other devices yet - turn that on to continue here`,
     'signed-out': 'Sign in to Cloud to continue this chat',
