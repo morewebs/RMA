@@ -8,7 +8,7 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, accountFieldError, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
 import { hasTauri, openExternal } from './platform.js'
 import { animateMotion, motionAllowed } from './workspace-motion.js'
 
@@ -364,7 +364,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
     try {
       await onSave(label.trim())
     } catch (err) {
-      setError(errorCopy(err))
+      setError(accountFieldError(err))
       setBusy(false)
     }
   }

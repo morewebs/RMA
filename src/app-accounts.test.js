@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
+  accountFieldError,
   CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
@@ -387,4 +388,11 @@ test('naming an account uses the routes an older machine refuses', async () => {
   assert.equal(sent[0][2].line, 'code')
   assert.deepEqual([sent[1][0], sent[1][1], 'extra' in sent[1][2]], ['PUT', '/harnesses/kilo/accounts/a/key', false])
   assert.equal(sent[2][2].app_account_id, null, 'null clears the account')
+})
+
+test('a name another account has is refused in plain words at the field', () => {
+  const taken = Object.assign(new Error('Another Codex account has this name. Choose a different one.'), { status: 409 })
+  assert.equal(accountFieldError(taken), 'Another Codex account has this name. Choose a different one.')
+  const other = Object.assign(new Error('account registry is locked'), { status: 409 })
+  assert.equal(accountFieldError(other), 'The daemon refused this: “account registry is locked”.')
 })

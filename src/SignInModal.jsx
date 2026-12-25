@@ -9,7 +9,7 @@ import { harnessName } from './harness-names.js'
 import { CHATGPT_SIGNIN_HARNESSES } from './harness-manager.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
-import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn, savedKeyWords, signInNotes } from './app-accounts.js'
+import { CHATGPT_PLAN, accountFieldError, accountSupport, codexSignInChoices, createNamedAppAccount, keysStayHere, relayAppAccountSignIn, savedKeyWords, signInNotes } from './app-accounts.js'
 import { AccountEditor, ChatGPTUsageLink } from './AppAccounts.jsx'
 import { openAppSignInPage } from './app-signin.js'
 import { hasTauri, isMobile, openExternal, webLink } from './platform.js'
@@ -154,7 +154,7 @@ function AccountKeyForm({ harnessId, accountId, accountLabel, machineName, devic
       setExtra('')
       setSaved(savedKeyWords(name, support, answer?.result ?? answer))
     } catch (err) {
-      setError(errorCopy(err))
+      setError(accountFieldError(err))
     } finally {
       setBusy(false)
     }
@@ -376,7 +376,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
       else await feedSignIn(harnessId, answer.trim(), deviceId)
       setAnswer('')
     } catch (err) {
-      setAnswerError(errorCopy(err))
+      setAnswerError(accountFieldError(err))
     } finally {
       setSubmitting(false)
     }

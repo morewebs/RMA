@@ -1,3 +1,5 @@
+import { errorCopy } from './error-copy.js'
+
 const EXISTING = 'existing'
 export const CHATGPT_PLAN = 'chatgpt_plan'
 export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
@@ -10,6 +12,13 @@ const NO_ACCOUNTS = Object.freeze({
 })
 
 const words = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+
+/** A refusal shown at the field it is about. The machine's own full sentence needs no
+ *  quotes or lead-in there; anything else gets the usual wording. */
+export function accountFieldError(err) {
+  const said = words(err?.message)
+  return (err?.status === 409 || err?.status === 400) && said && /^[A-Z].*\.$/.test(said) ? said : errorCopy(err)
+}
 
 /** What one App on one machine can do with accounts of its own. */
 export function accountSupport(row) {
