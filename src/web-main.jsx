@@ -20,9 +20,9 @@ import { resolveWebBootState, SLOW_BOOT_MS } from './web/boot-state.js'
 import { restoreBootPrefs, watchAppearance } from './settings.js'
 import { openLinksOutside } from './platform.js'
 import { loadPeer, browserDeviceName } from './web/peer.js'
-import { cloudTarget, PRODUCTION } from './web/cloud.js'
-import { accountTokens } from './web/account-session.js'
-import { clearDevice, clearTokens, configureDashboardSession, loadTokens } from './web/session.js'
+import { cloudTarget, isConsoleOrigin, PRODUCTION, signOutUrl } from './web/cloud.js'
+import { accountTokens, verifySignIn } from './web/account-session.js'
+import { clearDevice, clearTokens, configureDashboardSession, leaveForSignOut, loadTokens, onSignedOut } from './web/session.js'
 import WebShell, { preloadWebShell } from './web/LazyWebShell.jsx'
 import SignInSurface from './web/SignInSurface.jsx'
 import PairedEntry from './web/PairedEntry.jsx'
@@ -109,11 +109,8 @@ function WebRoot({ embeddedAccount, dashboard }) {
           name: browserDeviceName(),
         })
       } catch (error) {
-        if (!cancelled) {
-          setRoute(error?.code === 'session_expired'
-            ? { step: 'signin' }
-            : { step: 'restore-error' })
-        }
+        const ended = error?.code === 'session_expired' || !await verifySignIn(target)
+        if (!cancelled) setRoute({ step: ended ? 'signin' : 'restore-error' })
         return
       }
       if (!cancelled) {
@@ -126,11 +123,44 @@ function WebRoot({ embeddedAccount, dashboard }) {
     }
   }, [route.step, target, restoreAttempt])
 
+  // moreweb's sign-in covers all of its products in this browser, so it can
+  // end from any of them. Coming back to this page is when that shows.
+  const signedIn = route.step === 'shell' || route.step === 'restore-error'
+  useEffect(() => {
+    if (!signedIn) return undefined
+    const onEnd = () => {
+      peer?.close?.()
+      setTokens(null)
+      setRoute({ step: 'signin' })
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') void verifySignIn(target) }
+    const stop = onSignedOut(onEnd)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [signedIn, peer, target])
+
+  // Back from moreweb's sign-out page can restore this one as it was left.
+  useEffect(() => {
+    if (route.step !== 'leaving') return undefined
+    const restore = (event) => { if (event.persisted) location.reload() }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [route.step])
+
   const signOut = () => {
-    clearTokens()
-    clearDevice()
     peer?.close?.()
     setTokens(null)
+    if (!embeddedAccount && isConsoleOrigin(location.origin)) {
+      leaveForSignOut()
+      setRoute({ step: 'leaving' })
+      location.assign(signOutUrl(target.issuer))
+      return
+    }
+    clearDevice()
+    clearTokens()
     setRoute({ step: 'signin' })
   }
 
@@ -180,6 +210,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
   return (
     <StrictMode>
       {bootState && <WebLoadingScreen state={bootState} onSignOut={signOut} />}
+      {route.step === 'leaving' && <main className="rma-entry"><p className="rma-entry-status" role="status">Opening moreweb...</p></main>}
       {route.step === 'signin' && <SignInSurface target={target} embeddedAccount={embeddedAccount} onReady={(gateway, next) => {
         setTarget(gateway)
         setWorkspace(next)

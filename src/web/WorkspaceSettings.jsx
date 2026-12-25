@@ -29,19 +29,6 @@ const icons = {
 
 function AccountPage({ settings, onSignOut, cloud }) {
   const { prefs, prefsError, reloadPrefs, busy, writePrefs, report } = settings
-  const [confirm, setConfirm] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
-  const [signOutError, setSignOutError] = useState(false)
-  const signOutTrigger = useRef(null)
-  const cancel = useRef(null)
-  const closeConfirm = () => {
-    if (signingOut) return
-    setConfirm(false)
-    requestAnimationFrame(() => signOutTrigger.current?.focus())
-  }
-  useEffect(() => { if (confirm) cancel.current?.focus() }, [confirm])
-  useEscLayer(confirm, closeConfirm)
-  useBack(confirm, closeConfirm)
 
   return <>
     <div className="wst-profile" data-wst="cloud-account">
@@ -68,19 +55,9 @@ function AccountPage({ settings, onSignOut, cloud }) {
       <div className="wst-section-bar"><h3>This browser</h3></div>
       <div className="wst-list">
         <div className="wst-row">
-          <div><h4>Sign out of RMA Web</h4><p>Your chats stay on your computers.</p></div>
-          <button type="button" ref={signOutTrigger} className="wst-button" aria-expanded={confirm} onClick={() => confirm ? closeConfirm() : setConfirm(true)}>Sign out</button>
+          <div><h4>Sign out</h4><p>{signOutNote('browser')}</p></div>
+          <button type="button" className="wst-button" onClick={onSignOut}>Sign out</button>
         </div>
-        {confirm && <div className="wst-inline-confirm">
-          <p>{signOutNote('browser')}</p>
-          {signOutError && <p role="alert">Couldn't sign out. Try again.</p>}
-          <div className="wst-actions"><button type="button" className="wst-button" ref={cancel} disabled={signingOut} onClick={closeConfirm}>Cancel</button>
-            <button type="button" className="wst-button wst-danger" disabled={signingOut} onClick={async () => {
-              setSignOutError(false)
-              setSigningOut(true)
-              try { await onSignOut() } catch { setSignOutError(true); setSigningOut(false) }
-            }}>{signingOut ? 'Signing out…' : 'Confirm sign out'}</button></div>
-        </div>}
       </div>
     </section>
     <section className="wst-section">

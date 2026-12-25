@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LockKey, WarningCircle } from '@phosphor-icons/react'
 import { SplashMark } from '../Splash.jsx'
-import { APP_REDIRECT, authorizeUrl, challengeFor, otherAccountUrl, redirectFor, stateFor, tokenBody, tokenUrl, verifierFor } from './cloud.js'
+import { APP_REDIRECT, authorizeUrl, challengeFor, redirectFor, stateFor, tokenBody, tokenUrl, verifierFor } from './cloud.js'
 import LoadingStatus from './LoadingStatus.jsx'
 import { clearPending, loadPending, loadTokens, markSignInSeen, savePending, saveTokens, signInSeen } from './session.js'
 import { assertDashboardAccount, dashboardPopup } from './dashboard-embed.js'
@@ -82,7 +82,7 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
     return () => window.removeEventListener('pageshow', restore)
   }, [])
 
-  const signIn = async (another = false) => {
+  const signIn = async () => {
     if (busy.current) return
     busy.current = true
     setStarting(true)
@@ -101,7 +101,7 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
       if (!saved) throw new Error('Allow browser storage for RMA, then sign in again.')
       const url = authorizeUrl({ issuer: target.issuer, redirect, state, challenge })
       if (popup) await finish.current(await popup.authorize(url), false)
-      else { location.assign(another ? otherAccountUrl(target.issuer, url) : url); navigating = true }
+      else { location.assign(url); navigating = true }
     } catch (error) {
       popup?.close()
       if (state) clearPending(state)
@@ -120,7 +120,7 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
       <main className="rma-entry">
         <header className="rma-entry-header">
           <a href="https://rma.sh/" className="rma-entry-brand" aria-label="RMA home">
-            <SplashMark className="web-signin-mark" /><span>rma<span>.sh</span></span>
+            <SplashMark className="rma-entry-mark" tile={false} /><span>RMA</span>
           </a>
           <a href="https://rma.sh/guides" className="rma-entry-link">Guides</a>
         </header>
@@ -130,7 +130,6 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
             <p>Start a chat or pick up where you left off on a computer running RMA.</p>
             {recovery}
             <button type="button" className="web-signin-primary" onClick={() => signIn()} disabled={starting}>{actionLabel}</button>
-            <button type="button" className="rma-entry-other" onClick={() => signIn(true)} disabled={starting}>Use a different account</button>
             <p className="rma-entry-new">No computer running RMA yet? <a href="https://rma.sh/#download">Get RMA</a></p>
           </section>}
       </main>

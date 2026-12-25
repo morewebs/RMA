@@ -95,9 +95,29 @@ export function createAccountSession({
     }
     return response
   }
-  return { tokens, request }
+
+  // Signing out of any moreweb product ends this sign-in too. Asks whether it
+  // still stands, and lets a refused renewal end it here. Being offline, or a
+  // service that is down, says nothing about it.
+  async function verify(target) {
+    const saved = load()
+    if (!saved) return false
+    const response = await fetch(`${target.issuer}/oauth/userinfo`, {
+      headers: { Authorization: `Bearer ${saved.access}` },
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null)
+    if (response?.status !== 401) return true
+    try {
+      await tokens(target, saved.access)
+      return true
+    } catch (error) {
+      return error.code !== 'session_expired'
+    }
+  }
+  return { tokens, request, verify }
 }
 
 const accountSession = createAccountSession()
 export const accountTokens = accountSession.tokens
 export const accountFetch = accountSession.request
+export const verifySignIn = accountSession.verify
