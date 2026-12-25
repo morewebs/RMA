@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { activitySummary, deniedAnswer, quietRail, railActivity, reasoningLabel, toolApprovals, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
+import { activitySummary, deniedAnswer, groupsAtWork, quietRail, railActivity, reasoningLabel, toolApprovals, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
 
 const prompt = { kind: 'message', id: 'prompt', role: 'user' }
 const activeStep = { kind: 'tool', id: 'step', name: 'Read', result: null }
@@ -35,6 +35,14 @@ test('a reply that does not end the turn is followed by a line after a while', (
   assert.deepEqual(currentActivity('working', [prompt, activeStep, said]), after)
   assert.deepEqual(currentActivity('working', [prompt, said]), after)
   assert.equal(currentActivity('idle', [prompt, said]), null)
+})
+
+test('steps without a result still run while their turn goes on, also behind a reply', () => {
+  const said = { kind: 'message', id: 'said', role: 'agent' }
+  const rail = quietRail([{ ...activeStep, id: 'old' }, prompt, activeStep, said])
+  assert.deepEqual([...groupsAtWork(rail, 'working')], ['work-step'], 'not the ones of an earlier turn')
+  assert.equal(groupsAtWork(rail, 'idle').size, 0)
+  assert.equal(groupsAtWork(rail, 'working', { reachable: false }).size, 0)
 })
 
 test('a reply being written, a decision, or an inactive or unreachable chat needs no wait line', () => {

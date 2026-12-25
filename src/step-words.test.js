@@ -100,3 +100,11 @@ test('the timer counts seconds, then minutes, then hours', () => {
   assert.equal(elapsedLabel(3_840_000), '1h 4m')
   assert.equal(elapsedLabel(-5), '0s')
 })
+
+test('a call without a result still runs while its turn goes on, and stopped once it is over', () => {
+  const agent = { kind: 'tool', id: 'a', name: 'Agent', input: { description: 'File Reader' }, result: null }
+  const read = { kind: 'tool', id: 'r', name: 'Read', input: { file_path: 'a.js' }, result: 'text' }
+  assert.equal(groupSentence([agent], true), 'Ran an agent, still running')
+  assert.equal(groupSentence([read, agent], true), 'Read a.js, ran an agent, 1 still running')
+  assert.equal(groupSentence([agent]), 'Ran an agent, 1 stopped')
+})

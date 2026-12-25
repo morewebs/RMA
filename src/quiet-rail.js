@@ -341,6 +341,15 @@ export function railActivity(items, status, { reachable = true } = {}) {
   return reasoningId == null ? wait : { ...wait, reasoningId }
 }
 
+/// The groups whose unfinished steps still run: those of the turn the App is
+/// working on. An agent works on while the App talks, so a step without a
+/// result is not a stopped one until the turn is over.
+export function groupsAtWork(items, status, { reachable = true } = {}) {
+  if (!reachable || !['starting', 'working', 'waiting'].includes(canonical(status))) return new Set()
+  const prompt = items.findLastIndex((item) => item.kind === 'message' && item.role === 'user')
+  return new Set(items.slice(prompt + 1).filter((item) => item.kind === 'work').map((item) => item.id))
+}
+
 /// One short hint for an expanded step. Never the JSON body.
 export function toolHint(item) {
   const input = item.input
