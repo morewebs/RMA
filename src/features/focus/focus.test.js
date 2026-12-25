@@ -10,7 +10,7 @@ const running = {
 }
 
 test('Focus is searchable in desktop Settings only', () => {
-  assert.equal(visibleSections(false).find(({ id }) => id === 'focus')?.group, 'tools')
+  assert.equal(visibleSections(false).find(({ id }) => id === 'focus')?.group, 'focus')
   assert.ok(!visibleSections(true).some(({ id }) => id === 'focus'))
   assert.ok(!visibleSections(false, { web: true }).some(({ id }) => id === 'focus'))
   const keys = searchSettings('focus timer').map(({ key }) => key)

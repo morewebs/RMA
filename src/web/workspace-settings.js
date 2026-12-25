@@ -15,7 +15,6 @@ export function workspaceSettingGroups(mobile = false) {
       sections: group.sections.filter(({ id }) => id !== 'cloud'),
     }))
     .filter(group => group.sections.length > 0)
-    .map(group => (group.id === 'support' ? { ...group, label: 'About' } : group))
   return [
     { id: 'cloud', label: 'Cloud', sections: accountSettings },
     ...preferenceGroups,

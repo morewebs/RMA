@@ -26,8 +26,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-block-size: 48px;
-  padding: var(--space-3) var(--space-4);
+  min-block-size: 52px;
+  padding: 14px var(--space-4);
   border-radius: inherit;
   list-style: none;
   cursor: pointer;
@@ -168,7 +168,7 @@
    colours, whichever one the app is wearing. */
 .thm-choices {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 132px));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-4);
 }
 
@@ -190,7 +190,7 @@
 .thm-shot {
   position: relative;
   display: block;
-  block-size: 80px;
+  block-size: 112px;
   overflow: hidden;
   border-radius: var(--radius-control);
   box-shadow: 0 0 0 1px var(--line-control);
@@ -213,7 +213,7 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: 34px 1fr;
+  grid-template-columns: 28% 1fr;
   background: var(--thm-canvas);
 }
 
@@ -233,9 +233,9 @@
 .thm-look::before {
   content: '';
   background:
-    linear-gradient(var(--thm-accent) 0 0) 8px 11px / 18px 4px,
-    linear-gradient(var(--thm-ink) 0 0) 8px 21px / 14px 4px,
-    linear-gradient(var(--thm-ink) 0 0) 8px 31px / 18px 4px,
+    linear-gradient(var(--thm-accent) 0 0) 10px 14px / 26px 4px,
+    linear-gradient(var(--thm-ink) 0 0) 10px 26px / 20px 4px,
+    linear-gradient(var(--thm-ink) 0 0) 10px 38px / 30px 4px,
     var(--thm-rail);
   background-repeat: no-repeat, no-repeat, no-repeat, repeat;
 }
@@ -243,13 +243,41 @@
 .thm-look::after {
   content: '';
   align-self: end;
-  block-size: 20px;
-  margin: 0 12px 10px;
+  block-size: 26px;
+  margin: 0 14px 14px;
   border-radius: 5px;
   background: var(--thm-box);
-  box-shadow: 0 0 0 1px rgb(128 128 128 / 22%), 0 -26px 0 -7px var(--thm-ink), 0 -38px 0 -8px var(--thm-ink);
+  box-shadow: 0 0 0 1px rgb(128 128 128 / 22%), 0 -34px 0 -10px var(--thm-ink), 0 -50px 0 -11px var(--thm-ink);
 }
 
 @media (pointer: coarse) {
   .stg-seg-option > span { min-block-size: 38px; }
+}
+
+/* The switch people know: a white knob, and a track that is plainly on or off. */
+:is(.stg-panel, .wst) .tg-switch:not([data-variant]) {
+  inline-size: 36px;
+  block-size: 20px;
+  border-radius: 10px;
+  background: rgb(var(--ink-rgb) / 20%);
+}
+
+:is(.stg-panel, .wst) .tg-switch:not([data-variant]):hover:not(:disabled) {
+  background: rgb(var(--ink-rgb) / 28%);
+}
+
+:is(.stg-panel, .wst) .tg-switch.on:not([data-variant]),
+:is(.stg-panel, .wst) .tg-switch.on:not([data-variant]):hover:not(:disabled) {
+  background: var(--switch-on);
+}
+
+:is(.stg-panel, .wst) .tg-switch:not([data-variant]) .tg-knob {
+  inline-size: 16px;
+  block-size: 16px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+
+:is(.stg-panel, .wst) .tg-switch.on:not([data-variant]) .tg-knob {
+  transform: translateX(16px);
 }

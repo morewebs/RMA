@@ -20,9 +20,11 @@ const AndroidUpdateBadge = (distribution === 'github' || distribution === 'githu
   ? lazy(() => import('./AndroidUpdateBadge.jsx'))
   : null
 
-export default function AboutModal({ onClose, daemonVersion, api }) {
+// `initialView="licenses"` opens on the licenses alone, and Back closes them.
+export default function AboutModal({ onClose, daemonVersion, api, initialView = 'about' }) {
   const phone = usePhoneLayout()
-  const [view, setView] = useState('about')
+  const [view, setView] = useState(initialView)
+  const leaveLicenses = initialView === 'licenses' ? onClose : () => setView('about')
   const [version, setVersion] = useState(hasTauri ? null : packageVersion)
   useEffect(() => {
     if (!hasTauri) return
@@ -32,9 +34,9 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
     return () => { active = false }
   }, [])
   useBack(true, onClose)
-  useBack(view === 'licenses', () => setView('about'))
+  useBack(view === 'licenses' && initialView !== 'licenses', leaveLicenses)
   const panelRef = useRef(null)
-  useDialog(panelRef, phone && view === 'licenses' ? () => setView('about') : onClose)
+  useDialog(panelRef, phone && view === 'licenses' ? leaveLicenses : onClose)
   const [notices, setNotices] = useState(null)
   const [noticesError, setNoticesError] = useState(null)
   // The daemon serves the notices itself (GET /notices), so the text is
@@ -69,7 +71,7 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
         noticesError={noticesError}
         onClose={onClose}
         onLicenses={() => setView('licenses')}
-        onBack={() => setView('about')}
+        onBack={leaveLicenses}
       />
     )
   }
@@ -110,22 +112,22 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
         ) : noticesError !== null ? (
           <>
             <div className="ab-notices-error">{noticesError}</div>
-            <button type="button" className="ab-btn ab-btn--block" onClick={() => setView('about')}>
-              Back
+            <button type="button" className="ab-btn ab-btn--block" onClick={leaveLicenses}>
+              {initialView === 'licenses' ? 'Close' : 'Back'}
             </button>
           </>
         ) : notices !== null ? (
           <>
             <pre className="ab-notices" aria-label="Third-party notices">{notices}</pre>
-            <button type="button" className="ab-btn ab-btn--block" onClick={() => setView('about')}>
-              Back
+            <button type="button" className="ab-btn ab-btn--block" onClick={leaveLicenses}>
+              {initialView === 'licenses' ? 'Close' : 'Back'}
             </button>
           </>
         ) : (
           <>
             <div className="ab-notices-loading">Loading the licenses…</div>
-            <button type="button" className="ab-btn ab-btn--block" onClick={() => setView('about')}>
-              Back
+            <button type="button" className="ab-btn ab-btn--block" onClick={leaveLicenses}>
+              {initialView === 'licenses' ? 'Close' : 'Back'}
             </button>
           </>
         )}

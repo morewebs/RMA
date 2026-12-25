@@ -18,7 +18,7 @@
 .stg-side {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -84,9 +84,9 @@
   cursor: text;
 }
 
+/* The field has the keyboard as Settings opens, so it says so quietly. */
 .stg-search:focus-within {
-  border-color: var(--focus-ring);
-  background: var(--bg-hover);
+  border-color: rgb(var(--ink-rgb) / 30%);
 }
 
 .stg-search-icon {
@@ -104,8 +104,8 @@
   background: none;
   color: var(--text-1);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 450;
 }
 
 .stg-search input::placeholder {
@@ -130,12 +130,25 @@
   text-align: center;
 }
 
-/* One button per tab. */
+/* One button per tab, in named runs. */
 
 .stg-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 18px;
+  margin-top: 6px;
+}
+
+.stg-nav-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stg-nav-heading {
+  padding: 0 10px 6px;
+  color: var(--text-3);
+  font: 500 var(--type-caption) var(--font-sans);
 }
 
 .stg-nav-btn,
@@ -143,38 +156,33 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 30px;
-  padding: 5px 10px;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: var(--radius-compact, 7px);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
-  font: 500 13px/1.25 var(--font-sans);
+  font: 450 var(--type-label) var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
 
 .stg-nav-btn:hover,
 .stg-back:hover {
-  background: var(--bg-hover);
+  background: rgb(var(--ink-rgb) / 5%);
   color: var(--text-1);
 }
 
 .stg-nav-btn[aria-current] {
-  background: var(--surface-selected);
+  background: rgb(var(--ink-rgb) / 10%);
   color: var(--text-1);
-  font-weight: 560;
+  font-weight: 550;
 }
 
-.stg-nav-btn[aria-current]::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block: 6px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+/* The filled row and glyph say which tab is open; the bar other lists use is not needed. */
+.stg-nav .stg-nav-btn[aria-current]::before {
+  content: none;
 }
 
 .stg-nav-icon,
@@ -183,12 +191,8 @@
   color: var(--text-3);
 }
 
-.stg-nav-btn:hover .stg-nav-icon {
-  color: var(--text-2);
-}
-
-.stg-nav-btn[aria-current] .stg-nav-icon {
-  color: var(--text-accent);
+.stg-nav-btn:is(:hover, [aria-current]) .stg-nav-icon {
+  color: inherit;
 }
 
 .stg-nav-label {
@@ -217,12 +221,15 @@
   color: var(--text-accent);
 }
 
+/* Positioned, so visually hidden inputs and announcements scroll with the page
+   and never give the window around it something to scroll to. */
 .panel.stg-panel {
+  position: relative;
   scrollbar-gutter: stable;
   min-height: 0;
   min-width: 0;
   align-items: stretch;
-  padding: 36px clamp(24px, 4vw, 56px) 72px;
+  padding: 44px clamp(24px, 4vw, 56px) 96px;
   overflow-x: hidden;
 }
 
@@ -232,7 +239,7 @@
 
 .stg-content {
   width: 100%;
-  max-width: 980px;
+  max-width: 720px;
   margin-inline: auto;
 }
 
@@ -269,44 +276,44 @@
 .stg-title {
   margin: 0;
   color: var(--text-1);
-  font: 650 var(--type-section) var(--font-sans);
+  font: 600 var(--type-section) var(--font-sans);
   letter-spacing: -0.01em;
 }
 
+/* A page is headed by its tab's name: its own line, or its first section's
+   where that section has the same name. */
+.stg-page-title,
+.stg-results-view > .stg-head > .stg-title,
+.stg-content:not(:has(> .stg-page-title)) > :nth-child(1 of .stg-section:not([hidden])) > .stg-head > .stg-title {
+  margin: 0;
+  color: var(--text-1);
+  font: 600 24px/32px var(--font-sans);
+  letter-spacing: -0.02em;
+}
+
+.stg-content:not(:has(> .stg-page-title)) > :nth-child(1 of .stg-section:not([hidden])) > .stg-head,
+.stg-results-view > .stg-head {
+  margin-bottom: 20px;
+}
+
+.stg-page-title {
+  margin-bottom: 24px;
+}
+
 .stg-lead {
-  max-width: 62ch;
-  margin: 4px 0 0;
+  max-width: 72ch;
+  margin: 3px 0 0;
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
+  text-wrap: pretty;
 }
 
 .stg-section:not([hidden]) ~ .stg-section:not([hidden]) {
-  margin-top: 44px;
+  margin-top: 40px;
 }
 
 .stg-section {
   scroll-margin-top: 36px;
-}
-
-/* With room for it, a section's name and what it is for stand beside its
-   cards, and stay in view while a long one scrolls. */
-.settings--roomy .stg-section {
-  display: flow-root;
-  padding-inline-start: 252px;
-}
-
-.settings--roomy .stg-section > .stg-head {
-  position: sticky;
-  top: 0;
-  float: inline-start;
-  width: 212px;
-  margin: 0;
-  margin-inline-start: -252px;
-  padding-block: 12px;
-}
-
-.settings--roomy .stg-section > .stg-head + * {
-  margin-block-start: 0;
 }
 
 /* The phone layout keeps a header over the panel; a linked section stops below it. */
@@ -386,7 +393,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
-  background: rgb(var(--ink-rgb) / 2.5%);
+  background: var(--surface-card);
 }
 
 .stg-result {
@@ -395,7 +402,7 @@
   justify-content: space-between;
   gap: 12px 20px;
   width: 100%;
-  padding: 12px var(--space-4);
+  padding: 14px var(--space-4);
   border: 0;
   background: transparent;
   color: inherit;
@@ -406,6 +413,7 @@
 
 .stg-result + .stg-result {
   border-top: 1px solid var(--line);
+  border-image: var(--row-rule);
 }
 
 .stg-result:hover {
@@ -424,14 +432,13 @@
 }
 
 .stg-result-name {
-  font-size: 13px;
-  font-weight: 500;
+  font: 500 var(--type-label) var(--font-sans);
   color: var(--text-1);
 }
 
 .stg-result-detail {
-  color: var(--text-2);
-  font: 400 var(--type-caption) var(--font-sans);
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
   overflow-wrap: anywhere;
 }
 
@@ -601,8 +608,9 @@ html[data-density='compact'] .am-rule {
 }
 
 .settings--compact .stg-side-title {
-  padding-block: 7px;
-  font: 650 var(--type-title) var(--font-sans);
+  padding-block: 6px;
+  font: 650 26px/32px var(--font-sans);
+  letter-spacing: -0.02em;
 }
 
 .settings--compact .stg-search {
@@ -615,25 +623,44 @@ html[data-density='compact'] .am-rule {
 }
 
 .settings--compact .stg-nav {
-  margin-top: 4px;
+  margin-top: 8px;
+  gap: 24px;
+}
+
+/* On a phone each run is a card of rows, as phone settings are. */
+.settings--compact .stg-nav-tabs {
   gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+}
+
+.settings--compact .stg-nav-heading {
+  padding-inline: 14px;
+  font: 500 var(--type-ui) var(--font-sans);
 }
 
 .settings--compact .stg-nav-btn {
   gap: 12px;
-  min-height: 48px;
-  padding: 10px 12px;
+  min-height: 50px;
+  padding: 10px 14px;
   border-radius: 0;
   color: var(--text-1);
-  font: 520 var(--type-label) var(--font-sans);
+  font: 500 15px/20px var(--font-sans);
 }
 
-.settings--compact .stg-nav-btn:not(:last-child) {
-  border-bottom: 1px solid var(--line);
+/* The rule starts under the name, not the glyph. */
+.settings--compact .stg-nav-btn + .stg-nav-btn::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 46px 0;
+  border-block-start: 1px solid var(--line);
 }
 
 .settings--compact .stg-nav-icon {
-  color: var(--text-accent);
+  color: var(--text-2);
 }
 
 .settings--compact .stg-panel {
@@ -658,7 +685,8 @@ html[data-density='compact'] .am-rule {
 }
 
 /* The page's own bar already says this name. */
-.settings--compact .stg-directory-head ~ :is(#stg-appearance, #stg-notify, #stg-harnesses, #stg-models) > .stg-head > .stg-title {
+.settings--compact:not(.settings--embedded) .stg-page-title,
+.settings--compact:not(.settings--embedded) .stg-content:not(:has(> .stg-page-title)) > :nth-child(1 of .stg-section:not([hidden])) > .stg-head > .stg-title {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -667,9 +695,20 @@ html[data-density='compact'] .am-rule {
   white-space: nowrap;
 }
 
-.settings--compact .stg-kb-filter,
-.settings--compact .stg-panel .pn-btn {
+.settings--compact .stg-kb-filter {
   min-height: var(--control-touch);
+}
+
+/* Drawn at its own size, pressed at a finger's. */
+.settings--compact .stg-panel .pn-btn {
+  position: relative;
+  min-height: 36px;
+}
+
+.settings--compact .stg-panel .pn-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
 }
 
 .settings--compact .stg-panel .dv-host > input {
@@ -738,10 +777,15 @@ html[data-density='compact'] .am-rule {
 }
 
 .stg-shortcuts-head,
-.stg-shortcut-controls {
+.stg-shortcut-lead {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.stg-shortcut-lead {
+  gap: 6px;
+  margin-inline-start: -10px;
 }
 
 .stg-shortcuts-head {
@@ -762,9 +806,10 @@ html[data-density='compact'] .am-rule {
 .stg-shortcut-grip {
   display: grid;
   place-items: center;
-  width: 40px;
+  width: 32px;
   height: 40px;
   margin-block: -6px;
+  flex: none;
   padding: 0;
   background: transparent;
   border: 0;
@@ -787,8 +832,12 @@ html[data-density='compact'] .am-rule {
   }
 }
 
+.stg-shortcut-grip[data-still] {
+  visibility: hidden;
+}
+
 .stg-panel .stg-shortcuts .pn-list > .pn-row {
-  min-block-size: 40px;
+  min-block-size: 44px;
   padding-block: 2px;
 }
 
@@ -834,6 +883,7 @@ html[data-density='compact'] .am-rule {
 .stg-int-row + .stg-int-row,
 [role='radiogroup'] + .stg-fold {
   border-block-start: 1px solid var(--line);
+  border-image: var(--row-rule);
 }
 
 .stg-int-row:hover {
@@ -886,4 +936,84 @@ html[data-density='compact'] .am-rule {
 
 .stg-int-error {
   color: var(--red);
+}
+
+/* ── what a row is about: this person, this app ── */
+
+.stg-panel .pn-list > .stg-identity {
+  gap: 14px;
+  min-block-size: 76px;
+}
+
+.stg-panel .pn-list > .stg-identity > .stg-identity-mark {
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  color: var(--text-2);
+}
+
+.stg-panel .pn-list > .stg-identity > div:not(.pn-actions) {
+  flex: 1 1 16ch;
+  min-inline-size: 0;
+}
+
+.stg-identity .pn-name {
+  font: 600 var(--type-section) var(--font-sans);
+}
+
+/* ── buttons ──
+   A filled button acts; one with a caret holds a value. The accent is for the
+   one thing a page is asking for. */
+
+:where(.stg-panel) :is(.pn-btn, .dv-act, .dv-select):where(:not(.on, .mm-primary, .dv-apps-primary, .pn-btn--compact, .pn-btn--danger, [data-binding-set])) {
+  border-color: var(--line);
+  background: var(--surface-control);
+  color: var(--text-1);
+}
+
+:where(.stg-panel) .pn-btn {
+  gap: 6px;
+  cursor: pointer;
+}
+
+:where(.stg-panel) :is(.pn-btn, .dv-act, .dv-select):hover:where(:not(:disabled, .mm-primary, .dv-apps-primary, .pn-btn--danger)) {
+  background: var(--surface-hover);
+}
+
+:where(.stg-panel) :is(.pn-btn, .dv-select) > svg:last-child {
+  color: var(--text-3);
+}
+
+:where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary),
+:where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+:where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* Keys as they sit on a keyboard, one cap each. */
+.kb-combo {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.kb-combo > .kb-keys {
+  min-inline-size: 24px;
+  padding: 2px 7px;
+  border-color: var(--line);
+  border-radius: 6px;
+  background: var(--surface-control);
+  color: var(--text-2);
+  font: 500 12px/18px var(--font-sans);
+  text-align: center;
+}
+
+[data-binding-set]:hover > .kb-combo > .kb-keys {
+  border-color: var(--line-control);
+  color: var(--text-1);
 }

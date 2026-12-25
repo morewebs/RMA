@@ -7,6 +7,7 @@
   --surface-rail: #202020;
   --surface-field: #242424;
   --surface-raised: #292929;
+  --surface-card: #212121;
   --surface-composer: #303030;
   /* Menus float over the composer, so they sit one step lighter than it,
      never darker: a menu darker than its host reads as a hole. */
@@ -49,6 +50,7 @@
   --surface-well: rgb(0 0 0 / 22%);
   --text-strong: #ffffff;
   --on-accent: #0a0c0f;
+  --switch-on: #4b90ea;
   --mono-mark: #ffffff;
   --warn: var(--attention);
   --danger: var(--red);
@@ -64,6 +66,7 @@
   --surface-rail: #eef1f5;
   --surface-field: #f1f4f8;
   --surface-raised: #ffffff;
+  --surface-card: #ffffff;
   --surface-composer: #ffffff;
   --surface-menu: #ffffff;
   --surface-control: rgb(33 53 82 / 7%);
@@ -84,6 +87,7 @@
   --focus-ring: #2267bc;
   --text-accent: #215490;
   --on-accent: #ffffff;
+  --switch-on: #2a69bb;
   --mono-mark: #131a24;
   --focus-edge: #678bb6;
   --green: #126343;

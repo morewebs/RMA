@@ -2,7 +2,7 @@ import { N_ } from '../../i18n/index.js'
 import { row } from '../settings-registry.js'
 
 export const sections = [
-  { id: 'island', label: N_('Island'), group: 'window', phone: false, web: false },
+  { id: 'island', label: N_('Island'), group: 'island', phone: false, web: false },
 ]
 
 export const rows = [

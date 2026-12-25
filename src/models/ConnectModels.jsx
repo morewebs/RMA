@@ -23,7 +23,7 @@ import { addressProblem, checkOutcome, followCheck, freeName, stepAnnouncement, 
 import './models.css'
 
 const AUTH_KINDS = [
-  { id: 'auto', name: 'Work it out' },
+  { id: 'auto', name: 'Auto' },
   { id: 'bearer', name: 'Bearer token' },
   { id: 'api_key', name: 'x-api-key header' },
   { id: 'none', name: 'No key' },

@@ -1,4 +1,9 @@
-/* A card holds rows that belong together; a rule separates each from the next. */
+/* A card holds rows that belong together; a rule separates each from the next,
+   drawn in from both edges. */
+:is(.settings, .wst) {
+  --row-rule: linear-gradient(90deg, transparent 16px, var(--line) 16px calc(100% - 16px), transparent calc(100% - 16px)) 1;
+}
+
 :is(.stg-panel, .pg-panel) .pn-list {
   inline-size: 100%;
   max-inline-size: none;
@@ -12,7 +17,7 @@
 }
 
 .stg-panel :is(.pn-list, .mcp-creator, .mm-list) {
-  background: rgb(var(--ink-rgb) / 2.5%);
+  background: var(--surface-card);
 }
 
 :is(.stg-panel, .pg-panel) .pn-list > .pn-row,
@@ -26,6 +31,7 @@
 .stg-panel .pn-list > :is(.pn-row, .stg-fold) + :is(.pn-row, .stg-fold),
 .stg-panel .stg-fold-body > .pn-row ~ .pn-row {
   border-block-start: 1px solid var(--line);
+  border-image: var(--row-rule, none);
 }
 
 /* The first and last row keep to the card's corners when one is tinted. */
@@ -53,8 +59,8 @@
 }
 
 .stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row {
-  min-block-size: 48px;
-  padding: var(--space-3) var(--space-4);
+  min-block-size: 52px;
+  padding: 14px var(--space-4);
 }
 
 .stg-panel :is(.pn-list, .stg-fold-body, .mcp-creator) > .pn-row > div:first-child {
@@ -81,12 +87,13 @@
 }
 
 .stg-panel .pn-name {
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-label) var(--font-sans);
 }
 
 .stg-panel .pn-detail {
-  max-inline-size: 68ch;
-  margin-block-start: 1px;
+  max-inline-size: 64ch;
+  margin-block-start: 2px;
+  text-wrap: pretty;
 }
 
 .stg-panel .pn-row > .pn-btn[aria-haspopup='listbox'] {
@@ -112,7 +119,12 @@
 
 .stg-panel .mcp-creator > [role='status'] {
   margin: 0;
-  padding: var(--space-3) var(--space-4) 0;
+  padding: 14px var(--space-4);
+}
+
+.stg-panel .mcp-creator > [role='status'] + .pn-row {
+  border-block-start: 1px solid var(--line);
+  border-image: var(--row-rule);
 }
 
 .stg-panel .mm-list > :not(.mm-empty) .mm-item-row,

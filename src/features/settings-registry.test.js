@@ -8,7 +8,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
   DYNAMIC_KEY_PREFIXES,
-  LAST_GROUP,
+  LAST_GROUPS,
   buildSettingsRegistry,
   placeGroups,
   placeSections,
@@ -265,10 +265,10 @@ test('what joins is normalised and frozen: web defaults on, machine off', () => 
   assert.deepEqual(buildSettingsRegistry([{ folder: 'view-only', hasManifest: true, hasSettings: false }]).problems, [])
 })
 
-test('ordering: new groups go before About RMA, new tabs after the group\'s own', () => {
-  const own = [{ id: 'chats' }, { id: 'preferences' }, { id: LAST_GROUP }]
+test('ordering: new groups go before Account and About, new tabs after the group\'s own', () => {
+  const own = [{ id: 'chats' }, { id: 'preferences' }, ...LAST_GROUPS.map((id) => ({ id }))]
   const placed = placeGroups(own, [{ id: 'a', icon: 'Bell' }, { id: 'b', icon: 'Bell' }])
-  assert.deepEqual(placed.map((g) => g.id), ['chats', 'preferences', 'a', 'b', 'support'])
+  assert.deepEqual(placed.map((g) => g.id), ['chats', 'preferences', 'a', 'b', 'account', 'support'])
   assert.equal(Object.hasOwn(placed[2], 'icon'), false, 'the glyph lives in CATEGORY_ICONS, not the group')
   assert.deepEqual(placeGroups([{ id: 'chats' }], [{ id: 'a' }]).map((g) => g.id), ['chats', 'a'])
 

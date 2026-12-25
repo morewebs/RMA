@@ -4,14 +4,16 @@ import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { selectCatalogModel } from './harness-carry.js'
 import {
-  Archive, Bell, CaretLeft, CircleNotch, Cloud, FolderSimple, Globe, Info, Keyboard, MagnifyingGlass, Palette, PlugsConnected, PuzzlePiece, TerminalWindow, Timer, X,
+  Archive, Bell, CaretDown, CaretLeft, ChatCircle, CircleNotch, Cloud, Cube, Globe, Info, Keyboard, MagnifyingGlass, Palette, PictureInPicture, Power, PuzzlePiece, TerminalWindow, Timer, UserCircle, X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
+import AccountSignIn from './AccountSignIn.jsx'
 import DiagnosticsActions, { BackupRow } from './DiagnosticsActions.jsx'
 import CloudLegalSettings from './CloudLegalSettings.jsx'
 import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
 import SettingsModelsSection from './SettingsModelsSection.jsx'
 import SettingsSearchResults from './SettingsSearchResults.jsx'
+import { SplashMark } from './Splash.jsx'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
@@ -95,22 +97,24 @@ const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
 
 const CATEGORY_ICONS = {
   preferences: Palette,
-  window: Keyboard,
+  startup: Power,
   notifications: Bell,
-  chats: FolderSimple,
+  island: PictureInPicture,
+  focus: Timer,
+  keyboard: Keyboard,
+  chats: ChatCircle,
   integrations: TerminalWindow,
-  models: PlugsConnected,
+  models: Cube,
   extensions: PuzzlePiece,
-  tools: Timer,
   browser: Globe,
+  account: UserCircle,
   support: Info,
   // A group a feature folder adds names its glyph in its settings.js.
   ...FEATURE_CATEGORY_ICONS,
 }
 const COMPACT_WIDTH = 680
-// Room for a section's name beside its cards, not over them.
-const ROOMY_WIDTH = 1060
-const ROOMY_EMBEDDED_WIDTH = 860
+// Inside the web console's own frame there is no rail to leave room for.
+const COMPACT_PAGE_WIDTH = 480
 const MAX_RESULTS = 24
 const DENSITIES = [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
 const START_VIEWS = [{ id: 'new', name: 'New chat' }, { id: 'last', name: 'Last view' }]
@@ -545,7 +549,6 @@ export default function SettingsView({
   const landing = (id) => (sections.find((section) => section.group === pageOf(id))?.id === id ? null : id)
   const phone = usePhoneLayout()
   const [compact, setCompact] = useState(phone)
-  const [roomy, setRoomy] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [query, setQuery] = useState('')
   const backToDirectory = () => {
@@ -716,22 +719,22 @@ export default function SettingsView({
   const searchRef = useRef(null)
   useLayoutEffect(() => {
     if (phone) {
-      setCompact(!embedded)
-      setRoomy(false)
+      setCompact(true)
       return
     }
     if (!viewRef.current) return
     const view = viewRef.current
-    const measure = () => {
-      setCompact(!embedded && view.clientWidth < COMPACT_WIDTH)
-      setRoomy(view.clientWidth >= (embedded ? ROOMY_EMBEDDED_WIDTH : ROOMY_WIDTH))
-    }
+    const measure = () => setCompact(view.clientWidth < (embedded ? COMPACT_PAGE_WIDTH : COMPACT_WIDTH))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(view)
     return () => observer.disconnect()
   }, [phone, embedded])
   const directoryOpen = !embedded && compact && !categoryOpen && !query
+  // A page is headed by its tab's name. Its first section does that where the
+  // two share the name.
+  const pageLabel = categories.find((category) => category.id === page)?.label
+  const firstSection = sections.find((section) => section.group === page)
 
   // The rows whose list is daemon data are built by the module from these same
   // arrays (settings-search.js), so a seventh harness or a freshly archived
@@ -989,7 +992,7 @@ export default function SettingsView({
   }, [capturing, pickerOpen, deleting, about, compact, categoryOpen, embedded])
 
   return (
-    <div ref={viewRef} className={`settings${embedded ? ' settings--embedded' : ''}${compact ? ' settings--compact' : ''}${roomy ? ' settings--roomy' : ''}`}>
+    <div ref={viewRef} className={`settings${embedded ? ' settings--embedded' : ''}${compact ? ' settings--compact' : ''}`}>
       {!embedded && <aside className="stg-side" hidden={compact && categoryOpen && !query}>
         <header className="stg-side-head">
           {onClose && (
@@ -1066,10 +1069,11 @@ export default function SettingsView({
           {!embedded && !query && (
             <SettingsCategoryHeader
               compact={compact}
-              label={categories.find((category) => category.id === page)?.label}
+              label={pageLabel}
               backToDirectory={backToDirectory}
             />
           )}
+          {!query && firstSection?.label !== pageLabel && <h2 className="stg-page-title">{pageLabel}</h2>}
         <SettingsSearchResults
           query={query}
           results={results}
@@ -1106,6 +1110,7 @@ export default function SettingsView({
                   {...menus.trigger('harness')}
                 >
                   {defaultHarness?.name ?? 'No app installed'}
+                  <CaretDown size={12} aria-hidden="true" />
                 </button>
                 {menus.isOpen('harness') && (
                   <PickerMenu
@@ -1136,6 +1141,7 @@ export default function SettingsView({
                     {defaults.model && models.some((m) => m.model === defaults.model)
                       ? modelDisplayName(models, defaults.model, defaultHarness?.id)
                       : 'App default'}
+                    <CaretDown size={12} aria-hidden="true" />
                   </button>
                   {menus.isOpen('model') && (
                     <PickerMenu
@@ -1192,6 +1198,7 @@ export default function SettingsView({
                     {...menus.trigger('effort')}
                   >
                     {chosenEffort ?? 'App default'}
+                    <CaretDown size={12} aria-hidden="true" />
                   </button>
                   {menus.isOpen('effort') && (
                     <PickerMenu
@@ -1222,6 +1229,7 @@ export default function SettingsView({
                     {...menus.trigger('permission')}
                   >
                     {chosenPermissionOption?.name ?? 'App default'}
+                    <CaretDown size={12} aria-hidden="true" />
                   </button>
                   {menus.isOpen('permission') && (
                     <PickerMenu
@@ -1350,7 +1358,7 @@ export default function SettingsView({
           hidden={off('startup')}
         >
           <header className="stg-head">
-            <h2 className="stg-title" id="stg-title-startup">Window &amp; startup</h2>
+            <h2 className="stg-title" id="stg-title-startup">Startup</h2>
             <p className="stg-lead">
               {web || isMobile
                 ? 'Choose what opens when you return to RMA.'
@@ -1368,19 +1376,6 @@ export default function SettingsView({
                   value={prefs.startup_view === 'last' ? 'last' : 'new'}
                   options={START_VIEWS}
                   onChange={(id) => setPref({ startup_view: id })}
-                />
-              </div>
-              <div className="pn-row" data-stg="startup-sign-in-pages">
-                <div>
-                  <div className="pn-name">Open sign-in pages automatically</div>
-                  <div className="pn-detail">
-                    Adding an account opens your default browser. Off, you choose to open the page or copy its link.
-                  </div>
-                </div>
-                <Toggle
-                  checked={prefs.open_sign_in_pages}
-                  onChange={() => setPref({ open_sign_in_pages: !prefs.open_sign_in_pages })}
-                  label="Open sign-in pages automatically"
                 />
               </div>
               {autoStart != null && (
@@ -1445,11 +1440,12 @@ export default function SettingsView({
           hidden={embedded || off('cloud')}
         >
           <header className="stg-head">
-            <h2 className="stg-title" id="stg-title-cloud">Cloud account</h2>
+            <h2 className="stg-title" id="stg-title-cloud">Account</h2>
             <p className="stg-lead">Your moreweb account, and {web ? "this browser's" : isMobile ? "this phone's" : "this computer's"} place in it.</p>
           </header>
           <div className="pn-list pn-list--tight">
-            <div className="pn-row" data-stg="cloud-account">
+            {!inCloud && !web ? <AccountSignIn /> : <div className="pn-row stg-identity" data-stg="cloud-account">
+          <UserCircle size={40} weight="light" className="stg-identity-mark" aria-hidden="true" />
           <div>
             <div className="pn-name">
               {inCloud ? (
@@ -1471,7 +1467,7 @@ export default function SettingsView({
                     : isMobile
                       ? `This phone is ${cloud.device?.name ?? 'here'}.`
                       : `This computer is ${cloud.device?.name ?? 'here'}, ${cloud.device?.kind === 'machine' ? 'a machine your other devices can run chats on' : 'a desktop'}.`
-                : 'Switch to Cloud to sign in. Local chats never need an account.'}
+                : 'Local chats never need an account.'}
             </div>
           </div>
           {inCloud &&
@@ -1494,7 +1490,7 @@ export default function SettingsView({
                 Sign out
               </button>
             ))}
-            </div>
+            </div>}
           </div>
           <SettingsGroup title="Privacy & terms">
             <CloudLegalSettings />
@@ -1523,6 +1519,26 @@ export default function SettingsView({
               web={web}
               onOpenModels={() => selectSection('models')}
             />
+          )}
+          <div className="pn-list pn-list--tight">
+            <div className="pn-row" data-stg="sign-in-pages">
+              <div>
+                <div className="pn-name">Open sign-in pages automatically</div>
+                <div className="pn-detail">
+                  Adding an account opens your default browser. Off, you choose to open the page or copy its link.
+                </div>
+              </div>
+              <Toggle
+                checked={prefs.open_sign_in_pages}
+                onChange={() => setPref({ open_sign_in_pages: !prefs.open_sign_in_pages })}
+                label="Open sign-in pages automatically"
+              />
+            </div>
+          </div>
+          {startupNote && (
+            <p className="pn-error" role="status">
+              {startupNote}
+            </p>
           )}
           {!web && !isMobile && nativeHistory?.sources.length > 0 && (
             <div className="pn-list pn-list--tight" data-stg="native-history">
@@ -1644,6 +1660,7 @@ export default function SettingsView({
                     {...menus.trigger('browser-search')}
                   >
                     {SEARCH_ENGINES[searchEngine].name}
+                    <CaretDown size={12} aria-hidden="true" />
                   </button>
                   {menus.isOpen('browser-search') && (
                     <PickerMenu
@@ -1673,6 +1690,7 @@ export default function SettingsView({
                     {...menus.trigger('browser-startup')}
                   >
                     {STARTUP_CHOICES.find((c) => c.id === browserStartup)?.name}
+                    <CaretDown size={12} aria-hidden="true" />
                   </button>
                   {menus.isOpen('browser-startup') && (
                     <PickerMenu
@@ -2013,7 +2031,7 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
             <p className="stg-lead">Manage the folders that organize your chats and what happens when chats move.</p>
           </header>
-          <SettingsGroup title="Project folders" data-stg="new-tasks-projects">
+          <SettingsGroup data-stg="new-tasks-projects">
               {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
               {projectsList.length ? projectsList.map((p) => {
                 const name = projectName(p)
@@ -2077,7 +2095,7 @@ export default function SettingsView({
                 </div>
               )}
           </SettingsGroup>
-          <SettingsGroup title="Moving chats">
+          <SettingsGroup>
             <div className="pn-row" data-stg="confirmations-move">
               <div>
                 <div className="pn-name">Ask before moving a chat</div>
@@ -2172,15 +2190,16 @@ export default function SettingsView({
           hidden={off('this-install')}
         >
           <header className="stg-head">
-            <h2 className="stg-title" id="stg-title-this-install">Version &amp; updates</h2>
+            <h2 className="stg-title" id="stg-title-this-install">About</h2>
           </header>
           <div className="pn-list pn-list--tight">
-            <div className="pn-row" data-stg="install-version">
+            <div className="pn-row stg-identity" data-stg="install-version">
+              <SplashMark className="stg-identity-mark" />
               <div>
-                <div className="pn-name">RMA {version}</div>
-                <div className="pn-detail">Background service {capabilities?.daemon ?? '-'}</div>
+                <div className="pn-name">RMA</div>
+                <div className="pn-detail">Version {version}, background service {capabilities?.daemon ?? 'not connected'}</div>
               </div>
-              <button type="button" className="pn-btn" onClick={() => setAbout(true)}>About</button>
+              <button type="button" className="pn-btn" onClick={() => setAbout(true)}>Licenses</button>
             </div>
             {playUpdates && (
               <div className="pn-row" data-stg="install-updates-play">
@@ -2463,7 +2482,9 @@ export default function SettingsView({
                           {capturing === a.id ? (
                             'Press keys…'
                           ) : kb.bindings[a.id] ? (
-                            <kbd className="kb-keys">{comboLabel(kb.bindings[a.id], isMac)}</kbd>
+                            <span className="kb-combo">
+                              {comboLabel(kb.bindings[a.id], isMac).split(/\+(?=.)/).map((key, i) => <kbd key={i} className="kb-keys">{key}</kbd>)}
+                            </span>
                           ) : (
                             'No key'
                           )}
@@ -2521,6 +2542,7 @@ export default function SettingsView({
       )}
       {about && (
         <AboutModal
+          initialView="licenses"
           onClose={() => setAbout(false)}
           daemonVersion={capabilities?.daemon ?? null}
           api={api}

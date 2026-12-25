@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowSquareOut, Bell, CaretRight, DesktopTower, FolderSimple, GearSix, Info, Keyboard, MagnifyingGlass, Palette, Plugs, PlugsConnected, PuzzlePiece, ShieldCheck, TerminalWindow, UserCircle, X,
+  ArrowLeft, ArrowSquareOut, Bell, CaretRight, ChatCircle, Cube, DesktopTower, GearSix, Info, Keyboard, MagnifyingGlass, Palette, Plugs, Power, PuzzlePiece, ShieldCheck, TerminalWindow, UserCircle, X,
 } from '@phosphor-icons/react'
 import CloudLegalSettings from '../CloudLegalSettings.jsx'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import SearchResetButton from '../SearchResetButton.jsx'
+import { railGroups } from '../SettingsCategoryNav.jsx'
 import Toggle from '../Toggle.jsx'
 import { signOutNote } from '../cloud.js'
 import { focusables } from '../dialog-focus.js'
@@ -23,8 +24,8 @@ import './workspace-settings.css'
 
 const icons = {
   'workspace-general': UserCircle, 'workspace-devices': DesktopTower, 'workspace-security': ShieldCheck,
-  'workspace-integrations': Plugs, preferences: Palette, window: Keyboard, notifications: Bell,
-  chats: FolderSimple, integrations: TerminalWindow, models: PlugsConnected, extensions: PuzzlePiece,
+  'workspace-integrations': Plugs, preferences: Palette, startup: Power, keyboard: Keyboard, notifications: Bell,
+  chats: ChatCircle, integrations: TerminalWindow, models: Cube, extensions: PuzzlePiece,
   support: Info,
 }
 
@@ -172,11 +173,11 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
   }, [selection, scrollReset, atDirectory, directory, hasQuery, isCloud])
 
   // The account pages each have a button; every other tab is one page of sections.
-  const navButton = ({ id, label, detail }, icon = id, current = setting.id === id) => {
+  const navButton = ({ id, label }, icon = id, current = setting.id === id) => {
     const Icon = icons[icon] ?? GearSix
     return <button type="button" key={id} className="wst-nav-button" aria-current={!hasQuery && current ? 'page' : undefined}
       onClick={() => show({ section: id }, compact)}>
-      <Icon size={18} aria-hidden="true" /><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+      <Icon size={18} weight={!compact && !hasQuery && current ? 'fill' : 'regular'} aria-hidden="true" /><strong>{label}</strong>
       <CaretRight size={14} className="wst-nav-arrow" aria-hidden="true" />
     </button>
   }
@@ -209,15 +210,16 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
         </div>
         <nav aria-label="Settings sections" hidden={compact && hasQuery}>
           <section className="wst-nav-group">
-            <h2>{groups[0].label}</h2>{groups[0].sections.map(section => navButton(section))}
+            <h2>{groups[0].label}</h2>
+            <div className="wst-nav-tabs">{groups[0].sections.map(section => navButton(section))}</div>
           </section>
-          <section className="wst-nav-group">
-            <h2>Preferences</h2>
-            {groups.slice(1).map(group => navButton(
+          {railGroups(groups.slice(1)).map(({ rail: heading, categories }) => <section className="wst-nav-group" key={heading}>
+            <h2>{heading}</h2>
+            <div className="wst-nav-tabs">{categories.map(group => navButton(
               { id: group.sections[0].id, label: group.label }, group.id,
               group.sections.some(({ id }) => id === setting.id),
-            ))}
-          </section>
+            ))}</div>
+          </section>)}
         </nav>
       </aside>
       <div className="wst-content" ref={panel} hidden={!showContent} tabIndex={-1} role="region" aria-label="Settings content">

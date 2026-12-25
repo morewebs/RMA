@@ -2,7 +2,7 @@
 // anything is, its models, the Apps that list it, and what can be done to it.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowClockwise, CaretDown, CaretLeft, Check, Warning } from '@phosphor-icons/react'
+import { ArrowClockwise, CaretLeft, Check, DotsThree, Warning } from '@phosphor-icons/react'
 import { HarnessMark } from '../brand-marks.jsx'
 import { ModelMark } from '../model-marks.jsx'
 import { modelMaker } from '../model-maker.js'
@@ -23,15 +23,17 @@ import {
   isChatGpt,
   modelFacts,
   modelGroups,
+  modelTestResult,
   voiceOnly,
 } from './connections.js'
 
 const SEARCH_FROM = 9
 
 /**
- * `testing` is a test's { text, done }, or null. `pending` names the
+ * `testing` is the whole connection's test, { text, done }, or null, and
+ * `modelTests` what each tested model said, by model id. `pending` names the
  * change in flight: `app:<id>`, `model:<id>`, `enabled` or null.
- * `onTest(model)` tests it, on that model or its usual one.
+ * `onTest(model)` tests that model, or the connection when none is given.
  */
 export default function ConnectionPage({
   connection,
@@ -39,6 +41,7 @@ export default function ConnectionPage({
   apps,
   chatgptSharing,
   testing = null,
+  modelTests = {},
   pending = null,
   error = null,
   readOnlyNote = null,
@@ -51,7 +54,6 @@ export default function ConnectionPage({
   onModelType,
   onAction,
 }) {
-  const menus = useAnchoredPicker('connection')
   const plan = isChatGpt(connection)
   const readOnly = Boolean(readOnlyNote)
   const options = { apps, chatgptSharing }
@@ -61,8 +63,9 @@ export default function ConnectionPage({
   // The notice already says what is wrong; six Apps repeating it say less.
   const rows = appRows(connection, options).map((row) => failure && row.text === failure.title ? { ...row, text: null } : row)
   const chat = (connection.models ?? []).filter((model) => (model.type ?? 'chat') === 'chat')
+  // Each model has a Test of its own below, which is how another is chosen.
   const byModel = trouble?.action === 'model' && chat.length > 1
-  const fixes = trouble?.action && trouble.action !== 'apps' && !readOnly && (trouble.action !== 'signin' || canSignIn)
+  const fixes = trouble?.action && trouble.action !== 'apps' && !byModel && !readOnly && (trouble.action !== 'signin' || canSignIn)
   const fix = () => {
     if (testing) return
     if (['retry', 'test', 'model'].includes(trouble.action)) onTest()
@@ -94,10 +97,9 @@ export default function ConnectionPage({
             {testing && !trouble ? <TestLine testing={testing} /> : connectionDetail(connection)}
           </p>
         </div>
-        {!trouble && (
+        {!trouble && onStart && (
           <div className="mdl-one-start">
-            {!readOnly && <button type="button" className="dv-act" title="Sends up to two short test messages" aria-disabled={Boolean(testing && !testing.done) || undefined} onClick={() => { if (!testing || testing.done) onTest() }}>Test</button>}
-            {onStart && <button type="button" className="dv-act dv-apps-primary" onClick={onStart}>New chat</button>}
+            <button type="button" className="dv-act dv-apps-primary" onClick={onStart}>New chat</button>
           </div>
         )}
       </header>
@@ -116,28 +118,26 @@ export default function ConnectionPage({
               )}
             </strong>
             {!testing && detail && <span>{detail}</span>}
+            {!testing && byModel && !readOnly && <span>Test another model below.</span>}
           </p>
-          {fixes && (byModel && !testing ? (
-            <button type="button" className="dv-act" {...menus.trigger('test-model')}>{ACTION_WORDS.model}<CaretDown size={12} aria-hidden="true" /></button>
-          ) : (
+          {fixes && (
             <button type="button" className="dv-act" aria-disabled={Boolean(testing) || pending === 'enabled' || undefined} onClick={fix}>
-              {trouble.action === 'model' ? byModel ? ACTION_WORDS.model : ACTION_WORDS.retry : actionWords(trouble.action, connection)}
+              {trouble.action === 'model' ? ACTION_WORDS.retry : actionWords(trouble.action, connection)}
             </button>
-          ))}
+          )}
         </div>
-      )}
-      {menus.isOpen('test-model') && (
-        <PickerMenu
-          label="Model"
-          searchPlaceholder="Search models"
-          items={chat.map((model) => ({ id: model.id, name: model.name || model.id }))}
-          onChoose={(id) => { menus.close(); onTest(id) }}
-          {...menus.menu}
-        />
       )}
 
       {connection.models?.length > 0 && (
-        <Models connection={connection} readOnly={readOnly || plan} pending={pending} onModelType={onModelType} />
+        <Models
+          connection={connection}
+          tests={modelTests}
+          refreshing={Boolean(testing && !testing.done)}
+          pending={pending}
+          onTest={readOnly || off ? null : onTest}
+          onRefresh={readOnly || off || plan ? null : () => onTest()}
+          onModelType={readOnly || plan ? null : onModelType}
+        />
       )}
 
       {!voiceOnly(connection) && rows.length > 0 && (
@@ -156,7 +156,6 @@ export default function ConnectionPage({
                   )}
                 </span>
                 <Toggle
-                  variant="inline"
                   checked={row.enabled}
                   disabled={readOnly || off || (!row.enabled && !row.canTurnOn)}
                   pending={pending === `app:${row.id}`}
@@ -196,18 +195,19 @@ function TestLine({ testing }) {
   )
 }
 
-function Models({ connection, readOnly, pending, onModelType }) {
+// Each model is tested on its own row, and what the test said stays there.
+function Models({ connection, tests, refreshing, pending, onTest, onRefresh, onModelType }) {
   const [query, setQuery] = useState('')
-  // What each model is for is worked out from its name. Correcting that is
-  // rare, so its menus stay away until asked for.
-  const [sorting, setSorting] = useState(false)
   const menus = useAnchoredPicker('model-type')
   const models = connection.models
   const groups = useMemo(() => modelGroups(models, query), [models, query])
   const long = models.length >= SEARCH_FROM
   return (
     <section className="mdl-block" aria-label={`Models on ${connection.name}`}>
-      <div className="mdl-side"><h4>{models.length === 1 ? '1 model' : `${models.length} models`}</h4></div>
+      <div className="mdl-side">
+        <h4>{models.length === 1 ? '1 model' : `${models.length} models`}</h4>
+        {onTest && !voiceOnly(connection) && <p className="mdl-quiet">A test sends the model one or two short messages.</p>}
+      </div>
       <div className="mdl-card mdl-models-card">
         {long && (
           <input
@@ -227,54 +227,78 @@ function Models({ connection, readOnly, pending, onModelType }) {
             <div key={group.id}>
               {(groups.length > 1 || group.id !== 'chat') && <h5>{group.heading}</h5>}
               <ul>
-                {group.models.map((model) => {
-                  const key = `type:${model.id}`
-                  const maker = modelMaker(null, model.id, model.name)
-                  const facts = modelFacts(model)
-                  const type = MODEL_TYPES.find((entry) => entry.id === (model.type ?? 'chat'))
-                  return (
-                    <li key={model.id}>
-                      <span className="mdl-model-mark" aria-hidden="true">{maker && <ModelMark maker={maker} size={15} />}</span>
-                      <span className="mdl-model-name">{prettyModelName(model.name || model.id)}</span>
-                      {!sorting && facts && <small className="mdl-model-facts">{facts}</small>}
-                      {sorting && (
-                        <button
-                          type="button"
-                          className="mdl-type"
-                          aria-label={`${model.name || model.id} is for: ${type?.name}`}
-                          aria-disabled={pending === `model:${model.id}` || undefined}
-                          {...menus.trigger(key)}
-                        >
-                          {type?.name}
-                          <CaretDown size={11} aria-hidden="true" />
-                        </button>
-                      )}
-                      {menus.isOpen(key) && (
-                        <PickerMenu
-                          label="This model is for"
-                          hideSearch
-                          items={MODEL_TYPES}
-                          selectedId={type?.id}
-                          onChoose={(next) => {
-                            menus.close()
-                            if (next !== type?.id) onModelType(model.id, next)
-                          }}
-                          {...menus.menu}
-                        />
-                      )}
-                    </li>
-                  )
-                })}
+                {group.models.map((model) => (
+                  <ModelRow
+                    key={model.id}
+                    model={model}
+                    test={tests?.[model.id]}
+                    pending={pending === `model:${model.id}`}
+                    menus={menus}
+                    onTest={group.id === 'chat' ? onTest : null}
+                    onModelType={onModelType}
+                  />
+                ))}
               </ul>
             </div>
           ))}
         </div>
-        {!readOnly && (
-          <button type="button" className="mdl-text-button mdl-sort" aria-pressed={sorting} onClick={() => setSorting((on) => !on)}>
-            {sorting ? 'Done' : 'Change what a model is for'}
+        {onRefresh && (
+          <button type="button" className="mdl-text-button mdl-refresh" aria-disabled={refreshing || undefined} onClick={() => { if (!refreshing) onRefresh() }}>
+            {refreshing ? 'Refreshing…' : 'Refresh list'}
           </button>
         )}
       </div>
     </section>
+  )
+}
+
+function ModelRow({ model, test, pending, menus, onTest, onModelType }) {
+  const id = model.id
+  const name = prettyModelName(model.name || id)
+  const maker = modelMaker(null, id, model.name)
+  const type = model.type ?? 'chat'
+  const busy = test?.state === 'waiting' || test?.state === 'running'
+  // An earlier pass is worth showing too: it says which models are left to try.
+  const result = test ?? (type === 'chat' && model.tested && model.tools !== false ? modelTestResult(null) : null)
+  const note = test?.state === 'failed' && test.detail ? test.detail : modelFacts(model)
+  return (
+    <li>
+      <span className="mdl-model-mark" aria-hidden="true">{maker && <ModelMark maker={maker} size={15} />}</span>
+      <span className="mdl-model-name">
+        <span>{name}</span>
+        {note && <small>{note}</small>}
+      </span>
+      <span className="mdl-model-result" data-state={result?.state} role="status">
+        {result && (
+          <>
+            {result.state === 'running' && <ArrowClockwise size={13} className="dv-spin" aria-hidden="true" />}
+            {result.state === 'ok' && <Check size={13} weight="bold" aria-hidden="true" />}
+            {result.state === 'failed' && <Warning size={13} weight="fill" aria-hidden="true" />}
+            {result.text}
+          </>
+        )}
+      </span>
+      {onTest && (
+        <button type="button" className="dv-act mdl-model-test" aria-label={`Test ${name}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) onTest(id) }}>Test</button>
+      )}
+      {onModelType && (
+        <button type="button" className="mdl-model-more" aria-label={`What ${name} is for`} title="What this model is for" aria-disabled={pending || undefined} {...menus.trigger(id)}>
+          <DotsThree size={16} weight="bold" aria-hidden="true" />
+        </button>
+      )}
+      {menus.isOpen(id) && (
+        <PickerMenu
+          label="Use this model for"
+          hideSearch
+          items={MODEL_TYPES}
+          selectedId={type}
+          onChoose={(next) => {
+            menus.close()
+            if (next !== type) onModelType(id, next)
+          }}
+          {...menus.menu}
+        />
+      )}
+    </li>
   )
 }

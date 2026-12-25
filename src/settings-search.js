@@ -24,24 +24,28 @@ import { buildSettingsRegistry, placeGroups, placeSections, row } from './featur
 // directory, and search. Section ids are stable even when labels change.
 // SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
 // Each group is one tab in the rail and one page: its sections stack under it.
+// `rail` heads the tabs from that one on; a tab without it joins the ones above.
 const OWN_GROUPS = [
-  { id: 'preferences', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabels: ['General', 'App preferences'] },
-  { id: 'window', label: 'Window & shortcuts', detail: 'Startup, the Island and keyboard shortcuts', phoneDetail: 'Startup and shortcuts' },
+  { id: 'preferences', rail: 'General', label: 'Appearance', detail: 'Theme, density, motion, privacy and sidebar', previousLabels: ['General', 'App preferences'] },
+  { id: 'startup', label: 'Startup', detail: 'What opens, and what closing the window does', phoneDetail: 'What opens', previousLabels: ['Window & startup'] },
   { id: 'notifications', label: 'Notifications', detail: 'Cards, quiet hours and sounds', phoneDetail: 'Cards' },
-  { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabels: ['Chats & projects'] },
+  { id: 'island', label: 'Island', detail: 'The small window at the top of the screen' },
+  { id: 'focus', label: 'Focus', detail: 'Timed work with breaks', previousLabels: ['Focus & recap'] },
+  { id: 'keyboard', label: 'Keyboard shortcuts', detail: 'Keys for every action' },
+  { id: 'chats', rail: 'Coding', label: 'Chats', detail: 'New chat defaults, project folders, archive and history', previousLabels: ['Chats & projects'] },
   { id: 'integrations', label: 'Apps', detail: 'Your Apps, integration mode and delegation', previousLabels: ['Coding Apps', 'Apps & integrations'] },
   { id: 'models', label: 'Models', detail: 'What your Apps run on' },
   { id: 'extensions', label: 'Extensions', detail: 'Plugins, MCP servers and Machine MCP' },
-  { id: 'tools', label: 'Focus & recap', detail: 'Focus timer and weekly review', previousLabels: ['Tools'] },
   { id: 'browser', label: 'Browser', detail: 'Search, privacy, site access and data' },
-  { id: 'support', label: 'Account & about', detail: 'Sign-in, version, updates and diagnostics', previousLabels: ['About RMA'] },
+  { id: 'account', rail: 'RMA', label: 'Account', detail: 'Your moreweb sign-in and policies' },
+  { id: 'support', rail: 'RMA', label: 'About', detail: 'Version, updates and diagnostics', previousLabels: ['About RMA'] },
 ]
 
 const OWN_SECTIONS = [
   { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
   { id: 'sidebar', label: 'Sidebar', group: 'preferences', phone: true },
-  { id: 'startup', label: 'Window & startup', group: 'window', phone: true },
-  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'window', phone: true },
+  { id: 'startup', label: 'Startup', group: 'startup', phone: true },
+  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'keyboard', phone: true },
   { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
@@ -53,8 +57,8 @@ const OWN_SECTIONS = [
   { id: 'plugins', label: 'Plugins', group: 'extensions', phone: true },
   { id: 'browser', label: 'Browsing & privacy', group: 'browser', phone: false },
   { id: 'browser-data', label: 'Data & downloads', group: 'browser', phone: false },
-  { id: 'cloud', label: 'Cloud account', group: 'support', phone: true },
-  { id: 'this-install', label: 'Version & updates', group: 'support', phone: true },
+  { id: 'cloud', label: 'Account', group: 'account', phone: true },
+  { id: 'this-install', label: 'About', group: 'support', phone: true },
   { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: true },
 ]
 
@@ -100,7 +104,6 @@ const ROWS = [
   row('confirmations-move', 'confirmations', 'Ask before moving a chat', 'A move to another project asks first, with what changes.', ['move', 'project', 'confirm', 'dialog', "don't show", 'ask', 'folder', 'drag']),
 
   row('startup-reopen', 'startup', 'Start with', 'The view you left, or always New chat.', ['reopen', 'startup', 'last view', 'new chat', 'boot']),
-  row('startup-sign-in-pages', 'startup', 'Open sign-in pages automatically', 'Signing in opens your default browser without asking.', ['browser', 'account', 'sign in', 'login', 'link', 'copy', 'launch', 'oauth']),
   row('startup-launch', 'startup', 'Launch at login', 'Starts RMA when you sign in to this computer.', ['autostart', 'boot', 'windows']),
   row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
   row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while RMA is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
@@ -116,6 +119,7 @@ const ROWS = [
   // and the view hides this row with it (`absent`, SettingsView).
   row('keyboard-reset', 'keyboard', 'Reset every shortcut', 'Puts every key back to its default and touches nothing else.', ['reset', 'default', 'restore', 'shortcut', 'key', 'binding']),
 
+  row('sign-in-pages', 'harnesses', 'Open sign-in pages automatically', 'Signing in to an App opens your default browser without asking.', ['browser', 'account', 'sign in', 'login', 'link', 'copy', 'launch', 'oauth']),
   row('integration-mode-selector', 'integration-mode', 'RMA integration mode', 'Switch between Direct, Standard, and Ultra integration levels.', ['integration', 'mode', 'direct', 'standard', 'ultra', 'pure', 'power', 'minimal', 'plugins']),
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
   row('models-manage', 'models', 'Models you added', 'Your ChatGPT plan and servers, their models and keys.', ['endpoint', 'model endpoint', 'api key', 'manage models']),
@@ -179,7 +183,7 @@ const SECTION_TERMS = {
   sidebar: ['navigation', 'shortcuts', 'inline search', 'sidebar tools', 'customize sidebar'],
   browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine', 'adblock', 'ad block', 'permissions', 'import'],
   'browser-data': ['browser', 'history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'cache', 'site data'],
-  'this-install': ['this install', 'about', 'about & support', 'build', 'update', 'first-run', 'onboarding'],
+  'this-install': ['this install', 'version & updates', 'about', 'about & support', 'build', 'update', 'first-run', 'onboarding'],
   diagnostics: ['daemon', 'sidecar', 'background service', 'logs', 'backup'],
   confirmations: ['confirmations', 'move chat'],
   agents: ['agents', 'workers', 'subagents', 'team limits', 'worker levels', 'worker permissions', 'worktree'],
@@ -203,13 +207,10 @@ if (FEATURE_SETTINGS.problems.length) {
   console.error(`[openremote] feature settings left out:\n${FEATURE_SETTINGS.problems.join('\n')}`)
 }
 
-// The features' new groups sit before About RMA; their tabs follow the
+// The features' new groups sit before Account; their tabs follow the
 // console's own inside each group, in folder order.
 export const SETTING_GROUPS = placeGroups(OWN_GROUPS, FEATURE_SETTINGS.groups)
-// The shortcut list is several screens long, so it closes its page, after
-// whatever a feature adds there.
 export const SECTIONS = placeSections(SETTING_GROUPS, OWN_SECTIONS, FEATURE_SETTINGS.sections)
-  .sort((a, b) => (a.group === b.group ? (a.id === 'keyboard') - (b.id === 'keyboard') : 0))
 
 const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
 const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group]))
@@ -375,11 +376,15 @@ function namesLabel(words, label) {
   return words.every((word) => parts.some((part) => part.startsWith(word.toLowerCase())))
 }
 
+// A row that holds the words themselves scores near 1000 (fuzzyScore); one that
+// only holds their letters, in order, scores far less.
+const LITERAL = 800
+
 export function searchSettings(query, entries = SETTINGS_ENTRIES) {
   const q = query.trim()
   if (!q) return []
   const words = q.split(/\s+/).filter(Boolean)
-  return entries
+  const found = entries
     .map((entry, index) => {
       // The whole query first, so a phrase keeps its strong score. When that
       // finds nothing, every word must match somewhere on the same entry:
@@ -396,7 +401,9 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
     })
     .filter((r) => r.score !== null)
     .sort((a, b) => b.named - a.named || b.score - a.score || a.index - b.index)
-    .map((r) => r.entry)
+  // Loose matches are for a misspelling: "motion" is not "Clear bookmarks".
+  const plain = found.filter((r) => r.named || r.score >= LITERAL)
+  return (plain.length ? plain : found).map((r) => r.entry)
 }
 
 // A phone sees the tabs marked `phone`; the web console every tab but the

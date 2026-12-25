@@ -12,6 +12,7 @@ export default function SettingsModelsSection({ shown, web = false, machineId = 
     <section className="stg-section" id="stg-models" aria-labelledby="stg-title-models" data-stg="models" hidden={!shown}>
       <header className="stg-head">
         <h2 className="stg-title" id="stg-title-models">Models</h2>
+        <p className="stg-lead">What your Apps run on, and the models you add yourself.</p>
       </header>
       {headerSlot}
       {shown && (

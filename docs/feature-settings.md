@@ -29,7 +29,7 @@ export is refused, so a typo never quietly does nothing.
 ```js
 import { row } from '../settings-registry.js'
 
-// Optional: a new group in the rail. It sits before About RMA, in folder order.
+// Optional: a new group in the rail. It sits before Account, in folder order.
 export const groups = [
   { id: 'pulse', label: 'Pulse', detail: 'Cues and quiet hours', phoneDetail: 'Cues', icon: 'Bell' },
 ]
@@ -66,7 +66,7 @@ export const terms = {
 | group `icon` | a Phosphor icon name, as `@phosphor-icons/react` exports it; joins `CATEGORY_ICONS` |
 | section `id` | the folder's name, or starts with `<folder>-`; never one of Settings' own ids, never starting like a row Settings builds from data (`harness`, `mcp`, `archived`, `plugin`, `models`, `endpoint`, `keyboard`) |
 | section `label` | 1 to 32 characters |
-| section `group` | a Settings group (`preferences`, `window`, `notifications`, `chats`, `integrations`, `models`, `extensions`, `tools`, `browser`, `support`) or one a feature adds |
+| section `group` | a Settings group (`preferences`, `startup`, `notifications`, `island`, `focus`, `keyboard`, `chats`, `integrations`, `models`, `extensions`, `browser`, `account`, `support`) or one a feature adds |
 | section `phone` | `true` to show it on a phone |
 | section `web` | optional, default `true`; `false` keeps it off the web console |
 | section `machine` | optional, default `false`; `true` draws the Machine picker under the tab's header (the web console's `machineControl`), for settings a Machine keeps |

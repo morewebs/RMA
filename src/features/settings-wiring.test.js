@@ -69,8 +69,8 @@ test("Settings and both searches pick up a feature's groups, tabs and rows", () 
   assert.deepEqual(s.problems, [])
   assert.deepEqual(s.viewProblems, [])
   assert.deepEqual(s.views, ['sample-group'])
-  // The new group sits before About RMA, with its own words and no glyph.
-  assert.deepEqual(s.groups, ['preferences', 'window', 'notifications', 'chats', 'integrations', 'models', 'extensions', 'tools', 'browser', 'sample-group', 'support'])
+  // The new group sits before Account, with its own words and no glyph.
+  assert.deepEqual(s.groups, ['preferences', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'chats', 'integrations', 'models', 'extensions', 'browser', 'sample-group', 'account', 'support'])
   assert.deepEqual(s.group, { id: 'sample-group', label: 'Sample group', detail: 'A group a feature adds' })
   assert.deepEqual(s.icons, { 'sample-group': 'Bell' })
   // A tab in an existing group follows that group's own tabs.

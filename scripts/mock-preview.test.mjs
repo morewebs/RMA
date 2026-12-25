@@ -196,6 +196,19 @@ test('a check advances step by step and names the step that failed', async t => 
   assert.equal((await check(api, { address: 'http://manymodels:4000' })).draft.models.length, 300)
 })
 
+test('one model that fails its own test leaves its server working', async t => {
+  const { api } = await fixture(t, MODELS)
+  const mine = async () => (await api.connections()).connections.find((c) => c.id === 'my-server')
+  const before = await mine()
+  const { steps } = await check(api, { connectionId: 'my-server', model: 'mistral-small' })
+  assert.equal(steps.find(({ state }) => state === 'failed')?.id, 'reply')
+  await check(api, { connectionId: 'my-server', model: 'qwen3-32b' })
+  const after = await mine()
+  assert.equal(after.last_check.ok, true)
+  assert.equal(after.apps.claude.state, before.apps.claude.state)
+  assert.deepEqual(after.models.filter((m) => m.tested).map((m) => m.id), ['qwen3-coder-30b', 'qwen3-32b'])
+})
+
 test('a checked server is saved once, never with its key, and can be changed and removed', async t => {
   const { api } = await fixture(t, MODELS)
   const { id, draft } = await check(api, { address: ' http://localhost:11434/v1/chat/completions ', key: 'Bearer sample-secret\n' })

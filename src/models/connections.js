@@ -231,6 +231,16 @@ export function sourceRepair(connection, appId) {
   return action && action !== 'model' ? action : null
 }
 
+/**
+ * What a finished test of one model says on that model's row: { state, text,
+ * detail }. `failed` is the step it stopped at, or null after a pass.
+ */
+export function modelTestResult(failed) {
+  if (!failed) return { state: 'ok', text: 'Works', detail: null }
+  if (failed.id === 'tools') return { state: 'failed', text: "Can't edit files", detail: 'It can chat, but it did not use the test tool.' }
+  return { state: 'failed', text: SHORT_FAILURE[failed.id] ?? 'No reply', detail: failed.message ?? null }
+}
+
 /** The models in type order, each type under its own heading; empty types are left out. */
 export function modelGroups(models, query = '') {
   const needle = query.trim().toLowerCase()

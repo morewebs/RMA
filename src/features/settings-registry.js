@@ -21,8 +21,8 @@ export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms']
 // with one: a server or a plugin named like its row would answer twice.
 export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'models', 'connection', 'keyboard']
 
-// The group a feature's new groups are placed before, so About RMA stays last.
-export const LAST_GROUP = 'support'
+// The groups that stay last: a feature's new groups are placed before them.
+export const LAST_GROUPS = ['account', 'support']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40
@@ -262,7 +262,7 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
   return freeze({
     features: freeze(features),
     problems: freeze(problems),
-    // Joins SETTING_GROUPS, before About RMA (see placeGroups).
+    // Joins SETTING_GROUPS, before Account (see placeGroups).
     groups,
     // Joins SECTIONS, each inside its group after the console's own tabs.
     sections: all('sections'),
@@ -277,9 +277,9 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
   })
 }
 
-/** The console's groups with the features' new ones before About RMA. */
+/** The console's groups with the features' new ones before Account and About. */
 export function placeGroups(builtIn, added) {
-  const at = builtIn.findIndex((g) => g.id === LAST_GROUP)
+  const at = builtIn.findIndex((g) => LAST_GROUPS.includes(g.id))
   const cut = at === -1 ? builtIn.length : at
   const strip = ({ icon, ...group }) => group
   return [...builtIn.slice(0, cut), ...added.map(strip), ...builtIn.slice(cut)]

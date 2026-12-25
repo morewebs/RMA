@@ -64,5 +64,10 @@
 
 /* The line that reports a refused write keeps its place while it is empty. */
 .ntf-status {
-  min-height: 16px;
+  min-height: 18px;
+}
+
+/* Its line is room the gap before the next section already has. */
+.stg-panel .ntf-status {
+  margin-block: 6px -24px;
 }

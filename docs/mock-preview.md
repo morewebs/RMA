@@ -71,6 +71,10 @@ seconds, one step after another, and a word in the address decides the result:
 | `messages` or port 4000 | Speaks Claude Code's own format, so nothing is translated for it |
 | anything else | Twelve chat models, all steps pass |
 
+On a server you added, two models fail when tested on their own row: Mistral
+Small does not reply, and MiniMax M2 replies but uses no tool. The server keeps
+working.
+
 Nothing is contacted: the address is only read for these words. A pasted key is
 dropped at once.
 

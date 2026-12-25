@@ -93,6 +93,8 @@ const VOICE_MODELS = [
   model('kokoro', 'kokoro', { type: 'text_to_speech' }),
 ]
 const OLLAMA = 'http://localhost:11434/v1'
+// Sample models that fail a test of their own, on a server that works.
+const MODEL_FAILS = { 'minimax-m2': 'tools', 'mistral-small': 'reply' }
 
 /**
  * The address as a person types it, as RMA keeps it. The daemon owns the full
@@ -292,11 +294,12 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     const chat = sample.models.filter((m) => m.type === 'chat')
     if (body.model && !chat.some((m) => m.id === body.model) && !sample.failed) throw new Refusal(400, `The server does not list ${body.model}.`)
     const tested = body.model ?? chat[0]?.id
-    const check = { id: randomUUID(), startedAt: Date.now(), saved: saved?.id ?? null, failed: sample.failed, voiceOnly: !sample.failed && !chat.length, settled: false }
+    const failed = sample.failed ?? (saved && MODEL_FAILS[body.model]) ?? null
+    const check = { id: randomUUID(), startedAt: Date.now(), saved: saved?.id ?? null, failed, onlyModel: failed !== sample.failed, voiceOnly: !sample.failed && !chat.length, settled: false }
     const models = structuredClone(sample.models)
     for (const m of models) {
-      if (m.id !== tested || !['tools', null].includes(sample.failed)) continue
-      Object.assign(m, { tested: true, tools: !sample.failed })
+      if (m.id !== tested || !['tools', null].includes(failed)) continue
+      Object.assign(m, { tested: true, tools: !failed })
     }
     check.draft = plan ? null : {
       name: saved?.name ?? sampleName(base_url), kind: 'server', base_url,
@@ -324,8 +327,11 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       const apps = Object.fromEntries(Object.entries(check.draft.apps).map(([id, app]) => [id, {
         ...app, enabled: entry.apps[id]?.enabled ?? app.enabled, is_default: entry.apps[id]?.is_default ?? false,
       }]))
-      const models = check.draft.models.map((m) => ({ ...m, type: types.get(m.id) ?? m.type }))
-      Object.assign(entry, { apps, models, formats: check.draft.formats, last_check: check.draft.last_check })
+      const known = new Map(entry.models.filter((m) => m.tested).map((m) => [m.id, m]))
+      const models = check.draft.models.map((m) => ({ ...(m.tested ? m : known.get(m.id) ?? m), type: types.get(m.id) ?? m.type }))
+      Object.assign(entry, { apps, models, formats: check.draft.formats })
+      // One model that fails says nothing about the others.
+      if (!check.onlyModel) entry.last_check = check.draft.last_check
     }
     entry.updated_at = Date.now()
   }

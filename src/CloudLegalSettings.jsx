@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ArrowSquareOut } from '@phosphor-icons/react'
 import { openExternal } from './platform.js'
 
 const site = 'https://rma.moreweb.space'
@@ -26,7 +27,7 @@ function LegalRow({ id, path, title, detail }) {
         <div className="pn-detail">{detail}</div>
         {failed && <div className="pn-error" role="alert">Could not open the browser. Open {url} in your browser.</div>}
       </div>
-      <button type="button" className="pn-btn" aria-label={title} onClick={open}>Open</button>
+      <button type="button" className="pn-btn" aria-label={title} onClick={open}>Open <ArrowSquareOut size={13} aria-hidden="true" /></button>
     </div>
   )
 }
