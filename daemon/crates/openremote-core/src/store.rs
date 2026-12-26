@@ -56,8 +56,8 @@ use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
-    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, Project, QueuedMessage,
-    Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
+    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, ParentLink, Project,
+    QueuedMessage, Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 /// How long a rule's chat and its agents have been at rest when its run is
@@ -107,6 +107,26 @@ pub struct SessionSummary {
     /// chat's log is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<String>,
+    /// What a list says of the chat, so that a device without a copy of its
+    /// own names it and puts it in its place without reading its log.
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<SessionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ParentLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub participant_bot_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<RuleId>,
 }
 
 /// What a replicated append did.
@@ -2303,6 +2323,15 @@ impl Store {
                     updated_at: s.updated_at,
                     last_prompt_at: s.last_prompt_at,
                     bot_id: s.bot_id.clone(),
+                    harness: s.harness.clone(),
+                    title: s.title.clone(),
+                    workspace: s.workspace.clone(),
+                    status: Some(s.status),
+                    parent: s.parent.clone(),
+                    participant_bot_ids: s.participant_bot_ids.clone(),
+                    brief_mode: s.brief_mode.clone(),
+                    started_by: s.started_by.clone(),
+                    rule_id: s.rule_id,
                 })
             })
             .collect();

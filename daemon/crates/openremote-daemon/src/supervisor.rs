@@ -51,6 +51,7 @@ mod switch_harness;
 mod tasks;
 mod undelivered;
 mod usage;
+pub(crate) use attention::waiting_on;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 pub(crate) use composer::{TranscriptPart, transcript_parts};
 pub(crate) use early::Wanted;

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use openremote_core::{Decision, DecisionId, DecisionKind, Session, SessionStatus, Store};
+use openremote_core::{Decision, DecisionId, DecisionKind, Session, SessionId, SessionStatus, Store};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -15,7 +15,7 @@ pub(crate) struct SessionIndexRow {
 }
 
 #[derive(Serialize)]
-struct Attention {
+pub(crate) struct Attention {
     id: DecisionId,
     kind: DecisionKind,
     since: i64,
@@ -27,7 +27,9 @@ struct Attention {
     from_subagent: bool,
 }
 
-pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
+/// What each live chat waits on a person for. A chat that is not in here, or
+/// has None, waits for nothing.
+pub(crate) fn waiting_on(store: &Store) -> HashMap<SessionId, Option<Attention>> {
     let sessions = store.sessions();
     let mut live: HashMap<_, (SessionStatus, Option<(&Decision, usize)>)> = sessions
         .iter()
@@ -56,23 +58,32 @@ pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
         }
     }
 
-    sessions
+    live.into_iter()
+        .map(|(id, (_, first))| {
+            let attention = first.map(|(decision, count)| Attention {
+                id: decision.id,
+                kind: decision.kind,
+                since: decision.created_at,
+                count,
+                text: (decision.kind == DecisionKind::Question)
+                    .then(|| question_preview(&decision.harness_request))
+                    .flatten(),
+                from_subagent: decision.from_subagent(),
+            });
+            (id, attention)
+        })
+        .collect()
+}
+
+pub(super) fn session_index(store: &Store) -> Vec<SessionIndexRow> {
+    let mut waiting = waiting_on(store);
+    store
+        .sessions()
         .into_iter()
         .map(|session| SessionIndexRow {
             session: session.clone(),
             attention_head: store.head(&session.id),
-            attention: live.remove(&session.id).and_then(|(_, first)| first).map(
-                |(decision, count)| Attention {
-                    id: decision.id,
-                    kind: decision.kind,
-                    since: decision.created_at,
-                    count,
-                    text: (decision.kind == DecisionKind::Question)
-                        .then(|| question_preview(&decision.harness_request))
-                        .flatten(),
-                    from_subagent: decision.from_subagent(),
-                },
-            ),
+            attention: waiting.remove(&session.id).flatten(),
         })
         .collect()
 }
@@ -115,7 +126,7 @@ fn preview_text(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openremote_core::{DecisionState, EventPayload, SessionId};
+    use openremote_core::{DecisionState, EventPayload};
     use serde_json::json;
 
     #[test]

@@ -23,7 +23,7 @@ use openremote_core::{DeviceId, SessionId};
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::supervisor::lock_recovering;
+use crate::supervisor::{lock_recovering, waiting_on};
 
 /// Bytes per pulled range.
 const RANGE_BYTES: usize = 256 * 1024;
@@ -129,6 +129,17 @@ impl SyncState {
 pub fn summary(app: &App) -> Value {
     let store = lock_recovering(&app.store);
     let (sessions, tombstones) = store.summaries();
+    let mut waiting = waiting_on(&store);
+    let sessions: Vec<Value> = sessions
+        .iter()
+        .map(|session| {
+            let mut row = json!(session);
+            // Null is said, not left out: it means that nothing waits.
+            row["attention"] = json!(waiting.remove(&session.id).flatten());
+            row["attention_head"] = json!(session.head);
+            row
+        })
+        .collect();
     json!({
         "v": 1,
         "sessions": sessions,
