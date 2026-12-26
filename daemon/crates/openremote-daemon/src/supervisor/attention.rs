@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use openremote_core::{Decision, DecisionId, DecisionKind, Session, SessionId, SessionStatus, Store};
+use openremote_core::{
+    Decision, DecisionId, DecisionKind, Session, SessionId, SessionStatus, Store,
+};
 use serde::Serialize;
 use serde_json::Value;
 
