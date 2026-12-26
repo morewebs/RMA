@@ -464,6 +464,9 @@ function Shell({
       if (!target) return
       const next = botRoute(target, sessionIndex) ?? target
       if (paired && !PAIRED_STATIC.has(next) && !isChatView(next)) return
+      // Going anywhere answers the address the page was opened with: the list
+      // that still has to find its chat must not go there afterwards.
+      setLinked('')
       if (phone && sidebarOpen) closeDrawer()
       if (next === view) return
       setNav((nav) => replace
