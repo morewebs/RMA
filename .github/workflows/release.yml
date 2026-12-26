@@ -1055,3 +1055,15 @@ jobs:
               gh release delete "$tag" --yes --cleanup-tag
             fi
           done < dated-tags.txt
+
+  # Lists the release's MCP bundle in the official MCP Registry. Nothing waits
+  # for it: a registry that is down must not hold back a release.
+  mcp-registry:
+    needs: publish
+    if: github.event_name != 'workflow_dispatch' && !contains(github.ref_name, '-')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mcp-registry.yml
+    with:
+      tag: ${{ github.ref_name }}

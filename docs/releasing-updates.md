@@ -128,6 +128,15 @@ without the key would), because once published the release becomes
 offered updates. How the release is assembled and what it must carry:
 [release-channels.md](release-channels.md#a-stable-release-is-made-once-by-the-release-workflow).
 
+## MCP Registry
+
+The publish job packs the three `rma-mcp` binaries into `rma-mcp.mcpb` with
+`scripts/mcp-bundle.mjs`. After a stable release is live,
+`.github/workflows/mcp-registry.yml` lists it in the official MCP Registry as
+`io.github.morewebs/rma`, from `server.json` and the bundle's hash. It signs in
+with the run's own identity, so there is no secret. If only that job fails, run
+the workflow by hand with the release's tag.
+
 ## Nightly builds
 
 `.github/workflows/ci.yml` builds nightlies on pushes to `main` and on manual
@@ -171,7 +180,7 @@ they can use it. This applies to Android and to Linux AppImages.
 End each `release-notes/vX.Y.Z.md` with a short **Downloads** section so people can find their file among the assets:
 
 - **Desktop and Android:** `RMA-*`
-- **CLI and MCP:** `rma-cli-*`, `rma-mcp-*`
+- **CLI and MCP:** `rma-cli-*`, `rma-mcp-*`, `rma-mcp.mcpb`
 - **Server daemon:** `openremote-daemon-*`
 
 `OpenRemote-*` files stay attached so that older installs keep updating. Say so, and don't list them as downloads.
