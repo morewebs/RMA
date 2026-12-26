@@ -287,3 +287,19 @@ test('boardStartSeed only keeps pickable Apps and resolves registered project fo
     harness: null,
   })
 })
+
+test('a bot\'s card does not name the folder RMA keeps for it', () => {
+  const chat = { harness: 'claude_code', status: 'waiting', created_at: 1, updated_at: 2, last_prompt_at: 1 }
+  const cards = buildBoardCards({
+    sessions: [
+      { ...chat, id: 'own', bot_id: 'digest', workspace: '/data/bots/morning-repo-digest' },
+      { ...chat, id: 'given', bot_id: 'digest', workspace: '/work/site' },
+      { ...chat, id: 'plain', workspace: '/work/loose' },
+    ],
+    projects: [{ id: 'site', name: 'Site', folders: ['/work/site'] }],
+  })
+  const label = (id) => cards.find((card) => card.chatId === id)?.projectLabel
+  assert.equal(label('own'), null)
+  assert.equal(label('given'), 'Site')
+  assert.equal(label('plain'), 'loose')
+})

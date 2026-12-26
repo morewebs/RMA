@@ -15,6 +15,7 @@ import { harnessLabel } from './harness-names.js'
 import { projectIndex, projectName, projectWorkspace } from './projects.js'
 import { shownTitle } from './rename-chat.js'
 import { chatLabel } from './bot-names.js'
+import { botOf } from './bot-chats.js'
 import { chatStatus, titleFrom, workspaceName } from './state/reducer.js'
 import { canonical, isBusy, isWaiting } from './status-words.js'
 import { isUnread } from './unread.js'
@@ -451,14 +452,16 @@ export function buildBoardCards({
       appLabel: session.harness ? harnessLabel(session.harness, harnesses) : null,
       workspace,
       project: workspace ? folders.get(projectWorkspace({ workspace })) ?? null : null,
+      bot: Boolean(botOf(session)),
       updatedAt,
       title: shownTitle(renamedTitles?.[session.id], chatLabel(session, record)),
     }
   }
-  const add = ({ project, ...card }) => cards.push({
+  // A bot's own folder is not one a person picked, so its name says nothing.
+  const add = ({ project, bot = false, ...card }) => cards.push({
     ...card,
     projectId: project?.id ?? null,
-    projectLabel: project ? projectName(project) : card.workspace ? workspaceName(card.workspace) : null,
+    projectLabel: project ? projectName(project) : card.workspace && !bot ? workspaceName(card.workspace) : null,
   })
 
   const here = new Map()

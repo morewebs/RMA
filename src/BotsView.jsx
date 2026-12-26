@@ -68,6 +68,10 @@ function MachinePicker({ machines, machine, onMachine: choose }) {
   )
 }
 
+/// How long an address may name a chat no list carries before the bot's own
+/// conversation takes its place.
+const LISTED_WITHIN = 12_000
+
 export default function BotsView({
   view = 'bots', onNavigate, onLeave, onBackInBots = null, sidebarTarget = null,
   machine = null, machines = NO_ROWS, onMachine: chooseMachine = null, shell = null, chatProps = null, chatReady = null,
@@ -217,6 +221,16 @@ export default function BotsView({
   const isTalk = Boolean(shown) && !shown.parent?.chat && !isBackgroundRun(shown) && conversationKey(shown, groups) === key
 
   const keys = useMemo(() => [...listed.map((each) => each.config.id), ...crews.map((each) => each.key)], [listed, crews])
+  // A run started a moment ago is in no list yet: the web console reads them
+  // every few seconds. Only a chat still missing after that is let go.
+  const unlisted = known && answered && route.chat && !linked && !chats[route.chat] ? route.chat : null
+  const [strayed, setStrayed] = useState(null)
+  useEffect(() => {
+    setStrayed(null)
+    if (!unlisted) return undefined
+    const timer = setTimeout(() => setStrayed(unlisted), LISTED_WITHIN)
+    return () => clearTimeout(timer)
+  }, [unlisted])
   const toBots = useCallback(() => onNavigate(botsView(), { replace: true }), [onNavigate])
   useEffect(() => {
     if (!known || screen || searchTarget?.record) return
@@ -224,12 +238,12 @@ export default function BotsView({
       const landing = phone ? null : landingBot(keys, at.last)
       if (landing) onNavigate(botsView(landing), { replace: true })
     } else if (route.chat && !linked) {
-      if (answered && !chats[route.chat]) onNavigate(botsView(key), { replace: true })
+      if (strayed === route.chat) onNavigate(botsView(key), { replace: true })
     } else if (linked && exists && conversationKey(linked, groups, byId) !== key) {
       // Reached through one of its bots, or its group was removed since.
       onNavigate(botsView(conversationKey(linked, groups, byId), linked.id), { replace: true })
     } else if (!exists && !linked && !loadError) toBots()
-  }, [known, screen, searchTarget, key, route.chat, linked, exists, answered, phone, keys, at.last, chats, groups, byId, loadError, onNavigate, toBots])
+  }, [known, screen, searchTarget, key, route.chat, linked, exists, strayed, phone, keys, at.last, groups, byId, loadError, onNavigate, toBots])
 
   // Search names a bot by its record.
   const wanted = searchTarget?.record ?? null

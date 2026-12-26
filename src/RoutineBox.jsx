@@ -23,6 +23,7 @@ import {
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { createBotsClient } from './bots.js'
+import { botsView } from './bot-chats.js'
 import { newRequestId } from './api/daemon.js'
 import { requestApp } from './app-requests.js'
 import { errorCopy } from './error-copy.js'
@@ -1068,7 +1069,8 @@ export default function RoutineBox({
                                           `/routines/${encodeURIComponent(row.id)}/run`,
                                         )
                                         if (res?.error) throw new Error(res.error)
-                                        if (res?.session_id) onOpenChat?.(res.session_id)
+                                        // Named by its bot: no list carries a run that just started.
+                                        if (res?.session_id) onOpenChat?.(row.bot_id ? botsView(row.bot_id, res.session_id) : res.session_id)
                                       })
                                     }
                                   >

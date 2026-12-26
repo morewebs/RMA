@@ -350,6 +350,8 @@ test('existing views cleanly integrate RoutineBox, MemoryView, ArtifactPanel, Ap
   assert.match(automations, /import RoutineBox from '\.\/RoutineBox\.jsx'/)
   assert.match(automations, /id: 'routines', label: 'Bot Routines'/)
   assert.match(automations, /<RoutineBox onOpenChat=\{onOpenChat\} \/>/)
+  // A run started here is in no list yet, so it is opened by its bot, inside Bots.
+  assert.match(source('RoutineBox.jsx'), /onOpenChat\?\.\(row\.bot_id \? botsView\(row\.bot_id, res\.session_id\)/)
 
   const app = source('App.jsx')
   assert.match(app, /import MemoryView from '\.\/MemoryView\.jsx'/)
