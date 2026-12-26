@@ -295,7 +295,8 @@ pub struct Supervisor {
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
     app_accounts: crate::app_accounts::Stores,
     usage_cache: AsyncMutex<Option<(std::time::Instant, Vec<usage::Usage>)>>,
-    claude_usage: AsyncMutex<Option<usage::ClaudeUsage>>,
+    /// By account, the existing sign-in under none.
+    claude_usage: StdMutex<HashMap<Option<String>, usage::ClaudeUsage>>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
     /// The model gateway, started by the first chat that needs it.
     gateway: StdMutex<Option<openremote_gateway::server::Gateway>>,
@@ -642,7 +643,7 @@ impl Supervisor {
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::Stores::open(&data_dir),
             usage_cache: AsyncMutex::new(None),
-            claude_usage: AsyncMutex::new(None),
+            claude_usage: StdMutex::new(HashMap::new()),
             app_signins: StdMutex::new(HashMap::new()),
             account_mutations: StdMutex::new(()),
             account_gates: Default::default(),

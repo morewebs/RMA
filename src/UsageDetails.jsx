@@ -70,12 +70,14 @@ export function ManagerUsage({ usage, app, accountId }) {
 export function UsageDetails({ account, now, full = false }) {
   const { windows, credits, weeklyMissing, status } = account
   const throttled = status === 'rate_limited'
+  const old = throttled ? 'Last reported limits. Anthropic is temporarily limiting updates.'
+    : status === 'stale' ? 'Last reported limits. RMA will check again soon.' : null
   if (!windows.length && credits == null) {
     return <small>{throttled ? 'Anthropic is temporarily limiting usage checks. RMA will retry automatically.' : 'Limits unavailable'}</small>
   }
   return (
     <>
-      {throttled && <p className="usage-status"><small>Last reported limits. Anthropic is temporarily limiting updates.</small></p>}
+      {old && <p className="usage-status"><small>{old}</small></p>}
       <div className="usage-details">
         {windows.map((w, i) => <div key={i} className="usage-window">
           <div>{w.label}<b data-tone={quotaTone(w.left)}>{w.left}% left</b></div>

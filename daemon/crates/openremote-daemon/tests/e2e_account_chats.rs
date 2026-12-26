@@ -30,6 +30,40 @@ async fn say(daemon: &TestDaemon, chat: &str) {
     until_count(daemon, &events, "turn.completed", 1).await;
 }
 
+/// Claude Code says what each sign-in has left, so RMA opens no login.
+#[tokio::test]
+async fn each_claude_account_reports_its_own_limits() {
+    let own = tempfile::tempdir().unwrap();
+    let daemon = spawn_daemon_process(&[
+        (
+            "OPENREMOTE_CLAUDE_PATH",
+            fixture_agent().to_str().unwrap().to_owned(),
+        ),
+        ("CLAUDE_CONFIG_DIR", own.path().to_str().unwrap().to_owned()),
+    ])
+    .await;
+    until("Claude Code can have accounts", || async {
+        let caps = call(&daemon, "GET", "/capabilities", None).await.body;
+        let mut rows = caps["harnesses"].as_array()?.iter();
+        let row = rows.find(|row| row["id"] == "claude")?["app_accounts"].clone();
+        (row["supported"] == true && row["usage"] == true).then_some(())
+    })
+    .await;
+    let (account, home) = accounts::signed_in(&daemon, "claude");
+    std::fs::write(own.path().join("fixture-usage"), "90").unwrap();
+    std::fs::write(home.join("fixture-usage"), "40").unwrap();
+    let read = call(&daemon, "GET", "/app-usage", None).await;
+    let rows = read.body["accounts"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["id"] == account.as_str());
+    let row = row.unwrap_or_else(|| panic!("no row for the account: {}", read.raw));
+    assert_eq!(row["label"], "Work");
+    assert_eq!(row["plan"], "team");
+    assert_eq!(row["windows"][0]["left"], 60, "{}", read.raw);
+    if let Some(existing) = rows.iter().find(|row| row["id"].is_null()) {
+        assert_eq!(existing["windows"][0]["left"], 10, "{}", read.raw);
+    }
+}
+
 /// The machine has keys of its own, and an account never sees them.
 #[tokio::test]
 async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {

@@ -1,11 +1,11 @@
 //! Provider limits are account-wide, independent of chat context statistics.
-use super::{Resolution, Supervisor, backend_resolution};
+use super::{Resolution, Supervisor, backend_resolution, lock_recovering};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -27,7 +27,7 @@ struct Limits {
 }
 
 pub(super) struct ClaudeUsage {
-    credential: u64,
+    owner: Option<u64>,
     retry_at: Instant,
     limits: Limits,
 }
@@ -196,16 +196,8 @@ async fn grok_cli(resolution: &Resolution) -> Option<Limits> {
 
 // Only send the provider's own sign-in to its fixed usage URL. Never proxy a
 // raw provider response, credential, or error body back to the console.
-async fn fetch(
-    supervisor: &Supervisor,
-    account: &Account,
-    client: &reqwest::Client,
-) -> Option<Limits> {
-    let file = account.home.as_ref()?.join(if account.app == "claude" {
-        ".credentials.json"
-    } else {
-        "auth.json"
-    });
+async fn fetch(account: &Account, client: &reqwest::Client) -> Option<Limits> {
+    let file = account.home.as_ref()?.join("auth.json");
     if tokio::fs::metadata(&file).await.ok()?.len() > 256 * 1024 {
         return None;
     }
@@ -221,7 +213,6 @@ async fn fetch(
             }
             req
         }
-        "claude" => return fetch_claude(supervisor, client, &auth["claudeAiOauth"]).await,
         "grok" => {
             let key = auth
                 .as_object()?
@@ -243,56 +234,85 @@ async fn fetch(
     Some(parse(account.app, &response.json().await.ok()?))
 }
 
-async fn fetch_claude(
-    supervisor: &Supervisor,
-    client: &reqwest::Client,
-    auth: &Value,
-) -> Option<Limits> {
-    let token = auth["accessToken"].as_str()?;
-    // A sign-in change must never inherit the previous account's limits.
-    let mut fingerprint = DefaultHasher::new();
-    token.hash(&mut fingerprint);
-    let credential = fingerprint.finish();
-    let mut cache = supervisor.claude_usage.lock().await;
-    let previous = cache
-        .as_ref()
-        .filter(|saved| saved.credential == credential);
-    if let Some(saved) = previous.filter(|saved| saved.retry_at > Instant::now()) {
-        return Some(saved.limits.clone());
+/// Whose limits these are. A sign-in change must never inherit the limits of
+/// the account before it, and a renewed token must not lose its own.
+fn claude_owner(auth: &Value) -> Option<u64> {
+    let mut owner = DefaultHasher::new();
+    match (
+        auth["accountUuid"].as_str(),
+        auth["organizationUuid"].as_str(),
+    ) {
+        (Some(account), Some(organization)) => (account, organization).hash(&mut owner),
+        _ => auth["accessToken"].as_str()?.hash(&mut owner),
     }
-    let response = client
+    Some(owner.finish())
+}
+
+/// What a check of Claude's limits came to.
+enum Heard {
+    Limits(Limits),
+    /// The wait its service asked for.
+    Later(Option<String>),
+    Nothing,
+}
+
+/// The last limits outlive a check that failed: a dropped connection says
+/// nothing about the plan. Answers how long until the next check, too.
+fn settle(heard: Heard, last: Option<Limits>) -> Option<(Limits, Duration)> {
+    match heard {
+        Heard::Limits(limits) => Some((limits, Duration::from_secs(60))),
+        Heard::Later(wait) => {
+            let mut limits = last.unwrap_or_default();
+            let delay = limits.rate_limited(wait.as_deref());
+            Some((limits, delay))
+        }
+        Heard::Nothing => {
+            let mut limits = last.filter(|limits| !limits.windows.is_empty())?;
+            limits.status = Some("stale");
+            Some((limits, Duration::from_secs(60)))
+        }
+    }
+}
+
+/// With the existing sign-in's own token, which is quicker than starting
+/// Claude Code.
+async fn ask_anthropic(client: &reqwest::Client, auth: &Value) -> Heard {
+    let expired = auth["expiresAt"]
+        .as_i64()
+        .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis());
+    let Some(token) = auth["accessToken"].as_str().filter(|_| !expired) else {
+        return Heard::Nothing;
+    };
+    let request = client
         .get("https://api.anthropic.com/api/oauth/usage")
         .header("anthropic-beta", "oauth-2025-04-20")
-        .bearer_auth(token)
-        .send()
-        .await
-        .ok()?;
-    let (mut limits, delay) = match response.status() {
-        reqwest::StatusCode::TOO_MANY_REQUESTS => {
-            let mut limits = previous
-                .map(|saved| saved.limits.clone())
-                .unwrap_or_default();
-            let delay = limits.rate_limited(
-                response
-                    .headers()
-                    .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok()),
-            );
-            (limits, delay)
-        }
-        status if status.is_success() => (
-            parse("claude", &response.json().await.ok()?),
-            Duration::from_secs(60),
-        ),
-        _ => return None,
+        .bearer_auth(token);
+    let Ok(response) = request.send().await else {
+        return Heard::Nothing;
     };
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let wait = response.headers().get(reqwest::header::RETRY_AFTER);
+        return Heard::Later(wait.and_then(|wait| Some(wait.to_str().ok()?.to_owned())));
+    }
+    if !response.status().is_success() {
+        return Heard::Nothing;
+    }
+    let Ok(body) = response.json().await else {
+        return Heard::Nothing;
+    };
+    let mut limits = parse("claude", &body);
     limits.plan = plan(&auth["subscriptionType"]);
-    *cache = Some(ClaudeUsage {
-        credential,
-        retry_at: Instant::now() + delay,
-        limits: limits.clone(),
-    });
-    Some(limits)
+    Heard::Limits(limits)
+}
+
+/// The existing sign-in's login, on systems where it is a file.
+async fn claude_login(home: &Path) -> Option<Value> {
+    let file = home.join(".credentials.json");
+    if tokio::fs::metadata(&file).await.ok()?.len() > 256 * 1024 {
+        return None;
+    }
+    let mut login: Value = serde_json::from_slice(&tokio::fs::read(file).await.ok()?).ok()?;
+    Some(login["claudeAiOauth"].take())
 }
 
 impl Supervisor {
@@ -310,6 +330,71 @@ impl Supervisor {
             .filter(|row| local || !row.on_plan)
             .map(|row| &row.value)
             .collect::<Vec<_>>() })
+    }
+
+    async fn claude_limits(
+        &self,
+        account: &Account,
+        client: Option<&reqwest::Client>,
+    ) -> Option<Limits> {
+        let home = account.home.as_deref()?;
+        // Only the existing sign-in's login is read, never an added account's.
+        let login = match account.id {
+            Some(_) => None,
+            None => claude_login(home).await,
+        };
+        let owner = login.as_ref().and_then(claude_owner);
+        let last = {
+            let saved = lock_recovering(&self.claude_usage);
+            match saved.get(&account.id).filter(|last| last.owner == owner) {
+                Some(last) if last.retry_at > Instant::now() => return Some(last.limits.clone()),
+                last => last.map(|last| last.limits.clone()),
+            }
+        };
+        let mut heard = match (client, &login) {
+            (Some(client), Some(login)) => ask_anthropic(client, login).await,
+            _ => Heard::Nothing,
+        };
+        // Its token ran out, is in the Keychain, or belongs to an account.
+        let mut rest = Duration::ZERO;
+        if matches!(heard, Heard::Nothing) {
+            heard = self.ask_claude_code(account, home).await;
+            // That starts a program, so not every minute.
+            rest = Duration::from_secs(180);
+        }
+        let (limits, delay) = settle(heard, last)?;
+        lock_recovering(&self.claude_usage).insert(
+            account.id.clone(),
+            ClaudeUsage {
+                owner,
+                retry_at: Instant::now() + delay.max(rest),
+                limits: limits.clone(),
+            },
+        );
+        Some(limits)
+    }
+
+    async fn ask_claude_code(&self, account: &Account, home: &Path) -> Heard {
+        let launch = match &account.id {
+            Some(_) => match self.claude_account_launch(home) {
+                Some(launch) => Some(launch),
+                // Without it the existing sign-in would answer.
+                None => return Heard::Nothing,
+            },
+            None => None,
+        };
+        let backend = self.backend("claude");
+        let Some(resolution) = backend.as_ref().and_then(backend_resolution) else {
+            return Heard::Nothing;
+        };
+        match openremote_claude::usage::usage(resolution, launch.as_ref(), home).await {
+            Some(said) => {
+                let mut limits = parse("claude", &said["rate_limits"]);
+                limits.plan = plan(&said["subscription_type"]);
+                Heard::Limits(limits)
+            }
+            None => Heard::Nothing,
+        }
     }
 
     async fn read_usage(&self) -> Vec<Usage> {
@@ -362,8 +447,10 @@ impl Supervisor {
                         limits = grok_cli(resolution).await;
                     }
                 }
-                if let Some(client) = client.filter(|_| limits.is_none()) {
-                    limits = fetch(self, &account, client).await;
+                if account.app == "claude" {
+                    limits = self.claude_limits(&account, client).await;
+                } else if let Some(client) = client.filter(|_| limits.is_none()) {
+                    limits = fetch(&account, client).await;
                 }
                 let mut value = json!(limits.unwrap_or_default());
                 value["app"] = json!(account.app);
@@ -395,6 +482,43 @@ mod tests {
             Limits::default().rate_limited(None),
             Duration::from_secs(300)
         );
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_last_claude_limits_and_says_so() {
+        let last = parse("claude", &json!({"seven_day":{"utilization":82}}));
+        let (kept, _) = settle(Heard::Nothing, Some(last.clone())).unwrap();
+        assert_eq!(kept.windows[0].left, 18);
+        assert_eq!(kept.status, Some("stale"));
+        // The next one that works takes the word back.
+        let (new, _) = settle(Heard::Limits(last), Some(kept)).unwrap();
+        assert_eq!(new.status, None);
+        assert!(settle(Heard::Nothing, None).is_none());
+        assert!(settle(Heard::Nothing, Some(Limits::default())).is_none());
+    }
+
+    #[test]
+    fn claude_limits_stay_with_their_account_when_its_token_is_renewed() {
+        let login = |token: &str, account: &str| json!({"accessToken": token, "accountUuid": account, "organizationUuid": "o"});
+        let owner = claude_owner(&login("one", "a"));
+        assert_eq!(owner, claude_owner(&login("two", "a")));
+        assert_ne!(owner, claude_owner(&login("one", "b")));
+        // An older login names nobody, so its token has to.
+        assert_ne!(
+            claude_owner(&json!({"accessToken": "one"})),
+            claude_owner(&json!({"accessToken": "two"}))
+        );
+        assert_eq!(claude_owner(&json!({})), None);
+    }
+
+    #[tokio::test]
+    async fn an_expired_claude_token_is_never_sent() {
+        let client = reqwest::Client::new();
+        let login = json!({"accessToken": "made-up", "expiresAt": 1000});
+        assert!(matches!(
+            ask_anthropic(&client, &login).await,
+            Heard::Nothing
+        ));
     }
 
     #[test]

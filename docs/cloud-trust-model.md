@@ -77,7 +77,7 @@ sessions.
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses (with a plugin App's mark as an image), platforms, and what the daemon can do | change anything |
-| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | see local-only ChatGPT plan accounts, read credentials or raw billing responses, choose a destination, or run a model turn |
+| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | see local-only ChatGPT plan accounts, read credentials or raw billing responses, choose a destination, or run a model turn (Claude Code may be started to ask it for its limits) |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |

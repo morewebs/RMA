@@ -76,7 +76,7 @@ code can't choose accounts.
 | App | How you sign in | What keeps an account apart | On reconnect | Models | Limits |
 |---|---|---|---|---|---|
 | **Codex** | A code on OpenAI's page, the browser, or a ChatGPT plan | `CODEX_HOME` | Checked | Own list | Shown |
-| **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Not shown |
+| **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Shown |
 | **Grok Build** | A page Grok opens itself | `GROK_HOME` | Checked: person or team | Own list | Shown |
 | **Pi Agent** | ChatGPT, in the browser. You may have to paste the address you land on | `PI_CODING_AGENT_DIR` | Checked | Own list | Not shown |
 | **OpenCode** | ChatGPT, on a page. From another device you paste the address you land on | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | Checked if OpenCode names an organization, or an email, which it does from 2.4.3 | Own list | Not shown |
@@ -98,8 +98,8 @@ An App that is not in this table has its existing sign-in only.
 - **Claude Code** needs 2.1.326 or later. It signs in and out by itself. RMA
   passes on its prompts, asks it who is signed in, and never opens, copies or
   stores its login, which is in `.credentials.json` in the account's folder or in
-  the macOS Keychain. That is also why there are no limits: reading them takes the
-  login. Whether Anthropic's terms allow several accounts for your use is for you
+  the macOS Keychain. Its limits come from Claude Code too, which is asked for them
+  without a model turn. Whether Anthropic's terms allow several accounts for your use is for you
   to check. Your Claude Code plugins don't come along. An organization's managed
   settings go before the account's, so RMA can't replace a key set there.
 - **Grok Build.** Two people signed in to the same Grok team count as one

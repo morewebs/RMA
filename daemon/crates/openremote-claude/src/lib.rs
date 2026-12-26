@@ -18,6 +18,7 @@ pub mod driver;
 mod grant;
 pub mod resolve;
 mod turn;
+pub mod usage;
 
 pub use openremote_harness::anthropic_wire as frames;
 
