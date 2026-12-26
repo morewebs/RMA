@@ -78,7 +78,7 @@
   }
 
   // The rows under New chat: the tools chosen, in their order, then More.
-  // The rules are sidebarShortcuts and moreTools (src/sidebar-tools.js).
+  // The rules are sidebarShortcuts, moreTools and withLoneTool (src/sidebar-tools.js).
   const moved = (id) => (id === 'feed' ? 'board' : id)
   const list = Array.isArray(prefs.sidebar_tools) ? [...new Set(prefs.sidebar_tools.map(moved))] : ['bots', 'board', 'automations', 'skills', 'machines']
   if (prefs.sidebar_tools?.length && !(prefs.sidebar_tools_version >= 2) && !list.includes('automations')) {
@@ -95,7 +95,10 @@
     const at = scrolling.indexOf('machines')
     if (at >= 0) rows.splice(rows.length - (scrolling.length - 1 - at), 0, 'machines')
   }
-  if (['bots', 'board', 'issues', 'skills', ...(browser ? ['browser'] : [])].every((id) => list.includes(id))) root.dataset.bootMore = 'none'
+  // A single place left over has More's spot to itself (withLoneTool).
+  const spare = ['bots', 'board', 'issues', 'skills', ...(browser ? ['browser'] : [])].filter((id) => !list.includes(id))
+  if (spare.length === 1) rows.push(spare[0])
+  if (spare.length < 2) root.dataset.bootMore = 'none'
   if (prefs.sidebar_search === 'inline') root.dataset.bootSearch = 'inline'
   // The open page's own row, or More when it has none.
   const place = { plugins: 'skills', feed: 'board' }[view] ?? view
