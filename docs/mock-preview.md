@@ -141,6 +141,15 @@ Dictation is installed in this scenario and runs from
 answers a short tone. Settings > Models offers to move the server an older
 Dictation kept in its settings; accepting adds one connection in memory.
 
+Send `demo tasks 3` in a chat to have its App run three commands, which show
+above the message box. To run, fail or finish them one by one,
+`POST {"chat": "atlas-search", "run": 1}` to `/__mock/__preview/tasks`, with
+`fail` or `finish` in place of `run`; `"stoppable": false` with `run` starts
+tasks that have no Stop.
+
+The `/` menu has one command of each origin, and one only a terminal runs. Only
+Claude Code has `/btw`.
+
 Send a message starting with `demo work` to watch a turn with steps, thinking
 and a sentence between them: the live work line, its timer and the step swap.
 Unimplemented backend actions return a readable

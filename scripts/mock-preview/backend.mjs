@@ -7,6 +7,8 @@ import { botsScenario, createMockBots } from './bots.mjs'
 import { GITHUB_PROJECTS, githubAnswer } from './github.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
+import { sampleCommands } from './commands.mjs'
+import { createMockTasks } from './tasks.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -57,6 +59,7 @@ const previewApp = ([id, name]) => ({
   ...(id === 'codex' ? { sign_in_methods: ['device_code', 'browser_oauth', 'chatgpt_plan'] } : {}),
   custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
   honors: { attachments: true, effort: true, model: true },
+  fast_supported: id === 'claude',
   // The daemon's own rows (canonical_permission_modes in openremote-core).
   permission_modes: [{ w: 'manual', l: 'Manual' }, { w: 'accept_edits', l: 'Accept edits' }, { w: 'plan', l: 'Plan' },
     { w: 'auto', l: 'Auto' }, { w: 'bypass_permissions', l: 'Bypass permissions' }],
@@ -120,6 +123,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   }
   const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
   const mockBots = createMockBots({ startRun })
+  const mockTasks = createMockTasks()
   // A rule run by hand stops at its first command, unless its permission lets it pass.
   const mockRules = createMockRules({
     chatOf: (id) => sessions.find((chat) => chat.id === id),
@@ -147,6 +151,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const timers = new Set()
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
+    mockTasks.reset()
     scenario = next
     apps = next === 'models' ? modelApps : harnesses
     dictation = { enabled: true, values: {} }
@@ -928,10 +933,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           ...(id === 'claude' ? [{ model: 'claude-sonnet-5-6', display_name: 'Sonnet 5.6', reasoning_efforts: ['low', 'medium', 'high'] }] : []),
         ])
       }
-      if (path === '/commands') return reply(res, { commands: [
-        { name: 'review', description: 'Review changes', kind: 'command', available: true },
-        { name: 'compact', description: 'Summarize the conversation to free context', kind: 'command', available: true, route: 'native' },
-      ], agents: [] })
+      if (path === '/commands') {
+        const asked = sessions.find((s) => s.id === url.searchParams.get('session'))
+        return reply(res, { commands: sampleCommands(asked?.harness ?? url.searchParams.get('harness')), agents: [] })
+      }
+      const tasks = mockTasks.handle(method, path, url, body)
+      if (tasks) return reply(res, tasks.body, tasks.status)
       if (path === '/files') return reply(res, { entries: ['README.md', 'src/App.jsx', 'src/sidebar.css'].filter(p => p.toLowerCase().includes((url.searchParams.get('q') ?? '').toLowerCase())).map(path => ({ path, kind: 'file' })) })
       if (path === '/fs/dirs') return reply(res, { path: url.searchParams.get('path') || '/preview', home: '/preview', parent: '/', dirs: projects.map(p => ({ name: p.name, path: p.folders[0] })) })
       if (path === '/agents/settings') {
@@ -1134,13 +1141,17 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           const { events: _history, ...session } = chat
           addEvent(chat, { type: 'session.updated', session })
         }
-        else if (['stop', 'interrupt'].includes(action)) status(chat, action === 'stop' ? 'stopped' : 'idle')
+        else if (['stop', 'interrupt'].includes(action)) {
+          if (action === 'stop') mockTasks.forget(chat.id)
+          status(chat, action === 'stop' ? 'stopped' : 'idle')
+        }
         else if (action === 'resume') status(chat, 'idle')
         else if (action === 'prompts' || action === 'steer') {
           chat.title ||= body.text?.split('\n')[0]?.slice(0, 44) || 'New chat'
           chat.last_prompt_at = Date.now()
           addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '[Attachment]', turn: chat.events.length } })
           status(chat, 'running')
+          mockTasks.said(chat.id, body.text)
           // "/compact" summarizes the chat; "demo context 91" fills it to 91%.
           const fill = /^demo context (\d+)/i.exec(body.text ?? '')
           if (fill || /^\/compact\b/.test(body.text ?? '')) {
