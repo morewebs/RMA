@@ -26,7 +26,7 @@ pub(crate) fn apply(
         ));
     }
     let dir = dir.ok_or_else(|| {
-        DriverError::Spawn("Pi needs a data folder to use a model connection".to_string())
+        DriverError::Spawn("Pi Agent needs a data folder to use a model connection".to_string())
     })?;
     let setup = json!({"id": PROVIDER, "provider": provider(endpoint)?});
     let model = format!("{PROVIDER}/{}", endpoint.chosen_model()?.id);

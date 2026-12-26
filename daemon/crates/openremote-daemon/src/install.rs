@@ -420,7 +420,7 @@ pub struct InstallOptions {
 pub fn check(harness_id: &str, options: InstallOptions) -> Result<(), String> {
     if harness_id == "pi" && !options.node_ready && !options.with_runtime {
         return Err(
-            "Pi runs on Node.js 22.19 or newer, which isn't on this machine yet".to_string(),
+            "Pi Agent runs on Node.js 22.19 or newer, which isn't on this machine yet".to_string(),
         );
     }
     Ok(())

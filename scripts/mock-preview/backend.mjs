@@ -70,8 +70,8 @@ const previewApp = ([id, name]) => ({
   default_permission: 'manual',
 })
 export const harnesses = [
-  ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok'],
-  ['pi', 'Pi'], ['opencode', 'OpenCode'], ['agy', 'Antigravity'],
+  ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok Build'],
+  ['pi', 'Pi Agent'], ['opencode', 'OpenCode'], ['agy', 'Antigravity'],
 ].map(previewApp)
 
 // The `models` scenario: the Apps a connection reaches, each in its own state.

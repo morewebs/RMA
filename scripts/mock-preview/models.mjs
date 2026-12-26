@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 
 export const CHAT_APPS = [
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['opencode', 'OpenCode'],
-  ['kilo', 'Kilo Code'], ['pi', 'Pi'], ['freehand', 'Freehand'],
+  ['kilo', 'Kilo Code'], ['pi', 'Pi Agent'], ['freehand', 'Freehand'],
 ]
 const APP_NAME = new Map(CHAT_APPS)
 

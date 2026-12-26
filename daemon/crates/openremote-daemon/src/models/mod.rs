@@ -29,7 +29,7 @@ const APPS: [(&str, &str); 6] = [
     ("codex", "Codex"),
     ("opencode", "OpenCode"),
     ("kilo", "Kilo Code"),
-    ("pi", "Pi"),
+    ("pi", "Pi Agent"),
     ("freehand", "Freehand"),
 ];
 /// The other built-in Apps. Nothing RMA knows of points them at a model source.

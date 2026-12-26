@@ -1003,14 +1003,14 @@ impl Run {
             .to_string();
         if self.running {
             vec![DriverEvent::Problem {
-                message: format!("Pi did not take the message you sent while it worked: {why}"),
+                message: format!("Pi Agent did not take the message you sent while it worked: {why}"),
             }]
         } else {
             vec![DriverEvent::TurnCompleted {
                 subtype: "rejected".into(),
                 coarse: TurnOutcome::Failed,
                 is_error: true,
-                error_message: Some(format!("Pi did not take the message: {why}")),
+                error_message: Some(format!("Pi Agent did not take the message: {why}")),
             }]
         }
     }
