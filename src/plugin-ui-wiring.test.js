@@ -177,6 +177,12 @@ test('Settings > Plugins has its own page', () => {
   assert.doesNotMatch(form, /err\.message/)
 })
 
+test('a plugin block landing marks its heading, not the card behind it', () => {
+  const css = read('settings.css')
+  assert.ok(css.includes('.stg-panel .ps-block.stg-found > .ps-head'), 'the plugin heading takes the landing accent')
+  assert.ok(css.includes('.stg-panel .stg-found:not(.stg-section, .ps-block)'), 'the row tint never wraps a plugin card')
+})
+
 test("a plugin's view is a pane like a chat, known by its key", () => {
   const app = read('App.jsx')
   assert.match(app, /const isChatView = \(v\) => !STATIC_VIEWS\.includes\(v\) && !isPluginView\(v\)/)

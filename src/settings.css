@@ -355,12 +355,15 @@
   margin-inline: 0;
 }
 
-/* Leave the search landing visible without moving any controls. */
-.stg-section.stg-found > .stg-head .stg-title {
+/* Leave the search landing visible without moving any controls. A section or
+   a plugin block is a heading over its card, not a row: its title takes the
+   accent, never a tint that would sit behind the card. */
+.stg-section.stg-found > .stg-head .stg-title,
+.stg-panel .ps-block.stg-found > .ps-head {
   color: var(--text-accent);
 }
 
-.stg-panel .stg-found:not(.stg-section) {
+.stg-panel .stg-found:not(.stg-section, .ps-block) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
