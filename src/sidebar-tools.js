@@ -86,6 +86,15 @@ export function moreTools({ shown = [], offered = () => true } = {}) {
   }).filter(({ items }) => items.length > 0)
 }
 
+/**
+ * A menu of one is a detour: the last place without a row stands where More
+ * would, and there is no More.
+ */
+export function withLoneTool(tools, more) {
+  const left = more.flatMap(({ items }) => items)
+  return left.length === 1 ? { tools: [...tools, left[0].id], more: [] } : { tools, more }
+}
+
 // The web console routes only the feature views whose manifest says `web`,
 // so it never offers or draws a tile for one it could not open. A view whose
 // built-in plugin is off has no tile either, and keeps its place for later.

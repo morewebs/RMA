@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { featureViews } from '../vite.features.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, sidebarShortcuts, splitShortcuts } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, sidebarShortcuts, splitShortcuts, withLoneTool } from './sidebar-tools.js'
 import { currentView } from './moved-views.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
@@ -52,6 +52,14 @@ test('More holds the other destinations without a row, once, in the groups searc
   assert.deepEqual(moreTools({ shown: listed }), [], 'with nothing left there is no menu')
   assert.ok(!ids({ offered: (id) => id !== 'browser' }).flatMap(([, items]) => items).includes('browser'))
   for (const id of ['automations', 'machines']) assert.ok(!listed.includes(id), `${id} has a row or none`)
+})
+
+test('one place left stands where More would, and two or more stay behind it', () => {
+  const only = [{ label: 'Work', items: [{ id: 'issues', label: 'Issues & pull requests' }] }]
+  assert.deepEqual(withLoneTool(['board', 'machines'], only), { tools: ['board', 'machines', 'issues'], more: [] })
+  const two = [{ label: 'Work', items: [{ id: 'issues', label: 'Issues & pull requests' }, { id: 'browser', label: 'Browser' }] }]
+  assert.deepEqual(withLoneTool(['board'], two), { tools: ['board'], more: two })
+  assert.deepEqual(withLoneTool(['board'], []), { tools: ['board'], more: [] })
 })
 
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {

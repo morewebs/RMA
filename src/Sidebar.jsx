@@ -40,7 +40,7 @@ import AttentionRowContent from './AttentionRowContent.jsx'
 import NeedsYouDock from './NeedsYouDock.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools, { ToolIcon } from './SidebarTools.jsx'
-import { moreTools, shortcutShown, splitShortcuts } from './sidebar-tools.js'
+import { moreTools, shortcutShown, splitShortcuts, withLoneTool } from './sidebar-tools.js'
 import { savePrefs } from './settings.js'
 import { useCutTitle } from './useCutTitle.jsx'
 import { visibleToolsForMode } from './integration-mode.js'
@@ -1735,11 +1735,11 @@ export default function Sidebar({
   )
   // Bots stays above the list; the other tools scroll away with it.
   const usable = visibleToolsForMode(tools, capabilities)
-  const { fixed, scrolling } = splitShortcuts(usable)
-  const more = moreTools({
+  const { fixed, scrolling: chosen } = splitShortcuts(usable)
+  const { tools: scrolling, more } = withLoneTool(chosen, moreTools({
     shown: usable,
     offered: (id) => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0,
-  })
+  }))
   const keepTool = (id) => {
     const next = [...(tools ?? []), id]
     if (savePrefs({ sidebar_tools: next })) onToolsChange(next)
