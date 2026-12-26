@@ -74,6 +74,7 @@ import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import { composerDrafts } from './composer-drafts.js'
 import { draftApp, draftChoices } from './draft-choices.js'
+import { keptPlaces } from './kept-place.js'
 import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
@@ -188,7 +189,7 @@ function NewChatPage({
         cloud: cloudHere, home, seed, shortcut,
         draft: drafted ? draftChoices.read(composerKey) : null,
         // The chat on screen still holds the inserter while this page replaces it.
-        origin: reopenedAt ?? chatOrigin({
+        origin: reopenedAt ?? keptPlaces.read(composerKey) ?? chatOrigin({
           composer: inserterKey(), chats, sessions, projects, thisDevice, cloud: cloudHere, home,
         }),
         // In Cloud the machine, and so its Apps, are not settled yet.
@@ -1166,6 +1167,7 @@ function NewChatPage({
   useEffect(() => {
     // The starred setup's own project goes with its star.
     placeRef.current = { target, projectId: projectId === opening.pending?.projectId ? null : projectId, workspace: null }
+    keptPlaces.keep(composerKey, placeRef.current)
     // A setup still waiting for its App's lists is a choice already.
     const waiting = pendingPreset.current?.harness === harness ? pendingPreset.current : null
     const picked = {
@@ -1185,6 +1187,10 @@ function NewChatPage({
     })
   }, [composerKey, placeRef, text === '', attached.length, target, projectId, harness, currentHarness?.id, model, source,
     effort, permission, fast, askedAccount, accountSelection, botTarget])
+  useEffect(() => {
+    keptPlaces.keep(composerKey, placeRef.current)
+    return () => keptPlaces.drop(composerKey)
+  }, [composerKey, placeRef])
 
   // ---- presets ----
   // A preset records another moment, so it names its own harness, model and
