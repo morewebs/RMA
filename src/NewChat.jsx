@@ -273,15 +273,18 @@ export default function NewChat({
       const max = list.scrollWidth - list.clientWidth
       const goal = clamp(target ?? list.scrollLeft, max)
       const gap = goal - list.scrollLeft
-      if (still() || Math.abs(gap) < 0.5) {
+      const dt = last ? Math.min(64, now - last) : 16
+      last = now
+      const step = gap * (1 - Math.exp(-dt / 85))
+      // Scroll positions round to whole pixels here, so a sub-pixel step can
+      // round back to where the row already is and leave it short of the goal.
+      if (still() || Math.abs(gap) < 0.5 || Math.abs(step) < 1) {
         list.scrollLeft = goal
         frame = 0
         target = null
         return
       }
-      const dt = last ? Math.min(64, now - last) : 16
-      last = now
-      list.scrollLeft += gap * (1 - Math.exp(-dt / 85))
+      list.scrollLeft += step
       frame = requestAnimationFrame(tick)
     }
     const onWheel = (event) => {
