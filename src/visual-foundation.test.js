@@ -44,5 +44,7 @@ for (const [mode, palette] of Object.entries({ dark: base, light })) {
       assert.ok(contrast('focus-ring', surface, palette) >= 3, 'focus-ring on ' + surface)
     }
     assert.ok(contrast('on-attention-button', 'attention-button', palette) >= 4.5)
+    assert.ok(contrast('surface-bubble', 'surface-canvas', palette) >= 1.1, 'the person’s own message shows on the page')
+    for (const ink of ['text-primary', 'text-accent']) assert.ok(contrast(ink, 'surface-bubble', palette) >= 4.5, ink + ' in it')
   })
 }

@@ -51,13 +51,15 @@ import QuestionCard from './QuestionCard.jsx'
 import { activeQuestions, chatQuestion, submitQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import { acceptsText, answerWith } from './composer-answer.js'
-import { ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
+import { BoxNotice, ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
 import { canTryAgain, plainWords, sendProblem } from './send-problem.js'
 import { questionDrafts } from './question-drafts.js'
 import { splitReferences } from './document-reference.js'
 import LatestButton from './LatestButton.jsx'
 import { CopyReply, Reply, copyCode } from './ReplyTools.jsx'
 import { jumpStart, newestWords, stillFollows } from './latest.js'
+import { typedEffort } from './effort-picker.js'
+import { useComposerCursor } from './useComposerCursor.js'
 import PickerMenu from './PickerMenu.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { composerOpener } from './composer-controls.js'
@@ -673,6 +675,8 @@ export default function ChatView({
     renameChat,
     chats,
     sessions,
+    archived,
+    setChatArchived,
     apiFor,
   } = useConsole()
   const [headerError, setHeaderError] = useState(null)
@@ -1271,7 +1275,7 @@ export default function ChatView({
       return
     }
     if (name === 'model' || name === 'effort' || name === 'permissions') {
-      if (!arg) throw new Error(`/${name} needs a choice - pick one from its menu`)
+      if (!arg && name !== 'effort') throw new Error(`/${name} needs a choice - pick one from its menu`)
       const typed = name === 'model' ? typedModel({
         items: modelItems, connections, source: chat.endpointId, word: arg,
         app: chat.harness, appName: harnessText, sharing, inChat: true,
@@ -1282,6 +1286,7 @@ export default function ChatView({
         return
       }
       if (typed) arg = typed.model
+      if (name === 'effort') arg = typedEffort(arg, effortChoice?.tiers, runModel ?? 'The default model')
       const key = { model: 'model', effort: 'effort', permissions: 'permissionMode' }[name]
       await updateChatSettings(chat.id, { [key]: arg })
       if (name === 'permissions') keepPermission(arg)
@@ -1702,6 +1707,7 @@ export default function ChatView({
     item.focus({ preventScroll: true })
     onSearchMessageRevealed?.()
   }, [focused, searchMessage, rail, onSearchMessageRevealed])
+  useComposerCursor(inputRef, viewRef, { id: chat.id, focused, phone, held: Boolean(searchMessage?.message) })
 
   const resumeForSend = async () => {
     if (!alive && chat.resumable) {
@@ -2037,7 +2043,7 @@ export default function ChatView({
         if (item.images?.length) {
           return (
             <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
-              {item.text && <div className="pv">{item.text}</div>}
+              {item.text && <div className="pv" dir="auto">{item.text}</div>}
               <ChatImages images={item.images} chat={chat} label="Attached picture" />
               {userActions}
             </div>
@@ -2045,7 +2051,7 @@ export default function ChatView({
         }
         return (
           <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
-            <div className="pv">{item.text}</div>
+            <div className="pv" dir="auto">{item.text}</div>
             {userActions}
           </div>
         )
@@ -2059,7 +2065,7 @@ export default function ChatView({
           </p>
         )
       }
-      if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv">{item.text}</p>
+      if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv" dir="auto">{item.text}</p>
       // Peer-Bot handoff messages (`bot-answer:` prefix or speaker metadata)
       // carry an explicit Bot attribution badge so group handoffs stay readable.
       const rawText = typeof item.text === 'string' ? item.text : ''
@@ -2357,6 +2363,10 @@ export default function ChatView({
           {menus.element}
           <QuestionNotice question={openQuestion} attached={attached.length > 0} canDismiss={canDeliver}
             onDismiss={() => send('dismiss')} />
+          <BoxNotice open={Boolean(archived?.has(chat.id))} kind="note"
+            actions={<button type="button" className="cv-notice-act" onClick={() => setChatArchived(chat.id, false)}>Unarchive</button>}>
+            This chat is archived.
+          </BoxNotice>
           <ProblemNotice text={problem} canRetry={canDeliver}
             onRetry={again ? () => (again === 'steer' ? steerNow() : send(again === 'dismiss' ? again : null)) : null} />
           {/* What stops the next message, in the box it stops. It sits above the
@@ -2417,7 +2427,7 @@ export default function ChatView({
               </div>
               {queue.map((message) => (
                 <div key={message.id} className="cv-queue-row">
-                  <span className="cv-queue-text pv">{message.text}</span>
+                  <span className="cv-queue-text pv" dir="auto">{message.text}</span>
                   {message.images?.length > 0 && (
                     <span
                       className="cv-queue-pics"
@@ -2470,6 +2480,7 @@ export default function ChatView({
               {...menus.fieldProps}
               ref={inputRef}
               aria-label="Message"
+              dir="auto"
               rows={1}
               title={blocked ?? undefined}
               value={text}

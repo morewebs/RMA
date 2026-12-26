@@ -74,7 +74,9 @@ import { noteUnanswered, sendOnce } from './send-again.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
+import { beginSwitch } from './composer-cursor.js'
 import { composerDrafts } from './composer-drafts.js'
+import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
 import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
@@ -1764,6 +1766,10 @@ function NewChatPage({
       }) : null
       if (typed?.problem) throw consoleError(typed.problem)
       if (typed) picked.model = typed.model
+      if ('effort' in picked) {
+        const row = connectionOf(typed ? typed.source : source) ? null : models.find((each) => each.model === (typed?.model ?? model))
+        picked.effort = typedEffort(picked.effort, row?.reasoning_efforts, row ? row.display_name ?? row.model : typed?.model ?? shownModelName ?? 'The default model')
+      }
       if (planSelected && connectionOf(typed?.source)) {
         // The plan's rules shaped this screen (no folder, no pictures), so the
         // source moves first and the message waits for a second look.
@@ -1915,7 +1921,9 @@ function NewChatPage({
       // The chat is there: a name that failed must not send the message again.
       if (picked.rename) await renameChat(id, picked.rename).catch(() => {})
       rememberComposer(boxRef.current, id)
+      if (!phone) beginSwitch()
       clearSentDraft()
+      composerDrafts.move(composerKey, scopedComposerKey(id, composerScope))
       draftChoices.sent(composerKey)
       onOpen(id)
     } catch (err) {
@@ -2567,6 +2575,7 @@ function NewChatPage({
               ref={inputRef}
               placeholder="Describe the task"
               aria-label="Describe the task"
+              dir="auto"
               rows={1}
               autoFocus={!phone && focused && !reopenedAt}
               spellCheck={false}

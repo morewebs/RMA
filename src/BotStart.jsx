@@ -25,6 +25,7 @@ import { refusalFor } from './slash-actions.js'
 import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { useComposerDraft } from './useComposerDraft.js'
+import { useComposerCursor } from './useComposerCursor.js'
 import { useComposerGrow } from './use-composer-grow.js'
 
 export default function BotStart({
@@ -81,10 +82,9 @@ export default function BotStart({
   })
 
   useEffect(() => {
-    if (!focused || phone || disabled) return
-    inputRef.current?.focus({ preventScroll: true })
-    setFocusedComposer(composerKey)
+    if (focused && !phone && !disabled) setFocusedComposer(composerKey)
   }, [composerKey, focused, phone, disabled])
+  useComposerCursor(inputRef, viewRef, { id: composerKey, focused, phone, held: Boolean(disabled) })
 
   const send = async (starter = null) => {
     if (starter == null ? !canSend : sending || disabled || missing) return
@@ -125,11 +125,7 @@ export default function BotStart({
       moveAttachments(composerKey, created.id)
       clearDraft?.()
       // Words typed while the App was starting go on in the chat's composer.
-      const rest = composerDrafts.read(composerKey)
-      if (starter == null && rest) {
-        composerDrafts.write(created.id, rest)
-        composerDrafts.write(composerKey, '')
-      }
+      if (starter == null) composerDrafts.move(composerKey, created.id)
       onCreated(created.id, payload.text)
     } catch (err) {
       setError({ text: sendProblem(err), again: canTryAgain(err) ? { starter } : null })
@@ -144,7 +140,7 @@ export default function BotStart({
           <div className="cv-scroll">
             {sending ? (
               <div className="cv-thread">
-                <div className="cv-user pv">{sending}</div>
+                <div className="cv-user"><div className="pv" dir="auto">{sending}</div></div>
                 <p className="cv-node cv-note" role="status">Starting {appName}…</p>
               </div>
             ) : (
@@ -171,7 +167,7 @@ export default function BotStart({
               <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={appName} />
               <div className={`cv-foot${compact ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tall ? ' is-tall' : ''}`}>
                 <ComposerStart menus={menus} disabled={Boolean(disabled || sending)}>{attachInput.button}</ComposerStart>
-                <textarea {...menus.fieldProps} ref={inputRef} aria-label="Message" rows={1} value={sending && text.trim() === sending ? '' : text}
+                <textarea {...menus.fieldProps} ref={inputRef} aria-label="Message" dir="auto" rows={1} value={sending && text.trim() === sending ? '' : text}
                   placeholder={disabled ?? `Message ${name}`} disabled={Boolean(disabled)} spellCheck={false}
                   onFocus={() => setFocusedComposer(composerKey)} onPaste={attachInput.onPaste}
                   onChange={(event) => {

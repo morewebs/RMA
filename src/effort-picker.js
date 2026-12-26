@@ -1,3 +1,5 @@
+import { consoleError } from './error-copy.js'
+
 // The App's spelling is also the display label, including short names such as xhigh.
 export function effortLabel(tier) {
   return tier || 'Default effort'
@@ -57,4 +59,14 @@ export function nextEffortIndex(currentIndex, key, total) {
     default:
       return null
   }
+}
+
+/// The effort a typed `/effort` names, or the reason it cannot be set. A model
+/// the App chooses itself has none that RMA knows of.
+export function typedEffort(word, tiers, model = null) {
+  if (!tiers?.length) throw consoleError(`${model ?? 'This model'} has no effort to set. Pick another model first.`)
+  if (!word) throw consoleError(`Say which effort: ${tiers.map((each) => `/effort ${each}`).join(', ')}.`)
+  const tier = tiers.find((each) => each.toLowerCase() === word.toLowerCase())
+  if (!tier) throw consoleError(`${model ?? 'This model'} has no effort called ${word}.`)
+  return tier
 }

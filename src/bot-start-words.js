@@ -5,6 +5,7 @@
 import { pickModel } from './bot-run.js'
 import { PERMISSION_MODES } from './bots.js'
 import { ownCommands, takeCommands } from './composer-menus.js'
+import { typedEffort } from './effort-picker.js'
 import { typedModel } from './models/model-sections.js'
 
 export const START_WORDS = ['model', 'effort', 'permissions']
@@ -21,15 +22,14 @@ export function startMessage(text, { config, run, items, appCommands = [] }) {
   let change = null
   for (const { action, name, arg } of taken.run) {
     const word = action ?? name
-    // Named without a value it changes nothing, as in New chat.
-    if (!arg) continue
+    // Named without a value it changes nothing.
+    if (!arg && !(word === 'effort' && !run.efforts.length)) continue
     if (word === 'model') {
       const typed = typedModel({ items, connections: run.connections, source: run.source, word: arg, app: run.appId, appName: run.appName, sharing: run.sharing })
       if (typed.problem) throw new Error(typed.problem)
       change = { ...change, ...pickModel(typed, { effort: change?.effort ?? config.effort, models: run.models }) }
     } else if (word === 'effort') {
-      if (!run.efforts.includes(arg)) throw new Error(`${run.modelName} has no effort called ${arg}.`)
-      change = { ...change, effort: arg }
+      change = { ...change, effort: typedEffort(arg, run.efforts, run.modelName) }
     } else {
       const mode = PERMISSION_MODES.find((each) => [each.id, each.label].some((said) => said.toLowerCase() === arg.toLowerCase()))
       if (!mode) throw new Error(`There is no permission called ${arg}.`)

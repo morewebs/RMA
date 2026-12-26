@@ -66,7 +66,7 @@
   margin-block: 18px 22px;
   padding: 9px 14px;
   border-radius: 14px;
-  background: var(--surface-raised);
+  background: var(--surface-bubble);
   color: var(--text-1);
   font-size: 15px;
   line-height: 1.55;
@@ -287,6 +287,13 @@
   margin: 0;
 }
 
+/* A line break inside a paragraph starts a line with its own direction. */
+.cv-user > .pv,
+:is(.cv-agent, .cv-reasoning-body) p[dir] {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
 .cv-agent p + p {
   margin-top: 10px;
 }
@@ -358,7 +365,7 @@
 .cv-agent .md-table th,
 .cv-agent .md-table td {
   padding: 5px 10px;
-  text-align: left;
+  text-align: start;
 }
 
 .cv-agent .md-table th {
@@ -381,9 +388,15 @@
 
 .cv-agent ul,
 .cv-agent ol {
+  --md-depth: 1;
   margin: 6px 0;
-  padding-left: 20px;
+  padding: 0;
 }
+
+/* Each item is indented from the side its own words start at. */
+.cv-agent :is(ul, ol) :is(ul, ol) { --md-depth: 2; }
+.cv-agent :is(ul, ol) :is(ul, ol) :is(ul, ol) { --md-depth: 3; }
+.cv-agent :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) { --md-depth: 4; }
 
 .cv-agent ul {
   list-style: none;
@@ -396,7 +409,7 @@
 .cv-agent ul > li::before {
   content: '·';
   position: absolute;
-  left: -10px;
+  inset-inline-start: -10px;
   color: var(--text-3);
 }
 
@@ -411,6 +424,7 @@
 
 .cv-agent li {
   margin: 2px 0;
+  margin-inline-start: calc(20px * var(--md-depth));
 }
 
 .cv-agent li > ul,
@@ -419,7 +433,7 @@
 }
 
 .cv-agent .md-task {
-  margin-right: 6px;
+  margin-inline-end: 6px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -432,8 +446,9 @@
 
 .cv-agent .md-quote {
   margin: 6px 0;
-  padding: 2px 0 2px 12px;
-  border-left: 2px solid var(--line);
+  padding-block: 2px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line);
   color: var(--text-3);
   font-size: 13px;
   font-style: italic;

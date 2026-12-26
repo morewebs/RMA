@@ -18,11 +18,10 @@ const files = consoleSources((name) => name.endsWith('.jsx'))
 // Not the dialog family, each for a reason:
 // - the command palette is its own overlay with its own focus and its own Esc
 //   (it backs one page before it closes), so the shared hook would regress it
-// - keyboard.jsx and BotConversation.jsx only name the selector in a string
+// - keyboard.jsx only names the selector in a string
 const EXCLUDED = {
   'CommandPalette.jsx': 'own focus and own Esc paging, not a dv-modal',
   'keyboard.jsx': 'names the selector, is not a dialog',
-  'BotConversation.jsx': 'names the selector, is not a dialog',
 }
 
 test('every dialog in the console adopts the shared plumbing', () => {

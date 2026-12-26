@@ -365,13 +365,12 @@ export default function SettingsView({
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
               if (e.key === 'Escape') {
-                // Clear first, leave the field second. The window's own Escape
-                // layer closes Settings; stopping the event here is what keeps
-                // a clear from also closing the pane behind it.
+                // Clear first. With nothing to clear, the key is the window's,
+                // which closes Settings.
+                if (!query) return
                 e.preventDefault()
                 e.stopPropagation()
-                if (query) setQuery('')
-                else e.currentTarget.blur()
+                setQuery('')
                 return
               }
               // Down hands the keyboard to the rows (they are buttons, and a

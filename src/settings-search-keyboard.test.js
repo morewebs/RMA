@@ -38,19 +38,16 @@ test('the field Enter opens a row through the same opener the rows use', () => {
   assert.match(view, /resultToOpen.*from '\.\/settings-search\.js'/)
 })
 
-test('Escape clears the query before it leaves the field, and never closes Settings', () => {
+test('Escape clears a query first, and with none it is the key that closes Settings', () => {
   const field = fieldBlock(read('SettingsView.jsx'))
   const esc = field.slice(
     field.indexOf("if (e.key === 'Escape')"),
     field.indexOf("if (e.key === 'ArrowDown'"),
   )
-  assert.match(esc, /e\.stopPropagation\(\)/, 'the window Escape layer does not see it')
-  assert.match(esc, /if \(query\) setQuery\(''\)/, 'a query is cleared first')
-  assert.match(esc, /else e\.currentTarget\.blur\(\)/, 'and an empty field is left second')
-  assert.ok(
-    esc.indexOf("if (query) setQuery('')") < esc.indexOf('else e.currentTarget.blur()'),
-    'the clear comes before the leave',
-  )
+  const empty = esc.indexOf('if (!query) return')
+  assert.ok(empty > 0, 'an empty field leaves the key to the window')
+  assert.ok(empty < esc.indexOf('e.preventDefault()'), 'before anything is swallowed')
+  assert.match(esc, /e\.stopPropagation\(\)\s*setQuery\(''\)/, 'a query is cleared, and the window does not see that press')
 })
 
 test('the caret keeps the keys it needs', () => {

@@ -11,17 +11,17 @@ test('prose paragraphs render escaped, blank lines split them', () => {
 
 test('fenced code blocks render as pre, content escaped, mid-fence streams too', () => {
   const html = renderMarkdown('Before.\n```rust\nlet x = 1 < 2;\n```\nAfter.')
-  assert.ok(html.includes('<pre class="md-pre"><code>let x = 1 &lt; 2;</code></pre>'), 'escaped code inside pre')
+  assert.ok(html.includes('<pre class="md-pre" dir="ltr"><code>let x = 1 &lt; 2;</code></pre>'), 'escaped code inside pre')
   assert.ok(html.includes('Before.') && html.includes('After.'))
 
   // A stream cut off inside the fence still shows its code.
   const cut = renderMarkdown('Working:\n```js\nconst a = 1')
-  assert.match(cut, /<pre class="md-pre"><code>const a = 1<\/code><\/pre>/)
+  assert.match(cut, /<pre class="md-pre" dir="ltr"><code>const a = 1<\/code><\/pre>/)
 })
 
 test('inline shapes: code, bold, italic, safe links only', () => {
   const html = renderMarkdown('Use `npm test` for **all** the *suites*.')
-  assert.match(html, /<code class="md-code">npm test<\/code>/)
+  assert.match(html, /<code class="md-code" dir="ltr">npm test<\/code>/)
   assert.match(html, /<strong>all<\/strong>/)
   assert.match(html, /<em>suites<\/em>/)
 
@@ -36,8 +36,8 @@ test('inline shapes: code, bold, italic, safe links only', () => {
 
 test('headings and bullets render in the paragraph family', () => {
   const html = renderMarkdown('# Title\n\n- one\n- two\n\nDone.')
-  assert.match(html, /<p class="md-h1">Title<\/p>/)
-  assert.match(html, /<ul><li>one<\/li><li>two<\/li><\/ul>/)
+  assert.match(html, /<p class="md-h1" dir="auto">Title<\/p>/)
+  assert.match(html, /<ul><li dir="auto">one<\/li><li dir="auto">two<\/li><\/ul>/)
   assert.ok(html.includes('Done.'))
 })
 
@@ -46,8 +46,8 @@ test('a UTF-8 BOM on the first line does not swallow the heading it opens', () =
   // Obsidian and Windows editors open a file with a byte order mark. The
   // mark, not the hash, then sits at column zero.
   const html = renderMarkdown('\uFEFF# White Coffee Shop Website Design\n\n## Intent\n\nCopy.')
-  assert.match(html, /<p class="md-h1">White Coffee Shop Website Design<\/p>/)
-  assert.match(html, /<p class="md-h2">Intent<\/p>/)
+  assert.match(html, /<p class="md-h1" dir="auto">White Coffee Shop Website Design<\/p>/)
+  assert.match(html, /<p class="md-h2" dir="auto">Intent<\/p>/)
   assert.ok(!html.includes('\uFEFF'), 'the mark does not survive into the text')
   assert.ok(!html.includes('# White Coffee'), 'no literal hash is left on the title')
 })
@@ -60,10 +60,10 @@ test('tables render with alignment and escaped pipes survive', () => {
     '| a \\| b | works\\|here | 2 |',
   )
   assert.match(html, /<table class="md-table">/)
-  assert.match(html, /<th style="text-align:left">Syntax<\/th>/)
-  assert.match(html, /<th style="text-align:center">Notes<\/th>/)
-  assert.match(html, /<th style="text-align:right">Priority<\/th>/)
-  assert.ok(html.includes('<code class="md-code">code</code>'), 'inline code in cells')
+  assert.match(html, /<th dir="auto" style="text-align:left">Syntax<\/th>/)
+  assert.match(html, /<th dir="auto" style="text-align:center">Notes<\/th>/)
+  assert.match(html, /<th dir="auto" style="text-align:right">Priority<\/th>/)
+  assert.ok(html.includes('<code class="md-code" dir="ltr">code</code>'), 'inline code in cells')
   // The escaped pipe stays one cell with a literal | - backslash
   // consumed, cell not split.
   assert.match(html, /<td[^>]*>a \| b<\/td>/)
@@ -81,12 +81,12 @@ test('nested lists nest, ordered and unordered mix, tasks check', () => {
     '     1. Deep ordered item\n' +
     '2. Second ordered item\n',
   )
-  assert.match(html, /<ol><li>Ordered parent<\/li>/)
+  assert.match(html, /<ol><li dir="auto">Ordered parent<\/li>/)
   // The unordered sublist opens inside the ordered item's scope.
-  assert.match(html, /<ul><li><span class="md-task">○<\/span>Unchecked task<\/li>/)
-  assert.match(html, /<li><span class="md-task done">✓<\/span>Checked task<\/li>/)
-  assert.match(html, /<ol><li>Deep ordered item<\/li><\/ol>/)
-  assert.match(html, /<li>Second ordered item<\/li><\/ol>/)
+  assert.match(html, /<ul><li dir="auto"><span class="md-task">○<\/span>Unchecked task<\/li>/)
+  assert.match(html, /<li dir="auto"><span class="md-task done">✓<\/span>Checked task<\/li>/)
+  assert.match(html, /<ol><li dir="auto">Deep ordered item<\/li><\/ol>/)
+  assert.match(html, /<li dir="auto">Second ordered item<\/li><\/ol>/)
 })
 
 test('strikethrough, titled links, bare URLs, images-as-links, rules, blockquotes', () => {
@@ -99,7 +99,7 @@ test('strikethrough, titled links, bare URLs, images-as-links, rules, blockquote
   assert.match(html, />https:\/\/example\.com<\/a>/, 'bare URL autolinks')
   assert.match(html, /<a[^>]*>alt text<\/a>/, 'an image renders as its alt text linked')
   assert.match(html, /<hr class="md-hr" \/>/)
-  assert.match(html, /<blockquote class="md-quote">a quoted line<\/blockquote>/)
+  assert.match(html, /<blockquote class="md-quote" dir="auto">a quoted line<\/blockquote>/)
 })
 
 test('javascript: and data: URLs never link, code spans protect their contents', () => {
@@ -108,7 +108,7 @@ test('javascript: and data: URLs never link, code spans protect their contents',
   assert.ok(!hostile.includes('href="data:'), 'data URLs stay inert')
 
   const code = renderMarkdown('`**not bold** and https://example.com`')
-  assert.match(code, /<code class="md-code">\*\*not bold\*\* and https:\/\/example\.com<\/code>/, 'code spans untouched')
+  assert.match(code, /<code class="md-code" dir="ltr">\*\*not bold\*\* and https:\/\/example\.com<\/code>/, 'code spans untouched')
 })
 
 test('every href the renderer emits starts with http(s)://', () => {
@@ -252,4 +252,19 @@ test('web links still link, with or without angle brackets, and nothing unsafe b
   }
   // An image keeps its own rule: no stray "!" in front of a label.
   assert.ok(!renderMarkdown('![shot](docs/shot.png)').includes('class="md-ref"'))
+})
+
+test('each block takes the direction of its own words, and code stays left to right', () => {
+  const html = renderMarkdown('سلام\n\nHello\n\n## عنوان\n\n- مورد\n- item\n\n> نقل\n\n| نام | Size |\n|---|---|\n| کتاب | 2 |\n\n```\nکد\n```')
+  assert.match(html, /<p dir="auto">سلام<\/p><p dir="auto">Hello<\/p>/)
+  assert.match(html, /<p class="md-h2" dir="auto">عنوان<\/p>/)
+  assert.match(html, /<li dir="auto">مورد<\/li><li dir="auto">item<\/li>/)
+  assert.match(html, /<blockquote class="md-quote" dir="auto">نقل/)
+  assert.match(html, /<th dir="auto">نام<\/th>/)
+  assert.match(html, /<td dir="auto">کتاب<\/td>/)
+  assert.match(html, /<pre class="md-pre" dir="ltr"><code>کد/)
+  // Inside a sentence they have a direction of their own, so they do not decide it.
+  assert.match(renderMarkdown('`npm test` را اجرا کن'), /<p dir="auto"><code class="md-code" dir="ltr">npm test<\/code>/)
+  assert.match(renderMarkdown('https://example.com را ببین'), /dir="ltr">https:\/\/example\.com<\/a>/)
+  assert.equal(renderMarkdown('سلام', { live: true }), renderMarkdown('سلام'), 'the same while it is written')
 })

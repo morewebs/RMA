@@ -110,3 +110,16 @@ test('words typed after a message while it was being sent stay, without the mess
   drafts.acknowledge('chat', word)
   assert.equal(drafts.read('chat'), 'testing it now')
 })
+
+test('words typed while a chat was being made go on in that chat', () => {
+  const drafts = createDraftStore(storage())
+  drafts.write('new', 'plan the trip')
+  const sent = drafts.snapshot('new')
+  drafts.write('new', 'plan the trip\nand book it')
+  drafts.acknowledge('new', sent)
+  drafts.move('new', 'chat')
+  assert.equal(drafts.read('chat'), 'and book it')
+  assert.equal(drafts.read('new'), '')
+  drafts.move('new', 'chat')
+  assert.equal(drafts.read('chat'), 'and book it', 'nothing typed moves nothing')
+})

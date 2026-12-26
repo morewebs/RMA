@@ -180,7 +180,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
   )
 
   const latest = useRef(null)
-  latest.current = { shell, settings, picked, made, known: logged.known, onContinued }
+  latest.current = { shell, settings, picked, made, known: logged.known, onContinued, composerScope }
   const value = useMemo(() => {
     const adopt = async ({ copy = false } = {}) => {
       const settled = () => latest.current.made || latest.current.picked.permissionMode || latest.current.known !== 'reading'
@@ -206,6 +206,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
       return answer
     }
     const send = (action) => async (_id, ...rest) => {
+      const written = composerDrafts.snapshot(scopedComposerKey(chatId, latest.current.composerScope))
       const session = await adopt()
       try {
         await latest.current.shell.resumeChat(session.id)
@@ -213,6 +214,10 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
         if (!alreadyRunning(err)) throw err
       }
       const answer = await latest.current.shell[action](session.id, ...rest)
+      // The box goes with this view, so what was typed since is taken along.
+      const drafts = [chatId, session.id].map((id) => scopedComposerKey(id, latest.current.composerScope))
+      composerDrafts.acknowledge(drafts[0], written)
+      composerDrafts.move(...drafts)
       latest.current.onContinued(session)
       return answer
     }
@@ -247,8 +252,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
     try {
       const session = await value.adopt({ copy: true })
       const [from, to] = [chatId, session.id].map((id) => scopedComposerKey(id, composerScope))
-      composerDrafts.write(to, composerDrafts.read(from))
-      composerDrafts.write(from, '')
+      composerDrafts.move(from, to)
       moveAttachments(from, to)
       onContinued(session)
     } catch (err) {

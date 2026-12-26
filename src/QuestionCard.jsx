@@ -12,18 +12,18 @@ function QuestionHistory({ item, model }) {
     <details className="cv-question-history">
       <summary>
         <CaretRight size={13} aria-hidden="true" />
-        <span className="cv-question-summary pv">{model.fields[0].text}</span>
+        <span className="cv-question-summary pv" dir="auto">{model.fields[0].text}</span>
         <span className="cv-question-result">{model.fields.length > 1 ? `${model.fields.length} questions · ` : ''}{label}</span>
         {preview && <span className="cv-question-preview pv">{preview}</span>}
       </summary>
       <div className="cv-question-record">
-        {text && <p className="cv-question-answer pv">{text}</p>}
+        {text && <p className="cv-question-answer pv" dir="auto">{text}</p>}
         {model.fields.map((field, i) => (
           <div key={i}>
-            <p className="cv-question-text pv">{field.text}</p>
-            {answers[i]?.length > 0 && <p className="cv-question-answer pv">{answers[i].join(', ')}</p>}
+            <p className="cv-question-text pv" dir="auto">{field.text}</p>
+            {answers[i]?.length > 0 && <p className="cv-question-answer pv" dir="auto">{answers[i].join(', ')}</p>}
             {field.options.length > 0 && <ul>{field.options.map((option, index) => (
-              <li key={index} className="pv">{option.label}{option.description && <small>{option.description}</small>}</li>
+              <li key={index} className="pv" dir="auto">{option.label}{option.description && <small>{option.description}</small>}</li>
             ))}</ul>}
           </div>
         ))}
@@ -106,7 +106,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
       </div>
       <fieldset key={step} disabled={disabled}>
         <legend ref={heading} tabIndex={batch ? -1 : undefined} aria-describedby={batch ? `${id}-progress` : undefined}
-          className="cv-question-text pv">{field.text}</legend>
+          className="cv-question-text pv" dir="auto">{field.text}</legend>
         {field.multiple && <p className="cv-question-hint">Choose one or more</p>}
         {field.options.map((option, index) => (
           <label className="cv-question-option" key={index}>
@@ -114,7 +114,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
               onChange={(event) => update(field.multiple
                 ? { selected: event.target.checked ? [...value.selected, index] : value.selected.filter((n) => n !== index) }
                 : { selected: [index], other: false })} />
-            <span className="pv">{option.label}{option.description && <small>{option.description}</small>}</span>
+            <span className="pv" dir="auto">{option.label}{option.description && <small>{option.description}</small>}</span>
           </label>
         ))}
         {field.other && !field.textOnly && (
@@ -127,7 +127,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
         {(field.textOnly || value.other) && (
           <label className="cv-question-free-text">
             <span>Your answer</span>
-            <textarea className="cv-question-custom pv" rows={2} value={value.text}
+            <textarea className="cv-question-custom pv" dir="auto" rows={2} value={value.text}
               placeholder={field.placeholder || undefined}
               onChange={(event) => update({ text: event.target.value })} />
           </label>

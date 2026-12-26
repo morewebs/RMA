@@ -29,7 +29,7 @@ function displayMathHtml(lines, { closed, live = false }) {
   const render = (source) => {
     try {
       const html = katex.renderToString(source, { displayMode: true, throwOnError: !closed })
-      return `<div class="md-math-block">${html}</div>`
+      return `<div class="md-math-block" dir="ltr">${html}</div>`
     } catch {
       return null
     }
@@ -42,7 +42,7 @@ function displayMathHtml(lines, { closed, live = false }) {
       if (html) return html
     }
   }
-  return `<pre class="md-pre"><code>${escapeHtml(tex)}</code></pre>`
+  return `<pre class="md-pre" dir="ltr"><code>${escapeHtml(tex)}</code></pre>`
 }
 
 /// A safe href: http(s) only - javascript:, data:, and everything else
@@ -66,6 +66,11 @@ function safeHref(url) {
   return /^https?:\/\//i.test(url) ? url : null
 }
 
+// Each block is read in the direction of its own first letter (dir="auto").
+// Code, math and bare addresses are left to right, and an element with a `dir`
+// of its own does not decide its block's: a Persian sentence that opens with
+// `npm test` is still Persian.
+
 /// Inline: `code`, **bold**, *italic*, ~~strike~~, [text](url "title"),
 /// ![alt](url) (as a link), bare http(s) URLs, $math$. Code spans and
 /// math are extracted first so nothing inside them is touched - KaTeX
@@ -88,7 +93,7 @@ function inline(text) {
   // source; a parse error keeps the original as plain text.
   out = out.replace(/(?<![\\$])\$(?![\s{])([^$\n]*[\\^_{}][^$\n]*?)(?<=\S)\$(?![$\d])/g, (m, tex) => {
     try {
-      maths.push(katex.renderToString(tex, { throwOnError: false }))
+      maths.push(`<span dir="ltr">${katex.renderToString(tex, { throwOnError: false })}</span>`)
       return `\u0001${maths.length - 1}\u0001`
     } catch {
       return m
@@ -138,12 +143,12 @@ function inline(text) {
       const href = safeHref(url)
       return href == null
         ? match
-        : `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`
+        : `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer" dir="ltr">${url}</a>${trail}`
     },
   )
   // Restore the code spans, escaped, wrapped; then the math.
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) =>
-    `<code class="md-code">${codes[Number(i)]}</code>`,
+    `<code class="md-code" dir="ltr">${codes[Number(i)]}</code>`,
   )
   out = out.replace(/\u0001(\d+)\u0001/g, (_, i) => maths[Number(i)] ?? '')
   return out
@@ -221,7 +226,7 @@ const COPY_CODE = '<button type="button" class="md-copy" data-copy-code aria-lab
 /// A fenced block, with a copy button beside the code where the page takes
 /// its clicks (ReplyTools.jsx).
 function codeBlock(lines, copy) {
-  const pre = `<pre class="md-pre"><code>${escapeHtml(lines.join('\n'))}</code></pre>`
+  const pre = `<pre class="md-pre" dir="ltr"><code>${escapeHtml(lines.join('\n'))}</code></pre>`
   return copy ? `<div class="md-pre-box">${pre}${COPY_CODE}</div>` : pre
 }
 
@@ -256,7 +261,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       if (buffer.length === 1 && /^\s*([-*_])(\s*\1){2,}\s*$/.test(buffer[0].raw ?? '')) {
         out.push('<hr class="md-hr" />')
       } else {
-        out.push(`<p>${buffer.map((l) => l.html).join('<br />')}</p>`)
+        out.push(`<p dir="auto">${buffer.map((l) => l.html).join('<br />')}</p>`)
       }
       buffer = []
     }
@@ -269,7 +274,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       let html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>'
       head.forEach((cell, i) => {
         const a = table.align[i]
-        html += `<th${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</th>`
+        html += `<th dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</th>`
       })
       html += '</tr></thead>'
       if (body.length > 0) {
@@ -278,7 +283,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
           html += '<tr>'
           row.forEach((cell, i) => {
             const a = table.align[i]
-            html += `<td${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</td>`
+            html += `<td dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</td>`
           })
           html += '</tr>'
         })
@@ -365,7 +370,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
     if (heading) {
       flushAll()
       const level = heading[1].length
-      out.push(`<p class="md-h${level}">${inline(heading[2])}</p>`)
+      out.push(`<p class="md-h${level}" dir="auto">${inline(heading[2])}</p>`)
       continue
     }
 
@@ -380,7 +385,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
     const quote = line.match(/^\s*((?:>\s?)+)(.*)$/)
     if (quote) {
       flushAll()
-      out.push(`<blockquote class="md-quote">${inline(quote[2])}</blockquote>`)
+      out.push(`<blockquote class="md-quote" dir="auto">${inline(quote[2])}</blockquote>`)
       continue
     }
 
@@ -405,7 +410,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       const checkbox = item.checked != null
         ? `<span class="md-task${item.checked ? ' done' : ''}">${item.checked ? '✓' : '○'}</span>`
         : ''
-      out.push(`<li>${checkbox}${inline(item.text)}</li>`)
+      out.push(`<li dir="auto">${checkbox}${inline(item.text)}</li>`)
       continue
     }
 

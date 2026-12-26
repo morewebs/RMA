@@ -58,6 +58,14 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
       const more = sent.text && now.startsWith(sent.text) ? now.slice(sent.text.length) : ''
       if (/^\s/.test(more) && more.trim()) write(key, more.trimStart())
     },
+    // Words typed while a message was making its chat go on in that chat.
+    move: (from, to) => {
+      const rest = read(from)
+      if (!rest || from === to) return
+      const there = read(to)
+      write(to, there ? `${there}\n\n${rest}` : rest)
+      write(from, '')
+    },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
   }
 }

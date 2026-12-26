@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { effortChoice, effortIndexFromRatio, effortPanelLabel, nextEffortIndex } from './effort-picker.js'
+import { effortChoice, effortIndexFromRatio, effortPanelLabel, nextEffortIndex, typedEffort } from './effort-picker.js'
 
 const TIERS = ['low', 'medium', 'high']
 
@@ -69,4 +69,17 @@ test('the effort menu uses a native stepped control and keeps the model and fast
   assert.match(panel, /fitTriggerPicker/)
   assert.match(panel, /onClick=\{onPickModel\}/)
   assert.match(panel, /aria-pressed=\{fast\}/)
+})
+
+test('a typed effort is one the model has, or the message says why not', () => {
+  assert.equal(typedEffort('High', TIERS, 'Opus'), 'high')
+  assert.throws(() => typedEffort('extreme', TIERS, 'Opus'), /^Error: Opus has no effort called extreme\.$/)
+  assert.throws(() => typedEffort('high', [], 'Default model'), /Default model has no effort to set\. Pick another model first\./)
+  assert.throws(() => typedEffort(undefined, ['low', 'high'], 'Opus'), /Say which effort: \/effort low, \/effort high\./)
+  assert.throws(() => typedEffort('high', undefined), /This model has no effort to set/)
+})
+
+test('/effort is offered only where there is one to pick', () => {
+  const menus = readFileSync(new URL('./useComposerMenus.jsx', import.meta.url), 'utf8')
+  assert.match(menus, /word !== 'effort' \|\| Boolean\(panel\?\.effort\?\.tiers\?\.length\)/)
 })

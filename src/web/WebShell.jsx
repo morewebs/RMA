@@ -27,6 +27,7 @@ import { voiceWindow } from '../models/voice.js'
 import CloudNotices from '../CloudNotices.jsx'
 import SplitArea from '../SplitArea.jsx'
 import ContextMenu from '../ContextMenu.jsx'
+import { cursorTo } from '../composer-cursor.js'
 import { openChatMenu } from '../chat-menu-host.js'
 import { aroundMenu } from '../chat-menu.js'
 import { textFieldOf, textMenuItems } from '../text-menu.js'
@@ -532,6 +533,7 @@ function Shell({
     const address = isBotsView(id) ? id : botRoute(id, sessionIndex)
     if (address) return openBots(address)
     if (deviceScope && isChatView(id) && !sessions.some((row) => row.id === id) && (opened ?? chats[id])?.executor !== deviceScope) return
+    if (isChatView(id)) cursorTo(id)
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout((l) => focusLeaf(l, holder.id))
@@ -1077,6 +1079,7 @@ function Shell({
           chatReady={(id) => chatLoads[id] === 'ready'}
           chatProps={(record) => ({
             web: true,
+            focused: focused?.view === null,
             onOpenPlugins: () => goView('plugins'),
             searchMessage: searchMessage?.chat === record.id ? searchMessage : null,
             onSearchMessageRevealed: clearSearchMessage,

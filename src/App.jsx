@@ -56,6 +56,7 @@ import { useMobileDrawer } from './use-mobile-drawer.js'
 import SplitArea from './SplitArea.jsx'
 import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
+import { cursorTo } from './composer-cursor.js'
 import { openChatMenu } from './chat-menu-host.js'
 import { aroundMenu } from './chat-menu.js'
 import { textFieldOf, textMenuItems } from './text-menu.js'
@@ -684,6 +685,7 @@ function Shell() {
   const openInFocus = (id) => {
     const address = isBotsView(id) ? id : botRoute(id, sessionIndex)
     if (address) return openBots(address)
+    if (isChatView(id)) cursorTo(id)
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout(l => focusLeaf(l, holder.id))
