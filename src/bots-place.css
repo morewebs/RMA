@@ -284,6 +284,11 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 @container bots-place (min-width: 1000px) {
   .bp-conv.has-panel { grid-template-columns: minmax(0, 1fr) var(--bp-panel); }
   .bp-conv.has-panel .bp-panel { border-left-width: 1px; }
+  /* The panel takes its width out of the chat, so the text has that much less
+     beside it to keep clear of the workers. */
+  .bp-conv.has-panel .chatview.has-workers .cv-thread {
+    --island: max(0px, 304px - var(--cv-gutter) - max(0px, (100cqw - var(--bp-panel) - var(--cv-measure)) / 2 - var(--cv-gutter)));
+  }
 }
 @container bots-place (max-width: 999.98px) {
   .bp-panel { position: absolute; inset: 0 0 0 auto; z-index: 6; width: min(100%, var(--bp-panel)); visibility: hidden; transform: translateX(100%); border-left-width: 1px; }

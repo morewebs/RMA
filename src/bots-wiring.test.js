@@ -176,3 +176,8 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.equal(source('bots.js').match(/default_model_connection_id: cfg\.backend \? null/g)?.length, 2)
   assert.doesNotMatch(modal, /More options/)
 })
+
+test('with the panel open, the text beside the workers counts the panel\'s width', () => {
+  const css = source('bots-place.css')
+  assert.match(css, /\.bp-conv\.has-panel \.chatview\.has-workers \.cv-thread \{\s*--island: [^;]*100cqw - var\(--bp-panel\)/)
+})
