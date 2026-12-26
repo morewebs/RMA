@@ -203,7 +203,7 @@
   background: transparent;
   color: var(--text-2);
   font: 500 var(--type-caption) var(--font-sans);
-  cursor: default;
+  cursor: pointer;
 }
 
 .mode-switch button:hover {
@@ -227,7 +227,7 @@
   background: transparent;
   color: var(--text-1);
   font: 500 var(--type-ui) var(--font-sans);
-  cursor: default;
+  cursor: pointer;
 }
 
 .side-tile svg {
@@ -444,7 +444,7 @@
   color: color-mix(in srgb, var(--text-1), var(--text-2));
   font-size: 13px;
   font-weight: 600;
-  cursor: default;
+  cursor: pointer;
   text-align: left;
 }
 
@@ -817,8 +817,9 @@
   margin-top: var(--sb-row-gap);
 }
 
-.project-head[draggable='true'] {
-  cursor: grab;
+/* Every row is a button first: the hand closes only once a drag has begun. */
+.sidebar:has([data-project-dragging='true'], [data-dragging='true']) button {
+  cursor: grabbing;
 }
 
 .project[data-project-dragging='true'] {

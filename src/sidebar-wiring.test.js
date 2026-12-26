@@ -266,6 +266,11 @@ test('section buttons are always there, and those of one project wait for the po
   }
 })
 
+test('a row that can be dragged keeps the cursor of a button until the drag begins', () => {
+  assert.doesNotMatch(css, /cursor: (grab|default);/)
+  assert.match(css, /\.sidebar:has\(\[data-project-dragging='true'\], \[data-dragging='true'\]\) button \{\s*cursor: grabbing;/)
+})
+
 test('a menu of a sidebar button starts at the button and closes when the list scrolls', () => {
   assert.match(source, /<ContextMenu [^>]*anchorAlign="left"/)
   const menu = readFileSync(new URL('./ContextMenu.jsx', import.meta.url), 'utf8')
