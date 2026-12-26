@@ -61,7 +61,7 @@ test('the summary lists the synced chats newest first and never lists a tombston
 })
 
 test('a summary row carries only what the summary route sends', () => {
-  const row = summaryRow({ id: 'a1', executor: 'build-box', head: 3, updated_at: 7, title: 'not in the summary', harness: 'claude' })
+  const row = summaryRow({ id: 'a1', executor: 'build-box', head: 3, updated_at: 7 })
   assert.deepEqual(Object.keys(row).sort(), ['executor', 'head', 'id', 'title', 'updatedAt'].sort())
   // A title is never invented from a field the route does not send; it comes
   // from the log once the chat is opened.
@@ -582,4 +582,22 @@ test('the first round waits for an answer instead of showing no chats', async ()
   await new Promise(setImmediate)
   answer({ sessions: [] })
   assert.deepEqual(await round, [{ machine: 'desk', payload: { sessions: [] }, failed: false }])
+})
+
+test('a row that says what the chat is needs no log to be listed', () => {
+  const [row] = mergeSyncedSummaries([{ machine: 'm1', payload: { sessions: [{
+    id: 'a', executor: 'm1', head: 3, updated_at: 7, created_at: 2, harness: 'claude', title: 'Fix it', workspace: '/work/app', status: 'idle',
+  }] } }])
+  assert.equal(row.source, 'm1')
+  const session = syncedSession(row)
+  assert.deepEqual([session.harness, session.title, session.workspace, session.created_at], ['claude', 'Fix it', '/work/app', 2])
+  // A rename and a move reach a row that was read from its log before.
+  const moved = refreshedSession(session, { id: 'a', executor: 'm1', head: 5, updatedAt: 9, harness: 'claude', title: 'Renamed', workspace: null })
+  assert.equal(moved.title, 'Renamed')
+  const [left] = mergeSyncedSummaries([{ machine: 'm1', payload: { sessions: [{ id: 'a', executor: 'm1', head: 5, updated_at: 9, harness: 'claude' }] } }])
+  assert.equal(refreshedSession(session, left).workspace, null, 'a chat that left its project')
+  // An older computer says none of it, and nothing is made up.
+  const [older] = mergeSyncedSummaries([{ machine: 'm1', payload: { sessions: [{ id: 'a', executor: 'm1', head: 5, updated_at: 9 }] } }])
+  assert.equal('workspace' in older, false)
+  assert.equal(refreshedSession(session, older).title, 'Fix it')
 })

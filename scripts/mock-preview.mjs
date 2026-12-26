@@ -20,7 +20,7 @@ const webConsole = `
         window.__OPENREMOTE_CLOUD__ = { api: location.origin + '/__mock', issuer: location.origin + '/__mock' };
         window.__OPENREMOTE_PEER__ = {
           ensureDevice: async () => ({ id: 'preview-browser' }), knowDevices() {}, close() {},
-          fetchFor: () => (url, init) => { const at = new URL(url); return fetch('/__mock' + at.pathname + at.search, init) },
+          fetchFor: (machine) => (url, init) => { const at = new URL(url); return fetch('/__mock' + at.pathname + at.search, { ...init, headers: { ...init?.headers, 'x-preview-machine': machine } }) },
         };`
 
 // Signing in on this computer belongs to the desktop app, and its button opens

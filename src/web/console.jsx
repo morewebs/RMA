@@ -24,6 +24,8 @@ import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } fro
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
 import { advanceCursor, createPairedRange, createSummarySources, foldPage, lastPrompt, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
+import { READS_AT_ONCE, SETTLE_MS, createListGate, detailQueue } from './chat-details.js'
+import { loadPins } from '../sidebar-list.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
@@ -36,6 +38,8 @@ import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
 const EMPTY_CATALOG = { entries: [] }
 const NOOP = async () => {}
+// How many of the newest chats are read ahead, so that they open at once.
+const READ_AHEAD = 12
 const UNAVAILABLE = async () => {
   throw new Error('That action is not available from a paired browser session.')
 }
@@ -129,8 +133,18 @@ export function WebConsoleProvider({
   const madeChats = useRef(null)
   madeChats.current ??= createMadeChats()
   const warmInFlight = useRef(false)
+  // Which chats the list shows, and the logs being read to name the others.
+  const [gate] = useState(createListGate)
+  const [lateChats, setLateChats] = useState(() => new Set())
+  const listRound = useRef(null)
+  const readingDetails = useRef(new Set())
+  const readAhead = useRef(null)
+  const projectsHere = useRef(false)
+  projectsHere.current = projectsAnswered
   const chatsRef = useRef(chats)
   chatsRef.current = chats
+  const archivedRef = useRef(archived)
+  archivedRef.current = archived
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
   const machineRef = useRef(machineId)
@@ -161,8 +175,9 @@ export function WebConsoleProvider({
 
   const api = useMemo(() => apiFor(machineId), [apiFor, machineId])
 
-  const readChatPage = useCallback((executor, id, from, { warm = false, signal = null } = {}) => {
-    const read = (seq) => apiFor(executor).call(
+  // `source` is another computer to ask, one that holds a copy of the chat.
+  const readChatPage = useCallback((executor, id, from, { warm = false, signal = null, source = executor } = {}) => {
+    const read = (seq) => apiFor(source).call(
       'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${seq}`, null, { timeoutMs: 20000, signal: from === 0 ? null : signal },
     )
     const load = () => (pairedMachine ? pairedRange(read, from) : read(from))
@@ -277,8 +292,33 @@ export function WebConsoleProvider({
     }
   }, [apiBase, issuer, access, pairedMachine, peer, deviceScope])
 
-  // The chat list: every online machine's summary, merged, with missing rows
-  // hydrated progressively across ticks so older chats also get their titles.
+  // Takes the rows read since into the list, opens it when it is time, and
+  // says which chats are late for it (chat-details.js).
+  const settleList = useCallback(() => {
+    const round = listRound.current
+    if (!round || !alive.current) return
+    setSessions((current) => current.some((item) => item.detailsPending && hydrated.current.get(item.id)?.executor === item.executor)
+      ? current.map((item) => {
+          const session = item.detailsPending ? hydrated.current.get(item.id) : null
+          return session?.executor === item.executor
+            ? { ...session, ...lastPrompt(item, session), head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+            : item
+        })
+      : current)
+    const { open, late } = gate.round({ ...round, projects: projectsHere.current })
+    setLateChats(late)
+    if (open) setSessionsAnswered(true)
+  }, [gate])
+  const showLateChats = useCallback(() => {
+    gate.show()
+    setLateChats(gate.late())
+  }, [gate])
+  useEffect(() => {
+    if (projectsAnswered) settleList()
+  }, [projectsAnswered, settleList])
+
+  // The chat list: every online machine's summary, merged. A daemon that names
+  // its chats there is done with that; an older one's chats are read for it.
   const refreshSummaries = useCallback(async () => {
     if (summaryInFlight.current) return
     summaryInFlight.current = true
@@ -316,16 +356,55 @@ export function WebConsoleProvider({
       // time, and its status, attention and team when the daemon sends them.
       const list = rows.map((row) => {
         const cached = cachedSession(row)
-        return cached ? refreshedSession(cached, row) : syncedSession(row)
+        if (cached) return refreshedSession(cached, row)
+        return row.harness ? syncedSession(row) : { ...syncedSession(row), detailsPending: true }
       })
       const askedAt = new Map(onlineMachines.map(({ id }) => [id, -1]))
       for (const { machine, payload } of answers) if (payload) askedAt.set(machine, payload.asked)
       setSessions((current) => withLate(list, current, ({ id, executor }) =>
         askedAt.has(executor) && madeChats.current.after(id, askedAt.get(executor))))
-      setSessionsAnswered(true)
       setSummariesError(null)
+      const named = (row) => Boolean(row.harness || cachedSession(row) || !row.executor)
+      // No list waits for an archived chat, which is read after the others.
+      const known = (row) => named(row) || archivedRef.current.has(row.id)
+      const online = onlineMachines.map(({ id }) => id)
+      if (!listRound.current) setTimeout(settleList, SETTLE_MS + 50)
+      listRound.current = { rows, known, asked: online, heard: answers.filter((answer) => answer.payload || answer.failed).map(({ machine }) => machine) }
+
+      // Rows an older daemon does not name, read all in one go, a few at once.
+      const queue = detailQueue(rows, {
+        known: named, reading: readingDetails.current, readAt: rowReadAt.current,
+        first: [location.hash.slice(1), ...loadPins()], last: archivedRef.current,
+      })
+      const kept = new Set(gate.isOpen() ? [] : queue.slice(0, READ_AHEAD).map((row) => row.id))
+      const readDetails = async () => {
+        while (alive.current && queue.length) {
+          const row = queue.shift()
+          if (readingDetails.current.has(row.id)) continue
+          readingDetails.current.add(row.id)
+          rowReadAt.current.set(row.id, Date.now())
+          try {
+            // The computer that runs it may be away while another has a copy.
+            const source = online.includes(row.executor) ? row.executor : row.source ?? row.executor
+            const page = await readChatPage(row.executor, row.id, 0, { source, warm: kept.has(row.id) })
+            if (!alive.current) return
+            if (page?.events?.length) {
+              foldedSeq.current.set(row.id, advanceCursor(-1, page))
+              hydrated.current.set(row.id, syncedSession(row, page.events))
+            }
+          } catch {
+            // It is tried again in a while; until then the list does not hold it.
+          } finally {
+            readingDetails.current.delete(row.id)
+          }
+          if (!readingDetails.current.size || readingDetails.current.size % READS_AT_ONCE === 0) settleList()
+        }
+        if (!readingDetails.current.size) settleList()
+      }
+      for (let n = readingDetails.current.size; n < Math.min(READS_AT_ONCE, queue.length); n += 1) void readDetails()
+      settleList()
       if (warmInFlight.current) return
-      // Rows never read are read from the start of their log. Rows read before
+      // The newest chats are read ahead, once. Rows read before
       // whose log moved on, on a daemon whose summary does not say their status,
       // are read from where they stopped: a worker's status moves only in its
       // log there, and without this its row stayed at what it said when first
@@ -334,7 +413,8 @@ export function WebConsoleProvider({
       // moves a busy chat's log, so those reads are few a poll, the newest
       // first, each row at most once in a while, and never for a chat that is
       // open: its own poll reads the same pages and folds them into its row.
-      const missing = rows.filter((row) => row.executor && !cachedSession(row))
+      if (gate.isOpen()) readAhead.current ??= rows.filter((row) => row.executor && row.harness && !cachedSession(row)).slice(0, READ_AHEAD)
+      const ahead = (readAhead.current ?? []).splice(0)
       const stale = staleSummaryRows(rows, {
         folded: foldedSeq.current,
         cached: (row) => Boolean(cachedSession(row)),
@@ -344,7 +424,7 @@ export function WebConsoleProvider({
         now: Date.now(),
       })
       const work = [
-        ...missing.slice(0, 12 - stale.length).map((row) => ({ row, from: 0 })),
+        ...ahead.map((row) => ({ row, from: 0 })),
         ...stale.map((row) => ({ row, from: (foldedSeq.current.get(row.id) ?? -1) + 1 })),
       ]
       if (!work.length) return
@@ -363,12 +443,6 @@ export function WebConsoleProvider({
               foldedSeq.current.set(row.id, advanceCursor(-1, page))
               const session = syncedSession(row, page.events)
               hydrated.current.set(row.id, session)
-              // Each row can show its label without waiting for other machines.
-              setSessions((current) => current.map((item) =>
-                item.id === row.id && item.executor === row.executor && !item.harness
-                  ? { ...session, ...lastPrompt(item, session), head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
-                  : item,
-              ))
               continue
             }
             foldIntoRow(row, page.events)
@@ -401,7 +475,7 @@ export function WebConsoleProvider({
     } finally {
       summaryInFlight.current = false
     }
-  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope, readSummaries])
+  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope, readSummaries, gate, settleList])
 
   useEffect(() => {
     return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
@@ -1453,13 +1527,25 @@ export function WebConsoleProvider({
     return response.json()
   }, [pairedMachine, apiBase, issuer])
 
+  // A chat that cannot be named yet is on no list, in the sidebar or elsewhere.
+  const namedSessions = useMemo(
+    () => (sessions.some((row) => row.detailsPending) ? sessions.filter((row) => !row.detailsPending) : sessions),
+    [sessions],
+  )
+  const lateList = useMemo(() => {
+    if (!lateChats.size) return null
+    const here = new Set(namedSessions.map((row) => row.id))
+    return { ids: lateChats, loading: [...lateChats].filter((id) => !here.has(id)).length, show: showLateChats }
+  }, [lateChats, namedSessions, showLateChats])
+
   const value = useMemo(
     () => ({
       api,
       connection,
       capabilities,
       capabilitiesByDevice,
-      sessions,
+      sessions: namedSessions,
+      lateChats: lateList,
       machines,
       mcpServers,
       plugins,
@@ -1579,7 +1665,8 @@ export function WebConsoleProvider({
       connection,
       capabilities,
       capabilitiesByDevice,
-      sessions,
+      namedSessions,
+      lateList,
       machines,
       mcpServers,
       plugins,

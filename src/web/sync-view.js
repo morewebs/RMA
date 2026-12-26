@@ -6,8 +6,9 @@
 // own (`crate::sync::summary` and `crate::sync::range`), and nothing here reads
 // a field those routes do not send.
 
-/// What a summary row may say about a chat's state, beside its place in the
-/// log: its status, what waits on a person (`attention`, null when nothing
+/// What a summary row may say about a chat, beside its place in the log. What
+/// it is: its App, title and folder, and who or what started it. And its
+/// state: its status, what waits on a person (`attention`, null when nothing
 /// does, read at `attention_head`), the lead that started it (`parent`), and
 /// the two times the sidebar sorts by, when it was created and when the user
 /// last wrote in it.
@@ -16,6 +17,13 @@
 /// was not sent is left out rather than guessed.
 export function liveFields(session) {
   const out = {}
+  for (const field of ['harness', 'title', 'workspace', 'brief_mode', 'started_by', 'rule_id']) {
+    if (typeof session?.[field] === 'string' && session[field]) out[field] = session[field]
+  }
+  // A row that names its App says everything it knows, so a folder it leaves
+  // out is a chat that left its project.
+  if (out.harness) out.workspace ??= null
+  if (Array.isArray(session?.participant_bot_ids)) out.participant_bot_ids = session.participant_bot_ids
   if (typeof session?.status === 'string' && session.status) out.status = session.status
   if (session?.attention === null || (session?.attention && typeof session.attention === 'object')) {
     out.attention = session.attention
@@ -45,8 +53,8 @@ export function summaryRow(session, titles = {}) {
     executor: typeof session.executor === 'string' ? session.executor : '',
     head: Number.isFinite(session.head) ? session.head : 0,
     updatedAt: Number.isFinite(session.updated_at) ? session.updated_at : 0,
-    // The summary carries no title: a chat's name is in its log (a rename
-    // event, or its first message), so it appears once the chat is opened.
+    // An older daemon sends no title: the chat's name is then in its log (a
+    // rename event, or its first message).
     title: typeof titles[session.id] === 'string' ? titles[session.id] : null,
     ...liveFields(session),
   }
@@ -281,8 +289,8 @@ export function canSend(text) {
 }
 
 /// A synced summary row as the desktop Session the console's views read. The
-/// summary carries id, executor, head and time; the chat's own log carries the
-/// rest: `session.created` and `session.updated` hold the whole Session, and
+/// summary of an older daemon carries only id, executor, head and times; the
+/// chat's own log carries the rest: `session.created` and `session.updated` hold the whole Session, and
 /// `session.status_changed` moves its status on (with the reason, when it
 /// stopped on an error). Events are folded in order onto `base`, the session
 /// already read from the log's earlier events, so a row can be brought up to
@@ -417,7 +425,7 @@ export function createSummarySources({ grace = SUMMARY_GRACE_MS, setTimeout: lat
 export function mergeSyncedSummaries(machines = []) {
   const byId = new Map()
   const buried = new Set()
-  for (const { payload } of Array.isArray(machines) ? machines : []) {
+  for (const { machine, payload } of Array.isArray(machines) ? machines : []) {
     for (const stone of Array.isArray(payload?.tombstones) ? payload.tombstones : []) {
       if (typeof stone?.id === 'string') buried.add(stone.id)
     }
@@ -427,7 +435,7 @@ export function mergeSyncedSummaries(machines = []) {
       const head = Number.isFinite(row.head) ? row.head : 0
       const existing = byId.get(row.id)
       if (!existing || updatedAt > existing.updatedAt) {
-        byId.set(row.id, { id: row.id, executor: row.executor ?? null, head, updatedAt, ...liveFields(row) })
+        byId.set(row.id, { id: row.id, executor: row.executor ?? null, head, updatedAt, source: machine ?? null, ...liveFields(row) })
       }
     }
   }

@@ -58,6 +58,10 @@ Use `sidebar` for a full sidebar: four projects, one of them empty, a chat with
 two workers, a failed chat, a right-to-left title and loose chats. To have a chat
 ask for an approval while you watch, in any scenario,
 `POST {"chat": "atlas-search"}` to `/__mock/__preview/approval`.
+The web console signs in to an account with one computer. For more computers
+(up to three) and a longer list, `POST {"machines": 3, "chats": 200}` to
+`/__mock/__preview/cloud`, then reload. `"older": true` makes them computers
+whose list does not name its chats, and `"delay": 600` slows each chat's log.
 Use `issues` for the Issues & pull requests page: a project with both, an empty
 one, a slow one, and one for each reason GitHub cannot be read (no GitHub
 remote, signed out, no GitHub CLI, no connection). PR #144 has a failing check

@@ -69,6 +69,7 @@ import { harnessLabel } from './harness-names.js'
 import ContextMenu from './ContextMenu.jsx'
 import { chatMenuItems } from './ChatMenu.jsx'
 import { openChatActions } from './chat-menu-host.js'
+import { machineMarks } from './machine-marks.js'
 import { aroundMenu } from './chat-menu.js'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { shownTitle } from './rename-chat.js'
@@ -206,7 +207,7 @@ export default function Sidebar({
   // only Needs you and search still show them; without it nothing changes.
   onOpenBotChat = null,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting, lateChats = null } = useConsole()
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
@@ -456,7 +457,21 @@ export default function Sidebar({
   // the nesting below all read the same place for it.
   const rows = useMemo(() => followLeads(ownRows, folders), [ownRows, folders])
 
-  const listRows = useMemo(() => onOpenBotChat ? withoutBotChats(rows) : rows, [rows, onOpenBotChat])
+  // Chats whose names came after the list was drawn wait for "Show ... more
+  // chats" at its end: put in by themselves, they would move the rows around them.
+  const listRows = useMemo(() => {
+    const own = onOpenBotChat ? withoutBotChats(rows) : rows
+    return lateChats ? own.filter((row) => !lateChats.ids.has(row.id) || row.id === active) : own
+  }, [rows, onOpenBotChat, lateChats, active])
+  const lateCount = lateChats ? rows.filter((row) => lateChats.ids.has(row.id) && !(row.botId && onOpenBotChat)).length : 0
+  // Where a chat runs is worth saying only when there is a choice: with every
+  // chat on one computer, each row would repeat its name.
+  const machineIds = mode === 'cloud'
+    ? [...new Set([...listRows.map((row) => row.executor), ...(web ? [] : [thisDevice])].filter(Boolean))].sort().join(' ') : ''
+  const machineMark = useMemo(() => {
+    const ids = machineIds.split(' ')
+    return ids.length > 1 ? machineMarks(ids.map((id) => ({ id, name: deviceName(devices, id) }))) : null
+  }, [machineIds, devices])
   const openChat = (row) => row.botId && onOpenBotChat ? onOpenBotChat(row.botId, row.id) : onSelect(row.id)
   const openChatById = (id) => {
     const row = rows.find((other) => other.id === id)
@@ -1467,7 +1482,7 @@ export default function Sidebar({
     const here = !row.device || (web && row.executor === machineId)
     const project = byApp || (group === PINNED && here) ? folders.get(projectWorkspace(row)) : null
     const place = here && row.workspace ? placeWords(placeOf(row.workspace)) : null
-    return [row.title, project && `In ${projectName(project)}`, byApp && row.device && `On ${row.device}`, place?.worktree && place.title].filter(Boolean).join('\n')
+    return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title].filter(Boolean).join('\n')
   }
 
   // One chat in Needs you: the same chat as its row in the list, with what it
@@ -1621,12 +1636,14 @@ export default function Sidebar({
               </span>
             )}
           </div>
-          {phone && mode === 'cloud' && (row.device || (byApp && homeName(row))) && (
-            <span className="chat-device pv">{[byApp && homeName(row), row.device].filter(Boolean).join(' · ')}</span>
+          {phone && mode === 'cloud' && ((machineMark && row.device) || (byApp && homeName(row))) && (
+            <span className="chat-device pv">{[byApp && homeName(row), machineMark && row.device].filter(Boolean).join(' · ')}</span>
           )}
         </div>
-        {!phone && !byApp && mode === 'cloud' && row.device && (
-          <span className="chat-device pv">{row.device}</span>
+        {/* The title has the row. Its computer is two letters after it, and its
+            name is in the row's tooltip. */}
+        {!phone && machineMark && row.device && (
+          <span className="chat-machine pv" role="img" aria-label={`On ${row.device}`}>{machineMark.get(row.executor)}</span>
         )}
         <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id))} />
       </button>
@@ -2229,6 +2246,9 @@ export default function Sidebar({
             )}
           </>}
         </MotionFold>
+        {lateChats && !searching && !filtering && (lateChats.loading > 0 || lateCount > 0) && (lateChats.loading > 0
+          ? <p className="sb-empty sb-late" role="status">Loading {lateChats.loading} more {lateChats.loading === 1 ? 'chat' : 'chats'}…</p>
+          : <button type="button" className="sb-more sb-late" onClick={() => { rememberRows('chat'); lateChats.show() }}>Show {lateCount} more {lateCount === 1 ? 'chat' : 'chats'}</button>)}
         {searching && grouped.projects.length === 0 && listed.length === 0 && sessionsAnswered && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}

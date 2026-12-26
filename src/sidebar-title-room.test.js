@@ -18,11 +18,15 @@ test('at rest a chat title runs to the row\'s end, and the row never changes wid
 })
 
 test('on hover the title fades out beneath the actions instead of reflowing', () => {
-  const fade = block(".app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles")
+  const fade = block(".app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > .chat-titles")
   assert.match(fade, /mask-image: linear-gradient\(to left, transparent calc\(2 \* var\(--sb-action-size\)/)
 })
 
-test('a row that names its device keeps room for the actions, so they never cover the name', () => {
-  assert.match(block('.app-frame:not(.is-mobile) .chat-item:has(> .chat-row > .chat-device) > .chat-row'),
-    /padding-inline-end: calc\(2 \* var\(--sb-action-size\) \+ 6px\);/)
+test('a computer\'s name never takes room from a title', () => {
+  const sidebar = readFileSync(new URL('./Sidebar.jsx', import.meta.url), 'utf8')
+  // Two letters, and only when the chats run on several computers.
+  assert.match(sidebar, /return ids\.length > 1 \? machineMarks\(/)
+  assert.match(sidebar, /!phone && machineMark && row\.device && \(\s*<span className="chat-machine pv" role="img" aria-label=\{`On \$\{row\.device\}`\}/)
+  assert.match(sidebar, /phone && mode === 'cloud' && \(\(machineMark && row\.device\)/)
+  assert.doesNotMatch(css, /\.chat-row > \.chat-device/)
 })

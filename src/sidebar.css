@@ -583,7 +583,7 @@
 }
 
 /* A row the filter no longer asks for stays where it is, a step back. */
-.chat-row[data-held] > :is(.chat-app, .chat-titles, .chat-device) {
+.chat-row[data-held] > :is(.chat-app, .chat-titles, .chat-machine) {
   opacity: 0.55;
 }
 
@@ -1127,10 +1127,18 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   color: var(--text-2);
 }
 
-/* Where a Cloud chat runs, when that isn't this computer. */
-.chat-device {
+/* The computer of a Cloud chat, when there are several. */
+.chat-machine {
   flex: none;
-  max-width: 40%;
+  min-width: 16px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  text-align: center;
+}
+
+/* Touch has no tooltip, so the computer is named on a line of its own. */
+.chat-device {
   overflow: hidden;
   font-size: 11px;
   color: var(--text-3);
@@ -1654,25 +1662,15 @@ button.chat-more {
   padding-inline-end: 8px;
 }
 
-.app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+.app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > .chat-titles {
   mask-image: linear-gradient(to left, transparent calc(2 * var(--sb-action-size) - 26px), #000 calc(2 * var(--sb-action-size) - 10px));
 }
 
 /* The actions stand where the mark is, so it gives them the place. */
 @media (hover: hover) {
-  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > .sb-mark {
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > :is(.sb-mark, .chat-machine) {
     opacity: 0;
   }
-}
-
-/* A device name sits at the row's end, where the actions would cover it. */
-.app-frame:not(.is-mobile) .chat-item:has(> .chat-row > .chat-device) > .chat-row {
-  padding-inline-end: calc(2 * var(--sb-action-size) + 6px);
-}
-
-.app-frame:not(.is-mobile) .chat-row > .chat-device + .sb-mark {
-  position: absolute;
-  right: 8px;
 }
 
 .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-quick-pin {
@@ -1716,10 +1714,6 @@ button.chat-more {
     padding-inline-end: calc(var(--sb-action-size) + 6px);
   }
 
-  .app-frame:not(.is-mobile) .chat-row > .chat-device + .sb-mark {
-    right: calc(var(--sb-action-size) + 6px);
-  }
-
   .app-frame:not(.is-mobile) .chat-item > .chat-more {
     opacity: 1;
     pointer-events: auto;
@@ -1729,7 +1723,7 @@ button.chat-more {
     display: none;
   }
 
-  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > .chat-titles {
     mask-image: none;
   }
 }

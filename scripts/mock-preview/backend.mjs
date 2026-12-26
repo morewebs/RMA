@@ -146,6 +146,21 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       return chat
     },
   })
+  // The account the web console signs in to: how many computers it has, how
+  // many chats, and whether their RMA is one whose list does not name them.
+  let cloud
+  function shapeCloud({ machines = 1, chats = 0, older = false, delay = 0 } = {}) {
+    cloud = { machines: [DEVICE, 'preview-server', 'preview-laptop'].slice(0, Math.max(1, machines)), older: older === true, delay: Number(delay) || 0, asked: { summary: 0, logs: 0 } }
+    const apps = ['claude', 'codex', 'opencode', 'grok', 'pi']
+    for (let i = sessions.length; i < chats; i += 1) {
+      const folder = i % 4 ? projects[i % projects.length]?.folders[0] : null
+      const chat = session(`many-${i}`, `Older chat ${i}: ${['tidy the build script', 'compare the two layouts', 'explain the failing check'][i % 3]}`, apps[i % apps.length], folder ?? null)
+      chat.created_at = Date.now() - i * 3_600_000
+      say(chat, 'user', chat.title)
+      sessions.push(chat)
+    }
+    sessions.forEach((chat, i) => { chat.machine = cloud.machines[i % cloud.machines.length] })
+  }
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   let revision = 1
@@ -434,6 +449,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         } })
       }
     }
+    shapeCloud()
   }
   function session(id, title, harness, workspace) {
     return { id, title, harness, workspace, status: 'idle', created_at: Date.now(), updated_at: Date.now(), events: [], queue: [], permission_mode: 'default' }
@@ -527,6 +543,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       const url = new URL(req.url, 'http://localhost')
       const path = url.pathname.replace(/^\/devices\/[^/]+/, '')
       const method = req.method
+      // The web console says which computer of the account it asks.
+      const device = req.headers?.['x-preview-machine'] || DEVICE
       let body = {}
       if (method !== 'GET' && method !== 'HEAD') {
         let raw = ''
@@ -541,6 +559,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
         reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp })
         return reply(res, { ok: true, scenario })
+      }
+      if (path === '/__preview/cloud') {
+        if (method === 'POST') shapeCloud(body)
+        return reply(res, { ok: true, ...cloud })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
@@ -703,24 +725,35 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (answer) return reply(res, answer.body, answer.status)
       }
       // A synced chat's log and the list of them, as the web console reads both.
-      if (path === '/sync/summary') return reply(res, { v: 1, tombstones: [], sessions: sessions.map((chat) => ({
-        id: chat.id, executor: DEVICE, head: (chat.events.at(-1)?.seq ?? 0) + 1, created_at: chat.created_at, updated_at: chat.updated_at,
-        last_prompt_at: chat.last_prompt_at, bot_id: chat.bot_id,
-      })) })
+      if (path === '/sync/summary') {
+        cloud.asked.summary += 1
+        return reply(res, { v: 1, tombstones: [], sessions: sessions.filter((chat) => (chat.machine ?? DEVICE) === device).map((chat) => {
+          const { attention, attention_head } = sessionIndexRow(chat)
+          return {
+            id: chat.id, executor: device, head: (chat.events.at(-1)?.seq ?? 0) + 1, created_at: chat.created_at, updated_at: chat.updated_at,
+            last_prompt_at: chat.last_prompt_at, bot_id: chat.bot_id,
+            ...(cloud.older ? {} : { harness: chat.harness, title: chat.title ?? undefined, workspace: chat.workspace ?? undefined, status: chat.status,
+              parent: chat.parent, started_by: chat.started_by, rule_id: chat.rule_id, brief_mode: chat.brief_mode,
+              participant_bot_ids: chat.participant_bot_ids, attention: attention ?? null, attention_head }),
+          }
+        }) })
+      }
       const log = path.match(/^\/sync\/sessions\/([^/]+)\/events$/)?.[1]
       if (log) {
         const chat = sessions.find((row) => row.id === log)
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
         const { events, ...row } = chat
         const from = Number(url.searchParams.get('from')) || 0
-        const created = { v: 1, seq: 0, session_id: chat.id, at: chat.created_at, type: 'session.created', session: { ...row, executor: DEVICE, status: 'idle' } }
+        cloud.asked.logs += 1
+        if (cloud.delay) await new Promise((resolve) => { setTimeout(resolve, cloud.delay) })
+        const created = { v: 1, seq: 0, session_id: chat.id, at: chat.created_at, type: 'session.created', session: { ...row, executor: device, status: 'idle' } }
         const all = [created, ...events.map((event) => ({ v: 1, session_id: chat.id, ...event }))]
         return reply(res, { events: all.filter((event) => event.seq >= from), head: (events.at(-1)?.seq ?? 0) + 1 })
       }
       // The account the web console signs in to, with this computer in it.
       if (path === '/devices') return reply(res, {
         account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
-        devices: [{ id: DEVICE, name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.24', online: true }],
+        devices: cloud.machines.map((id, i) => ({ id, name: ['Preview desktop', 'Studio server', 'Travel laptop'][i], kind: 'machine', platform: i ? 'linux' : 'windows', app_version: '0.6.24', online: true })),
       })
       if (path === '/oauth/userinfo') return reply(res, { sub: 'preview-account', email: 'alex@example.test' })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
@@ -729,6 +762,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const source = body.app_account_id ? { endpoint_id: null, model: body.model }
           : models.bind(body.harness, body.endpoint_id, body.model, { useDefault: true })
         const chat = session(randomUUID(), null, body.harness, body.workspace || (body.bot_id ? `/preview/bots/${body.bot_id}` : '/preview/rma'))
+        chat.machine = device
         if (body.bot_id) chat.bot_id = body.bot_id
         if (body.participant_bot_ids?.length) chat.participant_bot_ids = body.participant_bot_ids
         Object.assign(chat, { effort: body.effort, permission_mode: body.permission_mode ?? 'default', fast: body.fast === true, model: source.model })
