@@ -1068,6 +1068,12 @@
   padding-inline: 0;
 }
 
+/* A fold clips what leaves it, so the ring stays inside the button. */
+.af-modal .af-days .af-chip:focus-visible,
+.automations .am-rule-waiting .am-button:focus-visible {
+  outline-offset: -2px;
+}
+
 .af-notes {
   display: flex;
   align-items: flex-start;
@@ -1104,8 +1110,9 @@
   width: calc((100% - 10px) / 2);
 }
 
-/* Room for the longest of its lines, so the task below stays put when the App
-   or the permission changes. */
+/* Room for the longest of their lines, so what is below stays put when the
+   schedule, the App or the permission changes. */
+.af-schedule-note,
 .af-unattended {
   min-height: calc(2 * 1.45em);
 }

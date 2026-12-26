@@ -584,7 +584,7 @@ export default function AutomationForm({ rule, onClose }) {
                 caught up. An interval counts from the last run, so a gap ends
                 in one run, not several. */}
             {kind === 'schedule' && (
-              <p className="af-when-note">
+              <p className="af-when-note af-schedule-note">
                 {cadence === null
                   ? 'Choose how often the rule runs.'
                   : runsByClock(cadence)
