@@ -11,7 +11,9 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  /* Never sideways: the light on the model placeholder runs past the edge, and a
+     scrollbar there would lift the message box. */
+  overflow: hidden auto;
   background: var(--bg-app);
 }
 

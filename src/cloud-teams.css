@@ -430,7 +430,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-setup li .teams-btn { min-height: 32px; }
 
 /* Loading: the roster's own shape. */
-.teams-skeleton { position: relative; display: grid; gap: 0; }
+.teams-skeleton { position: relative; display: grid; gap: 0; overflow: clip; }
 .teams-skeleton-bar { width: min(280px, 100%); height: 36px; margin: 8px 0 40px; --skeleton-radius: var(--tm-field-radius); }
 .teams-skeleton-row {
   display: grid;
