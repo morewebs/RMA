@@ -244,6 +244,9 @@ impl Store {
             if self.state.sessions.contains_key(&id) {
                 continue;
             }
+            if self.state.removed.contains(&id) {
+                continue;
+            }
             if self.state.tombstones.contains_key(&id) {
                 // Deleted everywhere: its log can outlive its session
                 // record (a delete interrupted by the filesystem leaves

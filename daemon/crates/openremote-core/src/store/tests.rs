@@ -270,6 +270,58 @@ fn a_private_chat_is_deleted_only_once_it_is_down() {
     assert!(Store::open(dir).unwrap().session(&gone).is_err());
 }
 
+fn stopped_chat(store: &mut Store) -> SessionId {
+    let mut chat = session();
+    chat.status = SessionStatus::Stopped;
+    let id = chat.id;
+    store
+        .append(id, EventPayload::SessionCreated { session: chat })
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_deleted_chat_whose_files_stayed_does_not_come_back() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let id = stopped_chat(&mut store);
+    let folder = session_dir(&dir, &id);
+    // RMA stopped after it had saved the removal, before the files went.
+    store.forget_session(&id);
+    store.persist().unwrap();
+    drop(store);
+    assert!(folder.join("events.jsonl").is_file());
+    let mut store = Store::open(dir.clone()).unwrap();
+    assert!(store.session(&id).is_err());
+    assert!(!folder.exists(), "what was left went at the start");
+
+    // The same chat may come back from another device, with a log of its own.
+    store.state.removed.insert(id);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("events.jsonl"), "left over\n").unwrap();
+    let mut chat = session();
+    chat.id = id;
+    store
+        .append(id, EventPayload::SessionCreated { session: chat })
+        .unwrap();
+    assert_eq!(store.events_after(&id, None).unwrap().len(), 1);
+    drop(store);
+    assert!(Store::open(dir).unwrap().session(&id).is_ok());
+}
+
+#[test]
+fn no_files_go_before_the_removal_is_saved() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let id = stopped_chat(&mut store);
+    // A folder with something in it can't be replaced by the state file.
+    let state = dir.join("state.json");
+    fs::remove_file(&state).unwrap();
+    fs::create_dir_all(state.join("in-the-way")).unwrap();
+    assert!(store.delete_private(&id).is_err());
+    assert!(session_dir(&dir, &id).join("events.jsonl").is_file());
+}
+
 pub(super) fn session() -> Session {
     Session {
         app_account_id: None,
@@ -753,7 +805,7 @@ fn a_chats_browser_use_is_kept_and_never_taken_back() {
     let mut store = Store::open(dir).unwrap();
     assert!(store.browser_used(&s.id));
     // A chat that is gone takes it along.
-    store.forget_session(&s.id).unwrap();
+    store.forget_session(&s.id);
     assert!(!store.browser_used(&s.id));
 }
 

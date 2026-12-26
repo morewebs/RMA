@@ -197,6 +197,10 @@ struct State {
     this_device: Option<DeviceId>,
     #[serde(default)]
     tombstones: BTreeMap<SessionId, Tombstone>,
+    /// Chats that are gone while their folder may still be there: it could
+    /// not be deleted yet, and must not bring them back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed: BTreeSet<SessionId>,
     /// The chats whose agent has used OpenRemote's browser here. This
     /// device's own fact, never in a chat's events, so it never travels:
     /// the browser is used where the chat runs. Never cleared while the
@@ -249,6 +253,13 @@ const SAVE_AGAIN_MS: i64 = 2_000;
 /// removes the folder.
 pub fn session_dir(store: &std::path::Path, id: &SessionId) -> PathBuf {
     store.join("sessions").join(id.to_string())
+}
+
+fn remove_folder(folder: &std::path::Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 impl Store {
@@ -327,6 +338,7 @@ impl Store {
         };
         let rekeyed = store.rekey_installed_plugins();
         let contributed = store.backfill_plugin_contributions();
+        let swept = store.sweep_removed();
         let healed = store.heal_logs()?;
         let discovered = store.discover_logs()?;
         let pruned = store.prune_receipts();
@@ -341,6 +353,7 @@ impl Store {
         if migrated_schema
             || rekeyed
             || contributed
+            || swept
             || healed
             || discovered
             || pruned
@@ -2038,6 +2051,7 @@ impl Store {
                 "chat {session_id} was deleted"
             )));
         }
+        self.clear_removed(&session_id)?;
         // Only session.created may name a session the state doesn't know -
         // it is the event that inserts it.
         match self.state.sessions.get(&session_id) {
@@ -2130,6 +2144,7 @@ impl Store {
                 )));
             }
         }
+        self.clear_removed(&session_id)?;
         let mut head = self.state.next_seq.get(&session_id).copied().unwrap_or(0);
         let mut lines = String::new();
         let mut known = Vec::new();
@@ -2303,9 +2318,9 @@ impl Store {
     /// Deletes a synced chat for good: its record, decisions and log, and
     /// remembers the deletion so no peer hands it back.
     pub fn tombstone(&mut self, session_id: SessionId, stone: Tombstone) -> Result<(), StoreError> {
-        self.forget_session(&session_id)?;
+        self.forget_session(&session_id);
         self.state.tombstones.insert(session_id, stone);
-        self.persist()
+        self.finish_removal()
     }
 
     /// Guarded remote tombstone application: refuses to delete private chats,
@@ -2365,11 +2380,11 @@ impl Store {
             .map(|s| s.id)
             .collect();
         for id in &synced {
-            self.forget_session(id)?;
+            self.forget_session(id);
         }
         self.state.tombstones.clear();
         self.state.this_device = None;
-        self.persist()?;
+        self.finish_removal()?;
         Ok(synced.len())
     }
 
@@ -2386,8 +2401,8 @@ impl Store {
         if self.events_after(session_id, None)?.iter().any(said) {
             return Ok(false);
         }
-        self.forget_session(session_id)?;
-        self.persist()?;
+        self.forget_session(session_id);
+        self.finish_removal()?;
         Ok(true)
     }
 
@@ -2401,12 +2416,14 @@ impl Store {
         if session.executor.is_some() || session.status.is_alive() {
             return Ok(false);
         }
-        self.forget_session(session_id)?;
-        self.persist()?;
+        self.forget_session(session_id);
+        self.finish_removal()?;
         Ok(true)
     }
 
-    fn forget_session(&mut self, session_id: &SessionId) -> Result<(), StoreError> {
+    /// Takes a chat out of the state. Its files stay until that is saved:
+    /// see `finish_removal`.
+    fn forget_session(&mut self, session_id: &SessionId) {
         for rule in self.state.rules.values_mut() {
             if let Some(run) = rule
                 .runs
@@ -2421,11 +2438,6 @@ impl Store {
                 );
             }
         }
-        // Its pictures go with it. A picture that can't be removed now is
-        // only disk space, never a reason to keep a deleted chat.
-        if let Err(e) = self.blobs.release(*session_id) {
-            eprintln!("warning: chat {session_id}'s pictures weren't all removed: {e}");
-        }
         self.state.sessions.remove(session_id);
         self.state.next_seq.remove(session_id);
         self.state.browser_used.remove(session_id);
@@ -2433,10 +2445,56 @@ impl Store {
         self.state
             .decisions
             .retain(|_, d| d.session_id != *session_id);
-        match fs::remove_dir_all(session_dir(&self.dir, session_id)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+        self.state.removed.insert(*session_id);
+    }
+
+    /// Saves that the forgotten chats are gone, and only then deletes their
+    /// files. The other way round, a stop in between brings a chat back from
+    /// what is left of its log.
+    fn finish_removal(&mut self) -> Result<(), StoreError> {
+        self.persist()?;
+        let recorded = self.state.removed.clone();
+        if self.sweep_removed() && self.persist().is_err() {
+            // The saved record still names them: keep to it, so a chat that
+            // comes back is taken off it before it gets a log.
+            self.state.removed = recorded;
         }
+        Ok(())
+    }
+
+    /// Deletes the files of chats recorded as removed. What can't be deleted
+    /// now is tried again at the next start. Says whether the record changed.
+    fn sweep_removed(&mut self) -> bool {
+        let before = self.state.removed.len();
+        for id in std::mem::take(&mut self.state.removed) {
+            if self.state.sessions.contains_key(&id) {
+                continue;
+            }
+            // A picture that stays is only disk space.
+            if let Err(e) = self.blobs.release(id) {
+                eprintln!("warning: chat {id}'s pictures weren't all removed: {e}");
+            }
+            if let Err(e) = remove_folder(&session_dir(&self.dir, &id)) {
+                eprintln!("warning: the files of deleted chat {id} stay until the next start: {e}");
+                self.state.removed.insert(id);
+            }
+        }
+        self.state.removed.len() != before
+    }
+
+    /// Before a chat that was removed comes back, from another device for
+    /// one: its new log must not go on after what is left of the old.
+    fn clear_removed(&mut self, id: &SessionId) -> Result<(), StoreError> {
+        if self.state.removed.contains(id) && !self.state.sessions.contains_key(id) {
+            remove_folder(&session_dir(&self.dir, id))?;
+            self.state.removed.remove(id);
+            // Saved before the new log exists, or the next start deletes it.
+            if let Err(e) = self.persist() {
+                self.state.removed.insert(*id);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// How many events this device holds for a chat (its next seq).
