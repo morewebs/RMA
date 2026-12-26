@@ -663,7 +663,7 @@ pub(super) fn result_text(
 
 /// The answers that found no chat, for the bot's next one.
 pub(crate) fn late_text(late: &[LateAnswer]) -> String {
-    const TAG: &str = "rma-owner-answers";
+    const TAG: &str = crate::ledger::tags::OWNER_ANSWERS;
     let answers: Vec<&str> = late.iter().map(|l| l.text.as_str()).collect();
     format!(
         "<{TAG}>\nThese came after the chat that asked was gone.\n\n{}\n</{TAG}>",

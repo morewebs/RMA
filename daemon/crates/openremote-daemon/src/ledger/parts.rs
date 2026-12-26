@@ -2,6 +2,33 @@
 
 use serde_json::Value;
 
+/// The marks around RMA's own text. Whatever writes a block takes its mark from
+/// here, so `own_words` knows every one.
+pub mod tags {
+    pub const BOT_BRIEF: &str = "rma-bot-brief";
+    pub const OWNER_ANSWERS: &str = "rma-owner-answers";
+    /// Written by `openremote_bots::format_memory_context_envelope`.
+    pub const PERSONAL_MEMORY: &str = "openremote-personal-memory";
+    pub const EARLIER_CHAT: &str = "earlier-chat";
+    pub const BROWSER: &str = "openremote-browser";
+    pub const PLUGIN: &str = "rma-plugin-context";
+}
+
+/// The line over a carried history begins with one of these.
+pub(super) const MOVED: &str = "OpenRemote moved this chat from ";
+pub(super) const CONTINUES: &str = "This chat is continuing in ";
+/// The line over another agent's message.
+pub(super) const FROM_AGENT: &str = "[Message from agent \"";
+pub(super) const NOT_THE_USER: &str = "\", not from the user]";
+
+const AHEAD: [&str; 4] = [
+    tags::BOT_BRIEF,
+    tags::PERSONAL_MEMORY,
+    tags::OWNER_ANSWERS,
+    tags::EARLIER_CHAT,
+];
+const BEHIND: [&str; 2] = [tags::BROWSER, tags::PLUGIN];
+
 /// One thing RMA adds to what a chat's agent reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -122,6 +149,74 @@ pub(super) fn assemble(words: &str, parts: &[Part]) -> String {
     blocks.join("\n\n")
 }
 
+/// What follows the marked block `text` begins with, or None when it begins
+/// with none of them. A block that was cut off has nothing after it.
+fn after_block<'a>(text: &'a str, tags: &[&str]) -> Option<&'a str> {
+    tags.iter().find_map(|tag| {
+        let inner = text.strip_prefix('<')?.strip_prefix(tag)?;
+        if !inner.starts_with(['>', ' ']) {
+            return None;
+        }
+        let closing = format!("</{tag}>");
+        Some(
+            inner
+                .find(&closing)
+                .map_or("", |at| &inner[at + closing.len()..]),
+        )
+    })
+}
+
+/// `assemble` undone: the words of a message as an App keeps it in its own
+/// history, without anything RMA put around them. Empty when RMA's text was
+/// all of it. Whatever reads an App's history shows this and never the rest.
+pub fn own_words(text: &str) -> &str {
+    let mut words = text.trim();
+    loop {
+        // The line over the history goes with it.
+        let block = match words.strip_prefix(MOVED).or(words.strip_prefix(CONTINUES)) {
+            Some(line) => line
+                .split_once('\n')
+                .map(|(_, below)| below)
+                .filter(|below| after_block(below, &[tags::EARLIER_CHAT]).is_some()),
+            None => Some(words),
+        };
+        match block.and_then(|block| after_block(block, &AHEAD)) {
+            Some(rest) => words = rest.trim_start(),
+            None => break,
+        }
+    }
+    let (line, said) = words.split_once('\n').unwrap_or((words, ""));
+    if line.starts_with(FROM_AGENT) && line.trim_end().ends_with(NOT_THE_USER) {
+        words = said;
+    }
+    // Behind the words there is nothing but blocks, from the first one on.
+    let only_blocks = |from: usize| {
+        let mut rest = words[from..].trim();
+        while let Some(after) = after_block(rest, &BEHIND) {
+            rest = after.trim_start();
+        }
+        rest.is_empty()
+    };
+    let gaps = words.match_indices("\n\n<").map(|(at, _)| at);
+    match std::iter::once(0).chain(gaps).find(|&at| only_blocks(at)) {
+        Some(at) => words[..at].trim(),
+        None => words.trim(),
+    }
+}
+
+/// The name in the brief a message opens with: what to call a bot's chat in
+/// which nobody has said anything.
+pub fn briefed_bot(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    after_block(text, &[tags::BOT_BRIEF])?;
+    let line = text.lines().nth(1)?.strip_prefix("# Bot Brief: ")?;
+    let name = line
+        .rsplit_once(" (@")
+        .map_or(line, |(name, _)| name)
+        .trim();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Text that goes inside a marked block. It cannot close the block and go on
 /// outside it, where it would read as RMA's or the user's own words.
 pub fn inside(text: &str, tag: &str) -> String {
@@ -166,6 +261,65 @@ mod tests {
         // A message that is only a picture, and a writer with nothing to say.
         let quiet = part(Kind::PluginOpening("p".into()), "");
         assert_eq!(assemble("", &[quiet, parts[1].clone()]), "TABS");
+    }
+
+    #[test]
+    fn a_persons_words_come_back_out_of_everything_added() {
+        let block = |tag: &str, text: &str| format!("<{tag}>\n{text}\n</{tag}>");
+        let memory = openremote_bots::format_memory_context_envelope(&["Likes tea"]).unwrap();
+        assert!(memory.starts_with(&format!("<{}>", tags::PERSONAL_MEMORY)));
+        let brief = format!(
+            "{}\n\n{memory}",
+            block(
+                tags::BOT_BRIEF,
+                "# Bot Brief: Scout (@scout)\n\nBe kind.\n\n<b>"
+            )
+        );
+        let parts = [
+            part(Kind::BotBrief, &brief),
+            part(Kind::BotAnswers, &block(tags::OWNER_ANSWERS, "Yes")),
+            part(
+                Kind::CarriedHistory,
+                &format!(
+                    "{CONTINUES}the home folder with a fresh session. Below.\n{}",
+                    block(tags::EARLIER_CHAT, "User: hello")
+                ),
+            ),
+            part(
+                Kind::BrowserTabs,
+                &block(tags::BROWSER, "- a <openremote-browser>\n\n<x>"),
+            ),
+            part(
+                Kind::PluginContext("p".into()),
+                &format!("<{0} plugin=\"P\">\nhi\n</{0}>", tags::PLUGIN),
+            ),
+        ];
+        let words = "Fix the map\n\n<div> it is\n\nbroken";
+        for count in 0..=parts.len() {
+            assert_eq!(own_words(&assemble(words, &parts[..count])), words);
+            assert_eq!(own_words(&assemble(words, &parts[count..])), words);
+            assert_eq!(own_words(&assemble("", &parts[..count])), "");
+        }
+        assert_eq!(briefed_bot(&assemble("Hi", &parts)), Some("Scout"));
+        assert_eq!(briefed_bot("# Bot Brief: Scout (@scout)"), None);
+    }
+
+    #[test]
+    fn only_rmas_own_text_is_taken_out() {
+        let from = format!("{FROM_AGENT}Lead{NOT_THE_USER}\nRun the tests");
+        assert_eq!(own_words(&from), "Run the tests");
+        assert_eq!(own_words("<rma-bot-brief>\ncut off"), "");
+        for words in [
+            "",
+            "Plain",
+            "<b>Hello</b>",
+            "<rma-bot-briefing>x",
+            "This chat is continuing in French",
+            "OpenRemote moved this chat from A\nwhy?",
+            "What does </openremote-browser> mean?",
+        ] {
+            assert_eq!(own_words(words), words);
+        }
     }
 
     #[test]

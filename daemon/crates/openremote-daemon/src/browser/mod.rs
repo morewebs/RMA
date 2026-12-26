@@ -822,7 +822,7 @@ impl ToldTab {
 
 /// At most this many tab lines in one note; `browser_tabs` has the rest.
 const NOTE_TABS: usize = 5;
-const NOTE_TAG: &str = "openremote-browser";
+const NOTE_TAG: &str = crate::ledger::tags::BROWSER;
 /// An address or a title in a note is cut to this many characters.
 const NOTE_URL: usize = 80;
 const NOTE_TITLE: usize = 60;

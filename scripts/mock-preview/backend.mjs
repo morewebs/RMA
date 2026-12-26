@@ -554,7 +554,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
         rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/rma', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
       })
-      if (scenario === 'island' && path === '/native-chats/stream') {
+      // The Apps' own history: a bot's chat RMA has already, and one from a terminal.
+      if (scenario === 'bots' && path === '/native-chats') {
+        const row = (letter, title, more) => ({ id: letter.repeat(32), source_id: 'preview', app: 'claude', title, cwd: '/preview/rma', updated_at: Date.now() - 3_600_000, archived: false, conflict: false, generation: letter, running: false, ...more })
+        return reply(res, { epoch: 'preview', revision: 1, sources: [], total: 2, next: null,
+          rows: [row('b', 'Compare the two map libraries', { managed: true }), row('c', 'Asked in a terminal')] })
+      }
+      if (['island', 'bots'].includes(scenario) && path === '/native-chats/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
         res.write('data: {"epoch":"preview","rev":1}\n\n')
         return undefined

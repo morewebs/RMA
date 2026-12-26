@@ -28,6 +28,15 @@ test('native chats get their own read-only route and an exact RMA link gets no s
   assert.ok(index.sessions.every((row) => row.status === 'idle' && !row.executor))
   assert.equal(nativeChatIndex(rows, []).sessions.length, 3)
 })
+test('a chat RMA runs is never listed again from its App\'s own history', () => {
+  const rows = ['a', 'b', 'c'].map((letter) => ({ id: letter.repeat(32), app: 'claude', cwd: 'C:/Atlas', title: letter }))
+  rows[0].managed = true
+  Object.assign(rows[1], { managed: true, rma_session_id: 'rma-id' })
+  const index = nativeChatIndex(rows, [{ id: 'rma-id' }])
+  assert.deepEqual(index.sessions.map((row) => row.title), ['c'])
+  assert.equal(index.links.get('rma-id'), 'native-' + rows[1].id)
+  assert.ok(index.byId.has('native-' + rows[0].id), 'a link to it still opens')
+})
 test('follow live only when already at the end', () => {
   assert.equal(shouldFollowLive({ scrollHeight: 1240, scrollTop: 800, clientHeight: 420 }), true)
   assert.equal(shouldFollowLive({ scrollHeight: 1240, scrollTop: 600, clientHeight: 420 }), false)

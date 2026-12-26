@@ -29,7 +29,7 @@ mod record;
 pub mod routes;
 
 pub use owed::Owed;
-pub use parts::{Due, Kind, Part, inside};
+pub use parts::{Due, Kind, Part, briefed_bot, inside, own_words, tags};
 pub use record::Reason;
 use record::Record;
 
@@ -409,6 +409,13 @@ impl Ledger {
         });
     }
 
+    /// Whether one of these chats is, or once was, in this conversation of its
+    /// App's.
+    pub fn had(&self, ids: &[SessionId], conversation: &str) -> bool {
+        ids.iter()
+            .any(|id| self.with(id, |chat| chat.record.had(conversation)))
+    }
+
     /// The stretch of its conversation the chat is in.
     pub fn stretch(&self, id: &SessionId) -> Stretch {
         self.with(id, |chat| chat.record.stretch())
@@ -480,7 +487,7 @@ fn save(file: &Path, record: &Record) -> bool {
 /// words for the user's.
 fn origin_line(origin: &Origin) -> String {
     let title = origin.title.replace('"', "'").replace(['\n', '\r'], " ");
-    format!("[Message from agent \"{title}\", not from the user]")
+    format!("{}{title}{}", parts::FROM_AGENT, parts::NOT_THE_USER)
 }
 
 #[cfg(test)]

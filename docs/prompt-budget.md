@@ -28,6 +28,10 @@ these ways, and each is kept small because it is paid again and again:
 5. **Carried history**, for a chat whose App starts a fresh conversation, and
    **a line naming the sender** when another agent sent the message.
 
+The App keeps all of this in its own history. `own_words` in
+`ledger/parts.rs` takes it out again wherever RMA reads that history, so a new
+part needs its mark in `tags` there.
+
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
 tabs note. Antigravity and older Pi get neither, and nor does Grok unless a

@@ -1,7 +1,7 @@
 //! What one chat has been told, as it is kept on disk beside the chat's
 //! events. Sizes and part names, never the text of a part.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,6 +44,10 @@ pub(super) struct Record {
     /// The App's name for a conversation this chat has left. The App may name
     /// the new one only after the first message to it.
     left: Option<String>,
+    /// Every conversation this chat has left, so the App's own history of one
+    /// is known as this chat's.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    past: BTreeSet<String>,
     /// How often the App has shortened the conversation.
     pub(super) compactions: u64,
     /// How often the chat went on in a new conversation.
@@ -117,8 +121,9 @@ impl Record {
     pub(super) fn settle(&mut self, parts: &[Part], conversation: Option<&str>, message: bool) {
         // Still the old name: `began` brings the new one.
         let conversation = conversation.filter(|name| self.left.as_deref() != Some(name));
-        if conversation.is_some() {
-            self.conversation = conversation.map(String::from);
+        if let Some(name) = conversation {
+            let old = self.conversation.replace(name.into());
+            self.past.extend(old.filter(|old| old != name));
         }
         if message {
             self.sizes.messages += 1;
@@ -163,11 +168,16 @@ impl Record {
         if self.left.as_deref() == Some(name) {
             return;
         }
-        if self.conversation.as_deref().is_some_and(|old| old != name) {
+        if let Some(old) = self.conversation.take().filter(|old| old != name) {
+            self.past.insert(old);
             self.sizes.conversation = Tally::default();
         }
         self.conversation = Some(name.into());
         self.left = None;
+    }
+
+    pub(super) fn had(&self, conversation: &str) -> bool {
+        self.conversation.as_deref() == Some(conversation) || self.past.contains(conversation)
     }
 
     pub(super) fn stretch(&self) -> Stretch {
@@ -187,6 +197,7 @@ impl Record {
     pub(super) fn started_over(&mut self, old: Option<String>) {
         self.starts += 1;
         self.left = old.or(self.conversation.take());
+        self.past.extend(self.left.clone());
         self.conversation = None;
         self.told.clear();
         self.sizes.conversation = Tally::default();
@@ -278,6 +289,23 @@ mod tests {
         chat.began("b");
         assert_eq!(chat.due(KEY, Some("b"), false), None);
         assert_eq!(chat.due(KEY, Some("c"), false), Some(Reason::Clear));
+    }
+
+    #[test]
+    fn a_chat_knows_every_conversation_it_has_had() {
+        let mut chat = Record::default();
+        chat.began("a");
+        chat.began("b");
+        chat.started_over(Some("b".into()));
+        chat.began("c");
+        chat.cleared(None);
+        let kept: Record = serde_json::from_value(serde_json::to_value(&chat).unwrap()).unwrap();
+        for name in ["a", "b", "c"] {
+            assert!(kept.had(name), "{name}");
+        }
+        assert!(!kept.had("d"));
+        let old: Record = serde_json::from_str(r#"{"conversation":"a"}"#).unwrap();
+        assert!(old.had("a"), "a record from before still reads");
     }
 
     #[test]

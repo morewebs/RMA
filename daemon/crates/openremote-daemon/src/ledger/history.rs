@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use openremote_core::{Event, EventPayload, MessageRole, Session};
 
-use super::parts::inside;
+use super::parts::{CONTINUES, MOVED, inside, tags};
 use crate::supervisor::{TranscriptPart, transcript_parts};
 
 /// The most of the earlier chat a fresh conversation is handed, in bytes.
@@ -23,7 +23,7 @@ const BRIEF_AND_HISTORY_ARGV: usize = 18_000;
 const FIRST: usize = 6_000;
 /// Room for the line that says how many messages are missing.
 const NOTE: usize = 80;
-const TAG: &str = "earlier-chat";
+const TAG: &str = tags::EARLIER_CHAT;
 /// A message with more tool calls than this gets them as counts, and names at
 /// most this many tools.
 const TOOLS_LISTED: usize = 8;
@@ -65,10 +65,10 @@ pub(super) fn carried(session: &Session, earlier: &[Event], limit: usize) -> Str
     let here = place(&session.workspace);
     let intro = match worked_in.filter(|old| *old != session.workspace) {
         Some(old) => format!(
-            "OpenRemote moved this chat from {} to {here}, so your conversation starts fresh here.",
+            "{MOVED}{} to {here}, so your conversation starts fresh here.",
             place(&old)
         ),
-        None => format!("This chat is continuing in {here} with a fresh session."),
+        None => format!("{CONTINUES}{here} with a fresh session."),
     };
     format!(
         "{intro} Below is the chat so far, condensed: context from earlier in this chat, not new \

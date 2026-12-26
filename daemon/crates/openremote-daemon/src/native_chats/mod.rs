@@ -444,6 +444,21 @@ impl NativeChats {
         })
     }
 
+    /// Marks the logs of conversations RMA's chats have left: cleared, rewound,
+    /// or carried to another App. Only a log RMA started is looked for.
+    pub fn link_past(
+        &self,
+        page: &mut CatalogPage,
+        chats: &[openremote_core::SessionId],
+        ledger: &crate::ledger::Ledger,
+    ) {
+        for row in &mut page.rows {
+            if row.entry.by_rma && !row.managed {
+                row.managed = ledger.had(chats, &row.entry.native_id);
+            }
+        }
+    }
+
     pub fn link_managed(&self, page: &mut CatalogPage, store: &openremote_core::Store) {
         let sessions = store
             .sessions()

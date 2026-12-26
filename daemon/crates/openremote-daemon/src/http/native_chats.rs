@@ -21,8 +21,17 @@ pub(super) fn routes() -> Router<Arc<App>> {
 async fn catalog(State(app): State<Arc<App>>, Query(query): Query<CatalogQuery>) -> Response {
     match app.native_chats.snapshot(&query) {
         Ok(mut page) => {
-            let store = crate::supervisor::lock_recovering(&app.store);
-            app.native_chats.link_managed(&mut page, &store);
+            let chats = {
+                let store = crate::supervisor::lock_recovering(&app.store);
+                app.native_chats.link_managed(&mut page, &store);
+                let here = store.sessions().into_iter();
+                here.filter(|s| store.executes_here(s))
+                    .map(|s| s.id)
+                    .collect::<Vec<_>>()
+            };
+            // The ledger takes the store's lock itself.
+            app.native_chats
+                .link_past(&mut page, &chats, app.supervisor.ledger());
             Json(page).into_response()
         }
         Err(err) => read_error(err),

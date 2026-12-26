@@ -264,3 +264,59 @@ fn windows_network_paths_are_not_approved_sources() {
         assert!(!provider::local_path(Path::new(path)));
     }
 }
+
+/// One log as Claude Code writes it for a chat RMA started, with this message.
+fn log_of_rma(home: &Path, chat: &str, message: &str) {
+    let project = home.join("projects").join("fixture");
+    fs::create_dir_all(&project).unwrap();
+    let record = serde_json::json!({
+        "type":"user", "sessionId":chat, "cwd":"C:/fixture", "entrypoint":"openremote-rs",
+        "message":{"role":"user","content":[{"type":"text","text":message}]}
+    });
+    fs::write(project.join(format!("{chat}.jsonl")), format!("{record}\n")).unwrap();
+}
+
+#[test]
+fn a_chat_is_named_by_the_persons_words_and_never_by_what_rma_added() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let brief = "<rma-bot-brief>\n# Bot Brief: Scout (@scout)\n\nBe kind.\n</rma-bot-brief>";
+    let tabs = "<openremote-browser>\nThese tabs are open\n</openremote-browser>";
+    let said = "01800000-0000-7000-8000-000000000001";
+    let silent = "01800000-0000-7000-8000-000000000002";
+    log_of_rma(
+        home.path(),
+        said,
+        &format!("{brief}\n\nFind a map\n\n{tabs}"),
+    );
+    log_of_rma(home.path(), silent, brief);
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let rows = mirror.snapshot(&CatalogQuery::default()).unwrap().rows;
+    let of = |chat: &str| rows.iter().find(|row| row.entry.native_id == chat).unwrap();
+    assert_eq!(of(said).entry.title, "Find a map");
+    assert_eq!(
+        of(silent).entry.title,
+        "Scout",
+        "nobody spoke: the bot's name"
+    );
+    let read = |chat: &str| {
+        let query = NativeHistoryQuery {
+            before: None,
+            after: None,
+        };
+        mirror.history(&of(chat).entry.id, query).unwrap().items
+    };
+    assert_eq!(read(said)[0].text, "Find a map");
+    assert!(read(silent).is_empty());
+    let found = |q: &str| {
+        let query = CatalogQuery {
+            q: Some(q.into()),
+            ..CatalogQuery::default()
+        };
+        mirror.snapshot(&query).unwrap().rows.len()
+    };
+    assert_eq!((found("find a map"), found("rma-bot-brief")), (1, 0));
+}

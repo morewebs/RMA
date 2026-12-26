@@ -8,6 +8,9 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// What RMA calls itself to an App, which the App notes in its log.
+const RMA_IN_CLAUDE: &str = "openremote-rs";
+const RMA_IN_CODEX: [&str; 2] = ["openremote", "RMA"];
 const META_LINES: usize = 32;
 /// How far back a turn's start or end is looked for.
 const TURN_LINES: usize = 64;
@@ -66,6 +69,9 @@ pub(super) struct Entry {
     /// The log's last turn has begun and not ended. An App that was closed
     /// mid-turn never says so: a reader weighs this against `updated_at`.
     pub running: bool,
+    /// RMA started this chat, whether or not it still has it.
+    #[serde(skip)]
+    pub by_rma: bool,
     #[serde(skip)]
     pub native_id: String,
     #[serde(skip)]
@@ -262,6 +268,8 @@ impl Source {
         let mut cwd = None;
         let mut title = None;
         let mut recognized = false;
+        let mut by_rma = false;
+        let mut bot = None;
         for record in records.iter().filter_map(|r| r.value.as_ref()) {
             if let Some(value) = self.metadata_cwd(record, &native_id) {
                 recognized = true;
@@ -269,10 +277,15 @@ impl Source {
                     cwd = value.map(str::to_owned);
                 }
             }
+            by_rma |= started_by_rma(self.app, record);
+            if bot.is_none() {
+                bot = texts(self.app, record).find_map(crate::ledger::briefed_bot);
+            }
             if title.is_none() {
                 title = item(self.app, 0, record)
                     .filter(|item| item.role == "user")
-                    .map(|item| first_line(&item.text));
+                    .map(|item| first_line(&item.text))
+                    .filter(|line| !line.is_empty());
             }
         }
         if !recognized {
@@ -336,6 +349,7 @@ impl Source {
             app: self.app,
             title: title
                 .filter(|s| !s.is_empty())
+                .or(bot.map(first_line))
                 .unwrap_or_else(|| "Untitled chat".into()),
             cwd,
             updated_at: modified.map_or(0, millis),
@@ -348,6 +362,7 @@ impl Source {
             conflict: false,
             generation,
             running,
+            by_rma,
             native_id,
             path,
             modified,
@@ -653,6 +668,31 @@ pub(super) fn file_identity(_file: &File, _metadata: &Metadata) -> String {
     format!("{:?}", _metadata.created().ok())
 }
 
+fn started_by_rma(app: AppKind, record: &Value) -> bool {
+    match app {
+        AppKind::Codex => {
+            record["type"] == "session_meta"
+                && record["payload"]["originator"]
+                    .as_str()
+                    .is_some_and(|name| RMA_IN_CODEX.contains(&name))
+        }
+        AppKind::Claude => record["entrypoint"] == RMA_IN_CLAUDE,
+    }
+}
+
+/// The texts of a message record, as the App has them.
+fn texts(app: AppKind, record: &Value) -> impl Iterator<Item = &str> {
+    let content = match app {
+        AppKind::Codex => &record["payload"]["content"],
+        AppKind::Claude => &record["message"]["content"],
+    };
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    content
+        .as_str()
+        .into_iter()
+        .chain(blocks.iter().filter_map(|block| block["text"].as_str()))
+}
+
 fn first_line(text: &str) -> String {
     text.lines()
         .find(|line| !line.trim().is_empty())
@@ -752,16 +792,23 @@ pub(super) fn item(app: AppKind, offset: u64, record: &Value) -> Option<Item> {
     };
     let content = &message["content"];
     let mut limited = false;
-    let mut text = if let Some(value) = content.as_str().filter(|s| display_text(s)) {
+    // What RMA added to a message is for the App alone.
+    let shown = |text| {
+        let text = if role == "user" {
+            crate::ledger::own_words(text)
+        } else {
+            text
+        };
+        display_text(text).then_some(text)
+    };
+    let mut text = if let Some(value) = content.as_str().and_then(shown) {
         value.to_owned()
     } else {
         content
             .as_array()?
             .iter()
             .filter_map(|block| match block["type"].as_str()? {
-                "input_text" | "output_text" | "text" => {
-                    block["text"].as_str().filter(|s| display_text(s))
-                }
+                "input_text" | "output_text" | "text" => block["text"].as_str().and_then(shown),
                 "input_image" | "image" | "document" | "tool_use" | "tool_result" => {
                     limited = true;
                     None

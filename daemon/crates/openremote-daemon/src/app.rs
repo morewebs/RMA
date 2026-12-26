@@ -233,7 +233,7 @@ impl App {
         let shown = written.constraints.memory_included && mode != BriefMode::MemoryUpkeep;
         let memory = shown.then_some(record.memory_md.as_str());
         self.bots.memory_views.brief_written(id, stretch, memory);
-        const TAG: &str = "rma-bot-brief";
+        const TAG: &str = crate::ledger::tags::BOT_BRIEF;
         let mut out = format!(
             "<{TAG}>\n{}\n</{TAG}>",
             crate::ledger::inside(written.text.trim(), TAG)

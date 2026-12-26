@@ -445,7 +445,7 @@ impl Said {
     }
 }
 
-const TAG: &str = "rma-plugin-context";
+const TAG: &str = crate::ledger::tags::PLUGIN;
 
 /// Each plugin's words in a marked block, within its share and the whole.
 /// A plugin cannot close its own block and speak outside it. One that opens
