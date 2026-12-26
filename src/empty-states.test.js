@@ -18,11 +18,11 @@ test('New chat says there is nothing to run a task on, and where the installer i
   assert.match(newchat, /No App is installed on this computer yet, so a chat has nowhere to run\./)
   assert.match(newchat, /Install one from\s+the App picker under the box/)
   // A calm row: no border, no tint, and no button in it.
-  assert.match(newchat, /className="nc-first-run"/)
   assert.match(source('newchat.css'), /\.nc-first-run \{/)
   // One calm row, no second control: the picker under the box is the way in.
-  const row = newchat.slice(newchat.indexOf('key="no-agent"'), newchat.indexOf('nc-box${needsSignIn'))
-  assert.ok(!/<button/.test(row), 'the row renders no button')
+  const row = newchat.match(/<p className="nc-first-run" key="no-agent">([\s\S]*?)<\/p>/)
+  assert.ok(row, 'the empty state renders its own paragraph')
+  assert.doesNotMatch(row[1], /</, 'the paragraph contains only text')
 })
 
 test('Discover separates never fetched from fetching, and names the next step', () => {

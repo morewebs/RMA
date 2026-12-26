@@ -139,6 +139,6 @@ test('a saved setup is renamed and deleted from its own action menu', () => {
   const newChat = source('NewChat.jsx')
   assert.match(newChat, /<ContextMenu\s+anchor=\{presetMenu\.anchor\}/, 'the chip uses the shared action menu')
   assert.match(newChat, /label: 'Rename setup'/)
-  assert.match(newChat, /label: 'Delete setup'[\s\S]{0,80}danger: true/)
+  assert.match(newChat, /label: 'Delete setup',\s*icon: <TrashSimple[^\n]+,\s*danger: true,\s*onSelect: \(\) => deletePreset\(preset\.id\)/)
   assert.doesNotMatch(newChat, /nc-preset-star|nc-preset-x/, 'no inline star or delete controls remain')
 })

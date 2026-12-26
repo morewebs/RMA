@@ -86,7 +86,7 @@ test('one preset is the default, and New chat opens on it', () => {
   assert.match(newchat, /defaultPreset\(loadPresets\(\)\)/)
   assert.match(newchat, /useState\(\(\) => setupSeed\?\.harness \?\? openingPreset\?\.harness \?\? loadDefaults\(\)\.harness\)/)
   assert.match(newchat, /const pendingPreset = useRef\(setupSeed \?\? openingPreset \?\? null\)/)
-  assert.match(newchat, /aria-pressed=\{preset\.default === true\}/)
+  assert.match(newchat, /\{preset\.default && \(\s*<span className="nc-preset-default" title="Default for new chats">/)
 })
 
 test('each preset opens a named action menu for default, rename and delete', () => {
