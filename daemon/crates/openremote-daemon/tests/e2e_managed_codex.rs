@@ -672,7 +672,7 @@ async fn a_switch_keeps_the_chosen_account_and_starts_the_app_in_it() {
     assert!(back["result"]["app_account_id"].is_null(), "{back}");
     let notes = switch_notes(&daemon, &chat).await;
     assert!(notes.contains("on the account ‘Work’"), "{notes}");
-    assert!(notes.contains("on its existing sign-in"), "{notes}");
+    assert!(notes.contains("on its own sign-in"), "{notes}");
 }
 
 /// The pick made for the next message goes through the same account checks.
