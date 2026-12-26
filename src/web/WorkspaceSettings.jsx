@@ -27,7 +27,7 @@ const icons = {
   'workspace-integrations': Plugs,
 }
 
-function AccountPage({ settings, onSignOut, cloud }) {
+function AccountPage({ settings, onSignOut, onOpenTeams, cloud }) {
   const { prefs, prefsError, reloadPrefs, busy, writePrefs, report } = settings
 
   return <>
@@ -36,6 +36,15 @@ function AccountPage({ settings, onSignOut, cloud }) {
       <div><h3>Moreweb account</h3><p className="pv">{cloud?.account?.email || 'Signed in'}</p></div>
       <a className="wst-button" href="https://dash.moreweb.space/#account" target="_blank" rel="noreferrer">Manage account <ArrowSquareOut size={14} aria-hidden="true" /></a>
     </div>
+    {onOpenTeams && <section className="wst-section" data-wst="cloud-teams">
+      <div className="wst-section-bar"><h3>Teams</h3></div>
+      <div className="wst-list">
+        <div className="wst-row">
+          <div><h4>Your teams</h4><p>Join a team or manage members and invitations.</p></div>
+          <button type="button" className="wst-button" onClick={onOpenTeams}>Open Teams</button>
+        </div>
+      </div>
+    </section>}
     <section className="wst-section" data-wst="workspace-updates">
       <div className="wst-section-bar"><h3>Updates</h3></div>
       <div className="wst-list">
@@ -67,7 +76,7 @@ function AccountPage({ settings, onSignOut, cloud }) {
   </>
 }
 
-export default function WorkspaceSettings({ target, gateway, onClose, activeMachineId, onPickMachine, openDevice, renderPreference }) {
+export default function WorkspaceSettings({ target, gateway, onClose, onOpenTeams = null, activeMachineId, onPickMachine, openDevice, renderPreference }) {
   const phone = usePhoneLayout()
   const groups = workspaceSettingGroups(isMobile)
   const available = groups.flatMap(group => group.sections)
@@ -216,7 +225,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
               <p>{setting.detail}.</p>
             </header>
             <div className="wst-page-body">
-            {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} />}
+            {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} onOpenTeams={onOpenTeams} />}
             {setting.id === 'workspace-devices' && <WorkspaceDevices activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
             {(setting.id === 'workspace-security' || setting.id === 'workspace-integrations') && <DashboardPage section={setting.id} />}
             </div>

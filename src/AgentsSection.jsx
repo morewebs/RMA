@@ -1,4 +1,4 @@
-// Settings > Agents: what a chat's agent may do with other chats. An agent
+// Settings > Worker chats: what a chat's agent may do with other chats. An agent
 // can start workers - on any installed harness - and wait for their
 // reports; these are the user's limits, kept by the daemon on this
 // computer and enforced there, so no agent can talk past them.
@@ -73,7 +73,7 @@ export default function AgentsSection() {
   if (!settings) {
     return (
       <>
-        {error ? <p className="pn-error" role="status">{error}</p> : <p className="pn-empty" role="status">Loading delegation settings…</p>}
+        {error ? <p className="pn-error" role="status">{error}</p> : <p className="pn-empty" role="status">Loading worker settings…</p>}
       </>
     )
   }
@@ -157,7 +157,7 @@ export default function AgentsSection() {
       <div className="pn-list pn-list--tight">
         {toggleRow(
           'tools',
-          'Allow agent delegation',
+          'Let chats start worker chats',
           'Agents on this machine can start worker chats. You can open, steer or stop them from the sidebar.',
         )}
       {settings.tools && (
@@ -211,7 +211,7 @@ export default function AgentsSection() {
             {toggleRow(
               'compact_tools',
               'Compact agent tools',
-              'Use two shared delegation tools to leave more room for chat context.',
+              'Use two shared worker tools to leave more room for chat context.',
             )}
           </SettingsFold>
 

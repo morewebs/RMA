@@ -28,6 +28,15 @@
   border-block-start: 1px solid var(--line);
 }
 
+.ntf-kinds .ntf-all th {
+  font-weight: 500;
+}
+
+.ntf-kinds td > span {
+  display: inline-block;
+  border-radius: var(--radius-control);
+}
+
 .ntf-kinds tbody th {
   color: var(--text-1);
   font: 400 var(--type-ui) var(--font-sans);
@@ -43,7 +52,7 @@
   text-align: end;
 }
 
-.ntf-kinds td > .tg-switch {
+.ntf-kinds td .tg-switch {
   vertical-align: middle;
 }
 

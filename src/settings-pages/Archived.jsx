@@ -20,7 +20,6 @@ export default function Archived({ rows, onOpenChat }) {
         id="archived"
         title="Archived chats"
         lead={`Hidden on this ${web ? 'browser' : isMobile ? 'device' : 'computer'} only. They keep running and syncing. Deleting a synced chat removes it from your other devices too.`}
-        machine
       >
         {archiveRefused && (
           <p className="stg-note" role="status">

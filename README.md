@@ -160,7 +160,7 @@ Claude Code, Codex and OpenCode chats get RMA's team tools over MCP, with delega
 
 **ACP presets:** Cursor Agent, GitHub Copilot and Hermes.
 
-**Choose how much RMA joins a chat:** Direct runs straight to the coding App, Standard (the default) keeps every RMA integration and in-chat App switching, and Ultra adds expanded control with a title-bar indicator.
+**Choose how much RMA joins a chat:** Apps run with RMA's tools by default, with worker chats, plugins and App switching in a chat. One switch in Settings > Apps runs them without any of it.
 
 **Extend it:** build WASM, JS or process plugins, custom harnesses, ACP agents and bots with [rma-sdk](https://github.com/morewebs/rma-sdk). Your agent can learn it with `npx skills add morewebs/rma-sdk`.
 

@@ -106,7 +106,7 @@ async function dictationPlugin(enabled) {
 /** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
   let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
-  let recap, apps, dictation
+  let recap, apps, dictation, integrationLevel
   let cloudSigningIn
   let usageOut = false
   let usageAt = Date.now()
@@ -311,6 +311,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
       freehand: { primary_path: 'config.toml', settings: { connections: {} } },
     }
+    integrationLevel = 'standard'
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
     for (const chat of sessions) {
       if (next === 'showcase') continue
@@ -548,7 +549,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         res.on('close', () => { clearInterval(heartbeat); watchers.delete(res) })
         return
       }
-      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, chat_app_switch: true, chat_next_app: true, app_account_choice: true })
+      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses: apps, integration_level: integrationLevel, chat_app_switch: integrationLevel !== 'direct', chat_next_app: true, app_account_choice: true })
+      if (path === '/integration-mode') {
+        // As the daemon does: the retired level is Standard.
+        if (method === 'PUT') integrationLevel = body.integration_level === 'direct' ? 'direct' : 'standard'
+        return reply(res, { integration_level: integrationLevel, chat_app_switch: integrationLevel !== 'direct' })
+      }
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,

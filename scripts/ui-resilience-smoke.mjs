@@ -911,8 +911,8 @@ try {
           assert.deepEqual(await bounds(heading), appTitle)
           delayedAppUsage = true
         }
-        await choose('Custom ACP')
-        await wait("document.querySelector('.dv-apps-nav-item[aria-current]').textContent.includes('Custom ACP')")
+        await choose('Add another App')
+        await wait("document.querySelector('.dv-apps-nav-item[aria-current]').textContent.includes('Add another App')")
         assert.deepEqual(await bounds(windowSelector), frame)
         await press('[aria-label="Close Apps"]')
         await wait("!document.querySelector('.dv-apps')")

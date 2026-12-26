@@ -21,7 +21,6 @@ import SkillsView from '../SkillsView.jsx'
 import SkillsPluginsPage from '../SkillsPluginsPage.jsx'
 import IssuesView from '../IssuesView.jsx'
 import MachinesView from '../MachinesView.jsx'
-import AccountView from '../AccountView.jsx'
 import MetricsView from '../MetricsView.jsx'
 import HarnessManagerModal, { AppsManager } from '../HarnessManagerModal.jsx'
 import { voiceWindow } from '../models/voice.js'
@@ -49,7 +48,7 @@ import { composerDrafts } from '../composer-drafts.js'
 import { scopedComposerKey } from '../composer-scope.js'
 import { chatTitle } from '../shape.js'
 import ViewPopup from '../ViewPopup.jsx'
-import { POPUP_VIEWS, onPopup } from '../popups.js'
+import { POPUP_VIEWS, onPopup, popupFor } from '../popups.js'
 import { onAppRequest } from '../app-requests.js'
 import { KeyboardProvider, useKeyboard, useShortcut } from '../keyboard.jsx'
 import { PluginProvider, usePlugins } from '../plugins-host.jsx'
@@ -122,6 +121,8 @@ const STATIC_VIEWS = [
   ...FEATURES.webIds,
 ]
 const STATIC = new Set(STATIC_VIEWS)
+// What a view named `account` shows.
+const ACCOUNT_PAGE = { section: 'cloud' }
 const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', ...FEATURES.pairedIds])
 // What the web console opens over the app rather than in a pane. A paired
 // console has no popups: Settings becomes its page there.
@@ -434,7 +435,8 @@ function Shell({
   )
 
   const showPopup = useCallback(
-    (name, options) => {
+    (asked, said) => {
+      const { name, options } = popupFor(asked, said)
       if (paired) {
         if (name === 'settings') {
           setSettingsTarget(options?.section || options?.key ? { ...options } : null)
@@ -546,7 +548,7 @@ function Shell({
   }
 
   const goView = (id) => {
-    if (!paired && WEB_POPUPS.has(id)) {
+    if (!paired && (WEB_POPUPS.has(id) || id === 'account')) {
       showPopup(id)
       return
     }
@@ -566,8 +568,8 @@ function Shell({
       showPopup('settings', { section: 'workspace-devices' })
       return
     }
-    if (!paired && POPUP_VIEWS.includes(next)) {
-      if (WEB_POPUPS.has(next)) showPopup(next)
+    if (!paired && (POPUP_VIEWS.includes(next) || next === 'account')) {
+      if (WEB_POPUPS.has(next) || next === 'account') showPopup(next)
       return
     }
     if (next === 'new') {
@@ -1105,11 +1107,19 @@ function Shell({
       return paired ? (
         <WebAccountView onSignOut={onSignOut} onOpenTeams={() => go('teams')} pairedMachine={pairedMachine} />
       ) : (
-        <AccountView
-          web
-          onOpenMachines={() => showPopup('settings', { section: 'workspace-devices' })}
+        // Account is a page of Settings; an old link or a saved layout may name it.
+        <WebSettingsView
+          target={ACCOUNT_PAGE}
+          gateway={target}
           onOpenTeams={() => go('teams')}
-          onOpenAppAccounts={() => setAccountManager(true)}
+          onPickMachine={chooseMachine}
+          activeMachineId={deviceScope}
+          openDevice={openDevice}
+          onOpenChat={openInFocus}
+          onAddProject={addProject}
+          onBrowsePlugins={() => go('plugins')}
+          onSidebarSearchChange={setSidebarSearchMode}
+          onSidebarToolsChange={setSidebarTools}
         />
       )
     }
@@ -1121,7 +1131,7 @@ function Shell({
           directory={directory}
           email={cloud?.account?.email}
           signedIn
-          onAccount={() => go('account')}
+          onAccount={() => goView('account')}
           harnesses={paired ? null : (capabilities?.harnesses ?? null)}
           renderApps={paired ? undefined : renderTeamApps}
         />
@@ -1475,6 +1485,10 @@ function Shell({
                   onPickMachine={chooseMachine}
                   activeMachineId={deviceScope}
                   openDevice={openDevice}
+                  onOpenTeams={() => {
+                    setPopup(null)
+                    go('teams')
+                  }}
                   onAddProject={() => {
                     setPopup(null)
                     addProject()

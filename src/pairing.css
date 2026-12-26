@@ -603,7 +603,7 @@
   transform: scale(0.97);
 }
 
-/* Flatten CloudStateRow and NoPhonesYet onto the canvas like AccountView. */
+/* Flatten CloudStateRow and NoPhonesYet onto the canvas. */
 
 .mobile-cloud .pn-list {
   width: 100%;

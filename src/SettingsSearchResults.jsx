@@ -4,6 +4,7 @@ export default function SettingsSearchResults({
   query,
   results,
   shown,
+  groups,
   onClear,
   openResult,
 }) {
@@ -55,7 +56,7 @@ export default function SettingsSearchResults({
                   <span className="stg-result-name pv">{entry.label}</span>
                   <span className="stg-result-detail pv">{entry.detail}</span>
                 </span>
-                <span className="stg-result-where">{settingLocation(entry.section)}</span>
+                <span className="stg-result-where">{settingLocation(entry.section, groups)}</span>
               </button>
             ))}
           </div>

@@ -47,8 +47,8 @@ export default function AppTiles({ rows, selectedId, custom, installing, updatin
           onClick={() => onChoose('__acp__')}>
           <span className="app-tile-mark" aria-hidden="true"><Plug size={20} /></span>
           <span className="app-tile-copy">
-            <span className="app-tile-name">Custom ACP</span>
-            <span className="app-tile-line"><span>Local config</span></span>
+            <span className="app-tile-name">Add another App</span>
+            <span className="app-tile-line"><span>Over ACP</span></span>
           </span>
         </button>
       )}

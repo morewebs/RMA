@@ -11,7 +11,7 @@ import { useShell } from './settings-pages/shell.js'
 export default function SettingsModelsSection({ machineId = null, onUseModel = null }) {
   const { web, off } = useShell()
   return (
-    <Page id="models" title="Models" lead="What your Apps run on, and the models you add yourself." machine>
+    <Page id="models" title="Models" lead="What your Apps run on, the models you add yourself, and the ones that listen and read aloud.">
       {!off('models') && (
         <AppsManager
           embedded

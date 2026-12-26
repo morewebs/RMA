@@ -1,4 +1,4 @@
-import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSections } from './settings-search.js'
+import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSettingGroups } from './settings-search.js'
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
 import { ACTIONS, fuzzyScore, tieRule } from './shortcuts.js'
 import { chatLabel } from './bot-names.js'
@@ -61,17 +61,18 @@ export function searchViewRows(ids, pluginViews = []) {
 const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appearance-motion', 'appearance-privacy', 'appearance-sidebar-search'])
 
 export function searchSettingRows({ mobile = false, web = false, paired = false, browser = false, archived, chats, plugins } = {}) {
-  const sections = new Set(visibleSections(mobile, { web }).map(({ id }) => id))
+  const groups = visibleSettingGroups(mobile, { web })
+  const sections = new Set(groups.flatMap((group) => group.sections.map(({ id }) => id)))
   return [...SETTINGS_ENTRIES, ...dynamicEntries({ archived, chats, plugins })]
     .filter(({ key }) => !key.startsWith('keyboard-view-') || featureOn(key.slice('keyboard-view-'.length)))
-    .filter(({ key, section, only }) => paired
+    .filter(({ key, section, only, view }) => paired
       ? PAIRED_WEB_SETTINGS.has(key)
-      : sections.has(section) && (only !== 'desktop' || !(mobile || web)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
+      : (view || sections.has(section)) && (only !== 'desktop' || !(mobile || web)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
     .map(({ key, section, label, detail, terms }) => ({
       key: `setting:${key}`,
       section: section === 'archived' && key !== section && !key.endsWith('-action') ? 'Archived chats' : 'Settings',
       name: label,
-      sub: settingLocation(section),
+      sub: settingLocation(section, groups),
       terms: [...terms, detail],
       veiled: section === 'archived' && key !== section && !key.endsWith('-action'),
       run: { setting: { section, key } },

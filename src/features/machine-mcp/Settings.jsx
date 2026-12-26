@@ -117,11 +117,11 @@ function MachineMcp() {
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="machine-mcp-on" data-keep="switch">
           <div>
-            <div className="pn-name">Let assistants work on this computer</div>
+            <div className="pn-name">Let other assistants use this computer</div>
             <div className="pn-detail">Commands can do anything your own account here can do. The computer has to be on, with RMA open.</div>
           </div>
           <Toggle
-            label="Let assistants work on this computer" checked={on} onChange={flip} pending={busy != null}
+            label="Let other assistants use this computer" checked={on} onChange={flip} pending={busy != null}
             disabled={!state || (!on && (notice != null))}
           />
         </div>

@@ -8,7 +8,7 @@ export default function OutsideChats({ history }) {
     <Page
       id="native-history"
       title="Chats outside RMA"
-      lead="Your sidebar can also list the chats you have in a terminal or an editor."
+      lead="Your sidebar can also list the chats you have in a terminal or an editor. The island shows them while they work."
     >
       {history?.sources.length > 0 ? (
         <div className="pn-list pn-list--tight">

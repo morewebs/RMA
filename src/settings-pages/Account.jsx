@@ -1,20 +1,26 @@
-import { useState } from 'react'
-import { UserCircle } from '@phosphor-icons/react'
 import AccountSignIn from '../AccountSignIn.jsx'
 import CloudLegalSettings from '../CloudLegalSettings.jsx'
-import { signedIn, signOutNote } from '../cloud.js'
-import { isIOS, isMobile } from '../platform.js'
+import CloudStateRow from '../CloudStateRow.jsx'
+import { cloudAnswered, kindLabel, platformLabel, signedIn } from '../cloud.js'
+import { isMobile } from '../platform.js'
 import { SettingsGroup } from '../settings-controls.jsx'
+import { list, text } from '../shape.js'
 import { useConsole } from '../state/console.jsx'
 import Page from './Page.jsx'
-import { useEachVisit, useShell } from './shell.js'
+import { usePageReport, useShell } from './shell.js'
 
-export default function Account() {
-  const { web, embedded } = useShell()
-  const { cloud, signOutCloud } = useConsole()
-  const [confirmSignOut, setConfirmSignOut] = useState(false)
-  useEachVisit(() => setConfirmSignOut(false))
+export default function Account({ onOpenTeams = null, onOpenMachines = null }) {
+  const { web, embedded, open, visit } = useShell()
+  const { cloud, connection, devices, devicesAnswered, thisDevice } = useConsole()
+  const one = web ? 'browser' : isMobile ? 'phone' : 'computer'
   const inCloud = signedIn(cloud)
+  const registered = list(devices).filter((device) => device?.id)
+  // The registry knows the version; Cloud also knows this device before the
+  // registry answers, so the identity does not have to wait for both polls.
+  const me = registered.find((device) => device.id === thisDevice) ?? cloud?.device
+  const version = text(me?.app_version)
+  const online = registered.filter((device) => device.online).length
+  usePageReport('cloud', { absent: [!me && !inCloud && 'cloud-devices', !onOpenTeams && 'cloud-teams'] })
   return (
     <Page
       id="cloud"
@@ -24,56 +30,53 @@ export default function Account() {
       hidden={embedded}
     >
       <div className="pn-list pn-list--tight">
-        {!inCloud && !web ? <AccountSignIn /> : (
-          <div className="pn-row stg-identity" data-stg="cloud-account">
-            <UserCircle size={40} weight="light" className="stg-identity-mark" aria-hidden="true" />
+        {/* A new visit drops a half-made "Sign out?". */}
+        {inCloud || web || !cloudAnswered(cloud) ? <CloudStateRow key={visit} one={one} identity /> : <AccountSignIn />}
+        {onOpenTeams && (
+          <div className="pn-row" data-stg="cloud-teams">
             <div>
-              <div className="pn-name">
-                {inCloud ? (
-                  cloud.account?.email ? (
-                    <>Signed in as <span className="pv">{cloud.account.email}</span></>
-                  ) : (
-                    'Signed in to your moreweb account'
-                  )
-                ) : (
-                  'Not signed in'
-                )}
-              </div>
-              <div className="pn-detail">
-                {inCloud
-                  ? confirmSignOut
-                    ? signOutNote(web ? 'browser' : isMobile ? 'phone' : 'computer', isIOS)
-                    : web
-                      ? `This browser is ${cloud.device?.name ?? 'here'}.`
-                      : isMobile
-                        ? `This phone is ${cloud.device?.name ?? 'here'}.`
-                        : `This computer is ${cloud.device?.name ?? 'here'}, ${cloud.device?.kind === 'machine' ? 'a machine your other devices can run chats on' : 'a desktop'}.`
-                  : 'Local chats never need an account.'}
-              </div>
+              <div className="pn-name">Teams</div>
+              <div className="pn-detail">Join a team or manage members and invitations.</div>
             </div>
-            {inCloud &&
-              (confirmSignOut ? (
-                <div className="pn-actions">
-                  <button type="button" className="pn-btn" onClick={() => setConfirmSignOut(false)}>Cancel</button>
-                  <button
-                    type="button"
-                    className="pn-btn"
-                    onClick={async () => {
-                      setConfirmSignOut(false)
-                      await signOutCloud()
-                    }}
-                  >
-                    Sign out
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="pn-btn" onClick={() => setConfirmSignOut(true)}>
-                  Sign out
-                </button>
-              ))}
+            <button type="button" className="pn-btn" onClick={onOpenTeams}>Open Teams</button>
           </div>
         )}
+        <div className="pn-row">
+          <div>
+            <div className="pn-name">App sign-ins</div>
+            <div className="pn-detail">The accounts your Apps use are kept with each App.</div>
+          </div>
+          <button type="button" className="pn-btn" onClick={() => open('harnesses')}>Open Apps</button>
+        </div>
       </div>
+      {(me || inCloud) && (
+        <SettingsGroup title="Devices" data-stg="cloud-devices">
+          {me && (
+            <div className="pn-row">
+              <div>
+                <div className="pn-name">This {one}</div>
+                <div className="pn-detail">
+                  <span className="pv">{text(me.name) || 'Unnamed device'}</span>
+                  {[platformLabel(me.platform), kindLabel(me), version && `Version ${version}`].filter(Boolean).map((fact) => ` · ${fact}`)}
+                </div>
+              </div>
+            </div>
+          )}
+          {inCloud && (
+            <div className="pn-row">
+              <div>
+                <div className="pn-name">Your devices</div>
+                <div className="pn-detail" role="status">
+                  {devicesAnswered
+                    ? `${registered.length} registered, ${online} online`
+                    : connection.state === 'error' ? 'Could not load devices.' : 'Checking your devices…'}
+                </div>
+              </div>
+              {onOpenMachines && <button type="button" className="pn-btn" onClick={onOpenMachines}>Open Machines</button>}
+            </div>
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup title="Privacy & terms">
         <CloudLegalSettings />
       </SettingsGroup>

@@ -1,9 +1,10 @@
 // The account's one row: where the sign-in stands, in the daemon's own
 // state words, and its door - sign in (open the page or copy its link)
-// or sign out (with its confirm). Account and
+// or sign out (with its confirm). Settings > Account and
 // Mobile both open with it; the poll settles everything after.
 
 import { useState } from 'react'
+import { UserCircle } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
@@ -70,7 +71,8 @@ function words(cloud, one) {
   }
 }
 
-export default function CloudStateRow({ one = 'computer' }) {
+/** `identity` draws it as the head of Settings > Account: with the mark, and as that page's search target. */
+export default function CloudStateRow({ one = 'computer', identity = false }) {
   const { signOutCloud } = useConsole()
   const signIn = useCloudSignIn()
   const { cloud, busy } = signIn
@@ -112,10 +114,12 @@ export default function CloudStateRow({ one = 'computer' }) {
   return (
     <>
       <div
-        className="pn-row"
+        className={identity ? 'pn-row stg-identity' : 'pn-row'}
+        data-stg={identity ? 'cloud-account' : undefined}
         data-cloud-confirming={confirmSignOut ? '' : undefined}
         data-cloud-online={cloud?.state === 'online' && !confirmSignOut && !signingOut ? '' : undefined}
       >
+        {identity && <UserCircle size={40} weight="light" className="stg-identity-mark" aria-hidden="true" />}
         <div>
           <div className="pn-name">{name}</div>
           <div className="pn-detail">{detail}</div>

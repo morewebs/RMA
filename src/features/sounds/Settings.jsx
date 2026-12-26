@@ -1,18 +1,20 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useRef, useState } from 'react'
 import { ArrowCounterClockwise, Play, UploadSimple } from '@phosphor-icons/react'
 import { t } from '../../i18n/index.js'
-import Toggle from '../../Toggle.jsx'
-import { SettingsGroup } from '../../settings-controls.jsx'
+import { SettingsFold, SettingsGroup } from '../../settings-controls.jsx'
 import { useBuiltInOwned } from '../built-in-host.jsx'
+import { KINDS } from '../notify/kinds.js'
 import { CUES } from './cues.js'
 import { rows } from './settings.js'
-import { chooseCueFile, playCue, resetCueFile, soundStore, soundsAvailable, toggleSounds } from './sounds.js'
-import { isCueOn, percentFromVolume, volumeFromPercent } from './store.js'
+import { chooseCueFile, playCue, resetCueFile, soundStore, soundsAvailable } from './sounds.js'
+import { CueSwitch, useSoundPrefs } from './Switches.jsx'
+import { percentFromVolume, volumeFromPercent } from './store.js'
 import './sounds.css'
 
-const [onRow, volumeRow] = rows
+const [, volumeRow, cuesRow] = rows
 const listed = CUES.filter((cue) => cue.listed)
-const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+// These have their switch in the grid above, beside the card for the same thing.
+const inGrid = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
 // The web console has no island.
 const groups = () => [
   { id: 'chats', title: t('Chats') },
@@ -38,7 +40,7 @@ function Words({ row }) {
 }
 
 function SoundSettings() {
-  const prefs = useSyncExternalStore(soundStore.subscribe, soundStore.read, soundStore.read)
+  const prefs = useSoundPrefs()
   const { cueShown } = useBuiltInOwned()
   // What went wrong, under the row it went wrong in.
   const [problem, setProblem] = useState(null)
@@ -70,16 +72,6 @@ function SoundSettings() {
   return (
     <div className="snd">
       <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="sounds-on">
-          <div>
-            <Words row={onRow} />
-            {trouble('on')}
-          </div>
-          <Toggle label={t(onRow.label)} checked={prefs.on} onChange={async () => {
-            const was = prefs.on
-            kept('on', (await toggleSounds()) !== was)
-          }} />
-        </div>
         <div className="pn-row" data-stg="sounds-volume">
           <div>
             <Words row={volumeRow} />
@@ -94,14 +86,12 @@ function SoundSettings() {
             <output className="snd-percent">{percent}%</output>
           </div>
         </div>
-      </div>
-      <div data-stg="sounds-cues">
+        <SettingsFold title={t(cuesRow.label)} detail={t(cuesRow.detail)} data-stg="sounds-cues">
         {groups().map((group) => (
           <SettingsGroup key={group.id} title={group.title}>
             {listed.filter((cue) => cue.group === group.id && cueShown(cue.name)).map((cue) => {
               const name = t(cue.label)
               const own = prefs.files[cue.name]
-              const on = isCueOn(prefs, cue.name, { mac })
               return (
                 <div className="pn-row snd-cue" key={cue.name}>
                   <div>
@@ -124,14 +114,14 @@ function SoundSettings() {
                       aria-label={t('Play: {name}', { name })} onClick={() => preview(cue.name)}>
                       <Play aria-hidden="true" />
                     </button>
-                    <Toggle label={name} checked={on} disabled={!prefs.on}
-                      onChange={() => kept(cue.name, soundStore.setCue(cue.name, !on))} />
+                    {!inGrid.has(cue.name) && <CueSwitch cue={cue.name} label={name} onKept={(saved) => kept(cue.name, saved)} />}
                   </div>
                 </div>
               )
             })}
           </SettingsGroup>
         ))}
+        </SettingsFold>
       </div>
       <input ref={picker} type="file" accept="audio/*" hidden onChange={chosen} />
     </div>

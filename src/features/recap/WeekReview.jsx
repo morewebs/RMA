@@ -1,7 +1,7 @@
-import { useEffect, useId, useReducer, useState } from 'react'
+import { useEffect, useId, useReducer, useRef, useState } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
-import { openPopup } from '../../popups.js'
+import Toggle from '../../Toggle.jsx'
 import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
 import { createRecapClient, recapReadout } from './client.js'
 import './recap.css'
@@ -29,7 +29,69 @@ function Readout({ items, slots, className }) {
   )
 }
 
-export default function WeekReview() {
+// What is kept, and taking it back. `prefs` is null until the history has
+// answered: the rows hold their place, with nothing to press.
+function HistorySettings({ api, prefs, failed, onRetry, onChange, target }) {
+  const box = useRef(null)
+  const [pending, setPending] = useState(false)
+  const [said, setSaid] = useState(null)
+  const cleared = said?.cleared === true
+
+  // A search or an old Settings link asked for one of these.
+  useEffect(() => {
+    if (!target?.key || !prefs) return
+    const row = box.current?.querySelector(`[data-stg="${CSS.escape(target.key)}"]`)
+    row?.scrollIntoView({ block: 'nearest' })
+    row?.querySelector('button')?.focus({ preventScroll: true })
+  }, [target, Boolean(prefs)])
+
+  useEffect(() => {
+    if (!cleared) return undefined
+    const timer = setTimeout(() => setSaid(null), 2400)
+    return () => clearTimeout(timer)
+  }, [cleared])
+
+  const run = async (work, done = null) => {
+    if (!prefs || pending) return
+    setPending(true)
+    setSaid(null)
+    try {
+      await work(createRecapClient(api))
+      setSaid(done)
+      onChange()
+    } catch (error) {
+      setSaid({ text: errorCopy(error) })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="wr-settings" ref={box}>
+      <div className="pn-row" data-stg="recap-history">
+        <div>
+          <div className="pn-name">Keep a weekly history</div>
+          <div className="pn-detail">Counts and project folder names stay on this computer for 12 weeks. No prompts, commands or file contents.</div>
+        </div>
+        <Toggle label="Keep a weekly history" checked={prefs?.enabled === true} disabled={!prefs} pending={pending}
+          onChange={() => run((client) => client.setEnabled(!prefs.enabled))} />
+      </div>
+      <div className="wr-foot">
+        <span role="status">{said?.text ?? (prefs?.enabled === false ? 'New turns aren’t counted.' : '')}</span>
+        {failed && <button type="button" className="pn-btn" onClick={onRetry}>Try again</button>}
+        <span data-stg="recap-clear">
+          <button type="button" className="pn-btn" disabled={!prefs || pending || cleared}
+            onClick={() => run((client) => client.clear(), { cleared: true, text: 'History cleared.' })}>
+            Clear history
+          </button>
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/** `target` is a setting to land on: `{ key }`. */
+export default function WeekReview({ target = null }) {
   const { api } = useConsole()
   const id = useId()
   const [request, refresh] = useReducer((n) => n + 1, 0)
@@ -61,6 +123,10 @@ export default function WeekReview() {
   }, [])
 
   const history = current?.history
+  // The last answer about what is kept, so a refresh does not grey the switch.
+  const [answered, setAnswered] = useState(null)
+  if (history && answered?.prefs !== history.prefs) setAnswered({ api, prefs: history.prefs })
+  const kept = history?.prefs ?? (answered?.api === api && !current?.error ? answered.prefs : null)
   const summary = history ? summarize(history, weekStart) : null
   const { counts, details } = summary ? recapReadout(summary, history.prefs.hide_projects) : EMPTY
   const status = !api?.ready
@@ -84,17 +150,7 @@ export default function WeekReview() {
         <Readout className="wr-details" slots={6} items={details} />
         {status && <p className="wr-message" role="status">{status}</p>}
       </div>
-      <div className="wr-foot">
-        {history?.prefs.enabled === false && (
-          <span>
-            History is off. New turns aren’t counted.{' '}
-            <button type="button" className="pn-btn" onClick={() => openPopup('settings', { section: 'recap', key: 'recap-history' })}>
-              Settings
-            </button>
-          </span>
-        )}
-        {current?.error && <button type="button" className="pn-btn" onClick={refresh}>Try again</button>}
-      </div>
+      <HistorySettings api={api} prefs={kept} failed={Boolean(current?.error)} onRetry={refresh} onChange={refresh} target={target} />
     </section>
   )
 }

@@ -8,7 +8,7 @@ import '../../contextmenu.css'
 import { problem } from './view.js'
 
 // Asked only while the account is end-to-end encrypted only, because turning
-// Machine MCP on then changes a setting for the whole account.
+// other assistants on then changes a setting for the whole account.
 export default function AllowDialog({ onAllow, onClose }) {
   const panelRef = useRef(null)
   const [busy, setBusy] = useState(false)
@@ -42,7 +42,7 @@ export default function AllowDialog({ onAllow, onClose }) {
           <ul>
             <li>What assistants ask for, and what this computer answers, passes through moreweb while it happens. moreweb can read it on the way, and does not store it.</li>
             <li>It applies to your account on every device, not only here. moreweb’s server joins your account as one of its devices, the same as for Cloud MCP.</li>
-            <li>Only computers where you turn on Machine MCP can be worked on this way.</li>
+            <li>Only computers where you turn this on can be worked on this way.</li>
           </ul>
           <p>You can go back in Privacy &amp; access on the RMA website. That stops every link.</p>
         </div>

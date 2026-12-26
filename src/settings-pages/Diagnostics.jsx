@@ -69,7 +69,6 @@ export default function Diagnostics({ onManualConnect }) {
       lead={web || isMobile
         ? 'Check the connection and inspect diagnostics for the selected machine.'
         : 'The background service that runs chats on this computer.'}
-      machine
     >
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="daemon-connection">

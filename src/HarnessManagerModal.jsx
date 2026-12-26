@@ -344,22 +344,22 @@ export function AppsManager({
 
   const pane = (app || acpSelected) ? (
     <div className="dv-apps-pane">
-      <div className="dv-apps-app-head" data-stg={app ? `harness-${app.id}` : undefined}>
+      <div className="dv-apps-app-head" data-stg={`harness-${app?.id ?? '__acp__'}`}>
         <span className="dv-apps-app-mark" aria-hidden="true">
           {acpSelected ? <Plug size={listLayout ? 28 : 24} /> : <HarnessMark harness={app.id} size={listLayout ? 32 : 24} />}
         </span>
         <div className="dv-apps-app-title">
-          {(listLayout || tiles) && <h3>{app?.name ?? 'Custom ACP'}<BetaTag app={app?.id} /></h3>}
+          {(listLayout || tiles) && <h3>{app?.name ?? 'Add another App'}<BetaTag app={app?.id} /></h3>}
           <button
             type="button"
             className="dv-apps-app-picker"
-            aria-label={`Choose app · ${app?.name ?? 'Custom ACP'}`}
+            aria-label={`Choose app · ${app?.name ?? 'Add another App'}`}
             aria-haspopup="listbox"
             aria-expanded={picker === 'app'}
             data-picker="app"
             onClick={() => togglePicker('app')}
           >
-            <span>{app?.name ?? 'Custom ACP'}</span>
+            <span>{app?.name ?? 'Add another App'}</span>
             <BetaTag app={app?.id} />
             <CaretDown size={13} />
           </button>
@@ -396,7 +396,7 @@ export function AppsManager({
             label="Choose app"
             items={[
               ...rows.map((row) => ({ id: row.id, name: row.name, tag: appTag(row.id), detail: row.updateAvailable ? 'Update available' : row.statusLabel })),
-              ...(canManageAcp ? [{ id: '__acp__', name: 'Custom ACP', detail: 'Local config' }] : []),
+              ...(canManageAcp ? [{ id: '__acp__', name: 'Add another App', detail: 'Over ACP' }] : []),
             ]}
             selectedId={acpSelected ? '__acp__' : app.id}
             hideSearch={rows.length < 9}
@@ -546,7 +546,7 @@ export function AppsManager({
             <ModelsManager
               key={deviceId ?? 'here'}
               voice={initialTab === 'voice'}
-              part={embedded ? initialTab : null}
+              part={null}
               onUseModel={onUseModel}
               deviceId={deviceId}
               machineName={target.name}
@@ -618,8 +618,8 @@ export function AppsManager({
                 >
                   <span className="dv-apps-nav-mark" aria-hidden="true"><Plug size={19} /></span>
                   <span className="dv-apps-nav-copy">
-                    <span>Custom ACP</span>
-                    <small>Local config</small>
+                    <span>Add another App</span>
+                    <small>Over ACP</small>
                   </span>
                 </button>
               )}

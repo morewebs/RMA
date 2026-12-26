@@ -10,7 +10,7 @@
   /* The catalog header is shared across two keyed routes. Collections
      already stage their own contents, so don't dim the whole pane too. */
   html:not([data-reduce-motion]) .workspace-pane-view:not(:has(> :is(
-    .skills-plugins, .board, .bots-view, .automations, .account-panel, .tf-page, .op-page, .chatview, .newchat
+    .skills-plugins, .board, .bots-view, .automations, .tf-page, .op-page, .chatview, .newchat
   ))) {
     animation: route-enter var(--motion-view) var(--motion-out);
   }

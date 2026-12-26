@@ -6,7 +6,7 @@ import { KINDS, kindById } from './kinds.js'
 export const NOTIFY_KEY = 'openremote-notify'
 
 // Push leaves the computer, so it starts off. Whether a kind rings is its
-// sound's own switch, in Settings > Sounds.
+// sound's own switch, beside these in Settings > Notifications.
 export const CHANNEL_DEFAULTS = Object.freeze({ toast: true, os: true, island: true, push: false })
 
 export const QUIET_STEP = 30

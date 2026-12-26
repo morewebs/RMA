@@ -43,7 +43,6 @@ export default function Projects({ onAddProject }) {
       id="confirmations"
       title="Projects"
       lead="Manage the folders that organize your chats and what happens when chats move."
-      machine
     >
       <SettingsGroup data-stg="new-tasks-projects">
         {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}

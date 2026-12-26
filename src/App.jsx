@@ -27,7 +27,6 @@ import SkillsView from './SkillsView.jsx'
 import SkillsPluginsPage from './SkillsPluginsPage.jsx'
 import IssuesView from './IssuesView.jsx'
 import MachinesView from './MachinesView.jsx'
-import AccountView from './AccountView.jsx'
 import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
 import { voiceWindow } from './models/voice.js'
 import TeamsView, { useTeams } from './TeamsView.jsx'
@@ -77,7 +76,7 @@ import { composerDrafts } from './composer-drafts.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
-import { POPUP_VIEWS, onPopup } from './popups.js'
+import { POPUP_VIEWS, onPopup, popupFor } from './popups.js'
 import { onAppRequest } from './app-requests.js'
 import { KeyboardProvider, useKeyboard, useShortcut } from './keyboard.jsx'
 import { PluginProvider, usePlugins } from './plugins-host.jsx'
@@ -122,6 +121,8 @@ const SPLIT_KEY = 'openremote-split-layout'
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
 // Feature views (src/features/<id>/) are routes too, listed by the registry.
 const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
+// What a view named `account` shows.
+const ACCOUNT_PAGE = { section: 'cloud' }
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -1070,9 +1071,12 @@ function Shell() {
   // The view open over the app, if any: settings, metrics or mobile.
   const [popup, setPopup] = useState(null)
   const [settingsTarget, setSettingsTarget] = useState(null)
-  const showPopup = useCallback((name, options) => {
+  const [metricsTarget, setMetricsTarget] = useState(null)
+  const showPopup = useCallback((asked, said) => {
+    const { name, options } = popupFor(asked, said)
     setSidebar((current) => (isMobile || current.narrow) && current.sidebarOpen ? { ...current, sidebarOpen: false } : current)
     if (name === 'settings') setSettingsTarget(options?.section ? { ...options } : null)
+    if (name === 'metrics') setMetricsTarget(options?.key ? { ...options } : null)
     setPopup(name)
   }, [])
   useEffect(() => onPopup(showPopup), [showPopup])
@@ -1084,7 +1088,7 @@ function Shell() {
   const [setupSeed, setSetupSeed] = useState(null)
   const [openDevice, setOpenDevice] = useState(null)
   const goView = (id) => {
-    if (POPUP_VIEWS.includes(id)) {
+    if (POPUP_VIEWS.includes(id) || id === 'account') {
       showPopup(id)
       return
     }
@@ -1563,9 +1567,14 @@ function Shell() {
   const staleNotice = (id) => <StaleNotice stale={Boolean(reconnecting?.[id])} after={4000} onRetry={() => refreshChat(id)} />
 
   const primaryContent = (
-    view === 'settings' ? (
+    // Account is a page of Settings; an old link or a saved layout may name it.
+    view === 'settings' || view === 'account' ? (
       wrapMobileSettings(
         <SettingsView
+          key={view}
+          target={view === 'account' ? ACCOUNT_PAGE : null}
+          onOpenTeams={() => openInFocus('teams')}
+          onOpenMachines={() => goView('machines')}
           nativeHistory={nativeCatalog}
           nativeArchived={nativeArchived}
           onReplay={replayOnboarding}
@@ -1584,8 +1593,6 @@ function Shell() {
       <PluginView viewKey={view} />
     ) : isFeatureView(view) ? (
       featureContent(view)
-    ) : view === 'account' ? (
-      <AccountView onOpenMachines={() => goView('machines')} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
     ) : view === 'teams' ? (
       <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)}
         harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
@@ -1867,7 +1874,7 @@ function Shell() {
       cloudNoticeSlot={sidebarOpen && !isMobile ? setCloudNoticeTarget : undefined}
       onMode={switchMode}
       onOpenBotChat={openBotChat}
-      onSelect={(id) => (POPUP_VIEWS.includes(id) ? showPopup(id) : openInFocus(id))}
+      onSelect={(id) => (POPUP_VIEWS.includes(id) || id === 'account' ? showPopup(id) : openInFocus(id))}
       onSplit={openBeside}
       canSplitChat={canSplitChat}
       onAddProject={addProject}
@@ -2212,6 +2219,14 @@ function Shell() {
                       setPopup(null)
                       goView('plugins')
                     }}
+                    onOpenTeams={() => {
+                      setPopup(null)
+                      openInFocus('teams')
+                    }}
+                    onOpenMachines={() => {
+                      setPopup(null)
+                      goView('machines')
+                    }}
                     onReplay={() => {
                       setPopup(null)
                       replayOnboarding()
@@ -2229,7 +2244,7 @@ function Shell() {
                     <MetricsView />
                   </MobileMachineScope>
                 ) : (
-                  <MetricsView />
+                  <MetricsView target={metricsTarget} />
                 )
               ) : isFeatureView(popup) ? (
                 <ComponentBoundary label={featureById(popup).label}>{featureContent(popup, true)}</ComponentBoundary>

@@ -1,4 +1,4 @@
-// What the Machine MCP page shows, worked out from what the daemon says.
+// What the Other assistants page shows, worked out from what the daemon says.
 
 import { signedIn } from '../../cloud.js'
 import { consoleError, errorCopy } from '../../error-copy.js'
@@ -65,7 +65,7 @@ export function readEntry(raw) {
 
 export function readState(raw) {
   if (typeof raw?.enabled !== 'boolean') {
-    throw consoleError('the background service returned Machine MCP settings this page cannot read')
+    throw consoleError('the background service returned settings this page cannot read')
   }
   return {
     enabled: raw.enabled,
@@ -217,7 +217,7 @@ export function connectionNotice(state, account, { signInEnded = false, signingI
     }
   }
   if (!state.cloud.canManage) {
-    return { need: null, text: 'This computer joined your account with a code, so it cannot set up its own link. To use Machine MCP here, sign in with your account instead.' }
+    return { need: null, text: 'This computer joined your account with a code, so it cannot set up its own link. To let other assistants use it, sign in with your account instead.' }
   }
   if (signInEnded) {
     return {
@@ -248,7 +248,7 @@ export function connectionNotice(state, account, { signInEnded = false, signingI
 }
 
 const REASONS = {
-  gateway_too_old: 'Machine MCP is not available from moreweb yet. Try again later.',
+  gateway_too_old: 'Links for other assistants are not available from moreweb yet. Try again later.',
   cloud_unreachable: 'moreweb could not be reached. Check your internet connection and try again.',
   unreachable: 'moreweb could not be reached. Check your internet connection and try again.',
   cloud_offline: 'moreweb could not be reached. Check your internet connection and try again.',

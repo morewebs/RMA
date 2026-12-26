@@ -134,7 +134,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
     .bd-col:nth-child(4) { animation-delay: calc(3 * var(--motion-step)); }
 
     /* Collections open around their own axis: the directory on Machines, the tab rail in the catalog. */
-    :is(.machines-directory, .account-cloud, .account-link, .account-devices,
+    :is(.machines-directory,
         .teams-team, .teams-blank, .teams-problem, .bt-home,
         .bt-list-wrap, .bt-gallery, .bt-groups-panel, .bs-section, .bs-question, .am-panel:not([hidden]),
         .pg-stage:not([hidden]), .op-list, .op-empty-box, .skill-empty,
@@ -145,8 +145,6 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
       --entry-x: 18px;
       --entry-y: 0px;
     }
-    .account-link:nth-of-type(2) { animation-delay: var(--motion-step); }
-    .account-devices:nth-of-type(n+3) { animation-delay: calc(2 * var(--motion-step)); }
     .mx-bar:not(.mx-bar--zero) {
       transform-origin: center bottom;
       animation: chart-rise var(--motion-travel) var(--motion-land) backwards;

@@ -1,8 +1,11 @@
 import { useShell } from './shell.js'
 
-/** One Settings page: its title and lead, then the Machine picker if a Machine keeps its settings. */
-export default function Page({ id, title, lead = null, machine = false, hidden = false, children }) {
-  const { off, machineControl } = useShell()
+/**
+ * One section of a Settings page: its title and lead, then the Machine picker
+ * on the page's first section that a Machine keeps.
+ */
+export default function Page({ id, title, lead = null, hidden = false, children }) {
+  const { off, machineControl, machineSection } = useShell()
   return (
     <section
       className="stg-section"
@@ -15,7 +18,7 @@ export default function Page({ id, title, lead = null, machine = false, hidden =
         <h2 className="stg-title" id={`stg-title-${id}`}>{title}</h2>
         {lead && <p className="stg-lead">{lead}</p>}
       </header>
-      {machine && machineControl}
+      {machineSection === id && machineControl}
       {children}
     </section>
   )

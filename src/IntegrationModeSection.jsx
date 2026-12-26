@@ -1,56 +1,39 @@
 import { useState } from 'react'
-import { INTEGRATION_LEVELS, integrationLevelOf } from './integration-mode.js'
-import { SettingsFold } from './settings-controls.jsx'
+import { isDirectMode } from './integration-mode.js'
+import Toggle from './Toggle.jsx'
 import { errorCopy } from './error-copy.js'
 
+/** The switch that runs Apps as they come, for the computer this console is on. */
 export default function IntegrationModeSection({ capabilities, setIntegrationMode }) {
-  const current = integrationLevelOf(capabilities)
-  const [pending, setPending] = useState(null)
+  const direct = isDirectMode(capabilities)
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState(null)
 
-  const choose = async (next) => {
-    if (pending || next === current) return
-    setPending(next)
+  const change = async () => {
+    setPending(true)
     setError(null)
     try {
-      await setIntegrationMode(next)
+      await setIntegrationMode(direct ? 'standard' : 'direct')
     } catch (err) {
-      setError(errorCopy(err) || 'Could not update integration mode. Try again.')
+      setError(errorCopy(err) || 'That could not be changed. Try again.')
     } finally {
-      setPending(null)
+      setPending(false)
     }
   }
 
   return (
-    <>
-      <div className="pn-list pn-list--tight">
-        <div role="radiogroup" aria-label="RMA integration mode">
-          {INTEGRATION_LEVELS.map((level) => (
-            <label key={level.id} className="stg-int-row">
-              <input type="radio" name="integration-mode" checked={(pending ?? current) === level.id}
-                disabled={!!pending} onChange={() => choose(level.id)} />
-              <span>
-                <span className="pn-name">{level.label}</span>
-                <span className="pn-detail">{level.summary}</span>
-              </span>
-              <span className="stg-int-tag" role="status">
-                {pending === level.id ? 'Saving…' : level.badge}
-              </span>
-            </label>
-          ))}
-        </div>
-        <SettingsFold title="Compare the modes" detail="What each one includes.">
-          <div className="stg-int-more">
-            {INTEGRATION_LEVELS.map((level) => (
-              <div key={level.id}>
-                <div className="pn-name">{level.label}</div>
-                <ul>{level.highlights.map((item) => <li key={item}>{item}</li>)}</ul>
-              </div>
-            ))}
+    <div className="pn-list pn-list--tight">
+      <div className="pn-row" data-stg="integration-mode-selector">
+        <div>
+          <div className="pn-name">Use Apps without RMA’s tools</div>
+          <div className="pn-detail">
+            Turns off worker chats, plugins, MCP servers, browser tools and switching Apps in a chat, and hides
+            Board, Bots, Automations and Skills. Nothing you set up is lost.
           </div>
-        </SettingsFold>
+          {error && <div className="pn-error" role="alert">{error}</div>}
+        </div>
+        <Toggle checked={direct} onChange={change} pending={pending} disabled={!capabilities} label="Use Apps without RMA’s tools" />
       </div>
-      {error && <p className="pn-detail stg-int-error" role="alert">{error}</p>}
-    </>
+    </div>
   )
 }

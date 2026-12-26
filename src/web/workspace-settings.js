@@ -2,7 +2,7 @@ import { dynamicEntries, SETTINGS_ENTRIES, settingTarget, visibleSections, visib
 import { text } from '../shape.js'
 
 export const accountSettings = [
-  { id: 'workspace-general', label: 'Account', detail: 'Sign-in, updates and account policies', terms: ['email', 'sign out', 'legal', 'privacy policy', 'auto update'] },
+  { id: 'workspace-general', label: 'Account', detail: 'Sign-in, teams, updates and account policies', terms: ['email', 'sign out', 'legal', 'privacy policy', 'auto update'] },
   { id: 'workspace-devices', label: 'Devices', detail: 'Machines and other signed-in devices', terms: ['link', 'computer', 'browser', 'online', 'remove', 'pair'] },
   { id: 'workspace-security', label: 'Privacy & access', detail: 'Connection mode and data access', terms: ['security', 'encryption', 'cloud features', 'hosted'] },
   { id: 'workspace-integrations', label: 'Cloud MCP', detail: 'Manage hosted endpoints and links to your computers', terms: ['integration', 'endpoint', 'tools', 'claude', 'gemini', 'machine mcp', 'connector', 'link', 'chatgpt'] },
@@ -23,6 +23,8 @@ export function workspaceSettingGroups(mobile = false) {
 
 export function workspaceSettingTarget(link, available) {
   const target = settingTarget(link)
+  // This account's devices have a page of their own here.
+  if (target?.key === 'cloud-devices') return { section: 'workspace-devices' }
   if (target?.section === 'cloud') return { ...target, section: 'workspace-general' }
   if (available.some(({ id }) => id === target?.section)) return target
   return { section: 'workspace-general' }
@@ -35,6 +37,7 @@ export function workspaceSettingIndex(data, mobile = false) {
     { section: 'workspace-general', key: 'workspace-updates', label: 'Update linked apps automatically', detail: 'Keep coding apps up to date.', terms: ['auto update'] },
     ...[...SETTINGS_ENTRIES, ...dynamicEntries(data)]
       .filter(({ section, key, only }) => sections.has(section) && only !== 'desktop' && key !== 'cloud' && !key.startsWith('keyboard-browser-'))
+      .filter(({ key }) => key !== 'cloud-devices')
       .map(entry => entry.section === 'cloud' ? { ...entry, section: 'workspace-general' } : entry),
   ]
 }

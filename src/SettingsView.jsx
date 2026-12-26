@@ -13,6 +13,7 @@ import { openFolds } from './settings-controls.jsx'
 import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, settingTarget, visibleSettingGroups } from './settings-search.js'
 import { CATEGORY_ICONS } from './settings-icons.js'
 import { FeatureSettingsSection } from './features/settings-sections.jsx'
+import { openPopup } from './popups.js'
 import { focusables } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { dismissSurface } from './surface-motion.js'
@@ -33,9 +34,7 @@ import Projects from './settings-pages/Projects.jsx'
 import Archived from './settings-pages/Archived.jsx'
 import OutsideChats from './settings-pages/OutsideChats.jsx'
 import Apps from './settings-pages/Apps.jsx'
-import IntegrationMode from './settings-pages/IntegrationMode.jsx'
 import Agents from './settings-pages/Agents.jsx'
-import Voice from './settings-pages/Voice.jsx'
 import Browser from './settings-pages/Browser.jsx'
 import BrowserData from './settings-pages/BrowserData.jsx'
 import Diagnostics from './settings-pages/Diagnostics.jsx'
@@ -62,7 +61,7 @@ const MAX_RESULTS = 24
 export default function SettingsView({
   web = false,
   onReplay = null, onOpenChat, onClose = null, onManualConnect = null,
-  onAddProject = null, onBrowsePlugins = null, target: link = null, onSidebarSearchChange,
+  onAddProject = null, onBrowsePlugins = null, onOpenTeams = null, onOpenMachines = null, target: link = null, onSidebarSearchChange,
   onSidebarToolsChange = null,
   machineControl = null,
   onUseModel = null,
@@ -156,6 +155,8 @@ export default function SettingsView({
   // two share the name.
   const pageLabel = categories.find((category) => category.id === page)?.label
   const firstSection = sections.find((section) => section.group === page)
+  // A page with two sections a Machine keeps still has one Machine picker.
+  const machineSection = sections.find((section) => section.group === page && section.machine)?.id
 
   // The rows whose list is daemon data are built by the module from these same
   // arrays (settings-search.js), so a seventh harness or a freshly archived
@@ -201,12 +202,13 @@ export default function SettingsView({
   const notes = {
     ...(appUpdates > 0 && { integrations: { tone: 'news', text: `${appUpdates} ${appUpdates === 1 ? 'update' : 'updates'}` } }),
     ...(keysMissing > 0 && { 'mcp-servers': { text: keysMissing === 1 ? 'Needs a key' : 'Need keys' } }),
-    ...(connection.state === 'error' && { diagnostics: { text: 'Not connected' } }),
     ...(updates.available && { support: { tone: 'news', text: 'Update ready' } }),
+    // Over an update: nothing here works until it is back.
+    ...(connection.state === 'error' && { support: { text: 'Not connected' } }),
   }
 
   const searchable = useMemo(
-    () => index.filter((e) => sectionIds.has(e.section) && !absent.has(e.key) && (e.only !== 'desktop' || !(web || isMobile))),
+    () => index.filter((e) => (sectionIds.has(e.section) || e.view) && !absent.has(e.key) && (e.only !== 'desktop' || !(web || isMobile))),
     [index, absent, sectionIds, web],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])
@@ -239,6 +241,10 @@ export default function SettingsView({
   }, [target, sectionIds, embedded])
 
   const openResult = (entry) => {
+    if (entry.view) {
+      openPopup(entry.view, { key: entry.key })
+      return
+    }
     focusNext.current = 'panel'
     selectSection(entry.section, entry.key)
   }
@@ -328,7 +334,7 @@ export default function SettingsView({
   }, [pageBusy, compact, categoryOpen, embedded])
 
   const shell = {
-    web, embedded, compact, off, visit, report, machineControl,
+    web, embedded, compact, off, visit, report, machineControl, machineSection,
     open: selectSection,
     focusPage: () => panelRef.current?.focus({ preventScroll: true }),
   }
@@ -421,6 +427,7 @@ export default function SettingsView({
               query={query}
               results={results}
               shown={shown}
+              groups={categories}
               onClear={() => {
                 setQuery('')
                 searchRef.current?.focus()
@@ -428,7 +435,7 @@ export default function SettingsView({
               openResult={openResult}
             />
 
-            <Account />
+            <Account onOpenTeams={onOpenTeams} onOpenMachines={onOpenMachines} />
             <Appearance extra={extraAppearance} />
             <Sidebar onSearchChange={onSidebarSearchChange} onToolsChange={onSidebarToolsChange} />
             <Startup />
@@ -440,12 +447,10 @@ export default function SettingsView({
             {sectionIds.has('native-history') && <OutsideChats history={nativeHistory} />}
 
             <Apps target={selectedAppTarget} />
-            <IntegrationMode />
             <Agents />
             <SettingsModelsSection machineId={web || isMobile ? machineId : null} onUseModel={onUseModel} />
-            <Voice machineId={web || isMobile ? machineId : null} />
 
-            <Page id="mcp-servers" title="MCP servers" lead="Give chats more tools, from a local command or a remote address." machine>
+            <Page id="mcp-servers" title="MCP servers" lead="Give chats more tools, from a local command or a remote address.">
               <McpServersSection />
             </Page>
             <Page
@@ -459,13 +464,13 @@ export default function SettingsView({
             {sectionIds.has('browser') && <Browser />}
             {sectionIds.has('browser-data') && <BrowserData />}
 
-            <Diagnostics onManualConnect={onManualConnect} />
             <About onReplay={onReplay} />
+            <Diagnostics onManualConnect={onManualConnect} />
 
             {/* The feature folders' tabs (src/features/<id>/settings.js), under
                 the Machine picker when the tab says `machine`. */}
-            {FEATURE_SETTINGS.sections.filter((s) => sectionIds.has(s.id)).map((s) => (
-              <Page key={s.id} id={s.id} title={s.label} lead={FEATURE_SETTINGS.blurbs[s.id]} machine={s.machine}>
+            {sections.filter((s) => FEATURE_SETTINGS.owners.has(s.id)).map((s) => (
+              <Page key={s.id} id={s.id} title={s.label} lead={FEATURE_SETTINGS.blurbs[s.id]}>
                 <FeatureSettingsSection id={s.id} label={s.label} web={web} />
               </Page>
             ))}

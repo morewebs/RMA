@@ -74,6 +74,7 @@ export default function WebSettingsView({
   onOpenChat = null,
   onAddProject = null,
   onBrowsePlugins = null,
+  onOpenTeams = null,
   onSidebarSearchChange,
   onSidebarToolsChange = null,
   target = null,
@@ -99,7 +100,7 @@ export default function WebSettingsView({
       />
     )
     return gateway ? <WorkspaceSettings
-      target={target} onClose={onClose}
+      target={target} onClose={onClose} onOpenTeams={onOpenTeams}
       gateway={gateway} activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice}
       renderPreference={preferences}
     /> : preferences()

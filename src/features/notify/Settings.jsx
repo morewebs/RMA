@@ -10,6 +10,8 @@ import { quietTimes } from './prefs.js'
 import { showSystem, systemAvailable } from './system.js'
 import { errorCopy } from '../../error-copy.js'
 import { useBuiltInOwned } from '../built-in-host.jsx'
+import { isMobile } from '../../platform.js'
+import { CueSwitch, SoundsSwitch } from '../sounds/Switches.jsx'
 import { rows } from './settings.js'
 import './notify.css'
 
@@ -47,49 +49,62 @@ function NotifySettings() {
     }
   }
 
-  const channel = (kind, name, label, on) => (
-    <td>
-      <Toggle label={`${t(kind.label)}: ${label}`} checked={prefs.kinds[kind.id][name]} disabled={!on}
-        onChange={() => kept(notifyStore.setKind(kind.id, name, !prefs.kinds[kind.id][name]))} />
-    </td>
-  )
+  // One column per way of telling. The first row turns a whole column off.
+  const columns = [
+    {
+      id: 'toast', name: t('Card'), on: prefs.cards,
+      all: <span data-stg="notify-cards"><Toggle label={t(cardsRow.label)} checked={prefs.cards} onChange={() => kept(notifyStore.setCards(!prefs.cards))} /></span>,
+    },
+    systemAvailable && {
+      id: 'os', name: t('Desktop'), on: prefs.system,
+      all: <span data-stg="notify-system"><Toggle label={t(systemRow.label)} checked={prefs.system} onChange={() => kept(notifyStore.setSystem(!prefs.system))} /></span>,
+    },
+    !isMobile && { id: 'sound', name: t('Sound'), all: <SoundsSwitch onKept={kept} /> },
+  ].filter(Boolean)
+
+  const cell = (kind, { id, name, on }) => {
+    const label = `${t(kind.label)}: ${name}`
+    if (id === 'sound') return kind.cue && <CueSwitch cue={kind.cue} label={label} onKept={kept} />
+    return (
+      <Toggle label={label} checked={prefs.kinds[kind.id][id]} disabled={!on}
+        onChange={() => kept(notifyStore.setKind(kind.id, id, !prefs.kinds[kind.id][id]))} />
+    )
+  }
 
   return (
     <div className="ntf">
       <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="notify-cards">
-          <Words row={cardsRow} />
-          <Toggle label={t(cardsRow.label)} checked={prefs.cards} onChange={() => kept(notifyStore.setCards(!prefs.cards))} />
-        </div>
-        {systemAvailable && (
-          <div className="pn-row" data-stg="notify-system">
-            <Words row={systemRow} />
-            <div className="pn-actions">
-              <button type="button" className="pn-btn" disabled={!prefs.system} onClick={test}>{t('Send a test')}</button>
-              <Toggle label={t(systemRow.label)} checked={prefs.system} onChange={() => kept(notifyStore.setSystem(!prefs.system))} />
-            </div>
-          </div>
-        )}
         <div className="pn-row pn-row--stack" data-stg="notify-kinds">
           <table className="ntf-kinds">
             <thead>
               <tr>
-                <th scope="col"><Words row={kindsRow} /></th>
-                <th scope="col">{t('Card')}</th>
-                {systemAvailable && <th scope="col">{t('Desktop')}</th>}
+                <th scope="col">{t(kindsRow.label)}</th>
+                {columns.map(({ id, name }) => <th scope="col" key={id}>{name}</th>)}
               </tr>
             </thead>
             <tbody>
+              <tr className="ntf-all">
+                <th scope="row">{t('Everything')}</th>
+                {columns.map(({ id, all }) => <td key={id}>{all}</td>)}
+              </tr>
               {listed.filter((kind) => kindShown(kind.id)).map((kind) => (
                 <tr key={kind.id}>
                   <th scope="row">{t(kind.label)}</th>
-                  {channel(kind, 'toast', t('Card'), prefs.cards)}
-                  {systemAvailable && channel(kind, 'os', t('Desktop'), prefs.system)}
+                  {columns.map((column) => <td key={column.id}>{cell(kind, column)}</td>)}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {systemAvailable && (
+          <div className="pn-row">
+            <div>
+              <div className="pn-name">{t('Try a desktop notification')}</div>
+              <div className="pn-detail">{t('Your system shows these when RMA is not in front.')}</div>
+            </div>
+            <button type="button" className="pn-btn" disabled={!prefs.system} onClick={test}>{t('Send a test')}</button>
+          </div>
+        )}
       </div>
       <div className="pn-detail ntf-status" role="status">{notice}</div>
     </div>

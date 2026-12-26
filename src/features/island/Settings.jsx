@@ -25,7 +25,7 @@ const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRo
 const {
   'island-position': positionRow, 'island-click': clickRow, 'island-shortcut': shortcutRow, 'island-main': mainRow,
   'island-usage-open': usageOpenRow, 'island-usage-compact': usageCompactRow, 'island-slots': slotsRow,
-  'island-new-shortcut': newShortcutRow, 'island-outside': outsideRow, 'island-usage-tray': usageTrayRow,
+  'island-new-shortcut': newShortcutRow, 'island-usage-tray': usageTrayRow,
 } = byKey
 
 // What's playing is stored but not offered: nothing in RMA knows it yet.
@@ -218,45 +218,6 @@ function UsageSettings({ prefs, disabled, pending, save }) {
   )
 }
 
-// The same consent as Settings > Apps gives, for this computer's own Claude
-// Code and Codex together. A named account is switched there.
-function OutsideRow({ disabled }) {
-  const { api } = useConsole()
-  const [sources, setSources] = useState(null)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState(null)
-  const mine = (sources ?? []).filter((source) => !source.label && source.supported !== false)
-  const on = mine.length > 0 && mine.every((source) => source.enabled)
-  const read = async () => setSources((await api.nativeChats({ limit: 1 }))?.sources ?? [])
-
-  useEffect(() => {
-    if (!api?.ready) return
-    read().catch(() => {})
-  }, [api])
-
-  const change = async () => {
-    setPending(true)
-    setError(null)
-    try {
-      await api.configureNativeChats(mine.map((source) => source.id), !on)
-      await read()
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <div className="pn-row" data-stg="island-outside">
-      <div>
-        <Words row={outsideRow} />
-        {error && <div className="pn-detail" role="alert">{error}</div>}
-      </div>
-      <Toggle label={t(outsideRow.label)} checked={on} disabled={disabled || !mine.length} pending={pending} onChange={change} />
-    </div>
-  )
-}
-
 function IslandSettings() {
   const [prefs, setPrefs] = useState(null)
   const [error, setError] = useState(null)
@@ -337,7 +298,7 @@ function IslandSettings() {
               disabled={off} onSave={(autoFoldSeconds) => save({ autoFoldSeconds })} />
           </div>
         </SettingsFold>
-        <SettingsFold title={t('Shortcuts and outside chats')} detail={t('Keys that work from any app, and chats from a terminal.')}>
+        <SettingsFold title={t('Shortcuts')} detail={t('Keys that work from any app.')}>
           <div className="pn-row" data-stg="island-shortcut">
             <Words row={shortcutRow} />
             <ShortcutControl action="island-toggle" disabled={off} name={t(shortcutRow.label)} />
@@ -346,7 +307,6 @@ function IslandSettings() {
             <Words row={newShortcutRow} />
             <ShortcutControl action="island-new" disabled={off} name={t(newShortcutRow.label)} />
           </div>
-          <OutsideRow disabled={off} />
         </SettingsFold>
         <UsageSettings prefs={shown} disabled={off} pending={pending} save={save} />
       </div>

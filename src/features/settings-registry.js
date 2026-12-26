@@ -13,7 +13,7 @@ export const SETTINGS_EXPORTS = ['groups', 'sections', 'rows', 'blurbs', 'terms'
 const REQUIRED_EXPORTS = ['sections', 'rows', 'blurbs']
 
 export const GROUP_FIELDS = ['id', 'label', 'detail', 'phoneDetail', 'icon']
-export const SECTION_FIELDS = ['id', 'label', 'group', 'phone', 'web', 'machine']
+export const SECTION_FIELDS = ['id', 'label', 'group', 'phone', 'web', 'machine', 'last']
 export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms', 'only']
 
 // The key shapes settings-search.js builds from daemon data (`harness-<id>`,
@@ -23,7 +23,7 @@ export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'mo
 
 // The groups that stay last: a feature's new groups are placed before them,
 // under the Extensions heading.
-export const LAST_GROUPS = ['browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support']
+export const LAST_GROUPS = ['browser', 'machine-mcp', 'support']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40
@@ -126,7 +126,7 @@ export function settingsProblems({ folder, settings, hasSettings, hasSettingsVie
         if (typeof section.group !== 'string' || !section.group) problems.push(at('`group` must name a settings group'))
         else groupsUsed.add(section.group)
       }
-      for (const key of ['phone', 'web', 'machine']) {
+      for (const key of ['phone', 'web', 'machine', 'last']) {
         if (Object.hasOwn(section, key) && typeof section[key] !== 'boolean') problems.push(at(`\`${key}\` must be true or false`))
       }
     })
@@ -253,8 +253,8 @@ export function buildSettingsRegistry(entries = [], builtIn = {}) {
       folder,
       groups: freeze(groups.map(({ id, label, detail, phoneDetail, icon }) =>
         freeze({ id, label, detail, ...(phoneDetail ? { phoneDetail } : {}), icon }))),
-      sections: freeze(settings.sections.map(({ id, label, group, phone, web = true, machine = false }) =>
-        freeze({ id, label, group, phone, web, machine }))),
+      sections: freeze(settings.sections.map(({ id, label, group, phone, web = true, machine = false, last = false }) =>
+        freeze({ id, label, group, phone, web, machine, last }))),
       rows: freeze(settings.rows.map(({ key, section, label, detail, terms: words, only }) =>
         freeze(row(key, section, label, detail, freeze([...words]), only)))),
       blurbs: freeze({ ...settings.blurbs }),
@@ -293,12 +293,14 @@ export function placeGroups(builtIn, added) {
 
 /**
  * Every tab in rail order: group by group, the console's own tabs first and
- * then the features' in folder order. A group's first tab is the one its
- * rail button opens, so a feature never takes that place from a built-in tab.
+ * then the features' in folder order, with the ones that say `last` at the end.
+ * A group's first tab is the one its rail button opens, so a feature never
+ * takes that place from a built-in tab.
  */
 export function placeSections(groups, builtIn, added) {
   return groups.flatMap((g) => [
     ...builtIn.filter((s) => s.group === g.id),
-    ...added.filter((s) => s.group === g.id),
+    ...added.filter((s) => s.group === g.id && !s.last),
+    ...added.filter((s) => s.group === g.id && s.last),
   ])
 }

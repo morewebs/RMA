@@ -4,8 +4,20 @@
 // browser's openremote://settings); the app shows it.
 
 import { FEATURES } from './features/views.js'
+import { settingTarget } from './settings-search.js'
 
 export const POPUP_VIEWS = ['settings', 'metrics', 'mobile', ...FEATURES.popupIds]
+
+/**
+ * What a request to open `name` opens now. Account is a page of Settings, and
+ * a setting that lives on another screen opens that screen at the setting.
+ */
+export function popupFor(name, options = {}) {
+  if (name === 'account') return { name: 'settings', options: { section: 'cloud' } }
+  const target = name === 'settings' ? settingTarget(options) : null
+  if (target?.view) return { name: target.view, options: { key: target.key } }
+  return { name, options }
+}
 
 const listeners = new Set()
 

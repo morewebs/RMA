@@ -43,7 +43,8 @@ function DayBar({ band, max }) {
   )
 }
 
-export default function MetricsView({ web = false }) {
+/** `target` is a setting on this page to land on: `{ key }`. */
+export default function MetricsView({ web = false, target = null }) {
   const { sessions, sessionsAnswered, machines, devices, thisDevice, archived, capabilities } = useConsole()
   const quotas = capabilities?.quotas ?? capabilities?.app_quotas ?? []
   // The same list every other surface counts: archived chats are not on the record
@@ -67,7 +68,7 @@ export default function MetricsView({ web = false }) {
         </div>
       </header>
 
-      {!web && !isMobile && <WeekReview />}
+      {!web && !isMobile && <WeekReview target={target} />}
 
       {/* "Nothing on record yet" is a claim about the daemon's answer, so it is
           only made once the record has answered: a cold start would otherwise
