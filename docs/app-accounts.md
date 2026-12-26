@@ -89,7 +89,7 @@ code can't choose accounts.
 | **Freebuff** (plugin) | A page | `FREEBUFF_CONFIG_DIR` | Checked | The App's own | Not shown |
 | **Other plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | The App's own | Not shown |
 
-An App that is not in this table has its existing sign-in only.
+An App that is not in this table has its own sign-in only.
 
 ### Worth knowing
 
