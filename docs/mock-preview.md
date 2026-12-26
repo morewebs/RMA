@@ -142,6 +142,10 @@ Unimplemented backend actions return a readable
 501 error rather than claiming success. Add API fixtures as new backend-driven
 features need them; frontend-only changes need no fixture updates.
 
+The Focus timer runs on a stand-in for the desktop shell, so it works here and
+outlives a reload. To hurry it, run `localStorage.setItem('mock-focus-minute', '5000')`:
+a minute then lasts five seconds.
+
 The island window is at <http://127.0.0.1:5176/?window=island>, on a plain
 backdrop. The page's own mouse stands in for the shell's pointer reports. Set
 its preferences in the console, then reload:

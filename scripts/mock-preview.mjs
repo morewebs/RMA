@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
@@ -27,9 +27,12 @@ const webConsole = `
 // the provider's own page. The preview offers it in a browser, and every App
 // sign-in opens the stand-in page instead: nothing here may reach a provider.
 const DESKTOP_ONLY = /\bhasTauri && (?=!isMobile && !(?:props\.)?web\b)/g
+// The Focus timer runs in the desktop shell. A stand-in keeps its time here.
+const FOCUS_SHELL = new URL('./mock-preview/focus-shell.js', import.meta.url)
 const OPEN_PAGE = 'export async function openAppSignInPage(address) {'
 function previewSignIn(code, id) {
   const file = id.split('?')[0].replaceAll('\\', '/')
+  if (file.endsWith('/src/features/focus/focus-ipc.js')) return readFileSync(FOCUS_SHELL, 'utf8')
   if (file.endsWith('/src/app-signin.js')) {
     if (!code.includes(OPEN_PAGE)) throw new Error('The mock preview can no longer replace openAppSignInPage. Update scripts/mock-preview.mjs.')
     return code.replace(OPEN_PAGE, `${OPEN_PAGE}\n  address = location.origin + '/__mock/__preview/signin'`)
