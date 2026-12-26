@@ -206,7 +206,7 @@ const SECTION_TERMS = {
   'this-install': ['this install', 'version & updates', 'about', 'about & support', 'build', 'update', 'first-run', 'onboarding'],
   diagnostics: ['daemon', 'sidecar', 'background service', 'logs', 'backup'],
   confirmations: ['confirmations', 'move chat'],
-  startup: ['launch at login', 'new chat defaults', 'start with', 'reopen', 'last view', 'boot'],
+  startup: ['launch at login', 'start with', 'reopen', 'last view', 'boot'],
   window: ['tray', 'always on top', 'close'],
   'native-history': ['native history', 'history', 'past chats', 'terminal', 'editor', 'claude code', 'codex', 'chats running outside RMA', 'island'],
   agents: ['agents', 'delegation', 'workers', 'subagents', 'team limits', 'worker levels', 'worker permissions', 'worktree'],

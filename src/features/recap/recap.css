@@ -72,6 +72,11 @@
 
 .wr-settings .pn-row { padding-inline: 0; }
 
+.wr-settings .pn-actions {
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
 .wr-foot {
   display: flex;
   align-items: center;
