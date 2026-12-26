@@ -1010,6 +1010,12 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   display: none;
 }
 
+/* One line beside the + and the /: the App shows as its mark, as in a chat. */
+@media (min-width: 340px) and (max-width: 428px) {
+  .is-phone:not([data-options-open]) .nc-pickers { flex-wrap: nowrap; }
+  .is-phone:not([data-options-open]) .nc-provider-name { display: none; }
+}
+
 .nc-mobile-options {
   flex: none;
   display: grid;
