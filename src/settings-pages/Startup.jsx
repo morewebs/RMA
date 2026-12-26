@@ -4,8 +4,10 @@ import { hasTauri } from '../pick-folder.js'
 import { isMobile } from '../platform.js'
 import { Segmented } from '../settings-controls.jsx'
 import Toggle from '../Toggle.jsx'
+import { useAnchoredPicker } from '../use-anchored-picker.js'
+import NewChatsStart from './NewChatsStart.jsx'
 import Page, { PageNote } from './Page.jsx'
-import { usePageReport, usePrefs, useShell } from './shell.js'
+import { useEachVisit, usePageReport, usePrefs, useShell } from './shell.js'
 
 const START_VIEWS = [{ id: 'new', name: 'New chat' }, { id: 'last', name: 'Last view' }]
 
@@ -66,15 +68,17 @@ export default function Startup() {
     }
   }
 
-  usePageReport('startup', { absent: [autoStart == null && 'startup-launch'] })
+  const menus = useAnchoredPicker('settings')
+  useEachVisit(() => menus.close())
+  usePageReport('startup', { absent: [autoStart == null && 'startup-launch'], busy: menus.anyOpen })
 
   return (
     <Page
       id="startup"
       title="Startup"
       lead={web || isMobile
-        ? 'Choose what opens when you return to RMA.'
-        : 'Choose what opens, and whether RMA starts with this computer.'}
+        ? 'Choose what opens when you return to RMA, and what new chats start with.'
+        : 'Choose what opens, what new chats start with, and whether RMA starts with this computer.'}
     >
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="startup-reopen">
@@ -89,6 +93,7 @@ export default function Startup() {
             onChange={(id) => setPref({ startup_view: id })}
           />
         </div>
+        <NewChatsStart menus={menus} />
         {autoStart != null && (
           <div className="pn-row" data-stg="startup-launch">
             <div>

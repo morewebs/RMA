@@ -20,10 +20,10 @@ test('the settings index says Apps, and keeps the old word searchable', () => {
   const section = SECTIONS.find((s) => s.id === 'harnesses')
   assert.equal(section.label, 'Apps')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'harnesses').label, 'Apps')
-  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'new-tasks-harness').label, 'App')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-new-chats').label, 'New chats start with')
   // Somebody who learned the old word still finds the row.
   assert.ok(
-    SETTINGS_ENTRIES.find((e) => e.key === 'new-tasks-harness').terms.includes('harness'),
+    SETTINGS_ENTRIES.find((e) => e.key === 'startup-new-chats').terms.includes('harness'),
     'the old word is still a search term',
   )
 })

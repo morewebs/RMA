@@ -47,7 +47,7 @@ test('the shell builds the seed with the same rule and hands it to New chat', ()
 
 test('New chat settles a seed through the preset path rather than a second one', () => {
   const view = read('NewChat.jsx')
-  assert.match(view, /setupSeed = null,/)
+  assert.match(view, /setupSeed: offeredSeed = null,/)
   assert.match(view, /pendingPreset\.current = setupSeed/)
   assert.match(view, /if \(setupSeed\.harness\) setHarness\(setupSeed\.harness\)/)
   // A list cached for the App being left must not spend the setup meant for

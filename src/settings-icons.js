@@ -2,7 +2,7 @@
 // directory and the web console's rail all draw from here.
 
 import {
-  AppWindow, Archive, Bell, ChartBar, ChatCircle, ClockCounterClockwise, Cube, Database, Desktop, FolderSimple, Globe, Info, Keyboard, Microphone, Moon, Palette, PictureInPicture, Plugs, Power, Pulse, PuzzlePiece, SidebarSimple, SlidersHorizontal, SpeakerHigh, TerminalWindow, Timer, TreeStructure, UserCircle,
+  AppWindow, Archive, Bell, ChartBar, ClockCounterClockwise, Cube, Database, Desktop, FolderSimple, Globe, Info, Keyboard, Microphone, Moon, Palette, PictureInPicture, Plugs, Power, Pulse, PuzzlePiece, SidebarSimple, SlidersHorizontal, SpeakerHigh, TerminalWindow, Timer, TreeStructure, UserCircle,
 } from '@phosphor-icons/react'
 import { FEATURE_CATEGORY_ICONS } from './features/settings-sections.jsx'
 
@@ -18,7 +18,6 @@ export const CATEGORY_ICONS = {
   island: PictureInPicture,
   focus: Timer,
   keyboard: Keyboard,
-  chats: ChatCircle,
   projects: FolderSimple,
   archived: Archive,
   'native-history': ClockCounterClockwise,

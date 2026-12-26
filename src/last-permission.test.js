@@ -6,7 +6,7 @@ const store = new Map()
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }
 
 const {
-  BOT_PERMISSIONS, carryPermission, loadPermission, migratePermission, permissionAfter, rememberPermission, startingPermission,
+  BOT_PERMISSIONS, carryPermission, loadPermission, migratePermission, movedPermission, permissionAfter, rememberPermission, startingPermission,
 } = await import('./last-permission.js')
 const { PERMISSION_MODES } = await import('./bots.js')
 
@@ -44,6 +44,22 @@ test('it never allows more than what was picked', () => {
   assert.equal(carryPermission(pick(CLAUDE, 'plan'), open), 'manual', 'the strictest it has')
 })
 
+test('going to another App takes the permission on screen, not the remembered one', () => {
+  const memory = pick(CLAUDE, 'bypass_permissions')
+  assert.equal(movedPermission('plan', CLAUDE, app('next', ['manual', 'plan']), memory), 'plan')
+  assert.equal(movedPermission('auto', CLAUDE, CODEX, memory), 'manual')
+  assert.equal(movedPermission(null, CLAUDE, CODEX, memory), 'bypass_permissions')
+})
+
+test('new chats and new rules start from it, a saved rule keeps its own', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
+  assert.match(read('./NewChat.jsx'), /const pickPermission = \(id\) => \{[^}]*rememberPermission\(/)
+  const form = read('./AutomationForm.jsx')
+  assert.match(form, /rule\?\.permission_mode\s*\?\? \(rule\?\.id \? null : startingPermission\(/)
+  assert.doesNotMatch(form, /items=\{\[\{ id: '', name: 'App default' \}, \.\.\.permissionItems\]\}/)
+  assert.match(read('./PermissionIcon.jsx'), /shared === 'bypass_permissions' \? ' is-full'/)
+})
+
 test('a mode with no shared meaning stays with its App', () => {
   const codexOld = app('codex', ['untrusted', 'on-request', 'never'], 'untrusted')
   const never = pick(codexOld, 'never')
@@ -75,6 +91,7 @@ test('an earlier default permission becomes the remembered one', () => {
   assert.equal(memory.byApp.claude, 'plan')
   assert.equal(migratePermission({ permissions: { claude: 'plan' } }).chosen.app, 'claude')
   assert.equal(migratePermission(null).chosen, null)
+  assert.deepEqual(migratePermission({ permissions: { codex: 3, claude: 'plan' } }).byApp, { claude: 'plan' }, 'a value that is not a word is dropped')
   store.set('openremote-defaults', JSON.stringify({ harness: 'claude', permissions: { claude: 'plan' } }))
   assert.equal(startingPermission(CLAUDE), 'plan')
   rememberPermission('claude', 'auto', CLAUDE.permission_modes)

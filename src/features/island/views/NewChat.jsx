@@ -5,21 +5,24 @@ import { CaretDown, X } from '@phosphor-icons/react'
 import { attachments, removeAttachment } from '../../../attachments.js'
 import { HarnessMark } from '../../../brand-marks.jsx'
 import { takesPictures } from '../../../composer-attachments.js'
-import { loadDefaults } from '../../../defaults.js'
 import { takeFiles } from '../../../document-input.js'
 import { errorCopy } from '../../../error-copy.js'
 import { pickable } from '../../../harness-manager.js'
 import { appTag, harnessLabel } from '../../../harness-names.js'
 import { t } from '../../../i18n/index.js'
+import { loadPermission } from '../../../last-permission.js'
+import { loadStart, rememberLast, resolveStart } from '../../../new-chat-start.js'
+import { canonicalPermissionId, permissionModeItems, permissionModeLabel } from '../../../permission-modes.js'
 import { canPickFolder, pickFolder } from '../../../pick-folder.js'
 import { hasTauri } from '../../../platform.js'
 import PickerMenu from '../../../PickerMenu.jsx'
+import { loadPresets } from '../../../presets.js'
 import { usePrivacyMode } from '../../../privacy.js'
 import { loadRecentWorkspaces } from '../../../settings.js'
 import { useAnchoredPicker } from '../../../use-anchored-picker.js'
 import { fileFrom } from '../chat-files.js'
 import { shell } from '../island-ipc.js'
-import { firstMessage, startChat, submitChat } from '../newchat.js'
+import { firstMessage, startChat, startPermission, submitChat } from '../newchat.js'
 import { folderItems, projectName, recentProjects } from '../projects.js'
 import { dropError } from '../upload.js'
 
@@ -88,8 +91,12 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   useEffect(() => { onMenu(menuOpen) }, [menuOpen, onMenu])
   useEffect(() => () => onMenu(false), [onMenu])
 
-  const defaults = loadDefaults()
-  const row = apps?.find((h) => h.id === draft.harness) ?? apps?.find((h) => h.id === defaults.harness) ?? apps?.[0]
+  const newChats = { start: loadStart(), setups: loadPresets(), permissions: loadPermission() }
+  const row = apps?.find((h) => h.id === draft.harness)
+    ?? apps?.find((h) => h.id === resolveStart({ ...newChats, apps }).harness) ?? apps?.[0]
+  // The island has no permission control, so it says what the chat may do.
+  const mode = row && permissionModeItems(row.permission_modes).length
+    ? startPermission(row, newChats) ?? row.default_permission ?? null : null
   const folders = recentProjects({
     last: localStorage.getItem(LAST), sessions, recents: loadRecentWorkspaces(), projects,
   })
@@ -121,7 +128,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
     onDraft({ sending: true })
     try {
       const id = await startChat(api, {
-        harness: row.id, workspace, row, defaults, chatId: draft.chatId, ...message,
+        harness: row.id, workspace, row, newChats, chatId: draft.chatId, onCreated: rememberLast, ...message,
       })
       localStorage.setItem(LAST, workspace)
       for (const { id: taken } of held) removeAttachment(attachKey(file), taken)
@@ -213,7 +220,10 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
         </button>
       </div>
       <div className={`isl-hint${error ? ' is-error' : ''}`} role={error ? 'alert' : undefined}>
-        {error ?? t('Starts the chat on this Machine with your new chat settings.')}
+        {error ?? (mode
+          ? <>{t('Starts the chat on this Machine. Permission:')} <span className={canonicalPermissionId(mode) === 'bypass_permissions' ? 'isl-full' : undefined}>
+              {permissionModeLabel(row.permission_modes, mode)}</span></>
+          : t('Starts the chat on this Machine with your new chat settings.'))}
       </div>
       {menus.isOpen('app') && (
         <PickerMenu portal compact hideSearch className="isl-menu" label={t('App')} groups={null} selectedId={row?.id}

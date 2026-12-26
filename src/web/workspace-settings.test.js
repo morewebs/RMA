@@ -12,6 +12,7 @@ test('the web settings directory keeps every supported preference except the rep
   assert.deepEqual(workspaceSettingTarget({ section: 'cloud', key: 'cloud-privacy' }, sections), { section: 'workspace-general', key: 'cloud-privacy' })
   assert.deepEqual(workspaceSettingTarget({ section: 'workspace-integrations' }, sections), { section: 'workspace-integrations' })
   assert.deepEqual(workspaceSettingTarget({ section: 'bad' }, sections), { section: 'workspace-general' })
+  assert.equal(workspaceSettingTarget({ section: 'new-tasks' }, sections).section, 'startup')
 })
 
 test('one search finds account controls, devices, and existing preferences', () => {

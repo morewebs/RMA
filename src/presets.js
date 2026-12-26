@@ -12,6 +12,7 @@
 // not - a preset that cannot be honoured in full still applies what it can.
 
 import { loadStoredPresets, saveStoredPresets } from './settings.js'
+import { loadStart, startWithLast } from './new-chat-start.js'
 import { harnessName } from './harness-names.js'
 import { prettyModelName } from './model-display.js'
 import { carriedPermissionWord } from './permission-modes.js'
@@ -61,30 +62,24 @@ export function normalizePreset(raw) {
     permission: text(raw.permission),
     projectId: text(raw.projectId),
     fast: bool(raw.fast),
-    default: bool(raw.default),
     // Only where one was chosen: without it New chat keeps its own choice.
     ...(text(raw.appAccountId) ? { appAccountId: text(raw.appAccountId) } : {}),
   }
 }
 
 /**
- * A stored list, repaired: junk dropped, ids made unique, the cap applied,
- * and at most one row still marked as the default (the first one, since a
- * second default is a damaged write rather than a second opinion).
+ * A stored list, repaired: junk dropped, ids made unique, the cap applied.
  */
 export function normalizePresets(rows) {
   const list = Array.isArray(rows) ? rows : []
   const out = []
   const seen = new Set()
-  let defaulted = false
   for (const raw of list) {
     if (out.length >= PRESET_LIMIT) break
     const preset = normalizePreset(raw)
     if (!preset) continue
     if (seen.has(preset.id)) preset.id = newPresetId()
     seen.add(preset.id)
-    if (preset.default && !defaulted) defaulted = true
-    else preset.default = false
     out.push(preset)
   }
   return out
@@ -98,13 +93,13 @@ export function loadPresets() {
 /** Store the list as repaired, and answer the list that was stored. */
 export function storePresets(presets) {
   const clean = normalizePresets(presets)
+  // Read first: an earlier RMA kept the star in the list this replaces.
+  const { setupId } = loadStart()
   saveStoredPresets(clean)
+  // A deleted setup takes its star with it.
+  if (setupId && !clean.some((preset) => preset.id === setupId)) startWithLast()
+  for (const fn of listeners) fn(clean)
   return clean
-}
-
-/** The default preset, if one is marked: what New chat opens on. */
-export function defaultPreset(presets) {
-  return (presets ?? []).find((p) => p.default) ?? null
 }
 
 /**
@@ -124,25 +119,19 @@ export function presetFromState(state) {
     projectId: state.projectId ?? null,
     fast: state.fast ?? false,
     appAccountId: state.appAccountId ?? null,
-    default: false,
   })
 }
 
-/** Replace one preset by id, leaving the rest (and the default flag) alone. */
+/** Replace one preset by id, leaving the rest alone. */
 export function replacePreset(presets, preset) {
   const clean = normalizePreset(preset)
   if (!clean) return normalizePresets(presets)
-  return normalizePresets((presets ?? []).map((p) => (p.id === clean.id ? { ...clean, default: p.default } : p)))
+  return normalizePresets((presets ?? []).map((p) => (p.id === clean.id ? clean : p)))
 }
 
-/** Drop one preset by id. Marking a default is the caller's job. */
+/** Drop one preset by id. */
 export function removePreset(presets, id) {
   return normalizePresets((presets ?? []).filter((p) => p.id !== id))
-}
-
-/** Mark `id` as the only default, or clear the mark when id is null. */
-export function markDefault(presets, id) {
-  return normalizePresets((presets ?? []).map((p) => ({ ...p, default: p.id === id })))
 }
 
 /**
@@ -345,7 +334,6 @@ export function presetFromChat(chat, world = {}) {
     projectId: project?.id ?? null,
     appAccountId: ranHere ? account : null,
     fast,
-    default: false,
   })
   // Which of the six the preset ends up holding, and which it does without:
   // the caller can say what was carried without inspecting the chat itself.
@@ -367,9 +355,8 @@ function refusedPlan(reason) {
   return { offer: false, reason, preset: null, suggestedName: null, carried: [], leftOut: [] }
 }
 
-// Whoever is showing the chips can hear about a save the moment it lands, so
-// a setup saved from a chat appears without reloading the app. New chat reads
-// the stored list when it mounts; this is for a row that is already on screen.
+// Whoever is showing the setups hears about every change the moment it is
+// stored: one saved from a chat, renamed, or deleted.
 const listeners = new Set()
 
 /** Follow saved-list changes. Returns the undo. */
@@ -399,7 +386,6 @@ export function savePreset(preset) {
     return { preset: null, presets: existing, error: PRESET_REFUSALS.full }
   }
   const presets = storePresets([...existing, clean])
-  for (const fn of listeners) fn(presets)
   return { preset: clean, presets, error: null }
 }
 

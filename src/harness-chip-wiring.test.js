@@ -35,7 +35,7 @@ test('the App and the model are one press away in every composer, folded or not'
     const folded = source.match(/const foldedOptions = \[[\s\S]*?\n  \]/)?.[0]
     assert.ok(folded, `${file} lists what it folds`)
     assert.match(folded, /label: 'Effort'/)
-    assert.match(folded, /label: permissionTitle/)
+    if (file === 'NewChat.jsx') assert.doesNotMatch(folded, /permissionTitle/, 'New chat keeps its permission in sight')
     assert.doesNotMatch(folded, /label: '(App|Model)'/, `${file} never hides the App or the model in that menu`)
   }
 })

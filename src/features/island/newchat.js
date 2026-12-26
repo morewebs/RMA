@@ -1,26 +1,52 @@
-// Starting a chat from the island: the new-chat defaults, then the words. Pure
-// but for the daemon calls it is handed.
+// Starting a chat from the island: what new chats start with, then the words.
+// Pure but for the daemon calls it is handed.
 
 import { outgoing } from '../../composer-attachments.js'
 import { t } from '../../i18n/index.js'
-import { resolvePermissionWord } from '../../permission-modes.js'
+import { carryPermission } from '../../last-permission.js'
+import { resolveStart } from '../../new-chat-start.js'
 
-async function choices(api, harness, row, defaults) {
-  const model = defaults.harness === harness ? defaults.model ?? undefined : undefined
-  let effort = defaults.efforts?.[harness]
-  // An effort is sent only where the model in hand offers it.
-  if (effort) {
-    const models = model ? await api.models(harness).catch(() => []) : []
-    const offered = (Array.isArray(models) ? models : models?.models ?? []).find((m) => m.id === model)
-    if (!offered?.reasoning_efforts?.includes(effort)) effort = undefined
+const modelId = (row) => row.model ?? row.id
+
+/** The permission a chat on this App starts with: `newChats` is `{ start, setups, permissions }`. */
+export function startPermission(row, newChats) {
+  const starts = resolveStart({ ...newChats, apps: [row] })
+  return starts.harness === row.id ? starts.permission : carryPermission(newChats.permissions, row)
+}
+
+// Another App than theirs starts on its own model, with the permission chosen last.
+async function choices(api, harness, row, newChats) {
+  const apps = [row]
+  let starts = resolveStart({ ...newChats, apps })
+  const other = { permissionMode: carryPermission(newChats.permissions, row) ?? undefined }
+  if (starts.harness !== harness) return other
+  let rows = []
+  if (starts.model || starts.effort) {
+    const answer = await api.models(harness).catch(() => [])
+    rows = (Array.isArray(answer) ? answer : answer?.models ?? []).map((m) => ({ ...m, model: modelId(m) }))
+    starts = resolveStart({ ...newChats, apps, models: { app: harness, rows } })
+    if (starts.harness !== harness) return other
   }
-  const permissionMode = resolvePermissionWord(row?.permission_modes ?? [], defaults.permissions?.[harness] ?? null) ?? undefined
-  return { model, effort, permissionMode }
+  // An effort is sent only where the model in hand offers it.
+  const offers = rows.find((m) => (starts.model ? m.model === starts.model : m.is_default))
+  return {
+    model: starts.model ?? undefined,
+    effort: offers?.reasoning_efforts?.includes(starts.effort) ? starts.effort : undefined,
+    permissionMode: starts.permission ?? undefined,
+    endpointId: starts.source ?? undefined,
+  }
 }
 
 /** Answers the chat's id. A refusal after the chat exists carries it, for the retry. */
-export async function startChat(api, { harness, workspace, text, attachments = [], row, defaults, chatId = null }) {
-  const id = chatId ?? (await api.createSession({ harness, workspace, ...await choices(api, harness, row, defaults) })).id
+export async function startChat(api, { harness, workspace, text, attachments = [], row, newChats, chatId = null, onCreated = null }) {
+  let id = chatId
+  if (!id) {
+    const setup = await choices(api, harness, row, newChats)
+    id = (await api.createSession({ harness, workspace, ...setup })).id
+    onCreated?.({
+      harness, model: setup.model, source: setup.endpointId, effort: setup.effort,
+    })
+  }
   try {
     await api.prompt(id, text.trim(), [], attachments)
   } catch (error) {

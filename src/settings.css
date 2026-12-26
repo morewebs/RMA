@@ -285,6 +285,38 @@
   gap: 6px;
 }
 
+/* What new chats always start with, stepped in under its row. */
+.stg-panel .stg-start {
+  border-radius: 0;
+}
+
+.stg-panel .pn-list > .motion-fold:last-child .stg-start {
+  border-end-start-radius: calc(var(--radius-panel) - 1px);
+  border-end-end-radius: calc(var(--radius-panel) - 1px);
+}
+
+.stg-panel .stg-start .stg-start-own {
+  min-block-size: 52px;
+  padding: 14px var(--space-4);
+  border-width: 0;
+  border-radius: 0;
+  background: none;
+  flex-wrap: wrap;
+}
+
+.stg-panel .stg-start > .pn-row + .motion-fold .stg-start-own {
+  border-block-start: 1px solid var(--line);
+}
+
+.stg-start-own .pn-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stg-panel .pn-list > .motion-fold + .pn-row {
+  border-block-start: 1px solid var(--line);
+}
+
 .stg-title {
   margin: 0;
   color: var(--text-1);

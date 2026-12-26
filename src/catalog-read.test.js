@@ -157,7 +157,7 @@ test('every model picker of an account asks for its own list and says when it is
 })
 
 test('Settings keeps its model row when the lookup fails', () => {
-  const settings = source('settings-pages/NewChat.jsx')
-  const body = between(settings, 'modelsFor(defaultHarness.id)', 'return () => {')
+  const settings = source('settings-pages/NewChatsStart.jsx')
+  const body = between(settings, 'modelsFor(app.id)', 'return () => {')
   assert.match(body, /\.catch\(/, 'a rejected lookup is handled, not left unhandled')
 })

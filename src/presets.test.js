@@ -19,9 +19,7 @@ const {
   NAME_LIMIT,
   PRESET_LIMIT,
   PRESET_REFUSALS,
-  defaultPreset,
   loadPresets,
-  markDefault,
   newPresetId,
   normalizePreset,
   normalizePresets,
@@ -82,7 +80,6 @@ test('junk in a row becomes the unset slot, and no harness means no preset', () 
   assert.equal(preset.permission, null)
   assert.equal(preset.projectId, null)
   assert.equal(preset.fast, false)
-  assert.equal(preset.default, false)
   assert.equal(normalizePreset({ name: 'no harness', model: 'opus' }), null)
   assert.equal(normalizePreset('a string'), null)
   assert.equal(normalizePreset(null), null)
@@ -91,12 +88,6 @@ test('junk in a row becomes the unset slot, and no harness means no preset', () 
 test('a damaged list keeps what can be a preset and drops what cannot', () => {
   const list = normalizePresets([chip(), 'junk', null, { name: 'no harness' }, chip({ id: 'p-2' })])
   assert.deepEqual(list.map((p) => p.id), ['p-1', 'p-2'])
-})
-
-test('at most one row stays the default, and the first one wins', () => {
-  const list = normalizePresets([chip({ id: 'a' }), chip({ id: 'b', default: true }), chip({ id: 'c', default: true })])
-  assert.equal(list.filter((p) => p.default).length, 1)
-  assert.equal(defaultPreset(list).id, 'b')
 })
 
 test('two rows with the same id are made distinct, so a delete removes one row', () => {
@@ -131,20 +122,18 @@ test('a current setup becomes a preset, and saving it twice does not duplicate',
   assert.notEqual(presetFromState(state).id, first.id)
 })
 
-test('renaming keeps the row, its default mark and its place', () => {
-  const list = markDefault([chip({ id: 'a' }), chip({ id: 'b' })], 'b')
+test('renaming keeps the row and its place', () => {
+  const list = [chip({ id: 'a' }), chip({ id: 'b' })]
   const renamed = replacePreset(list, { ...list[0], name: 'Mornings' })
   assert.equal(renamed[0].name, 'Mornings')
-  assert.equal(renamed[0].default, false)
-  assert.equal(defaultPreset(renamed).id, 'b')
+  assert.equal(renamed[0].id, 'a')
   assert.equal(renamed.length, 2)
 })
 
-test('deleting removes one row and leaves the default alone', () => {
-  const list = markDefault([chip({ id: 'a' }), chip({ id: 'b' })], 'b')
+test('deleting removes one row', () => {
+  const list = [chip({ id: 'a' }), chip({ id: 'b' })]
   const left = removePreset(list, 'a')
   assert.deepEqual(left.map((p) => p.id), ['b'])
-  assert.equal(defaultPreset(left).id, 'b')
 })
 
 test('the name says what the preset is, in the words the console shows', () => {
@@ -302,7 +291,6 @@ test('a chat carries the six choices a preset holds', () => {
   assert.equal(plan.preset.permission, 'accept_edits', 'an older word becomes the word of today')
   assert.equal(plan.preset.projectId, 'proj-1')
   assert.equal(plan.preset.fast, true)
-  assert.equal(plan.preset.default, false)
   // The row is named as it will be shown, before the person renames it.
   assert.equal(plan.preset.name, plan.suggestedName)
 })

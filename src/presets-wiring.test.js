@@ -79,21 +79,20 @@ test('a saved preset is written through storePresets, never in memory only', () 
   assert.match(newchat, /setPresets\(storePresets\(\[\.\.\.presets, preset\]\)\)/)
   assert.match(newchat, /setPresets\(storePresets\(replacePreset\(/)
   assert.match(newchat, /setPresets\(storePresets\(removePreset\(/)
-  assert.match(newchat, /setPresets\(storePresets\(markDefault\(/)
 })
 
-test('one preset is the default, and New chat opens on it', () => {
-  assert.match(newchat, /defaultPreset\(loadPresets\(\)\)/)
-  assert.match(newchat, /useState\(\(\) => setupSeed\?\.harness \?\? openingPreset\?\.harness \?\? loadDefaults\(\)\.harness\)/)
-  assert.match(newchat, /const pendingPreset = useRef\(setupSeed \?\? openingPreset \?\? null\)/)
-  assert.match(newchat, /\{preset\.default && \(\s*<span className="nc-preset-default" title="Default for new chats">/)
+test('one preset is starred, and New chat opens on it', () => {
+  assert.match(newchat, /setups: loadPresets\(\) \}\)\)/)
+  assert.match(newchat, /const isStarred = preset\.id === starred/)
+  assert.match(newchat, /const pendingPreset = useRef\(opening\.pending\)/)
+  assert.match(newchat, /\{isStarred && \(\s*<span className="nc-preset-default" title="New chats start with this">/)
 })
 
-test('each preset opens a named action menu for default, rename and delete', () => {
+test('each preset opens a named action menu for its star, rename and delete', () => {
   assert.match(newchat, /import ContextMenu from '\.\/ContextMenu\.jsx'/)
   assert.match(newchat, /className="nc-preset-menu"/)
   assert.match(newchat, /aria-haspopup="menu"/)
-  assert.match(newchat, /label: preset\.default \? 'Stop using as default for new chats' : 'Make default for new chats'/)
+  assert.match(newchat, /label: isStarred \? 'Remove star' : 'Star, so new chats start with this'/)
   assert.match(newchat, /label: 'Rename setup'/)
   assert.match(newchat, /label: 'Delete setup'/)
   assert.match(newchat, /danger: true,\s*onSelect: \(\) => deletePreset\(preset\.id\)/)

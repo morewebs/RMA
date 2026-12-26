@@ -176,7 +176,7 @@ test('resolvePermissionWord and permissionModeLabel bridge legacy saved values o
 })
 
 test('all permission pickers translate backend modes through permissionModeItems', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChatsStart.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     assert.match(src, /permissionModeItems\(/, `${file} translates permission modes`)
   }
@@ -208,7 +208,7 @@ test('every permission menu carries the same icons as its trigger', () => {
   const icon = readFileSync(new URL('./PermissionIcon.jsx', import.meta.url), 'utf8')
   assert.match(icon, /export function permissionPickerIcon\(item\)/)
   assert.match(icon, /mode=\{item\.canonical \?\? item\.id\}/)
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChatsStart.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     assert.match(src, /import[^\n]*permissionPickerIcon[^\n]*PermissionIcon\.jsx/, `${file} imports the menu icon`)
     assert.match(src, /renderIcon[=:]?\s*\{?\s*permissionPickerIcon/, `${file} renders it in its permission menu`)

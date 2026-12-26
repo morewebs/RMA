@@ -10,7 +10,7 @@ import McpServersSection from './McpServersSection.jsx'
 import PluginSettings from './PluginSettings.jsx'
 import { usePlugins } from './plugins-host.jsx'
 import { openFolds } from './settings-controls.jsx'
-import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
+import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, settingTarget, visibleSettingGroups } from './settings-search.js'
 import { CATEGORY_ICONS } from './settings-icons.js'
 import { FeatureSettingsSection } from './features/settings-sections.jsx'
 import { focusables } from './dialog-focus.js'
@@ -29,7 +29,6 @@ import Sidebar from './settings-pages/Sidebar.jsx'
 import Startup from './settings-pages/Startup.jsx'
 import Window from './settings-pages/Window.jsx'
 import Keyboard from './settings-pages/Keyboard.jsx'
-import NewChat from './settings-pages/NewChat.jsx'
 import Projects from './settings-pages/Projects.jsx'
 import Archived from './settings-pages/Archived.jsx'
 import OutsideChats from './settings-pages/OutsideChats.jsx'
@@ -63,7 +62,7 @@ const MAX_RESULTS = 24
 export default function SettingsView({
   web = false,
   onReplay = null, onOpenChat, onClose = null, onManualConnect = null,
-  onAddProject = null, onBrowsePlugins = null, target = null, onSidebarSearchChange,
+  onAddProject = null, onBrowsePlugins = null, target: link = null, onSidebarSearchChange,
   onSidebarToolsChange = null,
   machineControl = null,
   onUseModel = null,
@@ -73,6 +72,7 @@ export default function SettingsView({
   nativeArchived = [],
   embeddedSection = null, onSelectEmbeddedSection = null,
 }) {
+  const target = useMemo(() => settingTarget(link), [link])
   const embedded = embeddedSection !== null
   const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web])
   const sections = useMemo(() => categories.flatMap((category) => category.sections), [categories])
@@ -433,7 +433,6 @@ export default function SettingsView({
             {sectionIds.has('window') && <Window />}
             {sectionIds.has('keyboard') && <Keyboard linked={flash} />}
 
-            <NewChat />
             <Projects onAddProject={onAddProject} />
             <Archived rows={archivedRows} onOpenChat={onOpenChat} />
             {sectionIds.has('native-history') && <OutsideChats history={nativeHistory} />}

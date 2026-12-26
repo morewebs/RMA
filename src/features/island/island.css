@@ -876,6 +876,7 @@ textarea.isl-field {
 }
 
 .isl-hint.is-error { color: var(--red); }
+.isl-full { color: var(--attention); }
 
 .isl-drop {
   display: flex;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { firstMessage, startChat, submitChat } from './newchat.js'
+import { firstMessage, startChat, startPermission, submitChat } from './newchat.js'
 
 function fakeApi({ failPrompt = false } = {}) {
   const calls = []
@@ -16,28 +16,46 @@ function fakeApi({ failPrompt = false } = {}) {
 }
 
 const row = { id: 'claude', permission_modes: [] }
-const defaults = { harness: 'claude', model: 'm', efforts: { claude: 'high' }, permissions: {} }
+const newChats = {
+  start: { mode: 'last', setupId: null, fixed: null, last: { harness: 'claude', model: 'm', effort: 'high' } },
+  setups: [],
+  permissions: { chosen: { app: 'claude', word: 'bypass_permissions', means: 'bypass_permissions' }, byApp: {} },
+}
 
-test('a chat is created with the new-chat defaults, then told the words', async () => {
+test('a chat is created with what new chats start with, then told the words', async () => {
   const api = fakeApi()
-  assert.equal(await startChat(api, { harness: 'claude', workspace: '/srv/a', text: ' hi ', row, defaults }), 'c1')
-  assert.deepEqual(api.calls[0], ['create', { harness: 'claude', workspace: '/srv/a', model: 'm', effort: 'high', permissionMode: undefined }])
+  const used = []
+  assert.equal(await startChat(api, {
+    harness: 'claude', workspace: '/srv/a', text: ' hi ', row, newChats, onCreated: (setup) => used.push(setup),
+  }), 'c1')
+  assert.deepEqual([used.length, used[0].harness, used[0].model, used[0].effort], [1, 'claude', 'm', 'high'])
+  assert.deepEqual(api.calls[0], ['create', { harness: 'claude', workspace: '/srv/a', model: 'm', effort: 'high', permissionMode: undefined, endpointId: undefined }])
   assert.deepEqual(api.calls[1], ['prompt', 'c1', 'hi', [], []])
 })
 
-test("another App takes none of the default App's model", async () => {
+test("another App takes none of that App's model", async () => {
   const api = fakeApi()
-  await startChat(api, { harness: 'codex', workspace: '/srv/a', text: 'hi', row: { id: 'codex' }, defaults })
+  await startChat(api, { harness: 'codex', workspace: '/srv/a', text: 'hi', row: { id: 'codex' }, newChats })
   assert.equal(api.calls[0][1].model, undefined)
   assert.equal(api.calls[0][1].effort, undefined)
 })
 
+test('the permission chosen last goes to every App', async () => {
+  const modes = ['manual', 'bypass_permissions'].map((w) => ({ w, l: w }))
+  const codex = { id: 'codex', permission_modes: modes }
+  const api = fakeApi()
+  await startChat(api, { harness: 'codex', workspace: '/srv/a', text: 'hi', row: codex, newChats })
+  assert.equal(api.calls[0][1].permissionMode, 'bypass_permissions')
+  assert.equal(startPermission(codex, newChats), 'bypass_permissions', 'and the island says so')
+  assert.equal(startPermission({ ...codex, id: 'claude' }, newChats), 'bypass_permissions')
+})
+
 test('a retry after the words were refused says them to the same chat', async () => {
   const api = fakeApi({ failPrompt: true })
-  const error = await startChat(api, { harness: 'claude', workspace: '/srv/a', text: 'hi', row, defaults }).catch((e) => e)
+  const error = await startChat(api, { harness: 'claude', workspace: '/srv/a', text: 'hi', row, newChats }).catch((e) => e)
   assert.equal(error.chatId, 'c1')
   const again = fakeApi()
-  await startChat(again, { harness: 'claude', workspace: '/srv/a', text: 'hi', row, defaults, chatId: 'c1' })
+  await startChat(again, { harness: 'claude', workspace: '/srv/a', text: 'hi', row, newChats, chatId: 'c1' })
   assert.deepEqual(again.calls.map((c) => c[0]), ['prompt'])
 })
 

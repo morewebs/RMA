@@ -1,4 +1,4 @@
-import { dynamicEntries, SETTINGS_ENTRIES, visibleSections, visibleSettingGroups } from '../settings-search.js'
+import { dynamicEntries, SETTINGS_ENTRIES, settingTarget, visibleSections, visibleSettingGroups } from '../settings-search.js'
 import { text } from '../shape.js'
 
 export const accountSettings = [
@@ -21,7 +21,8 @@ export function workspaceSettingGroups(mobile = false) {
   ]
 }
 
-export function workspaceSettingTarget(target, available) {
+export function workspaceSettingTarget(link, available) {
+  const target = settingTarget(link)
   if (target?.section === 'cloud') return { ...target, section: 'workspace-general' }
   if (available.some(({ id }) => id === target?.section)) return target
   return { section: 'workspace-general' }

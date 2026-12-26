@@ -30,7 +30,10 @@ import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { SIGNIN_HARNESSES, pickable, selectedAppUpdate } from './harness-manager.js'
-import { loadDefaults } from './defaults.js'
+import {
+  goneWords, loadStart, onStartChanged, rememberLast, resolveStart, startWithLast, startWithSetup, tellGone,
+} from './new-chat-start.js'
+import { loadPermission, movedPermission, rememberPermission, startingPermission } from './last-permission.js'
 import { loadWorktreeChoice, saveWorktreeChoice } from './worktree-choice.js'
 import { readCatalog } from './catalog-read.js'
 
@@ -41,9 +44,7 @@ const MODELS_DID_NOT_LOAD = 'The model list did not load yet. Trying again…'
 const ACCOUNT_NOT_SAVED = 'The App account is not part of this setup, because it belongs to another machine.'
 import {
   NAME_LIMIT,
-  defaultPreset,
   loadPresets,
-  markDefault,
   onPresetsChanged,
   presetFromState,
   presetSummary,
@@ -65,17 +66,20 @@ import { ACTION_TARGETS, refusalFor } from './slash-actions.js'
 import { HelpModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
-import { claimInserter, advanceComposerDraft } from './composer-insert.js'
+import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
 import { noteUnanswered, sendOnce } from './send-again.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
+import { composerDrafts } from './composer-drafts.js'
+import { draftApp, draftChoices } from './draft-choices.js'
+import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
-import { moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
+import { attachments, moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
@@ -86,7 +90,7 @@ import './composer.css'
 import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import {
-  BORROWED_MODELS, CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, pickedAccountId,
+  BORROWED_MODELS, CHATGPT_PLAN, accountChoice, asksForAccountChoice, accountModels, accountScope, accountSupport, pickedAccountId,
   rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits, wantedAccount, wantedAccountWords,
 } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -119,7 +123,20 @@ function ComputerMark({ status }) {
 
 const EMPTY_PROJECTS = []
 
-export default function NewChat({
+const hasDraft = (key) => composerDrafts.read(key) !== '' || attachments(key).length > 0
+
+/** The page, opened again when Settings changes what new chats start with over an empty one. */
+export default function NewChat(props) {
+  const composerKey = scopedComposerKey('new', props.composerScope)
+  const [opened, setOpened] = useState({ count: 0, place: null })
+  const place = useRef(null)
+  useEffect(() => onStartChanged((_, { reopen }) => {
+    if (reopen && !hasDraft(composerKey)) setOpened(({ count }) => ({ count: count + 1, place: place.current }))
+  }), [composerKey])
+  return <NewChatPage key={opened.count} {...props} placeRef={place} reopenedAt={opened.place} />
+}
+
+function NewChatPage({
   onUsageAccount,
   onOpen,
   mode = 'local',
@@ -130,14 +147,17 @@ export default function NewChat({
   lockedTarget = null,
   addProjectOpen = false,
   onAddProjectDone,
-  presetProject = null,
-  setupSeed = null,
+  presetProject: offeredProject = null,
+  setupSeed: offeredSeed = null,
   focused = true,
   onOpenPlugins = null,
   topRight = null,
   composerScope = null,
   bootDraft = null,
   compact: splitCompact = false,
+  placeRef,
+  // Where the page was when it opened again under Settings, which keeps the focus.
+  reopenedAt = null,
 }) {
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
@@ -146,19 +166,43 @@ export default function NewChat({
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
-    connection, capabilities, capabilitiesByDevice, chats, createChat, modelsFor, connectionsFor, refreshConnections,
+    connection, capabilities, capabilitiesByDevice, chats, sessions, createChat, modelsFor, connectionsFor, refreshConnections,
     connectionsState, refreshModels, devices, thisDevice, machines, updateHarness,
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
   const clashing = !paired ? clashes(plugins?.installed) : []
+  // What new chats start with, as it was when this page opened.
+  const [newChats] = useState(() => ({ start: loadStart(), setups: loadPresets(), permissions: loadPermission() }))
+  const [opening] = useState(() => {
+    const drafted = hasDraft(composerKey)
+    const seed = openRequest(offeredSeed, { drafted })
+    const shortcut = openRequest(offeredProject, { once: true })
+    const cloudHere = mode === 'cloud'
+    const home = web ? defaultTarget : null
+    return {
+      passed: [offeredSeed, offeredProject].filter((request) => request && request !== seed && request !== shortcut)
+        .map((request) => request.nonce),
+      ...openingChoices({
+        cloud: cloudHere, home, seed, shortcut,
+        draft: drafted ? draftChoices.read(composerKey) : null,
+        // The chat on screen still holds the inserter while this page replaces it.
+        origin: reopenedAt ?? chatOrigin({
+          composer: inserterKey(), chats, sessions, projects, thisDevice, cloud: cloudHere, home,
+        }),
+        // In Cloud the machine, and so its Apps, are not settled yet.
+        start: resolveStart({ ...newChats, apps: cloudHere ? null : capabilities?.harnesses?.filter(pickable) ?? null }),
+      }),
+    }
+  })
+  const passed = (request) => Boolean(request) && opening.passed.includes(request.nonce)
+  const setupSeed = passed(offeredSeed) ? null : offeredSeed
+  const presetProject = passed(offeredProject) ? null : offeredProject
+  useEffect(() => { answerRequest(setupSeed) }, [setupSeed?.nonce])
+  useEffect(() => { answerRequest(presetProject) }, [presetProject?.nonce])
   // In Cloud a chat can run on this computer or one of the account's
   // machines; in Local it always runs here.
-  const [draftTarget, setTarget] = useState(() => {
-    if (mode !== 'cloud') return null
-    return setupSeed && Object.hasOwn(setupSeed, 'target')
-      ? setupSeed.target : presetProject?.target ?? (web ? defaultTarget : null)
-  })
+  const [draftTarget, setTarget] = useState(opening.target)
   const target = lockedTarget ?? draftTarget
   const [botTarget, setBotTarget] = useState(() =>
     !paired && setupSeed?.botId
@@ -169,7 +213,7 @@ export default function NewChat({
           participantBotIds: Array.isArray(setupSeed.participantBotIds) ? setupSeed.participantBotIds : null,
           groupName: setupSeed.groupName ?? null,
         }
-      : null,
+      : paired ? null : opening.bot,
   )
   useEffect(() => {
     if (!paired && setupSeed?.botId) {
@@ -210,19 +254,21 @@ export default function NewChat({
   const missingMachine = cloudMode && !targetItem && (needsMachine || Boolean(target))
   const machineStatus = targetOffline ? 'offline'
     : connection.state !== 'connected' || missingMachine ? 'waiting' : 'online'
-  const [defaults] = useState(() => loadDefaults())
-  // The setups this person saved, and the one New chat opens on. Both are
-  // read once, at mount: they are local storage reads. A preset saved while
-  // this screen is already on screen (a second pane, or a chat saved from the
-  // palette) arrives on presets.js's own channel instead, so the chip appears
-  // without a reload.
+  // The setups this person saved, read once at mount: a local storage read.
+  // One saved or starred while this screen is already on screen (a second
+  // pane, the palette, Settings) arrives on presets.js's own channel instead.
   const [presets, setPresets] = useState(() => loadPresets())
   useEffect(() => onPresetsChanged((list) => setPresets(list)), [])
-  const [openingPreset] = useState(() => defaultPreset(loadPresets()))
+  const [starred, setStarred] = useState(newChats.start.setupId)
+  useEffect(() => onStartChanged(({ setupId }) => setStarred(setupId)), [])
+  // Said once, when what new chats should start with is gone.
+  const [goneNote, setGoneNote] = useState(null)
   // The preset waiting for a harness switch to finish: its slots can only
   // be settled once the new harness has answered with its model list.
-  const pendingPreset = useRef(setupSeed ?? openingPreset ?? null)
-  const [askedAccount, setAskedAccount] = useState(() => setupAccount(setupSeed ?? openingPreset))
+  const pendingPreset = useRef(opening.pending)
+  // A choice made by hand meanwhile ends that wait.
+  const chosenByHand = () => { if (pendingPreset.current?.starts) pendingPreset.current = null }
+  const [askedAccount, setAskedAccount] = useState(opening.account)
   // A saved setup that no longer matches this machine settles to what is available here
   // without narrating the difference: the founder's call, and the right one. The two
   // notes below stay, because they are about the chat in front of you rather than about
@@ -329,8 +375,8 @@ export default function NewChat({
   useBack(phone && optionsOpen, () => showPhoneOptions(false))
   // The project the chat runs in: one of the registered projects, or
   // null - a chat that belongs to no project and runs in the home folder.
-  const [projectId, setProjectId] = useState(() => setupSeed ? setupSeed.projectId ?? null : presetProject?.id ?? null)
-  const pendingWorkspace = useRef(setupSeed?.workspace ? { workspace: setupSeed.workspace, target: setupSeed.target ?? null } : null)
+  const [projectId, setProjectId] = useState(opening.projectId)
+  const pendingWorkspace = useRef(opening.workspace)
   const [picker, setPicker] = useState(null)
   const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
   const harnessLeaving = exiting === 'harness'
@@ -340,8 +386,8 @@ export default function NewChat({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
-  const [harness, setHarness] = useState(() => setupSeed?.harness ?? openingPreset?.harness ?? loadDefaults().harness)
-  const [model, setModel] = useState(null)
+  const [harness, setHarness] = useState(opening.harness)
+  const [model, setModel] = useState(opening.model)
   const [nativeModels, setModels] = useState([])
   const [nativeModelsPending, setModelsPending] = useState(true)
   const [accountCatalog, setAccountCatalog] = useState(null)
@@ -352,15 +398,15 @@ export default function NewChat({
   // Where this chat's model comes from: null until it is settled (the App's
   // default then applies), 'app' for the App's own, or a connection's id. The
   // ref is for the catalog answers below, which can land after a pick.
-  const [source, setSourceState] = useState(null)
-  const sourceRef = useRef(null)
+  const [source, setSourceState] = useState(opening.source)
+  const sourceRef = useRef(opening.source)
   const setSource = (next) => {
     sourceRef.current = next
     setSourceState(next)
   }
   const [addingModels, setAddingModels] = useState(false)
   const [customDraft, setCustomDraft] = useState('')
-  const [fast, setFast] = useState(false)
+  const [fast, setFast] = useState(opening.fast)
   // Start the chat in a new git worktree of its folder. Remembered on this
   // device; offered only when the folder is in a git repository.
   const [worktree, setWorktree] = useState(loadWorktreeChoice)
@@ -427,7 +473,12 @@ export default function NewChat({
   // settlePreset branch below). The nonce makes a second press apply again,
   // and the model effect below re-runs on it so a same-harness seed is settled
   // too, rather than waiting for a fetch that would never come.
-  const seedApplied = useRef(null)
+  // The one the page opened with is in its first state already.
+  const seedApplied = useRef(setupSeed?.nonce ?? null)
+  useEffect(() => {
+    if (setupSeed?.nonce && !reopenedAt) requestAnimationFrame(() => inputRef.current?.focus())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupSeed?.nonce])
   useEffect(() => {
     if (!setupSeed?.nonce || seedApplied.current === setupSeed.nonce) return
     seedApplied.current = setupSeed.nonce
@@ -440,7 +491,6 @@ export default function NewChat({
     }
     if (setupSeed.workspace) pendingWorkspace.current = { workspace: setupSeed.workspace, target: setupSeed.target ?? null }
     if (setupSeed.harness) setHarness(setupSeed.harness)
-    requestAnimationFrame(() => inputRef.current?.focus())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupSeed?.nonce])
 
@@ -487,7 +537,7 @@ export default function NewChat({
   // survive the trip back - but the project can, and a glance at Cloud must
   // not cost either of them. What is dropped is named once, here, rather than
   // vanishing from the row.
-  const [selectionNote, setSelectionNote] = useState(null)
+  const [selectionNote, setSelectionNote] = useState(() => keepLine(opening.dropped))
   const previousMode = useRef(mode)
   useEffect(() => {
     // On mount a shortcut or copied setup owns the selection. Applying this
@@ -579,7 +629,8 @@ export default function NewChat({
   }, [targetProjects, target, setupSeed?.nonce])
   // Only what the machine reports installed - no dead UI.
   const available = (harnessList ?? []).filter(pickable)
-  const currentHarness = available.find((h) => h.id === harness) ?? available[0] ?? null
+  const currentHarness = available.find((h) => h.id === harness)
+    ?? available.find((h) => h.id === resolveStart({ ...newChats, apps: available }).harness) ?? available[0] ?? null
   const mobileStatus = phone && cloudMode ? mobileHomeState({
     machine: targetItem,
     apps: targetCaps?.harnesses ?? null,
@@ -601,7 +652,7 @@ export default function NewChat({
   const accountsHere = accountSupport(currentHarness)
   const accountsUsable = !paired && accountsHere.supported
   const accountKey = accountScope(target ?? thisDevice, currentHarness?.id)
-  const [accountSelection, setAccountSelection] = useState(null)
+  const [accountSelection, setAccountSelection] = useState(opening.accountPick)
   const chosenHere = accountSelection?.key === accountKey
   const wanted = wantedAccount({
     asked: askedAccount,
@@ -730,10 +781,13 @@ export default function NewChat({
   // unlike a person's pick it goes nowhere else.
   const pinnedModel = useRef(null)
   const droppedAtSwitch = useRef([])
-  // The first run is not a switch: it is the moment the saved defaults become
-  // the preselect, and the harness may still be arriving then (null -> id is
+  // The first run is not a switch: it is the moment the page's first choices
+  // become the preselect, and the harness may still be arriving then (null -> id is
   // the capabilities landing, not the person choosing).
   const firstRun = useRef(true)
+  // A draft's values, or what new chats start with, are on screen from the
+  // first frame. They hold until the App they are for has answered.
+  const heldFor = useRef(opening.heldFor)
   useEffect(() => {
     let cancelled = false
     const harnessId = currentHarness?.id ?? null
@@ -748,16 +802,26 @@ export default function NewChat({
     const pickedModel = model === pinnedModel.current ? null : model
     if (firstRun.current || (before.harness == null && harnessId != null)) {
       firstRun.current = false
-      const defaults = loadDefaults()
       pinnedModel.current = null
-      setModel(harnessId === defaults.harness ? defaults.model : null)
-      setPermission(null)
+      if (!heldFor.current || (harnessId && harnessId !== heldFor.current)) {
+        setModel(null)
+        setPermission(startingPermission(currentHarness))
+        setFast(false)
+        if (heldFor.current) {
+          setSource(null)
+          setEffort(null)
+        }
+      }
+      if (harnessId) heldFor.current = null
+    } else if (heldFor.current) {
+      // Still no App: a machine that is only now chosen or found takes nothing away.
     } else if (changedAccount) {
       // Another account has another list. A pick comes back if it is in there.
       setCarryNote(null)
       pinnedModel.current = null
       pendingCarry.current = pickedModel
       setModel(null)
+      setFast(false)
     } else if (!changed) {
       // Reconnect, or the same setup re-asked: nothing the person chose is
       // invalid because a socket dropped. Only the catalogs are read again,
@@ -781,14 +845,15 @@ export default function NewChat({
       const also = [...(fast ? ['fast'] : []), ...(connectionOf(sourceRef.current) ? ['endpoint'] : [])]
       pinnedModel.current = null
       setModel(kept.model)
-      setPermission(kept.permission)
+      setPermission(kept.permission
+        ?? (harnessId ? movedPermission(permission, available.find((h) => h.id === before.harness), currentHarness) : null))
       pendingCarry.current = dropped.includes('model') ? pickedModel : null
       droppedAtSwitch.current = [...dropped, ...also]
       // The next App, or machine, starts on its own default. Anything less
       // than such a change (a dropped socket) keeps the pick.
       setSource(null)
+      setFast(false)
     }
-    setFast(false)
     if (!currentHarness) {
       setModels([])
       setModelsPending(false)
@@ -872,7 +937,9 @@ export default function NewChat({
         // A cached list can answer before the switch to the setup's App has
         // rendered. That App's own list is on its way, and settles it.
         const switching = waiting && waiting.harness !== currentHarness.id && harnessIds.includes(waiting.harness)
-        if (waiting && !switching) {
+        if (waiting?.starts && !switching) {
+          settleStart(waiting, harnessRows, list, foreign)
+        } else if (waiting && !switching) {
           pendingPreset.current = null
           // Which of those harnesses still have a fast mode: fast rides the
           // harness a preset was saved on, so a preset from a harness that is
@@ -894,7 +961,8 @@ export default function NewChat({
             if (waiting.source) setSource(waiting.source)
             else if (slots.model) setSource(APP_SOURCE)
             setEffort(slots.effort)
-            if (slots.permission) setPermission(slots.permission)
+            // A saved setup says its own. Anything else starts with the one chosen last.
+            if (slots.permission || waiting.id) setPermission(slots.permission)
             setFast(slots.fast && currentHarness.fast_supported === true)
             if (slots.projectId) setProjectId(slots.projectId)
             // The settle notes are not shown: a saved setup that no longer matches this
@@ -914,6 +982,35 @@ export default function NewChat({
           }
         }
       }
+    }
+    function settleStart(waiting, apps, list, foreign) {
+      const starts = resolveStart({
+        ...newChats, apps, gone: waiting.gone,
+        models: foreign ? null : { app: currentHarness.id, rows: list },
+        sources: machineModels?.connections?.map(({ id }) => id) ?? null,
+      })
+      if (starts.gone && tellGone(starts.gone)) {
+        setGoneNote(goneWords(starts.gone, {
+          apps: harnessList, where: targetItem?.name, last: newChats.start.last,
+        }))
+      }
+      if (starts.harness && starts.harness !== currentHarness.id) {
+        // Its model is gone, and another App was used last. That one answers next.
+        pendingPreset.current = { ...waiting, ...starts, projectId: waiting.projectId }
+        setHarness(starts.harness)
+        return
+      }
+      pendingPreset.current = null
+      setHarness(currentHarness.id)
+      const next = starts.source ? starts.model
+        : selectCatalogModel(list, starts.model, { fallbackToFirst: currentHarness.id !== 'kilo', foreign })
+      pinnedModel.current = next === starts.model ? null : next
+      setModel(next)
+      setSource(starts.source ?? (starts.model ? APP_SOURCE : null))
+      setEffort(starts.effort)
+      setPermission(starts.harness ? starts.permission : startingPermission(currentHarness))
+      setFast(starts.fast && currentHarness.fast_supported === true)
+      if (targetProjects.some(({ id }) => id === waiting.projectId)) setProjectId(waiting.projectId)
     }
     return () => {
       cancelled = true
@@ -1033,31 +1130,60 @@ export default function NewChat({
   // statuses a chat is busy in, whether the row comes from the daemon or from the
   // console's own word for them.
   // The effort slot follows the model slot's rule: only where the active
-  // model advertises tiers. A saved default that the active model doesn't
-  // offer is dropped, not rendered - never a dead selection.
+  // model advertises tiers. An effort the active model doesn't offer is
+  // dropped, not rendered - never a dead selection.
   const activeModel = model && !sourceId ? models.find((m) => m.model === model) : null
   const effortTiers = activeModel?.reasoning_efforts ?? []
-  const [effort, setEffort] = useState(null)
-  const savedEffort = effort ?? defaults.efforts?.[currentHarness?.id] ?? null
-  const chosenEffort = effortTiers.includes(savedEffort) ? savedEffort : null
+  const [effort, setEffort] = useState(opening.effort)
+  const chosenEffort = effortTiers.includes(effort) ? effort : null
   // The permission slot: only where the harness has its own words (claude,
   // codex, grok). The picker offers the harness's vocabulary; the
   // harness's own default row is marked. Unset sends nothing - the
-  // harness's default holds. A saved default that the harness no longer
-  // offers is dropped, like the effort slot's.
+  // harness's default holds. A word that the harness no longer offers is
+  // dropped, like the effort slot's.
   const permissionWords = planSelected ? [] : currentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
-  const [permission, setPermission] = useState(null)
-  const savedPermission =
-    permission ?? defaults.permissions?.[currentHarness?.id] ?? null
-  const chosenPermission = resolvePermissionWord(permissionWords, savedPermission)
+  const [permission, setPermission] = useState(opening.permission)
+  const pickPermission = (id) => {
+    chosenByHand()
+    // The person's own pick is where the next new chat starts too.
+    rememberPermission(currentHarness.id, id, permissionWords)
+    setPermission(id)
+  }
+  const chosenPermission = resolvePermissionWord(permissionWords, permission)
   const chosenPermissionLabel = permissionModeLabel(
     permissionWords,
     chosenPermission,
     currentHarness?.default_permission,
   )
+
+  // ---- the draft's choices ----
+  // Kept beside its text for as long as there is something to send. A model
+  // the App's list chose is left out, so it still follows that list later.
+  useEffect(() => {
+    // The starred setup's own project goes with its star.
+    placeRef.current = { target, projectId: projectId === opening.pending?.projectId ? null : projectId, workspace: null }
+    // A setup still waiting for its App's lists is a choice already.
+    const waiting = pendingPreset.current?.harness === harness ? pendingPreset.current : null
+    const picked = {
+      model: (model === pinnedModel.current ? null : model) ?? waiting?.model ?? null,
+      effort: effort ?? waiting?.effort ?? null,
+      permission: permission ?? waiting?.permission ?? null,
+    }
+    const chosen = !waiting && Boolean(picked.model || picked.effort || picked.permission)
+    draftChoices.write(composerKey, text === '' && !attached.length ? null : {
+      target, projectId, ...picked,
+      harness: draftApp({ wanted: harness, shown: currentHarness?.id ?? null, chosen }),
+      source: source ?? waiting?.source ?? null,
+      fast: fast || waiting?.fast === true,
+      account: askedAccount,
+      accountPick: accountSelection,
+      bot: botTarget,
+    })
+  }, [composerKey, placeRef, text === '', attached.length, target, projectId, harness, currentHarness?.id, model, source,
+    effort, permission, fast, askedAccount, accountSelection, botTarget])
 
   // ---- presets ----
   // A preset records another moment, so it names its own harness, model and
@@ -1202,8 +1328,8 @@ export default function NewChat({
   }
   const toggleDefaultPreset = (id) => {
     setPresetMenu(null)
-    const already = presets.find((p) => p.id === id)?.default === true
-    setPresets(storePresets(markDefault(presets, already ? null : id)))
+    if (id === starred) startWithLast()
+    else startWithSetup(id)
   }
   const presetKeyDown = (e) => {
     if (e.key === 'Enter') {
@@ -1324,6 +1450,7 @@ export default function NewChat({
     ? sourceProblem({ app: currentHarness?.id, appName: harnessLabel(currentHarness), connection: chosenSource, sharing })
     : null
   const pickModel = ({ model: next, source: from }) => {
+    chosenByHand()
     // A connected model runs on no account, so that is a choice too.
     if (accountLost && connectionOf(from)) setAskedAccount(null)
     pinnedModel.current = null
@@ -1388,7 +1515,8 @@ export default function NewChat({
   const leavePermission = () => dismiss('permission')
   const leaveEffort = () => dismiss('effort')
   const closeModel = () => dismiss('model')
-  const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true) : null)
+  const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true)
+    : intent === 'accounts' ? openAccounts : null)
 
   const togglePicker = (kind) => (event) => {
     if (picker?.kind !== kind) return openPicker(kind)(event)
@@ -1518,6 +1646,10 @@ export default function NewChat({
       releasePictures.current = null
     }
   }, [focused, composerKey])
+  const toggleFast = () => {
+    chosenByHand()
+    setFast((v) => !v)
+  }
   const chooseModel = (id) => {
     pinnedModel.current = null
     setModel(id)
@@ -1549,7 +1681,7 @@ export default function NewChat({
     'toggle-fast',
     () => {
       if (!currentHarness?.fast_supported) return false
-      setFast((v) => !v)
+      toggleFast()
     },
     focused,
   )
@@ -1595,7 +1727,7 @@ export default function NewChat({
             title: 'Set permission',
             items: permissionItems,
             selectedId: chosenPermission ?? defaultPermission,
-            choose: setPermission,
+            choose: pickPermission,
           }
         : null,
     focused,
@@ -1651,6 +1783,7 @@ export default function NewChat({
         if (target.view) requestApp('view', { id: target.view })
         else openPopup('settings', { section: target.settings })
       }
+      if (picked.permissions) rememberPermission(currentHarness.id, picked.permissions, permissionWords)
       const fastPicked = !planSelected && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
       // The first message's pictures and picked elements, refused here when
       // the app can't take them - before a chat is made.
@@ -1731,6 +1864,14 @@ export default function NewChat({
         ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
         : requestedModel
       const pointed = mentionedChats(message, chats)
+      // A Bot has its own setup, so a chat with one says nothing about the next.
+      const used = resolvedBotId ? null : {
+        harness: currentHarness.id,
+        // A model nobody picked stays the App's to choose.
+        model: connectionOf(startEndpoint) || picked.model || model !== pinnedModel.current ? selectedModel : null,
+        source: connectionOf(startEndpoint),
+        effort: picked.effort ?? chosenEffort,
+      }
       const setup = [
         planSelected ? null : workspace,
         currentHarness.id,
@@ -1760,6 +1901,7 @@ export default function NewChat({
           requestId,
         }))
       const id = typeof created === 'string' ? created : created.id
+      if (used) rememberLast(used)
       if (providerAccounts && chosenAccount.selected) {
         rememberAppAccount(accountKey, chosenAccount.selected.id)
       }
@@ -1778,6 +1920,7 @@ export default function NewChat({
       if (picked.rename) await renameChat(id, picked.rename).catch(() => {})
       rememberComposer(boxRef.current, id)
       clearSentDraft()
+      draftChoices.sent(composerKey)
       onOpen(id)
     } catch (err) {
       setError(errorCopy(err))
@@ -1847,16 +1990,17 @@ export default function NewChat({
       >
         {presets.map((preset) => {
           const menuOpen = presetMenu?.id === preset.id
+          const isStarred = preset.id === starred
           const name = chipLabel(preset)
           return (
-            <span className={`nc-preset-wrap${preset.default ? ' is-default' : ''}`} key={preset.id}>
+            <span className={`nc-preset-wrap${isStarred ? ' is-default' : ''}`} key={preset.id}>
               {presetEditing?.id === preset.id ? (
                 presetNameInput(presetEditing)
               ) : (
                 <button
                   type="button"
-                  className={`nc-preset${preset.default ? ' on' : ''}`}
-                  title={`${presetSummary(preset, presetLabels(preset))}.${preset.default ? ' Default for new chats.' : ''} Double-click to rename.`}
+                  className={`nc-preset${isStarred ? ' on' : ''}`}
+                  title={`${presetSummary(preset, presetLabels(preset))}.${isStarred ? ' New chats start with this.' : ''} Double-click to rename.`}
                   onClick={() => applyPreset(preset)}
                   onDoubleClick={() => beginRename(preset)}
                 >
@@ -1867,8 +2011,8 @@ export default function NewChat({
                       row of presets reads as setups rather than as names. */}
                   <HarnessMark harness={preset.harness} size={12} />
                   <span className="pv">{name}</span>
-                  {preset.default && (
-                    <span className="nc-preset-default" title="Default for new chats">
+                  {isStarred && (
+                    <span className="nc-preset-default" title="New chats start with this">
                       <Star size={11} weight="fill" aria-hidden="true" />
                     </span>
                   )}
@@ -1896,8 +2040,8 @@ export default function NewChat({
                   onClose={() => setPresetMenu(null)}
                   items={[
                     {
-                      label: preset.default ? 'Stop using as default for new chats' : 'Make default for new chats',
-                      icon: <Star size={14} weight={preset.default ? 'fill' : 'regular'} aria-hidden="true" />,
+                      label: isStarred ? 'Remove star' : 'Star, so new chats start with this',
+                      icon: <Star size={14} weight={isStarred ? 'fill' : 'regular'} aria-hidden="true" />,
                       onSelect: () => toggleDefaultPreset(preset.id),
                     },
                     {
@@ -1939,7 +2083,7 @@ export default function NewChat({
         >
           <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
-            {!phone && <PermissionIcon mode={chosenPermission ?? defaultPermission} />}
+            <PermissionIcon mode={chosenPermission ?? defaultPermission} />
             <span className="nc-control-label">{chosenPermissionLabel}</span>
             {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
           </span>
@@ -1958,7 +2102,7 @@ export default function NewChat({
           groups={null}
           selectedId={chosenPermission ?? defaultPermission ?? ''}
           onChoose={(id) => {
-            setPermission(id)
+            pickPermission(id)
             leavePermission()
           }}
           onClose={leavePermission}
@@ -1977,10 +2121,20 @@ export default function NewChat({
   )
 
   const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
+  // They come and go on their own, so they sit where they move nothing: under
+  // the setups, or in the room over the greeting where the box is held to the bottom.
+  const docked = phone || splitCompact
+  const lateNotes = (
+    <>
+      {providerAccounts && accountState.loading && (
+        <p className="nc-auth-note nc-accounts-wait" role="status">Checking App accounts…</p>
+      )}
+      {goneNote && <p className="nc-auth-note nc-accounts-wait nc-gone-note" role="status">{goneNote}</p>}
+    </>
+  )
   // What a folded box keeps behind Chat options.
   const foldedOptions = [
     ...(model && effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
-    ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
   ]
   const appTrigger = (
     <button
@@ -2023,21 +2177,28 @@ export default function NewChat({
               // Choosing by hand ends any setup still waiting for its App.
               pendingPreset.current = null
               setHarness(id)
-              // Effort and permission words belong to the selected App.
+              // An effort belongs to its App. A permission goes along by its meaning.
               setEffort(null)
-              setPermission(null)
+              setPermission(movedPermission(chosenPermission, currentHarness, available.find((h) => h.id === id)))
             }
             leaveHarness('close')
           }}
           onClose={() => leaveHarness('close')}
           opener={picker?.opener}
           footer={
-            paired ? null : <button
-              type="button"
-              onClick={() => leaveHarness('manage')}
-            >
-              Manage apps…
-            </button>
+            paired ? null : <>
+              <button
+                type="button"
+                onClick={() => leaveHarness('manage')}
+              >
+                Manage apps…
+              </button>
+              {accountsUsable && (
+                <button type="button" onClick={() => leaveHarness('accounts')}>
+                  Manage {harnessLabel(currentHarness)} accounts…
+                </button>
+              )}
+            </>
           }
         />
       )}
@@ -2054,7 +2215,7 @@ export default function NewChat({
     ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
     : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`
   const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
-    && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
+    && asksForAccountChoice(chosenAccount) && (
       <div className="nc-app-account">
         <button
           type="button"
@@ -2118,6 +2279,7 @@ export default function NewChat({
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
       {topRight}
       <div className="nc-welcome">
+        {docked && <div className="nc-late-notes">{lateNotes}</div>}
         <h1 className="nc-greeting">
           {mobileStatus?.title ?? 'New chat'}
         </h1>
@@ -2335,7 +2497,7 @@ export default function NewChat({
           placeholder="Describe the task"
           aria-label="Describe the task"
           rows={phone ? 1 : undefined}
-          autoFocus={!phone && focused}
+          autoFocus={!phone && focused && !reopenedAt}
           spellCheck={false}
         />
         {/* Said above the send control, where the person is looking when the
@@ -2457,7 +2619,7 @@ export default function NewChat({
                     fast={fast}
                     fastSupported={!planSelected && currentHarness?.fast_supported === true}
                     onEffort={setEffort}
-                    onFast={() => setFast((v) => !v)}
+                    onFast={toggleFast}
                     onPickModel={canPickModel ? () => openModelPicker() : null}
                     onClose={leaveEffort}
                   />
@@ -2519,9 +2681,6 @@ export default function NewChat({
       <div className="nc-under">
         {/* The picked harness isn't signed in: one quiet row under the
             chatbox - its mark, the fact, and the way in. Not a card. */}
-        {providerAccounts && accountState.loading && (
-          <p className="nc-auth-note" role="status">Checking App accounts…</p>
-        )}
         {planSelected && <div className="nc-auth nc-auth--key nc-auth--plan">
           <UserCircle size={16} aria-hidden="true" />
           <p className="nc-auth-note">ChatGPT plan preview: chats stay on this computer. Coding tools and plugins are unavailable.</p>
@@ -2562,6 +2721,7 @@ export default function NewChat({
           </div>
         )}
         {!phone && presetsRow}
+        {!docked && lateNotes}
         <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
           <div className="nc-update-inner">
             {appUpdate && (

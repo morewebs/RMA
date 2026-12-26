@@ -1,35 +1,15 @@
-// New-task defaults: what the composer starts with. Console-side facts,
-// persisted locally - they preselect, never constrain.
+// What new chats start with (new-chat-start.js), in the shape a new bot reads.
 
-const KEY = 'openremote-defaults'
+import { loadStart, resolveStart } from './new-chat-start.js'
+import { loadPresets } from './presets.js'
 
-export function loadDefaults() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    const harness = typeof raw.harness === 'string' ? raw.harness : null
-    const wordMap = (value) =>
-      value && typeof value === 'object' && !Array.isArray(value)
-        ? Object.fromEntries(
-            Object.entries(value).filter(
-              ([id, word]) => typeof id === 'string' && typeof word === 'string',
-            ),
-          )
-        : {}
-    return {
-      harness,
-      model: typeof raw.model === 'string' ? raw.model : null,
-      efforts: wordMap(raw.efforts),
-      permissions: wordMap(raw.permissions),
-    }
-  } catch {
-    return { harness: null, model: null, efforts: {}, permissions: {} }
-  }
-}
-
-export function saveDefaults(partial) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ ...loadDefaults(), ...partial }))
-  } catch {
-    /* storage unavailable */
+/** The App to start on, its model and its effort. No permission: a bot has its own. */
+export function loadDefaults(apps = null) {
+  const { harness, model, source, effort } = resolveStart({ start: loadStart(), setups: loadPresets(), apps })
+  return {
+    harness,
+    // A model of the person's own server means nothing without that server.
+    model: source ? null : model,
+    efforts: harness && effort && !source ? { [harness]: effort } : {},
   }
 }

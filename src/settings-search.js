@@ -30,7 +30,7 @@ const OWN_GROUPS = [
   { id: 'account', rail: 'General', label: 'Account', detail: 'Your moreweb sign-in and policies' },
   { id: 'preferences', rail: 'General', label: 'Appearance', detail: 'Theme, density, motion and privacy', previousLabels: ['General', 'App preferences'] },
   { id: 'sidebar', rail: 'General', label: 'Sidebar', detail: 'Search and shortcuts' },
-  { id: 'startup', rail: 'General', label: 'Startup', detail: 'What opens, and when', phoneDetail: 'What opens', previousLabels: ['Window & startup'] },
+  { id: 'startup', rail: 'General', label: 'Startup', detail: 'What opens, and what new chats start with', previousLabels: ['Window & startup'] },
   { id: 'window', rail: 'General', label: 'Window', detail: 'What closing it does, and staying in front' },
   { id: 'notifications', rail: 'General', label: 'Notifications', detail: 'What RMA tells you about' },
   { id: 'sounds', rail: 'General', label: 'Sounds', detail: 'Cues and their volume' },
@@ -38,8 +38,7 @@ const OWN_GROUPS = [
   { id: 'island', rail: 'General', label: 'Island', detail: 'The small window at the top of the screen' },
   { id: 'focus', rail: 'General', label: 'Focus timer', detail: 'Timed work with breaks', previousLabels: ['Focus', 'Focus & recap'] },
   { id: 'keyboard', rail: 'General', label: 'Keyboard shortcuts', detail: 'Keys for every action' },
-  { id: 'chats', rail: 'Chats', label: 'New chat defaults', detail: 'App, model, effort and permission', previousLabels: ['Chats & projects'] },
-  { id: 'projects', rail: 'Chats', label: 'Projects', detail: 'The folders that organize your chats' },
+  { id: 'projects', rail: 'Chats', label: 'Projects', detail: 'The folders that organize your chats', previousLabels: ['Chats & projects'] },
   { id: 'archived', rail: 'Chats', label: 'Archived chats', detail: 'Chats you put away' },
   { id: 'native-history', rail: 'Chats', label: 'Chats outside RMA', detail: 'Chats from a terminal or an editor' },
   { id: 'recap', rail: 'Chats', label: 'Week in review', detail: 'A weekly history of your activity' },
@@ -64,7 +63,6 @@ const OWN_SECTIONS = [
   { id: 'startup', label: 'Startup', group: 'startup', phone: true },
   { id: 'window', label: 'Window', group: 'window', phone: false, web: false },
   { id: 'keyboard', label: 'Keyboard shortcuts', group: 'keyboard', phone: false },
-  { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'projects', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'archived', phone: true },
   { id: 'native-history', label: 'Chats outside RMA', group: 'native-history', phone: false, web: false },
@@ -84,10 +82,9 @@ const OWN_SECTIONS = [
 // A section's own search result: the tab itself is a destination, even
 // before any of its rows have data to show.
 const BLURBS = {
-  'new-tasks': 'Choose the app, model, effort and permissions for new chats.',
   appearance: 'How the console looks and moves.',
   sidebar: 'Choose how sidebar search works and which shortcuts appear above Projects.',
-  startup: 'Choose what opens, and whether RMA starts with this computer.',
+  startup: 'Choose what opens, what new chats start with, and whether RMA starts with this computer.',
   window: 'What closing the window does, and whether it stays in front.',
   keyboard: 'Keys for every action.',
   cloud: 'Your account and this device.',
@@ -109,11 +106,9 @@ const BLURBS = {
 
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]))
 
+const NEW_CHATS = 'startup-new-chats'
+
 const ROWS = [
-  row('new-tasks-harness', 'new-tasks', 'App', 'Which coding app runs the chat.', ['default', 'agent', 'cli', 'start', 'harness', 'app']),
-  row('new-tasks-model', 'new-tasks', 'Model', 'Which model answers in the chat.', ['default', 'catalog']),
-  row('new-tasks-effort', 'new-tasks', 'Effort', 'How much reasoning the model does before answering.', ['reasoning', 'tier', 'thinking', 'depth']),
-  row('new-tasks-permission', 'new-tasks', 'Permission', 'When the app must ask before taking an action.', ['approval', 'ask', 'mode']),
   row('appearance-theme', 'appearance', 'Color theme', 'Use light, dark or the device appearance.', ['system', 'light mode', 'dark mode', 'color scheme']),
   row('appearance-density', 'appearance', 'Density', 'How close rows sit in lists and the sidebar.', ['compact density', 'spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
@@ -126,6 +121,7 @@ const ROWS = [
   row('confirmations-move', 'confirmations', 'Ask before moving a chat', 'A move to another project asks first, with what changes.', ['move', 'project', 'confirm', 'dialog', "don't show", 'ask', 'folder', 'drag']),
 
   row('startup-reopen', 'startup', 'Start with', 'The view you left, or always New chat.', ['reopen', 'startup', 'last view', 'new chat', 'boot']),
+  row(NEW_CHATS, 'startup', 'New chats start with', 'What you used last, or always the same App, model, effort and permission.', ['new chat defaults', 'defaults', 'default', 'new tasks', 'new chat', 'app', 'harness', 'agent', 'model', 'default model', 'effort', 'reasoning', 'permission', 'approval', 'star', 'starred setup', 'saved setup', 'preset', 'last used']),
   row('startup-launch', 'startup', 'Launch at login', 'Starts RMA when you sign in to this computer.', ['autostart', 'boot', 'windows'], 'desktop'),
   row('startup-tray', 'window', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
   row('startup-above', 'window', 'Keep above other windows', 'The window stays in front of other apps while RMA is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
@@ -202,7 +198,6 @@ const KEYBOARD = CATALOG.map((a) =>
 // Browser tab before it reaches a row inside it.
 const SECTION_TERMS = {
   cloud: ['cloud account', 'account & devices', 'sign in'],
-  'new-tasks': ['defaults', 'new tasks'],
   sidebar: ['navigation', 'shortcuts', 'inline search', 'sidebar tools', 'customize sidebar'],
   browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine', 'adblock', 'ad block', 'permissions', 'import'],
   'browser-data': ['browser', 'history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'cache', 'site data'],
@@ -250,6 +245,13 @@ const SECTION_ROWS = SECTIONS.map((s) => {
 })
 
 export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...FEATURE_SETTINGS.rows, ...KEYBOARD]
+
+/** Where a link leads now. "New chat defaults" was a page of its own, `new-tasks`. */
+export function settingTarget(target) {
+  if (target?.section !== 'new-tasks') return target
+  const moved = ROWS.find(({ key }) => key === target.key)
+  return { ...target, section: moved?.section ?? 'startup', key: moved?.key ?? NEW_CHATS }
+}
 
 /**
  * The rows whose list is daemon data, built from the same arrays the view

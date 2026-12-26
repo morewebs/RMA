@@ -9,6 +9,7 @@ import {
   resultToOpen,
   searchSettings,
   settingLocation,
+  settingTarget,
   visibleSettingGroups,
   visibleSections,
 } from './settings-search.js'
@@ -23,12 +24,19 @@ test('section ids are unique and every entry points at one', () => {
   assert.equal(keys.size, SETTINGS_ENTRIES.length, 'entry keys are unique')
 })
 
-test('New chat defaults is searchable by its current and previous names', () => {
-  for (const query of ['defaults', 'new chat defaults', 'new tasks']) {
-    const result = searchSettings(query, SETTINGS_ENTRIES)[0]
-    assert.equal(result.key, 'new-tasks')
-    assert.equal(result.label, 'New chat defaults')
+test('what new chats start with is found by its name and by its old page', () => {
+  for (const query of ['new chats start with', 'defaults', 'new chat defaults', 'new tasks', 'starred setup', 'default model']) {
+    assert.equal(searchSettings(query, SETTINGS_ENTRIES)[0].key, 'startup-new-chats', query)
   }
+})
+
+test('a link to the old New chat defaults page lands on the setting', () => {
+  const now = { section: 'startup', key: 'startup-new-chats' }
+  assert.deepEqual(settingTarget({ section: 'new-tasks' }), now)
+  assert.deepEqual(settingTarget({ section: 'new-tasks', key: 'new-tasks-model' }), now)
+  assert.deepEqual(settingTarget({ section: 'new-tasks', key: 'new-tasks-projects' }), { section: 'confirmations', key: 'new-tasks-projects' })
+  assert.deepEqual(settingTarget({ section: 'models' }), { section: 'models' })
+  assert.equal(settingTarget(null), null)
 })
 
 test('every section sits in a declared group and no group is empty', () => {
@@ -120,15 +128,15 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup', 'Window', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus timer', 'Keyboard shortcuts', 'New chat defaults', 'Projects', 'Archived chats', 'Chats outside RMA', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'Voice', 'MCP servers', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Machine MCP', 'Diagnostics', 'About'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup', 'Window', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Projects', 'Archived chats', 'Chats outside RMA', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'Voice', 'MCP servers', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Machine MCP', 'Diagnostics', 'About'])
   assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats', 'Coding', 'Extensions', 'Browser', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'chats', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Models')
   assert.equal(settingLocation('sidebar'), 'Sidebar')
@@ -166,7 +174,7 @@ test('misplaced settings now live in their dedicated tabs', () => {
 
 test('previous category names still find their settings', () => {
   for (const [query, section] of [
-    ['Chats & projects', 'new-tasks'],
+    ['Chats & projects', 'confirmations'],
     ['App preferences', 'appearance'],
     ['General', 'appearance'],
     ['Coding Apps', 'harnesses'],

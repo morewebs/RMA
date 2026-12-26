@@ -406,6 +406,33 @@
   white-space: nowrap;
 }
 
+.nc-accounts-wait {
+  margin-block-start: 8px;
+}
+
+/* Takes no room of its own, so the greeting stays where it is. */
+.nc-late-notes {
+  position: relative;
+  align-self: stretch;
+  block-size: 0;
+}
+
+.nc-late-notes > p {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-start: 50%;
+  inline-size: max-content;
+  max-inline-size: 38ch;
+  margin: 0;
+  text-align: center;
+  translate: -50% 0;
+}
+
+.nc-gone-note {
+  white-space: normal;
+  text-wrap: pretty;
+}
+
 .nc-auth-name {
   color: var(--text-2);
   font-weight: 600;
@@ -976,10 +1003,10 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   display: none;
 }
 
-.is-phone:not([data-options-open]) .nc-pickers > .nc-meta:not([data-picker='harness']),
+.is-phone:not([data-options-open]) .nc-pickers > .nc-meta:not([data-picker='harness'], [data-picker='permission']),
 .is-phone:not([data-options-open]) .nc-effort-wrap,
 .is-phone:not([data-options-open]) .nc-skeleton,
-.is-phone:not([data-options-open]) .nc-send-group > [data-picker='permission'] {
+.is-phone:not([data-options-open]) [data-picker='permission'] .nc-permission-icon ~ * {
   display: none;
 }
 
