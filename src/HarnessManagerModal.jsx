@@ -17,6 +17,7 @@ import AppTiles from './AppTiles.jsx'
 import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
+import { LinkRow, RowGroup } from './AppSettingRows.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
 import ModelsManager from './models/ModelsManager.jsx'
 import { CONNECTABLE_APPS } from './models/connections.js'
@@ -114,6 +115,7 @@ export function AppsManager({
     devicesAnswered,
     thisDevice,
     apiFor,
+    modelsFor,
     installHarness,
     updateHarness,
     checkAppUpdates,
@@ -150,6 +152,11 @@ export function AppsManager({
     if (dismissPickerRef) dismissPickerRef.current = dismissPicker
   }, [dismissPicker, dismissPickerRef])
   const [appId, setAppId] = useState(initialHarnessId)
+  // An App's save bar goes under what scrolls, so it moves nothing in it.
+  const [saveSlot, setSaveSlot] = useState(null)
+  const paneToTop = useCallback(() => {
+    if (appPane.current) appPane.current.scrollTop = 0
+  }, [])
   useEffect(() => {
     if (initialHarnessId) setAppId(initialHarnessId)
   }, [initialHarnessId, selectionNonce])
@@ -191,9 +198,7 @@ export function AppsManager({
   const updateBlocked = installBlocked || checkingUpdates
   const scope = JSON.stringify([deviceId, acpSelected ? '__acp__' : app?.id])
 
-  useEffect(() => {
-    if (appPane.current) appPane.current.scrollTop = 0
-  }, [scope])
+  useEffect(paneToTop, [paneToTop, scope])
 
   useEffect(() => {
     if (!online) return
@@ -423,8 +428,12 @@ export function AppsManager({
           keysHere={keysStayHere({ web, phone: isMobile, deviceId, thisDevice })}
           accountRevision={accountRevision}
           onOpenModels={openModels}
+          loadModels={() => modelsFor(app.id, deviceId)}
+          saveSlot={saveSlot}
+          onPageChange={paneToTop}
         />}
       </div>
+      <div className="as-save-slot" ref={setSaveSlot} />
     </div>
   ) : null
 
@@ -638,7 +647,9 @@ function AppStatus({ row, installing, updating }) {
   return <p className="dv-apps-status" role="status">{status}</p>
 }
 
-function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels }) {
+function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels, loadModels, saveSlot, onPageChange }) {
+  // The page of the App's own settings that is open, with the rest put away.
+  const [page, setPage] = useState(null)
   const managesAccounts = row.action === 'accounts'
   const showUsage = ['codex', 'claude', 'grok'].includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
   const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
@@ -653,8 +664,14 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
   const noAccounts = row.installed && !managesAccounts ? row.accounts?.reason : null
   const showOverview = Boolean(note || installable || signIn || row.providerSetup || explainSingleAccount || noAccounts)
   const providerSetup = <>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</>
+  const openPage = (id) => {
+    setPage(id)
+    onPageChange()
+  }
+  const modelsLink = row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id)
   return (
     <div className="dv-apps-detail">
+      <div hidden={Boolean(page)}>
       {showUpdateNotice && (
         <div className="dv-apps-update-banner" role="status">
           <ArrowsClockwise size={14} aria-hidden="true" />
@@ -710,23 +727,29 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           <ManagerUsage usage={usage} app={row.id} />
         </section>
       )}
-      {row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id) && (
-        <button type="button" className="mdl-app-link" onClick={onOpenModels}>
-          <span><strong>Models</strong><small>Use {row.id === 'codex' ? 'your ChatGPT plan or ' : ''}your own server in {row.name}</small></span>
-          <CaretRight size={14} aria-hidden="true" />
-        </button>
+      {modelsLink && !row.nativeSettings && (
+        <RowGroup title="Models">
+          <LinkRow label={row.id === 'codex' ? 'Use a ChatGPT plan or your own server' : 'Use your own server'} onOpen={onOpenModels} />
+        </RowGroup>
       )}
+      </div>
       {row.nativeSettings && (
         <AppSettingsPanel
           api={apiFor(deviceId)}
           appId={row.id}
           appName={row.name}
           installed={Boolean(row.installed)}
+          page={page}
+          onPage={openPage}
+          saveSlot={saveSlot}
+          loadModels={loadModels}
+          onOpenModels={modelsLink ? onOpenModels : null}
           onSignIn={() => onSignIn(null)}
           onSaved={onSaved}
           authRevision={accountRevision}
         />
       )}
+      <div hidden={Boolean(page)}>
       {(version || probe || row.installCommand || row.updateCommand || row.caps) && (
         <details className="dv-install-more">
           <summary><CaretRight size={12} aria-hidden="true" />{row.installCommand ? 'Show the command' : 'App details'}</summary>
@@ -749,6 +772,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
       )}
       {/* Last, so that nothing moves when the machine has some. */}
       {!managesAccounts && <KeptAccounts row={row} deviceId={deviceId} apiFor={apiFor} revision={accountRevision} />}
+      </div>
     </div>
   )
 }

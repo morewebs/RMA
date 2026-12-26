@@ -528,6 +528,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           { label: '5-hour limit', left: 18, reset: Date.now() + 1800000 },
           { label: 'Weekly', left: 61, reset: Date.now() + 345600000 },
         ] },
+        ...(scenario === 'models' ? [{ app: 'claude', id: 'claude-team', label: 'Team', plan: 'Team', status: 'stale', windows: [
+          { label: '5-hour limit', left: 74, reset: Date.now() + 5400000 },
+          { label: 'Weekly', left: 33, reset: Date.now() + 260000000 },
+        ] }] : []),
         { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
       ] })
       // The workspace's revision stream: opened and left open; nothing changes on its own.

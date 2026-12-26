@@ -177,7 +177,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <Plus size={15} weight="bold" />Add account
         </button>
       </div>
-      {helpFirst && <p className="dv-apps-account-help">These sign-ins are for {row.name} on the selected computer. They’re separate from your RMA login.</p>}
+      {helpFirst && <p className="dv-apps-account-help">Sign-ins for {row.name}, separate from your RMA login.</p>}
       {!canConnect && <p className="dv-apps-account-help">
         {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
       </p>}
