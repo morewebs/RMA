@@ -1,5 +1,6 @@
 //! Local console only. Do not merge these routes into the peer or Guest API.
 use super::{App, Arc, AxumPath, Json, Response, State, StatusCode, error, get, supervisor_error};
+use crate::chat_search::{self, Place, Source};
 use crate::native_chats::{CatalogQuery, NativeHistoryQuery, ReadError};
 use crate::supervisor::outside::ContinueWith;
 use axum::Router;
@@ -10,13 +11,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/native-chats", get(catalog))
         .route("/native-chats/sources", axum::routing::put(configure))
         .route("/native-chats/stream", get(stream))
+        .route("/native-chats/search", get(search))
         .route("/native-chats/{id}/history", get(history))
         .route("/native-chats/{id}/state", get(standing))
         .route(
@@ -59,9 +61,97 @@ async fn configure(State(app): State<Arc<App>>, Json(change): Json<SourceChange>
     let catalog = app.native_chats.clone();
     match tokio::task::spawn_blocking(move || catalog.configure(&change.ids, change.enabled)).await
     {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(())) => {
+            if !change.enabled {
+                app.outside_search.forget();
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(Err(err)) => read_error(err),
         Err(_) => read_error(ReadError::Unavailable),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// How long the logs are read for one search. The next one goes on from there.
+const READS_FOR: Duration = Duration::from_secs(5);
+
+/// The messages of the listed chats that match. It answers soon with what is
+/// read so far while the reading goes on, since one log can take seconds;
+/// `complete` says whether that is everything.
+async fn search(State(app): State<Arc<App>>, Query(query): Query<SearchQuery>) -> Response {
+    super::forget_words_when_idle(&app);
+    let answered = tokio::task::spawn_blocking(move || {
+        let logs = app.native_chats.listed(&app.store, app.supervisor.ledger());
+        let places: Arc<[Place]> = logs
+            .iter()
+            .map(|log| Place {
+                id: log.id().to_owned(),
+                log: Source::Outside(log.clone()),
+                head: log.size(),
+                rewinds: log.began(),
+            })
+            .collect();
+        app.outside_search
+            .keep_only(&logs.iter().map(|log| log.id().to_owned()).collect());
+        let now = Instant::now();
+        let mut unread = app.outside_search.wait(&places, now);
+        if unread.waiting > 0 {
+            let (app, places) = (Arc::clone(&app), Arc::clone(&places));
+            std::thread::spawn(move || app.outside_search.read_behind(&places, now + READS_FOR));
+            unread = app
+                .outside_search
+                .wait(&places, now + super::SEARCH_READS_FOR);
+        }
+        let limit = query.limit.unwrap_or(40).clamp(1, 100);
+        let found = chat_search::Query::new(&query.q)
+            .map(|wanted| {
+                let per_chat = chat_search::PER_CHAT;
+                app.outside_search.find(&places, &wanted, limit, per_chat)
+            })
+            .unwrap_or_default();
+        let messages: Vec<_> = found
+            .hits
+            .into_iter()
+            .map(|hit| {
+                let log = &logs[hit.place];
+                json!({
+                    "chat_id": log.id(),
+                    "message_id": hit.message,
+                    "role": hit.role,
+                    "at": hit.at.map_or_else(|| json!(log.updated_at()), |at| json!(at)),
+                    "rank": hit.rank,
+                    "excerpt": hit.excerpt,
+                    "title": log.title(),
+                    "app": log.app(),
+                    "archived": log.archived(),
+                })
+            })
+            .collect();
+        json!({
+            "query": query.q,
+            "messages": messages,
+            "found": found.count,
+            "chats": logs.len(),
+            "unread": unread.waiting,
+            "left_out": unread.left_out,
+            "complete": unread.waiting == 0 && app.native_chats.all_listed(),
+        })
+    })
+    .await;
+    match answered {
+        Ok(answer) => Json(answer).into_response(),
+        Err(err) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the search stopped: {err}"),
+        ),
     }
 }
 

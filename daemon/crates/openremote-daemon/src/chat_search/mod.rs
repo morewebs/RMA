@@ -9,6 +9,9 @@
 //! The first search after a start reads every log once. It answers in time
 //! with what it has, the newest chats first, and says that there is more; the
 //! same question asked again goes on from there.
+//!
+//! Chats of other Apps are searched the same way, in a `ChatSearch` of their
+//! own: `native_chats` reads their logs.
 
 mod words;
 
@@ -21,7 +24,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use openremote_core::{MessageRole, SessionId};
+use crate::native_chats;
+use openremote_core::MessageRole;
 use serde::Deserialize;
 
 pub use words::{Query, fold};
@@ -35,6 +39,10 @@ const ROOM: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
     256 * 1024 * 1024
 };
 const THREADS: usize = 6;
+/// The same for the chats of other Apps. Their logs are far larger for what is
+/// said in them, and are read while the person types.
+const OUTSIDE_ROOM: usize = 128 * 1024 * 1024;
+const OUTSIDE_THREADS: usize = 3;
 /// Results from one chat in a typed search, so a chat about one thing leaves
 /// room for others.
 pub const PER_CHAT: usize = 3;
@@ -43,14 +51,23 @@ const HEAD: usize = 320;
 const MESSAGE: &[u8] = b"\"type\":\"message.added\"";
 
 /// A chat to search, and what tells whether its log has changed.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Place {
-    pub id: SessionId,
-    pub log: PathBuf,
-    /// How many events it holds.
+    pub id: String,
+    pub log: Source,
+    /// How far it goes: more when something was added.
     pub head: u64,
-    /// How often it was rewound: a rewind takes events off the end.
+    /// Another number when it is not only longer: how often it was rewound,
+    /// which takes events off the end.
     pub rewinds: u64,
+}
+
+#[derive(Clone)]
+pub enum Source {
+    /// RMA's own events.
+    Events(PathBuf),
+    /// Another App's log.
+    Outside(native_chats::Log),
 }
 
 struct Chat {
@@ -64,13 +81,21 @@ struct Chat {
     left_out: bool,
 }
 
-/// One message: its folded words, and where the log has it as it was written.
+/// One message and its folded words.
 struct Said {
     id: Box<str>,
+    role: MessageRole,
     at: Option<i64>,
     words: Box<str>,
-    from: u64,
-    len: usize,
+    written: Written,
+}
+
+/// The message as it was written.
+enum Written {
+    /// Where the log has it.
+    At { from: u64, len: usize },
+    /// Here: another App's log takes too long to look it up in.
+    Here(Box<str>),
 }
 
 /// A message as the log has it.
@@ -79,11 +104,11 @@ struct Line<'a> {
     #[serde(default)]
     at: Option<i64>,
     #[serde(borrow)]
-    message: Written<'a>,
+    message: Event<'a>,
 }
 
 #[derive(Deserialize)]
-struct Written<'a> {
+struct Event<'a> {
     #[serde(borrow)]
     id: Cow<'a, str>,
     role: MessageRole,
@@ -91,7 +116,7 @@ struct Written<'a> {
     text: Cow<'a, str>,
 }
 
-impl Written<'_> {
+impl Event<'_> {
     /// What the person or the App said, on one line. What RMA put around a
     /// person's words for the App is neither found nor shown.
     fn plain(&self) -> String {
@@ -135,13 +160,14 @@ pub struct Unread {
 
 #[derive(Default)]
 struct Kept {
-    chats: HashMap<SessionId, Arc<Chat>>,
+    chats: HashMap<String, Arc<Chat>>,
     bytes: usize,
     used: Option<Instant>,
 }
 
-#[derive(Default)]
 pub struct ChatSearch {
+    room: usize,
+    threads: usize,
     kept: Mutex<Kept>,
     /// One reading at a time: a second would read the same logs.
     reading: Mutex<()>,
@@ -154,7 +180,27 @@ struct Match {
     said: Arc<Said>,
 }
 
+impl Default for ChatSearch {
+    fn default() -> Self {
+        Self::with(ROOM, THREADS)
+    }
+}
+
 impl ChatSearch {
+    fn with(room: usize, threads: usize) -> Self {
+        Self {
+            room,
+            threads,
+            kept: Mutex::default(),
+            reading: Mutex::default(),
+        }
+    }
+
+    /// For the chats of other Apps.
+    pub fn outside() -> Self {
+        Self::with(OUTSIDE_ROOM, OUTSIDE_THREADS)
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -171,33 +217,65 @@ impl ChatSearch {
             }
         };
         if turn.is_some() {
-            let stale: Vec<(&Place, Option<Arc<Chat>>)> = {
-                let mut kept = self.kept();
-                kept.used = Some(Instant::now());
-                places
-                    .iter()
-                    .filter(|place| !kept.has(place))
-                    .map(|place| (place, kept.chats.get(&place.id).cloned()))
-                    .collect()
-            };
-            let next = AtomicUsize::new(0);
-            let work = || {
-                while let Some((place, before)) = stale.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let chat = read_chat(place, before.as_deref());
-                    self.kept().put(place.id, chat);
-                    if Instant::now() >= until {
-                        break;
-                    }
-                }
-            };
-            std::thread::scope(|scope| {
-                for _ in 1..threads(stale.len()) {
-                    scope.spawn(work);
-                }
-                work();
-            });
+            self.read_stale(places, until);
         }
         drop(turn);
+        self.unread(places)
+    }
+
+    /// The same, for a caller that does not wait: it returns at once when
+    /// somebody is reading.
+    pub fn read_behind(&self, places: &[Place], until: Instant) {
+        let turn = match self.reading.try_lock() {
+            Ok(turn) => turn,
+            Err(TryLockError::Poisoned(turn)) => turn.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        self.read_stale(places, until);
+        drop(turn);
+    }
+
+    /// What is still to be read of `places`, once that is nothing or at `until`.
+    pub fn wait(&self, places: &[Place], until: Instant) -> Unread {
+        loop {
+            let unread = self.unread(places);
+            if unread.waiting == 0 || Instant::now() >= until {
+                return unread;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn read_stale(&self, places: &[Place], until: Instant) {
+        let stale: Vec<(&Place, Option<Arc<Chat>>)> = {
+            let mut kept = self.kept();
+            kept.used = Some(Instant::now());
+            places
+                .iter()
+                .filter(|place| !kept.has(place))
+                .map(|place| (place, kept.chats.get(&place.id).cloned()))
+                .collect()
+        };
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some((place, before)) = stale.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if let Some(chat) = read_chat(place, before.as_deref()) {
+                    self.kept().put(&place.id, chat, self.room);
+                }
+                if Instant::now() >= until {
+                    break;
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..self.threads(stale.len()) {
+                scope.spawn(work);
+            }
+            work();
+        });
+    }
+
+    fn unread(&self, places: &[Place]) -> Unread {
         let kept = self.kept();
         let mut unread = Unread::default();
         for place in places {
@@ -208,6 +286,11 @@ impl ChatSearch {
             }
         }
         unread
+    }
+
+    fn threads(&self, tasks: usize) -> usize {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        cores.min(self.threads).min(tasks).max(1)
     }
 
     /// The best `limit` messages for `query` in what is read of `places`, at
@@ -245,7 +328,7 @@ impl ChatSearch {
             (best, count)
         };
         let (mut best, count) = std::thread::scope(|scope| {
-            let others: Vec<_> = (1..threads(chats.len()))
+            let others: Vec<_> = (1..self.threads(chats.len()))
                 .map(|_| scope.spawn(work))
                 .collect();
             let (mut best, mut count) = work();
@@ -267,10 +350,15 @@ impl ChatSearch {
     }
 
     /// Forget the chats that are no longer on this computer.
-    pub fn keep_only(&self, here: &HashSet<SessionId>) {
+    pub fn keep_only(&self, here: &HashSet<String>) {
         let mut kept = self.kept();
         kept.chats.retain(|id, _| here.contains(id));
         kept.bytes = kept.chats.values().map(|chat| chat.bytes).sum();
+    }
+
+    /// Give the memory back.
+    pub fn forget(&self) {
+        *self.kept() = Kept::default();
     }
 
     /// Give the memory back when nobody has searched for `IDLE`.
@@ -290,9 +378,9 @@ impl Kept {
             .is_some_and(|chat| chat.head >= place.head && chat.rewinds == place.rewinds)
     }
 
-    fn put(&mut self, id: SessionId, mut chat: Chat) {
-        self.bytes -= self.chats.remove(&id).map_or(0, |before| before.bytes);
-        if self.bytes + chat.bytes > ROOM {
+    fn put(&mut self, id: &str, mut chat: Chat, room: usize) {
+        self.bytes -= self.chats.remove(id).map_or(0, |before| before.bytes);
+        if self.bytes + chat.bytes > room {
             chat = Chat {
                 read: 0,
                 said: Vec::new(),
@@ -302,7 +390,7 @@ impl Kept {
             };
         }
         self.bytes += chat.bytes;
-        self.chats.insert(id, Arc::new(chat));
+        self.chats.insert(id.to_owned(), Arc::new(chat));
     }
 }
 
@@ -313,33 +401,36 @@ impl Match {
 
     /// The message as it was written, cut to the words around the match. None
     /// when the log no longer has it there.
-    fn shown(&self, log: &Path, query: &Query) -> Option<Hit> {
-        let mut log = File::open(log).ok()?;
-        log.seek(SeekFrom::Start(self.said.from)).ok()?;
-        let mut line = vec![0; self.said.len];
-        log.read_exact(&mut line).ok()?;
-        let line: Line = serde_json::from_slice(&line).ok()?;
-        if *line.message.id != *self.said.id {
-            return None;
-        }
+    fn shown(&self, log: &Source, query: &Query) -> Option<Hit> {
+        let excerpt = match (&self.said.written, log) {
+            (Written::Here(text), _) => query.excerpt(text),
+            (Written::At { from, len }, Source::Events(log)) => {
+                let mut log = File::open(log).ok()?;
+                log.seek(SeekFrom::Start(*from)).ok()?;
+                let mut line = vec![0; *len];
+                log.read_exact(&mut line).ok()?;
+                let line: Line = serde_json::from_slice(&line).ok()?;
+                if *line.message.id != *self.said.id {
+                    return None;
+                }
+                query.excerpt(&line.message.plain())
+            }
+            (Written::At { .. }, Source::Outside(_)) => return None,
+        };
         Some(Hit {
             place: self.place,
             message: self.said.id.to_string(),
-            role: line.message.role,
+            role: self.said.role,
             at: self.said.at,
             rank: self.rank,
-            excerpt: query.excerpt(&line.message.plain()),
+            excerpt,
         })
     }
 }
 
-fn threads(tasks: usize) -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    cores.min(THREADS).min(tasks).max(1)
-}
-
 /// The chat's messages: those `before` had, and what its log has after them.
-fn read_chat(place: &Place, before: Option<&Chat>) -> Chat {
+/// None when it may no longer be read.
+fn read_chat(place: &Place, before: Option<&Chat>) -> Option<Chat> {
     let mut chat = Chat {
         head: place.head,
         rewinds: place.rewinds,
@@ -348,26 +439,72 @@ fn read_chat(place: &Place, before: Option<&Chat>) -> Chat {
         bytes: 0,
         left_out: false,
     };
-    if let Err(err) = read_log(&place.log, before, &mut chat) {
+    let goes_on = |before: &&Chat| before.rewinds == chat.rewinds && !before.left_out;
+    let before = before.filter(goes_on);
+    let read = match &place.log {
+        Source::Events(log) => read_events(log, before, &mut chat),
+        Source::Outside(log) => read_outside(log, before, &mut chat),
+    };
+    if let Err(err) = read {
+        if err.kind() == ErrorKind::Interrupted {
+            return None;
+        }
         // A chat nobody has written in has no log.
         chat.left_out = err.kind() != ErrorKind::NotFound;
         chat.said.clear();
         chat.bytes = 0;
         chat.read = 0;
     }
-    chat
+    Some(chat)
 }
 
-fn read_log(path: &Path, before: Option<&Chat>, chat: &mut Chat) -> std::io::Result<()> {
+impl Chat {
+    fn go_on(&mut self, before: &Chat) {
+        self.read = before.read;
+        self.said = before.said.clone();
+        self.bytes = before.bytes;
+    }
+
+    fn add(&mut self, said: Said) {
+        let kept = match &said.written {
+            Written::At { .. } => 0,
+            Written::Here(text) => text.len(),
+        };
+        self.bytes += said.words.len() + kept + said.id.len() + size_of::<Said>();
+        self.said.push(Arc::new(said));
+    }
+}
+
+fn read_outside(
+    log: &native_chats::Log,
+    before: Option<&Chat>,
+    chat: &mut Chat,
+) -> std::io::Result<()> {
+    if let Some(before) = before {
+        chat.go_on(before);
+    }
+    chat.read = log.messages(chat.read, |message| {
+        let text = words::plain(&message.text);
+        let words = fold(&text);
+        if !words.is_empty() {
+            chat.add(Said {
+                id: message.id.into(),
+                role: message.role,
+                at: message.at,
+                words: words.into(),
+                written: Written::Here(text.into()),
+            });
+        }
+    })?;
+    Ok(())
+}
+
+fn read_events(path: &Path, before: Option<&Chat>, chat: &mut Chat) -> std::io::Result<()> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let goes_on =
-        |before: &&Chat| before.rewinds == chat.rewinds && before.read <= len && !before.left_out;
-    if let Some(before) = before.filter(goes_on) {
+    if let Some(before) = before.filter(|before| before.read <= len) {
         file.seek(SeekFrom::Start(before.read))?;
-        chat.read = before.read;
-        chat.said = before.said.clone();
-        chat.bytes = before.bytes;
+        chat.go_on(before);
     }
     let mut log = BufReader::with_capacity(256 * 1024, file);
     let mut line = Vec::new();
@@ -391,20 +528,20 @@ fn read_log(path: &Path, before: Option<&Chat>, chat: &mut Chat) -> std::io::Res
         if words.is_empty() {
             continue;
         }
-        chat.bytes += words.len() + event.message.id.len() + size_of::<Said>();
-        chat.said.push(Arc::new(Said {
+        chat.add(Said {
             id: event.message.id.into(),
+            role: event.message.role,
             at: event.at,
             words: words.into(),
-            from,
-            len,
-        }));
+            written: Written::At { from, len },
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openremote_core::SessionId;
     use serde_json::json;
     use std::io::Write;
 
@@ -424,8 +561,8 @@ mod tests {
         }
 
         fn add(&mut self) -> usize {
-            let id = SessionId::new();
-            let log = self.dir.path().join(id.to_string());
+            let id = SessionId::new().to_string();
+            let log = Source::Events(self.dir.path().join(&id));
             self.places.push(Place {
                 id,
                 log,
@@ -435,31 +572,36 @@ mod tests {
             self.places.len() - 1
         }
 
+        fn log(&self, chat: usize) -> &Path {
+            match &self.places[chat].log {
+                Source::Events(log) => log,
+                Source::Outside(_) => unreachable!("these are RMA's own"),
+            }
+        }
+
         fn write(&mut self, chat: usize, event: &serde_json::Value) {
-            let place = &mut self.places[chat];
-            place.head += 1;
+            self.places[chat].head += 1;
             let mut log = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&place.log)
+                .open(self.log(chat))
                 .unwrap();
             writeln!(log, "{event}").unwrap();
         }
 
         fn say(&mut self, chat: usize, at: i64, role: &str, text: &str) {
             let id = format!("m{}", self.places[chat].head);
-            let session = self.places[chat].id;
+            let session = self.places[chat].id.clone();
             // As the store writes it: the kind ahead of the message.
             let line = format!(
                 r#"{{"seq":1,"session_id":"{session}","at":{at},"type":"message.added","message":{}}}"#,
                 json!({ "id": id, "turn": 1, "role": role, "text": text })
             );
-            let place = &mut self.places[chat];
-            place.head += 1;
+            self.places[chat].head += 1;
             let mut log = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&place.log)
+                .open(self.log(chat))
                 .unwrap();
             writeln!(log, "{line}").unwrap();
         }
@@ -511,9 +653,9 @@ mod tests {
         chats.say(chat, 2, "assistant", "Another word");
         assert_eq!(chats.messages("word").len(), 2);
         // A rewind takes the end off and goes on differently.
-        let log = std::fs::read_to_string(&chats.places[chat].log).unwrap();
+        let log = std::fs::read_to_string(chats.log(chat)).unwrap();
         let kept = log.lines().next().unwrap();
-        std::fs::write(&chats.places[chat].log, format!("{kept}\n")).unwrap();
+        std::fs::write(chats.log(chat), format!("{kept}\n")).unwrap();
         chats.places[chat].rewinds += 1;
         chats.places[chat].head = 1;
         chats.say(chat, 3, "user", "Something else");

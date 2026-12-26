@@ -39,6 +39,7 @@ async fn watcher_discovers_an_append_and_restart_keeps_consent() {
             NativeHistoryQuery {
                 before: None,
                 after: None,
+                from: None,
             },
         )
         .unwrap();
@@ -54,6 +55,7 @@ async fn watcher_discovers_an_append_and_restart_keeps_consent() {
             NativeHistoryQuery {
                 before: None,
                 after: Some(first.next),
+                from: None,
             },
         )
         .unwrap();
@@ -73,7 +75,8 @@ async fn watcher_discovers_an_append_and_restart_keeps_consent() {
             &row.entry.id,
             NativeHistoryQuery {
                 before: None,
-                after: None
+                after: None,
+                from: None,
             }
         ),
         Err(ReadError::NotFound)
@@ -121,6 +124,7 @@ fn same_length_replacement_rejects_the_old_history_cursor() {
             NativeHistoryQuery {
                 before: None,
                 after: None,
+                from: None,
             },
         )
         .unwrap();
@@ -139,7 +143,8 @@ fn same_length_replacement_rejects_the_old_history_cursor() {
             &id,
             NativeHistoryQuery {
                 before: None,
-                after: Some(history.next)
+                after: Some(history.next),
+                from: None,
             }
         ),
         Err(ReadError::Changed)
@@ -151,6 +156,7 @@ fn same_length_replacement_rejects_the_old_history_cursor() {
             NativeHistoryQuery {
                 before: None,
                 after: None,
+                from: None,
             },
         )
         .unwrap();
@@ -227,6 +233,7 @@ fn edited_middle_of_history_cannot_be_mistaken_for_an_append() {
             NativeHistoryQuery {
                 before: None,
                 after: None,
+                from: None,
             },
         )
         .unwrap();
@@ -245,7 +252,8 @@ fn edited_middle_of_history_cannot_be_mistaken_for_an_append() {
             &id,
             NativeHistoryQuery {
                 before: None,
-                after: Some(first.next)
+                after: Some(first.next),
+                from: None,
             }
         ),
         Err(ReadError::Changed)
@@ -306,6 +314,7 @@ fn a_chat_is_named_by_the_persons_words_and_never_by_what_rma_added() {
         let query = NativeHistoryQuery {
             before: None,
             after: None,
+            from: None,
         };
         mirror.history(&of(chat).entry.id, query).unwrap().items
     };
@@ -324,6 +333,7 @@ fn a_chat_is_named_by_the_persons_words_and_never_by_what_rma_added() {
 const ASKED: NativeHistoryQuery = NativeHistoryQuery {
     before: None,
     after: None,
+    from: None,
 };
 
 fn no_pictures(_: &str, _: &'static str, _: &[u8]) -> std::io::Result<()> {
@@ -470,4 +480,163 @@ fn turns_added_in_the_original_app_come_in_once_and_rmas_own_never() {
     assert_eq!(mirror.seen(&chat), Some(9));
     let again = mirror.catch_up(&session, vec![], no_pictures).unwrap();
     assert!(again.events.is_empty());
+}
+
+/// The messages Search finds: the chat, the message's id and what it reads.
+fn found(
+    search: &crate::chat_search::ChatSearch,
+    mirror: &Arc<NativeChats>,
+    typed: &str,
+) -> (Vec<(String, String, String)>, crate::chat_search::Unread) {
+    use crate::chat_search::{Place, Query, Source as From};
+    let store = tempfile::tempdir().unwrap();
+    let store = openremote_core::Store::open(store.path().to_path_buf()).unwrap();
+    let store = Arc::new(std::sync::Mutex::new(store));
+    let ledger = crate::ledger::Ledger::new(Arc::clone(&store));
+    let logs = mirror.listed(&store, &ledger);
+    let places: Vec<_> = logs
+        .iter()
+        .map(|log| Place {
+            id: log.id().to_owned(),
+            log: From::Outside(log.clone()),
+            head: log.size(),
+            rewinds: log.began(),
+        })
+        .collect();
+    let soon = std::time::Instant::now() + Duration::from_secs(20);
+    let unread = search.read(&places, soon);
+    let hits = search
+        .find(&places, &Query::new(typed).unwrap(), 10, 3)
+        .hits
+        .into_iter()
+        .map(|hit| {
+            let title = logs[hit.place].title().to_owned();
+            (title, hit.message, hit.excerpt.concat())
+        })
+        .collect();
+    (hits, unread)
+}
+
+#[test]
+fn search_reads_plain_and_compressed_logs_as_their_view_does_and_writes_nothing() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use serde_json::json;
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("projects").join("fixture");
+    fs::create_dir_all(&project).unwrap();
+    let id = "01800000-0000-7000-8000-000000000001";
+    let claude = |kind: &str, content: serde_json::Value| {
+        format!(
+            "{}\n",
+            json!({"type":kind,"sessionId":id,"timestamp":"2026-12-09T14:00:00Z","message":{"role":kind,"content":content}})
+        )
+    };
+    let path = project.join(format!("{id}.jsonl"));
+    let first = claude("user", json!("Where is the lighthouse?"));
+    let log = [
+        first.clone(),
+        claude("user", json!("<system-reminder>lighthouse</system-reminder>")),
+        claude("assistant", json!([{"type":"tool_use","id":"t","name":"Read","input":{"path":"lighthouse"}}])),
+        claude("user", json!([{"type":"tool_result","tool_use_id":"t","content":"a \"text\" of the lighthouse"}])),
+        claude("assistant", json!([{"type":"thinking","thinking":"lighthouse"},{"type":"text","text":"این كتاب"}])),
+    ]
+    .concat();
+    fs::write(&path, &log).unwrap();
+    let day = home.path().join("sessions/2026/12/09");
+    fs::create_dir_all(&day).unwrap();
+    let packed_id = "01800000-0000-7000-8000-000000000007";
+    let said = |role: &str, text: &str| {
+        format!(
+            "{}\n",
+            json!({"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":"input_text","text":text}]}})
+        )
+    };
+    let meta =
+        json!({"type":"session_meta","payload":{"id":packed_id,"source":"cli","cwd":"C:/x"}});
+    let ahead = format!("{meta}\n{}", said("developer", "lighthouse rules"));
+    let parts = [ahead.clone(), said("user", "A packed lighthouse")];
+    // Codex may write more than one frame.
+    let packed: Vec<u8> = parts
+        .iter()
+        .flat_map(|part| compress_to_vec(part.as_bytes(), CompressionLevel::Fastest))
+        .collect();
+    fs::write(
+        day.join(format!("rollout-2026-12-09T14-00-00-{packed_id}.jsonl.zst")),
+        packed,
+    )
+    .unwrap();
+    let sources = [AppKind::Claude, AppKind::Codex]
+        .map(|app| Source::new(app, home.path().to_path_buf(), None));
+    let ids = sources.clone().map(|source| source.id);
+    let mirror = NativeChats::open(data.path(), sources.to_vec());
+    let search = crate::chat_search::ChatSearch::outside();
+    mirror.refresh(None);
+    assert!(found(&search, &mirror, "lighthouse").0.is_empty(), "off");
+    mirror.configure(&ids, true).unwrap();
+    assert!(!mirror.all_listed());
+    mirror.refresh(None);
+    assert!(mirror.all_listed());
+    let (mut hits, unread) = found(&search, &mirror, "lighthouse");
+    hits.sort();
+    let hit = |title: &str, at: usize, text: &str| {
+        (
+            title.to_string(),
+            format!("native-{at}-0"),
+            text.to_string(),
+        )
+    };
+    assert_eq!(
+        hits,
+        [
+            hit("A packed lighthouse", ahead.len(), "A packed lighthouse"),
+            hit("Where is the lighthouse?", 0, "Where is the lighthouse?"),
+        ]
+    );
+    assert_eq!(unread, crate::chat_search::Unread::default());
+    assert_eq!(found(&search, &mirror, "کتاب").0.len(), 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), log);
+
+    // The id leads to the message: everything from it on, and what is ahead.
+    let of = |app: &str| {
+        let rows = mirror.snapshot(&CatalogQuery::default()).unwrap().rows;
+        let row = rows.into_iter().find(|row| row.entry.app.key() == app);
+        row.unwrap().entry.id
+    };
+    let from = |chat: &str, from: usize| {
+        let query = NativeHistoryQuery {
+            before: None,
+            after: None,
+            from: Some(from as u64),
+        };
+        mirror.history(chat, query)
+    };
+    let page = from(&of("codex"), ahead.len()).unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0]["message"]["id"], hits[0].1.as_str());
+    let page = from(&of("claude"), first.len()).unwrap();
+    assert_eq!(page.events[0]["message"]["id"], "native-0-0");
+    assert_eq!(page.events.last().unwrap()["message"]["text"], "این كتاب");
+    assert!(matches!(from(&of("claude"), 3), Err(ReadError::Changed)));
+
+    // It goes on, and only what is new is read.
+    let mut file = fs::File::options().append(true).open(&path).unwrap();
+    let more = claude("user", json!("Thanks for the lighthouse"));
+    file.write_all(more.as_bytes()).unwrap();
+    mirror.refresh(None);
+    let (hits, _) = found(&search, &mirror, "thanks");
+    assert_eq!(hits[0].1, format!("native-{}-0", log.len()));
+    assert_eq!(found(&search, &mirror, "lighthouse").0.len(), 3);
+
+    // Two different copies: neither is searched, and that is said.
+    let other = home.path().join("projects").join("other");
+    fs::create_dir_all(&other).unwrap();
+    let changed = log.replace("Where", "There");
+    fs::write(other.join(format!("{id}.jsonl")), changed).unwrap();
+    mirror.refresh(None);
+    let (hits, unread) = found(&search, &mirror, "lighthouse");
+    assert_eq!((hits.len(), unread.left_out), (1, 1));
+
+    mirror.configure(&ids, false).unwrap();
+    assert!(found(&search, &mirror, "lighthouse").0.is_empty());
 }

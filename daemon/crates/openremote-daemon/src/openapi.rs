@@ -1031,6 +1031,20 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/native-chats/search": {
+            "get": {
+                "operationId": "searchNativeChats",
+                "summary": "Find messages in the listed App chats (local console only)",
+                "description": "Answers soon with what is read so far; complete is false while there is more to read, and the same request asked again goes on. left_out counts the chats that cannot be searched.",
+                "parameters": [
+                    {"in": "query", "name": "q", "schema": {"type": "string"}},
+                    {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 40}}
+                ],
+                "responses": {
+                    "200": json_response("Messages, the best first, with the words around each match", json!({"type":"object"}))
+                }
+            }
+        },
         "/native-chats/{id}/history": {
             "parameters": [path_id_param("id", "Local catalog chat ID")],
             "get": {
@@ -1038,7 +1052,8 @@ fn session_paths() -> Value {
                 "summary": "Read a page of an App chat without resuming it",
                 "parameters": [
                     {"in": "query", "name": "before", "schema": {"type": "string"}},
-                    {"in": "query", "name": "after", "schema": {"type": "string"}}
+                    {"in": "query", "name": "after", "schema": {"type": "string"}},
+                    {"in": "query", "name": "from", "schema": {"type": "integer"}, "description": "The record a found message is in: everything from there on, and a page ahead of it"}
                 ],
                 "responses": {
                     "200": json_response("Most recent page, or page before or after the supplied cursor", json!({"type":"object"})),
@@ -2032,6 +2047,7 @@ mod tests {
             "/sessions",
             "/native-chats",
             "/native-chats/sources",
+            "/native-chats/search",
             "/native-chats/{id}/history",
             "/native-chats/{id}/state",
             "/native-chats/{id}/pictures/{offset}/{number}",

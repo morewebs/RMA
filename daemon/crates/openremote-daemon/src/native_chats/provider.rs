@@ -103,6 +103,9 @@ pub(super) struct Item {
 pub(crate) struct NativeHistoryQuery {
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Everything from the record at this offset on, and a page ahead of it.
+    #[serde(default)]
+    pub from: Option<u64>,
 }
 
 pub(super) fn stable_id(parts: &[&str]) -> String {
@@ -890,16 +893,58 @@ impl Seek for LogFile {
     }
 }
 
-/// The first `limit` bytes of a compressed log. Codex may write it in more
-/// than one frame.
-pub(super) fn unpack(mut file: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut source = io::BufReader::new(&mut file);
-    while (out.len() as u64) < limit && !source.fill_buf()?.is_empty() {
-        let frame = ruzstd::decoding::StreamingDecoder::new(&mut source)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
-        frame.take(limit - out.len() as u64).read_to_end(&mut out)?;
+type Frame<R> =
+    ruzstd::decoding::StreamingDecoder<io::BufReader<R>, ruzstd::decoding::FrameDecoder>;
+
+/// A compressed log's bytes, unpacked as they are read. Codex may write it in
+/// more than one frame.
+pub(super) struct Unpacked<R: Read> {
+    /// The file, between two frames.
+    file: Option<io::BufReader<R>>,
+    frame: Option<Frame<R>>,
+}
+
+impl<R: Read> Unpacked<R> {
+    pub fn new(file: R) -> Self {
+        Self {
+            file: Some(io::BufReader::new(file)),
+            frame: None,
+        }
     }
+}
+
+impl<R: Read> Read for Unpacked<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if into.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if let Some(frame) = &mut self.frame {
+                let n = frame.read(into)?;
+                if n > 0 {
+                    return Ok(n);
+                }
+            }
+            if let Some(frame) = self.frame.take() {
+                self.file = Some(frame.into_inner());
+            }
+            let Some(mut file) = self.file.take() else {
+                return Ok(0);
+            };
+            if file.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            let frame = Frame::new(file)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+            self.frame = Some(frame);
+        }
+    }
+}
+
+/// The first `limit` bytes of a compressed log.
+pub(super) fn unpack(file: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    Unpacked::new(file).take(limit).read_to_end(&mut out)?;
     Ok(out)
 }
 

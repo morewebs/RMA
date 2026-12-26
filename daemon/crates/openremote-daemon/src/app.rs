@@ -69,6 +69,8 @@ pub struct App {
     pub marketplaces: crate::marketplace::MarketplaceHost,
     /// The words of the chats' messages, for Search.
     pub(crate) chat_search: crate::chat_search::ChatSearch,
+    /// The same for the chats of other Apps the person lists here.
+    pub(crate) outside_search: crate::chat_search::ChatSearch,
     /// @ file suggestions, a few seconds' listing per workspace.
     pub files: crate::files::FileIndex,
     /// The built-in browser: the app's tabs, the agents' tools, and the
@@ -877,6 +879,7 @@ impl App {
             plugin_runtime,
             plugin_updates: Default::default(),
             chat_search: Default::default(),
+            outside_search: crate::chat_search::ChatSearch::outside(),
             bots,
             lifecycle,
             push,

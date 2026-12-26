@@ -276,7 +276,7 @@ sessions.
 | `POST /learning/proposals/{id}/reject` | Machine | reject a pending Automatic Learning proposal | - |
 | `POST /learning/runs` | Machine | record or trigger a local Automatic Learning run | - |
 | `POST /sessions/route` | Machine | deterministically route a prompt by `@handle` or unique connected-App holder across active visible bots | enumerate hidden or deleted bots |
-| `GET /search` | Machine | search active visible bots and synced conversations executing here by title or message content. With `messages`, only the messages that match: the chat, its name, App and bot, when, and the words around the match | see private chats, their number, or how many of them match (filtered out for peers before the search), read what RMA added to a message for the App, or match sessions solely by bot name |
+| `GET /search` | Machine | search active visible bots and synced conversations executing here by title or message content. With `messages`, only the messages that match: the chat, its name, App and bot, when, and the words around the match | see private chats, their number, or how many of them match (filtered out for peers before the search), read what RMA added to a message for the App, match sessions solely by bot name, or search the chats of other Apps on this machine (`GET /native-chats/search` is for its own console only) |
 | `GET /skills` | Machine | list discovered `SKILL.md` skills across Apps on this machine | - |
 | `POST /skills/toggle` | Machine | enable or disable a skill on this machine | - |
 | `GET /github/issues` | Machine | list GitHub issues via `gh` CLI for a repository on this machine | mutate issues |

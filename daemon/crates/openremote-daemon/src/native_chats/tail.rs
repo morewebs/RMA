@@ -60,6 +60,17 @@ pub(super) fn latest(
     forward(file, 0, end, limit, max_line)
 }
 
+/// Whether a record starts at `offset`.
+pub(super) fn starts_at(file: &mut (impl Read + Seek), offset: u64) -> io::Result<bool> {
+    if offset == 0 {
+        return Ok(true);
+    }
+    let mut last = [0];
+    file.seek(SeekFrom::Start(offset - 1))?;
+    file.read_exact(&mut last)?;
+    Ok(last == *b"\n")
+}
+
 fn forward(
     file: &mut (impl Read + Seek),
     start: u64,
@@ -72,22 +83,44 @@ fn forward(
     }
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(Read::take(&mut *file, end - start));
-    let mut next = start;
     let mut records = Vec::new();
+    let next = if limit == 0 {
+        start
+    } else {
+        lines(&mut reader, start, max_line, |offset, line| {
+            records.push(Record {
+                offset,
+                value: line.and_then(|line| serde_json::from_slice(line).ok()),
+            });
+            records.len() < limit
+        })?
+    };
+    Ok(Page {
+        more: records.len() == limit && next < end,
+        records,
+        before: (start > 0).then_some(start),
+        next,
+    })
+}
+
+/// Gives `each` every whole line from here on, with where it starts, until it
+/// says to stop. A line longer than `max_line` comes as None. Returns where
+/// the next line starts: half a line is one that is still being written.
+pub(super) fn lines(
+    reader: &mut impl BufRead,
+    start: u64,
+    max_line: usize,
+    mut each: impl FnMut(u64, Option<&[u8]>) -> bool,
+) -> io::Result<u64> {
+    let mut next = start;
     let mut line = Vec::new();
-    while records.len() < limit && next < end {
-        let offset = next;
+    loop {
         let mut size = 0;
         line.clear();
         loop {
             let bytes = reader.fill_buf()?;
             if bytes.is_empty() {
-                return Ok(Page {
-                    records,
-                    before: (start > 0).then_some(start),
-                    next,
-                    more: false,
-                });
+                return Ok(next);
             }
             let newline = bytes.iter().position(|b| *b == b'\n');
             let n = newline.map_or(bytes.len(), |i| i + 1);
@@ -100,22 +133,12 @@ fn forward(
                 break;
             }
         }
+        let offset = next;
         next += size as u64;
-        records.push(Record {
-            offset,
-            value: if size <= max_line {
-                serde_json::from_slice(&line).ok()
-            } else {
-                None
-            },
-        });
+        if !each(offset, (size <= max_line).then_some(&line[..])) {
+            return Ok(next);
+        }
     }
-    Ok(Page {
-        records,
-        before: (start > 0).then_some(start),
-        next,
-        more: next < end,
-    })
 }
 #[cfg(test)]
 mod tests {

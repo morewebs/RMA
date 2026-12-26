@@ -4,6 +4,7 @@ mod continued;
 mod convert;
 mod holder;
 mod provider;
+mod said;
 mod tail;
 
 pub(crate) use continued::{Dated, Open};
@@ -14,6 +15,7 @@ use provider::{
     AppKind, Entry, Item, LogFile, MAX_LINE, Source, canonical_existing_prefix, cursor,
     file_identity, item, local_path, open_source_file, unpack,
 };
+pub(crate) use said::Log;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -75,6 +77,9 @@ pub(crate) struct CatalogQuery {
     all: Option<bool>,
     limit: Option<usize>,
     cursor: Option<String>,
+    /// All of it at once, for the daemon itself.
+    #[serde(skip)]
+    whole: bool,
 }
 
 #[derive(Serialize)]
@@ -119,6 +124,7 @@ pub(crate) enum ReadError {
 
 #[derive(Serialize)]
 pub(crate) struct HistoryPage {
+    /// The page's records in short. What `from` adds is in `events` alone.
     items: Vec<Item>,
     /// The same records as RMA's own events. The console numbers the turns.
     events: Vec<serde_json::Value>,
@@ -427,7 +433,11 @@ impl NativeChats {
         let rows = entries
             .into_iter()
             .skip(start)
-            .take(query.limit.unwrap_or(60).clamp(1, 500))
+            .take(if query.whole {
+                usize::MAX
+            } else {
+                query.limit.unwrap_or(60).clamp(1, 500)
+            })
             .cloned()
             .map(|entry| CatalogRow {
                 entry,
@@ -572,8 +582,8 @@ impl NativeChats {
         .map_err(|_| ReadError::Unavailable)?
     }
 
-    /// The log of this row, or an error when another file is in its place.
-    fn open_log(&self, entry: &Entry) -> Result<LogFile, ReadError> {
+    /// The file of this row, or an error when another one is in its place.
+    fn open_file(&self, entry: &Entry) -> Result<std::fs::File, ReadError> {
         let source = self
             .sources
             .get(&entry.source_id)
@@ -587,6 +597,11 @@ impl NativeChats {
         if metadata.len() > MAX_LOG_BYTES {
             return Err(ReadError::Unavailable);
         }
+        Ok(file)
+    }
+
+    fn open_log(&self, entry: &Entry) -> Result<LogFile, ReadError> {
+        let file = self.open_file(entry)?;
         if !entry.packed {
             return Ok(LogFile::Plain(file));
         }
@@ -611,7 +626,12 @@ impl NativeChats {
     }
 
     fn history(&self, id: &str, query: NativeHistoryQuery) -> Result<HistoryPage, ReadError> {
-        if query.before.is_some() && query.after.is_some() {
+        let given = [
+            query.before.is_some(),
+            query.after.is_some(),
+            query.from.is_some(),
+        ];
+        if given.into_iter().filter(|given| *given).count() > 1 {
             return Err(ReadError::Invalid);
         }
         let entry = self
@@ -642,6 +662,11 @@ impl NativeChats {
             None
         };
         let unavailable = |_| ReadError::Unavailable;
+        if let Some(from) = query.from
+            && !tail::starts_at(&mut file, from).is_ok_and(|starts| starts)
+        {
+            return Err(ReadError::Changed);
+        }
         let mut page = if query.after.is_some() {
             tail::after(
                 &mut file,
@@ -650,13 +675,14 @@ impl NativeChats {
                 MAX_HISTORY_LINE,
             )
         } else {
-            tail::latest(&mut file, offset, HISTORY_PAGE, MAX_HISTORY_LINE)
+            let before = offset.or(query.from);
+            tail::latest(&mut file, before, HISTORY_PAGE, MAX_HISTORY_LINE)
         }
         .map_err(unavailable)?;
         let mut events =
             continued::page_events(entry.app, &mut file, &page.records).map_err(unavailable)?;
         for _ in 0..HISTORY_READS {
-            if events.len() >= HISTORY_STEPS || query.after.is_some() {
+            if events.len() >= HISTORY_STEPS || query.after.is_some() || query.from.is_some() {
                 break;
             }
             let Some(before) = page.before else {
@@ -672,6 +698,24 @@ impl NativeChats {
             records.append(&mut page.records);
             page.records = records;
             page.before = older.before;
+        }
+        // From a record to the end, a piece at a time: a log can be far larger
+        // than what it shows.
+        let mut unread = 0;
+        if let Some(from) = query.from {
+            page.next = from;
+            page.more = true;
+            while page.more {
+                let rest = tail::after(&mut file, page.next, HISTORY_PAGE, MAX_HISTORY_LINE)
+                    .map_err(unavailable)?;
+                events.extend(
+                    continued::page_events(entry.app, &mut file, &rest.records)
+                        .map_err(unavailable)?,
+                );
+                unread += rest.records.iter().filter(|r| r.value.is_none()).count();
+                page.next = rest.next;
+                page.more = rest.more && !rest.records.is_empty();
+            }
         }
         let settings = if offset.is_none() {
             let latest = tail::latest(&mut file, None, SETTINGS_LINES, MAX_LINE)
@@ -694,7 +738,8 @@ impl NativeChats {
             .records
             .iter()
             .filter(|record| record.value.is_none())
-            .count();
+            .count()
+            + unread;
         let items = page
             .records
             .into_iter()

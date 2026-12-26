@@ -288,7 +288,7 @@ pub(crate) struct CaughtUp {
     offset: u64,
 }
 
-fn converter(app: AppKind, file: &mut LogFile) -> std::io::Result<Converter> {
+pub(super) fn converter(app: AppKind, file: &mut LogFile) -> std::io::Result<Converter> {
     let first = tail::after(file, 0, 1, MAX_HISTORY_LINE)?.records;
     let first = first.first().and_then(|record| record.value.as_ref());
     Ok(Converter::new(app, first))

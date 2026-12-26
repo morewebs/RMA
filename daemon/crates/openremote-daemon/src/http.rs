@@ -3890,7 +3890,7 @@ async fn unified_search(
         let mut sessions = store.sessions();
         if !is_peer {
             app.chat_search
-                .keep_only(&sessions.iter().map(|s| s.id).collect());
+                .keep_only(&sessions.iter().map(|s| s.id.to_string()).collect());
         }
         sessions.retain(|s| !is_peer || (s.executor.is_some() && store.executes_here(s)));
         sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
@@ -3899,23 +3899,18 @@ async fn unified_search(
             .map(|s| SearchedChat {
                 session: s.clone(),
                 place: crate::chat_search::Place {
-                    id: s.id,
-                    log: openremote_core::store::session_dir(store.dir(), &s.id)
-                        .join("events.jsonl"),
+                    id: s.id.to_string(),
+                    log: crate::chat_search::Source::Events(
+                        openremote_core::store::session_dir(store.dir(), &s.id)
+                            .join("events.jsonl"),
+                    ),
                     head: store.head(&s.id),
                     rewinds: store.rewinds(&s.id),
                 },
             })
             .collect()
     };
-    // The words are given back once nobody searches any more.
-    let idle = Arc::downgrade(&app);
-    tokio::spawn(async move {
-        tokio::time::sleep(crate::chat_search::IDLE).await;
-        if let Some(app) = idle.upgrade() {
-            app.chat_search.rest();
-        }
-    });
+    forget_words_when_idle(&app);
     let answered = tokio::task::spawn_blocking(move || match query.messages {
         Some(limit) => search_messages(&app, &chats, &query.q, limit.clamp(1, 100)),
         None => search_everything(&app, &chats, &query),
@@ -3928,6 +3923,18 @@ async fn unified_search(
             &format!("the search stopped: {err}"),
         ),
     }
+}
+
+/// The words are given back once nobody searches any more.
+fn forget_words_when_idle(app: &Arc<App>) {
+    let idle = Arc::downgrade(app);
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::chat_search::IDLE).await;
+        if let Some(app) = idle.upgrade() {
+            app.chat_search.rest();
+            app.outside_search.rest();
+        }
+    });
 }
 
 /// How long a typed search reads logs before it answers with what it has.
