@@ -8,12 +8,13 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import RoutineBox from './RoutineBox.jsx'
 import { useConsole } from './state/console.jsx'
 import { RULE_EMPTY_NONE, machineNotice, ruleCountLine, ruleEmptyLine, searchRules } from './automation.js'
+import { waitingRows } from './automation-review.js'
 import { onJobRequest, takeJobRequest } from './chat-to-job.js'
 import { useKeyboard } from './keyboard.jsx'
 import { signedIn } from './cloud.js'
 import { errorCopy } from './error-copy.js'
 import { nextRunLabel, nextScheduledRule } from './next-run.js'
-import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl } from './rule-run.js'
+import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl, ruleRequest } from './rule-run.js'
 import './devices.css'
 import './automations.css'
 
@@ -52,6 +53,19 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     return () => cancelAnimationFrame(frame)
   }, [searchTarget])
 
+  // The chat of a run asks for its rule, before this page opens or while it is.
+  useEffect(() => {
+    const show = (id) => {
+      setView('rules')
+      setQuery('')
+      setSelected(id)
+      requestAnimationFrame(() => ruleRefs.current.get(id)?.focus())
+    }
+    const asked = ruleRequest.take()
+    if (asked) show(asked)
+    return ruleRequest.follow(show)
+  }, [])
+
   // A chat can stage a draft before navigation or send one to this open view.
   useEffect(() => {
     const open = (draft) => {
@@ -69,6 +83,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const shown = useMemo(() => searchRules(rules, query, harnesses), [rules, query, harnesses])
   const filtering = query.trim().length > 0
   const review = useRunReview(rules)
+  const waiting = useMemo(() => waitingRows(rules, { chats, sessions }), [rules, chats, sessions])
+  const toReview = waiting.length + review.pending.length
   const machineRow = machineNotice({
     answered: machinesAnswered,
     machines: (machines ?? []).map((m) => ({ name: m.machine?.name, status: m.machine?.status })),
@@ -157,8 +173,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
               ref={(node) => { tabRefs.current[id] = node }} aria-selected={view === id}
               tabIndex={view === id ? 0 : -1} onClick={() => setView(id)} onKeyDown={(event) => chooseTab(event, index)}>
               {label}
-              {id === 'activity' && review.pending.length > 0 && (
-                <span className="am-tab-count" aria-label={`${review.pending.length} to review`}>{review.pending.length}</span>
+              {id === 'activity' && toReview > 0 && (
+                <span className="am-tab-count" aria-label={`${toReview} to review`}>{toReview}</span>
               )}
             </button>
           ))}
@@ -277,7 +293,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
 
         <section className="am-panel" id={`${workspaceId}-panel-activity`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-activity`} hidden={view !== 'activity'}>
           {view === 'activity' && (loading ? <LoadingIndicator className="am-loading" label="Loading run activity" skeleton />
-            : automationsAnswered && <AutomationReview {...{ rules, review, sessionIds, onOpenChat, showAll: showAllRuns, setShowAll: setShowAllRuns }} />)}
+            : automationsAnswered && <AutomationReview {...{ rules, review, waiting, chats, sessions, sessionIds, onOpenChat, showAll: showAllRuns, setShowAll: setShowAllRuns }} />)}
         </section>
       </div>
 

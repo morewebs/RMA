@@ -94,6 +94,29 @@ test('the rule row stops the chat it started, by id', () => {
   assert.match(row, /disabled=\{busyId != null\} onClick=\{onStop\}/)
 })
 
+test('a rule whose run waits says so, and leads to the chat with the question', () => {
+  assert.match(row, /const waiting = ruleWaitingChat\(rule, \{ chats, sessions \}\)/)
+  assert.match(row, /const timing = waiting \? 'Waiting for you'/)
+  assert.match(row, /<MotionFold open=\{waiting !== null\}>/)
+  assert.match(row, /onClick=\{\(\) => onOpenChat\?\.\(waiting\)\}/)
+  const history = source('AutomationRunHistory.jsx')
+  assert.match(history, /waiting: 'Waiting for you',/)
+  assert.match(history, /const status = waiting \? 'waiting' : run\.status/)
+  const review = source('AutomationReview.jsx')
+  assert.match(review, /: \[\.\.\.waiting, \.\.\.pending\]/)
+  // Only a finished run can be marked reviewed.
+  assert.match(review, /mark\(pending\.map\(/)
+})
+
+test("a run's chat leads back to its rule", () => {
+  assert.match(source('ChatHeader.jsx'), /<RuleLink chatId=\{chat\.id\} \/>/)
+  const link = source('RuleLink.jsx')
+  assert.match(link, /if \(!rule \|\| !kb\?\.available\('view-automations'\)\) return null/)
+  assert.match(link, /ruleRequest\.send\(rule\.id\)\s*kb\.run\('view-automations'\)/)
+  assert.match(view, /const asked = ruleRequest\.take\(\)/)
+  assert.match(view, /return ruleRequest\.follow\(show\)/)
+})
+
 test('the rule editor keeps the saved machine and asks before moving it', () => {
   const form = source('AutomationForm.jsx')
   assert.match(form, /import \{ ruleMachineState \} from '\.\/rule-run\.js'/)

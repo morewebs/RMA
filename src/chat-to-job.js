@@ -24,6 +24,7 @@
 import { pickable } from './harness-manager.js'
 import { carriedPermissionWord } from './permission-modes.js'
 import { titleFrom } from './state/reducer.js'
+import { VIEW_REQUEST_MS, createViewRequest } from './view-request.js'
 
 // A chat's first message is its task. A pasted file is not a prompt, so the
 // draft keeps the head of it: the editor shows the whole field, and the
@@ -171,46 +172,17 @@ function rejected(reason) {
   return { offer: false, reason, draft: null, filled: [], shortened: false, line: null }
 }
 
-// The editor lives in the Automations view, which the palette cannot reach
-// by props (it gets none for the current view), so the request travels
-// through here: the palette stages the draft and asks the shell for that
-// view, and the view collects the draft when it mounts. A request made while
-// the view is already open (it can sit in a split pane) is delivered to the
-// subscriber instead.
-//
-// A staged draft does not wait forever. The palette stages it and asks for
-// the view in the same press, so a request nobody collected inside this
-// window means the switch never landed (a crash, a reload that lost the
-// shell's state, a phone). Delivering that draft on a much later visit would
-// open the editor on the values of a chat the person left long ago, which
-// looks like the editor inventing a rule.
-export const JOB_REQUEST_MS = 30_000
-
-let pending = null // { draft, expires } while no listener is open
-const listeners = new Set()
+// The editor lives in the Automations view, which the palette cannot reach by
+// props (it gets none for the current view): the palette stages the draft and
+// asks the shell for that view (view-request.js).
+const jobRequest = createViewRequest()
+export const JOB_REQUEST_MS = VIEW_REQUEST_MS
 
 /** Stage a draft for the rule editor, or hand it to the open one. */
-export function requestJob(draft, now = Date.now()) {
-  if (!draft) return
-  if (listeners.size === 0) {
-    pending = { draft, expires: now + JOB_REQUEST_MS }
-    return
-  }
-  for (const fn of listeners) fn(draft)
-}
+export const requestJob = jobRequest.send
 
-/** Collect a draft staged before the editor's view mounted; null if none.
- *  An expired request is dropped here, so it can never be delivered twice
- *  and never arrives stale. */
-export function takeJobRequest(now = Date.now()) {
-  const held = pending
-  pending = null
-  if (!held) return null
-  return now < held.expires ? held.draft : null
-}
+/** Collect a draft staged before the editor's view mounted; null if none. */
+export const takeJobRequest = jobRequest.take
 
 /** Follow requests while the editor's view is open. Returns the undo. */
-export function onJobRequest(fn) {
-  listeners.add(fn)
-  return () => listeners.delete(fn)
-}
+export const onJobRequest = jobRequest.follow

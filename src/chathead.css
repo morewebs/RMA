@@ -103,6 +103,36 @@
 .ch-meta-status { flex: none; }
 .ch-meta-account { max-width: min(35%, 24ch); }
 
+/* The way back to the rule that started this chat. Its hit area is taller than
+   its line, so the row keeps its height. */
+.ch-rule {
+  position: relative;
+  flex: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ch-rule::after {
+  position: absolute;
+  inset: -6px -5px;
+  content: '';
+}
+
+.is-mobile .ch-rule::after { inset-block: -13px; }
+
+.ch-rule:hover { color: var(--text-1); }
+
+.ch-rule:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .ch-meta-item svg {
   flex: none;
   color: var(--text-3);

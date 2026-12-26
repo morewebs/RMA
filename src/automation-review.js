@@ -1,3 +1,5 @@
+import { waitingChat } from './rule-run.js'
+
 export const REVIEW_KEY = 'openremote-reviewed-automation-runs'
 
 function collectRuns(rules, include) {
@@ -10,6 +12,12 @@ function collectRuns(rules, include) {
 
 export function reviewRows(rules, reviewed, showAll = false) {
   return collectRuns(rules, (run) => run.status !== 'running' && (showAll || !reviewed.has(run.id)))
+}
+
+/// The runs that wait for a person. They come before the finished ones and are
+/// never marked reviewed: answering is what takes them off the list.
+export function waitingRows(rules, lists) {
+  return collectRuns(rules, (run) => waitingChat(run, lists) !== null)
 }
 
 export function activityRows(rules, reviewed, showAll) {

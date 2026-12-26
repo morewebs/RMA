@@ -12,7 +12,10 @@
 // answers with, and the cases where a rule cannot run at all.
 
 import { whenSentence } from './automation.js'
+import { isWaiting } from './status-words.js'
 import { isRunning as canStopChat } from './stop-everything.js'
+import { descendantsOf } from './team.js'
+import { createViewRequest } from './view-request.js'
 
 // A field that must be a real word to be used: shape.js's `text` keeps a
 // whitespace-only string, which is a name nobody can read in a row.
@@ -103,6 +106,42 @@ export function ruleControl(rule, { chats = null, sessions = null } = {}) {
   // two surfaces answer the same question the same way.
   return canStopChat(record) ? 'stop' : 'run'
 }
+
+/**
+ * The chat in which a run waits for a person, or null while it does not. That
+ * is the run's own chat or one of its workers: a worker's question holds the
+ * run up just as well. The daemon keeps such a run as running, because its
+ * chat has not ended, so the answer is in the chats and not in the run.
+ */
+export function waitingChat(run, { chats = null, sessions = null } = {}) {
+  const id = sentence(run?.chat)
+  if (!id || run.status !== 'running') return null
+  const rows = Array.isArray(sessions) ? sessions : []
+  const record = (chat) => chats?.[chat] ?? rows.find((s) => s?.id === chat)
+  return [id, ...descendantsOf(rows, id).map(({ session }) => session.id)]
+    .find((chat) => isWaiting(record(chat)?.status)) ?? null
+}
+
+/** The same for a rule: its last run, or the chat that run left behind when
+ *  the person went on with it. */
+export function ruleWaitingChat(rule, lists) {
+  return waitingChat({ chat: rule?.last_chat ?? rule?.runs?.[0]?.chat, status: 'running' }, lists)
+}
+
+/**
+ * The rule that started a chat, or null: none did, or it was removed. The chat
+ * names its rule; one from before it did is found among the rule's own runs.
+ */
+export function ruleOfChat(chatId, { rules = null, sessions = null } = {}) {
+  const id = sentence(chatId)
+  if (!id || !Array.isArray(rules)) return null
+  const named = (Array.isArray(sessions) ? sessions : []).find((s) => s?.id === id)?.rule_id
+  if (named) return rules.find((rule) => rule.id === named) ?? null
+  return rules.find((rule) => rule.last_chat === id || rule.runs?.some((run) => run.chat === id)) ?? null
+}
+
+/** A chat's request to show its rule, for the Automations page to collect. */
+export const ruleRequest = createViewRequest()
 
 /**
  * Where a rule's machine stands, in the words a row or a picker shows.

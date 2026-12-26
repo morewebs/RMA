@@ -14,11 +14,15 @@ import {
   ruleControl,
   ruleMachineLabel,
   ruleMachineState,
+  ruleOfChat,
+  ruleRequest,
   ruleRunAvailable,
   ruleRunRows,
+  ruleWaitingChat,
   runRule,
   runningLine,
   subscribeRuleRun,
+  waitingChat,
 } from './rule-run.js'
 
 // The daemon's machine list, one row per machine, as the console holds it.
@@ -250,4 +254,50 @@ test('a rule offers Stop only while the chat it started is in flight', () => {
   // The poll answers when the live record has not arrived, and the other way.
   assert.equal(ruleControl(rule('a', { last_chat: 's1' }), { sessions: [{ id: 's1', status: 'working' }] }), 'stop')
   assert.equal(ruleControl(rule('a', { last_chat: 's1' }), { chats: {}, sessions: [] }), 'run')
+})
+
+test('a run waits while its chat, or a worker of it, asks for something', () => {
+  const run = { id: 'r1', chat: 's1', status: 'running' }
+  const worker = (status) => ({ id: 's2', status, parent: { chat: 's1', spawned_at: 1 } })
+  assert.equal(waitingChat(run, { sessions: [{ id: 's1', status: 'waiting' }] }), 's1')
+  assert.equal(waitingChat(run, { sessions: [{ id: 's1', status: 'working' }] }), null)
+  assert.equal(waitingChat(run, { sessions: [{ id: 's1', status: 'working' }, worker('waiting')] }), 's2')
+  // The live chat knows before the next poll does, in both directions.
+  assert.equal(waitingChat(run, { chats: { s1: { status: 'waiting' } }, sessions: [{ id: 's1', status: 'working' }] }), 's1')
+  assert.equal(waitingChat(run, { chats: { s1: { status: 'running' } }, sessions: [{ id: 's1', status: 'waiting' }] }), null)
+  // A finished run waits for nobody, whatever its chat did next.
+  assert.equal(waitingChat({ ...run, status: 'completed' }, { sessions: [{ id: 's1', status: 'waiting' }] }), null)
+  assert.equal(waitingChat({ status: 'running' }, { sessions: [] }), null, 'a private chat on another computer')
+  assert.equal(waitingChat(null), null)
+})
+
+test('a rule waits with the chat of its last run', () => {
+  const sessions = [{ id: 's1', status: 'waiting' }]
+  assert.equal(ruleWaitingChat(rule('a', { last_chat: 's1' }), { sessions }), 's1')
+  assert.equal(ruleWaitingChat(rule('a', { runs: [{ id: 'r1', chat: 's1', status: 'running' }] }), { sessions }), 's1')
+  assert.equal(ruleWaitingChat(rule('a'), { sessions }), null)
+})
+
+test('a chat finds the rule that started it', () => {
+  const rules = [rule('a', { last_chat: 'new', runs: [{ id: 'r1', chat: 'old', status: 'completed' }] }), rule('b')]
+  const sessions = [{ id: 's1', rule_id: 'b' }, { id: 's2', rule_id: 'removed' }, { id: 'old' }, { id: 'own' }]
+  assert.equal(ruleOfChat('s1', { rules, sessions }).id, 'b')
+  assert.equal(ruleOfChat('s2', { rules, sessions }), null, 'its rule was removed')
+  // Chats from before they named their rule are found among its runs.
+  assert.equal(ruleOfChat('old', { rules, sessions }).id, 'a')
+  assert.equal(ruleOfChat('new', { rules, sessions }).id, 'a')
+  assert.equal(ruleOfChat('own', { rules, sessions }), null)
+  assert.equal(ruleOfChat('s1', { rules: null, sessions }), null)
+})
+
+test('a request to show a rule waits for the page, once', () => {
+  ruleRequest.send('a')
+  assert.equal(ruleRequest.take(), 'a')
+  assert.equal(ruleRequest.take(), null)
+  const seen = []
+  const undo = ruleRequest.follow((id) => seen.push(id))
+  ruleRequest.send('b')
+  undo()
+  assert.deepEqual(seen, ['b'])
+  assert.equal(ruleRequest.take(), null)
 })

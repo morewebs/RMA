@@ -1,7 +1,9 @@
 import { ArrowUpRight } from '@phosphor-icons/react'
+import { waitingChat } from './rule-run.js'
 
 const STATUS_LABELS = {
   running: 'In progress',
+  waiting: 'Waiting for you',
   completed: 'Completed',
   failed: 'Failed',
   interrupted: 'Interrupted',
@@ -20,7 +22,11 @@ function duration(run) {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`
 }
 
-export function AutomationRunRow({ run, ruleName, onOpenChat, sessionIds, children }) {
+export function AutomationRunRow({ run, ruleName, onOpenChat, sessionIds, chats, sessions, children }) {
+  // The run's own chat, or the one inside it where the question is.
+  const waiting = waitingChat(run, { chats, sessions })
+  const status = waiting ? 'waiting' : run.status
+  const chat = waiting ?? run.chat
   const elapsed = duration(run)
   const at = new Date(run.started_at ?? NaN)
   const known = Number.isFinite(at.getTime())
@@ -35,12 +41,12 @@ export function AutomationRunRow({ run, ruleName, onOpenChat, sessionIds, childr
         </span>
         {run.error && <span className="am-run-meta">{run.error}</span>}
       </div>
-      <div className="am-run-status" data-status={run.status}>{STATUS_LABELS[run.status] ?? 'Outcome unknown'}</div>
-      {(children || sessionIds.has(run.chat)) && (
+      <div className="am-run-status" data-status={status}>{STATUS_LABELS[status] ?? 'Outcome unknown'}</div>
+      {(children || sessionIds.has(chat)) && (
         <div className="am-run-actions">
           {children}
-          {sessionIds.has(run.chat) && (
-            <button type="button" className="am-icon" onClick={() => onOpenChat?.(run.chat)} title="Open run chat" aria-label="Open run chat">
+          {sessionIds.has(chat) && (
+            <button type="button" className="am-icon" onClick={() => onOpenChat?.(chat)} title="Open run chat" aria-label="Open run chat">
               <ArrowUpRight size={15} aria-hidden="true" />
             </button>
           )}
@@ -50,13 +56,13 @@ export function AutomationRunRow({ run, ruleName, onOpenChat, sessionIds, childr
   )
 }
 
-export default function AutomationRunHistory({ runs, onOpenChat, sessionIds }) {
+export default function AutomationRunHistory({ runs, ...lists }) {
   return (
     <div className="am-run-history">
       <h3>Run history</h3>
       {runs?.length ? (
         <ol className="am-run-list">
-          {runs.map((run) => <AutomationRunRow key={run.id} {...{ run, onOpenChat, sessionIds }} />)}
+          {runs.map((run) => <AutomationRunRow key={run.id} run={run} {...lists} />)}
         </ol>
       ) : <p>No recorded runs.</p>}
     </div>

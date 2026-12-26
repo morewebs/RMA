@@ -6,6 +6,7 @@ import {
 } from '@phosphor-icons/react'
 import ChatTitle from './ChatTitle.jsx'
 import ContextMenu from './ContextMenu.jsx'
+import RuleLink from './RuleLink.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { chatRights, menuItems, metaItems, notices } from './chat-header.js'
 import { canCopyChat } from './chat-markdown.js'
@@ -123,6 +124,7 @@ export default function ChatHeader({
   const meta = (
     <div className="ch-meta">
       {details.map((item) => <MetaItem key={item.kind} item={item} privacy={privacy} />)}
+      <RuleLink chatId={chat.id} />
     </div>
   )
 

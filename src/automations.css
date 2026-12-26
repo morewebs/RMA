@@ -455,6 +455,12 @@
   color: var(--accent);
 }
 
+.am-timing-main[data-tone="waiting"],
+.am-run-status[data-status="waiting"],
+.am-rule-waiting > svg {
+  color: var(--attention);
+}
+
 .am-timing-last {
   display: block;
   font-size: 11.5px;
@@ -478,6 +484,22 @@
   color: var(--accent);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.am-rule-waiting {
+  margin-top: 0;
+  padding-top: 7px;
+  color: var(--text-1);
+}
+
+.am-rule-waiting p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.am-rule-waiting .am-button {
+  flex: none;
 }
 
 .am-action-error {

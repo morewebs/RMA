@@ -32,10 +32,10 @@ export function useRunReview(rules) {
   return { reviewed, pending, markReviewed, notSaved }
 }
 
-export default function AutomationReview({ rules, review, sessionIds, onOpenChat, showAll, setShowAll }) {
+export default function AutomationReview({ rules, review, waiting, chats, sessions, sessionIds, onOpenChat, showAll, setShowAll }) {
   const toReview = useRef(null)
   const { reviewed, pending, notSaved, markReviewed } = review
-  const rows = showAll ? activityRows(rules, reviewed, true) : pending
+  const rows = showAll ? activityRows(rules, reviewed, true) : [...waiting, ...pending]
   const mark = (ids) => {
     markReviewed(ids)
     if (!showAll) toReview.current?.focus()
@@ -49,7 +49,7 @@ export default function AutomationReview({ rules, review, sessionIds, onOpenChat
       </header>
       <div className="am-review-controls">
         <div className="am-review-filters" role="group" aria-label="Run activity filters">
-          <button type="button" ref={toReview} aria-pressed={!showAll} onClick={() => setShowAll(false)}>To review <span>{pending.length}</span></button>
+          <button type="button" ref={toReview} aria-pressed={!showAll} onClick={() => setShowAll(false)}>To review <span>{waiting.length + pending.length}</span></button>
           <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>All runs</button>
         </div>
         {pending.length > 0 && (
@@ -62,7 +62,7 @@ export default function AutomationReview({ rules, review, sessionIds, onOpenChat
       {rows.length ? (
         <ol className="am-run-list am-run-list--global">
           {rows.map(({ ruleName, run }) => (
-            <AutomationRunRow key={run.id} {...{ run, ruleName, onOpenChat, sessionIds }}>
+            <AutomationRunRow key={run.id} {...{ run, ruleName, onOpenChat, sessionIds, chats, sessions }}>
               {run.status !== 'running' && (reviewed.has(run.id) ? <span className="am-reviewed"><Check size={14} aria-hidden="true" /> Reviewed</span> : (
                 <button type="button" className="am-button" onClick={() => {
                   mark([run.id])
@@ -76,7 +76,7 @@ export default function AutomationReview({ rules, review, sessionIds, onOpenChat
         <div className="am-empty" role="status">
           <ListChecks size={30} aria-hidden="true" />
           <h3>{showAll ? 'No runs yet' : 'Nothing to review'}</h3>
-          <p>{showAll ? 'Runs will appear here as they start.' : 'Finished runs appear here until you mark them reviewed.'}</p>
+          <p>{showAll ? 'Runs will appear here as they start.' : 'Runs that wait for you and finished runs you have not reviewed appear here.'}</p>
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { ArrowUpRight, CalendarDots, CaretRight, LinkSimple, PencilSimple, Play, Stop, TrashSimple, WarningCircle } from '@phosphor-icons/react'
+import { ArrowUpRight, CalendarDots, CaretRight, HandPalm, LinkSimple, PencilSimple, Play, Stop, TrashSimple, WarningCircle } from '@phosphor-icons/react'
 import AutomationRunHistory from './AutomationRunHistory.jsx'
 import MotionFold from './MotionFold.jsx'
 import { PRIORITY_LABELS, whenSentence } from './automation.js'
@@ -9,7 +9,7 @@ import { nextRunLabel } from './next-run.js'
 import { projectName } from './projects.js'
 import { ranLabel } from './ran-label.js'
 import { armRow, rowIsArmed } from './row-confirm.js'
-import { ruleBlockedRowLine, ruleCannotRun, ruleCannotRunTitle, ruleControl, ruleMachineState } from './rule-run.js'
+import { ruleBlockedRowLine, ruleCannotRun, ruleCannotRunTitle, ruleControl, ruleMachineState, ruleWaitingChat } from './rule-run.js'
 import { chatTitle } from './shape.js'
 import { useArmedRow } from './use-armed-row.js'
 
@@ -23,6 +23,7 @@ export default function AutomationRule({
   const armWatch = useArmedRow(armed, setArmed)
   const blocked = ruleCannotRun(rule, machines, { answered: machinesAnswered })
   const control = ruleControl(rule, { chats, sessions })
+  const waiting = ruleWaitingChat(rule, { chats, sessions })
   const machine = ruleMachineState(rule, machines)
   const appName = harnessLabel(rule.harness, harnesses)
   const machineHere = machine.state === 'here' || (machines ?? []).some((m) => m.machine?.this_machine && m.machine.id === rule.machine)
@@ -33,7 +34,8 @@ export default function AutomationRule({
     ? `${daemonUrl}/hooks/${encodeURIComponent(rule.id)}?key=${encodeURIComponent(rule.trigger.key)}` : null
   const blockedReason = ruleBlockedRowLine(blocked)
   const nextRun = !blocked ? nextRunLabel(rule, now) : null
-  const timing = control === 'stop' || blocked === 'in-progress' ? 'In progress'
+  const timing = waiting ? 'Waiting for you'
+    : control === 'stop' || blocked === 'in-progress' ? 'In progress'
     : !rule.enabled ? 'Paused'
     : blockedReason ? blocked === 'not-answered' ? 'Checking machine' : 'Waiting for machine'
     : webhook ? 'On webhook'
@@ -61,7 +63,7 @@ export default function AutomationRule({
           </span>
         </button>
         <div className="am-timing">
-          <span className="am-timing-main" data-tone={control === 'stop' || blocked === 'in-progress' ? 'active' : blockedReason ? 'warn' : undefined}>{timing}</span>
+          <span className="am-timing-main" data-tone={waiting ? 'waiting' : control === 'stop' || blocked === 'in-progress' ? 'active' : blockedReason ? 'warn' : undefined}>{timing}</span>
           <span className="am-timing-last">{ranLabel(rule)}</span>
         </div>
         <div className="am-actions">
@@ -78,6 +80,21 @@ export default function AutomationRule({
         </div>
       </div>
 
+      <MotionFold open={waiting !== null}>
+        {waiting !== null && (
+          <div className="am-rule-note am-rule-waiting">
+            <HandPalm size={14} aria-hidden="true" />
+            <p>{blocked === 'in-progress'
+              ? 'This run needs your answer. The rule does not run again until you give it.'
+              : 'The chat of the last run needs your answer.'}</p>
+            {sessionIds.has(waiting) && (
+              <button type="button" className="am-button" onClick={() => onOpenChat?.(waiting)}>
+                Open chat <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+      </MotionFold>
       {actionError && (
         <p className="am-rule-note am-action-error" role="alert"><WarningCircle size={14} aria-hidden="true" />{actionError}</p>
       )}
@@ -119,7 +136,7 @@ export default function AutomationRule({
                 )}
               </div>
             )}
-            <AutomationRunHistory runs={rule.runs} onOpenChat={onOpenChat} sessionIds={sessionIds} />
+            <AutomationRunHistory runs={rule.runs} {...{ onOpenChat, sessionIds, chats, sessions }} />
             <div className="am-detail-actions">
               <button type="button" className="am-button" disabled={pending} onClick={onEdit}><PencilSimple size={16} aria-hidden="true" /> Edit rule</button>
               <button type="button" className="am-button" disabled={busyId != null} onClick={onEnable}>{rule.enabled ? 'Pause rule' : 'Enable rule'}</button>
