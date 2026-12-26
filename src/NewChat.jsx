@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, GitBranch, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, DotsThreeVertical, GitBranch, Lightning, PencilSimple, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import ContextMenu from './ContextMenu.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { rememberComposer } from './workspace-motion.js'
@@ -52,8 +53,6 @@ import {
   storePresets,
   suggestedPresetName,
 } from './presets.js'
-import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
-import { useArmedRow } from './use-armed-row.js'
 import { folderless, projectName } from './projects.js'
 import { carrySetup, restoreFromCatalog, selectCatalogModel } from './harness-carry.js'
 import { keepLine, keepSelection } from './composer-selection.js'
@@ -231,13 +230,8 @@ export default function NewChat({
   // The chip being renamed in place: { id: 'new' | preset id, draft }.
   // 'new' is the Save chip before it becomes a preset.
   const [presetEditing, setPresetEditing] = useState(null)
-  // The chip whose delete control is armed: one row at a time, and the
-  // same helper the plugins and MCP panes use. The helper's browser half comes
-  // with it: Escape disarms, as the armed-row rule says,
-  // and so does losing the control. Without the hook this row was armed until it
-  // was pressed again: no key and no click anywhere else took the arm away.
-  const [armedPreset, setArmedPreset] = useState(null)
-  const presetArmWatch = useArmedRow(armedPreset, setArmedPreset)
+  // The chip whose action menu is open: { id, anchor }.
+  const [presetMenu, setPresetMenu] = useState(null)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const optionsAnchors = useRef([])
@@ -1100,7 +1094,6 @@ export default function NewChat({
   }
   const applyPreset = (preset) => {
     if (!preset) return
-    setArmedPreset(clearRow())
     const fastIds = available.filter((h) => h.fast_supported === true).map((h) => h.id)
     const harnessThere = available.some((h) => h.id === preset.harness)
     // A setup that names no account keeps the one on screen.
@@ -1163,7 +1156,7 @@ export default function NewChat({
   const presetEditingRef = useRef(null)
   presetEditingRef.current = presetEditing
   const beginSave = () => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     setPresetEditing({ id: 'new', draft: suggestedForNow() })
   }
   const beginRename = (preset) => {
@@ -1201,11 +1194,11 @@ export default function NewChat({
     setPresetEditing(null)
   }
   const deletePreset = (id) => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     setPresets(storePresets(removePreset(presets, id)))
   }
   const toggleDefaultPreset = (id) => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     const already = presets.find((p) => p.id === id)?.default === true
     setPresets(storePresets(markDefault(presets, already ? null : id)))
   }
@@ -1850,16 +1843,17 @@ export default function NewChat({
         data-fade-right={presetFades.right || undefined}
       >
         {presets.map((preset) => {
-          const armed = rowIsArmed(armedPreset, preset.id)
+          const menuOpen = presetMenu?.id === preset.id
+          const name = chipLabel(preset)
           return (
-            <span className="nc-preset-wrap" key={preset.id}>
+            <span className={`nc-preset-wrap${preset.default ? ' is-default' : ''}`} key={preset.id}>
               {presetEditing?.id === preset.id ? (
                 presetNameInput(presetEditing)
               ) : (
                 <button
                   type="button"
                   className={`nc-preset${preset.default ? ' on' : ''}`}
-                  title={`${presetSummary(preset, presetLabels(preset))}. Double-click to rename.`}
+                  title={`${presetSummary(preset, presetLabels(preset))}.${preset.default ? ' Default for new chats.' : ''} Double-click to rename.`}
                   onClick={() => applyPreset(preset)}
                   onDoubleClick={() => beginRename(preset)}
                 >
@@ -1869,34 +1863,54 @@ export default function NewChat({
                   {/* The mark says which harness the setup opens in, so a
                       row of presets reads as setups rather than as names. */}
                   <HarnessMark harness={preset.harness} size={12} />
-                  <span className="pv">{chipLabel(preset)}</span>
+                  <span className="pv">{name}</span>
+                  {preset.default && (
+                    <span className="nc-preset-default" title="Default for new chats">
+                      <Star size={11} weight="fill" aria-hidden="true" />
+                    </span>
+                  )}
                 </button>
               )}
-              <button
-                type="button"
-                className="nc-preset-hover nc-preset-star"
-                aria-pressed={preset.default === true}
-                aria-label={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
-                title={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
-                onClick={() => toggleDefaultPreset(preset.id)}
-              >
-                <Star size={14} weight={preset.default ? 'fill' : 'regular'} />
-              </button>
-              <button
-                type="button"
-                className={`nc-preset-hover nc-preset-x${armed ? ' armed' : ''}`}
-                aria-label={armed ? 'Press again to delete this setup' : 'Delete this setup'}
-                title={armed ? 'Press again to delete this setup' : 'Delete this setup'}
-                // The hook goes on only while this row is the armed one: arming
-                // re-renders the same node, so a ref that is always attached
-                // would never be called again and the Escape listener and the
-                // focus would never arrive.
-                ref={armed ? presetArmWatch.buttonRef : null}
-                onBlur={armed ? presetArmWatch.onBlur : undefined}
-                onClick={() => (armed ? deletePreset(preset.id) : setArmedPreset((curr) => armRow(curr, preset.id)))}
-              >
-                {armed ? 'Delete?' : <TrashSimple size={14} aria-hidden="true" />}
-              </button>
+              {presetEditing?.id !== preset.id && (
+                <button
+                  type="button"
+                  className="nc-preset-menu"
+                  aria-label={`Setup actions for ${name}`}
+                  title="Setup actions"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={(event) => setPresetMenu(menuOpen ? null : { id: preset.id, anchor: event.currentTarget })}
+                >
+                  <DotsThreeVertical size={16} weight="bold" aria-hidden="true" />
+                </button>
+              )}
+              {menuOpen && (
+                <ContextMenu
+                  anchor={presetMenu.anchor}
+                  label={`${name} setup actions`}
+                  compact
+                  onClose={() => setPresetMenu(null)}
+                  items={[
+                    {
+                      label: preset.default ? 'Stop using as default for new chats' : 'Make default for new chats',
+                      icon: <Star size={14} weight={preset.default ? 'fill' : 'regular'} aria-hidden="true" />,
+                      onSelect: () => toggleDefaultPreset(preset.id),
+                    },
+                    {
+                      label: 'Rename setup',
+                      icon: <PencilSimple size={14} aria-hidden="true" />,
+                      onSelect: () => beginRename(preset),
+                    },
+                    { divider: true },
+                    {
+                      label: 'Delete setup',
+                      icon: <TrashSimple size={14} aria-hidden="true" />,
+                      danger: true,
+                      onSelect: () => deletePreset(preset.id),
+                    },
+                  ]}
+                />
+              )}
             </span>
           )
         })}

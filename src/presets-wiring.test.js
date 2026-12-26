@@ -89,11 +89,15 @@ test('one preset is the default, and New chat opens on it', () => {
   assert.match(newchat, /aria-pressed=\{preset\.default === true\}/)
 })
 
-test('deleting is a hover control that asks once, through row-confirm', () => {
-  assert.match(newchat, /import \{ armRow, clearRow, rowIsArmed \} from '\.\/row-confirm\.js'/)
-  assert.match(newchat, /rowIsArmed\(armedPreset, preset\.id\)/)
-  assert.match(newchat, /armed \? deletePreset\(preset\.id\) : setArmedPreset\(\(curr\) => armRow\(curr, preset\.id\)\)/)
-  assert.match(newchat, /\{armed \? 'Delete\?' : <TrashSimple\b/)
+test('each preset opens a named action menu for default, rename and delete', () => {
+  assert.match(newchat, /import ContextMenu from '\.\/ContextMenu\.jsx'/)
+  assert.match(newchat, /className="nc-preset-menu"/)
+  assert.match(newchat, /aria-haspopup="menu"/)
+  assert.match(newchat, /label: preset\.default \? 'Stop using as default for new chats' : 'Make default for new chats'/)
+  assert.match(newchat, /label: 'Rename setup'/)
+  assert.match(newchat, /label: 'Delete setup'/)
+  assert.match(newchat, /danger: true,\s*onSelect: \(\) => deletePreset\(preset\.id\)/)
+  assert.doesNotMatch(newchat, /nc-preset-star|nc-preset-x|Press again to delete this setup/)
 })
 
 test('a preset that cannot be honoured applies what it can, and says nothing about it', () => {

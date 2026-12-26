@@ -639,10 +639,12 @@
   color: var(--text-1);
 }
 
-/* The default setup is the one new chats open on, so its star says so at rest
-   rather than waiting to be hovered for. */
-.nc-preset.on + .nc-preset-star {
-  opacity: 1;
+/* The default setup is the one new chats open on. A small non-interactive
+   mark says so at rest; its meaning is in the tooltip and the setup menu. */
+.nc-preset-default {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   color: var(--text-2);
 }
 
@@ -684,24 +686,21 @@
   cursor: text;
 }
 
-/* Delete and default controls: hidden until the chip is reached for, by
-   pointer or by keyboard, so the row never shows a row of crosses. Their
-   footprint is held either way, so the chip does not change width on hover. */
-.nc-preset-hover {
+/* One action menu per chip: hidden at rest so the row is just setups, and
+   its footprint is held so the chip does not change width on hover. */
+.nc-preset-menu {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: none;
   color: var(--text-3);
-  font: inherit;
-  font-size: 11px;
   cursor: pointer;
   opacity: 0;
   transition:
@@ -710,20 +709,22 @@
     background 120ms ease;
 }
 
-.nc-preset-wrap:hover .nc-preset-hover,
-.nc-preset-wrap:focus-within .nc-preset-hover,
-.nc-preset-hover:focus-visible {
+.nc-preset-wrap:hover .nc-preset-menu,
+.nc-preset-wrap:focus-within .nc-preset-menu,
+.nc-preset-menu[aria-expanded='true'],
+.nc-preset-menu:focus-visible {
   opacity: 1;
 }
 
-.nc-preset-hover:hover {
+.nc-preset-menu:hover,
+.nc-preset-menu[aria-expanded='true'] {
   background: rgb(var(--ink-rgb) / 9%);
   color: var(--text-1);
 }
 
-/* The armed delete asks once: the word is the second, deliberate press. */
-.nc-preset-x.armed {
-  color: var(--accent);
+.nc-preset-menu:focus-visible {
+  outline: 1px solid rgb(var(--ink-rgb) / 22%);
+  outline-offset: 1px;
 }
 
 .nc-preset-note {
@@ -1132,7 +1133,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   min-height: 44px;
 }
 
-.is-phone .nc-preset-hover {
+.is-phone .nc-preset-menu {
   width: 44px;
   height: 44px;
   opacity: 1;
