@@ -1,6 +1,6 @@
 // Plugins, in three tabs. Discover: every plugin the marketplaces offer.
-// Installed: the six harnesses RMA drives, built in, and the
-// plugins the user installed - each with its runtime and the powers it
+// Installed: the six harnesses RMA drives, built in, the plugins that ship
+// with RMA, and the ones the user installed - each with its runtime and the powers it
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.
 
@@ -13,6 +13,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
+import BuiltInPluginRow from './BuiltInPluginRow.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import { UpdateBadge } from './PluginUpdates.jsx'
 import { blockedUpdateNote, needsNewerApp, plainInstallError, updateOffered } from './plugin-updates.js'
@@ -287,12 +288,13 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(null)
   const builtin = plugins?.builtin ?? []
-  const installed = plugins?.installed ?? []
+  const added = plugins?.installed ?? []
+  const installed = [...(pluginHost?.builtIns ?? []), ...added]
   const shown = searchInstalled(installed, query)
   const filtering = query.trim().length > 0
   const entries = new Map((catalog?.entries ?? []).map((e) => [e.id, e]))
   const known = new Set((marketplaces ?? []).map((m) => m.name))
-  const clashing = clashes(installed)
+  const clashing = clashes(added)
   // Waiting for this computer's review: a project's repo plugins (new, or
   // changed since they were approved) and the account's Global plugins
   // that are not here yet. Nothing in either list runs until reviewed.
@@ -436,6 +438,17 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
       )}
       <div className="pg-installed-list">
         {shown.map((p) => {
+          if (p.Icon) {
+            return (
+              <BuiltInPluginRow
+                key={p.id}
+                plugin={p}
+                open={expanded === p.id}
+                onOpen={() => setExpanded(expanded === p.id ? null : p.id)}
+                onSettings={(section) => pluginHost.openSettings(null, section)}
+              />
+            )
+          }
           const entry = entries.get(p.id)
           const orphaned = p.marketplace !== 'local' && !known.has(p.marketplace)
           const author = p.author ?? entry?.author

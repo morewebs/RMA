@@ -40,6 +40,7 @@ import { answerCall, composerGrants, dropGrants, forgetComposer, grantClick, mak
 import { needsVoiceServer } from './models/voice.js'
 import Toasts from './Toasts.jsx'
 import { toastStore } from './toasts.js'
+import { BuiltInBackgrounds, builtInPlugins, useBuiltInSwitches } from './features/built-in-host.jsx'
 import './plugin-ui.css'
 
 const PluginContext = createContext(null)
@@ -119,6 +120,10 @@ export function PluginProvider({ children }) {
   )
 
   const installed = plugins?.installed ?? null
+  // The plugins that ship with RMA (src/features/<id>/plugin.js): no daemon
+  // lists them, and they run in the console itself.
+  const switches = useBuiltInSwitches()
+  const builtIns = useMemo(() => builtInPlugins(switches), [switches])
 
   // Each installed plugin: its record, what it contributes (from the
   // record), its name as people read it. Only a JavaScript or process
@@ -458,7 +463,7 @@ export function PluginProvider({ children }) {
     navRef.current = nav
   }, [])
 
-  const openSettings = useCallback((pluginId) => navRef.current.openSettings?.(pluginId), [])
+  const openSettings = useCallback((pluginId, section) => navRef.current.openSettings?.(pluginId, section), [])
 
   const viewInfo = useCallback(
     (key) => {
@@ -498,6 +503,7 @@ export function PluginProvider({ children }) {
       viewsFor,
       inputsFor,
       settingsPlugins,
+      builtIns,
       registerFrame,
       registerComposer,
       clickInput,
@@ -510,7 +516,7 @@ export function PluginProvider({ children }) {
       loadSettings,
       saveSettings,
     }),
-    [frameSrc, records, views, inputs, viewsFor, inputsFor, settingsPlugins, registerFrame, registerComposer, clickInput, inputState, setNavigation, openSettings, viewInfo, noteOpened, openedFor, loadSettings, saveSettings],
+    [frameSrc, records, views, inputs, viewsFor, inputsFor, settingsPlugins, builtIns, registerFrame, registerComposer, clickInput, inputState, setNavigation, openSettings, viewInfo, noteOpened, openedFor, loadSettings, saveSettings],
   )
 
   return (
@@ -530,6 +536,7 @@ export function PluginProvider({ children }) {
           />
         ))}
       </div>
+      {!outer && <BuiltInBackgrounds />}
       {!outer && <Toasts />}
     </PluginContext.Provider>
   )
