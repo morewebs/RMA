@@ -46,6 +46,7 @@ test('a stored pin remains resettable when live activity independently reaches t
   assert.equal(card.overridden, true)
 })
 
+// A chat of a computer that is off has nothing to answer here, so it is not on the board.
 test('examples without actionable attention do not become approvals from status alone', () => {
   const cards = buildBoardCards({
     sessions: [
@@ -62,7 +63,7 @@ test('examples without actionable attention do not become approvals from status 
     devices: [{ id: 'away', online: false }],
   })
   assert.deepEqual(cards.map(card => [card.id, card.stage, boardActivity(card)]), [
-    ['nonblocking', 'in_progress', null], ['offline', 'in_progress', null], ['archived', 'settled', null],
+    ['nonblocking', 'in_progress', null], ['archived', 'settled', null],
   ])
 })
 

@@ -200,7 +200,7 @@ export function saveBoardState(state, storage = defaultStorage()) {
  * Derive a chat's Kanban stage from its real state:
  * - archived -> `settled`
  * - pending decision or waiting status (while online) -> `review`
- * - starting / working (`running`) -> `in_progress`
+ * - starting / working (`running`), or waiting with nothing to answer -> `in_progress`
  * - failed turn, or a reply nobody has read -> `review`
  * - at rest -> `review` when it is on the board (`onBoard`: its task is, or
  *   the board has shown it), else null: a chat nobody put here is not work
@@ -209,7 +209,9 @@ export function deriveChatStage(row, { archived = false, unread = false, waiting
   if (archived || row?.archived === true) return 'settled'
   const status = canonical(row?.liveStatus ?? row?.polledStatus ?? row?.status)
   if (!row?.offline && (waiting ?? (row?.pendingDecision === true || isWaiting(status)))) return 'review'
-  if (isBusy(status)) return 'in_progress'
+  // Waiting with nothing to answer is a turn that goes on: the answer was just
+  // given, or the question does not hold the App up.
+  if (isBusy(status) || (!row?.offline && isWaiting(status))) return 'in_progress'
   if (status === 'failed') return 'review'
   if (unread || onBoard) return 'review'
   return null
