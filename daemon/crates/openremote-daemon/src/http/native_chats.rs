@@ -94,7 +94,7 @@ async fn search(State(app): State<Arc<App>>, Query(query): Query<SearchQuery>) -
             .iter()
             .map(|log| Place {
                 id: log.id().to_owned(),
-                log: Source::Outside(log.clone()),
+                log: Source::Outside(Box::new(log.clone())),
                 head: log.size(),
                 rewinds: log.began(),
             })

@@ -498,7 +498,7 @@ fn found(
         .iter()
         .map(|log| Place {
             id: log.id().to_owned(),
-            log: From::Outside(log.clone()),
+            log: From::Outside(Box::new(log.clone())),
             head: log.size(),
             rewinds: log.began(),
         })

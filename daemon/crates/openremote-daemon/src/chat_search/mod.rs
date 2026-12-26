@@ -67,7 +67,7 @@ pub enum Source {
     /// RMA's own events.
     Events(PathBuf),
     /// Another App's log.
-    Outside(native_chats::Log),
+    Outside(Box<native_chats::Log>),
 }
 
 struct Chat {
