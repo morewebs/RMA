@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import {
-  CalendarDots, ClockCounterClockwise, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
+  CalendarDots, ClockCounterClockwise, Desktop, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
 } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
@@ -15,19 +15,28 @@ const ICONS = {
   automations: CalendarDots,
   skills: PuzzlePiece,
   browser: Globe,
+  machines: Desktop,
   ...FEATURE_ICONS,
+}
+
+/** A destination's icon, for the menu behind More. */
+export function ToolIcon({ id }) {
+  const Icon = ICONS[id] ?? PuzzlePiece
+  return <Icon size={14} />
 }
 
 export default function SidebarTools({
   active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, web = false, children,
+  label = 'Workspace tools', more = [], moreOpen = false, onMore = null,
 }) {
   if (paired) return children
   const current = active === 'plugins' ? 'skills' : active
   const browser = isMobile ? 'browser' : 'browser pane'
   const visible = tools.filter(id => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }))
-  if (!visible.length) return null
+  const hidden = onMore ? more.flatMap(({ items }) => items.map(({ id }) => id)) : []
+  if (!visible.length && !hidden.length) return null
   return (
-    <div className="sb-tools" role="group" aria-label="Workspace tools">
+    <div className="sb-tools" role="group" aria-label={label}>
       {visible.map(id => {
         if (id === 'machines') return <Fragment key={id}>{children}</Fragment>
         const Icon = ICONS[id]
@@ -45,6 +54,16 @@ export default function SidebarTools({
           </button>
         )
       })}
+      {/* The way to everything without a row here. A place that is open but has
+          no row of its own is shown as being in here, and so is news. */}
+      {hidden.length > 0 && (
+        <button type="button" className={`side-tile sb-tool-tile${hidden.includes(current) ? ' on' : ''}`}
+          aria-haspopup="menu" aria-expanded={moreOpen} onClick={onMore}>
+          <DotsThree size={18} weight="bold" aria-hidden="true" />
+          More
+          {hidden.includes('skills') && <UpdateBadge />}
+        </button>
+      )}
     </div>
   )
 }

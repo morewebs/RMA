@@ -668,6 +668,10 @@ try {
       const [start, search] = ['.sb-start .side-tile', '.sb-search-launch'].map(s => document.querySelector(s).getBoundingClientRect())
       return start.top === search.top && start.right < search.left
     })()`), true, 'Search shares the row of New chat')
+    assert.equal(await evalPage(`(() => {
+      const [start, bots, next] = ['.sb-start', '.sb-actions .sb-tool-tile', '.sb-list .sb-tool-tile'].map(s => document.querySelector(s).getBoundingClientRect().top)
+      return bots - start === 31 && next - bots === 31
+    })()`), true, 'Bots stays with New chat, and the tools that scroll follow at the same step')
     await openSearch()
     await shot('desktop')
     await key('Escape', 'Escape', 27)

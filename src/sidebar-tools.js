@@ -46,6 +46,42 @@ export function sidebarShortcuts(value) {
   return [...new Set(value.filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
 }
 
+// Bots stays beside New chat while the other tools scroll away with the list.
+const FIXED = new Set(['bots'])
+
+/** The tools above the list, and those that scroll with it, each in the order chosen. */
+export function splitShortcuts(tools) {
+  return { fixed: tools.filter(id => FIXED.has(id)), scrolling: tools.filter(id => !FIXED.has(id)) }
+}
+
+// Where the shortcuts that belong to no search group stand in More.
+const MORE = {
+  Work: { before: ['bots'], after: ['browser'] },
+  Setup: { before: [], after: ['machines'] },
+}
+
+/**
+ * What More offers: every destination without a row of its own (`shown`), in
+ * the groups search uses. `pins` marks one the sidebar can keep, which is one
+ * not chosen already (`tools`): Machines is chosen in Local too, and has a row
+ * only in Cloud. Plugins shares the row of Skills. `offered` says whether this
+ * console can open one at all.
+ */
+export function moreTools({ shown = [], tools = [], offered = () => true } = {}) {
+  return SIDEBAR_TOOL_GROUPS.map(({ label, items }) => {
+    const place = MORE[label] ?? { before: [], after: [] }
+    const names = Object.fromEntries(items.map(item => [item.id, item.label]))
+    return {
+      label,
+      items: [...new Set([...place.before, ...items.map(({ id }) => id), ...place.after])]
+        .filter(id => id !== 'plugins' && !shown.includes(id) && offered(id))
+        .map(id => ({
+          id, label: SHORTCUTS[id] ?? names[id], pins: Object.hasOwn(SHORTCUTS, id) && !tools.includes(id),
+        })),
+    }
+  }).filter(({ items }) => items.length > 0)
+}
+
 // The web console routes only the feature views whose manifest says `web`,
 // so it never offers or draws a tile for one it could not open.
 export function shortcutShown(id, { web = false } = {}) {

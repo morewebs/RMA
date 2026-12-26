@@ -466,7 +466,7 @@
    mark, each with its own row and mark. */
 .chat-team {
   margin-left: 15px;
-  padding: 2px 0 0 2px;
+  padding: var(--sb-row-gap) 0 0 2px;
   border-left: 1px solid var(--line);
 }
 

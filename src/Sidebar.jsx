@@ -37,7 +37,10 @@ import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
 import NeedsYouDock from './NeedsYouDock.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
-import SidebarTools from './SidebarTools.jsx'
+import SidebarTools, { ToolIcon } from './SidebarTools.jsx'
+import { moreTools, shortcutShown, splitShortcuts } from './sidebar-tools.js'
+import { savePrefs } from './settings.js'
+import { useCutTitle } from './useCutTitle.jsx'
 import { visibleToolsForMode } from './integration-mode.js'
 import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
@@ -163,6 +166,7 @@ export default function Sidebar({
   onReveal,
   searchMode = 'palette',
   tools,
+  onToolsChange = null,
   onOpenSearch,
   // The browser's pane: the tile in this column asks for it, and the shell owns
   // whether it is open (the pane sits beside the chat, not inside it).
@@ -290,6 +294,7 @@ export default function Sidebar({
   // and the panes that remove plugins cannot drift apart.
   const [armed, setArmed] = useState(null)
   const [menu, setMenu] = useState(null)
+  const cutTitle = useCutTitle()
   // The chat whose move is being picked for, and where the picker opens: the
   // row menu is gone by then, so its press position is the anchor.
   const [moving, setMoving] = useState(null)
@@ -1645,11 +1650,45 @@ export default function Sidebar({
       })}
     </div>
   )
+  // Bots stays above the list; the other tools scroll away with it.
+  const usable = visibleToolsForMode(tools, capabilities)
+  const { fixed, scrolling } = splitShortcuts(usable)
+  const more = moreTools({
+    shown: usable.filter((id) => id !== 'machines' || mode === 'cloud'),
+    tools: tools ?? [],
+    offered: (id) => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0,
+  })
+  const keepTool = (id) => {
+    const next = [...(tools ?? []), id]
+    if (savePrefs({ sidebar_tools: next })) onToolsChange(next)
+    else setCopyNote('Could not save the sidebar on this device.')
+  }
+  const openTool = (id) => {
+    if (id === 'browser') return onBrowser()
+    // Machines is a page of Cloud.
+    if (id === 'machines' && mode !== 'cloud') onMode?.('cloud')
+    return onSelect(id)
+  }
+  const openMore = (e) => {
+    if (menu?.more) return setMenu(null)
+    const pinnable = more.flatMap(({ items }) => items.filter((item) => item.pins))
+    return setMenu({ more: true, anchor: e.currentTarget, align: 'left', label: 'More tools', items: [
+      ...more.flatMap(({ label, items }) => [
+        { header: label },
+        ...items.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => openTool(item.id) })),
+      ]),
+      ...(onToolsChange && pinnable.length > 0 ? [{ divider: true }, {
+        label: 'Pin to sidebar',
+        icon: <PushPin size={14} />,
+        submenu: pinnable.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => keepTool(item.id) })),
+      }] : []),
+    ] })
+  }
   if (botSlot) {
     return <aside className={`sidebar${open ? '' : ' collapsed'}`} aria-label="Bots" inert={!open} ref={botSlot} />
   }
   return (
-    <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open}>
+    <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open} {...cutTitle.events}>
       <div className="sb-actions">
         {modeSwitch}
         {cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
@@ -1702,6 +1741,7 @@ export default function Sidebar({
             <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={14} aria-hidden="true" /></button>
           </div>
         )}
+        <SidebarTools active={navigationHighlight} onSelect={onSelect} tools={fixed} label="Bots" paired={paired} web={web} />
       </div>
 
       {/* Not inside the list: the row that went is gone from whichever group
@@ -1736,9 +1776,12 @@ export default function Sidebar({
       <div className="attention-a11y" role="status">
         {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
       </div>
-      <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
+      <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}
+        // The edge under the rows above is drawn only while something is beneath it.
+        onScroll={({ currentTarget }) => currentTarget.parentElement.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0)}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
-          tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
+          tools={scrolling} more={more} moreOpen={menu?.more === true} onMore={openMore}
+          onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
           {machineShortcut ?? <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
             <div className="machines-clip">
               <button type="button"
@@ -2098,10 +2141,11 @@ export default function Sidebar({
         devices={devices}
         onSelect={onSelect}
       />
+      {cutTitle.tip}
       {menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
-        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} items={menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign={menu.align} items={menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined} onClose={() => setMenu(null)} />
       )}
       {moving && (
         // The project picker the app already has, opened where the row's menu

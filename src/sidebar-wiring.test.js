@@ -263,6 +263,30 @@ test('section buttons are always there, and those of one project wait for the po
   assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
 })
 
+test('New chat and Bots stay while the other tools scroll away under a clean edge', () => {
+  const above = source.slice(source.indexOf('<div className="sb-actions">'), source.indexOf('<div className="sb-notes">'))
+  assert.match(above, /<SidebarTools [^>]*tools=\{fixed\}/)
+  const list = source.slice(source.indexOf('<nav className="sb-list"'))
+  assert.match(list, /<SidebarTools [^>]*[\s\S]{0,80}tools=\{scrolling\} more=\{more\}/)
+  // Drawn over the rows' last pixel, so it moves nothing when scrolling starts.
+  assert.match(source, /toggleAttribute\('data-scrolled', currentTarget\.scrollTop > 0\)/)
+  assert.match(css, /\.sb-actions::after \{[^}]*position: absolute;[^}]*opacity: 0;/)
+  assert.match(css, /\.sidebar\[data-scrolled\] > \.sb-actions::after \{\s*opacity: 1;/)
+})
+
+test('rows sit 31px apart with a mouse, and farther apart under a finger', () => {
+  assert.match(css, /\.sidebar \{[^}]*--sb-row-height: 30px;\s*--sb-row-gap: 1px;/)
+  assert.match(css, /@media \(hover: none\) \{\s*\.sidebar \{\s*--sb-row-height: 32px;\s*--sb-row-gap: 2px;/)
+  assert.match(css, /\.app-frame\.is-mobile \.sidebar \{\s*--sb-row-height: 46px;\s*--sb-row-gap: 2px;/)
+})
+
+test('the keyboard shows a cut-off name in full, as the tooltip does for the pointer', () => {
+  assert.match(source, /\{\.\.\.cutTitle\.events\}/)
+  const hook = readFileSync(new URL('./useCutTitle.jsx', import.meta.url), 'utf8')
+  assert.match(hook, /row\.matches\(':focus-visible'\)/)
+  assert.match(hook, /name\.scrollWidth/)
+})
+
 test('the menu sorts projects and chats in two labelled groups, and a drag makes one list Manual', () => {
   const menu = source.slice(source.indexOf('const organizationItems = () => ['), source.indexOf("label: 'Collapse all projects'"))
   assert.ok(menu.indexOf("{ header: 'Sort projects' }") < menu.indexOf("{ header: 'Sort chats' }"))

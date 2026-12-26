@@ -76,7 +76,9 @@
 }
 
 .sidebar {
+  /* One row is 31px below the last: 30 and a hairline between. */
   --sb-row-height: 30px;
+  --sb-row-gap: 1px;
   --sb-row-radius: var(--radius-control);
   --sb-action-size: 24px;
   --sb-action-icon-size: 16px;
@@ -129,7 +131,34 @@
 }
 
 .sb-actions {
+  position: relative;
+  z-index: 1;
   padding: var(--space-2) var(--rail-inset) 0;
+}
+
+.sb-actions > :is(.search, .sb-tools) {
+  margin-top: var(--sb-row-gap);
+}
+
+/* These rows stay while the list passes beneath them. Their edge lies over the
+   last pixel, so it comes and goes without moving anything. */
+.sb-actions::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: var(--line);
+  opacity: 0;
+  content: '';
+}
+
+.sidebar[data-scrolled] > .sb-actions::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .sb-actions::after {
+    transition: opacity var(--motion-feedback) var(--motion-out);
+  }
 }
 
 .mode-switch {
@@ -189,7 +218,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: var(--sb-list-row-height, var(--sb-row-height));
+  height: var(--sb-row-height);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--sb-row-radius);
@@ -225,11 +254,15 @@
 .machines-reveal {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    margin-top 0.22s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* With no row there is no gap before it either. */
 .machines-reveal.closed {
   grid-template-rows: 0fr;
+  margin-top: calc(-1 * var(--sb-row-gap));
 }
 
 .machines-reveal > * {
@@ -279,7 +312,7 @@
   flex: none;
   place-items: center;
   width: 32px;
-  height: var(--sb-list-row-height, var(--sb-row-height));
+  height: var(--sb-row-height);
   padding: 0;
   border: 0;
   border-radius: var(--sb-row-radius);
@@ -336,7 +369,7 @@
   scrollbar-gutter: stable;
   /* The scrollbar's 8px are part of the inset, so a row here ends where the
      rows above and below the list do. */
-  padding: 0 calc(var(--rail-inset) - 8px) var(--space-2) var(--rail-inset);
+  padding: var(--sb-row-gap) calc(var(--rail-inset) - 8px) var(--space-2) var(--rail-inset);
 }
 
 /* What the dock takes from the list's end is there before it comes, so a list
@@ -351,17 +384,20 @@
 .sidebar > .sb-needs { order: 3; }
 .sidebar > .sb-foot { order: 4; }
 
-html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
-  --sb-list-row-height: 32px;
+/* A row fills the list, which clips what is outside it. */
+.sb-list :is(.sb-tool-tile, .sb-plugin-row, .chat-row, .project-head, .sb-more):focus-visible {
+  outline-offset: -2px;
 }
 
-/* Every list, and a lead's workers in it: rows 2px apart. */
+/* Every list, and a lead's workers in it. */
+.sb-tools,
+.sb-plugins,
 .sb-rows,
 .project-chat-list,
 .chat-team {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sb-row-gap);
 }
 
 .sb-rows:empty {
@@ -430,6 +466,26 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The whole of a cut-off name, beside the row the keyboard is on. */
+.sb-cut-title {
+  position: fixed;
+  z-index: 118;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 5px 9px;
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--radius-control);
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
+  color: var(--text-1);
+  font: 500 var(--type-ui)/1.4 var(--font-sans);
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+.sb-cut-title.is-beside {
+  translate: 0 -50%;
 }
 
 /* How many chats a folded project holds. */
@@ -664,11 +720,11 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 .project {
   position: relative;
-  --sb-project-height: var(--sb-list-row-height, var(--sb-row-height));
+  --sb-project-height: var(--sb-row-height);
 }
 
 .project + .project {
-  margin-top: 2px;
+  margin-top: var(--sb-row-gap);
 }
 
 .project-head[draggable='true'] {
@@ -680,7 +736,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 }
 
 .project-chat-list {
-  padding: 2px 0 0 var(--space-2);
+  padding: var(--sb-row-gap) 0 0 var(--space-2);
 }
 
 /* Chat rows inside a project have their own actions. Only the heading
@@ -721,6 +777,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 @media (hover: none) {
   .sidebar {
     --sb-row-height: 32px;
+    --sb-row-gap: 2px;
     --sb-action-size: 32px;
     --sb-action-icon-size: 20px;
     --sb-action-inset: 2px;
@@ -820,7 +877,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   gap: 8px;
   align-items: center;
   width: 100%;
-  min-height: var(--sb-list-row-height, var(--sb-row-height));
+  min-height: var(--sb-row-height);
   padding: 0 8px;
   border: 0;
   border-radius: var(--sb-row-radius);
@@ -830,9 +887,9 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   cursor: pointer;
 }
 
-/* Compact density keeps the shorter rows without shrinking their text. */
-html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
-  min-height: max(var(--sb-action-size), 26px);
+/* Compact density shortens every row without shrinking its text. */
+html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
+  --sb-row-height: max(var(--sb-action-size), 26px);
 }
 
 /* Only the open chat has a fill. An unread one has a brighter name, and a dot
@@ -1702,6 +1759,7 @@ button.chat-more {
 /* Phone touch sizes are independent of desktop list spacing. */
 .app-frame.is-mobile .sidebar {
   --sb-row-height: 46px;
+  --sb-row-gap: 2px;
   --sb-row-radius: 12px;
   --sb-action-size: 40px;
   --sb-action-icon-size: 20px;

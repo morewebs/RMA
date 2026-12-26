@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { featureViews } from '../vite.features.js'
-import { SIDEBAR_TOOL_GROUPS, isSidebarTool, moveSidebarShortcut } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, splitShortcuts } from './sidebar-tools.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
   const [work, setup] = SIDEBAR_TOOL_GROUPS
@@ -26,6 +26,28 @@ test('moving a shortcut across several positions preserves hidden and disabled r
   assert.equal(moveSidebarShortcut(order, movable, 'board', 'feed'), order)
 })
 
+test('Bots stays above the list and the other tools scroll, each in the order chosen', () => {
+  assert.deepEqual(splitShortcuts(DEFAULT_SHORTCUTS), { fixed: ['bots'], scrolling: ['board', 'skills', 'machines'] })
+  assert.deepEqual(splitShortcuts(['machines', 'board']), { fixed: [], scrolling: ['machines', 'board'] }, 'Bots taken out stays out')
+})
+
+test('More holds every destination without a row, once, in the groups search uses', () => {
+  const ids = (options) => moreTools(options).map(({ label, items }) => [label, items.map(({ id }) => id)])
+  const places = Object.keys(SHORTCUTS)
+  const all = ids({})
+  assert.deepEqual(all.map(([label]) => label), ['Work', 'Setup'])
+  const listed = all.flatMap(([, items]) => items)
+  assert.equal(new Set(listed).size, listed.length)
+  for (const id of places) assert.ok(listed.includes(id), `${id} can be reached`)
+  assert.ok(!listed.includes('plugins'), 'Skills & Plugins is one row')
+  for (const id of places) assert.ok(!ids({ shown: [id] }).flatMap(([, items]) => items).includes(id), `${id} is not listed twice`)
+  assert.deepEqual(moreTools({ shown: listed }), [], 'with nothing left there is no menu')
+  assert.ok(!ids({ offered: (id) => id !== 'browser' }).flatMap(([, items]) => items).includes('browser'))
+  const setup = moreTools({ shown: ['skills'], tools: DEFAULT_SHORTCUTS }).find(({ label }) => label === 'Setup').items
+  assert.equal(setup.find(({ id }) => id === 'machines').pins, false, 'chosen already, and shown in Cloud')
+  assert.equal(setup.find(({ id }) => id === 'automations').pins, true)
+})
+
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {
   // The feature views plugin serves the glyphs SidebarTools reads beside its own.
   const vite = await createServer({ configFile: false, plugins: [featureViews()], server: { middlewareMode: true, hmr: false, watch: null },
@@ -42,5 +64,9 @@ test('sidebar combines skills and plugins and respects customized shortcuts', as
   assert.match(custom, /aria-pressed="true"/)
   assert.doesNotMatch(custom, /Skills|Bots|Board/)
   assert.equal(renderToStaticMarkup(createElement(Tools, { tools: [] })), '')
+  const more = (props) => renderToStaticMarkup(createElement(Tools, { tools: ['board'], more: moreTools({ shown: ['board'] }), onMore() {}, ...props }))
+  assert.match(more({}), /class="side-tile sb-tool-tile" aria-haspopup="menu" aria-expanded="false">.*More/)
+  assert.match(more({ active: 'automations' }), /class="side-tile sb-tool-tile on" aria-haspopup="menu"/, 'an open place without a row is in More')
+  assert.doesNotMatch(more({ more: [] }), /More/)
   assert.doesNotMatch(renderToStaticMarkup(createElement(Tools, { paired: true })), /Board|Plugins/)
 })

@@ -1890,6 +1890,7 @@ function Shell() {
       onReveal={() => setSidebarOpen(true)}
       searchMode={sidebarSearchMode}
       tools={sidebarTools}
+      onToolsChange={setSidebarTools}
       onOpenSearch={openSearch}
       onBrowser={canBrowse ? toggleBrowser : null}
       browserOpen={browserOpen}
