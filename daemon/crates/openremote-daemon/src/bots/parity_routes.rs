@@ -1510,6 +1510,9 @@ struct SetupChiefBody {
     cadence: CheckInCadence,
     #[serde(default)]
     coverage: BTreeMap<String, CoverageMode>,
+    /// False keeps the rest and stops the sweeps.
+    #[serde(default = "default_true_val")]
+    enabled: bool,
 }
 
 fn default_chief_cadence() -> CheckInCadence {
@@ -1520,9 +1523,12 @@ async fn setup_chief_of_staff(
     State(state): State<BotsState>,
     Json(body): Json<SetupChiefBody>,
 ) -> ApiResult<Json<Value>> {
-    let config = state
+    let mut config = state
         .routines
         .setup_chief_of_staff(body.cadence, body.coverage)?;
+    if !body.enabled {
+        config = state.routines.stop_chief_of_staff()?;
+    }
     Ok(Json(json!({ "chief_of_staff": config })))
 }
 
@@ -3293,6 +3299,20 @@ mod tests {
         let (st, sweep) = req_json(&app, Method::POST, "/chief-of-staff/sweep", None).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(sweep["swept_bot_ids"], json!(["ops"]));
+        let (st, off) = req_json(
+            &app,
+            Method::POST,
+            "/chief-of-staff/set-up",
+            Some(json!({
+                "cadence": "every_4_hours",
+                "coverage": { "ops": "report_to_chief" },
+                "enabled": false
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(off["chief_of_staff"]["enabled"], false);
+        assert_eq!(off["chief_of_staff"]["coverage"]["ops"], "report_to_chief");
 
         // Memories, Sources, Cross-Assistant Import.
         let (st, prompt) = req_json(&app, Method::GET, "/memory-imports/prompt", None).await;

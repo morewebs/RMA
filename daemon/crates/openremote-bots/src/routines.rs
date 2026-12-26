@@ -2042,6 +2042,16 @@ impl RoutinesStore {
         Ok(out)
     }
 
+    /// Stops the sweeps and keeps everything that was set up for them.
+    pub fn stop_chief_of_staff(&self) -> Result<ChiefOfStaffConfig, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        state.chief_of_staff.enabled = false;
+        let out = state.chief_of_staff.clone();
+        self.save(&state)?;
+        Ok(out)
+    }
+
     pub fn update_chief_instructions(
         &self,
         instructions: &str,
