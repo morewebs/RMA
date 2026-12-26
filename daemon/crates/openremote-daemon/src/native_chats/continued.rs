@@ -492,7 +492,7 @@ impl NativeChats {
                 || openremote_claude::conversations::folder_key(cwd).eq_ignore_ascii_case(folder)
         };
         let mut workspace = entry.cwd.clone().filter(|cwd| files_here(cwd));
-        read.to_the_end(&keep, |value| {
+        read.read_to_end_of_log(&keep, |value| {
             if workspace.is_none() {
                 workspace = value["cwd"]
                     .as_str()
@@ -559,7 +559,7 @@ impl NativeChats {
             .ok()?;
         let mut read = Reading::new(app, &mut file, link.offset, session.next_turn).ok()?;
         read.sent_here = said.iter().map(|text| text.trim().to_owned()).collect();
-        read.to_the_end(&keep, |value| value["entrypoint"] != "openremote-rs")
+        read.read_to_end_of_log(&keep, |value| value["entrypoint"] != "openremote-rs")
             .ok()?;
         let (events, next_turn, offset) = read.finish();
         Some(CaughtUp {
@@ -627,7 +627,7 @@ impl<'a> Reading<'a> {
         })
     }
 
-    fn to_the_end(
+    fn read_to_end_of_log(
         &mut self,
         keep: &impl Fn(&str, &'static str, &[u8]) -> std::io::Result<()>,
         mut wanted: impl FnMut(&serde_json::Value) -> bool,

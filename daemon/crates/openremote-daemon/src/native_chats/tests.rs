@@ -331,7 +331,10 @@ fn no_pictures(_: &str, _: &'static str, _: &[u8]) -> std::io::Result<()> {
 }
 
 /// A stopped RMA chat that goes on with this conversation.
-fn chat_on(id: openremote_core::SessionId, read: &continued::Continued) -> openremote_core::Session {
+fn chat_on(
+    id: openremote_core::SessionId,
+    read: &continued::Continued,
+) -> openremote_core::Session {
     serde_json::from_value(serde_json::json!({
         "id": id, "harness": read.app, "status": "stopped", "created_at": 1, "updated_at": 1,
         "harness_session_ref": read.native_id, "next_turn": read.next_turn,
@@ -424,7 +427,9 @@ fn turns_added_in_the_original_app_come_in_once_and_rmas_own_never() {
     fs::write(&path, format!("{meta}\n{}", turn("Start"))).unwrap();
     let source = Source::new(AppKind::Codex, home.path().to_path_buf(), None);
     let mirror = NativeChats::open(data.path(), vec![source.clone()]);
-    mirror.configure(std::slice::from_ref(&source.id), true).unwrap();
+    mirror
+        .configure(std::slice::from_ref(&source.id), true)
+        .unwrap();
     mirror.refresh(None);
     let row = mirror
         .snapshot(&CatalogQuery::default())

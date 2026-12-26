@@ -34,6 +34,9 @@ const MAX_HISTORY_LINE: usize = 32 * 1024 * 1024;
 const SETTINGS_LINES: usize = 400;
 const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
 
+/// A compressed log's path, its revision, and its unpacked bytes.
+type UnpackedLog = (PathBuf, String, Arc<[u8]>);
+
 pub(crate) struct NativeChats {
     config_path: PathBuf,
     sources: BTreeMap<String, Source>,
@@ -45,7 +48,7 @@ pub(crate) struct NativeChats {
     links_path: PathBuf,
     links: Mutex<continued::Links>,
     /// The compressed log read last, unpacked: its next page is likely next.
-    unpacked: Mutex<Option<(PathBuf, String, Arc<[u8]>)>>,
+    unpacked: Mutex<Option<UnpackedLog>>,
 }
 
 #[derive(Default)]

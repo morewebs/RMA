@@ -3987,7 +3987,7 @@ fn search_everything(app: &App, chats: &[SearchedChat], query: &UnifiedSearchQue
                 || named(&b.id)
                 || named(&b.name)
                 || named(&b.handle)
-                || b.title.as_deref().is_some_and(&named)
+                || b.title.as_deref().is_some_and(named)
         })
         .collect();
     bots.truncate(limit);
@@ -4010,7 +4010,7 @@ fn search_everything(app: &App, chats: &[SearchedChat], query: &UnifiedSearchQue
             let s = &chat.session;
             let (matched_in, snippet) = if needle.is_empty() {
                 ("recent", None)
-            } else if s.title.as_deref().is_some_and(&named) {
+            } else if s.title.as_deref().is_some_and(named) {
                 ("title", s.title.clone())
             } else {
                 ("message", Some(said.remove(&at)?))
