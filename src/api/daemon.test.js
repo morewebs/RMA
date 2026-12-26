@@ -351,6 +351,23 @@ test('a stream that is never answered closes, and says why', async () => {
   assert.equal(workspace, true)
 })
 
+test('a stream that is refused lets its connection go, and says why', async () => {
+  const signals = []
+  const refuse = async (_url, init) => {
+    signals.push(init.signal)
+    return new Response('no', { status: 404 })
+  }
+  const api = new DaemonApi('http://daemon', 'token', '', refuse)
+  const chat = await within(new Promise((resolve) => {
+    api.events('s1', { after: null, onEvent: () => {}, onClose: (_cursor, err) => resolve(err?.status) })
+  }), 1000, null)
+  const workspace = await within(new Promise((resolve) => {
+    api.workspaceStream({ onClose: (err) => resolve(err?.status) })
+  }), 1000, null)
+  assert.deepEqual([chat, workspace], [404, 404])
+  assert.deepEqual(signals.map((signal) => signal.aborted), [true, true])
+})
+
 test('stopping a stream on purpose still closes it quietly', async () => {
   // The other half of the same catch: the handle's own stop is an abort too,
   // and the caller that asked for it must not hear a close and re-dial.

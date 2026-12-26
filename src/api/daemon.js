@@ -1799,6 +1799,8 @@ export class DaemonApi {
           // dead connection, or a deleted chat retries forever.
           const error = new Error(`SSE HTTP ${response.status}`)
           error.status = response.status
+          // The answer's body is never read, so its connection is let go here.
+          controller.abort()
           throw error
         }
         reader = response.body.getReader()
@@ -1885,6 +1887,8 @@ export class DaemonApi {
         if (!response.ok || !response.body) {
           const error = new Error(`SSE HTTP ${response.status}`)
           error.status = response.status
+          // The answer's body is never read, so its connection is let go here.
+          controller.abort()
           throw error
         }
         onOpen?.()
