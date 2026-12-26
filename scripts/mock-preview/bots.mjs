@@ -133,6 +133,12 @@ export function createMockBots({ startRun }) {
       bots.push(bot)
       return ok({ config: bot.config }, 201)
     }
+    // Which bot a message in New chat names, as the daemon answers it.
+    if (path === '/sessions/route' && method === 'POST') {
+      const named = body.prompt?.match(/(?:^|\s)@([a-z0-9][a-z0-9_-]*)/i)?.[1]?.toLowerCase()
+      const bot = bots.find(({ config }) => config.id === named || config.handle === named)
+      return ok({ bot_id: bot?.config.id ?? null, participant_bot_ids: [] })
+    }
     if (path === '/bots/groups' && method === 'POST') {
       groups = [...groups.filter((group) => group.id !== body.id), body]
       return ok({ group: body })
