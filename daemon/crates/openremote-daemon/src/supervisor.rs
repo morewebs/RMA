@@ -374,6 +374,13 @@ pub struct Supervisor {
     /// snapshots and reverts so background post-turn captures never race with
     /// the next turn or a revert on the same repo.
     repo_snapshot_locks: StdMutex<HashMap<std::path::PathBuf, Arc<AsyncMutex<()>>>>,
+    /// The shadow indexes kept between those snapshots, one per repository.
+    snapshot_indexes: std::path::PathBuf,
+    /// The last turn each chat's agent has said or done something in: a
+    /// pre-turn snapshot that ends after that may hold the turn's own edits.
+    acted: StdMutex<HashMap<SessionId, u64>>,
+    /// Pre-turn snapshots still being read, for a stop to end.
+    pre_turn_reads: StdMutex<HashMap<SessionId, Vec<tokio::task::AbortHandle>>>,
     /// Shared idle-sleep / resident-process lifecycle tracker attached by `App`.
     lifecycle: std::sync::OnceLock<Arc<StdMutex<crate::lifecycle::LifecycleTracker>>>,
     /// Monotonic workspace revision bumped on structural state changes so the
@@ -674,6 +681,9 @@ impl Supervisor {
             team: team::Team::open(&data_dir),
             receipts: StdMutex::new(receipts),
             repo_snapshot_locks: StdMutex::new(HashMap::new()),
+            snapshot_indexes: data_dir.join("snapshot-index"),
+            acted: StdMutex::default(),
+            pre_turn_reads: StdMutex::default(),
             lifecycle: std::sync::OnceLock::new(),
             workspace_rev: std::sync::atomic::AtomicU64::new(1),
             workspace_events: broadcast::channel(256).0,
@@ -698,6 +708,16 @@ impl Supervisor {
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
+                let kept = supervisor.snapshot_indexes.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let days = crate::snapshots::DEFAULT_MAX_AGE_DAYS;
+                    crate::snapshots::prune_indexes(
+                        &kept,
+                        &std::env::temp_dir(),
+                        Duration::from_secs(days * 24 * 60 * 60),
+                    );
+                })
+                .await;
                 let roots: Vec<std::path::PathBuf> = {
                     let mut seen = HashSet::new();
                     let mut out = Vec::new();
@@ -3366,8 +3386,9 @@ impl Supervisor {
                 reason: None,
             });
         }
-        self.capture_post_turn_for_payloads(id, &payloads).await;
+        let ended = self.current_turn(id);
         self.emit_all(id, payloads)?;
+        self.spawn_post_turn_snapshot(*id, ended);
         drop(order);
         self.drain_queue(id).await
     }
@@ -3514,10 +3535,9 @@ impl Supervisor {
             ]
         };
         self.emit_all(id, payloads)?;
-        // The user sees the message before Git reads the project, and the App
-        // gets it after.
+        // Git reads the project beside the message, never ahead of it.
         if let Some(seq) = turn_start_seq {
-            self.capture_pre_turn_snapshot(id, turn, seq).await;
+            self.spawn_pre_turn_snapshot(id, turn, seq);
         }
         // Native steering sends straight into the current run. Keep the
         // user's follow-ups together until that run answers or is stopped.
@@ -3553,6 +3573,8 @@ impl Supervisor {
     /// The next turn's number, and where in the chat's log it starts.
     fn begin_prompt_turn(&self, id: &SessionId) -> Result<(u64, u64), SupervisorError> {
         self.ledger.set_stopped(id, false);
+        // A rewound chat counts its turns from an earlier number again.
+        lock_recovering(&self.acted).remove(id);
         let turn_start_seq = self.with_store(|s| s.next_seq(id));
         let turn = self.with_store(|s| s.bump_turn(id))?;
         Ok((turn, turn_start_seq))
@@ -3646,8 +3668,8 @@ impl Supervisor {
             status: self.resting_status(id),
             reason: None,
         });
-        self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
+        self.spawn_post_turn_snapshot(*id, ended);
         Ok(Some(ended))
     }
 
@@ -4341,6 +4363,7 @@ impl Supervisor {
             // call) - its events are the record, ours would duplicate.
             return false;
         }
+        self.end_pre_turn_reads(id);
         let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
         if let Ok(session) = self.session(id) {
             if session.status.is_alive() {
@@ -5861,8 +5884,7 @@ impl Supervisor {
                 EventPayload::TurnStarted { turn },
             ],
         )?;
-        self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
-            .await;
+        self.spawn_pre_turn_snapshot(id, turn, turn_start_seq);
         // This turn adds no message of its own; the hooks are told the
         // words it carries on with.
         if self.turn_hooks.get().is_some() {
@@ -5970,6 +5992,19 @@ impl Supervisor {
         id: &SessionId,
         event: DriverEvent,
     ) -> Result<(), SupervisorError> {
+        if matches!(
+            &event,
+            DriverEvent::OfSubagent(_)
+                | DriverEvent::ToolStarted { .. }
+                | DriverEvent::ToolResult { .. }
+                | DriverEvent::ApprovalRequested { .. }
+                | DriverEvent::WentOn
+                | DriverEvent::TurnCompleted { .. }
+        ) || event.is_words()
+        {
+            let turn = self.current_turn(id);
+            lock_recovering(&self.acted).insert(*id, turn);
+        }
         // A subagent's words show in the chat like its own agent's, and say
         // nothing about what that agent has read.
         let event = match event {
@@ -6341,6 +6376,7 @@ impl Supervisor {
         // RMA is closing and takes the App with it. As after a crash, only a
         // chat it cut off in its work has failed.
         let stopping = stopping || (self.is_leaving() && !self.turn_running(id).unwrap_or(false));
+        self.end_pre_turn_reads(id);
         let mut payloads: Vec<EventPayload> = if stopping {
             self.open_turn_boundary_with(id, TurnOutcome::Interrupted)
         } else {
@@ -6507,10 +6543,52 @@ impl Supervisor {
         )
     }
 
+    /// Whether the chat's agent has said or done nothing in `turn` yet, and
+    /// the turn is still open: the project is as the message found it.
+    fn turn_untouched(&self, id: &SessionId, turn: u64) -> bool {
+        let acted = lock_recovering(&self.acted).get(id).copied();
+        acted.is_none_or(|acted| acted < turn)
+            && self.current_turn(id) == turn
+            && self.turn_running(id).unwrap_or(false)
+    }
+
+    /// Read the project as a turn found it, beside the message that opened
+    /// the turn: a large project takes Git longer than the user waits.
+    fn spawn_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        let chat = *id;
+        let task = tokio::spawn(async move {
+            supervisor
+                .capture_pre_turn_snapshot(&chat, turn, turn_start_seq)
+                .await;
+        });
+        let mut reads = lock_recovering(&self.pre_turn_reads);
+        let reads = reads.entry(*id).or_default();
+        reads.retain(|read| !read.is_finished());
+        reads.push(task.abort_handle());
+    }
+
+    /// A chat being stopped lets go of its folder, which may be deleted next.
+    fn end_pre_turn_reads(&self, id: &SessionId) {
+        for read in lock_recovering(&self.pre_turn_reads)
+            .remove(id)
+            .unwrap_or_default()
+        {
+            read.abort();
+        }
+    }
+
     /// Best-effort pre-turn shadow tree capture for chats bound to an explicit
     /// git workspace. Project-less chats (home directory) are skipped so we
     /// never snapshot an entire user profile. Non-git workspaces short-circuit
     /// without spawning `git`. Failures are logged and never fail the turn.
+    ///
+    /// The agent is at work meanwhile, so the snapshot counts only when it
+    /// ended before the agent said or did anything: a later one could hold
+    /// the turn's own edits, and reverting to it would keep them. It is read
+    /// to its end all the same, since the index it leaves makes the next quick.
     async fn capture_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
         let workspace =
             self.with_store(|s| s.session(id).ok().and_then(|sess| sess.workspace.clone()));
@@ -6521,15 +6599,26 @@ impl Supervisor {
             return;
         };
         let repo_lock = self.repo_snapshot_lock(&place.root);
-        let chat_key = id.to_string();
         let turn_key = format!("{turn}-pre");
-        // The wait for other chats' snapshots of this project counts too: the
-        // message waits for all of it.
         let capture = async {
             let _repo_guard = repo_lock.lock().await;
-            crate::snapshots::capture_snapshot(&workspace, &chat_key, &turn_key).await
+            let Some(root) = crate::snapshots::resolve_repo_root(&workspace).await? else {
+                return Ok(None);
+            };
+            let index = crate::snapshots::kept_index(&self.snapshot_indexes, &root);
+            if index.exists() && !self.turn_untouched(id, turn) {
+                return Ok(None);
+            }
+            let tree = crate::snapshots::capture_working_tree(&root, Some(&index)).await?;
+            if !self.turn_untouched(id, turn) {
+                return Ok(None);
+            }
+            crate::snapshots::pin_snapshot(&root, tree, &id.to_string(), &turn_key)
+                .await
+                .map(Some)
         };
-        match tokio::time::timeout(crate::snapshots::CAPTURE_TIMEOUT, capture).await {
+        let limit = crate::snapshots::BACKGROUND_CAPTURE_TIMEOUT;
+        match tokio::time::timeout(limit, capture).await {
             Ok(Ok(Some(captured))) => {
                 let record = openremote_core::model::TurnSnapshot {
                     session_id: *id,
@@ -6547,6 +6636,10 @@ impl Supervisor {
                     eprintln!(
                         "session {id}: failed to save pre-turn snapshot for turn {turn}: {err}"
                     );
+                }
+                // The turn ended while the tree was being pinned.
+                if !self.turn_running(id).unwrap_or(false) || self.current_turn(id) != turn {
+                    self.spawn_post_turn_snapshot(*id, turn);
                 }
             }
             Ok(Ok(None)) => {}
@@ -6575,13 +6668,16 @@ impl Supervisor {
             return;
         }
         tokio::spawn(async move {
-            supervisor.capture_post_turn_snapshot(&id, turn).await;
+            let limit = crate::snapshots::BACKGROUND_CAPTURE_TIMEOUT;
+            supervisor
+                .capture_post_turn_snapshot(&id, turn, limit)
+                .await;
         });
     }
 
     /// Best-effort post-turn shadow tree capture when a pre-turn snapshot was
     /// recorded for `(id, turn)` and has not been finalized yet.
-    async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64) {
+    async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64, limit: Duration) {
         let repo_root = self.with_store(|s| {
             s.turn_snapshot(id, turn)
                 .ok()
@@ -6592,15 +6688,30 @@ impl Supervisor {
             return;
         };
         let repo_lock = self.repo_snapshot_lock(&repo_root);
-        let _repo_guard = repo_lock.lock().await;
         let chat_key = id.to_string();
         let turn_key = format!("{turn}-post");
-        match tokio::time::timeout(
-            crate::snapshots::CAPTURE_TIMEOUT,
-            crate::snapshots::capture_snapshot_in_repo(&repo_root, &chat_key, &turn_key),
-        )
-        .await
-        {
+        let index = crate::snapshots::kept_index(&self.snapshot_indexes, &repo_root);
+        // The wait for other snapshots of this project counts too.
+        let capture = async {
+            let _repo_guard = repo_lock.lock().await;
+            crate::snapshots::capture_snapshot_in_repo(
+                &repo_root,
+                Some(&index),
+                &chat_key,
+                &turn_key,
+            )
+            .await
+        };
+        match tokio::time::timeout(limit, capture).await {
+            // The next message did not wait for this: what its turn has
+            // already changed is not this turn's.
+            Ok(Ok(_))
+                if lock_recovering(&self.acted)
+                    .get(id)
+                    .is_some_and(|acted| *acted > turn) =>
+            {
+                eprintln!("session {id}: post-turn snapshot came too late for turn {turn}");
+            }
             Ok(Ok(captured)) => {
                 if let Err(err) = self.with_store(|s| {
                     s.record_post_turn_snapshot(
@@ -6628,7 +6739,8 @@ impl Supervisor {
     async fn capture_post_turn_for_payloads(&self, id: &SessionId, payloads: &[EventPayload]) {
         for payload in payloads {
             if let EventPayload::TurnCompleted { turn, .. } = payload {
-                self.capture_post_turn_snapshot(id, *turn).await;
+                let limit = crate::snapshots::CAPTURE_TIMEOUT;
+                self.capture_post_turn_snapshot(id, *turn, limit).await;
             }
         }
     }
@@ -6741,6 +6853,10 @@ impl Supervisor {
         }
         let outcome = match crate::snapshots::restore_snapshot(
             &snapshot.repo_root,
+            Some(&crate::snapshots::kept_index(
+                &self.snapshot_indexes,
+                &snapshot.repo_root,
+            )),
             &snapshot.pre_turn_tree_sha,
             snapshot.post_turn_tree_sha.as_deref(),
             force,

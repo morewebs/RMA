@@ -37,9 +37,18 @@ pub const REF_PREFIX: &str = "refs/openremote/snapshots/";
 /// Default retention window used when pruning stale snapshot refs.
 pub const DEFAULT_MAX_AGE_DAYS: u64 = 30;
 
-/// Upper bound on automatic best-effort snapshot capture during a turn so a
-/// huge or slow repository cannot stall message delivery.
+/// Upper bound on a snapshot something waits for (a chat being stopped).
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound on a snapshot nothing waits for. The first read of a large
+/// project hashes every file in it and can take minutes; it has to reach its
+/// end once for the kept index to make the later ones quick.
+pub const BACKGROUND_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// How long a temporary index left by a daemon that was killed stays.
+const LEFTOVER_INDEX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+const TEMP_INDEX_PREFIX: &str = "openremote-snap-";
 
 const MAX_REF_COMPONENT_LEN: usize = 128;
 
@@ -133,7 +142,7 @@ struct TempIndex {
 
 impl TempIndex {
     fn new() -> Result<Self, SnapshotError> {
-        let dir = std::env::temp_dir().join(format!("openremote-snap-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("{TEMP_INDEX_PREFIX}{}", uuid::Uuid::new_v4()));
         openremote_core::fsx::create_private_dir(&dir)?;
         let path = dir.join("index");
         Ok(Self { dir, path })
@@ -147,6 +156,44 @@ impl TempIndex {
 impl Drop for TempIndex {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Where the shadow index of `repo_root` is kept between snapshots, under
+/// `dir` (the daemon's own data folder, never the repository). Git keeps each
+/// file's size and times in an index, so a kept one lets the next snapshot
+/// read only what changed. Callers hold the repository's snapshot lock.
+pub fn kept_index(dir: &Path, repo_root: &Path) -> PathBuf {
+    let canonical = std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let name = crate::receipts::hash_payload(canonical.to_string_lossy().as_bytes());
+    dir.join(name).join("index")
+}
+
+/// Remove kept indexes no snapshot has used for `max_age`, and temporary ones
+/// a killed daemon left in `temp`.
+pub fn prune_indexes(kept: &Path, temp: &Path, max_age: Duration) {
+    let now = SystemTime::now();
+    let old = |path: &Path, age: Duration| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|since| since > age))
+    };
+    for entry in std::fs::read_dir(kept).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        let index = dir.join("index");
+        if old(if index.exists() { &index } else { &dir }, max_age) {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let ours = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(TEMP_INDEX_PREFIX))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+        if ours && old(&entry.path(), LEFTOVER_INDEX_AGE) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -257,6 +304,8 @@ fn git_command(dir: &Path, index_file: Option<&Path>) -> tokio::process::Command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        // A snapshot given up on must not go on reading the project.
+        .kill_on_drop(true)
         .env("GIT_TERMINAL_PROMPT", "0")
         // Clear ambient git overrides so a parent hook or shell environment
         // cannot redirect reads/writes into a different repository or index.
@@ -346,10 +395,51 @@ async fn has_head_tree(repo_root: &Path) -> Result<bool, SnapshotError> {
 
 /// Write a git tree object representing the current non-ignored working tree
 /// (plus any files already tracked in `HEAD`, even if matched by `.gitignore`)
-/// using a temporary shadow index. Does not create or update any git ref.
-pub async fn capture_working_tree(repo_root: &Path) -> Result<String, SnapshotError> {
-    let temp = TempIndex::new()?;
-    capture_working_tree_with_index(repo_root, temp.path()).await
+/// using a shadow index: the one at `kept`, left there for the next snapshot,
+/// or a temporary one. Does not create or update any git ref.
+pub async fn capture_working_tree(
+    repo_root: &Path,
+    kept: Option<&Path>,
+) -> Result<String, SnapshotError> {
+    let Some(index) = kept else {
+        let temp = TempIndex::new()?;
+        return capture_working_tree_with_index(repo_root, temp.path()).await;
+    };
+    if let Some(dir) = index.parent() {
+        openremote_core::fsx::create_private_dir(dir)?;
+    }
+    clear_stale_lock(index).await;
+    if index.exists() {
+        match capture_into_kept_index(repo_root, index).await {
+            Ok(sha) => return Ok(sha),
+            // Damaged, or its objects are gone: start over from HEAD.
+            Err(_) => {
+                clear_stale_lock(index).await;
+                std::fs::remove_file(index)?;
+            }
+        }
+    }
+    let captured = capture_working_tree_with_index(repo_root, index).await;
+    if captured.is_err() {
+        let _ = std::fs::remove_file(index);
+    }
+    captured
+}
+
+/// A git that was killed leaves its lock file, which would refuse every later
+/// snapshot. The caller holds the repository's snapshot lock, so no other git
+/// is using this index. Windows can hold the file a moment longer.
+async fn clear_stale_lock(index: &Path) {
+    let mut lock = index.as_os_str().to_owned();
+    lock.push(".lock");
+    for _ in 0..40 {
+        match std::fs::remove_file(&lock) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            _ => return,
+        }
+    }
 }
 
 async fn capture_working_tree_with_index(
@@ -366,6 +456,127 @@ async fn capture_working_tree_with_index(
         run_git(repo_root, Some(index_path), &["read-tree", "--empty"]).await?;
     }
     run_git(repo_root, Some(index_path), &["add", "-A", "--", "."]).await?;
+    write_tree(repo_root, index_path).await
+}
+
+/// The same tree from the index the last snapshot left, reading only the
+/// files that changed since.
+async fn capture_into_kept_index(
+    repo_root: &Path,
+    index_path: &Path,
+) -> Result<String, SnapshotError> {
+    let index = Some(index_path);
+    run_git(repo_root, index, &["add", "-A", "--", "."]).await?;
+    // `add` leaves two things as the last snapshot had them: a file ignored
+    // since then stays in, and an ignored file HEAD has gained since then
+    // stays out. Seeding from HEAD, as a new index is, would settle both.
+    let ignored = async {
+        run_git(
+            repo_root,
+            index,
+            &["ls-files", "-z", "-c", "-i", "--exclude-standard"],
+        )
+        .await
+    };
+    let against_head = async {
+        if !has_head_tree(repo_root).await? {
+            return Ok(None);
+        }
+        run_git(
+            repo_root,
+            index,
+            &[
+                "diff-index",
+                "--cached",
+                "--no-renames",
+                "--name-status",
+                "--diff-filter=AD",
+                "-z",
+                "HEAD",
+            ],
+        )
+        .await
+        .map(Some)
+    };
+    let (ignored, against_head) = tokio::try_join!(ignored, against_head)?;
+    let mut drop_paths: BTreeSet<&[u8]> = nul_separated(&ignored.stdout).collect();
+    let mut add_paths = BTreeSet::new();
+    if let Some(out) = &against_head {
+        let mut added = BTreeSet::new();
+        let mut fields = nul_separated(&out.stdout);
+        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            if status == b"A" {
+                added.insert(path);
+            } else if std::str::from_utf8(path).is_ok_and(|rel| {
+                std::fs::symlink_metadata(repo_root.join(rel)).is_ok_and(|meta| {
+                    let kind = meta.file_type();
+                    kind.is_file() || kind.is_symlink()
+                })
+            }) {
+                add_paths.insert(path);
+            }
+        }
+        drop_paths.retain(|path| added.contains(path));
+    }
+    update_index(repo_root, index_path, "--force-remove", &drop_paths).await?;
+    update_index(repo_root, index_path, "--add", &add_paths).await?;
+    write_tree(repo_root, index_path).await
+}
+
+fn nul_separated(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
+    raw.split(|&b| b == 0).filter(|part| !part.is_empty())
+}
+
+async fn update_index(
+    repo_root: &Path,
+    index_path: &Path,
+    how: &str,
+    paths: &BTreeSet<&[u8]>,
+) -> Result<(), SnapshotError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut payload = Vec::new();
+    for path in paths {
+        payload.extend_from_slice(path);
+        payload.push(0);
+    }
+    run_git_with_input(
+        repo_root,
+        index_path,
+        &["update-index", how, "-z", "--stdin"],
+        &payload,
+    )
+    .await
+}
+
+async fn run_git_with_input(
+    repo_root: &Path,
+    index_path: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<(), SnapshotError> {
+    let mut child = git_command(repo_root, Some(index_path))
+        .args(args)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).await?;
+        stdin.shutdown().await?;
+    }
+    let output = child.wait_with_output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(SnapshotError::Git(if stderr.is_empty() {
+            format!("git {} exited with {}", args.join(" "), output.status)
+        } else {
+            stderr
+        }));
+    }
+    Ok(())
+}
+
+async fn write_tree(repo_root: &Path, index_path: &Path) -> Result<String, SnapshotError> {
     let out = run_git(repo_root, Some(index_path), &["write-tree"]).await?;
     let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
     validate_sha(&sha)?;
@@ -387,7 +598,7 @@ pub async fn capture_snapshot(
     let Some(repo_root) = resolve_repo_root(cwd).await? else {
         return Ok(None);
     };
-    capture_snapshot_in_repo(&repo_root, chat_id, turn_id)
+    capture_snapshot_in_repo(&repo_root, None, chat_id, turn_id)
         .await
         .map(Some)
 }
@@ -396,11 +607,24 @@ pub async fn capture_snapshot(
 /// `refs/openremote/snapshots/<chat_id>/<turn_id>`.
 pub async fn capture_snapshot_in_repo(
     repo_root: &Path,
+    kept: Option<&Path>,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<CapturedSnapshot, SnapshotError> {
+    let _ = snapshot_ref(chat_id, turn_id)?;
+    let tree_sha = capture_working_tree(repo_root, kept).await?;
+    pin_snapshot(repo_root, tree_sha, chat_id, turn_id).await
+}
+
+/// Keep a captured tree from `git gc` under
+/// `refs/openremote/snapshots/<chat_id>/<turn_id>`.
+pub async fn pin_snapshot(
+    repo_root: &Path,
+    tree_sha: String,
     chat_id: &str,
     turn_id: &str,
 ) -> Result<CapturedSnapshot, SnapshotError> {
     let ref_name = snapshot_ref(chat_id, turn_id)?;
-    let tree_sha = capture_working_tree(repo_root).await?;
     run_git(repo_root, None, &["update-ref", &ref_name, &tree_sha]).await?;
     Ok(CapturedSnapshot {
         repo_root: repo_root.to_path_buf(),
@@ -570,30 +794,18 @@ async fn checkout_paths_from_tree(
     }
     let temp = TempIndex::new()?;
     run_git(repo_root, Some(temp.path()), &["read-tree", tree_sha]).await?;
-    let mut child = git_command(repo_root, Some(temp.path()))
-        .args(["checkout-index", "-f", "--stdin", "-z"])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let mut payload = Vec::new();
-        for path in paths {
-            payload.extend_from_slice(path.as_bytes());
-            payload.push(0);
-        }
-        stdin.write_all(&payload).await?;
-        stdin.shutdown().await?;
+    let mut payload = Vec::new();
+    for path in paths {
+        payload.extend_from_slice(path.as_bytes());
+        payload.push(0);
     }
-    let output = child.wait_with_output().await?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let detail = if stderr.is_empty() {
-            format!("git checkout-index exited with {}", output.status)
-        } else {
-            stderr
-        };
-        return Err(SnapshotError::Git(detail));
-    }
-    Ok(())
+    run_git_with_input(
+        repo_root,
+        temp.path(),
+        &["checkout-index", "-f", "--stdin", "-z"],
+        &payload,
+    )
+    .await
 }
 
 /// Restore `repo_root`'s working tree to `pre_turn_tree_sha`.
@@ -605,9 +817,11 @@ async fn checkout_paths_from_tree(
 ///
 /// Untracked non-ignored files added since `pre_turn_tree_sha` are deleted and
 /// empty parent directories are pruned; `.gitignore`d files and the user's real
-/// `.git/index` are left untouched.
+/// `.git/index` are left untouched. `kept` is the index to read the working
+/// tree with, as in [`capture_working_tree`].
 pub async fn restore_snapshot(
     repo_root: &Path,
+    kept: Option<&Path>,
     pre_turn_tree_sha: &str,
     post_turn_tree_sha: Option<&str>,
     force: bool,
@@ -617,7 +831,7 @@ pub async fn restore_snapshot(
         validate_sha(post_sha)?;
     }
 
-    let current_tree_sha = capture_working_tree(repo_root).await?;
+    let current_tree_sha = capture_working_tree(repo_root, kept).await?;
     if !force {
         if let Some(post_sha) = post_turn_tree_sha {
             if current_tree_sha != post_sha {
@@ -1303,7 +1517,7 @@ mod tests {
         // Editing an ignored file after the turn must not trigger a conflict.
         fs::write(root.join("build.log"), "fresh log appended\n").unwrap();
 
-        let outcome = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+        let outcome = restore_snapshot(root, None, &pre.tree_sha, Some(&post.tree_sha), false)
             .await
             .unwrap();
         let RestoreOutcome::Restored(report) = outcome else {
@@ -1368,7 +1582,7 @@ mod tests {
         );
 
         // Re-running restore when already at pre-turn tree is a no-op.
-        let again = restore_snapshot(root, &pre.tree_sha, None, false)
+        let again = restore_snapshot(root, None, &pre.tree_sha, None, false)
             .await
             .unwrap();
         assert!(matches!(
@@ -1378,6 +1592,88 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// A kept index gives the tree a new one would, whatever changed between
+    /// two snapshots, and git finds the unchanged files in it.
+    #[tokio::test]
+    async fn a_kept_index_captures_what_a_new_one_would() {
+        let tmp = init_repo();
+        let root = tmp.path();
+        let data = tempfile::tempdir().unwrap();
+        let index = kept_index(data.path(), root);
+        let same = async |what: &str| {
+            let fresh = capture_working_tree(root, None).await.unwrap();
+            let kept = capture_working_tree(root, Some(&index)).await.unwrap();
+            assert_eq!(kept, fresh, "{what}");
+            kept
+        };
+        let first = same("the first snapshot").await;
+        assert!(index.is_file());
+        assert_eq!(same("nothing changed").await, first);
+
+        fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+        fs::write(root.join("notes.txt"), "untracked\n").unwrap();
+        fs::remove_file(root.join("src/lib.rs")).unwrap();
+        assert_ne!(same("edited, added and deleted").await, first);
+
+        fs::write(root.join("app.log"), "ignored\n").unwrap();
+        same("an ignored file").await;
+        // Ignored after a snapshot already had it.
+        fs::write(
+            root.join(".gitignore"),
+            "node_modules/\ntarget/\n*.log\nnotes.txt\n",
+        )
+        .unwrap();
+        same("a file ignored since").await;
+        // Tracked although ignored, after a snapshot left it out.
+        run_git_sync(root, &["add", "-f", "app.log"]);
+        run_git_sync(root, &["commit", "-q", "-m", "keep the log"]);
+        same("an ignored file HEAD has gained").await;
+        fs::write(root.join("app.log"), "more\n").unwrap();
+        same("that file edited").await;
+        fs::remove_file(root.join("app.log")).unwrap();
+        same("that file deleted").await;
+        run_git_sync(root, &["reset", "-q", "--hard", "HEAD~1"]);
+        same("HEAD without it again").await;
+    }
+
+    #[tokio::test]
+    async fn a_kept_index_survives_a_killed_git_and_damage() {
+        let tmp = init_repo();
+        let root = tmp.path();
+        let data = tempfile::tempdir().unwrap();
+        let index = kept_index(data.path(), root);
+        let first = capture_working_tree(root, Some(&index)).await.unwrap();
+        fs::write(index.with_file_name("index.lock"), b"").unwrap();
+        assert_eq!(
+            capture_working_tree(root, Some(&index)).await.unwrap(),
+            first
+        );
+        fs::write(&index, b"not an index").unwrap();
+        assert_eq!(
+            capture_working_tree(root, Some(&index)).await.unwrap(),
+            first
+        );
+    }
+
+    #[test]
+    fn pruning_indexes_takes_only_old_ones_of_ours() {
+        let kept = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let index = kept_index(kept.path(), Path::new("a-project"));
+        fs::create_dir_all(index.parent().unwrap()).unwrap();
+        fs::write(&index, b"index").unwrap();
+        let leftover = temp
+            .path()
+            .join(format!("{TEMP_INDEX_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&leftover).unwrap();
+        prune_indexes(kept.path(), temp.path(), Duration::from_secs(60));
+        assert!(index.exists() && leftover.exists(), "both are new");
+        std::thread::sleep(Duration::from_millis(20));
+        prune_indexes(kept.path(), temp.path(), Duration::ZERO);
+        assert!(!index.exists());
+        assert!(leftover.exists(), "a running capture may own it");
     }
 
     #[tokio::test]
@@ -1412,7 +1708,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let outcome = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+        let outcome = restore_snapshot(root, None, &pre.tree_sha, Some(&post.tree_sha), false)
             .await
             .unwrap();
         assert!(matches!(outcome, RestoreOutcome::Restored(_)));
@@ -1449,7 +1745,7 @@ mod tests {
         fs::write(root.join("tracked.txt"), "user follow-up edit\n").unwrap();
         fs::write(root.join("user_note.txt"), "important\n").unwrap();
 
-        let conflict = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+        let conflict = restore_snapshot(root, None, &pre.tree_sha, Some(&post.tree_sha), false)
             .await
             .unwrap();
         match conflict {
@@ -1471,7 +1767,7 @@ mod tests {
         );
 
         // Passing `force = true` overrides the warning and restores cleanly.
-        let forced = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), true)
+        let forced = restore_snapshot(root, None, &pre.tree_sha, Some(&post.tree_sha), true)
             .await
             .unwrap();
         assert!(matches!(forced, RestoreOutcome::Restored(_)));
@@ -1508,7 +1804,7 @@ mod tests {
         fs::write(root.join("shape/inner.txt"), "inside dir\n").unwrap();
         fs::write(root.join("windows.txt"), "changed\n").unwrap();
 
-        let back_to_file = restore_snapshot(root, &with_file.tree_sha, None, false)
+        let back_to_file = restore_snapshot(root, None, &with_file.tree_sha, None, false)
             .await
             .unwrap();
         assert!(matches!(back_to_file, RestoreOutcome::Restored(_)));
@@ -1523,7 +1819,7 @@ mod tests {
         );
 
         // Restore all the way back to the empty tree.
-        let back_to_empty = restore_snapshot(root, &empty.tree_sha, None, false)
+        let back_to_empty = restore_snapshot(root, None, &empty.tree_sha, None, false)
             .await
             .unwrap();
         assert!(matches!(back_to_empty, RestoreOutcome::Restored(_)));

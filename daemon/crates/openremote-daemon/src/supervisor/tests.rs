@@ -2065,10 +2065,8 @@ async fn a_forced_stop_does_not_wait_for_a_call_that_hangs() {
     assert_eq!(stopped.status, SessionStatus::Stopped);
 }
 
-/// Git can take seconds to read a large project, and other chats' reads of it
-/// go first. The message shows in the chat meanwhile.
-#[tokio::test]
-async fn a_message_shows_before_git_has_read_the_project() {
+/// A chat in a Git project of its own.
+async fn chat_in_a_project() -> (Arc<Supervisor>, SessionId, tempfile::TempDir) {
     let (supervisor, id) = lifecycle_supervisor().await;
     settle_at(&supervisor, &id, SessionStatus::Idle);
     let project = tempfile::tempdir().expect("project");
@@ -2083,29 +2081,62 @@ async fn a_message_shows_before_git_has_read_the_project() {
     supervisor
         .emit_all(&id, vec![EventPayload::SessionUpdated { session }])
         .expect("in the project");
+    (supervisor, id, project)
+}
+
+/// Git can take minutes to read a large project, and other chats' reads of it
+/// go first. Neither the user nor the App waits for that.
+#[tokio::test]
+async fn a_message_reaches_the_app_while_git_reads_the_project() {
+    let (supervisor, id, project) = chat_in_a_project().await;
     let root = crate::git_place::place(project.path())
         .expect("a Git project")
         .root;
     let lock = supervisor.repo_snapshot_lock(&root);
     let _another_chat_reads = lock.lock().await;
-    let sender = Arc::clone(&supervisor);
-    let sending = tokio::spawn(async move { sender.prompt(&id, "hello").await });
-    let shown = || {
-        supervisor
-            .with_store(|s| s.events_after(&id, None))
-            .expect("events")
-            .iter()
-            .any(|e| e.kind() == "message.added")
-    };
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !shown() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(shown(), "the message waits for Git");
-    // Nor does it wait for that other chat for ever.
-    let _ = tokio::time::timeout(Duration::from_secs(20), sending)
+    // The stand-in App is gone, so its answer to the message is an error:
+    // that it comes at all means the message was handed over.
+    let handed = tokio::time::timeout(Duration::from_secs(3), supervisor.prompt(&id, "hello"))
         .await
-        .expect("the message goes on");
+        .expect("the message waits for Git");
+    assert!(handed.is_err());
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    assert!(events.iter().any(|e| e.kind() == "message.added"));
+}
+
+#[tokio::test]
+async fn a_project_read_before_the_agent_acts_is_the_turns_snapshot() {
+    let (supervisor, id, project) = chat_in_a_project().await;
+    std::fs::write(project.path().join("a.txt"), "before").expect("a file");
+    let turn = open_turn(&supervisor, &id);
+    supervisor.capture_pre_turn_snapshot(&id, turn, 0).await;
+    assert!(supervisor.turn_snapshot(&id, turn).is_ok());
+}
+
+/// The agent may have changed the project by then, and a revert to such a
+/// snapshot would keep its edits.
+#[tokio::test]
+async fn a_project_read_after_the_agent_acts_is_no_snapshot() {
+    let (supervisor, id, _project) = chat_in_a_project().await;
+    let turn = open_turn(&supervisor, &id);
+    supervisor
+        .pump_one(
+            &id,
+            DriverEvent::TextDelta {
+                text: "On it".into(),
+            },
+        )
+        .await
+        .expect("the agent speaks");
+    supervisor.capture_pre_turn_snapshot(&id, turn, 0).await;
+    assert!(supervisor.turn_snapshot(&id, turn).is_err());
+    // The next turn's is its own.
+    settle_at(&supervisor, &id, SessionStatus::Idle);
+    let next = open_turn(&supervisor, &id);
+    supervisor.capture_pre_turn_snapshot(&id, next, 0).await;
+    assert!(supervisor.turn_snapshot(&id, next).is_ok());
 }
 
 /// An App that takes the interrupt and never says its turn is over must not
