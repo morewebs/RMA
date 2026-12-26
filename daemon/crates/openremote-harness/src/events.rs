@@ -42,6 +42,11 @@ pub enum DriverEvent {
         model: Option<String>,
         permission_mode: Option<String>,
     },
+    /// The App's own name for the turn that begins now, where it notes that
+    /// name in its log (Codex).
+    TurnNamed {
+        id: String,
+    },
     /// The command names the harness listed as the chat started (claude's
     /// `system/init` `slash_commands`) - how a running chat tells the
     /// daemon its cached command list is behind.

@@ -6330,6 +6330,11 @@ impl Supervisor {
             DriverEvent::CommandsListed { names } => {
                 self.note_command_names(id, &names);
             }
+            DriverEvent::TurnNamed { id: turn } => {
+                if let Some(chats) = self.outside.get() {
+                    chats.own_turn(id, turn);
+                }
+            }
             DriverEvent::ModelReported { model } => {
                 // A mid-conversation model fact (opencode's step-start):
                 // fold it into the session and tell the console. A repeat

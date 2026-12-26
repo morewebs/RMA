@@ -1886,13 +1886,14 @@ fn chat_event(
             })
         }
         "turn/started" => {
-            if let Some(turn) = params.pointer("/turn/id").and_then(Value::as_str) {
-                let mut active = chat.active_turn.lock().unwrap();
-                active.id = Some(turn.to_string());
-                active.awaiting_start = false;
-                active.compacted = false;
-            }
-            None
+            let turn = params.pointer("/turn/id").and_then(Value::as_str)?;
+            let mut active = chat.active_turn.lock().unwrap();
+            active.id = Some(turn.to_string());
+            active.awaiting_start = false;
+            active.compacted = false;
+            Some(DriverEvent::TurnNamed {
+                id: turn.to_string(),
+            })
         }
         "turn/completed" => {
             *chat.active_turn.lock().unwrap() = ActiveTurn::default();
@@ -2349,14 +2350,14 @@ mod tests {
     fn running_chat() -> ChatState {
         let chat = ChatState::default();
         chat.threads.lock().unwrap().own = Some("main".into());
-        assert!(
+        assert!(matches!(
             tell(
                 &chat,
                 "turn/started",
                 json!({"threadId": "main", "turn": {"id": "t1"}})
-            )
-            .is_none()
-        );
+            ),
+            Some(DriverEvent::TurnNamed { id }) if id == "t1"
+        ));
         chat
     }
 

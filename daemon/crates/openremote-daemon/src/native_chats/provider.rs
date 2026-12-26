@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// What RMA calls itself to an App, which the App notes in its log.
-const RMA_IN_CLAUDE: &str = "openremote-rs";
+pub(super) const RMA_IN_CLAUDE: &str = "openremote-rs";
 const RMA_IN_CODEX: [&str; 2] = ["openremote", "RMA"];
 const META_LINES: usize = 32;
 /// How far back a turn's start or end is looked for.
@@ -36,6 +36,13 @@ impl AppKind {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
         }
     }
 
@@ -253,6 +260,21 @@ impl Source {
             });
         }
         (entries, complete)
+    }
+
+    /// The logs of one conversation, wherever its App keeps them now, and when
+    /// each was last written.
+    pub fn find(&self, native_id: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
+        let mut found = Vec::new();
+        for (base, _, depth) in self.log_roots() {
+            walk(&base, depth, &mut |path, metadata| {
+                if self.native_id(&path).as_deref() == Some(native_id) {
+                    found.push((path, metadata.modified().ok()));
+                }
+                true
+            });
+        }
+        found
     }
 
     fn native_id(&self, path: &Path) -> Option<String> {

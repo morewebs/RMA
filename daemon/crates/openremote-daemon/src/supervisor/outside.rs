@@ -2,7 +2,8 @@
 //! same time as the program that has it open.
 use super::{Supervisor, SupervisorError};
 use crate::native_chats::{Dated, NativeChats, Open};
-use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId, SessionStatus};
+use openremote_core::store::StoreError;
+use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId, SessionStatus, Store};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -32,6 +33,20 @@ fn open_in(place: Option<&str>) -> SupervisorError {
         None => "Another App is writing in this chat now. Wait for it to finish, then send again."
             .into(),
     })
+}
+
+/// Adds what was said elsewhere. The chat may have changed while the log was
+/// read, so only the turn it is at is written over what it is now.
+fn take_in(
+    store: &mut Store,
+    id: SessionId,
+    mut added: Vec<Dated>,
+    next_turn: u64,
+) -> Result<Vec<Event>, StoreError> {
+    let mut session = store.session(&id)?.clone();
+    session.next_turn = session.next_turn.max(next_turn);
+    added.push((None, EventPayload::SessionUpdated { session }));
+    store.append_dated(id, added)
 }
 
 /// Reading an App's files never holds up the async threads.
@@ -159,10 +174,19 @@ impl Supervisor {
             return Ok(());
         };
         let home = self.chat_home(session)?;
+        let id = session.id;
         let session = session.clone();
-        match off_thread(move || chats.held_elsewhere(&session, home)).await? {
-            Some(place) => Err(open_in(Some(&place))),
-            None => Ok(()),
+        let linked = chats.seen(&id).is_some();
+        let asked = Arc::clone(&chats);
+        let (open, place) = off_thread(move || asked.held_elsewhere(&session, home)).await?;
+        match open {
+            Open::Elsewhere => Err(open_in(place.as_deref())),
+            Open::Unknown if linked && chats.first_doubt(id) => {
+                let text = "RMA couldn't tell whether this chat is still open in another App.";
+                self.emit_all(&id, vec![EventPayload::NoteAdded { text: text.into() }])?;
+                Ok(())
+            }
+            Open::Unknown | Open::No => Ok(()),
         }
     }
 
@@ -190,7 +214,8 @@ impl Supervisor {
         let id = *id;
         off_thread(move || {
             let session = this.session(&id)?;
-            let said = this
+            let home = this.chat_home(&session)?;
+            let said: Vec<String> = this
                 .turn_events(&id)
                 .into_iter()
                 .filter(|event| event.seq >= seen)
@@ -205,19 +230,18 @@ impl Supervisor {
                 })
                 .collect();
             let blobs = this.blobs();
-            let read = chats.catch_up(&session, said, |sha, mime, bytes| {
-                blobs.put(sha, mime, bytes, id)
-            });
+            let read = chats
+                .catch_up(&session, home.as_deref(), &said, |sha, mime, bytes| {
+                    blobs.put(sha, mime, bytes, id)
+                })
+                .map_err(SupervisorError::Conflict)?;
             let Some(mut read) = read else {
                 return Ok(false);
             };
-            let mut added = std::mem::take(&mut read.events);
+            let added = std::mem::take(&mut read.events);
             let any = !added.is_empty();
             if any {
-                let mut session = session;
-                session.next_turn = session.next_turn.max(read.next_turn);
-                added.push((None, EventPayload::SessionUpdated { session }));
-                let events = this.with_store(|store| store.append_dated(id, added))?;
+                let events = this.with_store(|store| take_in(store, id, added, read.next_turn))?;
                 this.publish_history(&events);
             }
             let next = this.with_store(|store| store.next_seq(&id));
@@ -246,5 +270,40 @@ impl Supervisor {
     ) -> Result<bool, SupervisorError> {
         self.refuse_open_elsewhere(session).await?;
         self.catch_up_outside(&session.id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_changed_while_a_log_was_read_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().to_path_buf()).unwrap();
+        let id = SessionId::new();
+        let mut session: Session = serde_json::from_value(serde_json::json!({
+            "id": id, "harness": "codex", "status": "stopped", "created_at": 1, "updated_at": 1,
+            "next_turn": 1,
+        }))
+        .unwrap();
+        let created = EventPayload::SessionCreated {
+            session: session.clone(),
+        };
+        store.append(id, created).unwrap();
+        // The person changes the chat while its log is read.
+        session.permission_mode = Some("plan".into());
+        session.pinned = true;
+        store
+            .append(id, EventPayload::SessionUpdated { session })
+            .unwrap();
+        let note = EventPayload::NoteAdded {
+            text: "Said elsewhere".into(),
+        };
+        take_in(&mut store, id, vec![(Some(5), note)], 3).unwrap();
+        let now = store.session(&id).unwrap();
+        assert_eq!(now.permission_mode.as_deref(), Some("plan"));
+        assert!(now.pinned);
+        assert_eq!(now.next_turn, 3);
     }
 }

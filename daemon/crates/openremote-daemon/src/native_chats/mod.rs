@@ -49,6 +49,9 @@ pub(crate) struct NativeChats {
     reads: Arc<tokio::sync::Semaphore>,
     links_path: PathBuf,
     links: Mutex<continued::Links>,
+    /// The chats that were told since this start that nothing says whether
+    /// another App has them.
+    doubted: Mutex<BTreeSet<openremote_core::SessionId>>,
     /// The compressed log read last, unpacked: its next page is likely next.
     unpacked: Mutex<Option<UnpackedLog>>,
 }
@@ -186,6 +189,7 @@ impl NativeChats {
             reads: Arc::new(tokio::sync::Semaphore::new(4)),
             links_path,
             links: Mutex::new(links),
+            doubted: Mutex::default(),
             unpacked: Mutex::new(None),
         })
     }

@@ -2,8 +2,11 @@
 //! history as RMA's own events, and which RMA chat goes on with which log.
 use super::convert::{Converter, Picture, Step, written_at};
 use super::holder::{self, Holder};
-use super::provider::{AppKind, Entry, LogFile, local_path, turn_open};
-use super::{MAX_HISTORY_LINE, NativeChats, ReadError, tail};
+use super::provider::{
+    AppKind, Entry, LogFile, RMA_IN_CLAUDE, RUNNING_FOR, Source, local_path, open_source_file,
+    turn_open, unpack,
+};
+use super::{MAX_HISTORY_LINE, MAX_LINE, MAX_LOG_BYTES, NativeChats, ReadError, tail};
 use crate::images::{MAX_TOOL_IMAGE_BYTES, sha256_hex, sniff};
 use base64::Engine;
 use openremote_core::{
@@ -11,7 +14,7 @@ use openremote_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,6 +24,12 @@ const READ_AT_ONCE: usize = 512;
 /// Step numbers left for each byte of a log: a record has fewer steps than
 /// this, and the numbers stay exact in the console.
 const STEPS: u64 = 1024;
+/// RMA reads a log before each of its turns, so what it has to know again are
+/// the turns since then: rarely more than one.
+const OWN_TURNS: usize = 64;
+/// How far back the newest record that names its turn or program is looked for.
+const NAMED_PAGES: usize = 8;
+const NAMED_PAGE: usize = 256;
 
 /// The log an RMA chat goes on with.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,6 +45,9 @@ pub(super) struct Link {
     /// The chat started as a copy, and never writes this log.
     #[serde(default)]
     copy: bool,
+    /// The App's names for RMA's own latest turns, where it has any (Codex).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_turns: Vec<String>,
 }
 
 pub(super) type Links = BTreeMap<SessionId, Link>;
@@ -286,6 +298,48 @@ pub(crate) struct CaughtUp {
     pub events: Vec<Dated>,
     pub next_turn: u64,
     offset: u64,
+    path: PathBuf,
+}
+
+/// Whether what was read up to `offset` can still be what the log says there.
+fn fits(file: &mut LogFile, offset: u64) -> bool {
+    file.seek(SeekFrom::End(0)).is_ok_and(|len| len >= offset)
+        && tail::starts_at(file, offset).is_ok_and(|starts| starts)
+}
+
+/// Whether the newest record that says so is of a turn RMA ran. None where
+/// none does.
+fn newest_is_own(app: AppKind, file: &mut LogFile, own_turns: &[String]) -> Option<bool> {
+    let mut before = None;
+    for _ in 0..NAMED_PAGES {
+        let page = tail::latest(file, before, NAMED_PAGE, MAX_LINE).ok()?;
+        let mut newest_first = page.records.iter().rev().filter_map(|r| r.value.as_ref());
+        let own = newest_first.find_map(|record| match app {
+            AppKind::Claude => Some(record["entrypoint"].as_str()? == RMA_IN_CLAUDE),
+            AppKind::Codex => {
+                let turn = record["payload"]["turn_id"].as_str()?;
+                Some(own_turns.iter().any(|own| own == turn))
+            }
+        });
+        if own.is_some() {
+            return own;
+        }
+        before = Some(page.before?);
+    }
+    None
+}
+
+/// Whether the log's last turn is under way and not one RMA ran.
+fn foreign_turn_is_open(app: AppKind, file: &mut LogFile, own_turns: &[String]) -> bool {
+    last_turn_is_open(app, file)
+        && !newest_is_own(app, file, own_turns).unwrap_or(!own_turns.is_empty())
+}
+
+fn last_turn_is_open(app: AppKind, file: &mut LogFile) -> bool {
+    tail::latest(file, None, 64, MAX_LINE).is_ok_and(|page| {
+        let records = page.records.iter().filter_map(|r| r.value.as_ref());
+        turn_open(app, records) == Some(true)
+    })
 }
 
 pub(super) fn converter(app: AppKind, file: &mut LogFile) -> std::io::Result<Converter> {
@@ -341,11 +395,103 @@ impl NativeChats {
         self.links.lock().unwrap_or_else(|err| err.into_inner())
     }
 
-    fn save_link(&self, id: SessionId, link: Link) -> std::io::Result<()> {
-        let mut links = self.links();
-        links.insert(id, link);
-        let bytes = serde_json::to_vec(&*links)?;
+    fn save_links(&self, links: &Links) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(links)?;
         openremote_core::fsx::write_private(&self.links_path, &bytes)
+    }
+
+    /// The App names a turn RMA begins, so RMA knows it again in the log.
+    pub fn own_turn(&self, id: &SessionId, turn: String) {
+        let mut links = self.links();
+        let Some(link) = links.get_mut(id).filter(|link| !link.copy) else {
+            return;
+        };
+        if link.own_turns.contains(&turn) {
+            return;
+        }
+        link.own_turns.push(turn);
+        let old = link.own_turns.len().saturating_sub(OWN_TURNS);
+        link.own_turns.drain(..old);
+        if let Err(err) = self.save_links(&links) {
+            eprintln!("session {id}: the name of its turn wasn't kept: {err}");
+        }
+    }
+
+    /// The first time since the start that this chat is in doubt.
+    pub fn first_doubt(&self, id: SessionId) -> bool {
+        let mut doubted = self.doubted.lock().unwrap_or_else(|err| err.into_inner());
+        doubted.insert(id)
+    }
+
+    /// The log a chat goes on with, where it is now: its App moves logs,
+    /// renames them and packs them. One that no longer has what was read of
+    /// it comes only when there is no other.
+    fn current_log(
+        &self,
+        app: AppKind,
+        session: &Session,
+        link: &Link,
+        home: Option<&Path>,
+    ) -> Option<(PathBuf, LogFile)> {
+        let sources: Vec<Source> = home
+            .map(|home| Source::new(app, home.to_path_buf(), None))
+            .into_iter()
+            .chain(self.sources.get(&link.source_id).cloned())
+            .collect();
+        let plain = |path: &Path| path.extension().is_some_and(|kind| kind == "jsonl");
+        // Claude Code reads the log filed under the folder it works in.
+        let folder = session
+            .workspace
+            .as_ref()
+            .filter(|_| app == AppKind::Claude)
+            .map(|cwd| openremote_claude::conversations::folder_key(&cwd.to_string_lossy()));
+        let filed = |path: &Path| {
+            folder.as_ref().is_none_or(|folder| {
+                path.parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(folder))
+            })
+        };
+        if plain(&link.path) && filed(&link.path) {
+            for source in &sources {
+                if let Ok(file) = open_source_file(&source.root, &link.path) {
+                    let mut file = LogFile::Plain(file);
+                    if fits(&mut file, link.offset) {
+                        return Some((link.path.clone(), file));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for source in &sources {
+            for (path, written) in source.find(&link.native_id) {
+                found.push((&source.root, path, written));
+            }
+        }
+        found.sort_by_key(|(_, path, written)| {
+            std::cmp::Reverse((filed(path), plain(path), *written))
+        });
+        let mut other = None;
+        for (root, path, _) in found {
+            let Ok(file) = open_source_file(root, &path) else {
+                continue;
+            };
+            let mut file = if plain(&path) {
+                LogFile::Plain(file)
+            } else {
+                match unpack(file, MAX_LOG_BYTES) {
+                    Ok(bytes) if (bytes.len() as u64) < MAX_LOG_BYTES => {
+                        LogFile::Packed(std::io::Cursor::new(bytes.into()))
+                    }
+                    _ => continue,
+                }
+            };
+            if fits(&mut file, link.offset) {
+                return Some((path, file));
+            }
+            other.get_or_insert((path, file));
+        }
+        other
     }
 
     /// The chat is a copy whose App has not made it yet: it still names the
@@ -362,17 +508,8 @@ impl NativeChats {
     }
 
     fn turn_is_open(&self, entry: &Entry) -> bool {
-        let Ok(mut file) = self.open_log(entry) else {
-            return false;
-        };
-        tail::latest(&mut file, None, 64, super::MAX_LINE).is_ok_and(|page| {
-            turn_open(
-                entry.app,
-                page.records
-                    .iter()
-                    .filter_map(|record| record.value.as_ref()),
-            ) == Some(true)
-        })
+        self.open_log(entry)
+            .is_ok_and(|mut file| last_turn_is_open(entry.app, &mut file))
     }
 
     pub fn standing(&self, id: &str) -> Result<Standing, ReadError> {
@@ -389,7 +526,7 @@ impl NativeChats {
             .map(|at| at.elapsed().unwrap_or_default());
         // A turn left open long ago is history, whatever it says.
         let turn_is_open = !entry.packed
-            && written.is_some_and(|ago| ago < super::provider::RUNNING_FOR)
+            && written.is_some_and(|ago| ago < RUNNING_FOR)
             && self.turn_is_open(&entry);
         let (open, place, busy) = standing(held, turn_is_open, written);
         Ok(Standing {
@@ -405,9 +542,23 @@ impl NativeChats {
         })
     }
 
-    /// Where an RMA chat's own conversation is open outside this RMA.
-    /// `home` is the App's folder for its account.
-    pub fn held_elsewhere(&self, session: &Session, home: Option<PathBuf>) -> Option<String> {
+    /// Whether an RMA chat's own conversation is open outside this RMA, and
+    /// where, asked while RMA has no turn of its own under way. `home` is the
+    /// App's folder for its account.
+    pub fn held_elsewhere(
+        &self,
+        session: &Session,
+        home: Option<PathBuf>,
+    ) -> (Open, Option<String>) {
+        self.holder_of(session, home).unwrap_or((Open::No, None))
+    }
+
+    /// None for a chat no other program can have.
+    fn holder_of(
+        &self,
+        session: &Session,
+        home: Option<PathBuf>,
+    ) -> Option<(Open, Option<String>)> {
         let app = AppKind::of(&session.harness)?;
         let native_id = session.harness_session_ref.as_deref()?;
         if self.copy_pending(session) {
@@ -418,11 +569,29 @@ impl NativeChats {
             own.find(|source| source.app == app && source.account.is_none())
                 .map(|source| source.root.clone())
         })?;
-        let log = self.links().get(&session.id).map(|link| link.path.clone());
-        look(app, &home, native_id, log.as_deref())
-            .ok()
-            .flatten()
-            .map(|holder| holder.place)
+        // The log says more only of a chat that began in the App: RMA knows
+        // which of its turns are RMA's own.
+        let link = self.links().get(&session.id).cloned();
+        let link = link.filter(|link| !link.copy && link.native_id == native_id);
+        let mut log = link
+            .as_ref()
+            .and_then(|link| self.current_log(app, session, link, Some(&home)));
+        let path = log.as_ref().map(|(path, _)| path.clone());
+        let held = look(app, &home, native_id, path.as_deref());
+        let written = match &log {
+            Some((_, LogFile::Plain(file))) => file
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .map(|at| at.elapsed().unwrap_or_default()),
+            _ => None,
+        };
+        let turn_is_open = written.is_some_and(|ago| ago < RUNNING_FOR)
+            && link
+                .zip(log.as_mut())
+                .is_some_and(|(link, (_, file))| foreign_turn_is_open(app, file, &link.own_turns));
+        let (open, place, _) = standing(held, turn_is_open, written);
+        Some((open, place))
     }
 
     pub fn picture(
@@ -466,10 +635,7 @@ impl NativeChats {
         let gone = || "This App chat is no longer available here.".to_string();
         let entry = self.entry_of(id).map_err(|_| gone())?;
         let source = self.sources.get(&entry.source_id).ok_or_else(gone)?;
-        let app = match entry.app {
-            AppKind::Claude => "Claude Code",
-            AppKind::Codex => "Codex",
-        };
+        let app = entry.app.name();
         if entry.conflict {
             return Err(format!(
                 "There are two different copies of this chat on this computer. Open it in {app} to choose one."
@@ -526,6 +692,7 @@ impl NativeChats {
                 offset,
                 seen: 0,
                 copy,
+                own_turns: Vec::new(),
             },
         })
     }
@@ -536,37 +703,80 @@ impl NativeChats {
     }
 
     pub fn link(&self, id: SessionId, continued: &Continued) -> std::io::Result<()> {
-        self.save_link(id, continued.link.clone())
+        let mut links = self.links();
+        links.insert(id, continued.link.clone());
+        self.save_links(&links)
     }
 
     /// The turns another program wrote into the chat's log since RMA last
-    /// read it. `said` holds what was sent from RMA since then, in order: the
-    /// turn that begins with one of them is RMA's own.
+    /// read it. RMA's own are known by the program or the turn a record names.
+    /// Where a log names neither, `said` tells: it holds what was sent from
+    /// RMA since then, in order, and the turn that begins with one of them is
+    /// RMA's. None for a chat that does not go on with another App's log. An
+    /// error is a sentence for the person: the log can't be read.
     pub fn catch_up(
         &self,
         session: &Session,
-        said: Vec<String>,
+        home: Option<&Path>,
+        said: &[String],
         keep: impl Fn(&str, &'static str, &[u8]) -> std::io::Result<()>,
-    ) -> Option<CaughtUp> {
-        let link = self.links().get(&session.id).cloned()?;
-        if link.copy || session.harness_session_ref.as_deref() != Some(&link.native_id) {
-            return None;
+    ) -> Result<Option<CaughtUp>, String> {
+        let link = self.links().get(&session.id).cloned();
+        let Some((link, app)) = link
+            .filter(|link| {
+                !link.copy && session.harness_session_ref.as_deref() == Some(&link.native_id)
+            })
+            .zip(AppKind::of(&session.harness))
+        else {
+            return Ok(None);
+        };
+        let name = app.name();
+        let unread = || {
+            format!(
+                "RMA could not read this chat's history in {name}, so your message was not sent. Open the chat in {name} to check that it is still there, then try again."
+            )
+        };
+        let (path, mut file) = self
+            .current_log(app, session, &link, home)
+            .ok_or_else(unread)?;
+        if !fits(&mut file, link.offset) {
+            // The App wrote the log anew. What it says now can't be told from
+            // what is in the chat already, so RMA goes on from its end.
+            let end = tail::latest(&mut file, None, 1, MAX_HISTORY_LINE).map_err(|_| unread())?;
+            let text = format!(
+                "{name} changed this chat's earlier history. Messages added there may be missing here."
+            );
+            return Ok(Some(CaughtUp {
+                events: vec![(None, EventPayload::NoteAdded { text })],
+                next_turn: session.next_turn,
+                offset: end.next,
+                path,
+            }));
         }
-        let app = AppKind::of(&session.harness)?;
-        let source = self.sources.get(&link.source_id)?;
-        let mut file = super::provider::open_source_file(&source.root, &link.path)
-            .map(LogFile::Plain)
-            .ok()?;
-        let mut read = Reading::new(app, &mut file, link.offset, session.next_turn).ok()?;
+        let mut read =
+            Reading::new(app, &mut file, link.offset, session.next_turn).map_err(|_| unread())?;
         read.sent_here = said.iter().map(|text| text.trim().to_owned()).collect();
-        read.read_to_end_of_log(&keep, |value| value["entrypoint"] != "openremote-rs")
-            .ok()?;
-        let (events, next_turn, offset) = read.finish();
-        Some(CaughtUp {
+        read.own_turns = link.own_turns;
+        read.read_to_end_of_log(&keep, |value| value["entrypoint"] != RMA_IN_CLAUDE)
+            .map_err(|_| unread())?;
+        let (mut events, next_turn, offset) = read.finish();
+        // Notes alone are the App's bookkeeping and no turn that was missed.
+        if !events.iter().any(|(_, event)| {
+            matches!(
+                event,
+                EventPayload::MessageAdded { .. }
+                    | EventPayload::ToolStarted { .. }
+                    | EventPayload::ToolResult { .. }
+            )
+        }) {
+            events.clear();
+        }
+        Ok(Some(CaughtUp {
             events,
             next_turn,
             offset,
-        })
+            path,
+        }))
     }
 
     /// The first of the chat's own events not yet weighed against its log,
@@ -584,14 +794,17 @@ impl NativeChats {
     }
 
     pub fn caught_up(&self, id: &SessionId, read: &CaughtUp, seen: u64) {
-        let link = self.links().get(id).cloned();
-        let Some(mut link) = link.filter(|link| (link.offset, link.seen) != (read.offset, seen))
-        else {
+        let mut links = self.links();
+        let Some(link) = links.get_mut(id) else {
             return;
         };
+        if (link.offset, link.seen, &link.path) == (read.offset, seen, &read.path) {
+            return;
+        }
         link.offset = read.offset;
         link.seen = seen;
-        if let Err(err) = self.save_link(*id, link) {
+        link.path.clone_from(&read.path);
+        if let Err(err) = self.save_links(&links) {
             eprintln!("session {id}: where its App's history was read to wasn't kept: {err}");
         }
     }
@@ -606,6 +819,10 @@ struct Reading<'a> {
     /// Messages RMA sent itself. The turn each one began is left out, once.
     sent_here: Vec<String>,
     skipping: bool,
+    /// The names of RMA's own turns, and whether the turn being read is one:
+    /// None while the log names none.
+    own_turns: Vec<String>,
+    own_turn: Option<bool>,
     events: Vec<Dated>,
 }
 
@@ -623,8 +840,26 @@ impl<'a> Reading<'a> {
             offset,
             sent_here: Vec::new(),
             skipping: false,
+            own_turns: Vec::new(),
+            own_turn: None,
             events: Vec::new(),
         })
+    }
+
+    /// Whose turn the records are from here on, where one says.
+    fn follow_turn(&mut self, record: &serde_json::Value) {
+        let payload = &record["payload"];
+        if self.own_turns.is_empty() {
+            return;
+        }
+        if let Some(turn) = payload["turn_id"].as_str() {
+            self.own_turn = Some(self.own_turns.iter().any(|own| own == turn));
+        } else if matches!(
+            payload["type"].as_str(),
+            Some("task_started" | "turn_started")
+        ) {
+            self.own_turn = None;
+        }
     }
 
     fn read_to_end_of_log(
@@ -647,6 +882,9 @@ impl<'a> Reading<'a> {
                 if record.value.as_ref().is_some_and(|value| !wanted(value)) {
                     continue;
                 }
+                if let Some(value) = &record.value {
+                    self.follow_turn(value);
+                }
                 let at = record.value.as_ref().and_then(written_at);
                 for (i, step) in self
                     .converter
@@ -656,9 +894,10 @@ impl<'a> Reading<'a> {
                 {
                     if let Step::User { text, .. } = &step {
                         let own = self.sent_here.iter().position(|sent| sent == text.trim());
+                        let own = own.filter(|_| self.own_turn.is_none());
                         self.skipping = own.map(|at| self.sent_here.remove(at)).is_some();
                     }
-                    if self.skipping {
+                    if self.own_turn.unwrap_or(self.skipping) {
                         continue;
                     }
                     let id = format!("native-{}-{i}", record.offset);

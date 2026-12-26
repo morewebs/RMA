@@ -463,7 +463,8 @@ fn turns_added_in_the_original_app_come_in_once_and_rmas_own_never() {
     // Another start of the daemon still knows where it was.
     let mirror = NativeChats::open(data.path(), vec![source]);
     let added = mirror
-        .catch_up(&session, vec!["go on".into()], no_pictures)
+        .catch_up(&session, None, &["go on".into()], no_pictures)
+        .unwrap()
         .unwrap();
     let said: Vec<_> = added
         .events
@@ -478,8 +479,188 @@ fn turns_added_in_the_original_app_come_in_once_and_rmas_own_never() {
     assert_eq!(said, [(1, "from the terminal"), (2, "go on")]);
     mirror.caught_up(&chat, &added, 9);
     assert_eq!(mirror.seen(&chat), Some(9));
-    let again = mirror.catch_up(&session, vec![], no_pictures).unwrap();
-    assert!(again.events.is_empty());
+    let again = mirror.catch_up(&session, None, &[], no_pictures).unwrap();
+    assert!(again.unwrap().events.is_empty());
+}
+
+/// An RMA chat that goes on with a Codex log of one turn.
+struct Linked {
+    _data: tempfile::TempDir,
+    home: tempfile::TempDir,
+    _folder: tempfile::TempDir,
+    mirror: Arc<NativeChats>,
+    path: PathBuf,
+    session: openremote_core::Session,
+}
+
+const THREAD: &str = "01800000-0000-7000-8000-000000000009";
+
+/// A Codex turn as a log that names its turns has it.
+fn named_turn(id: &str, text: &str) -> String {
+    [
+        serde_json::json!({"type":"event_msg","payload":{"type":"task_started","turn_id":id}}),
+        serde_json::json!({"type":"turn_context","payload":{"turn_id":id}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":text}]}}),
+        serde_json::json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id}}),
+    ]
+    .map(|record| format!("{record}\n"))
+    .concat()
+}
+
+impl Linked {
+    fn new() -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let day = home.path().join("sessions/2026/12/09");
+        fs::create_dir_all(&day).unwrap();
+        let path = day.join(format!("rollout-2026-12-09T14-00-00-{THREAD}.jsonl"));
+        let meta = serde_json::json!({"type":"session_meta","payload":{
+            "id":THREAD,"source":"cli","cwd":folder.path()}});
+        fs::write(&path, format!("{meta}\n{}", named_turn("t0", "Start"))).unwrap();
+        let source = Source::new(AppKind::Codex, home.path().to_path_buf(), None);
+        let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+        mirror.configure(&[source.id], true).unwrap();
+        mirror.refresh(None);
+        let row = mirror
+            .snapshot(&CatalogQuery::default())
+            .unwrap()
+            .rows
+            .pop();
+        let read = mirror
+            .read_whole(&row.unwrap().entry.id, false, no_pictures)
+            .unwrap();
+        let chat = openremote_core::SessionId::new();
+        mirror.link(chat, &read).unwrap();
+        let session = chat_on(chat, &read);
+        Self {
+            _data: data,
+            home,
+            _folder: folder,
+            mirror,
+            path,
+            session,
+        }
+    }
+
+    fn write(&self, records: &str) {
+        let mut log = fs::File::options().append(true).open(&self.path).unwrap();
+        log.write_all(records.as_bytes()).unwrap();
+    }
+
+    fn catch_up(&self, said: &[String]) -> Result<Option<continued::CaughtUp>, String> {
+        self.mirror
+            .catch_up(&self.session, Some(self.home.path()), said, no_pictures)
+    }
+
+    /// What catching up adds, and that it is not added again.
+    fn added(&self, said: &[String]) -> Vec<String> {
+        let read = self.catch_up(said).unwrap().unwrap();
+        self.mirror.caught_up(&self.session.id, &read, 1);
+        let words = |(_, event): &Dated| match event {
+            openremote_core::EventPayload::MessageAdded { message } => Some(message.text.clone()),
+            openremote_core::EventPayload::NoteAdded { text } => Some(text.clone()),
+            _ => None,
+        };
+        assert!(self.catch_up(&[]).unwrap().unwrap().events.is_empty());
+        read.events.iter().filter_map(words).collect()
+    }
+}
+
+#[test]
+fn rmas_own_codex_turns_are_known_by_their_names() {
+    let chat = Linked::new();
+    chat.mirror.own_turn(&chat.session.id, "own-1".into());
+    chat.mirror.own_turn(&chat.session.id, "own-2".into());
+    // A compaction RMA asked for has no words, and a message with a picture
+    // or a review reads otherwise in the log than it was sent.
+    chat.write(
+        &[
+            r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"own-1"}}"#,
+            r#"{"type":"compacted","payload":{"message":"Short"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"own-1"}}"#,
+            "",
+        ]
+        .join("\n"),
+    );
+    chat.write(&named_turn("own-2", "Not as it was sent"));
+    let sent = ["/compact".to_string(), "Look at this".to_string()];
+    assert!(chat.added(&sent).is_empty());
+    // The same words from another program are its own turn.
+    chat.write(&named_turn("theirs", "Look at this"));
+    assert_eq!(chat.added(&sent), ["Look at this"]);
+    // Notes alone are no turn that was missed.
+    chat.write(&format!(
+        "{}\n",
+        r#"{"type":"compacted","payload":{"message":"Short"}}"#
+    ));
+    assert!(chat.added(&[]).is_empty());
+}
+
+#[test]
+fn a_log_is_found_where_its_app_put_it_or_the_send_is_refused() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    let mut chat = Linked::new();
+    chat.write(&named_turn("a", "Before it moved"));
+    let moved = chat.home.path().join("sessions/2026/12/10");
+    fs::create_dir_all(&moved).unwrap();
+    let moved = moved.join(format!("rollout-2026-12-10T09-00-00-{THREAD}.jsonl"));
+    fs::rename(&chat.path, &moved).unwrap();
+    chat.path = moved.clone();
+    assert_eq!(chat.added(&[]), ["Before it moved"]);
+
+    chat.write(&named_turn("b", "Before it was packed"));
+    let bytes = fs::read(&moved).unwrap();
+    let packed = moved.with_extension("jsonl.zst");
+    fs::write(
+        &packed,
+        compress_to_vec(&bytes[..], CompressionLevel::Fastest),
+    )
+    .unwrap();
+    fs::remove_file(&moved).unwrap();
+    assert_eq!(chat.added(&[]), ["Before it was packed"]);
+
+    fs::write(&packed, "not a log").unwrap();
+    let refused = chat.catch_up(&[]).err().unwrap();
+    assert!(refused.contains("could not read this chat's history in Codex"));
+    fs::remove_file(&packed).unwrap();
+    assert!(chat.catch_up(&[]).is_err());
+
+    // One that was written anew is readable: the chat goes on and says so.
+    fs::write(
+        &moved,
+        &bytes[..bytes.iter().position(|b| *b == b'\n').unwrap() + 1],
+    )
+    .unwrap();
+    let added = chat.added(&[]);
+    assert_eq!(added.len(), 1);
+    assert!(added[0].contains("earlier history"));
+}
+
+#[test]
+fn a_chat_another_program_writes_in_is_held_and_rmas_own_turn_is_not() {
+    let chat = Linked::new();
+    let held = || {
+        chat.mirror
+            .held_elsewhere(&chat.session, Some(chat.home.path().to_path_buf()))
+    };
+    assert_eq!(held(), (Open::No, None));
+    let begun = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"open"}}"#;
+    chat.write(&format!("{begun}\n"));
+    assert_eq!(held(), (Open::Elsewhere, None), "a turn is being written");
+    // The same turn, when it is RMA's and was cut off.
+    chat.mirror.own_turn(&chat.session.id, "open".into());
+    assert_eq!(held(), (Open::No, None));
+}
+
+#[test]
+fn a_chat_is_told_once_that_it_is_in_doubt() {
+    let data = tempfile::tempdir().unwrap();
+    let mirror = NativeChats::open(data.path(), Vec::new());
+    let chat = openremote_core::SessionId::new();
+    assert!(mirror.first_doubt(chat));
+    assert!(!mirror.first_doubt(chat));
 }
 
 /// The messages Search finds: the chat, the message's id and what it reads.
