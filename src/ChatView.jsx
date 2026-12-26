@@ -635,13 +635,15 @@ export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
   onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
   onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null, onAccountName = null,
-  popoutActionsRef = null, teamSlot = null,
+  popoutActionsRef = null, teamSlot = null, bot = null,
 }) {
+  // Inside Bots (`bot`), the place around this view has the name, the menu and
+  // the panel: only the conversation and its composer are drawn here.
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
   const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
-  const compactControls = phone || narrowComposer
+  const compactControls = phone || narrowComposer || Boolean(bot)
   const {
     capabilities,
     capabilitiesFor,
@@ -687,7 +689,7 @@ export default function ChatView({
   const [slashNote, setSlashNote] = useState(null)
   // A synced chat may run on another device: what can be done from here.
   const access = chatAccess(chat, devices, thisDevice, cloud)
-  const reachable = access === 'here' || access === 'remote'
+  const reachable = (access === 'here' || access === 'remote') && !bot?.deleted
   const canRefresh = reachable && connection.state === 'connected'
   const elsewhere = chat.executor && chat.executor !== thisDevice
   const where = elsewhere ? deviceName(devices, chat.executor) : 'this computer'
@@ -1193,7 +1195,8 @@ export default function ChatView({
     // action it names.
     const name = action ?? typed
     if (name === 'new') {
-      requestApp('new-chat', { chatId: chat.id })
+      if (bot) bot.onStartFresh()
+      else requestApp('new-chat', { chatId: chat.id })
       return
     }
     if (name === 'help' || name === 'status') {
@@ -2081,7 +2084,7 @@ export default function ChatView({
     )
   }
 
-  const canRevert = !paired && reachable && Boolean(chat.workspace)
+  const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
   if (popoutActionsRef) {
     const rights = chatRights(chat, {
       access,
@@ -2110,6 +2113,7 @@ export default function ChatView({
       askSync: () => headerBridgeRef.current?.askSync?.(),
       askDelete: () => headerBridgeRef.current?.askDelete?.(),
       toggleSideChat: !paired ? () => setSideChatOpen((open) => !open) : null,
+      toggleCanvas: !paired ? () => setCanvasOpen((open) => !open) : null,
     }
   }
 
@@ -2147,12 +2151,26 @@ export default function ChatView({
           onSideChat={!paired ? () => setSideChatOpen((open) => !open) : null}
           sideChatOpen={sideChatOpen}
           onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}
-          onPopOut={!popoutHeader ? onPopOut : null}
-          noticesOnly={popoutHeader}
-          actionBridgeRef={popoutHeader ? headerBridgeRef : null}
+          onPopOut={!popoutHeader && !bot ? onPopOut : null}
+          noticesOnly={popoutHeader || Boolean(bot)}
+          actionBridgeRef={popoutHeader || bot ? headerBridgeRef : null}
         />
       </ComponentBoundary>
-      {!paired && (activeBotId || canvasOpen || sessionApprovals.length > 0 || carryOnReady) && (
+      {bot && (carryOnReady || botBarNote) && (
+        <div className="bs-chat-bot-bar" role="region" aria-label="Bot chat controls">
+          <div className="bs-chat-bot-ident">
+            {botBarNote && <span className="bs-muted pv" role="status">{botBarNote}</span>}
+          </div>
+          {carryOnReady && (
+            <button type="button" className="bs-btn bs-btn--primary bs-btn--sm"
+              disabled={carryOnBusy || !reachable} onClick={handleCarryOn}>
+              <Play size={12} aria-hidden="true" />
+              {carryOnBusy ? 'Resuming...' : 'Carry on'}
+            </button>
+          )}
+        </div>
+      )}
+      {!bot && !paired && (activeBotId || canvasOpen || sessionApprovals.length > 0 || carryOnReady) && (
         <div className="bs-chat-bot-bar" role="region" aria-label="Bot chat controls">
           <div className="bs-chat-bot-ident">
             {activeBotId && (
@@ -2253,7 +2271,7 @@ export default function ChatView({
             followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32
           }}>
             <div className="cv-thread" ref={threadRef}>
-              {rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
+              {rail.length === 0 && bot ? bot.waiting ?? null : rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
                 {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
               </p>}
               {quiet.map(renderRailItem)}
@@ -2288,6 +2306,7 @@ export default function ChatView({
             ))}
           </div>
         )}
+        {bot?.cards}
         {!paired && conversationGrants.length > 0 && (
           <ConversationAllowancesBar
             grants={conversationGrants}
@@ -2299,7 +2318,8 @@ export default function ChatView({
             }
           />
         )}
-        <div className="cv-box" ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+        {bot?.deleted && <p className="bp-deleted" role="note">This bot was deleted. You can still read what it wrote.</p>}
+        <div className="cv-box" hidden={bot?.deleted || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           {blockingQuestion?.model.canReplyWithText && (
             <div className="cv-question-composer-actions">
@@ -2321,7 +2341,7 @@ export default function ChatView({
                 {accountNotice.action === 'reconnect' ? (
                   <button type="button" className="cv-notice-act" onClick={() => setReconnecting(chatAccount.account)}>Reconnect</button>
                 ) : (
-                  <button type="button" className="cv-notice-act" onClick={() => requestApp('new-chat', { chatId: chat.id })}>Start a new chat</button>
+                  <button type="button" className="cv-notice-act" onClick={() => (bot ? bot.onStartFresh() : requestApp('new-chat', { chatId: chat.id }))}>{bot ? 'Start fresh' : 'Start a new chat'}</button>
                 )}
               </span>
             </div>
@@ -2451,9 +2471,9 @@ export default function ChatView({
                 }
               }}
               placeholder={
-                blocked ??
+                bot?.deleted ? '' : blocked ??
                 (canCompose
-                  ? delivery.send === 'dismiss'
+                  ? bot && !pendingDecision && !turnOpen ? `Message ${bot.name}` : delivery.send === 'dismiss'
                     ? 'Send a message'
                     : pendingDecision
                     ? 'Decide above - or queue a message'
