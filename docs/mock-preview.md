@@ -35,7 +35,7 @@ location.reload()
 ```
 
 Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`, `showcase`, `team`,
-`models`. In `questions`,
+`models`, `sidebar`. In `questions`,
 open **Polish the chat composer** to try a radio question, a checkbox
 question, a custom answer, and an existing queued message. They affect sample API data,
 not the real app's behavior. Use `attention` to compare a chat with two
@@ -45,6 +45,10 @@ command, board activity, and a PR review bot asking before it posts a comment.
 Use `team` for a chat with four workers: one working, one with a question, one idle
 in a worktree and one stopped.
 Use `models` for Models: see below.
+Use `sidebar` for a full sidebar: four projects, one of them empty, a chat with
+two workers, a failed chat, a right-to-left title and loose chats. To have a chat
+ask for an approval while you watch, in any scenario,
+`POST {"chat": "atlas-search"}` to `/__mock/__preview/approval`.
 Set **Settings > Appearance > Color theme** to Light for product captures.
 
 To start in a scenario, set `OPENREMOTE_MOCK_SCENARIO`; to use another port, set

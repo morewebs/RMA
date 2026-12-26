@@ -82,7 +82,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -222,6 +222,39 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         chat('deleted-account-chat', 'Check the old billing export', 'claude', { app_account_id: 'claude-gone' }),
       ]
     }
+    // Enough of everything the sidebar draws to see it full.
+    if (next === 'sidebar') {
+      projects = [
+        { id: 'atlas', name: 'Atlas', folders: ['/preview/atlas'] },
+        { id: 'storefront', name: 'Storefront', folders: ['/preview/storefront'] },
+        { id: 'field-notes', name: 'Field notes', folders: ['/preview/field-notes'] },
+        { id: 'billing', name: 'Billing export', folders: ['/preview/billing'] },
+      ]
+      const chat = (id, title, harness, project, extra) =>
+        ({ ...session(id, title, harness, project ? `/preview/${project}` : null), ...extra })
+      const worker = (id, title, harness, spawned, state) =>
+        chat(id, title, harness, 'atlas', { status: state, parent: { chat: 'atlas-map', depth: 1, spawned_at: spawned } })
+      sessions = [
+        chat('atlas-map', 'Redraw the map tiles when the zoom changes', 'claude', 'atlas'),
+        chat('store-cart', 'Keep the cart after signing in', 'codex', 'storefront'),
+        chat('atlas-search', 'Search places by postcode', 'codex', 'atlas'),
+        chat('loose-names', 'Compare three names for the release', 'claude', null),
+        chat('atlas-offline', 'Cache the last region for offline use and show how old it is', 'opencode', 'atlas'),
+        chat('loose-rtl', 'ترتيب المحادثات في الشريط الجانبي حسب آخر رسالة أرسلتها', 'claude', null),
+        chat('store-tax', 'Show prices with tax included', 'claude', 'storefront', { status: 'failed' }),
+        chat('atlas-export', 'Export a route as GPX', 'claude', 'atlas'),
+        chat('billing-csv', 'Split invoices by month', 'codex', 'billing'),
+        chat('atlas-legend', 'Explain the legend colors', 'grok', 'atlas'),
+        chat('loose-shell', 'Why does my shell start slowly?', 'codex', null),
+        chat('atlas-units', 'Switch between miles and kilometers', 'pi', 'atlas'),
+        chat('store-photos', 'Load product photos in order', 'opencode', 'storefront'),
+        chat('loose-regex', 'A regular expression for ISO dates', 'grok', null),
+        worker('atlas-tiles', 'Measure the tile cache', 'codex', stamp - 120, 'working'),
+        worker('atlas-check', 'Check the redraw on a slow phone', 'opencode', stamp - 60, 'idle'),
+      ]
+    }
+    // Listed newest first, an hour apart, so every sort has something to sort.
+    sessions.forEach((chat, i) => { chat.created_at = now - i * 3_600_000 })
     automations = []
     acpApps = []
     cloudSigningIn = false
@@ -341,6 +374,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   }
   function session(id, title, harness, workspace) {
     return { id, title, harness, workspace, status: 'idle', created_at: Date.now(), updated_at: Date.now(), events: [], queue: [], permission_mode: 'default' }
+  }
+  // A command waiting for a yes, in any chat, as an App asks for one.
+  function askApproval(chat, command = 'npm test') {
+    addEvent(chat, { type: 'decision.requested', decision: {
+      id: randomUUID(), turn: 1, kind: 'approval', state: 'pending', created_at: Date.now(), tool_name: 'commandExecution',
+      harness_request: { command }, options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
+    } })
+    status(chat, 'waiting')
   }
   function addEvent(chat, data) {
     const event = { ...data, seq: (chat.events.at(-1)?.seq ?? 0) + 1, at: Date.now() }
@@ -516,6 +557,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
             secrets: Object.fromEntries([...secrets].map((key) => [key, dictation.values[key] === true])),
           })
         }
+      }
+      // Something happening in the background: a chat asks to run a command.
+      if (path === '/__preview/approval' && method === 'POST') {
+        const chat = sessions.find((row) => row.id === body.chat)
+        if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        askApproval(chat, body.command)
+        return reply(res, { ok: true })
       }
       if (path === '/__preview/outage' && method === 'POST') {
         usageOut = body.out === true
@@ -978,7 +1026,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           if (why) return reply(res, { error: why }, 409)
         }
         if (action === 'queue' && method === 'POST') {
-          chat.queue.push({ id: randomUUID(), text: body.text, at: Date.now() })
+          chat.last_prompt_at = Date.now()
+          chat.queue.push({ id: randomUUID(), text: body.text, at: chat.last_prompt_at })
           addEvent(chat, { type: 'queue.changed', queue: chat.queue, paused: false })
           return reply(res, chat)
         }
@@ -1012,6 +1061,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         else if (action === 'resume') status(chat, 'idle')
         else if (action === 'prompts' || action === 'steer') {
           chat.title ||= body.text?.split('\n')[0]?.slice(0, 44) || 'New chat'
+          chat.last_prompt_at = Date.now()
           addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '[Attachment]', turn: chat.events.length } })
           status(chat, 'running')
           // "/compact" summarizes the chat; "demo context 91" fills it to 91%.

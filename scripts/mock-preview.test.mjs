@@ -158,6 +158,22 @@ test('the showcase has one workflow across chats and the bot workspace', async t
   assert.equal(bots[0].automations[0].schedule_or_event, 'pull_request.opened')
 })
 
+test('the sidebar scenario times what the user sends apart from what a chat does', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'sidebar' })
+  const before = await api.sessions()
+  const times = before.map(chat => chat.created_at)
+  assert.deepEqual(times, [...times].sort((a, b) => b - a))
+  assert.equal(new Set(times).size, before.length, 'no two chats were created together')
+  await api.prompt('store-cart', 'Try it with an expired session')
+  const ask = body => fetch(`${origin}/__preview/approval`, { method: 'POST', body: JSON.stringify(body) })
+  assert.equal((await ask({ chat: 'atlas-search' })).status, 200)
+  assert.equal((await ask({ chat: 'nobody' })).status, 404)
+  const after = Object.fromEntries((await api.sessions()).map(chat => [chat.id, chat]))
+  assert.ok(after['store-cart'].last_prompt_at > 0)
+  assert.equal(after['atlas-search'].attention.kind, 'approval')
+  assert.equal(after['atlas-search'].last_prompt_at, undefined, 'an approval is not something the user sent')
+})
+
 // ---- the `models` scenario ----
 
 const MODELS = { scenario: 'models', checkMs: 50, signInMs: 60_000 }
