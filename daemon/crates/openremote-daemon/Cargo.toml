@@ -50,6 +50,8 @@ tower = { version = "0.5", features = ["util"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 tar = "0.4"
+# Codex compresses the logs of chats it is done with
+ruzstd = { version = "0.8.1", default-features = false, features = ["std"] }
 # marketplace entries: an archive's sha256 pin, an npm tarball's integrity
 # (sha512, or the older sha1 shasum), and npm version ranges
 sha2 = "0.10"
@@ -88,6 +90,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Power",
+    "Win32_System_RestartManager",
     "Win32_System_Threading",
 ] }
 

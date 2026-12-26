@@ -1,12 +1,18 @@
-//! Local, read-only mirrors of chats owned by another App.
+//! Chats that began in another App. Reading one changes nothing in the App's
+//! own files; going on with one is `continued`.
+mod continued;
+mod convert;
+mod holder;
 mod provider;
 mod tail;
 
+pub(crate) use continued::{Dated, Open};
+use convert::Settings;
 use notify::{RecursiveMode, Watcher};
 pub(crate) use provider::NativeHistoryQuery;
 use provider::{
-    AppKind, Entry, Item, MAX_LINE, Source, canonical_existing_prefix, cursor, file_identity, item,
-    local_path, open_source_file,
+    AppKind, Entry, Item, LogFile, MAX_LINE, Source, canonical_existing_prefix, cursor,
+    file_identity, item, local_path, open_source_file, unpack,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +25,13 @@ const RECONCILE: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(80);
 const MAX_DIRTY: usize = 1024;
 const HISTORY_PAGE: usize = 64;
+/// A page reads on until it has this much to show: most of a long log's
+/// records are the App's own bookkeeping.
+const HISTORY_STEPS: usize = 60;
+const HISTORY_READS: usize = 40;
+/// A record with a picture in it is one long line.
+const MAX_HISTORY_LINE: usize = 32 * 1024 * 1024;
+const SETTINGS_LINES: usize = 400;
 const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
 
 pub(crate) struct NativeChats {
@@ -29,6 +42,10 @@ pub(crate) struct NativeChats {
     changed: watch::Sender<u64>,
     kick: Arc<Notify>,
     reads: Arc<tokio::sync::Semaphore>,
+    links_path: PathBuf,
+    links: Mutex<continued::Links>,
+    /// The compressed log read last, unpacked: its next page is likely next.
+    unpacked: Mutex<Option<(PathBuf, String, Arc<[u8]>)>>,
 }
 
 #[derive(Default)]
@@ -100,6 +117,11 @@ pub(crate) enum ReadError {
 #[derive(Serialize)]
 pub(crate) struct HistoryPage {
     items: Vec<Item>,
+    /// The same records as RMA's own events. The console numbers the turns.
+    events: Vec<serde_json::Value>,
+    /// What the chat last ran with. Only with its newest page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<Settings>,
     before: Option<String>,
     next: String,
     more: bool,
@@ -133,6 +155,11 @@ impl NativeChats {
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default();
+        let links_path = data.join("continued-chats.json");
+        let links = std::fs::read(&links_path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
         let (changed, _) = watch::channel(0);
         Arc::new(Self {
             config_path,
@@ -148,6 +175,9 @@ impl NativeChats {
             changed,
             kick: Arc::new(Notify::new()),
             reads: Arc::new(tokio::sync::Semaphore::new(4)),
+            links_path,
+            links: Mutex::new(links),
+            unpacked: Mutex::new(None),
         })
     }
 
@@ -463,7 +493,7 @@ impl NativeChats {
         let sessions = store
             .sessions()
             .into_iter()
-            .filter(|s| store.executes_here(s))
+            .filter(|s| store.executes_here(s) && !self.copy_pending(s))
             .collect::<Vec<_>>();
         let own = sessions
             .iter()
@@ -516,6 +546,15 @@ impl NativeChats {
         id: String,
         query: NativeHistoryQuery,
     ) -> Result<HistoryPage, ReadError> {
+        self.reading(move |catalog| catalog.history(&id, query))
+            .await
+    }
+
+    /// Reads files off the async threads, a few at a time.
+    pub async fn reading<T: Send + 'static>(
+        self: &Arc<Self>,
+        read: impl FnOnce(&Self) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
         let permit = self
             .reads
             .clone()
@@ -524,10 +563,48 @@ impl NativeChats {
         let catalog = self.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            catalog.history(&id, query)
+            read(&catalog)
         })
         .await
         .map_err(|_| ReadError::Unavailable)?
+    }
+
+    /// The log of this row, or an error when another file is in its place.
+    fn open_log(&self, entry: &Entry) -> Result<LogFile, ReadError> {
+        let source = self
+            .sources
+            .get(&entry.source_id)
+            .ok_or(ReadError::NotFound)?;
+        let file =
+            open_source_file(&source.root, &entry.path).map_err(|_| ReadError::Unavailable)?;
+        let metadata = file.metadata().map_err(|_| ReadError::Unavailable)?;
+        if file_identity(&file, &metadata) != entry.file_id {
+            return Err(ReadError::Changed);
+        }
+        if metadata.len() > MAX_LOG_BYTES {
+            return Err(ReadError::Unavailable);
+        }
+        if !entry.packed {
+            return Ok(LogFile::Plain(file));
+        }
+        let mut last = self.unpacked.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((_, _, bytes)) = last
+            .as_ref()
+            .filter(|(path, generation, _)| *path == entry.path && *generation == entry.generation)
+        {
+            return Ok(LogFile::Packed(std::io::Cursor::new(Arc::clone(bytes))));
+        }
+        let bytes = unpack(file, MAX_LOG_BYTES).map_err(|_| ReadError::Unavailable)?;
+        if bytes.len() as u64 >= MAX_LOG_BYTES {
+            return Err(ReadError::Unavailable);
+        }
+        let bytes: Arc<[u8]> = bytes.into();
+        *last = Some((
+            entry.path.clone(),
+            entry.generation.clone(),
+            Arc::clone(&bytes),
+        ));
+        Ok(LogFile::Packed(std::io::Cursor::new(bytes)))
     }
 
     fn history(&self, id: &str, query: NativeHistoryQuery) -> Result<HistoryPage, ReadError> {
@@ -543,19 +620,7 @@ impl NativeChats {
         if entry.conflict {
             return Err(ReadError::Changed);
         }
-        let source = self
-            .sources
-            .get(&entry.source_id)
-            .ok_or(ReadError::NotFound)?;
-        let mut file =
-            open_source_file(&source.root, &entry.path).map_err(|_| ReadError::Unavailable)?;
-        let metadata = file.metadata().map_err(|_| ReadError::Unavailable)?;
-        if file_identity(&file, &metadata) != entry.file_id {
-            return Err(ReadError::Changed);
-        }
-        if metadata.len() > MAX_LOG_BYTES {
-            return Err(ReadError::Unavailable);
-        }
+        let mut file = self.open_log(&entry)?;
         let offset = if let Some(raw) = query.before.as_ref().or(query.after.as_ref()) {
             let Some((generation, tail)) = raw.split_once(':') else {
                 return Err(ReadError::Invalid);
@@ -573,18 +638,48 @@ impl NativeChats {
         } else {
             None
         };
-        let page = if query.after.is_some() {
+        let unavailable = |_| ReadError::Unavailable;
+        let mut page = if query.after.is_some() {
             tail::after(
                 &mut file,
                 offset.unwrap_or_default(),
                 HISTORY_PAGE,
-                MAX_LINE,
+                MAX_HISTORY_LINE,
             )
         } else {
-            tail::latest(&mut file, offset, HISTORY_PAGE, MAX_LINE)
+            tail::latest(&mut file, offset, HISTORY_PAGE, MAX_HISTORY_LINE)
         }
-        .map_err(|_| ReadError::Unavailable)?;
-        let make_cursor = |file: &mut std::fs::File, offset| {
+        .map_err(unavailable)?;
+        let mut events =
+            continued::page_events(entry.app, &mut file, &page.records).map_err(unavailable)?;
+        for _ in 0..HISTORY_READS {
+            if events.len() >= HISTORY_STEPS || query.after.is_some() {
+                break;
+            }
+            let Some(before) = page.before else {
+                break;
+            };
+            let older = tail::latest(&mut file, Some(before), HISTORY_PAGE, MAX_HISTORY_LINE)
+                .map_err(unavailable)?;
+            let mut shown = continued::page_events(entry.app, &mut file, &older.records)
+                .map_err(unavailable)?;
+            shown.append(&mut events);
+            events = shown;
+            let mut records = older.records;
+            records.append(&mut page.records);
+            page.records = records;
+            page.before = older.before;
+        }
+        let settings = if offset.is_none() {
+            let latest = tail::latest(&mut file, None, SETTINGS_LINES, MAX_LINE)
+                .map_err(unavailable)?
+                .records;
+            let newest_first = latest.iter().rev().filter_map(|r| r.value.as_ref());
+            Some(Settings::of(entry.app, newest_first))
+        } else {
+            None
+        };
+        let make_cursor = |file: &mut LogFile, offset| {
             cursor(file, &entry.generation, offset).map_err(|_| ReadError::Changed)
         };
         let before = page
@@ -607,6 +702,8 @@ impl NativeChats {
         }
         Ok(HistoryPage {
             items,
+            events,
+            settings,
             before,
             next,
             more: page.more,

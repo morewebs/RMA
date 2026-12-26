@@ -195,6 +195,10 @@ pub struct SpawnOptions {
     /// Resume the harness's own conversation (claude `--resume=<id>`,
     /// codex `thread/resume`, pi `--session`, …).
     pub resume: Option<String>,
+    /// Resume a copy of that conversation under an id of its own, and leave
+    /// the original as it is (claude `--fork-session`, codex `thread/fork`).
+    /// Harnesses without one ignore it: only those two are asked.
+    pub fork: bool,
     pub include_deltas: bool,
     /// Run the harness's own fast mode (claude `fastMode`, codex service
     /// tier `fast`) - the harness's speed tier, never a model switch.

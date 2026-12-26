@@ -1047,6 +1047,57 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/native-chats/{id}/state": {
+            "parameters": [path_id_param("id", "Local catalog chat ID")],
+            "get": {
+                "operationId": "readNativeChatState",
+                "summary": "Whether another program has this App chat open now",
+                "responses": {
+                    "200": json_response("open is no, elsewhere (with place and busy) or unknown", json!({"type":"object"})),
+                    "404": json_response("Chat unavailable on this device", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/native-chats/{id}/pictures/{offset}/{number}": {
+            "parameters": [
+                path_id_param("id", "Local catalog chat ID"),
+                {"in": "path", "name": "offset", "required": true, "schema": {"type": "integer"}},
+                {"in": "path", "name": "number", "required": true, "schema": {"type": "integer"}}
+            ],
+            "get": {
+                "operationId": "readNativeChatPicture",
+                "summary": "A picture named by an event of the chat's history",
+                "responses": {
+                    "200": {"description": "The picture", "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}},
+                    "404": json_response("The picture is no longer on this device", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/native-chats/{id}/continue": {
+            "parameters": [path_id_param("id", "Local catalog chat ID")],
+            "post": {
+                "operationId": "continueNativeChat",
+                "summary": "Make an App chat an RMA chat with its history; the next message goes on in the App's own conversation, or in a copy",
+                "requestBody": {
+                    "required": true,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "properties": {
+                            "copy": {"type": "boolean", "default": false},
+                            "model": {"type": "string"},
+                            "effort": {"type": "string"},
+                            "permission_mode": {"type": "string"},
+                            "fast": {"type": "boolean", "default": false}
+                        }
+                    }}}
+                },
+                "responses": {
+                    "200": json_response("The RMA chat, stopped until its next message", ref_schema("Session")),
+                    "404": json_response("Chat unavailable on this device", ref_schema("ErrorResponse")),
+                    "409": json_response("Open elsewhere, archived, in two copies, or its folder is gone", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/native-chats/stream": {
             "get": {
                 "operationId": "watchNativeChatCatalog",
@@ -1982,6 +2033,9 @@ mod tests {
             "/native-chats",
             "/native-chats/sources",
             "/native-chats/{id}/history",
+            "/native-chats/{id}/state",
+            "/native-chats/{id}/pictures/{offset}/{number}",
+            "/native-chats/{id}/continue",
             "/native-chats/stream",
             "/sessions/{id}",
             "/sessions/{id}/snapshots",

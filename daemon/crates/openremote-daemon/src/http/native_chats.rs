@@ -1,8 +1,10 @@
 //! Local console only. Do not merge these routes into the peer or Guest API.
-use super::{App, Arc, AxumPath, Json, Response, State, StatusCode, error, get};
+use super::{App, Arc, AxumPath, Json, Response, State, StatusCode, error, get, supervisor_error};
 use crate::native_chats::{CatalogQuery, NativeHistoryQuery, ReadError};
+use crate::supervisor::outside::ContinueWith;
 use axum::Router;
 use axum::extract::Query;
+use axum::http::header;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use serde::Deserialize;
@@ -16,6 +18,15 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/native-chats/sources", axum::routing::put(configure))
         .route("/native-chats/stream", get(stream))
         .route("/native-chats/{id}/history", get(history))
+        .route("/native-chats/{id}/state", get(standing))
+        .route(
+            "/native-chats/{id}/pictures/{offset}/{number}",
+            get(picture),
+        )
+        .route(
+            "/native-chats/{id}/continue",
+            axum::routing::post(continue_here),
+        )
 }
 
 async fn catalog(State(app): State<Arc<App>>, Query(query): Query<CatalogQuery>) -> Response {
@@ -62,6 +73,53 @@ async fn history(
     match app.native_chats.read_history(id, query).await {
         Ok(page) => Json(page).into_response(),
         Err(err) => read_error(err),
+    }
+}
+
+/// Whether another program has the chat open, looked up now.
+async fn standing(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let found = app
+        .native_chats
+        .reading(move |chats| chats.standing(&id))
+        .await;
+    match found {
+        Ok(standing) => Json(standing).into_response(),
+        Err(err) => read_error(err),
+    }
+}
+
+async fn picture(
+    State(app): State<Arc<App>>,
+    AxumPath((id, offset, number)): AxumPath<(String, u64, usize)>,
+) -> Response {
+    let found = app
+        .native_chats
+        .reading(move |chats| chats.picture(&id, offset, number))
+        .await;
+    match found {
+        Ok((mime, bytes)) => (
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::CACHE_CONTROL, "private, no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(err) => read_error(err),
+    }
+}
+
+/// Makes the chat one of RMA's, with its history. It starts with the next
+/// message, on the App's own conversation or a copy of it.
+async fn continue_here(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(with): Json<ContinueWith>,
+) -> Response {
+    match app.supervisor.continue_outside(id, with).await {
+        Ok(session) => Json(session).into_response(),
+        Err(err) => supervisor_error(err),
     }
 }
 

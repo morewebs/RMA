@@ -320,3 +320,149 @@ fn a_chat_is_named_by_the_persons_words_and_never_by_what_rma_added() {
     };
     assert_eq!((found("find a map"), found("rma-bot-brief")), (1, 0));
 }
+
+const ASKED: NativeHistoryQuery = NativeHistoryQuery {
+    before: None,
+    after: None,
+};
+
+fn no_pictures(_: &str, _: &'static str, _: &[u8]) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// A stopped RMA chat that goes on with this conversation.
+fn chat_on(id: openremote_core::SessionId, read: &continued::Continued) -> openremote_core::Session {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "harness": read.app, "status": "stopped", "created_at": 1, "updated_at": 1,
+        "harness_session_ref": read.native_id, "next_turn": read.next_turn,
+        "workspace": read.workspace,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_compressed_codex_log_lists_and_reads_like_a_plain_one() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let day = home.path().join("sessions/2026/12/09");
+    fs::create_dir_all(&day).unwrap();
+    let id = "01800000-0000-7000-8000-000000000007";
+    let log = format!(
+        "{}\n{}\n",
+        serde_json::json!({"type":"session_meta","payload":{"id":id,"source":"cli","cwd":"C:/x"}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":"Packed words"}]}}),
+    );
+    let name = format!("rollout-2026-12-09T14-00-00-{id}.jsonl.zst");
+    let packed = compress_to_vec(log.as_bytes(), CompressionLevel::Uncompressed);
+    fs::write(day.join(name), packed).unwrap();
+    let source = Source::new(AppKind::Codex, home.path().to_path_buf(), None);
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let rows = mirror.snapshot(&CatalogQuery::default()).unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].entry.title, "Packed words");
+    assert!(!rows[0].entry.running);
+    let page = mirror.history(&rows[0].entry.id, ASKED).unwrap();
+    assert_eq!(page.events[0]["message"]["text"], "Packed words");
+}
+
+#[test]
+fn a_page_reads_past_bookkeeping_to_what_was_said() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("projects").join("fixture");
+    fs::create_dir_all(&project).unwrap();
+    let id = "01800000-0000-7000-8000-000000000001";
+    let mut log = format!(
+        "{}\n",
+        serde_json::json!({"type":"user","sessionId":id,"message":{"role":"user","content":"First words"}})
+    );
+    for _ in 0..300 {
+        log.push_str("{\"type\":\"attachment\",\"attachment\":{\"type\":\"hook_success\"}}\n");
+    }
+    fs::write(project.join(format!("{id}.jsonl")), log).unwrap();
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let row = mirror
+        .snapshot(&CatalogQuery::default())
+        .unwrap()
+        .rows
+        .pop()
+        .unwrap();
+    let page = mirror.history(&row.entry.id, ASKED).unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0]["message"]["text"], "First words");
+    assert!(page.before.is_none());
+}
+
+#[test]
+fn turns_added_in_the_original_app_come_in_once_and_rmas_own_never() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let day = home.path().join("sessions/2026/12/09");
+    fs::create_dir_all(&day).unwrap();
+    let id = "01800000-0000-7000-8000-000000000008";
+    let path = day.join(format!("rollout-2026-12-09T14-00-00-{id}.jsonl"));
+    let turn = |text: &str| {
+        [
+            serde_json::json!({"type":"event_msg","payload":{"type":"task_started"}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+                "content":[{"type":"input_text","text":text}]}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"task_complete"}}),
+        ]
+        .map(|record| format!("{record}\n"))
+        .concat()
+    };
+    let meta = serde_json::json!({"type":"session_meta","payload":{
+        "id":id,"source":"cli","cwd":folder.path()}});
+    fs::write(&path, format!("{meta}\n{}", turn("Start"))).unwrap();
+    let source = Source::new(AppKind::Codex, home.path().to_path_buf(), None);
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(std::slice::from_ref(&source.id), true).unwrap();
+    mirror.refresh(None);
+    let row = mirror
+        .snapshot(&CatalogQuery::default())
+        .unwrap()
+        .rows
+        .pop()
+        .unwrap();
+    let read = mirror
+        .read_whole(&row.entry.id, false, no_pictures)
+        .unwrap();
+    assert_eq!(read.next_turn, 1);
+    let chat = openremote_core::SessionId::new();
+    mirror.link(chat, &read).unwrap();
+    let session = chat_on(chat, &read);
+
+    let mut log = fs::File::options().append(true).open(&path).unwrap();
+    // The person says the same words here and there: only RMA's go.
+    for text in ["go on", "from the terminal", "go on"] {
+        log.write_all(turn(text).as_bytes()).unwrap();
+    }
+    // Another start of the daemon still knows where it was.
+    let mirror = NativeChats::open(data.path(), vec![source]);
+    let added = mirror
+        .catch_up(&session, vec!["go on".into()], no_pictures)
+        .unwrap();
+    let said: Vec<_> = added
+        .events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            openremote_core::EventPayload::MessageAdded { message } => {
+                Some((message.turn, message.text.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [(1, "from the terminal"), (2, "go on")]);
+    mirror.caught_up(&chat, &added, 9);
+    assert_eq!(mirror.seen(&chat), Some(9));
+    let again = mirror.catch_up(&session, vec![], no_pictures).unwrap();
+    assert!(again.events.is_empty());
+}

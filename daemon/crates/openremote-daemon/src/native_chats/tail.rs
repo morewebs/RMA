@@ -1,5 +1,4 @@
 use serde_json::Value;
-use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 
 pub(super) struct Record {
@@ -15,22 +14,22 @@ pub(super) struct Page {
 }
 
 pub(super) fn after(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     start: u64,
     limit: usize,
     max_line: usize,
 ) -> io::Result<Page> {
-    let end = file.metadata()?.len();
+    let end = file.seek(SeekFrom::End(0))?;
     forward(file, start, end, limit, max_line)
 }
 
 pub(super) fn latest(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     before: Option<u64>,
     limit: usize,
     max_line: usize,
 ) -> io::Result<Page> {
-    let len = file.metadata()?.len();
+    let len = file.seek(SeekFrom::End(0))?;
     let mut cursor = before.unwrap_or(len);
     if cursor > len {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -62,7 +61,7 @@ pub(super) fn latest(
 }
 
 fn forward(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     start: u64,
     end: u64,
     limit: usize,
@@ -72,7 +71,7 @@ fn forward(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     file.seek(SeekFrom::Start(start))?;
-    let mut reader = BufReader::new(file.take(end - start));
+    let mut reader = BufReader::new(Read::take(&mut *file, end - start));
     let mut next = start;
     let mut records = Vec::new();
     let mut line = Vec::new();

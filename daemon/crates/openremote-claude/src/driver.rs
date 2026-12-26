@@ -1057,6 +1057,9 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
             ));
         }
         argv.push(format!("--resume={id}").into());
+        if opts.fork {
+            argv.push("--fork-session".into());
+        }
     }
     if opts.include_deltas {
         argv.push("--include-partial-messages".into());
@@ -1516,6 +1519,7 @@ mod tests {
             model: Some("sonnet".into()),
             permission_mode: Some("default".into()),
             resume: Some("abc; --dangerously-skip-permissions".into()),
+            fork: false,
             include_deltas: true,
             fast: false,
             mcp_servers: Vec::new(),

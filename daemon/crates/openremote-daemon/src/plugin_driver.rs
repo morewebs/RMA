@@ -1283,6 +1283,7 @@ mod tests {
             permission_mode: Some("ask".into()),
             effort: None,
             resume: None,
+            fork: false,
             include_deltas: false,
             fast: true,
             mcp_servers: vec![

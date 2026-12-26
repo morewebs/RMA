@@ -1137,6 +1137,12 @@ fn choice_spec(tool: &str, summary: Option<String>, choices: &[(&str, &str)]) ->
 fn thread_request(opts: &SpawnOptions) -> (&'static str, Value, String) {
     let mut params = thread_params(opts);
     match &opts.resume {
+        // The copy gets an id of its own, which the answer names.
+        Some(source) if opts.fork => {
+            params["threadId"] = json!(source);
+            params["excludeTurns"] = json!(true);
+            ("thread/fork", params, String::new())
+        }
         Some(resume) => {
             params["threadId"] = json!(resume);
             params["excludeTurns"] = json!(true);
@@ -2710,6 +2716,19 @@ mod tests {
         });
         assert_eq!(method, "thread/start");
         assert!(thread.is_empty() && params.get("threadId").is_none());
+    }
+
+    #[test]
+    fn a_copy_forks_the_thread_and_waits_for_its_own_id() {
+        let (method, params, thread) = thread_request(&SpawnOptions {
+            cwd: PathBuf::from("/w"),
+            resume: Some("thr_1".into()),
+            fork: true,
+            ..Default::default()
+        });
+        assert_eq!(method, "thread/fork");
+        assert_eq!(params["threadId"], "thr_1");
+        assert!(thread.is_empty(), "the source is never this chat's thread");
     }
 
     #[test]

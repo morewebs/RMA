@@ -410,6 +410,9 @@ impl FixtureAgent {
             // mode flag is two (`--permission-mode <word>`).
             if let Some(id) = argv[i].strip_prefix("--resume=") {
                 session_id = id.to_string();
+            } else if argv[i] == "--fork-session" {
+                // Claude Code gives the copy an id of its own.
+                session_id = format!("copy-of-{session_id}");
             } else if argv[i] == "--permission-mode" {
                 if let Some(mode) = argv.get(i + 1) {
                     permission_mode = mode.clone();

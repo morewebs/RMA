@@ -4,8 +4,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// What RMA calls itself to an App, which the App notes in its log.
@@ -16,9 +17,12 @@ const META_LINES: usize = 32;
 const TURN_LINES: usize = 64;
 const TITLE_LINES: usize = 8;
 /// A log untouched for longer than this is history, whatever its last line says.
-const RUNNING_FOR: Duration = Duration::from_secs(10 * 60);
+pub(super) const RUNNING_FOR: Duration = Duration::from_secs(10 * 60);
 pub(super) const MAX_LINE: usize = 128 * 1024;
 const MAX_TEXT: usize = 64 * 1024;
+const PACKED: &str = ".zst";
+/// How much of a compressed log is unpacked to list it.
+const PACKED_HEAD: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,8 +76,11 @@ pub(super) struct Entry {
     /// RMA started this chat, whether or not it still has it.
     #[serde(skip)]
     pub by_rma: bool,
-    #[serde(skip)]
+    /// What the App itself calls the chat. A chat RMA continues has the same.
     pub native_id: String,
+    /// Codex compresses logs it is done with.
+    #[serde(skip)]
+    pub packed: bool,
     #[serde(skip)]
     pub path: PathBuf,
     #[serde(skip)]
@@ -197,9 +204,12 @@ impl Source {
                 };
                 let prior = known.get(&path).copied();
                 let read = if let Some(entry) = prior.filter(|entry| {
-                    dirty.is_some_and(|paths| {
-                        !path.ancestors().any(|ancestor| paths.contains(ancestor))
-                    }) && entry.size == metadata.len()
+                    // A compressed log is written once.
+                    (entry.packed
+                        || dirty.is_some_and(|paths| {
+                            !path.ancestors().any(|ancestor| paths.contains(ancestor))
+                        }))
+                        && entry.size == metadata.len()
                         && entry.modified.is_some()
                         && entry.modified == metadata.modified().ok()
                 }) {
@@ -211,17 +221,22 @@ impl Source {
                     Ok(Some(mut entry)) => {
                         entry.conflict = false;
                         if let Some(existing) = entries.get(&entry.id) {
-                            let compatible =
-                                matches!(compatible_copies(self, existing, &entry), Ok(true));
+                            let compatible = existing.packed != entry.packed
+                                || matches!(compatible_copies(self, existing, &entry), Ok(true));
                             let conflict = !compatible || existing.conflict;
-                            if (entry.size, entry.modified, entry.archived, &entry.path)
-                                < (
-                                    existing.size,
-                                    existing.modified,
-                                    existing.archived,
-                                    &existing.path,
-                                )
-                            {
+                            if (
+                                !entry.packed,
+                                entry.size,
+                                entry.modified,
+                                entry.archived,
+                                &entry.path,
+                            ) < (
+                                !existing.packed,
+                                existing.size,
+                                existing.modified,
+                                existing.archived,
+                                &existing.path,
+                            ) {
                                 entry = existing.clone();
                             }
                             entry.conflict = conflict;
@@ -238,10 +253,12 @@ impl Source {
     }
 
     fn native_id(&self, path: &Path) -> Option<String> {
-        let stem = path.file_stem()?.to_str()?;
-        if path.extension()?.to_str()? != "jsonl" {
-            return None;
+        let name = path.file_name()?.to_str()?;
+        let stem = match self.app {
+            AppKind::Codex => name.strip_suffix(PACKED).unwrap_or(name),
+            AppKind::Claude => name,
         }
+        .strip_suffix(".jsonl")?;
         let raw = match self.app {
             AppKind::Codex if stem.starts_with("rollout-") => {
                 stem.get(stem.len().checked_sub(36)?..)?
@@ -259,8 +276,15 @@ impl Source {
         archived: bool,
         previous: Option<&Entry>,
     ) -> io::Result<Option<Entry>> {
-        let mut file = open_source_file(&self.root, &path)?;
+        let packed = path.extension().is_some_and(|kind| kind == "zst");
+        let file = open_source_file(&self.root, &path)?;
         let metadata = file.metadata()?;
+        let file_id = file_identity(&file, &metadata);
+        let mut file = if packed {
+            LogFile::Packed(io::Cursor::new(unpack(file, PACKED_HEAD)?.into()))
+        } else {
+            LogFile::Plain(file)
+        };
         let records = tail::after(&mut file, 0, META_LINES, MAX_LINE)?.records;
         if records.is_empty() {
             return Ok(None);
@@ -292,7 +316,8 @@ impl Source {
             return Ok(None);
         }
         let modified = metadata.modified().ok();
-        let recent = modified.is_some_and(|at| at.elapsed().is_ok_and(|age| age < RUNNING_FOR));
+        let recent =
+            !packed && modified.is_some_and(|at| at.elapsed().is_ok_and(|age| age < RUNNING_FOR));
         // An old log is read only as far as its title needs.
         let depth = match (recent, self.app) {
             (true, _) => TURN_LINES,
@@ -304,7 +329,8 @@ impl Source {
         } else {
             tail::latest(&mut file, None, depth, MAX_LINE)?.records
         };
-        let running = recent && turn_open(self.app, latest.iter().filter_map(|r| r.value.as_ref()));
+        let running = recent
+            && turn_open(self.app, latest.iter().filter_map(|r| r.value.as_ref())) == Some(true);
         if self.app == AppKind::Claude {
             for record in latest.iter().rev().take(TITLE_LINES) {
                 let Some(value) = &record.value else {
@@ -325,7 +351,6 @@ impl Source {
                 }
             }
         }
-        let file_id = file_identity(&file, &metadata);
         let first_record = records
             .first()
             .and_then(|r| r.value.as_ref())
@@ -364,6 +389,7 @@ impl Source {
             running,
             by_rma,
             native_id,
+            packed,
             path,
             modified,
             size: metadata.len(),
@@ -400,7 +426,11 @@ impl Source {
 }
 
 /// Whether the last turn in these records is still going, newest record last.
-fn turn_open<'a>(app: AppKind, records: impl DoubleEndedIterator<Item = &'a Value>) -> bool {
+/// None where they say nothing of a turn.
+pub(super) fn turn_open<'a>(
+    app: AppKind,
+    records: impl DoubleEndedIterator<Item = &'a Value>,
+) -> Option<bool> {
     match app {
         // Each turn is bracketed. With neither end in sight, a long one is under way.
         AppKind::Codex => {
@@ -409,37 +439,36 @@ fn turn_open<'a>(app: AppKind, records: impl DoubleEndedIterator<Item = &'a Valu
                 any = true;
                 if record["type"] == "event_msg" {
                     match record["payload"]["type"].as_str() {
-                        Some("task_started" | "turn_started") => return true,
-                        Some("task_complete" | "turn_complete" | "turn_aborted") => return false,
+                        Some("task_started" | "turn_started") => return Some(true),
+                        Some("task_complete" | "turn_complete" | "turn_aborted") => {
+                            return Some(false);
+                        }
                         _ => {}
                     }
                 }
             }
-            any
+            any.then_some(true)
         }
-        AppKind::Claude => records
-            .rev()
-            .find_map(|record| {
-                if record["isSidechain"] == true || record["isMeta"] == true {
-                    return None;
-                }
-                let message = &record["message"];
-                match record["type"].as_str()? {
-                    // The reply's reasoning is written before its words, with the same reason.
-                    "assistant" => Some(
-                        !matches!(
-                            message["stop_reason"].as_str(),
-                            Some("end_turn" | "stop_sequence" | "max_tokens" | "refusal")
-                        ) || message["content"]
-                            .as_array()
-                            .and_then(|blocks| blocks.last())
-                            .is_some_and(|block| block["type"] == "thinking"),
-                    ),
-                    "user" => user_turn(&message["content"]),
-                    _ => None,
-                }
-            })
-            .unwrap_or(false),
+        AppKind::Claude => records.rev().find_map(|record| {
+            if record["isSidechain"] == true || record["isMeta"] == true {
+                return None;
+            }
+            let message = &record["message"];
+            match record["type"].as_str()? {
+                // The reply's reasoning is written before its words, with the same reason.
+                "assistant" => Some(
+                    !matches!(
+                        message["stop_reason"].as_str(),
+                        Some("end_turn" | "stop_sequence" | "max_tokens" | "refusal")
+                    ) || message["content"]
+                        .as_array()
+                        .and_then(|blocks| blocks.last())
+                        .is_some_and(|block| block["type"] == "thinking"),
+                ),
+                "user" => user_turn(&message["content"]),
+                _ => None,
+            }
+        }),
     }
 }
 
@@ -514,7 +543,7 @@ fn walk(path: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, Metadata) -> 
         if metadata.is_dir() && depth > 0 {
             complete &= walk(&path, depth - 1, visit);
         } else if metadata.is_file()
-            && (depth == 0 || path.extension().is_some_and(|s| s == "jsonl"))
+            && (depth == 0 || path.extension().is_some_and(|s| s == "jsonl" || s == "zst"))
         {
             complete &= visit(path, metadata);
         }
@@ -703,7 +732,7 @@ fn first_line(text: &str) -> String {
         .collect()
 }
 
-fn display_text(text: &str) -> bool {
+pub(super) fn display_text(text: &str) -> bool {
     let text = text.trim_start();
     !text.is_empty()
         && ![
@@ -837,7 +866,48 @@ pub(super) fn item(app: AppKind, offset: u64, record: &Value) -> Option<Item> {
     })
 }
 
-pub(super) fn cursor(file: &mut File, generation: &str, offset: u64) -> io::Result<String> {
+/// An open log, as its lines read.
+pub(super) enum LogFile {
+    Plain(File),
+    Packed(io::Cursor<Arc<[u8]>>),
+}
+
+impl Read for LogFile {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(file) => file.read(into),
+            Self::Packed(bytes) => bytes.read(into),
+        }
+    }
+}
+
+impl Seek for LogFile {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::Plain(file) => file.seek(to),
+            Self::Packed(bytes) => bytes.seek(to),
+        }
+    }
+}
+
+/// The first `limit` bytes of a compressed log. Codex may write it in more
+/// than one frame.
+pub(super) fn unpack(mut file: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut source = io::BufReader::new(&mut file);
+    while (out.len() as u64) < limit && !source.fill_buf()?.is_empty() {
+        let frame = ruzstd::decoding::StreamingDecoder::new(&mut source)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
+        frame.take(limit - out.len() as u64).read_to_end(&mut out)?;
+    }
+    Ok(out)
+}
+
+pub(super) fn cursor(
+    file: &mut (impl Read + Seek),
+    generation: &str,
+    offset: u64,
+) -> io::Result<String> {
     file.seek(SeekFrom::Start(0))?;
     let mut block = [0; 64 * 1024];
     let mut hash = Sha256::new();
@@ -902,7 +972,7 @@ mod tests {
     }
 
     fn open(app: AppKind, records: &[Value]) -> bool {
-        turn_open(app, records.iter())
+        turn_open(app, records.iter()) == Some(true)
     }
 
     #[test]

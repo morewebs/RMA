@@ -3432,6 +3432,7 @@ dependencies = [
  "openremote-recap",
  "reqwest 0.12.28",
  "ring",
+ "ruzstd",
  "semver",
  "serde",
  "serde_json",
@@ -4417,6 +4418,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3640bec8aad418d7d03c72ea2de10d5c646a598f9883c7babc160d91e3c1b26c"
 
 [[package]]
 name = "ryu"

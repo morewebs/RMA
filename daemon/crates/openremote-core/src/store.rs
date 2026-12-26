@@ -2001,6 +2001,17 @@ impl Store {
         self.append_batch_as(session_id, actor, payloads)
     }
 
+    /// Append events that happened earlier, each at its own time: a chat's
+    /// history from another App. One without a time gets now.
+    pub fn append_dated(
+        &mut self,
+        session_id: SessionId,
+        payloads: Vec<(Option<i64>, EventPayload)>,
+    ) -> Result<Vec<Event>, StoreError> {
+        let actor = self.state.this_device;
+        self.append_dated_as(session_id, actor, payloads)
+    }
+
     /// Append a batch of events attributed to `actor` (the local device or a
     /// verified Cloud peer device).
     pub fn append_batch_as(
@@ -2009,7 +2020,17 @@ impl Store {
         actor: Option<DeviceId>,
         payloads: Vec<EventPayload>,
     ) -> Result<Vec<Event>, StoreError> {
-        let Some(first) = payloads.first() else {
+        let payloads = payloads.into_iter().map(|payload| (None, payload));
+        self.append_dated_as(session_id, actor, payloads.collect())
+    }
+
+    fn append_dated_as(
+        &mut self,
+        session_id: SessionId,
+        actor: Option<DeviceId>,
+        payloads: Vec<(Option<i64>, EventPayload)>,
+    ) -> Result<Vec<Event>, StoreError> {
+        let Some((_, first)) = payloads.first() else {
             return Ok(Vec::new());
         };
         if self.state.tombstones.contains_key(&session_id) {
@@ -2030,15 +2051,15 @@ impl Store {
             }
             _ => {}
         }
-        let at = crate::now_ms();
+        let now = crate::now_ms();
         let mut lines = String::new();
         let mut events = Vec::with_capacity(payloads.len());
         let mut next = self.state.next_seq.get(&session_id).copied().unwrap_or(0);
-        for payload in payloads {
+        for (at, payload) in payloads {
             let event = Event {
                 seq: next,
                 session_id,
-                at: Some(at),
+                at: Some(at.unwrap_or(now)),
                 actor_device_id: actor,
                 payload,
             };

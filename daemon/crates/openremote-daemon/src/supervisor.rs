@@ -43,6 +43,7 @@ mod context;
 mod early;
 mod guards;
 mod next_app;
+pub(crate) mod outside;
 mod permissions;
 mod reading;
 mod switch_harness;
@@ -367,6 +368,9 @@ pub struct Supervisor {
     /// Moves when plugins or their catalogs change by themselves, so an open
     /// console reads them again.
     plugins_rev: std::sync::atomic::AtomicU64,
+    /// The chats of other Apps on this machine, and which go on here.
+    outside: std::sync::OnceLock<Arc<crate::native_chats::NativeChats>>,
+    continuing: AsyncMutex<()>,
     command_watch: std::sync::OnceLock<Arc<crate::command_watch::CommandWatch>>,
     /// The command names a running chat last listed, per harness and
     /// workspace. They stand in when the harness has no way to list its
@@ -704,6 +708,8 @@ impl Supervisor {
             command_cache: Arc::new(StdMutex::new(HashMap::new())),
             commands_rev: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             plugins_rev: std::sync::atomic::AtomicU64::new(1),
+            outside: std::sync::OnceLock::new(),
+            continuing: AsyncMutex::new(()),
             command_watch: std::sync::OnceLock::new(),
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
@@ -3204,6 +3210,7 @@ impl Supervisor {
             effort: session.effort.clone(),
             permission_mode: session.permission_mode.clone(),
             resume: None,
+            fork: false,
             include_deltas: true,
             fast: session.fast,
             mcp_servers: self.mcp_servers_for(id, harness, session.workspace.as_deref()),
@@ -4919,6 +4926,10 @@ impl Supervisor {
                 "The chat is still stopping.".into(),
             ));
         }
+        if session.carry_transcript.is_none() && session.next_turn > 0 {
+            self.refuse_open_elsewhere(&session).await?;
+            self.catch_up_outside(id).await?;
+        }
         // A chat that moved where its harness's conversation couldn't follow
         // starts a fresh one there; its next message carries the chat so far
         // (carry.rs).
@@ -5027,6 +5038,7 @@ impl Supervisor {
                 endpoint,
                 effort: session.effort.clone(),
                 permission_mode: session.permission_mode.clone(),
+                fork: resume.is_some() && self.starts_as_copy(session),
                 resume,
                 include_deltas: true,
                 fast: session.fast,
@@ -5086,6 +5098,15 @@ impl Supervisor {
                 self.recheck_account(&session).await?;
             }
         }
+        // What the original App added since is not in this process's memory.
+        let missed = if busy || session.carry_transcript.is_some() || session.next_turn == 0 {
+            false
+        } else {
+            let this = self.this.upgrade().expect("live supervisor");
+            this.missed_outside(&session).await?
+        };
+        // It may have raised the turn the chat is at.
+        let session = if missed { self.session(id)? } else { session };
         let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
         let needs_rotation = new_plan_generation.is_some()
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
@@ -5113,6 +5134,7 @@ impl Supervisor {
         }
         if lock_recovering(&entry.process).permission == session.permission_mode
             && !needs_rotation
+            && !missed
             && tool_hook.is_none()
         {
             return Ok(());
