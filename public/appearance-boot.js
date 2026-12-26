@@ -31,6 +31,9 @@
   if (cloud) root.dataset.bootMode = 'cloud'
   // No workspace follows a chat's own window or the first run.
   if (!web && (params.get('window') === 'chat' || saved('openremote-onboarded') !== '1')) root.dataset.bootPane = 'none'
+  const parse = (text) => {
+    try { return JSON.parse(text) } catch { return null }
+  }
   // The view that opens: these three open over New chat, any other name is a
   // page, and what is left is a chat.
   const view = location.hash.slice(1) || (web ? '' : saved('openremote-last-view')) || 'new'
@@ -38,12 +41,24 @@
     root.dataset.bootPane = /^bots(\/|$)/.test(view) ? 'bots' : /[:/]/.test(view) || PAGES.includes(view) ? 'page' : 'chat'
   }
 
+  // Bots opens on a conversation, on its list, or on a page of its own, with a
+  // row for each bot it had (src/bot-names.js). Counted, never named.
+  let bots = null
+  if (root.dataset.bootPane === 'bots') {
+    const names = parse(saved('openremote-bot-names')) ?? {}
+    const machines = Object.values(names)
+    const known = (names.local ?? (machines.length === 1 ? machines[0] : null))?.bots
+    const count = known ? Object.values(known).filter((bot) => bot && !bot.deleted).length : null
+    const at = view.split('/')[1] ?? ''
+    root.dataset.bootBots = at.startsWith('+') || count === 0 ? 'page' : at ? 'talk' : count ? 'land' : 'list'
+    if (count >= 6) root.dataset.bootBotSearch = ''
+    // As many as the list itself shows while it does not know.
+    bots = Math.min(5, count ?? 3)
+  }
+
   // Where that new chat starts. In this order: its draft's choices, the place a
   // reload left it in, the starred setup's project (openingChoices in
   // src/new-chat-opening.js). No project is the home folder.
-  const parse = (text) => {
-    try { return JSON.parse(text) } catch { return null }
-  }
   const kept = (key) => {
     try { return sessionStorage.getItem(key) } catch { return null }
   }
@@ -89,7 +104,8 @@
   try {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync(rows.map((id, order) => `.startup-tools > [data-tool="${CSS.escape(id)}"] { display: flex; order: ${order + 1}; }`).join('')
-      + (open ? `.startup-tools > ${open} { background: var(--surface-selected); } .startup-tools > ${open} > svg { color: var(--text-accent); }` : ''))
+      + (open ? `.startup-tools > ${open} { background: var(--surface-selected); } .startup-tools > ${open} > svg { color: var(--text-accent); }` : '')
+      + (bots === null ? '' : `.startup-bot-row:nth-child(n + ${bots + 1}) { display: none; }`))
     document.adoptedStyleSheets = [sheet]
   } catch { /* An old browser starts without the tools. */ }
 

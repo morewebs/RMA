@@ -25,6 +25,26 @@ function settleArrival() {
   }
 }
 
+// Bots asks for its list only once it is on the page, and shows other rows and
+// no conversation until the answer. The startup screen already holds the right
+// ones, so it stays for that answer, but never long.
+const LIST_WAIT_MS = 1000
+function unread() {
+  if (document.documentElement.dataset.bootPane !== 'bots') return false
+  const bots = document.querySelector('#root .bots-view')
+  return Boolean(bots) && (!bots.firstElementChild
+    || Boolean(document.querySelector('#root .bp-rows[aria-busy], #root .bp-stage [data-skeleton]')))
+}
+
+function leave(el) {
+  delete el.dataset.workspacePending
+  settleArrival()
+  if (still()) return
+  // Before the first bar has shown, none may.
+  el.dataset.workspaceLeaving = startupDelayRemaining(SKELETON_AFTER_MS) > 0 ? 'quick' : ''
+  timer = setTimeout(() => { delete el.dataset.workspaceLeaving }, SKELETON_FADE_MS + 50)
+}
+
 /** Keeps the startup screen over the app. Call the answer when it is ready. */
 export function holdStartup() {
   const el = screen()
@@ -42,12 +62,13 @@ export function holdStartup() {
     holds -= 1
     // One waiting screen can hand over to the next.
     if (holds > 0) return
-    delete el.dataset.workspacePending
+    const end = performance.now() + LIST_WAIT_MS
+    const look = () => {
+      if (holds > 0) return
+      if (unread() && performance.now() < end) requestAnimationFrame(look)
+      else leave(el)
+    }
     // After this commit, when what replaces the waiting screen is in the page.
-    queueMicrotask(settleArrival)
-    if (still()) return
-    // Before the first bar has shown, none may.
-    el.dataset.workspaceLeaving = startupDelayRemaining(SKELETON_AFTER_MS) > 0 ? 'quick' : ''
-    timer = setTimeout(() => { delete el.dataset.workspaceLeaving }, SKELETON_FADE_MS + 50)
+    queueMicrotask(look)
   }
 }

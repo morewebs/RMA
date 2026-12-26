@@ -382,6 +382,48 @@ try {
     }
   })
 
+  await check('the slow-start words stand clear of everything the startup screen draws', async () => {
+    try {
+      await send('Network.enable')
+      await send('Network.setBlockedURLs', { urls: ['*/src/main.jsx*', '*/src/web-main.jsx*'] })
+      await navigate('/', '#new')
+      await evalPage(`localStorage.setItem('openremote-bot-names', JSON.stringify({ local: { bots: { a: {}, b: {}, c: {}, d: {}, e: {}, scout: {} } } }))`)
+      for (const [width, height] of [[1520, 949], [1024, 768], [1024, 640], [760, 900], [1280, 320], [390, 844], [390, 320]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+        for (const path of ['/', '/web.html']) for (const hash of ['#new', '#design-review', '#board', '#bots', '#bots/scout']) {
+          await navigate(path, hash)
+          await wait(visible('.startup-notice'))
+          const hits = await evalPage(`(() => {
+            // The longest words and both buttons, as a slow start ends up with.
+            document.querySelector('[data-startup-status]').innerHTML = '<p class="startup-note">Waiting for the background service of RMA</p><div class="startup-native-actions" data-visible><button>Reload RMA</button><button>Connect by address instead</button></div>'
+            for (const animation of document.getAnimations()) if (animation.effect.getComputedTiming().endTime !== Infinity) animation.finish()
+            const seen = (el) => {
+              if (!el.getClientRects().length) return false
+              for (let at = el; at; at = at.parentElement) if (getComputedStyle(at).visibility === 'hidden' || getComputedStyle(at).opacity === '0') return false
+              return true
+            }
+            const list = document.querySelector('.startup-bots').getBoundingClientRect()
+            const drawn = [...document.querySelectorAll('.startup-bar, .startup-heading > *, .startup-context, .startup-composer, .startup-chat-head, .startup-bot-head, .startup-bots-head, .startup-bots-find, .startup-bot-row')].filter(seen)
+            return [...document.querySelectorAll('.startup-notice .startup-note, .startup-notice button')].flatMap((el) => {
+              const word = el.getBoundingClientRect()
+              const out = word.left < 0 || word.right > innerWidth || word.top < 0 || word.bottom > innerHeight
+              return [...(out ? ['the edge'] : []), ...drawn.filter((other) => {
+                const box = other.getBoundingClientRect()
+                const bottom = other.matches('.startup-bot-row') ? Math.min(box.bottom, list.bottom) : box.bottom
+                return word.left < box.right && word.right > box.left && word.top < bottom - .5 && word.bottom > box.top + .5
+              }).map((other) => other.className)]
+            })
+          })()`)
+          assert.deepEqual(hits, [], `${path}${hash} at ${width}x${height}`)
+        }
+      }
+    } finally {
+      await send('Network.setBlockedURLs', { urls: [] })
+      await evalPage(`localStorage.removeItem('openremote-bot-names')`)
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+
   await check('narrow sidebar travels both ways unless motion is reduced', async () => {
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 730, deviceScaleFactor: 1, mobile: false })

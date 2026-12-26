@@ -119,7 +119,7 @@ test('what the startup screen draws for real is what the app draws', () => {
 
 test('bars stand only for what is not known, and nothing else on the screen is one', () => {
   const template = read('src/workspace-boot.html')
-  const sidebar = template.slice(template.indexOf('<aside'), template.indexOf('</aside>'))
+  const sidebar = template.slice(template.indexOf('<aside'), template.indexOf('startup-bots"'))
   assert.equal(sidebar.match(/skeleton-shape/g).length, 8)
   const home = template.slice(template.indexOf('startup-home'), template.indexOf('startup-open-chat'))
   // The project and the computer are bars only where they are not known.
@@ -151,11 +151,50 @@ test('the headline names the project that opens, or shows a bar, and never anoth
 test('the startup message box stands where New chat and a chat have theirs', () => {
   const css = read('src/workspace-boot.css')
   assert.match(css, /\.startup-composer \{\s*flex: none;\s*width: min\(740px, 100% - 72px\);\s*height: 98px;\s*margin-bottom: 32px;/)
-  assert.match(css, /\.startup-heading \{\s*position: absolute;\s*inset: 0 0 168px;/)
+  assert.match(css, /\.startup-heading \{\s*position: absolute;\s*inset: 0 0 var\(--startup-foot\);/)
+  assert.match(css, /--startup-foot: 168px;/)
   assert.match(read('src/newchat.css'), /--nc-rest: 168px;/)
-  assert.match(css, /\.startup-heading \{ inset: 0 0 178px;/)
+  assert.match(css, /\.startup-workspace \{ --startup-foot: 178px; \}/)
   assert.match(read('src/newchat.css'), /\.is-phone \{ --nc-rest: 178px; \}/)
   assert.match(read('src/chatview.css'), /--cv-gutter: 28px;\s*--cv-measure: 740px;/)
+})
+
+test('the slow-start words are measured from the same foot as the headline, never from the message box', () => {
+  const css = read('src/workspace-boot.css')
+  const [, notice] = css.match(/\n\.startup-notice \{([^}]*)\}/)
+  assert.match(notice, /inset: calc\(50% \+ \(var\(--startup-bar\) - var\(--startup-foot\)\) \/ 2 \+ 32px\) 20px auto/)
+  assert.match(notice, /height: 56px;/)
+  // The strip, the message box and its margin are that foot.
+  const size = (rule, name) => Number(css.match(new RegExp(`\\n\\${rule} \\{[^}]*?${name}: (\\d+)px`))[1])
+  assert.equal(size('.startup-context', 'height') + size('.startup-composer', 'height') + size('.startup-composer', 'margin-bottom'), 168)
+  // scripts/ui-resilience-smoke.mjs looks at every shape and size.
+})
+
+test('a start in Bots draws the list and the conversation it had, and names no bot', () => {
+  const start = (view, bots, options = {}) => boot({ ...options, store: {
+    'openremote-onboarded': '1', 'openremote-last-view': view,
+    ...(bots === undefined ? {} : { 'openremote-bot-names': JSON.stringify({ local: { bots } }) }),
+  } }).data
+  const many = (count) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`b${at}`, { name: `Secret ${at}` }]))
+  assert.equal(start('bots/b1', many(3)).bootBots, 'talk')
+  assert.equal(start('bots', many(3)).bootBots, 'land')
+  assert.equal(start('bots').bootBots, 'list', 'nothing is known of them yet')
+  assert.equal(start('bots', {}).bootBots, 'page', 'no bots opens the page that makes one')
+  assert.equal(start('bots/+groups', many(3)).bootBots, 'page')
+  assert.equal(start('board', many(3)).bootBots, undefined)
+  // The list has its search from six bots, not counting deleted ones.
+  assert.match(read('src/BotList.jsx'), /const SEARCH_FROM = 6\n/)
+  assert.equal(start('bots', many(6)).bootBotSearch, '')
+  assert.equal(start('bots', { ...many(5), gone: { name: 'Gone', deleted: true } }).bootBotSearch, undefined)
+  assert.doesNotMatch(JSON.stringify(start('bots/b1', many(6))), /Secret/)
+  const template = read('src/workspace-boot.html')
+  for (const words of ['<b>Bots</b>', '<span>Search bots</span>', '>Message</span>']) assert.ok(template.includes(words), words)
+  assert.match(read('src/BotList.jsx'), /<h1>Bots<\/h1>/)
+  assert.match(read('src/BotList.jsx'), /placeholder="Search bots"/)
+  assert.match(read('src/BotStart.jsx'), /`Message \$\{name\}`/)
+  // It waits, but never long, for the list it already shows the shape of.
+  assert.match(read('src/startup-workspace.js'), /unread\(\) && performance\.now\(\) < end/)
+  assert.match(read('src/BotList.jsx'), /className="bp-rows"[^>]*aria-busy=\{pending \|\| undefined\}/)
 })
 
 test('the message box is drawn only where New chat is what opens', () => {
