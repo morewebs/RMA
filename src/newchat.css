@@ -164,9 +164,13 @@
 .nc-below .nc-account-trigger {
   min-width: 0;
   min-height: 32px;
-  gap: 7px;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 0 6px;
   color: var(--text-2);
+}
+
+.nc-below .nc-account-name {
+  max-width: 110px;
 }
 
 .nc-below .nc-account-trigger:hover,
@@ -280,32 +284,15 @@
 }
 
 .nc-account-name {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
   min-width: 0;
   line-height: 1.25;
 }
 
-.nc-account-name > span,
 .nc-account-name > strong {
-  min-width: 0;
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.nc-account-name > .nc-account-app {
-  color: var(--text-3);
-  font-weight: 400;
-}
-
-.nc-account-name > .nc-account-sep {
-  flex: none;
-  color: var(--text-3);
-}
-
-.nc-account-name > strong {
   color: var(--text-1);
   font-weight: 500;
 }
