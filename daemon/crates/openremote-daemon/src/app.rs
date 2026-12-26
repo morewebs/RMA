@@ -1603,6 +1603,7 @@ mod tests {
                     participant_bot_ids: Vec::new(),
                     brief_mode: None,
                     started_by: None,
+                    rule_id: None,
                     imported_from: None,
                     pinned: false,
                 };
@@ -2022,6 +2023,7 @@ mod tests {
                 participant_bot_ids: Vec::new(),
                 brief_mode: Some("look_around".into()),
                 started_by: None,
+                rule_id: None,
                 imported_from: None,
                 pinned: false,
             };

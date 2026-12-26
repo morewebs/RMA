@@ -4990,6 +4990,7 @@ async fn post_assistant_imports(
             participant_bot_ids: Vec::new(),
             brief_mode: None,
             started_by: None,
+            rule_id: None,
             imported_from: Some(source.clone()),
             pinned: false,
         };
@@ -6266,6 +6267,7 @@ mod bot_parity_http_tests {
             participant_bot_ids: participants,
             brief_mode: None,
             started_by: None,
+            rule_id: None,
             imported_from: None,
             pinned: false,
         };

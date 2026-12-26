@@ -73,6 +73,22 @@ async fn rules_validate_their_own_shape() {
     .await;
     assert_eq!(bad_time.status, 409, "raw: {}", bad_time.raw);
 
+    // Chosen days are a schedule of their own, and never beside another.
+    let weekdays = json!({"trigger": {"kind": "schedule", "cron": "0 18 * * 1-5"}});
+    let weekly = rule_body(&machine, &ws, weekdays);
+    let weekly = call(&daemon, "POST", "/automations", Some(weekly)).await;
+    assert_eq!(weekly.status, 201, "raw: {}", weekly.raw);
+    assert_eq!(weekly.body["trigger"]["cron"], "0 18 * * 1-5");
+    assert!(weekly.body["trigger"].get("time").is_none());
+    for trigger in [
+        json!({"kind": "schedule", "cron": "0 18 * * 1-5", "time": "18:00"}),
+        json!({"kind": "schedule", "cron": "0 9 1 * *"}),
+    ] {
+        let body = rule_body(&machine, &ws, json!({"trigger": trigger}));
+        let refused = call(&daemon, "POST", "/automations", Some(body)).await;
+        assert_eq!(refused.status, 409, "raw: {}", refused.raw);
+    }
+
     // The workspace must be real - the same bar a chat's own create holds.
     let bad_ws = call(
         &daemon,
@@ -128,6 +144,11 @@ async fn run_now_opens_the_chat_and_records_it() {
     .await;
     assert_eq!(run.status, 200, "raw: {}", run.raw);
     let chat = run.body["id"].as_str().expect("session id").to_string();
+    // The chat says which rule it is a run of, in its name and its record.
+    let title = run.body["title"].as_str().expect("title");
+    assert!(title.starts_with("Nightly dependency audit - "), "{title}");
+    assert_eq!(run.body["started_by"], "automation");
+    assert_eq!(run.body["rule_id"], rule_id.as_str());
 
     // The task was delivered as the chat's first prompt.
     let events = until_kinds(

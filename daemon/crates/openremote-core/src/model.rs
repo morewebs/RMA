@@ -610,12 +610,17 @@ pub struct Session {
     /// Bot brief execution mode (`"interactive" | "look_around" | "memory_upkeep"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_mode: Option<String>,
-    /// What started a bot's chat when no person did: `"routine"`, `"handoff"`
-    /// or `"webhook"`. None when a person started it, and on a chat made
-    /// before this was kept. Free text, so an older RMA still reads a chat a
-    /// newer one started in some other way.
+    /// What started a chat when no person did: `"routine"`, `"handoff"` or
+    /// `"webhook"` for a bot's, `"automation"` for a run of a rule. None when a
+    /// person started it, and on a chat made before this was kept. Free text,
+    /// so an older RMA still reads a chat a newer one started in some other
+    /// way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// The rule, when `started_by` is `"automation"`: a rule keeps only its
+    /// latest runs, and an older chat still finds its way back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<RuleId>,
     /// Source assistant when imported from an external history export
     /// (`"chatgpt" | "claude" | "grok"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1250,13 +1255,19 @@ pub struct Trigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
     /// A repeating cadence in minutes, for schedules. Exactly one of
-    /// `time` and `every_minutes` is set.
+    /// `time`, `every_minutes`, `once_at` and `cron` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub every_minutes: Option<u32>,
     /// A one-time schedule, as Unix milliseconds. Mutually exclusive with
     /// both repeating forms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub once_at: Option<i64>,
+    /// A time on chosen days of the week, for schedules: `0 18 * * 1-5` is
+    /// every weekday at 18:00, local. Mutually exclusive with the other forms,
+    /// and a field of its own beside `time`: an RMA that does not know it finds
+    /// no schedule and runs nothing, where it would have run a `time` every day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
     /// The webhook's own key - every hook URL carries one; a request
     /// without the matching key does not fire the rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]

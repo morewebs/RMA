@@ -95,6 +95,26 @@ fn a_run_that_could_not_start_keeps_the_reason() {
     assert_eq!(rule.runs[0].error.as_deref(), Some("It is signed out."));
 }
 
+/// A rule saved before there were weekly schedules reads and saves as it was,
+/// and an RMA that does not know them finds no time of day in a new one.
+#[test]
+fn schedules_from_before_chosen_days_stay_as_they_were() {
+    for old in [
+        serde_json::json!({"kind": "schedule", "time": "09:00"}),
+        serde_json::json!({"kind": "schedule", "every_minutes": 30}),
+        serde_json::json!({"kind": "schedule", "once_at": 1_800_000_000_000_i64}),
+        serde_json::json!({"kind": "webhook", "key": "secret"}),
+    ] {
+        let trigger: crate::Trigger = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(trigger.cron, None);
+        assert_eq!(serde_json::to_value(&trigger).unwrap(), old);
+    }
+    let weekly = serde_json::json!({"kind": "schedule", "cron": "0 18 * * 1-5"});
+    let trigger: crate::Trigger = serde_json::from_value(weekly.clone()).unwrap();
+    assert_eq!(trigger.time, None);
+    assert_eq!(serde_json::to_value(&trigger).unwrap(), weekly);
+}
+
 /// The lead of a rule's run hands the work to agents and ends its turn at
 /// once. The rule fired again meanwhile, and its teams piled up.
 #[test]
@@ -250,6 +270,7 @@ pub(super) fn session() -> Session {
         participant_bot_ids: Vec::new(),
         brief_mode: None,
         started_by: None,
+        rule_id: None,
         imported_from: None,
         pinned: false,
         parent: None,

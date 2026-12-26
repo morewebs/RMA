@@ -641,6 +641,13 @@ pub struct BotSessionOptions {
     pub title: Option<String>,
 }
 
+/// What started a chat when no person did, as its record keeps it (see
+/// `Session::started_by`).
+struct StartedBy {
+    what: String,
+    rule: Option<RuleId>,
+}
+
 impl Supervisor {
     /// Build the supervisor over an opened store and a probed registry.
     /// The registry is injected so tests can point harnesses at fixture
@@ -2237,22 +2244,27 @@ impl Supervisor {
                     rule.trigger.time.as_deref(),
                     rule.trigger.every_minutes,
                     rule.trigger.once_at,
+                    rule.trigger.cron.as_deref(),
                 ) {
-                    (Some(time), None, None) => {
+                    (Some(time), None, None, None) => {
                         rule.trigger.time = Some(validate_time(Some(time))?);
                     }
-                    (None, Some(minutes), None) => {
+                    (None, Some(minutes), None, None) => {
                         if !(1..=1440).contains(&minutes) {
                             return Err(SupervisorError::Conflict(
                                 "a schedule's interval is 1 to 1440 minutes".into(),
                             ));
                         }
                     }
-                    (None, None, Some(at))
+                    (None, None, Some(at), None)
                         if chrono::DateTime::from_timestamp_millis(at).is_some() => {}
+                    (None, None, None, Some(cron)) => {
+                        rule.trigger.cron = Some(weekly_cron(cron)?);
+                    }
                     _ => {
                         return Err(SupervisorError::Conflict(
-                            "pick one schedule: a daily time, an interval, or a date and time"
+                            "pick one schedule: a daily time, a time on chosen days, an interval, \
+                             or a date and time"
                                 .into(),
                         ));
                     }
@@ -2263,6 +2275,7 @@ impl Supervisor {
                 rule.trigger.time = None;
                 rule.trigger.every_minutes = None;
                 rule.trigger.once_at = None;
+                rule.trigger.cron = None;
             }
         }
         self.with_store(|s| {
@@ -2508,7 +2521,7 @@ impl Supervisor {
     ) -> Result<Session, SupervisorError> {
         let result = async {
             let session = self
-                .create_session(
+                .create_session_full(
                     &rule.harness,
                     Some(rule.workspace.clone()),
                     rule.model.clone(),
@@ -2518,6 +2531,19 @@ impl Supervisor {
                     None,
                     None,
                     rule.app_account_id.clone(),
+                    None,
+                    Some(run_title(
+                        &rule.name,
+                        now_ms(),
+                        openremote_bots::local_zone(),
+                    )),
+                    None,
+                    Vec::new(),
+                    None,
+                    Some(StartedBy {
+                        what: "automation".into(),
+                        rule: Some(rule.id),
+                    }),
                 )
                 .await?;
             self.with_store(|s| s.attach_rule_chat(&rule.id, run_id, session.id))
@@ -2720,7 +2746,7 @@ impl Supervisor {
             Some(opts.bot_id),
             opts.participant_bot_ids,
             opts.brief_mode,
-            opts.started_by,
+            opts.started_by.map(|what| StartedBy { what, rule: None }),
         )
         .await
     }
@@ -2781,7 +2807,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
-        started_by: Option<String>,
+        started_by: Option<StartedBy>,
     ) -> Result<Session, SupervisorError> {
         let this = Arc::clone(self);
         let harness = harness.to_string();
@@ -2828,7 +2854,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
-        started_by: Option<String>,
+        started_by: Option<StartedBy>,
     ) -> Result<Session, SupervisorError> {
         let plain = parent.is_none()
             && title.is_none()
@@ -2967,7 +2993,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
-        started_by: Option<String>,
+        started_by: Option<StartedBy>,
         plan: Option<crate::app_accounts::PlanLease>,
     ) -> Result<NewChat, SupervisorError> {
         let Draft {
@@ -3028,7 +3054,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
-        started_by: Option<String>,
+        started_by: Option<StartedBy>,
         on_plan: bool,
     ) -> Result<Draft, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
@@ -3122,7 +3148,8 @@ impl Supervisor {
             bot_id,
             participant_bot_ids,
             brief_mode,
-            started_by,
+            started_by: started_by.as_ref().map(|by| by.what.clone()),
+            rule_id: started_by.and_then(|by| by.rule),
             imported_from: None,
             pinned: false,
             parent,

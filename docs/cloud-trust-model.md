@@ -67,7 +67,7 @@ sessions.
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /sync/summary` | Sync | list every synced chat on this computer: id, executor device, head, created_at, updated_at, last_prompt_at (when the user last sent it a message; the time only, never the text), plus deletion tombstones | see a private chat at all: the store filters to chats with an executor (`store.rs`, `summaries`) |
-| `GET /sync/sessions/{id}/events` | Sync | read a synced chat's event log verbatim, from an event number (`seq >= from`, `store.rs`): the whole transcript, tool inputs and outputs included | read a private chat (404, `sync.rs`, `range`), read a tombstoned chat (410), or write anything into the log through this route |
+| `GET /sync/sessions/{id}/events` | Sync | read a synced chat's event log verbatim, from an event number (`seq >= from`, `store.rs`): the whole transcript, tool inputs and outputs included. A chat that began as a run of an automation rule and was synced later says so, and names the rule by its id | read a private chat (404, `sync.rs`, `range`), read a tombstoned chat (410), or write anything into the log through this route |
 | `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review (a caller whose own copy updates itself from the official marketplace takes the version from there, not from this record) |
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
@@ -151,7 +151,7 @@ sessions.
 | `DELETE /mcp-servers/{id}` | Machine | delete an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/enabled` | Machine | enable or disable an MCP server on this machine | - |
 | `POST /mcp-servers/{id}/key` | Machine | acknowledge an MCP server's changed key or fingerprint | - |
-| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets, or learn the id of a private chat a run opened |
+| `GET /automations` | Machine | list scheduled and webhook automation rules, with the days and times they run at, and recent runs on this machine | read webhook secrets, or learn the id of a private chat a run opened, or that such a run waits for an approval |
 | `POST /automations` | Machine | create or update an automation rule on this machine, and choose which managed account of its App the rule runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
 | `DELETE /automations/{id}` | Machine | delete an automation rule on this machine | delete past chats created by the rule |
 | `POST /automations/{id}/enabled` | Machine | enable or disable an automation rule on this machine | - |

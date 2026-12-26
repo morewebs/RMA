@@ -179,7 +179,8 @@ fn core_schemas() -> Value {
                     "type": ["string", "null"],
                     "enum": ["interactive", "look_around", "memory_upkeep", null]
                 },
-                "started_by": { "type": ["string", "null"], "description": "What started a bot's chat when no person did: routine, handoff or webhook. Absent when a person started it, and on chats made before this was kept." },
+                "started_by": { "type": ["string", "null"], "description": "What started a chat when no person did: routine, handoff or webhook for a bot's, automation for a run of a rule. Absent when a person started it, and on chats made before this was kept." },
+                "rule_id": { "type": ["string", "null"], "description": "The automation rule, when started_by is automation" },
                 "imported_from": { "type": ["string", "null"] },
                 "pinned": { "type": "boolean" }
             }
@@ -322,6 +323,19 @@ fn extension_schemas() -> Value {
                 "name": { "type": "string" },
                 "app_account_id": { "type": "string", "description": "The added account its chats run on. Absent for the App's existing sign-in" },
                 "enabled": { "type": "boolean" },
+                "trigger": {
+                    "type": "object",
+                    "required": ["kind"],
+                    "description": "A webhook, or a schedule with exactly one of time, cron, every_minutes and once_at. Times are on the clock of the machine the rule runs on",
+                    "properties": {
+                        "kind": { "type": "string", "enum": ["schedule", "webhook"] },
+                        "time": { "type": "string", "description": "HH:MM, every day" },
+                        "cron": { "type": "string", "description": "One time on chosen days of the week: 0 18 * * 1-5 is every weekday at 18:00, 30 9 * * 1,4 is Monday and Thursday at 09:30. Sunday is 0" },
+                        "every_minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+                        "once_at": { "type": "integer", "description": "One time only, as Unix milliseconds" },
+                        "key": { "type": "string", "description": "The webhook's secret" }
+                    }
+                },
                 "runs": {
                     "type": "array",
                     "items": {

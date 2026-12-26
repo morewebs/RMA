@@ -49,6 +49,7 @@ fn session(status: SessionStatus) -> Session {
         participant_bot_ids: Vec::new(),
         brief_mode: None,
         started_by: None,
+        rule_id: None,
         imported_from: None,
         pinned: false,
         parent: None,
@@ -97,6 +98,7 @@ async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
             time: Some("09:00".into()),
             every_minutes: None,
             once_at: None,
+            cron: None,
             key: None,
         },
         harness: "claude".into(),
@@ -132,6 +134,7 @@ fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> Automati
             time: None,
             every_minutes: Some(every),
             once_at: None,
+            cron: None,
             key: None,
         },
         harness: "claude".into(),
@@ -212,6 +215,115 @@ fn a_daily_schedule_is_due_once_its_time_has_passed() {
     assert!(!due(&new, 0, nine + 2 * minute), "made after its time");
     daily.enabled = false;
     assert!(!due(&daily, nine - minute, nine));
+}
+
+fn moment(at: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .expect("a moment")
+        .timestamp_millis()
+}
+
+fn weekly_rule(cron: &str) -> AutomationRule {
+    let mut rule = interval_rule(30, None, 0);
+    rule.trigger.every_minutes = None;
+    rule.trigger.cron = Some(cron.into());
+    rule
+}
+
+/// "Every weekday at 6pm" became every day at 09:00.
+#[test]
+fn a_schedule_on_chosen_days_is_due_on_those_days_only() {
+    let minute = 60_000i64;
+    let paris = chrono_tz::Europe::Paris;
+    let due = |rule: &AutomationRule, at: i64, zone: chrono_tz::Tz| {
+        let last_look = at - minute;
+        schedule_due(rule, Since { last_look, now: at }, zone)
+    };
+    let weekdays = weekly_rule("0 18 * * 1-5");
+    let friday = moment("2026-03-06T18:00:00+01:00");
+    let saturday = moment("2026-03-07T18:00:00+01:00");
+    let monday = moment("2026-03-09T18:00:00+01:00");
+    assert!(due(&weekdays, friday, paris));
+    assert!(!due(&weekdays, saturday, paris));
+    assert!(due(&weekdays, monday, paris));
+    assert!(!due(&weekdays, friday - 9 * 60 * minute, paris), "not 9:00");
+    // The day is the one on the machine's own clock.
+    let tokyo = chrono_tz::Asia::Tokyo;
+    assert!(!due(&weekdays, friday, tokyo));
+    assert!(due(&weekdays, moment("2026-03-06T18:00:00+09:00"), tokyo));
+
+    let mondays = weekly_rule("0 9 * * 1");
+    assert!(due(&mondays, moment("2026-03-09T09:00:00+01:00"), paris));
+    assert!(!due(&mondays, moment("2026-03-10T09:00:00+01:00"), paris));
+    let mut ran = mondays.clone();
+    ran.last_run = Some(moment("2026-03-09T09:00:10+01:00"));
+    let restarted = Since {
+        last_look: 0,
+        now: moment("2026-03-09T09:05:00+01:00"),
+    };
+    assert!(!schedule_due(&ran, restarted, paris), "once that day");
+}
+
+/// Paris skips 02:30 on 29 March 2026 and shows it twice on 25 October.
+#[test]
+fn a_weekly_schedule_fires_once_when_the_clocks_change() {
+    let minute = 60_000i64;
+    let paris = chrono_tz::Europe::Paris;
+    let mut rule = weekly_rule("30 2 * * 0");
+    let mut fires = |from: i64, minutes: i64| {
+        let mut at = Vec::new();
+        for step in 1..=minutes {
+            let now = from + step * minute;
+            let last_look = now - minute;
+            if schedule_due(&rule, Since { last_look, now }, paris) {
+                rule.last_run = Some(now);
+                at.push(now);
+            }
+        }
+        at
+    };
+    let spring = fires(moment("2026-03-29T00:00:00+01:00"), 6 * 60);
+    assert_eq!(spring, [moment("2026-03-29T03:00:00+02:00")]);
+    let autumn = fires(moment("2026-10-25T00:00:00+02:00"), 6 * 60);
+    assert_eq!(autumn, [moment("2026-10-25T02:30:00+02:00")]);
+}
+
+#[test]
+fn a_schedule_on_chosen_days_is_one_the_editor_can_show() {
+    for cron in ["0 18 * * 1-5", "30 9 * * 1,4", "0 0 * * 0", "5 7 * * *"] {
+        assert_eq!(weekly_cron(cron).expect("readable"), cron);
+    }
+    let spaced = weekly_cron("  0  9 * *  1 ").expect("readable");
+    assert_eq!(spaced, "0 9 * * 1");
+    for cron in [
+        "",
+        "@weekly",
+        "0 9 * *",
+        "60 9 * * 1",
+        "0 24 * * 1",
+        "*/5 * * * *",
+        "0 9 1 * *",
+        "0 9 * 2 1",
+        "0 9 * * 7",
+        "0 9 * * 1,",
+        "0 9 * * mon",
+        "+1 9 * * 1",
+    ] {
+        assert!(weekly_cron(cron).is_err(), "{cron}");
+    }
+}
+
+/// Every run of a daily rule had the same name, made of its task.
+#[test]
+fn the_chat_of_a_run_is_named_after_its_rule_and_its_time() {
+    let at = moment("2026-12-06T18:00:00+01:00");
+    let paris = chrono_tz::Europe::Paris;
+    assert_eq!(
+        run_title("Failing tests", at, paris),
+        "Failing tests - Dec 6, 18:00"
+    );
+    let long = run_title(&"word ".repeat(40), at, paris);
+    assert!(long.ends_with("… - Dec 6, 18:00"), "{long}");
 }
 
 /// A deleted rule leaves nothing behind in the clock's arming map:
@@ -318,6 +430,7 @@ async fn lifecycle_supervisor() -> (Arc<Supervisor>, SessionId) {
         participant_bot_ids: Vec::new(),
         brief_mode: None,
         started_by: None,
+        rule_id: None,
         imported_from: None,
         pinned: false,
         parent: None,
@@ -366,6 +479,7 @@ async fn a_resume_or_steer_mid_move_is_refused_and_the_slot_freed_lets_it_throug
         participant_bot_ids: Vec::new(),
         brief_mode: None,
         started_by: None,
+        rule_id: None,
         imported_from: None,
         pinned: false,
         parent: None,

@@ -185,11 +185,11 @@ pub(super) struct Since {
     pub now: i64,
 }
 
-/// Whether a schedule is due. A daily rule is once the clocks of `zone` have
-/// shown its time since the last look, unless it has run since; an interval
-/// rule is once its cadence has passed since the run it last recorded, or
-/// since it was created. The clock's arming map still stops a second fire
-/// inside one tick.
+/// Whether a schedule is due. A rule with a time of day is once the clocks of
+/// `zone` have shown it since the last look, on one of its days, unless it has
+/// run since; an interval rule is once its cadence has passed since the run it
+/// last recorded, or since it was created. The clock's arming map still stops
+/// a second fire inside one tick.
 pub(super) fn schedule_due(rule: &AutomationRule, since: Since, zone: chrono_tz::Tz) -> bool {
     let now_ms = since.now;
     if !rule.enabled || rule.trigger.kind != TriggerKind::Schedule || rule_has_running(rule) {
@@ -198,23 +198,36 @@ pub(super) fn schedule_due(rule: &AutomationRule, since: Since, zone: chrono_tz:
     if let Some(at) = rule.trigger.once_at {
         return now_ms >= at;
     }
-    match (rule.trigger.time.as_deref(), rule.trigger.every_minutes) {
-        (Some(time), _) => {
-            let seen = rule.last_run.unwrap_or(rule.created_at);
-            let from = since.last_look.max(now_ms - LATE_MS).max(seen);
-            let daily = chrono::NaiveTime::parse_from_str(time, "%H:%M")
-                .ok()
-                .map(|at| at.format("%M %H * * *").to_string())
-                .and_then(|cron| openremote_bots::CronSchedule::parse(&cron).ok());
-            daily
-                .and_then(|daily| daily.next_fire_in(from, zone))
-                .is_some_and(|at| at <= now_ms)
+    let seen = rule.last_run.unwrap_or(rule.created_at);
+    let on_the_clock = match (rule.trigger.cron.as_deref(), rule.trigger.time.as_deref()) {
+        (Some(cron), _) => Some(cron.to_string()),
+        (None, Some(time)) => chrono::NaiveTime::parse_from_str(time, "%H:%M")
+            .ok()
+            .map(|at| at.format("%M %H * * *").to_string()),
+        (None, None) => None,
+    };
+    if let Some(cron) = on_the_clock {
+        let from = since.last_look.max(now_ms - LATE_MS).max(seen);
+        return openremote_bots::CronSchedule::parse(&cron)
+            .ok()
+            .and_then(|schedule| schedule.next_fire_in(from, zone))
+            .is_some_and(|at| at <= now_ms);
+    }
+    rule.trigger
+        .every_minutes
+        .is_some_and(|minutes| now_ms.saturating_sub(seen) >= i64::from(minutes) * 60_000)
+}
+
+/// The name of the chat a rule's run opens: the rule's, and when it ran, so
+/// the runs of one rule can be told apart in a list.
+pub(super) fn run_title(name: &str, at_ms: i64, zone: chrono_tz::Tz) -> String {
+    let name = openremote_core::title_from(name);
+    match chrono::DateTime::from_timestamp_millis(at_ms) {
+        Some(at) => {
+            let at = at.with_timezone(&zone).format("%b %-d, %H:%M");
+            format!("{name} - {at}")
         }
-        (None, Some(minutes)) => {
-            let since = rule.last_run.unwrap_or(rule.created_at);
-            now_ms.saturating_sub(since) >= i64::from(minutes) * 60_000
-        }
-        (None, None) => false,
+        None => name,
     }
 }
 
@@ -245,6 +258,37 @@ pub(super) fn validate_time(time: Option<&str>) -> Result<String, SupervisorErro
         Err(SupervisorError::Conflict(
             "a schedule's time is HH:MM, local".into(),
         ))
+    }
+}
+
+/// A time on chosen days of the week, as five cron fields, or a clear error.
+/// Only what a rule's editor can show is taken: one time of day, and every
+/// day, `1-5`, or a list of days with Sunday as 0.
+pub(super) fn weekly_cron(cron: &str) -> Result<String, SupervisorError> {
+    fn number(field: &str, max: u32) -> bool {
+        field.len() <= 2
+            && field.bytes().all(|b| b.is_ascii_digit())
+            && field.parse::<u32>().is_ok_and(|n| n <= max)
+    }
+    fn on_days(field: &str) -> bool {
+        field == "*"
+            || field == "1-5"
+            || field
+                .split(',')
+                .all(|day| matches!(day, "0" | "1" | "2" | "3" | "4" | "5" | "6"))
+    }
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    match fields[..] {
+        [minute, hour, "*", "*", days]
+            if number(minute, 59) && number(hour, 23) && on_days(days) =>
+        {
+            Ok(fields.join(" "))
+        }
+        _ => Err(SupervisorError::Conflict(
+            "a schedule on chosen days is a time and its days, such as 0 18 * * 1-5 for every \
+             weekday at 18:00"
+                .into(),
+        )),
     }
 }
 
