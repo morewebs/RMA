@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { excerptOf, fold, plainLine, rankText, wanted } from './text-match.js'
+import { excerptOf, fold, plainLine, rankText, scoreRow, wanted } from './text-match.js'
 
 const rank = (typed, text) => rankText(wanted(typed), fold(plainLine(text)))
 const excerpt = (typed, text) => excerptOf(wanted(typed), plainLine(text))
@@ -35,4 +35,18 @@ test('the match is marked in the letters it was written with', () => {
   assert.match(pieces[0], /^…before .* the $/)
   assert.match(pieces[2], / after…$/)
   assert.ok(pieces.join('').length < 200)
+})
+
+test('a row is worth more for its name than for its other words, and those more than its description', () => {
+  const score = (typed, ...row) => scoreRow(wanted(typed), ...row)
+  const order = [
+    score('map', 'Map'), score('map', 'The map'), score('map', 'Maps'), score('map', 'Atlas', ['map']),
+    score('map', 'Bitmap'), score('map', 'Atlas', ['bitmap']), score('map', 'Atlas', [], ['Shows a map']), score('map', 'Atlas', [], ['Shows a bitmap']),
+  ]
+  assert.deepEqual(order, [...order].sort((a, b) => b - a))
+  assert.equal(new Set(order).size, order.length)
+  assert.equal(score('mp', 'Map', ['map'], ['A map']), null)
+  // Two words in two places: the row named by one of them comes first.
+  assert.ok(score('install claude', 'Claude', ['install']) > score('install claude', 'Other', ['install', 'claude']))
+  assert.equal(score('install codex', 'Claude', ['install']), null)
 })

@@ -1,7 +1,7 @@
 import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSettingGroups } from './settings-search.js'
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
 import { ACTIONS, tieRule } from './shortcuts.js'
-import { bestFit, fold, plainLine, wanted } from './text-match.js'
+import { scoreRow, wanted } from './text-match.js'
 import { featureOn } from './features/built-in.js'
 import { FEATURES } from './features/views.js'
 
@@ -99,42 +99,14 @@ export function searchWorkspaceRows({ tasks = [], bots = [], skills = [], rules 
   ].filter((row) => row.run.record && row.name?.trim())
 }
 
-// Where a match is worth more than another: a name before the other words of
-// a row, and within each the whole of it, then a word in it, then the start of
-// a word, then the inside of one. The gaps are wider than what a place in a
-// long text takes off.
-const NAME = { all: 6000, whole: 4300, start: 4000, words: 3500, inside: 2000 }
-const ALIAS = { all: 3000, whole: 2900, start: 2700, words: 2600, inside: 1200 }
-const ACROSS = { start: 2400, inside: 800 }
-const FIT = ['whole', 'start', 'inside']
-
-function fieldScore(query, folded, worth) {
-  if (folded === query.phrase) return worth.all
-  const found = bestFit(folded, query.phrase)
-  const far = found ? Math.min(found.at, 99) + Math.min(folded.length, 500) / 10 : 0
-  if (found && FIT[found.fit] !== 'inside') return worth[FIT[found.fit]] - far
-  if (query.words.length > 1 && query.words.every((word) => FIT[bestFit(folded, word)?.fit ?? 2] !== 'inside')) return worth.words
-  return found ? worth.inside - far : -Infinity
-}
-
 // Let a secondary field find a row without burying a good title hit.
 // Multi-word queries can combine fields, e.g. a chat title and its App.
 export function rankSearchRows(typed, rows) {
   const query = wanted(typed)
   if (!query) return [...rows]
   const tie = tieRule(typed, (row) => row.section === 'Chats')
-  return rows.map((row, index) => {
-    const name = fold(plainLine(row.name))
-    const fields = [row.sub, ...(row.terms ?? [])].filter(Boolean).map((field) => fold(plainLine(field)))
-    let score = Math.max(fieldScore(query, name, NAME), ...fields.map((field) => fieldScore(query, field, ALIAS)))
-    if (query.words.length > 1) {
-      const fits = query.words.map((word) => Math.min(...[name, ...fields].map((field) => bestFit(field, word)?.fit ?? 9)))
-      const worst = Math.max(...fits)
-      if (worst < 9) score = Math.max(score, FIT[worst] === 'inside' ? ACROSS.inside : ACROSS.start)
-    }
-    return { row, index, score }
-  })
-    .filter(({ score }) => Number.isFinite(score))
+  return rows.map((row, index) => ({ row, index, score: scoreRow(query, row.name, [row.sub, ...(row.terms ?? [])]) }))
+    .filter(({ score }) => score != null)
     .sort((a, b) => b.score - a.score || (tie?.(a.row, b.row) ?? 0) || a.index - b.index)
     .map(({ row }) => row)
 }

@@ -92,6 +92,43 @@ export function rankText(query, folded) {
   return worst !== INSIDE ? 2 : typed ? 3 : 4
 }
 
+// What a match in a row is worth: its name before the other words it goes by,
+// those before its description, and within each the whole of it, then a word in
+// it, then the start of a word, then the inside of one. The gaps are wider
+// than what a place in a long text takes off.
+const NAME = { all: 6000, fits: [4300, 4000, 2000], words: 3500 }
+const ALIAS = { all: 3000, fits: [2900, 2700, 1200], words: 2600 }
+const DETAIL = { all: 1100, fits: [1050, 1000, 400], words: 900 }
+/// Its words are in different places of the row.
+const ACROSS = [2400, 2400, 800]
+
+function scoreField(query, folded, worth) {
+  if (folded === query.phrase) return worth.all
+  const found = bestFit(folded, query.phrase)
+  const far = found ? Math.min(found.at, 99) + Math.min(folded.length, 500) / 10 : 0
+  if (found && found.fit !== INSIDE) return worth.fits[found.fit] - far
+  if (query.words.length > 1 && query.words.every((word) => (bestFit(folded, word)?.fit ?? INSIDE) !== INSIDE)) return worth.words
+  return found ? worth.fits[INSIDE] - far : -Infinity
+}
+
+/** How well a row with a name, other words and descriptions matches: more is better, null is no match. */
+export function scoreRow(query, name, aliases = [], details = []) {
+  const fields = [[name, NAME], ...aliases.map((text) => [text, ALIAS]), ...details.map((text) => [text, DETAIL])]
+    .filter(([text]) => text)
+    .map(([text, worth]) => [fold(plainLine(text)), worth])
+  let score = Math.max(-Infinity, ...fields.map(([text, worth]) => scoreField(query, text, worth)))
+  if (query.words.length > 1) {
+    const fits = query.words.map((word) => Math.min(...fields.map(([text]) => bestFit(text, word)?.fit ?? 9)))
+    const base = ACROSS[Math.max(...fits)]
+    if (base) {
+      // Among these, the row with a word for its name comes first.
+      const each = query.words.map((word) => Math.max(...fields.map(([text, worth]) => scoreField({ phrase: word, words: [word] }, text, worth))))
+      score = Math.max(score, base + each.reduce((sum, one) => sum + one, 0) / each.length / 100)
+    }
+  }
+  return score === -Infinity ? null : score
+}
+
 const BEFORE = 40
 const SHOWN = 180
 

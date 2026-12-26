@@ -139,7 +139,17 @@ test('a word that names settings leaves out rows that only share its letters', (
   const labels = searchSettings('motion').map((e) => e.label)
   assert.equal(labels[0], 'Reduce motion')
   assert.ok(!labels.includes('Clear bookmarks'))
-  assert.equal(searchSettings('reduc motn')[0].key, 'appearance-motion', 'a misspelling still finds it')
+  for (const letters of ['reduc motn', 'clbk', 'foot', 'thm']) assert.deepEqual(searchSettings(letters), [], letters)
+})
+
+test('every name and every other word for a setting finds it, from its first letters on', () => {
+  for (const entry of SETTINGS_ENTRIES) {
+    for (const words of [entry.label, ...entry.terms]) {
+      assert.ok(searchSettings(words).includes(entry), `${words} finds ${entry.key}`)
+      const start = words.split(/\s+/)[0].slice(0, 4)
+      assert.ok(searchSettings(start).includes(entry), `${start} finds ${entry.key}`)
+    }
+  }
 })
 
 test('nonsense matches nothing rather than guessing', () => {

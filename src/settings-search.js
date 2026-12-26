@@ -13,7 +13,8 @@
 // docs/feature-settings.md): its groups, sections, rows, blurbs and terms join
 // the lists below, checked by src/features/settings-registry.js.
 
-import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
+import { CATALOG, GROUPS } from './shortcuts.js'
+import { scoreRow, wanted } from './text-match.js'
 import { harnessName } from './harness-names.js'
 import { text } from './shape.js'
 import { chatLabel } from './bot-names.js'
@@ -404,60 +405,20 @@ export function hostOf(baseUrl) {
   }
 }
 
-// Which searchable text matched, and how far down the row it sits: the
-// label beats a keyword, a keyword beats the row's section name, and the
-// detail line is the weakest.
-const WEIGHT = { terms: -20, section: -30, detail: -40 }
-
-function scoreEntry(query, entry) {
-  const scores = []
-  const label = fuzzyScore(query, entry.label)
-  if (label !== null) scores.push(label)
-  for (const term of entry.terms) {
-    const score = fuzzyScore(query, term)
-    if (score !== null) scores.push(score + WEIGHT.terms)
-  }
-  const section = fuzzyScore(query, SECTION_LABEL[entry.section] ?? '')
-  if (section !== null) scores.push(section + WEIGHT.section)
-  const detail = fuzzyScore(query, entry.detail)
-  if (detail !== null) scores.push(detail + WEIGHT.detail)
-  return scores.length ? Math.max(...scores) : null
-}
-
-// "auto fold" names "Auto-fold after" outright, however the letters score.
-function namesLabel(words, label) {
-  const parts = label.toLowerCase().split(/[^\p{L}\p{N}]+/u)
-  return words.every((word) => parts.some((part) => part.startsWith(word.toLowerCase())))
-}
-
-// A row that holds the words themselves scores near 1000 (fuzzyScore); one that
-// only holds their letters, in order, scores far less.
-const LITERAL = 800
-
-export function searchSettings(query, entries = SETTINGS_ENTRIES) {
-  const q = query.trim()
-  if (!q) return []
-  const words = q.split(/\s+/).filter(Boolean)
-  const found = entries
-    .map((entry, index) => {
-      // The whole query first, so a phrase keeps its strong score. When that
-      // finds nothing, every word must match somewhere on the same entry:
-      // "install claude" is two words in two places (a term and the label),
-      // and a person does not think in one string.
-      let score = scoreEntry(q, entry)
-      if (score === null && words.length > 1) {
-        const each = words.map((word) => scoreEntry(word, entry))
-        score = each.every((part) => part !== null)
-          ? each.reduce((sum, part) => sum + part, 0) / each.length
-          : null
-      }
-      return { entry, index, score, named: words.length > 1 && namesLabel(words, entry.label) }
-    })
-    .filter((r) => r.score !== null)
-    .sort((a, b) => b.named - a.named || b.score - a.score || a.index - b.index)
-  // Loose matches are for a misspelling: "motion" is not "Clear bookmarks".
-  const plain = found.filter((r) => r.named || r.score >= LITERAL)
-  return (plain.length ? plain : found).map((r) => r.entry)
+/**
+ * The rows that match, the best first: the label, then the words a person might
+ * use for it and its section, then its description. Several words may each be
+ * in another of those ("install claude"). Ranked as Search everything is
+ * (text-match.js), so letters that only follow each other are no match.
+ */
+export function searchSettings(typed, entries = SETTINGS_ENTRIES) {
+  const query = wanted(typed)
+  if (!query) return []
+  return entries
+    .map((entry, index) => ({ entry, index, score: scoreRow(query, entry.label, [...entry.terms, SECTION_LABEL[entry.section]], [entry.detail]) }))
+    .filter(({ score }) => score != null)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ entry }) => entry)
 }
 
 // A phone sees the tabs marked `phone`; the web console every tab not marked
