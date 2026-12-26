@@ -10,7 +10,7 @@ export const sections = [
 export const rows = [
   row('notify-cards', 'notify', N_('Cards in RMA'), N_('A card in the corner of the window.'), ['toast', 'popup', 'alert', 'banner']),
   row('notify-system', 'notify', N_('Desktop notifications'), N_('Your system tells you when RMA is not in front.'), ['system notifications', 'windows notifications', 'background', 'alert', 'banner', 'test'], 'desktop'),
-  row('notify-kinds', 'notify', N_('What to tell you about'), N_('Choose where each kind shows.'), ['approval', 'question', 'finished', 'failed', 'focus timer', 'mute']),
+  row('notify-kinds', 'notify', N_('What to tell you about'), N_('Choose where each kind shows.'), ['approval', 'question', 'finished', 'failed', 'mute']),
   row('notify-quiet-on', 'notify-quiet', N_('Use quiet hours'), N_('No sounds in these hours. Approvals and questions still ring.'), ['do not disturb', 'silent', 'night']),
   row('notify-quiet-from', 'notify-quiet', N_('Quiet from'), N_('When quiet hours begin.'), ['start', 'evening']),
   row('notify-quiet-to', 'notify-quiet', N_('Quiet until'), N_('When quiet hours end.'), ['end', 'morning']),

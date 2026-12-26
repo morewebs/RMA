@@ -9,12 +9,12 @@ import { notifyStore } from './notify.js'
 import { quietTimes } from './prefs.js'
 import { showSystem, systemAvailable } from './system.js'
 import { errorCopy } from '../../error-copy.js'
+import { useBuiltInOwned } from '../built-in-host.jsx'
 import { rows } from './settings.js'
 import './notify.css'
 
 const [cardsRow, systemRow, kindsRow, quietRow, fromRow, toRow] = rows
-// The Focus timer is the desktop app's.
-const listed = KINDS.filter((kind) => kind.listed).filter((kind) => kind.id !== 'focus' || systemAvailable)
+const listed = KINDS.filter((kind) => kind.listed)
 const clock = (minutes) => formatDate(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60), { hour: '2-digit', minute: '2-digit' })
 
 function Words({ row }) {
@@ -35,6 +35,7 @@ function useKept() {
 
 function NotifySettings() {
   const { prefs, notice, setNotice, kept } = useKept()
+  const { kindShown } = useBuiltInOwned()
 
   const test = async () => {
     setNotice('')
@@ -79,7 +80,7 @@ function NotifySettings() {
               </tr>
             </thead>
             <tbody>
-              {listed.map((kind) => (
+              {listed.filter((kind) => kindShown(kind.id)).map((kind) => (
                 <tr key={kind.id}>
                   <th scope="row">{t(kind.label)}</th>
                   {channel(kind, 'toast', t('Card'), prefs.cards)}

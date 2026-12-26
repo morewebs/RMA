@@ -82,7 +82,9 @@ nothing older than ten minutes, no finishes from workers (their lead reports),
 none for a turn the person stopped. Push to phones and the web stays the
 daemon's own and is separate from the `push` channel here.
 
-It also says when the Focus timer moves from work to rest and back (`focus`).
+The Focus timer says when it moves from work to rest and back (`focus`) from its
+own `Plugin.jsx`, while that built-in plugin is on
+([built-in.md](plugins/built-in.md)).
 
 ## Desktop notifications
 

@@ -9,8 +9,6 @@ import { BEAT_MS } from './looking.js'
 import { notify, presence, setChatOpener, settle } from './notify.js'
 import { createSignalTracker, signalRows } from './signals.js'
 import { onSystemOpen } from './system.js'
-import { watchFocus } from '../focus/focus-ipc.js'
-import { phaseNews } from '../focus/focus.js'
 
 /** `visible` is the ids of the chats on screen, joined by commas. */
 export function useLookingPresence(visible) {
@@ -41,15 +39,6 @@ export default function NotifyWatcher({ visible, onOpenChat }) {
   open.current = onOpenChat
   useEffect(() => setChatOpener((id) => open.current(id)), [])
   useEffect(() => onSystemOpen((id) => open.current(id)), [])
-
-  useEffect(() => {
-    let before = null
-    return watchFocus((state) => {
-      const news = phaseNews(before, state)
-      before = state
-      if (news) notify('focus', news)
-    })
-  }, [])
 
   const tracker = useRef(null)
   tracker.current ??= createSignalTracker()

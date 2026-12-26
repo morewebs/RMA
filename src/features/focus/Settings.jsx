@@ -1,12 +1,11 @@
 import { useId, useState } from 'react'
 import { errorCopy } from '../../error-copy.js'
-import Toggle from '../../Toggle.jsx'
 import FocusCard from './FocusCard.jsx'
 import { focusAvailable } from './focus-ipc.js'
 import { rows } from './settings.js'
 import { useFocus } from './use-focus.js'
 
-const [enabledRow, workRow, restRow] = rows
+const [workRow, restRow] = rows
 
 function Duration({ row, value, onChange, disabled, pending }) {
   const id = useId()
@@ -42,7 +41,12 @@ function FocusSettings() {
   const [work, setWork] = useState(null)
   const [rest, setRest] = useState(null)
   const dirty = work != null || rest != null
-  const changeEnabled = () => dispatch('set', { ...state, enabled: !state.enabled })
+  // The plugin's switch is the timer's own. The shell still holds one from
+  // before it was a plugin, off until the first Start.
+  const act = async (action) => {
+    if (action === 'start' && !state.enabled && !(await dispatch('set', { ...state, enabled: true }))) return
+    dispatch(action)
+  }
   const saveLengths = async (event) => {
     event.preventDefault()
     if (!state || pending || !dirty) return
@@ -59,14 +63,7 @@ function FocusSettings() {
   return (
     <div className="focus-settings">
       <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="focus-on">
-          <div>
-            <div className="pn-name">{enabledRow.label}</div>
-            <div className="pn-detail">{enabledRow.detail}</div>
-          </div>
-          <Toggle label={enabledRow.label} checked={state?.enabled ?? false} onChange={changeEnabled} disabled={!state} pending={pending} />
-        </div>
-        <FocusCard state={state} onAction={dispatch} pending={pending} unavailable={!focusAvailable || Boolean(error)} />
+        <FocusCard state={state} onAction={act} pending={pending} unavailable={!focusAvailable || Boolean(error)} />
       </div>
       <form className="pn-list pn-list--tight" noValidate onSubmit={saveLengths}>
         <div className="pn-row" data-stg="focus-work">
@@ -76,7 +73,7 @@ function FocusSettings() {
           <Duration row={restRow} value={rest ?? state?.restMinutes ?? 5} onChange={setRest} disabled={!state} pending={pending} />
         </div>
         <div className="pn-row">
-          <div className="pn-detail">1 to 60 minutes. Changes apply from the next phase.</div>
+          <div className="pn-detail">1 to 60 minutes. Changes apply from the next phase. To turn the timer off, open Skills &amp; Plugins, then Installed.</div>
           <button className="pn-btn" type="submit" disabled={!state} aria-disabled={pending || !dirty}>Save lengths</button>
         </div>
       </form>

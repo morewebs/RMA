@@ -46,7 +46,7 @@ export default function FocusCard({ state, onAction, pending = false, unavailabl
   const active = Boolean(state?.phase)
   const working = active && !state.paused
   const subtitle = !state ? (unavailable ? 'Unavailable' : 'Loading')
-    : !state.enabled ? 'Off' : !active ? 'Ready' : state.paused ? 'Paused' : phaseName(state.phase)
+    : !active ? 'Ready' : state.paused ? 'Paused' : phaseName(state.phase)
   const action = !active ? 'Start' : working ? 'Pause' : 'Resume'
   const seconds = active ? remainingSeconds(state, now) : (state?.workMinutes ?? 25) * 60
   const notice = noticeLabel(state, now)
@@ -68,7 +68,7 @@ export default function FocusCard({ state, onAction, pending = false, unavailabl
         <button
           className="pn-btn focus-primary"
           type="button"
-          disabled={!state?.enabled}
+          disabled={!state}
           aria-disabled={pending || undefined}
           onClick={() => { if (!pending) onAction(action.toLowerCase()) }}
         >{action}</button>

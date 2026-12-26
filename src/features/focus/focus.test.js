@@ -14,7 +14,8 @@ test('Focus is searchable in desktop Settings only', () => {
   assert.ok(!visibleSections(true).some(({ id }) => id === 'focus'))
   assert.ok(!visibleSections(false, { web: true }).some(({ id }) => id === 'focus'))
   const keys = searchSettings('focus timer').map(({ key }) => key)
-  for (const key of ['focus-on', 'focus-work', 'focus-rest']) assert.ok(keys.includes(key), key)
+  assert.equal(searchSettings('pomodoro')[0]?.key, 'focus')
+  for (const key of ['focus', 'focus-work', 'focus-rest']) assert.ok(keys.includes(key), key)
 })
 
 test('the phase notice expires on the 8-second boundary without extending the deadline', () => {

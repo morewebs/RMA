@@ -3,6 +3,7 @@ import { ArrowCounterClockwise, Play, UploadSimple } from '@phosphor-icons/react
 import { t } from '../../i18n/index.js'
 import Toggle from '../../Toggle.jsx'
 import { SettingsGroup } from '../../settings-controls.jsx'
+import { useBuiltInOwned } from '../built-in-host.jsx'
 import { CUES } from './cues.js'
 import { rows } from './settings.js'
 import { chooseCueFile, playCue, resetCueFile, soundStore, soundsAvailable, toggleSounds } from './sounds.js'
@@ -38,6 +39,7 @@ function Words({ row }) {
 
 function SoundSettings() {
   const prefs = useSyncExternalStore(soundStore.subscribe, soundStore.read, soundStore.read)
+  const { cueShown } = useBuiltInOwned()
   // What went wrong, under the row it went wrong in.
   const [problem, setProblem] = useState(null)
   const picker = useRef(null)
@@ -96,7 +98,7 @@ function SoundSettings() {
       <div data-stg="sounds-cues">
         {groups().map((group) => (
           <SettingsGroup key={group.id} title={group.title}>
-            {listed.filter((cue) => cue.group === group.id).map((cue) => {
+            {listed.filter((cue) => cue.group === group.id && cueShown(cue.name)).map((cue) => {
               const name = t(cue.label)
               const own = prefs.files[cue.name]
               const on = isCueOn(prefs, cue.name, { mac })
