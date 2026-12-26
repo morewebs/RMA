@@ -58,7 +58,7 @@ async fn create(daemon: &TestDaemon, body: Value) -> String {
     made.body["id"].as_str().expect("id").to_string()
 }
 
-async fn say(daemon: &TestDaemon, id: &str, request: &str) {
+async fn say(daemon: &TestDaemon, id: &str, request: &str, answers: usize) {
     let sent = call(
         daemon,
         "POST",
@@ -67,12 +67,8 @@ async fn say(daemon: &TestDaemon, id: &str, request: &str) {
     )
     .await;
     assert!(sent.status < 300, "raw: {}", sent.raw);
-    until_kinds(
-        daemon,
-        &format!("/sessions/{id}/events"),
-        &["turn.completed"],
-    )
-    .await;
+    let events = format!("/sessions/{id}/events");
+    until_count(daemon, &events, "turn.completed", answers).await;
 }
 
 async fn a_new_chat_takes_it(app: &str) {
@@ -88,7 +84,7 @@ async fn a_new_chat_takes_it(app: &str) {
         listed.raw
     );
     let id = create(&daemon, chat(app, &ws, "c1")).await;
-    say(&daemon, &id, "p1").await;
+    say(&daemon, &id, "p1", 1).await;
     assert_eq!(starts(&ws), 1, "{app} was started once");
     let listed = call(&daemon, "GET", "/sessions", None).await;
     assert!(listed.raw.contains(&id), "raw: {}", listed.raw);
@@ -122,7 +118,7 @@ async fn a_chat_with_other_settings_starts_its_own_app() {
     let mut other = chat("claude", &ws, "c1");
     other["model"] = json!("another-model");
     let id = create(&daemon, other).await;
-    say(&daemon, &id, "p1").await;
+    say(&daemon, &id, "p1", 1).await;
     assert_eq!(starts(&ws), 2);
 }
 
@@ -144,7 +140,7 @@ async fn an_app_that_starts_for_each_message_is_not_started_early() {
 async fn a_message_joins_the_app_that_is_waking_up() {
     let (daemon, ws) = (daemon().await, counted_workspace());
     let id = create(&daemon, chat("claude", &ws, "c1")).await;
-    say(&daemon, &id, "p1").await;
+    say(&daemon, &id, "p1", 1).await;
     let stopped = call(
         &daemon,
         "POST",
@@ -169,5 +165,7 @@ async fn a_message_joins_the_app_that_is_waking_up() {
         "raw: {}",
         resumed.raw
     );
+    // Its answer says the App is up, and so has been counted.
+    say(&daemon, &id, "p2", 2).await;
     assert_eq!(starts(&ws), 2, "one App for the wake and the message");
 }
