@@ -8,7 +8,7 @@ import { askAgainIn, noteSeen, readSeen, readTasks, shownTasks } from './running
 
 const NONE = []
 
-export function useRunningTasks(api, chatId, { status, working }) {
+export function useRunningTasks(api, chatId, { status, working, prompt = null }) {
   const [read, setRead] = useState(null)
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState(readSeen)
@@ -24,7 +24,8 @@ export function useRunningTasks(api, chatId, { status, working }) {
     setOpen(false)
   }, [chatId])
 
-  // `again === null` ends the asking; a change of status, or an answer that
+  // `again === null` ends the asking; a change of status, a new prompt (a short
+  // turn can end before its status is heard), or an answer that
   // has something running, starts it.
   const asks = again !== null
   useEffect(() => {
@@ -52,7 +53,7 @@ export function useRunningTasks(api, chatId, { status, working }) {
       live = false
       clearTimeout(timer)
     }
-  }, [api, usable, chatId, status, asks, open, asked])
+  }, [api, usable, chatId, status, prompt, asks, open, asked])
 
   const shown = shownTasks(tasks, { chatId, seen, held: open })
   const failures = open ? shown.filter((task) => task.failed).map((task) => task.id).join('\n') : ''

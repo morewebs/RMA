@@ -75,8 +75,8 @@ function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
   )
 }
 
-export default function TaskStrip({ api, chatId, status, working, canAct = true }) {
-  const { tasks, readAt, open, setOpen, stop } = useRunningTasks(api, chatId, { status, working })
+export default function TaskStrip({ api, chatId, status, working, prompt, canAct = true }) {
+  const { tasks, readAt, open, setOpen, stop } = useRunningTasks(api, chatId, { status, working, prompt })
   const stripRef = useRef(null)
   const listId = useId()
   const words = stripWords(tasks)

@@ -92,3 +92,8 @@ test('the strip follows privacy mode and both reduced-motion switches', () => {
     assert.match(jsx, new RegExp(`className="[^"]*\\bpv\\b[^"]*" title=\\{${part.replace('.', '\\.')}\\}`), `${part} is veiled`)
   }
 })
+
+test('a new prompt asks for the tasks too, for a turn that ended before its status was heard', () => {
+  assert.match(source('ChatView.jsx'), /<TaskStrip [^>]*prompt=\{lastPrompt\}/)
+  assert.match(source('use-running-tasks.js'), /\[api, usable, chatId, status, prompt, asks, open, asked\]/)
+})

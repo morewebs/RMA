@@ -927,6 +927,7 @@ export default function ChatView({
   const atWork = groupsAtWork(quiet, chat.status, { reachable })
   // A worker's first message is the brief its lead gave it.
   const firstPrompt = rail.find((item) => item.kind === 'message' && item.role === 'user')
+  const lastPrompt = chat.timeline?.findLast((item) => item.kind === 'message' && item.role === 'user')?.id ?? null
   const firstBrief = chat.parent ? firstPrompt?.id ?? null : null
   const pendingDecision = rail.find((item) => item.kind === 'decision' && item.pending)
   const questions = activeQuestions(rail)
@@ -2299,7 +2300,7 @@ export default function ChatView({
         )}
         {bot?.deleted && <p className="bp-deleted" role="note">This bot was deleted. You can still read what it wrote.</p>}
         <ComponentBoundary label="Running tasks" fallback={null}>
-          <TaskStrip api={chatApi} chatId={chat.id} status={chat.status} working={turnOpen} canAct={reachable} />
+          <TaskStrip api={chatApi} chatId={chat.id} status={chat.status} working={turnOpen} prompt={lastPrompt} canAct={reachable} />
         </ComponentBoundary>
         <div className="cv-box" hidden={bot?.deleted || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
