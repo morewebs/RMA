@@ -132,7 +132,7 @@ test('a chat read before keeps up with its status on every summary poll', () => 
   // uses them, so a worker's row cannot freeze at the status it was first
   // read with.
   const provider = read('console.jsx')
-  assert.match(provider, /cached \? refreshedSession\(cached, row\) : syncedSession\(row\)/)
+  assert.match(provider, /if \(cached\) return refreshedSession\(cached, row\)\r?\n\s*return row\.harness \? syncedSession\(row\) : \{ \.\.\.syncedSession\(row\), detailsPending: true \}/)
   assert.match(provider, /staleSummaryRows\(rows, \{/)
   assert.match(provider, /foldPage\(before, row, events,/)
 })

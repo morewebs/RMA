@@ -228,7 +228,7 @@ test('a row whose stream is between attempts says reconnecting in its tooltip', 
   // console's per-chat mirror. No dot and no status change: a stopped
   // transcript must not read as an agent still thinking.
   assert.match(source, /import \{ RECONNECTING \} from '\.\/pane-header\.js'/)
-  assert.match(source, /reconnecting \} = useConsole\(\)/)
+  assert.match(source, /\breconnecting\b[^}\n]*\} = useConsole\(\)/)
   assert.match(source, /title=\{reconnecting\?\.\[row\.id\] \? `\$\{row\.title\} - \$\{RECONNECTING\}` : rowTitle\(row, group\)\}/)
 })
 test('the attention section uses the chat list without reading per-chat decisions', () => {
