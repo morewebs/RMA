@@ -263,6 +263,12 @@ test('section buttons are always there, and those of one project wait for the po
   assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
 })
 
+test('grouped by App, the projects keep their own folds and a row says which project it is in', () => {
+  assert.match(source, /storeCollapsed\(next, APPS_COLLAPSED_KEY\)/)
+  assert.match(source, /\{byApp && group && [^\n]*<span className="chat-place pv">/)
+  assert.match(source, /grouped\.apps\.flatMap\(\(\{ app \}\) => appFolded\(app\) \? \[\] : appPlans\.get\(app\)\.shown\.flatMap\(walk\)\)/, 'the keyboard walks the sections')
+})
+
 test('a filter narrows the lists, never Needs you or a search, and says so', () => {
   assert.match(source, /const filtering = isFiltering\(filter\) && !searching/)
   assert.match(source, /const needs = useMemo\(\(\) => needsYou\(rows\), \[rows\]\)/)
@@ -298,8 +304,9 @@ test('the keyboard shows a cut-off name in full, as the tooltip does for the poi
 
 test('the menu is a few rows that open their choices, and a drag makes one list Manual', () => {
   const menu = source.slice(source.indexOf('const organizationItems = (choices) => {'), source.indexOf('const openedBySearch'))
-  const rows = ["label: 'Sort chats by'", "label: 'Sort projects by'", "label: 'Filter by'", "'Expand all projects' : 'Collapse all projects'"].map((text) => menu.indexOf(text))
-  assert.ok(rows.every((at, i) => at > (rows[i - 1] ?? 0)), 'chats, projects, filter, folds, in that order')
+  const rows = ["label: 'Sort chats by'", "label: 'Sort projects by'", "label: 'Group chats by'", "label: 'Filter by'", "'Expand' : 'Collapse'"].map((text) => menu.indexOf(text))
+  assert.ok(rows.every((at, i) => at > (rows[i - 1] ?? 0)), 'chats, projects, groups, filter, folds, in that order')
+  assert.match(menu, /byApp \? \{ disabled: true, hint: 'Grouped by App' \}/, 'the project sort says why it is off')
   assert.match(menu, /submenu: choice\(CHAT_SORTS, chatSort\.sort, chooseChatSort\)/)
   assert.match(menu, /many: true, keepOpen: true, checked: filter\[part\]\.includes\(id\)/)
   assert.match(source, /setChatSort\(\(current\) => arrangeByHand\(current, key\)\)/)

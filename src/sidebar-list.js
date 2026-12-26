@@ -10,6 +10,7 @@ const PIN_KEY = 'openremote-pinned-chats'
 const ORDER_KEY = 'openremote-chat-order'
 const SORT_KEY = 'openremote-chat-sort'
 const FILTER_KEY = 'openremote-chat-filter'
+const GROUP_KEY = 'openremote-chat-group'
 const validIds = (value) => [...new Set((Array.isArray(value) ? value : []).filter((id) => typeof id === 'string' && id))]
 
 // Five per project: a head, its chats and the next head within one glance; a
@@ -77,7 +78,7 @@ export const CHAT_SORTS = [
   { id: 'manual', label: 'Manual order' },
 ]
 
-const isListKey = (key) => /^(local|cloud):(flat|project:.+)$/.test(key)
+const isListKey = (key) => /^(local|cloud):(flat|(?:project|app):.+)$/.test(key)
 const createdAt = (row) => row.createdAt || row.updatedAt || 0
 const tieBreak = (a, b) => (a.id < b.id ? -1 : Number(a.id > b.id))
 const newestFirst = (a, b) => createdAt(b) - createdAt(a) || tieBreak(a, b)
@@ -150,6 +151,38 @@ export function ordersForManual(orders, shown) {
   const next = { ...orders }
   for (const [key, ids] of Object.entries(shown)) if (!next[key]?.length && ids.length) next[key] = ids
   return next
+}
+
+// ---- what the chats are grouped by ----
+
+/** The groupings the menu offers. */
+export const CHAT_GROUPS = [
+  { id: 'project', label: 'Project' },
+  { id: 'app', label: 'App' },
+]
+
+export function loadChatGroup() {
+  try { return localStorage.getItem(GROUP_KEY) === 'app' ? 'app' : 'project' } catch { return 'project' }
+}
+
+export function storeChatGroup(group) {
+  try { localStorage.setItem(GROUP_KEY, group) } catch { /* Keep this run's grouping. */ }
+}
+
+/**
+ * The chats by the App each runs on, from every project: `{ app, name, items }`,
+ * in the order of the Apps' names, so no chat's work can move a section. The
+ * rows of each keep the order given.
+ */
+export function appSections(rows, nameOf = (app) => app) {
+  const byApp = new Map()
+  for (const row of rows ?? []) {
+    const app = row.harness ?? ''
+    if (!byApp.has(app)) byApp.set(app, { app, name: nameOf(app) || 'Other', items: [] })
+    byApp.get(app).items.push(row)
+  }
+  return [...byApp.values()].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || (a.app < b.app ? -1 : 1))
 }
 
 // ---- which chats a list shows ----

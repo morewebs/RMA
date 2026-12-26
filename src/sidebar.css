@@ -787,7 +787,7 @@
 
 /* Chat rows inside a project have their own actions. Only the heading
    and its controls reveal the project actions. */
-.project:where(:not(.armed)):is(
+.project:where(:not(.armed, .sb-app)):is(
   [data-menu-open='true'],
   :has(> :is(.project-head, .sb-project-new, .sb-project-more):is(:hover, :focus-visible))
 ) {
@@ -837,7 +837,7 @@
     pointer-events: auto;
   }
 
-  .project .project-head {
+  .project:not(.sb-app) .project-head {
     padding-right: calc(2 * var(--sb-action-size) + 6px);
   }
 }
@@ -1068,6 +1068,18 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   color: var(--text-3);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Grouped by App, the project a chat is in: after its name, a step back. */
+.chat-place {
+  flex: none;
+  max-width: 40%;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-synced {
@@ -1620,7 +1632,7 @@ button.chat-more {
   pointer-events: auto;
 }
 
-.app-frame.is-mobile .project:not(.armed) > .project-head {
+.app-frame.is-mobile .project:not(.armed, .sb-app) > .project-head {
   padding-right: calc(2 * var(--sb-action-size) + 6px);
 }
 

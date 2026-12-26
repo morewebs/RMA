@@ -104,7 +104,7 @@ const rows = {
   // The headings between the rows go with them, or the rows would slide over one.
   chat: ['.chat-item, .project-head, .section-title, .sb-more', node =>
     node.querySelector('[data-chat-row]')?.dataset.chatRow
-      ?? `${node.classList[node.matches('.section-title') ? 1 : 0]}:${node.closest('[data-project-id]')?.dataset.projectId ?? ''}`],
+      ?? `${node.classList[node.matches('.section-title') ? 1 : 0]}:${node.closest('.project')?.dataset.projectId ?? node.closest('.project')?.dataset.app ?? ''}`],
 }
 
 export function rowPositions(root, kind) {

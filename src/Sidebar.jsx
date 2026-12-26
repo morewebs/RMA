@@ -2,7 +2,7 @@ import SearchResetButton from './SearchResetButton.jsx'
 import MotionFold from './MotionFold.jsx'
 import { followSelection, rowPositions, settleRows } from './surface-motion.js'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   ArrowDown,
@@ -33,6 +33,7 @@ import {
   PencilSimple,
   Plus,
   SlidersHorizontal,
+  SquaresFour,
   TrashSimple,
   UsersThree,
   X,
@@ -49,7 +50,7 @@ import { visibleToolsForMode } from './integration-mode.js'
 import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
-import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
+import { attentionForSession, attentionTitle, isAttentionRow, needsYou } from './needs-you.js'
 import { ownerBot, sessionsById } from './bot-chats.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
@@ -74,9 +75,9 @@ import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
 import {
-  CHATS_PAGE, CHAT_SORTS, PROJECT_PAGE, STATUS_FILTERS, arrangeByHand, chatDropIntent, chatMark, filterIn, filterLine, followSort, holdFiltered,
-  isFiltering, loadChatFilter, loadChatOrders, loadChatSort, loadPins, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
-  placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, sortChatRows, sortOfList, splitPinnedRows, storeChatFilter, storeChatOrders,
+  CHATS_PAGE, CHAT_GROUPS, CHAT_SORTS, PROJECT_PAGE, STATUS_FILTERS, appSections, arrangeByHand, chatDropIntent, chatMark, filterIn, filterLine, followSort, holdFiltered,
+  isFiltering, loadChatFilter, loadChatGroup, loadChatOrders, loadChatSort, loadPins, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
+  placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, sortChatRows, sortOfList, splitPinnedRows, storeChatFilter, storeChatGroup, storeChatOrders,
   storeChatSort, storePins, toggleFilter, togglePin, withoutBotChats,
 } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
@@ -106,9 +107,10 @@ const NO_POPOUTS = []
 const PINNED = 'pinned'
 const PROJECT_DRAG_TYPE = 'application/x-openremote-project'
 const projectGroup = (id) => `project:${id}`
-// The end of "Sort ..." on a row whose list is Manual and of the line after it.
+const appGroup = (id) => `app:${id}`
 const PROJECT_SORTS = [{ id: 'manual', label: 'Manual order' }, { id: 'name', label: 'Name' }, { id: 'recent', label: 'Recent activity' }]
 
+// The end of "Sort ..." on a row whose list is Manual and of the line after it.
 const SORT_WORDS = { newest: 'newest first', recent: 'by recent activity', name: 'by name' }
 
 // The slot at a row's end. It is always there, so a mark that comes or goes
@@ -131,11 +133,12 @@ function StatusMark({ mark }) {
 // projects the daemon answers, so an id that no longer exists is forgotten
 // instead of folding a future project that happens to reuse it.
 const COLLAPSED_KEY = 'openremote-collapsed-projects'
+const APPS_COLLAPSED_KEY = 'openremote-collapsed-apps'
 const CHATS_COLLAPSED_KEY = 'openremote-collapsed-chats'
 
-function loadCollapsed() {
+function loadCollapsed(key = COLLAPSED_KEY) {
   try {
-    const parsed = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}')
+    const parsed = JSON.parse(localStorage.getItem(key) ?? '{}')
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out = {}
     for (const [id, value] of Object.entries(parsed)) if (value === true) out[id] = true
@@ -145,9 +148,9 @@ function loadCollapsed() {
   }
 }
 
-function storeCollapsed(map) {
+function storeCollapsed(map, key = COLLAPSED_KEY) {
   try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(map))
+    localStorage.setItem(key, JSON.stringify(map))
   } catch {
     /* storage unavailable: the arrangement lasts this run */
   }
@@ -284,6 +287,12 @@ export default function Sidebar({
     setSearchFocused(false)
   }, [inlineSearch])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
+  // Each grouping keeps its own folds, so going back to one finds it as it was.
+  const [collapsedApps, setCollapsedApps] = useState(() => loadCollapsed(APPS_COLLAPSED_KEY))
+  const foldApps = (next) => {
+    setCollapsedApps(next)
+    storeCollapsed(next, APPS_COLLAPSED_KEY)
+  }
   const [chatsCollapsed, setChatsCollapsed] = useState(() => {
     try { return localStorage.getItem(CHATS_COLLAPSED_KEY) === 'true' } catch { return false }
   })
@@ -360,6 +369,9 @@ export default function Sidebar({
   const [pins, setPins] = useState(loadPins)
   const [chatOrders, setChatOrders] = useState(loadChatOrders)
   const [chatSort, setChatSort] = useState(() => loadChatSort(chatOrders))
+  const [chatGroup, setChatGroup] = useState(loadChatGroup)
+  useEffect(() => { storeChatGroup(chatGroup) }, [chatGroup])
+  const byApp = chatGroup === 'app'
   const [chatFilter, setChatFilter] = useState(loadChatFilter)
   useEffect(() => { storeChatFilter(chatFilter) }, [chatFilter])
   // Whether the pointer is over the list or the keyboard is on one of its rows:
@@ -514,23 +526,29 @@ export default function Sidebar({
   // lead carries its workers (oldest first). A worker whose lead is archived,
   // filtered out, pinned, or in a different project stands on its own. The
   // Pinned and Needs you sections contain just the named rows.
-  const nest = useMemo(() => nestTeams(regular, (row) => folders.get(projectWorkspace(row))), [regular, folders])
+  const home = useCallback((row) => byApp ? row.harness : folders.get(projectWorkspace(row)), [byApp, folders])
+  const nest = useMemo(() => nestTeams(regular, home), [regular, home])
   // An arrangement can put a chat below the page or back inside a folded
   // team. Reveal just that branch rather than opening every hidden chat.
   const revealedBranch = new Set()
   for (let id = revealedChat; id && !revealedBranch.has(id); id = nest.parents.get(id)) revealedBranch.add(id)
   const teamOpen = (id) => !foldedTeams[id] || (revealedBranch.has(id) && id !== revealedChat)
   const rest = nest.top
+  // The sections under the heading: projects and then the chats of none, or one
+  // for each App.
+  const split = useCallback((inProjects, list) => byApp
+    ? { projects: [], flat: [], apps: appSections(list, (app) => harnessLabel(app, capabilities?.harnesses)) }
+    : { ...sections(inProjects, list, folders), apps: [] }, [byApp, folders, capabilities])
   const grouped = useMemo(() => {
-    const all = sections(filtered.projects, rest, folders)
+    const all = split(filtered.projects, rest)
     return filtering ? { ...all, projects: all.projects.filter(({ items }) => items.length > 0) } : all
-  }, [filtered.projects, rest, folders, filtering])
+  }, [filtered.projects, rest, split, filtering])
   // The lists without the filter, which is what an order made by hand is for.
   const whole = useMemo(() => {
     if (!filtering) return grouped
     const { regular } = splitPinnedRows(listRows, pins)
-    return sections(orderedProjects, nestTeams(regular, (row) => folders.get(projectWorkspace(row))).top, folders)
-  }, [filtering, grouped, listRows, pins, orderedProjects, folders])
+    return split(orderedProjects, nestTeams(regular, home).top)
+  }, [filtering, grouped, listRows, pins, orderedProjects, split, home])
   // Every lead's workers among all the rows, for the status a lead's row
   // shows of its whole team, wherever each worker is listed.
   const teams = useMemo(() => nestTeams(rows).kids, [rows])
@@ -676,11 +694,17 @@ export default function Sidebar({
   })
   const filterName = (part, id) => String((part === 'apps' ? harnessLabel(id, capabilities?.harnesses) : deviceName(devices, id)) ?? id)
   const filterWords = filtering ? filterLine(filter, filterName) : null
-  const allFolded = (projects ?? []).length > 0 && projects.every((project) => collapsed[project.id])
+  const chooseGroup = (group) => {
+    rememberRows('chat')
+    setChatGroup(group)
+  }
+  const foldable = byApp ? whole.apps.map(({ app }) => app) : (projects ?? []).map((project) => project.id)
+  const allFolded = foldable.length > 0 && foldable.every((id) => (byApp ? collapsedApps : collapsed)[id])
   const foldAll = (fold) => {
-    const next = fold ? Object.fromEntries((projects ?? []).map((project) => [project.id, true])) : {}
+    const next = fold ? Object.fromEntries(foldable.map((id) => [id, true])) : {}
+    if (byApp) return foldApps(next)
     setCollapsed(next)
-    storeCollapsed(next)
+    return storeCollapsed(next)
   }
 
   // `choices` is what filterChoices found as the menu opened.
@@ -692,8 +716,9 @@ export default function Sidebar({
     }))
     return [
       { label: 'Sort chats by', icon: <ArrowsDownUp size={14} />, submenu: choice(CHAT_SORTS, chatSort.sort, chooseChatSort) },
-      { label: 'Sort projects by', icon: <FolderSimple size={14} />,
-        submenu: choice(PROJECT_SORTS, projectPreferences.sort, (sort) => arrangeProjects((current) => ({ ...current, sort }))) },
+      { label: 'Sort projects by', icon: <FolderSimple size={14} />, ...(byApp ? { disabled: true, hint: 'Grouped by App' } : {
+        submenu: choice(PROJECT_SORTS, projectPreferences.sort, (sort) => arrangeProjects((current) => ({ ...current, sort }))) }) },
+      { label: 'Group chats by', icon: <SquaresFour size={14} />, submenu: choice(CHAT_GROUPS, chatGroup, chooseGroup) },
       { label: 'Filter by', icon: <FunnelSimple size={14} />, submenu: [
         { header: 'Status' },
         ...filters('status', STATUS_FILTERS.map(({ mark, ...status }) => ({ ...status, icon: <span aria-hidden="true"><StatusMark mark={mark} /></span> }))),
@@ -705,7 +730,7 @@ export default function Sidebar({
         ] : []),
       ] },
       { divider: true },
-      { label: allFolded ? 'Expand all projects' : 'Collapse all projects', disabled: !projects?.length,
+      { label: `${allFolded ? 'Expand' : 'Collapse'} all ${byApp ? 'Apps' : 'projects'}`, disabled: foldable.length === 0,
         icon: allFolded ? <ArrowsOutLineVertical size={14} /> : <ArrowsInLineVertical size={14} />, onSelect: () => foldAll(!allFolded) },
     ]
   }
@@ -729,6 +754,7 @@ export default function Sidebar({
   // A project is folded only when the person folded it and no search is
   // showing something inside it.
   const folded = (id) => !!collapsed[id] && !openedBySearch.has(id)
+  const appFolded = (app) => !!collapsedApps[app] && !searching
 
   // The projects the daemon no longer lists are forgotten, so their ids cannot
   // fold a different project that takes the same id later.
@@ -760,16 +786,19 @@ export default function Sidebar({
   const flatPlan = planFor('flat', 'flat', grouped.flat, CHATS_PAGE)
   const projectPlans = new Map(grouped.projects.map(({ project, items }) =>
     [project.id, planFor(projectGroup(project.id), project.id, items, PROJECT_PAGE)]))
+  const appPlans = new Map(grouped.apps.map(({ app, items }) => [app, planFor(appGroup(app), appGroup(app), items, CHATS_PAGE)]))
   const lists = new Map([[PINNED, { shown: pinned }]])
   if (chatsExpanded) lists.set('flat', flatPlan)
   for (const { project } of grouped.projects) {
     if (!folded(project.id)) lists.set(projectGroup(project.id), projectPlans.get(project.id))
   }
+  for (const { app } of grouped.apps) if (!appFolded(app)) lists.set(appGroup(app), appPlans.get(app))
   const groupsByChat = new Map()
   for (const [group, plan] of lists) for (const row of plan.shown) groupsByChat.set(row.id, group)
   // Every list as it stands, folded ones and filtered rows too, by the key its
   // order is kept under.
-  const drawn = Object.fromEntries([['flat', whole.flat], ...whole.projects.map(({ project, items }) => [projectGroup(project.id), items])]
+  const drawn = Object.fromEntries([['flat', whole.flat], ...whole.projects.map(({ project, items }) => [projectGroup(project.id), items]),
+    ...whole.apps.map(({ app, items }) => [appGroup(app), items])]
     .map(([group, items]) => {
       const key = `${mode}:${group}`
       return [key, sortChatRows(items, sortOfList(chatSort, key), chatOrders[key])]
@@ -796,6 +825,7 @@ export default function Sidebar({
       if (folded(project.id)) return []
       return projectPlans.get(project.id).shown.flatMap(walk)
     }),
+    ...grouped.apps.flatMap(({ app }) => appFolded(app) ? [] : appPlans.get(app).shown.flatMap(walk)),
     ...(chatsExpanded ? flatPlan.shown.flatMap(walk) : []),
   ]
   const step = (pick) => () => {
@@ -1069,8 +1099,10 @@ export default function Sidebar({
     setPins((current) => togglePin(current, row.id))
     setRevealedChat(unpin ? row.id : null)
     if (unpin) {
-      if (project && folded(project.id)) toggleProject(project.id)
-      if (!project && !chatsExpanded) setChatsFolded(false)
+      if (byApp) {
+        if (appFolded(row.harness)) foldApps({ ...collapsedApps, [row.harness]: false })
+      } else if (project && folded(project.id)) toggleProject(project.id)
+      else if (!project && !chatsExpanded) setChatsFolded(false)
     }
     setCopyNote(unpin ? 'Chat unpinned.' : 'Chat pinned.')
     focusArrangedChat(row.id, project?.id)
@@ -1470,11 +1502,15 @@ export default function Sidebar({
 
   // What a row has no room to say, one fact a line under its whole name: the
   // project of a pinned chat and the worktree a chat works in.
+  const homeName = (row) => {
+    const project = folders.get(projectWorkspace(row))
+    return project ? projectName(project) : null
+  }
   const rowTitle = (row, group) => {
     const here = !row.device || (web && row.executor === machineId)
-    const project = group === PINNED && here ? folders.get(projectWorkspace(row)) : null
+    const project = byApp || (group === PINNED && here) ? folders.get(projectWorkspace(row)) : null
     const place = here && row.workspace ? placeWords(placeOf(row.workspace)) : null
-    return [row.title, project && `In ${projectName(project)}`, place?.worktree && place.title].filter(Boolean).join('\n')
+    return [row.title, project && `In ${projectName(project)}`, byApp && row.device && `On ${row.device}`, place?.worktree && place.title].filter(Boolean).join('\n')
   }
 
   // One chat in Needs you: the same chat as its row in the list, with what it
@@ -1617,17 +1653,19 @@ export default function Sidebar({
               // The mark describes the sync setting, not a confirmed delivery.
               <Cloud size={11} className="chat-synced" aria-label="Syncs to your devices" />
             )}
+            {/* A worker under its lead is where its lead is. */}
+            {byApp && group && !(phone && mode === 'cloud') && homeName(row) && <span className="chat-place pv">{homeName(row)}</span>}
             {popoutSet.has(row.id) && (
               <span className="chat-popout" title="Open in separate window" aria-label="Open in separate window">
                 <ArrowSquareOut size={11} />
               </span>
             )}
           </div>
-          {phone && mode === 'cloud' && row.device && (
-            <span className="chat-device pv">{row.device}</span>
+          {phone && mode === 'cloud' && (row.device || (byApp && homeName(row))) && (
+            <span className="chat-device pv">{[byApp && homeName(row), row.device].filter(Boolean).join(' · ')}</span>
           )}
         </div>
-        {!phone && mode === 'cloud' && row.device && (
+        {!phone && !byApp && mode === 'cloud' && row.device && (
           <span className="chat-device pv">{row.device}</span>
         )}
         <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id))} />
@@ -1910,14 +1948,18 @@ export default function Sidebar({
         )}
 
         <div className="section-title sb-projects-head">
-          Projects
+          {byApp ? 'Apps' : 'Projects'}
           <button type="button" className="sb-project-organize" aria-label="Sort and filter" title={filterWords ? `Sort and filter. Showing ${filterWords}` : 'Sort and filter'}
             data-filtering={filterWords ? '' : undefined} aria-haspopup="menu" aria-expanded={menu?.organizing != null} onClick={e => {
               setMenu(menu?.organizing ? null : { anchor: e.currentTarget, organizing: filterChoices(), label: 'Sort and filter' })
             }}><SlidersHorizontal size={16} weight="bold" /></button>
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
-          {!paired && (
+          {byApp ? (
+            <button type="button" className="sb-section-add" onClick={() => onSelect('new')} title={hintNew('New chat')} aria-label="New chat">
+              <Plus size={20} weight="bold" />
+            </button>
+          ) : !paired && (
             <button
               type="button"
               className="sb-section-add"
@@ -1932,14 +1974,14 @@ export default function Sidebar({
         {filterWords && (
           <div className="sb-filter-line">
             <span className={filter.machines.length > 0 ? 'pv' : undefined} role="status" title={filterWords}>
-              {pinned.length + grouped.projects.length + grouped.flat.length > 0 || !sessionsAnswered ? filterWords : `No chats match ${filterWords}`}
+              {pinned.length + grouped.projects.length + grouped.apps.length + grouped.flat.length > 0 || !sessionsAnswered ? filterWords : `No chats match ${filterWords}`}
             </span>
             <button type="button" aria-label="Clear the filter" onClick={() => changeFilter(normalizeFilter(null))}>Clear</button>
           </div>
         )}
-        {phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
-        {catalogNotices.map(notice => <p key={notice.id} className="sb-empty" role="status">{notice.text}</p>)}
-        {!phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && !filtering && (
+        {!byApp && phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
+        {!byApp && catalogNotices.map(notice => <p key={notice.id} className="sb-empty" role="status">{notice.text}</p>)}
+        {!byApp && !phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && !filtering && (
           web && !projectsAnswered ? (
             <SidebarSkeleton area="projects">Loading your projects...</SidebarSkeleton>
           ) : <p className="sb-empty">{projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}</p>
@@ -2126,7 +2168,35 @@ export default function Sidebar({
           )
         })}
 
-        <div
+        {grouped.apps.map(({ app, name, items }) => {
+          const isFolded = appFolded(app)
+          const plan = appPlans.get(app)
+          const team = items.flatMap(withTeam)
+          const held = projectLine({ chats: team.length, waiting: team.filter(isAttentionRow).length, ...heldStates(team) }, { collapsed: isFolded })
+          const heldWords = held?.map((part) => part.text).join(', ')
+          return (
+            <section key={app} className="project sb-app" data-app={app}>
+              <button type="button" className="project-head" aria-expanded={!isFolded} title={heldWords}
+                data-unread={listHasUnread(team, unread) ? 'true' : undefined}
+                onClick={() => foldApps({ ...collapsedApps, [app]: !isFolded })}>
+                <span className={`project-caret${isFolded ? ' closed' : ''}`}><CaretDown size={14} /></span>
+                <span className="chat-app" aria-hidden="true">{app && <HarnessMark harness={app} size={16} />}</span>
+                <span className="project-name">{name}</span>
+                {held && <span className="project-count" aria-hidden="true">{team.length}</span>}
+                {held && <span className="attention-a11y">{heldWords}</span>}
+                {isFolded && <StatusMark mark={held?.find((part) => part.kind !== 'chats')?.kind ?? (listHasUnread(team, unread) ? 'unread' : null)} />}
+              </button>
+              <MotionFold open={!isFolded}>{!isFolded && (
+                <div className="project-chat-list">
+                  {plan.shown.map((row) => chatRow(row, appGroup(app)))}
+                  {plan.next > 0 && moreLine(appGroup(app), plan)}
+                </div>
+              )}</MotionFold>
+            </section>
+          )
+        })}
+
+        {!byApp && <div
           className={`section-title sb-chats-title${dropOn === 'flat' ? ' mv-drop' : ''}`}
           data-unread={listHasUnread(grouped.flat, unread) ? 'true' : undefined}
           {...dropTarget(null, 'flat')}
@@ -2153,9 +2223,9 @@ export default function Sidebar({
           >
             <Plus size={20} weight="bold" />
           </button>
-        </div>
-        <MotionFold id={chatsListId} open={chatsExpanded}>
-          {chatsExpanded && <>
+        </div>}
+        <MotionFold id={chatsListId} open={chatsExpanded || byApp}>
+          {(chatsExpanded || byApp) && <>
             {/* Only while there are chats to be outside a project: with every
                 project at zero, the projects say it and this line would be a
                 second sentence about nothing. */}

@@ -15,9 +15,11 @@ globalThis.localStorage = {
 
 const {
   CHATS_PAGE,
+  CHAT_GROUPS,
   CHAT_SORTS,
   PROJECT_PAGE,
   STATUS_FILTERS,
+  appSections,
   arrangeByHand,
   arrangeChatRows,
   chatDropIntent,
@@ -28,6 +30,7 @@ const {
   holdFiltered,
   isFiltering,
   loadChatFilter,
+  loadChatGroup,
   loadChatOrders,
   loadChatSort,
   loadPins,
@@ -46,6 +49,7 @@ const {
   sortOfList,
   splitPinnedRows,
   storeChatFilter,
+  storeChatGroup,
   storeChatOrders,
   storeChatSort,
   storePins,
@@ -94,6 +98,48 @@ test('ties break on the id, whatever order the rows arrive in', () => {
     assert.deepEqual(ids(sortChatRows(same, id)), ['a', 'b', 'c'], id)
     assert.deepEqual(ids(sortChatRows([...same].reverse(), id)), ['a', 'b', 'c'], id)
   }
+})
+
+// ---- what the chats are grouped by ----
+
+test('grouped by App, each App holds its chats from every project, and no chat moves a section', () => {
+  const list = [
+    row('a', { harness: 'codex', workspace: '/one', updatedAt: 1 }),
+    row('b', { harness: 'claude', workspace: '/one', updatedAt: 9 }),
+    row('c', { harness: 'codex', workspace: null, updatedAt: 5 }),
+    row('d', { workspace: '/two' }),
+  ]
+  const nameOf = (app) => ({ codex: 'Codex', claude: 'Claude Code' })[app]
+  const seen = (rows) => appSections(rows, nameOf).map(({ app, name, items }) => [app, name, ids(items)])
+  assert.deepEqual(seen(list), [['claude', 'Claude Code', ['b']], ['codex', 'Codex', ['a', 'c']], ['', 'Other', ['d']]])
+  assert.deepEqual(seen(list.map((r) => ({ ...r, updatedAt: 100 - (r.updatedAt ?? 0), status: 'running' }))), seen(list))
+  assert.deepEqual(appSections([]), [])
+})
+
+test('a worker under an App nests beneath its lead only when both run on it', () => {
+  const lead = row('lead', { harness: 'claude' })
+  const same = row('same', { harness: 'claude', parent: 'lead', spawnedAt: 1 })
+  const other = row('other', { harness: 'codex', parent: 'lead', spawnedAt: 2 })
+  const { top, kids } = nestTeams([lead, same, other], (r) => r.harness)
+  assert.deepEqual(ids(top), ['lead', 'other'])
+  assert.deepEqual(ids(kids.get('lead')), ['same'])
+})
+
+test('the grouping survives a reload, and an App keeps an order made by hand', () => {
+  store.clear()
+  assert.equal(loadChatGroup(), 'project')
+  storeChatGroup('app')
+  assert.equal(loadChatGroup(), 'app')
+  store.set('openremote-chat-group', 'machine')
+  assert.equal(loadChatGroup(), 'project')
+  assert.deepEqual(CHAT_GROUPS.map(({ label }) => label), ['Project', 'App'])
+  storeChatOrders({ 'local:app:codex': ['b', 'a'], 'local:nonsense': ['a'] })
+  assert.deepEqual(loadChatOrders(), { 'local:app:codex': ['b', 'a'] })
+})
+
+test('a chat dragged to another App goes nowhere', () => {
+  assert.equal(chatDropIntent({ id: 'a', group: 'app:codex' }, { group: 'app:claude', id: 'b', side: 'before' }), null)
+  assert.equal(chatDropIntent({ id: 'a', group: 'app:codex' }, { group: 'app:codex', id: 'c', side: 'before' }), 'reorder')
 })
 
 // ---- which chats a list shows ----
