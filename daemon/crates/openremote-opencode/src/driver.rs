@@ -34,6 +34,9 @@ use crate::reader::{EventReader, TurnUsage};
 use crate::shells::{self, Shells};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a start waits for its event stream. A server that never greets a
+/// new connection is used all the same.
+const LISTEN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The event connection can close cleanly without its serve child exiting.
 /// Bound redials for an unavailable feed; a sustained connection resets the
@@ -909,6 +912,8 @@ async fn spawn_serve(
     reader.shells = shells;
     let reader = Arc::new(AsyncMutex::new(reader));
     let event_path = event_stream_path(wire);
+    let listening = Arc::new(tokio::sync::Notify::new());
+    let heard = Arc::clone(&listening);
     tokio::spawn(async move {
         let mut backoff = SSE_RETRY_PAUSE;
         let mut attempts = 0;
@@ -916,7 +921,9 @@ async fn spawn_serve(
             let attempt_tx = event_tx.clone();
             let attempt_reader = Arc::clone(&reader);
             let connected_since = tokio::time::Instant::now();
+            let greeted = Arc::clone(&heard);
             let subscribe = watch_client.sse(&event_path, move |event| {
+                greeted.notify_one();
                 let reader = Arc::clone(&attempt_reader);
                 let tx = attempt_tx.clone();
                 async move {
@@ -932,6 +939,7 @@ async fn spawn_serve(
                 _ = event_tx.closed() => return,
                 _ = subscribe => {}
             }
+            heard.notify_one();
             if connected_since.elapsed() >= SSE_RETRY_RESET_AFTER {
                 attempts = 0;
                 backoff = SSE_RETRY_PAUSE;
@@ -948,6 +956,9 @@ async fn spawn_serve(
         }
         let _ = event_tx.send(DriverEvent::StdoutClosed).await;
     });
+    // The stream starts where it is opened, and OpenCode 1 has no way to ask
+    // what came before: a message sent sooner could be answered unheard.
+    let _ = tokio::time::timeout(LISTEN_TIMEOUT, listening.notified()).await;
     Ok((driver, rx))
 }
 
