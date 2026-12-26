@@ -203,11 +203,15 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   assert.deepEqual(plugin, [
     ['plugins-host.jsx', "() => URL.createObjectURL(new Blob([frameDocument(window.location.origin, import.meta.env?.BASE_URL ?? '/')], { type: 'text/html' })),"],
   ])
-  // Elsewhere only the chat's own pictures from the daemon's store.
+  // Elsewhere, only chat pictures and the composer's local image decoder.
   assert.deepEqual(
-    uses.filter(([file]) => !/^plugin|^Plugin/.test(file)).map(([file]) => file),
-    ['chat-images.jsx'],
+    uses.filter(([file]) => !/^plugin|^Plugin/.test(file)),
+    [
+      ['chat-images.jsx', 'url = api.blob(image.blob, { session, mime: image.mime }).then((bytes) => URL.createObjectURL(bytes))'],
+      ['composer-attachments.js', 'const url = URL.createObjectURL(blob)'],
+    ],
   )
+  assert.match(read('composer-attachments.js'), /async function decodeViaImage\(blob\) \{\s*const url = URL\.createObjectURL\(blob\)/)
   assert.doesNotMatch(read('plugin-calls.js'), /createObjectURL|new Blob/)
 })
 
