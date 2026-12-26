@@ -24,37 +24,38 @@ export const BOTS_STORAGE_KEY = 'openremote-bots-workspace'
 // The modes a chat has, under the same names (permission-modes.js).
 export const PERMISSION_MODES = [
   { id: 'ask_for_approval', label: 'Manual', note: 'Always ask before making changes.' },
-  { id: 'workspace_write', label: 'Accept edits', note: 'Edits files on its own. Safety Guard still checks.' },
+  { id: 'workspace_write', label: 'Accept edits', note: 'Edits files on its own. Asks for the rest.' },
   { id: 'read_only', label: 'Plan', note: 'Reads only and changes nothing.' },
-  { id: 'full_access', label: 'Bypass permissions', note: 'Accepts everything. Safety Guard rules still apply.' },
+  { id: 'full_access', label: 'Bypass permissions', note: 'Accepts everything the App asks for.' },
 ]
 
 export const MEMORY_MODES = [
   {
     id: 'openremote',
-    label: 'RMA MEMORY.md',
-    note: 'RMA injects MEMORY.md and keeps pre-write snapshots for 1-click Undo.',
+    label: 'RMA',
+    note: 'You can read it, change it and undo a change here.',
   },
   {
     id: 'harness_native',
-    label: 'App native memory',
-    note: 'Let the App manage its own auto-memory without injecting duplicate notes from MEMORY.md.',
+    label: 'The App',
+    note: 'The App remembers in its own way. The notes here are kept, not used.',
   },
 ]
 
+// What Safety Guard decides, in the order it decides it.
 export const GUARD_PRECEDENCE = [
-  { id: 'explicit_deny', label: 'Explicit deny', action: 'deny', note: 'Always blocks matching requests first.' },
-  { id: 'hardcoded_high_risk_guard', label: 'High-risk guard', action: 'always_ask', note: 'Non-overridable checks (sudo, rm -rf, force push, secret files, SQL drops, payments).' },
-  { id: 'lasting_only_prompt', label: 'Lasting-only prompt', action: 'always_ask', note: 'Persistent permissions can never be auto-approved.' },
-  { id: 'explicit_allow', label: 'Explicit allow', action: 'allow', note: 'Auto-approves matching low-risk, non-lasting actions.' },
-  { id: 'default_ask', label: 'Default ask', action: 'ask', note: 'Everything else waits for explicit approval.' },
+  { id: 'explicit_deny', label: 'What you never allow', action: 'deny', note: 'Your Never rules. Nothing else can let these through.' },
+  { id: 'hardcoded_high_risk_guard', label: 'Dangerous actions', action: 'always_ask', note: 'Payments, passwords and keys, administrator commands, deleting whole folders, force pushes, dropping database tables, and running code straight from the internet. This cannot be turned off.' },
+  { id: 'lasting_only_prompt', label: 'Permission that lasts', action: 'always_ask', note: 'Saying yes once and for all is left to you. This cannot be turned off.' },
+  { id: 'explicit_allow', label: 'What you always allow', action: 'allow', note: 'Your Allow rules. Dangerous actions still ask you, and so do sending, sharing and deleting.' },
+  { id: 'default_ask', label: 'Everything else', action: 'ask', note: 'Asks you before it sends, posts, shares or deletes. The rest goes ahead.' },
 ]
 
 export const GUARD_ACTIONS = {
-  deny: { id: 'deny', label: 'Deny', tone: 'danger', requiresApproval: false },
-  always_ask: { id: 'always_ask', label: 'Always ask', tone: 'accent', requiresApproval: true },
-  allow: { id: 'allow', label: 'Allow', tone: 'ok', requiresApproval: false },
-  ask: { id: 'ask', label: 'Ask', tone: 'muted', requiresApproval: true },
+  deny: { id: 'deny', label: 'Never', tone: 'danger', requiresApproval: false },
+  always_ask: { id: 'always_ask', label: 'Always asks', tone: 'accent', requiresApproval: true },
+  allow: { id: 'allow', label: 'Goes ahead', tone: 'ok', requiresApproval: false },
+  ask: { id: 'ask', label: 'Depends', tone: 'muted', requiresApproval: true },
 }
 
 export const BOT_THREAD_STATUSES = ['needs_you', 'in_progress', 'waiting', 'closed']
@@ -62,7 +63,7 @@ export const BOT_THREAD_STATUSES = ['needs_you', 'in_progress', 'waiting', 'clos
 export const BOT_VISIBILITIES = ['private', 'public']
 export const NOTIFY_LEVELS = ['all', 'needs_you_only', 'muted']
 export const GUARD_RULE_KINDS = [
-  { id: 'deny', label: 'Deny' },
+  { id: 'deny', label: 'Never' },
   { id: 'allow', label: 'Allow' },
 ]
 export const GUARD_MATCH_MODES = ['auto', 'exact', 'prefix', 'contains', 'glob']
@@ -276,18 +277,18 @@ export const CONNECTOR_SPECS = [
   {
     kind: 'telegram',
     label: 'Telegram',
-    summary: 'Bot API long polling (outbound only).',
-    refFields: [{ key: 'bot_token_ref', label: 'Bot token keychain ref', required: true, placeholder: 'openremote/bots/telegram-bot' }],
+    summary: 'Messages from a chat or group.',
+    refFields: [{ key: 'bot_token_ref', label: 'Bot token', required: true, placeholder: 'openremote/bots/telegram-bot' }],
     allowedKeys: ['kind', 'enabled', 'bot_token_ref', 'allowed_chat_ids', 'poll_timeout_secs'],
     defaults: () => ({ kind: 'telegram', enabled: true, bot_token_ref: '', allowed_chat_ids: [] }),
   },
   {
     kind: 'slack',
     label: 'Slack',
-    summary: 'Socket Mode connection (no public inbound port).',
+    summary: 'Messages from your channels.',
     refFields: [
-      { key: 'bot_token_ref', label: 'Bot token keychain ref', required: true, placeholder: 'openremote/bots/slack-bot' },
-      { key: 'app_token_ref', label: 'App token keychain ref', required: true, placeholder: 'openremote/bots/slack-app' },
+      { key: 'bot_token_ref', label: 'Bot token', required: true, placeholder: 'openremote/bots/slack-bot' },
+      { key: 'app_token_ref', label: 'App token', required: true, placeholder: 'openremote/bots/slack-app' },
     ],
     allowedKeys: ['kind', 'enabled', 'bot_token_ref', 'app_token_ref', 'workspace_id', 'channels', 'socket_mode'],
     defaults: () => ({ kind: 'slack', enabled: true, bot_token_ref: '', app_token_ref: '', channels: [], socket_mode: true }),
@@ -295,18 +296,18 @@ export const CONNECTOR_SPECS = [
   {
     kind: 'discord',
     label: 'Discord',
-    summary: 'Gateway WebSocket bot connection.',
-    refFields: [{ key: 'bot_token_ref', label: 'Bot token keychain ref', required: true, placeholder: 'openremote/bots/discord-bot' }],
+    summary: 'Messages from a server’s channels.',
+    refFields: [{ key: 'bot_token_ref', label: 'Bot token', required: true, placeholder: 'openremote/bots/discord-bot' }],
     allowedKeys: ['kind', 'enabled', 'bot_token_ref', 'guild_ids', 'channel_ids'],
     defaults: () => ({ kind: 'discord', enabled: true, bot_token_ref: '', guild_ids: [], channel_ids: [] }),
   },
   {
     kind: 'github',
     label: 'GitHub',
-    summary: 'GitHub App PR, issue, and check events.',
+    summary: 'Pull requests, issues and checks.',
     refFields: [
-      { key: 'app_credential_ref', label: 'App credential keychain ref', required: true, placeholder: 'openremote/bots/github-app' },
-      { key: 'webhook_secret_ref', label: 'Webhook secret keychain ref (optional)', required: false, placeholder: 'openremote/bots/github-webhook' },
+      { key: 'app_credential_ref', label: 'App credential', required: true, placeholder: 'openremote/bots/github-app' },
+      { key: 'webhook_secret_ref', label: 'Webhook secret', required: false, placeholder: 'openremote/bots/github-webhook' },
     ],
     allowedKeys: ['kind', 'enabled', 'app_credential_ref', 'webhook_secret_ref', 'installation_id', 'repositories', 'mention_handle', 'events'],
     defaults: () => ({ kind: 'github', enabled: true, app_credential_ref: '', repositories: [], events: [] }),
@@ -314,10 +315,10 @@ export const CONNECTOR_SPECS = [
   {
     kind: 'linear',
     label: 'Linear',
-    summary: 'Linear App issues and label triggers.',
+    summary: 'Issues, by team or by label.',
     refFields: [
-      { key: 'oauth_token_ref', label: 'OAuth token keychain ref', required: true, placeholder: 'openremote/bots/linear-oauth' },
-      { key: 'webhook_secret_ref', label: 'Webhook secret keychain ref (optional)', required: false, placeholder: 'openremote/bots/linear-webhook' },
+      { key: 'oauth_token_ref', label: 'OAuth token', required: true, placeholder: 'openremote/bots/linear-oauth' },
+      { key: 'webhook_secret_ref', label: 'Webhook secret', required: false, placeholder: 'openremote/bots/linear-webhook' },
     ],
     allowedKeys: ['kind', 'enabled', 'oauth_token_ref', 'webhook_secret_ref', 'team_keys', 'trigger_label'],
     defaults: () => ({ kind: 'linear', enabled: true, oauth_token_ref: '', team_keys: [] }),
@@ -325,16 +326,17 @@ export const CONNECTOR_SPECS = [
   {
     kind: 'google',
     label: 'Google',
-    summary: 'Local-OAuth Gmail, Calendar, and Drive.',
-    refFields: [{ key: 'oauth_credential_ref', label: 'OAuth credential keychain ref', required: true, placeholder: 'openremote/bots/google-oauth' }],
+    summary: 'Gmail, Calendar and Drive.',
+    refFields: [{ key: 'oauth_credential_ref', label: 'OAuth credential', required: true, placeholder: 'openremote/bots/google-oauth' }],
     allowedKeys: ['kind', 'enabled', 'oauth_credential_ref', 'gmail_enabled', 'calendar_enabled', 'drive_enabled', 'poll_interval_secs'],
     defaults: () => ({ kind: 'google', enabled: true, oauth_credential_ref: '', gmail_enabled: false, calendar_enabled: false, drive_enabled: false }),
   },
   {
     kind: 'webhook',
     label: 'Webhook',
-    summary: 'HMAC-signed custom webhook over relay.',
-    refFields: [{ key: 'signing_secret_ref', label: 'Signing secret keychain ref', required: true, placeholder: 'openremote/bots/webhook-hmac' }],
+    summary: 'Any service that can send a signed web request.',
+    delivers: true,
+    refFields: [{ key: 'signing_secret_ref', label: 'Signing secret', required: true, placeholder: 'openremote/bots/webhook-hmac' }],
     allowedKeys: ['kind', 'enabled', 'id', 'label', 'signing_secret_ref', 'relay_path', 'event_filters'],
     defaults: () => ({ kind: 'webhook', enabled: true, id: 'custom-hook', signing_secret_ref: '', event_filters: [] }),
   },
@@ -360,7 +362,7 @@ export function requiresExternalExposureWarning(mode) {
 }
 
 export function memoryModeLabel(mode) {
-  return MEMORY_MODES.find((entry) => entry.id === mode)?.label ?? 'RMA MEMORY.md'
+  return MEMORY_MODES.find((entry) => entry.id === mode)?.label ?? 'RMA'
 }
 
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -2386,7 +2388,7 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
               avatar: cfg.avatar ?? null,
               machine_id: cfg.machine_id ?? null,
               harness_id: cfg.harness_id,
-              // Null is the App's existing sign-in.
+              // Null is the App's own sign-in.
               app_account_id: cfg.backend ? null : cfg.app_account_id ?? null,
               backend: cfg.backend ?? null,
               model: cfg.model ?? null,
@@ -2434,7 +2436,7 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
               avatar: cfg.avatar ?? null,
               machine_id: cfg.machine_id ?? null,
               harness_id: cfg.harness_id,
-              // Null is the App's existing sign-in.
+              // Null is the App's own sign-in.
               app_account_id: cfg.backend ? null : cfg.app_account_id ?? null,
               backend: cfg.backend ?? null,
               model: cfg.model ?? null,

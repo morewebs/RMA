@@ -147,7 +147,7 @@ test('an open chat asks again after a failure, and its picker never waits foreve
 })
 
 test('every model picker of an account asks for its own list and says when it is not', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'BotEditorModal.jsx', 'AutomationForm.jsx']) {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'BotRun.jsx', 'AutomationForm.jsx']) {
     const view = source(file)
     const reads = view.match(/\baccountModels\(\{/g)?.length ?? 0
     assert.equal(reads, file === 'ChatView.jsx' ? 2 : 1, file)

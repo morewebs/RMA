@@ -8,6 +8,20 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
+// A version of a bot's memory as a machine lists it: when, how big, no text.
+let versions = 0
+const versionOf = (content, at) => {
+  const timestamp = `${new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`
+  versions += 1
+  return { id: `${timestamp}-${versions}.md`, timestamp, seq: versions, size_bytes: Buffer.byteLength(content) }
+}
+const versionText = new Map()
+const keepVersion = (content, at = Date.now()) => {
+  const version = versionOf(content, at)
+  versionText.set(version.id, content)
+  return version
+}
+
 /** The `bots` scenario: what each bot has said, done alone and is waiting for. */
 export function botsScenario({ session, now }) {
   const bot = (template, extra = {}, config = {}) => {
@@ -18,9 +32,9 @@ export function botsScenario({ session, now }) {
   const scout = bot(null, { id: 'scout', name: 'Scout' }, { avatar: '@02', created_at: now - 40 * DAY })
   scout.soul_md = 'You look things up for me. Say where each fact comes from, and say so when you are not sure.'
   scout.memory_md = 'Prefers short answers with a link.\nThe launch is on 14 January.\n'
-  scout.memory_history = [{ id: 'mem-1', created_at: now - 2 * DAY, content: 'Prefers short answers with a link.\n' }]
+  scout.memory_history = [keepVersion('Prefers short answers with a link.\n', now - 2 * DAY), keepVersion('', now - 9 * DAY)]
   const reviewer = bot('pr-reviewer', { id: 'pr-reviewer', name: 'PR Reviewer' }, { created_at: now - 30 * DAY })
-  reviewer.connectors = { connectors: [{ kind: 'github', enabled: true, config: {} }] }
+  reviewer.connectors = { connectors: [{ kind: 'github', enabled: true, app_credential_ref: 'openremote/bots/pr-reviewer/github-app_credential', repositories: ['preview/rma'], events: ['pull_request'] }] }
   reviewer.questions = [{
     id: 'question-1', question: 'Should I also review drafts?', suggested_replies: ['Yes, all of them', 'Only when I ask'],
     status: 'open', created_at: now - 50 * MINUTE,
@@ -86,6 +100,8 @@ export function createMockBots({ startRun }) {
   let groups = []
   let routines = []
   let boundaries = []
+  let secrets = new Set()
+  let audit = []
   const ok = (body = { ok: true }, status = 200) => ({ body, status })
   const missing = () => ok({ error: 'No such bot' }, 404)
 
@@ -94,10 +110,12 @@ export function createMockBots({ startRun }) {
     groups = next.groups ?? []
     routines = next.routines ?? []
     boundaries = []
+    secrets = new Set(['openremote/bots/pr-reviewer/github-app_credential'])
+    audit = []
   }
 
   const remember = (bot) => {
-    const snapshot = { id: `mem-${randomUUID().slice(0, 8)}`, created_at: Date.now(), content: bot.memory_md }
+    const snapshot = keepVersion(bot.memory_md)
     bot.memory_history = [snapshot, ...(bot.memory_history ?? [])]
     return snapshot
   }
@@ -121,6 +139,30 @@ export function createMockBots({ startRun }) {
       if (method === 'PUT') boundaries = body.rules ?? []
       return ok({ rules: boundaries })
     }
+    if (path === '/boundaries/translate') {
+      const text = String(body.text ?? '')
+      const rule = {
+        id: `bnd-${randomUUID().slice(0, 8)}`, name: text, effect: /^(allow|permit)\b/i.test(text) ? 'permit' : 'forbid',
+        action: /shell|command/i.test(text) ? 'run_command' : /visit|browse/i.test(text) ? 'navigate' : '*', bot_id: null,
+        initiator_not_person: /routine|background/i.test(text) || null, dry_run: false, enabled: true,
+      }
+      rule.cedar_text = `${rule.effect} (principal, action == Action::"${rule.action}", resource)${rule.initiator_not_person ? '\nwhen { context.initiator != "person" }' : ''};`
+      return ok({ rule })
+    }
+    if (path === '/what-if/check') {
+      const said = `${body.command_or_target} ${body.tool_name}`
+      const guard = bots.find(({ config }) => config.id === body.bot_id)?.guard_rules ?? []
+      const denied = guard.find((rule) => rule.kind === 'deny' && said.includes(rule.pattern.replaceAll('*', '')))
+      const risky = /--force|rm -rf|sudo/.test(said)
+      const verdict = denied ? { verdict: 'deny', reason: `Denied by explicit rule '${denied.id}'` }
+        : risky ? { verdict: 'ask', reason: 'High-risk guard requires approval: destructive git force push' } : { verdict: 'allow', reason: 'Permitted by policy' }
+      audit.push(verdict.verdict)
+      return ok({ result: { final_verdict: verdict, once_only: risky, layers: [
+        { layer: 'boundaries', outcome: 'pass', detail: 'No forbidding boundary matched' },
+        { layer: 'safety_guard', outcome: denied ? 'deny' : risky ? 'always_ask' : 'ask', detail: verdict.reason },
+      ] } })
+    }
+    if (path.startsWith('/audit-events/export')) return ok({ csv: ['timestamp,outcome', ...audit.map((outcome) => `${Date.now()},${outcome}`)].join('\n') })
     if (path === '/bots' && method === 'GET') return ok({ bots, groups })
     if (path === '/bots' && method === 'POST') {
       if (bots.some((bot) => bot.config.id === body.id)) return ok({ error: 'A bot with this id exists.' }, 409)
@@ -148,7 +190,12 @@ export function createMockBots({ startRun }) {
       groups = groups.filter((each) => each.id !== decodeURIComponent(group))
       return ok()
     }
-    if (path === '/bots/secrets') return ok({ refs: [] })
+    if (path === '/bots/secrets') {
+      if (method === 'POST') secrets.add(body.key_ref)
+      return ok({ refs: [...secrets] })
+    }
+    if (path === '/bots/secrets/delete') return ok({ deleted: secrets.delete(body.key_ref) })
+    if (path === '/bots/test-connection') return ok(/example/.test(body.endpoint ?? '') ? { ok: true, latency_ms: 84 } : { ok: false, error: 'Nothing answered at this address.' })
     const [, id, rest = ''] = path.match(/^\/bots\/([^/]+)(?:\/(.+))?$/) ?? []
     if (!id) return null
     const bot = bots.find((each) => each.config.id === decodeURIComponent(id))
@@ -167,10 +214,12 @@ export function createMockBots({ startRun }) {
       if (bot.memory_md !== body.content) remember(bot)
       bot.memory_md = body.content
     } else if (rest === 'memory/undo' && method === 'POST') {
-      const [last, ...older] = bot.memory_history
-      if (!last) return ok({ error: 'Nothing to undo' }, 409)
-      Object.assign(bot, { memory_md: last.content, memory_history: older })
-      return ok({ content: last.content, restored_snapshot: { id: last.id }, memory_history: older })
+      const version = body.snapshot_id ? bot.memory_history.find((each) => each.id === body.snapshot_id) : bot.memory_history[0]
+      if (!version) return ok({ error: 'Nothing to undo' }, 409)
+      if (body.snapshot_id) remember(bot)
+      else bot.memory_history = bot.memory_history.slice(1)
+      bot.memory_md = versionText.get(version.id) ?? ''
+      return ok({ content: bot.memory_md, restored_snapshot: version })
     } else if (rest === 'reset' && method === 'POST') {
       const snapshot = remember(bot)
       bot.memory_md = ''
@@ -185,6 +234,7 @@ export function createMockBots({ startRun }) {
       bots.push(copy)
       return ok(copy, 201)
     } else if (rest === 'connectors' || rest === 'acl') bot[rest] = body
+    else if (rest === 'automations') bot.automations = body.automations ?? []
     else if (rest === 'guard') bot.guard_rules = body.rules ?? []
     else if (rest === 'delegation') bot.config.delegation_bot_ids = body.bot_ids ?? []
     else if (/^questions\/[^/]+\/(respond|dismiss)$/.test(rest)) {

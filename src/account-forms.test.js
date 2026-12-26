@@ -57,7 +57,7 @@ test('the forms and New chat wait for a choice instead of going on without the a
   const form = read('AutomationForm.jsx')
   assert.match(form, /!accountChoice\?\.lost &&/)
   assert.doesNotMatch(form, /if \(id !== machineId\) setAccountId\(null\)/, 'a new machine does not drop the account unasked')
-  assert.match(read('BotEditorModal.jsx'), /if \(accountChoice\?\.lost\) \{[\s\S]{0,160}setError\('Choose an App account for this bot\.'\)/)
+  assert.match(read('BotRun.jsx'), /run\.accounts\.problem/, 'a bot says when its account is gone')
   const newchat = read('NewChat.jsx')
   assert.match(newchat, /const accountsBlocked = Boolean\(accountLost\)/)
   assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)

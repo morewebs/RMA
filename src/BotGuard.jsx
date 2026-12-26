@@ -1,610 +1,225 @@
-// Safety Guard for one bot: its rules and their order, the boundaries every
-// bot keeps, a dry run of an action, and the audit file.
+// Safety Guard for one bot: what is decided for you and in which order, your
+// own rules, rules written as a sentence, a way to try an action, and the
+// record of what was decided.
 
-import { useEffect, useRef, useState } from 'react'
-import { CaretDown, DownloadSimple, Flask, Plus, TrashSimple } from '@phosphor-icons/react'
-import PickerMenu from './PickerMenu.jsx'
+import { useEffect, useState } from 'react'
+import { ChatText, DownloadSimple, Flask, TrashSimple } from '@phosphor-icons/react'
 import Toggle from './Toggle.jsx'
+import { PanelField, PanelFold, PanelPick, PanelRow, submitted, useSaving } from './bot-panel-parts.jsx'
 import {
-  BOUNDARY_ACTIONS, GUARD_ACTIONS, GUARD_PRECEDENCE, GUARD_RULE_KINDS, connectorLabel, requiresExternalExposureWarning, slugifyBotId,
+  BOUNDARY_ACTIONS, GUARD_ACTIONS, GUARD_PRECEDENCE, GUARD_RULE_KINDS, permissionModeLabel, slugifyBotId,
 } from './bots.js'
-import { errorCopy } from './error-copy.js'
 
-const GUARD_TABS = [
-  { id: 'rules', label: 'Rules' },
-  { id: 'boundaries', label: 'Boundaries' },
-  { id: 'whatif', label: 'What-If' },
-]
-
-function verdictTone(verdict) {
-  if (verdict === 'allow') return 'ok'
-  if (verdict === 'deny') return 'danger'
-  return 'accent'
+/// What each kind of action is called on screen.
+const ACTIONS = {
+  '*': 'Anything', navigate: 'Open a web page', activate: 'Press or submit something', type: 'Type something', read: 'Read a page',
+  read_file: 'Read a file', write_file: 'Change a file', list_files: 'List files', download_file: 'Download a file', run_command: 'Run a command',
+  mcp_read: 'Read through a tool', mcp_write: 'Act through a tool', other: 'Something else',
 }
-
-function verdictLabel(verdict) {
-  if (verdict === 'allow') return 'Allow'
-  if (verdict === 'deny') return 'Deny'
-  if (verdict === 'handoff') return 'Human handoff'
-  return 'Ask'
+const ACTION_ITEMS = BOUNDARY_ACTIONS.map((id) => ({ id, name: ACTIONS[id] ?? id }))
+const VERDICTS = { allow: 'It goes ahead', deny: 'It is blocked', ask: 'It asks you first', handoff: 'It leaves this to you' }
+const LAYERS = {
+  boundaries: 'Rules in your own words', safety_guard: 'Safety Guard', semantic_action_kind: 'What kind of action it is', origin_override: 'Where it started',
+  session_created_exemption: 'Made in this conversation', extra_vigilant: 'Extra careful', approval: 'Your earlier answer',
 }
+const OUTCOMES = { deny: 'blocked', forbid: 'blocked', allow: 'fine', permit: 'fine', pass: 'fine', always_ask: 'asks you', ask: 'asks you', handoff: 'yours to do', allow_via_grant: 'you allowed it' }
 
-function downloadCsvFile(filename, csvText) {
-  if (typeof document === 'undefined') return false
-  const url = `data:text/csv;charset=utf-8,${encodeURIComponent(String(csvText ?? ''))}`
+function downloadCsv(filename, csv) {
   const link = document.createElement('a')
-  link.href = url
+  link.href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`
   link.download = filename
   document.body.appendChild(link)
   link.click()
   link.remove()
-  return true
+}
+
+function RuleList({ rules, busy, onRemove }) {
+  return (
+    <ul className="bp-items bp-rules">
+      {rules.map(({ id, tone, verdict, text, detail }) => (
+        <li key={id}>
+          <span><b className="pv">{text}</b><small><i data-tone={tone}>{verdict}</i>{detail && ` · ${detail}`}</small></span>
+          <button type="button" className="bp-icon" disabled={busy} aria-label={`Remove the rule ${text}`} title="Remove" onClick={() => onRemove(id)}><TrashSimple size={14} aria-hidden="true" /></button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function OwnRules({ bot, onSave }) {
+  const rules = bot.guard_rules ?? []
+  const [kind, setKind] = useState('deny')
+  const [pattern, setPattern] = useState('')
+  const [tool, setTool] = useState('')
+  const saving = useSaving()
+  const add = async () => {
+    const text = pattern.trim()
+    if (!text) return
+    const base = slugifyBotId(`${kind}-${text}`)
+    const taken = new Set(rules.map((rule) => rule.id))
+    let id = base
+    for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`
+    const rule = { id, kind, pattern: text, match_mode: 'auto', ...(tool.trim() ? { tool: tool.trim() } : {}) }
+    if (await saving.run(() => onSave(bot.config.id, [...rules, rule]))) { setPattern(''); setTool('') }
+  }
+  return <>
+    <h3>Your rules for {bot.config.name}</h3>
+    {rules.length > 0 && <RuleList busy={saving.busy} onRemove={(id) => saving.run(() => onSave(bot.config.id, rules.filter((rule) => rule.id !== id)))}
+      rules={rules.map((rule) => ({
+        id: rule.id, text: rule.pattern, detail: rule.tool ? `only with ${rule.tool}` : null,
+        ...(rule.kind === 'deny' ? { verdict: 'Never', tone: 'danger' } : { verdict: 'Allow', tone: 'ok' }),
+      }))} />}
+    <form className="bp-form bp-guard-form" onSubmit={submitted(add)}>
+      <div className="bp-choice" role="radiogroup" aria-label="What the rule does">
+        {GUARD_RULE_KINDS.map((each) => (
+          <button key={each.id} type="button" role="radio" aria-checked={kind === each.id} onClick={() => setKind(each.id)}>{each.label}</button>
+        ))}
+      </div>
+      <PanelField label={kind === 'deny' ? 'Never let it do anything with' : 'Let it do anything with'} note="A word, a name or an address. * stands for anything.">
+        <input type="text" value={pattern} placeholder={kind === 'deny' ? '*.env' : '@release-notes'} autoComplete="off" spellCheck={false} onChange={(event) => { saving.setError(null); setPattern(event.target.value) }} />
+      </PanelField>
+      <PanelFold label="Only with one tool">
+        <PanelField label="Tool"><input type="text" value={tool} placeholder="message_bot" autoComplete="off" spellCheck={false} onChange={(event) => setTool(event.target.value)} /></PanelField>
+      </PanelFold>
+      <div className="bp-form-foot">
+        <span role={saving.error ? 'alert' : undefined}>{saving.error}</span>
+        <button type="submit" className="bt-btn bt-btn--sm bt-btn--primary" disabled={!pattern.trim() || saving.busy}>{saving.busy ? 'Saving…' : 'Add rule'}</button>
+      </div>
+    </form>
+  </>
+}
+
+function Sentences({ bot, onList, onSave, onRead }) {
+  const [rules, setRules] = useState(null)
+  const [text, setText] = useState('')
+  const [reading, setReading] = useState(null)
+  const saving = useSaving()
+  const { setError } = saving
+  useEffect(() => {
+    let gone = false
+    onList().then((res) => { if (!gone) setRules(res?.boundaries ?? []) }, (err) => { if (!gone) { setRules([]); setError(err?.message ?? 'Your rules could not be read.') } })
+    return () => { gone = true }
+  }, [onList, setError])
+  const keep = (next) => saving.run(async () => {
+    const res = await onSave(next)
+    setRules(res?.boundaries ?? next)
+  })
+  const read = () => text.trim() && saving.run(async () => {
+    const rule = (await onRead(text.trim()))?.rule
+    if (rule) setReading({ ...rule, bot_id: rule.bot_id ?? bot.config.id })
+  })
+  const add = async () => { if (await keep([...rules, reading])) { setReading(null); setText('') } }
+  const said = (rule) => [
+    ACTIONS[rule.action] ?? rule.action, rule.host_pattern && `on ${rule.host_pattern}`, rule.path_pattern && `in ${rule.path_pattern}`,
+    rule.tool_pattern && `with ${rule.tool_pattern}`, rule.initiator_not_person && 'when it works on its own', rule.dry_run && 'only noted, not enforced',
+    rule.bot_id !== bot.config.id && (rule.bot_id ? `for ${rule.bot_id}` : 'for every bot'),
+  ].filter(Boolean).join(', ')
+  return (
+    <div className="bp-section bp-form">
+      <p className="bp-hint">Write what {bot.config.name} may never do. RMA shows you how it reads the sentence before you keep it.</p>
+      <form className="bp-form bp-guard-form" onSubmit={submitted(read)}>
+        <PanelField label="Your rule">
+          <textarea rows={2} value={text} placeholder="Never run shell commands in a routine" onChange={(event) => { setError(null); setText(event.target.value); setReading(null) }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void read() } }} />
+        </PanelField>
+        {reading ? (
+          <div className="bp-found">
+            <strong>{reading.effect === 'forbid' ? 'Never' : 'Allow'}: {said(reading)}</strong>
+            {reading.cedar_text && <PanelFold label="Show the exact rule"><pre>{reading.cedar_text}</pre></PanelFold>}
+          </div>
+        ) : null}
+        <div className="bp-form-foot">
+          <span role={saving.error ? 'alert' : undefined}>{saving.error}</span>
+          {reading && <button type="button" className="bt-btn bt-btn--sm" onClick={() => setReading(null)}>Cancel</button>}
+          {reading
+            ? <button type="button" className="bt-btn bt-btn--sm bt-btn--primary" disabled={saving.busy || !rules} onClick={add}>Keep it</button>
+            : <button type="submit" className="bt-btn bt-btn--sm bt-btn--primary" disabled={saving.busy || !text.trim()}>{saving.busy ? 'Reading…' : 'Read it'}</button>}
+        </div>
+      </form>
+      {rules?.length > 0 && <>
+        <h4>Kept rules</h4>
+        <RuleList busy={saving.busy} onRemove={(id) => keep(rules.filter((rule) => rule.id !== id))}
+          rules={rules.map((rule) => ({ id: rule.id, text: rule.name, detail: said(rule), ...(rule.effect === 'forbid' ? { verdict: 'Never', tone: 'danger' } : { verdict: 'Allow', tone: 'ok' }) }))} />
+      </>}
+    </div>
+  )
+}
+
+function TryIt({ bot, onCheck }) {
+  const [form, setForm] = useState({ action: 'run_command', tool: 'bash', target: '', host: '', alone: false })
+  const [answer, setAnswer] = useState(null)
+  const saving = useSaving()
+  const change = (patch) => { saving.setError(null); setAnswer(null); setForm({ ...form, ...patch }) }
+  const check = () => form.tool.trim() && saving.run(async () => {
+    const res = await onCheck({
+      session_id: 'what-if-preview', bot_id: bot.config.id, actor_id: 'local', action: form.action, tool_name: form.tool.trim(),
+      command_or_target: form.target.trim(), host: form.host.trim() || null, initiator_kind: form.alone ? 'routine' : 'person',
+    })
+    if (res?.error) throw new Error(res.error)
+    setAnswer(res?.result ?? null)
+  })
+  const verdict = answer?.final_verdict
+  return (
+    <form className="bp-section bp-form" onSubmit={submitted(check)}>
+      <p className="bp-hint">See what would happen. Nothing runs.</p>
+      <PanelPick label="What it does" value={form.action} items={ACTION_ITEMS} picker="bot-whatif-action" onChange={(action) => change({ action })} />
+      <PanelField label="With what">
+        <input type="text" value={form.target} placeholder="git push --force origin main" autoComplete="off" spellCheck={false} onChange={(event) => change({ target: event.target.value })} />
+      </PanelField>
+      <PanelFold label="More about it">
+        <PanelField label="Tool"><input type="text" value={form.tool} placeholder="bash" autoComplete="off" spellCheck={false} onChange={(event) => change({ tool: event.target.value })} /></PanelField>
+        <PanelField label="Website"><input type="text" value={form.host} placeholder="api.stripe.com" autoComplete="off" spellCheck={false} onChange={(event) => change({ host: event.target.value })} /></PanelField>
+      </PanelFold>
+      <div className="bp-switch"><span>In a routine, with nobody there</span><Toggle checked={form.alone} label="In a routine, with nobody there" onChange={() => change({ alone: !form.alone })} /></div>
+      <div className="bp-form-foot">
+        <span role={saving.error ? 'alert' : undefined}>{saving.error}</span>
+        <button type="submit" className="bt-btn bt-btn--sm bt-btn--primary" disabled={!form.tool.trim() || saving.busy}>{saving.busy ? 'Checking…' : 'Try it'}</button>
+      </div>
+      <div className="bp-verdict" role="status">
+        {verdict && <>
+          <strong data-tone={verdict.verdict === 'allow' ? 'ok' : verdict.verdict === 'deny' ? 'danger' : 'accent'}>{VERDICTS[verdict.verdict] ?? VERDICTS.ask}</strong>
+          <p>{verdict.reason}</p>
+          {answer.layers?.length > 0 && <PanelFold label="How it was decided">
+            <ol>{answer.layers.map((layer, at) => <li key={`${layer.layer}-${at}`}>{LAYERS[layer.layer] ?? layer.layer}: {OUTCOMES[layer.outcome] ?? layer.outcome}<small>{layer.detail}</small></li>)}</ol>
+          </PanelFold>}
+        </>}
+      </div>
+    </form>
+  )
 }
 
 export default function BotGuard({
-  bot, onSaveGuardRules = null, onListBoundaries = null, onSaveBoundaries = null, onTranslateBoundary = null,
-  onCheckWhatIf = null, onExportAuditCsv = null,
+  bot, view = null, onSection, onSaveGuardRules, onListBoundaries, onSaveBoundaries, onTranslateBoundary, onCheckWhatIf, onExportAuditCsv,
 }) {
-  const config = bot.config
-  const guardRules = bot.guard_rules ?? []
-  const enabledConnectors = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
-  const showExposureWarning = requiresExternalExposureWarning(config.permission_mode) && enabledConnectors.length > 0
-  const whatIfActionBtnRef = useRef(null)
-  const [guardTab, setGuardTab] = useState('rules')
-
-  // Guard rules form state.
-  const [newRuleKind, setNewRuleKind] = useState('deny')
-  const [newRuleTool, setNewRuleTool] = useState('')
-  const [newRulePattern, setNewRulePattern] = useState('')
-  const [guardStatus, setGuardStatus] = useState(null)
-
-  // Boundaries state.
-  const [boundaries, setBoundaries] = useState([])
-  const [boundariesLoaded, setBoundariesLoaded] = useState(false)
-  const [boundaryInput, setBoundaryInput] = useState('')
-  const [translatedBoundary, setTranslatedBoundary] = useState(null)
-  const [boundaryBusy, setBoundaryBusy] = useState(false)
-
-  // What-If simulator state.
-  const [whatIfActionPicker, setWhatIfActionPicker] = useState(false)
-  const [whatIfForm, setWhatIfForm] = useState({
-    action: 'run_command',
-    tool_name: 'bash',
-    command_or_target: '',
-    host: '',
-    unattended: false,
+  const saving = useSaving()
+  const [saved, setSaved] = useState(null)
+  if (view === 'words') return <Sentences bot={bot} onList={onListBoundaries} onSave={onSaveBoundaries} onRead={onTranslateBoundary} />
+  if (view === 'try') return <TryIt bot={bot} onCheck={onCheckWhatIf} />
+  const { config } = bot
+  const record = () => saving.run(async () => {
+    const csv = String((await onExportAuditCsv({ bot_id: config.id }))?.csv ?? '')
+    downloadCsv(`rma-audit-${config.id}.csv`, csv)
+    const rows = csv.trim() ? csv.trim().split('\n').length - 1 : 0
+    setSaved(`Saved ${rows} ${rows === 1 ? 'entry' : 'entries'} as a CSV file.`)
   })
-  const [whatIfResult, setWhatIfResult] = useState(null)
-  const [whatIfBusy, setWhatIfBusy] = useState(false)
-
-  // Audit CSV status.
-  const [auditBusy, setAuditBusy] = useState(false)
-
-  useEffect(() => {
-    if (guardTab !== 'boundaries' || boundariesLoaded || !onListBoundaries) return
-    let cancelled = false
-    onListBoundaries()
-      .then((res) => {
-        if (!cancelled) {
-          setBoundaries(Array.isArray(res?.boundaries) ? res.boundaries : [])
-          setBoundariesLoaded(true)
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setGuardStatus({ ok: false, text: errorCopy(err) })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [guardTab, boundariesLoaded, onListBoundaries])
-
-  const handleAddGuardRule = async (e) => {
-    e.preventDefault()
-    if (!onSaveGuardRules) return
-    const pattern = newRulePattern.trim()
-    if (!pattern) return
-    const baseId = slugifyBotId(`${newRuleKind}-${pattern}`)
-    const taken = new Set(guardRules.map((r) => r.id))
-    let ruleId = baseId
-    let n = 2
-    while (taken.has(ruleId)) {
-      ruleId = `${baseId}-${n}`
-      n += 1
-    }
-    const nextRule = {
-      id: ruleId,
-      kind: newRuleKind,
-      pattern,
-      match_mode: 'auto',
-      ...(newRuleTool.trim() ? { tool: newRuleTool.trim() } : {}),
-    }
-    setGuardStatus(null)
-    try {
-      await onSaveGuardRules(config.id, [...guardRules, nextRule])
-      setNewRuleTool('')
-      setNewRulePattern('')
-      setGuardStatus({ ok: true, text: `Saved ${newRuleKind} rule '${ruleId}'.` })
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    }
-  }
-
-  const handleRemoveGuardRule = async (ruleId) => {
-    if (!onSaveGuardRules) return
-    setGuardStatus(null)
-    try {
-      await onSaveGuardRules(
-        config.id,
-        guardRules.filter((r) => r.id !== ruleId),
-      )
-      setGuardStatus({ ok: true, text: `Removed rule '${ruleId}'.` })
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    }
-  }
-
-  const handleTranslateBoundary = async (e) => {
-    e.preventDefault()
-    if (!onTranslateBoundary || !boundaryInput.trim()) return
-    setBoundaryBusy(true)
-    setGuardStatus(null)
-    try {
-      const res = await onTranslateBoundary(boundaryInput.trim())
-      const rule = res?.rule ?? null
-      if (rule) {
-        setTranslatedBoundary({ ...rule, bot_id: rule.bot_id ?? config.id })
-      }
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    } finally {
-      setBoundaryBusy(false)
-    }
-  }
-
-  const handleSaveTranslatedBoundary = async () => {
-    if (!onSaveBoundaries || !translatedBoundary) return
-    setBoundaryBusy(true)
-    setGuardStatus(null)
-    try {
-      const nextList = [...boundaries, translatedBoundary]
-      const res = await onSaveBoundaries(nextList)
-      setBoundaries(Array.isArray(res?.boundaries) ? res.boundaries : nextList)
-      setTranslatedBoundary(null)
-      setBoundaryInput('')
-      setGuardStatus({ ok: true, text: 'Boundary saved.' })
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    } finally {
-      setBoundaryBusy(false)
-    }
-  }
-
-  const handleRemoveBoundary = async (boundaryId) => {
-    if (!onSaveBoundaries) return
-    setBoundaryBusy(true)
-    setGuardStatus(null)
-    try {
-      const nextList = boundaries.filter((b) => b.id !== boundaryId)
-      const res = await onSaveBoundaries(nextList)
-      setBoundaries(Array.isArray(res?.boundaries) ? res.boundaries : nextList)
-      setGuardStatus({ ok: true, text: 'Boundary removed.' })
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    } finally {
-      setBoundaryBusy(false)
-    }
-  }
-
-  const handleRunWhatIf = async (e) => {
-    e.preventDefault()
-    if (!onCheckWhatIf || !whatIfForm.tool_name.trim()) return
-    setWhatIfBusy(true)
-    setGuardStatus(null)
-    try {
-      const res = await onCheckWhatIf({
-        session_id: 'what-if-preview',
-        bot_id: config.id,
-        actor_id: 'local',
-        action: whatIfForm.action,
-        tool_name: whatIfForm.tool_name.trim(),
-        command_or_target: whatIfForm.command_or_target.trim(),
-        host: whatIfForm.host.trim() || null,
-        initiator_kind: whatIfForm.unattended ? 'routine' : 'person',
-      })
-      if (res?.error) {
-        setWhatIfResult(null)
-        setGuardStatus({ ok: false, text: res.error })
-      } else {
-        setWhatIfResult(res?.result ?? null)
-      }
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    } finally {
-      setWhatIfBusy(false)
-    }
-  }
-
-  const handleExportAudit = async () => {
-    if (!onExportAuditCsv || auditBusy) return
-    setAuditBusy(true)
-    setGuardStatus(null)
-    try {
-      const res = await onExportAuditCsv({ bot_id: config.id })
-      const csv = res?.csv ?? ''
-      downloadCsvFile(`rma-audit-${config.id}.csv`, csv)
-      const lines = csv.trim() ? csv.trim().split('\n').length : 0
-      const rows = lines > 0 ? Math.max(0, lines - 1) : 0
-      setGuardStatus({ ok: true, text: `Exported audit CSV (${rows} ${rows === 1 ? 'row' : 'rows'}).` })
-    } catch (err) {
-      setGuardStatus({ ok: false, text: errorCopy(err) })
-    } finally {
-      setAuditBusy(false)
-    }
-  }
-
-  const anchorFor = (ref) => {
-    const rect = ref.current?.getBoundingClientRect()
-    return rect ? { left: rect.left, top: rect.bottom + 4 } : null
-  }
-
   return (
-    <div className="bp-guard">
-      {showExposureWarning && (
-        <p className="bt-alert" role="alert">
-          Bypass permissions is on with {enabledConnectors.map((entry) => connectorLabel(entry.kind)).join(', ')} connected. Review who may
-          use it under Connections, or switch to Manual.
-        </p>
-      )}
-      <div className="bt-seg bt-guard-tabs" role="group" aria-label="Safety Guard tools">
-        {GUARD_TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={guardTab === item.id}
-            className={`bt-seg-btn${guardTab === item.id ? ' is-selected' : ''}`}
-            onClick={() => {
-              setWhatIfActionPicker(false)
-              setGuardTab(item.id)
-            }}
-          >
-            {item.label}
-          </button>
+    <div className="bp-section bp-guard">
+      <p className="bp-hint">Watches what {config.name} does with RMA&apos;s own tools: messages, memory, routines and artifacts.
+        Files and commands inside its App follow its permission, {permissionModeLabel(config.permission_mode)}.</p>
+      <h3>What is decided, from the top</h3>
+      <ol className="bp-tiers">
+        {GUARD_PRECEDENCE.map((tier) => (
+          <li key={tier.id}>
+            <b>{tier.label}</b><i data-tone={GUARD_ACTIONS[tier.action].tone}>{GUARD_ACTIONS[tier.action].label}</i>
+            <p>{tier.note}</p>
+          </li>
         ))}
-      </div>
-
-      {guardStatus && (
-        <p
-          className={`bt-status-line ${guardStatus.ok ? 'bt-status-ok' : 'bt-status-err'}`}
-          role="status"
-        >
-          {guardStatus.text}
-        </p>
-      )}
-
-      {guardTab === 'rules' && (
-        <div className="bt-guard-panel">
-          <ol className="bt-guard-list">
-            {GUARD_PRECEDENCE.map((tier) => {
-              const meta = GUARD_ACTIONS[tier.action]
-              return (
-                <li key={tier.id}>
-                  <span className={`bt-guard-badge bt-guard-badge--${meta.tone}`}>{meta.label}</span>
-                  <strong>{tier.label}</strong>
-                  <span>{tier.note}</span>
-                </li>
-              )
-            })}
-          </ol>
-
-          <div className="bt-guard-subhead">
-            <strong>Per-Bot Guard rules ({guardRules.length})</strong>
-          </div>
-
-          {guardRules.length === 0 ? (
-            <p className="bt-quiet-line">No custom Guard rules for this bot yet.</p>
-          ) : (
-            <ul className="bt-guard-rules-list">
-              {guardRules.map((rule) => (
-                <li key={rule.id} className="bt-guard-rule-row">
-                  <span
-                    className={`bt-guard-badge bt-guard-badge--${
-                      rule.kind === 'deny' ? 'danger' : 'ok'
-                    }`}
-                  >
-                    {rule.kind === 'deny' ? 'Deny' : 'Allow'}
-                  </span>
-                  {rule.tool && <span className="bt-chip bt-mono">{rule.tool}</span>}
-                  <code className="bt-guard-pattern">{rule.pattern}</code>
-                  {onSaveGuardRules && (
-                    <button
-                      type="button"
-                      className="bt-icon-btn bt-icon-btn--danger"
-                      aria-label={`Remove Guard rule ${rule.id}`}
-                      title="Remove rule"
-                      onClick={() => handleRemoveGuardRule(rule.id)}
-                    >
-                      <TrashSimple size={13} />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {onSaveGuardRules && (
-            <form className="bt-guard-add-form" onSubmit={handleAddGuardRule}>
-              <div className="bt-seg" role="radiogroup" aria-label="Rule kind">
-                {GUARD_RULE_KINDS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={newRuleKind === item.id}
-                    className={`bt-seg-btn${newRuleKind === item.id ? ' is-selected' : ''}`}
-                    onClick={() => setNewRuleKind(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                className="bt-mono-input"
-                value={newRuleTool}
-                onChange={(e) => setNewRuleTool(e.target.value)}
-                placeholder="Tool (optional, e.g. bash)"
-                aria-label="Guard rule tool"
-                spellCheck={false}
-              />
-              <input
-                type="text"
-                className="bt-mono-input"
-                value={newRulePattern}
-                onChange={(e) => setNewRulePattern(e.target.value)}
-                placeholder="Pattern (e.g. git status or *.env)"
-                aria-label="Guard rule pattern"
-                spellCheck={false}
-              />
-              <button
-                type="submit"
-                className="bt-btn bt-btn--sm"
-                disabled={!newRulePattern.trim()}
-              >
-                <Plus size={12} aria-hidden="true" />
-                Add rule
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {guardTab === 'boundaries' && (
-        <div className="bt-guard-panel">
-          <p className="bt-section-hint">
-            Write a boundary in plain English and translate it to a fail-closed Cedar rule (forbid always beats permit).
-          </p>
-          {onTranslateBoundary && (
-            <form className="bt-reply-form" onSubmit={handleTranslateBoundary}>
-              <input
-                type="text"
-                value={boundaryInput}
-                onChange={(e) => setBoundaryInput(e.target.value)}
-                placeholder="e.g. Never run shell commands during unattended routines"
-                aria-label="Describe boundary in plain English"
-              />
-              <button
-                type="submit"
-                className="bt-btn bt-btn--sm"
-                disabled={!boundaryInput.trim() || boundaryBusy}
-              >
-                {boundaryBusy ? 'Translating...' : 'Translate'}
-              </button>
-            </form>
-          )}
-
-          {translatedBoundary && (
-            <div className="bt-subcard">
-              <div className="bt-subcard-head">
-                <strong>{translatedBoundary.name}</strong>
-                <span
-                  className={`bt-guard-badge bt-guard-badge--${
-                    translatedBoundary.effect === 'forbid' ? 'danger' : 'ok'
-                  }`}
-                >
-                  {translatedBoundary.effect}
-                </span>
-              </div>
-              {translatedBoundary.cedar_text && (
-                <pre className="bt-cedar-preview">{translatedBoundary.cedar_text}</pre>
-              )}
-              <div className="bt-form-foot">
-                <button
-                  type="button"
-                  className="bt-btn bt-btn--sm"
-                  onClick={() => setTranslatedBoundary(null)}
-                >
-                  Discard
-                </button>
-                {onSaveBoundaries && (
-                  <button
-                    type="button"
-                    className="bt-btn bt-btn--primary bt-btn--sm"
-                    disabled={boundaryBusy}
-                    onClick={handleSaveTranslatedBoundary}
-                  >
-                    Save boundary
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {boundaries.length === 0 ? (
-            <p className="bt-quiet-line">No saved Boundaries yet.</p>
-          ) : (
-            <ul className="bt-guard-rules-list">
-              {boundaries.map((rule) => (
-                <li key={rule.id} className="bt-guard-rule-row">
-                  <span
-                    className={`bt-guard-badge bt-guard-badge--${
-                      rule.effect === 'forbid' ? 'danger' : 'ok'
-                    }`}
-                  >
-                    {rule.effect}
-                  </span>
-                  <span className="bt-chip bt-mono">{rule.action}</span>
-                  <span className="bt-guard-pattern">{rule.name}</span>
-                  {onSaveBoundaries && (
-                    <button
-                      type="button"
-                      className="bt-icon-btn bt-icon-btn--danger"
-                      aria-label={`Remove boundary ${rule.name}`}
-                      title="Remove boundary"
-                      onClick={() => handleRemoveBoundary(rule.id)}
-                    >
-                      <TrashSimple size={13} />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {guardTab === 'whatif' && (
-        <div className="bt-guard-panel">
-          <p className="bt-section-hint">
-            Simulate an action across Boundaries, Safety Guard, and semantic approval rules without running it.
-          </p>
-          <form className="bt-form-stack" onSubmit={handleRunWhatIf}>
-            <div className="bt-form-grid">
-              <div className="bt-field">
-                <span>Action intent</span>
-                <button
-                  ref={whatIfActionBtnRef}
-                  type="button"
-                  className="dv-select"
-                  data-picker="bot-whatif-action"
-                  aria-haspopup="listbox"
-                  aria-expanded={whatIfActionPicker}
-                  onClick={() => setWhatIfActionPicker((open) => !open)}
-                >
-                  <span className="bt-mono">{whatIfForm.action}</span>
-                  <CaretDown size={11} aria-hidden="true" />
-                </button>
-              </div>
-              <label className="bt-field">
-                <span>Tool name</span>
-                <input
-                  type="text"
-                  className="bt-mono-input"
-                  value={whatIfForm.tool_name}
-                  onChange={(e) => setWhatIfForm({ ...whatIfForm, tool_name: e.target.value })}
-                  placeholder="bash"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="bt-field">
-                <span>Command or target</span>
-                <input
-                  type="text"
-                  className="bt-mono-input"
-                  value={whatIfForm.command_or_target}
-                  onChange={(e) =>
-                    setWhatIfForm({ ...whatIfForm, command_or_target: e.target.value })
-                  }
-                  placeholder="git push --force origin main"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="bt-field">
-                <span>Host (optional)</span>
-                <input
-                  type="text"
-                  className="bt-mono-input"
-                  value={whatIfForm.host}
-                  onChange={(e) => setWhatIfForm({ ...whatIfForm, host: e.target.value })}
-                  placeholder="api.stripe.com"
-                  spellCheck={false}
-                />
-              </label>
-            </div>
-
-            <div className="bt-section-bar">
-              <label className="bt-inline-toggle">
-                <Toggle
-                  checked={whatIfForm.unattended}
-                  onChange={() =>
-                    setWhatIfForm({ ...whatIfForm, unattended: !whatIfForm.unattended })
-                  }
-                  label="Simulate unattended routine run"
-                />
-                <span>Unattended routine (nobody watching)</span>
-              </label>
-              <button
-                type="submit"
-                className="bt-btn bt-btn--sm"
-                disabled={!whatIfForm.tool_name.trim() || whatIfBusy || !onCheckWhatIf}
-              >
-                <Flask size={12} aria-hidden="true" />
-                {whatIfBusy ? 'Checking...' : 'Run What-If'}
-              </button>
-            </div>
-          </form>
-
-          {whatIfActionPicker && (
-            <PickerMenu
-              label="Choose action intent"
-              hideSearch
-              compact
-              items={BOUNDARY_ACTIONS.map((action) => ({ id: action, name: action }))}
-              selectedId={whatIfForm.action}
-              anchor={anchorFor(whatIfActionBtnRef)}
-              opener={whatIfActionBtnRef.current}
-              onChoose={(id) => {
-                setWhatIfForm({ ...whatIfForm, action: id })
-                setWhatIfActionPicker(false)
-              }}
-              onClose={() => setWhatIfActionPicker(false)}
-            />
-          )}
-
-          {whatIfResult?.final_verdict && (
-            <div className="bt-whatif-result" role="status">
-              <div className="bt-subcard-head">
-                <span
-                  className={`bt-guard-badge bt-guard-badge--${verdictTone(
-                    whatIfResult.final_verdict.verdict,
-                  )}`}
-                >
-                  {verdictLabel(whatIfResult.final_verdict.verdict)}
-                </span>
-                <span className="bt-card-copy">{whatIfResult.final_verdict.reason}</span>
-              </div>
-              {Array.isArray(whatIfResult.layers) && whatIfResult.layers.length > 0 && (
-                <ul className="bt-whatif-layers">
-                  {whatIfResult.layers.map((layer, idx) => (
-                    <li key={`${layer.layer}-${idx}`}>
-                      <span className="bt-mono">{layer.layer}</span>
-                      <span className="bt-sep" aria-hidden="true">·</span>
-                      <span>{layer.outcome}</span>
-                      <span className="bt-sep" aria-hidden="true">·</span>
-                      <span>{layer.detail}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {onExportAuditCsv && (
-        <button type="button" className="bt-btn bt-btn--sm bp-audit" disabled={auditBusy} onClick={handleExportAudit}>
-          <DownloadSimple size={12} aria-hidden="true" />
-          {auditBusy ? 'Exporting...' : 'Audit CSV'}
-        </button>
-      )}
+      </ol>
+      <OwnRules bot={bot} onSave={onSaveGuardRules} />
+      <h3>More</h3>
+      <PanelRow icon={ChatText} step="guard/words" label="Rules in your own words" detail="Write one as a sentence" onClick={() => onSection('guard/words')} />
+      <PanelRow icon={Flask} step="guard/try" label="Try an action" detail="See if it would be blocked" onClick={() => onSection('guard/try')} />
+      <PanelRow icon={DownloadSimple} label="Download the record" detail={saving.error ?? saved ?? 'Everything decided for this bot, as a CSV file'} onClick={() => !saving.busy && record()} />
     </div>
   )
 }

@@ -23,35 +23,50 @@ const JSX_FILES = [
   'BotQuestions.jsx',
   'BotsBadge.jsx',
   'BotTemplateGallery.jsx',
-  'BotEditorModal.jsx',
+  'BotImport.jsx',
+  'BotLook.jsx',
+  'BotMemory.jsx',
+  'BotConnections.jsx',
+  'BotServer.jsx',
+  'bot-panel-parts.jsx',
   'BotSchedule.jsx',
 ]
 
 const ALL_FILES = [
-  ...JSX_FILES, 'bots.js', 'bots.css', 'bots-place.css', 'bots.test.js', 'bots-wiring.test.js',
+  ...JSX_FILES, 'bots.js', 'bots.css', 'bots-place.css', 'bot-panel.css', 'bots.test.js', 'bots-wiring.test.js',
   'bot-chats.js', 'bot-names.js', 'bot-run.js', 'bot-starters.js', 'use-bot-desk.js',
 ]
 
-test('BotEditorModal follows the dv-modal family and shared dialog Esc layer', () => {
-  const modal = source('BotEditorModal.jsx')
+test('the import window follows the dv-modal family and the shared dialog Esc layer', () => {
+  const modal = source('BotImport.jsx')
   assert.match(modal, /import '\.\/devices\.css'/)
-  assert.match(modal, /className="dv-modal-backdrop"/)
-  assert.match(modal, /className="dv-modal bt-modal"/)
-  assert.match(modal, /className="dv-modal-head"/)
-  assert.match(modal, /className="dv-modal-title"/)
-  assert.match(modal, /className="dv-modal-close"/)
-  assert.match(modal, /role="dialog"/)
-  assert.match(modal, /aria-modal="true"/)
-  assert.match(modal, /e\.target === e\.currentTarget/)
-  assert.match(modal, /useBack\(open, onClose\)/)
-  assert.match(modal, /useDialog\(panelRef, onClose, \{ open, esc: !picker \}\)/)
-  assert.doesNotMatch(modal, /window\.addEventListener\(\s*'keydown'/)
-  assert.match(modal, /import PickerMenu from '\.\/PickerMenu\.jsx'/)
-  assert.match(modal, /import Toggle from '\.\/Toggle\.jsx'/)
-  // All five configuration tabs are wired.
-  for (const tabId of ['soul', 'memory', 'connectors', 'acl', 'import']) {
-    assert.match(modal, new RegExp(`id: '${tabId}'`), `tab ${tabId} declared`)
+  for (const cls of ['dv-modal-backdrop', 'dv-modal bt-modal', 'dv-modal-head', 'dv-modal-title', 'dv-modal-close']) {
+    assert.ok(modal.includes(`className="${cls}"`), cls)
   }
+  assert.match(modal, /role="dialog" aria-modal="true"/)
+  assert.match(modal, /event\.target === event\.currentTarget/)
+  assert.match(modal, /useBack\(true, onClose\)/)
+  assert.match(modal, /useDialog\(panelRef, onClose, \{ open: true, esc: true \}\)/)
+  assert.doesNotMatch(modal, /window\.addEventListener\(\s*'keydown'/)
+})
+
+test('a bot has one place for its settings: the panel, one step at a time', () => {
+  const view = source('BotsView.jsx')
+  const details = source('BotDetails.jsx')
+  // No second editor that could say something else.
+  assert.doesNotMatch(view, /EditorModal|onEdit=/)
+  // The pencil changes the name, the face and the handle, and nothing else.
+  assert.match(details, /title="Edit name and face" data-step="look" onClick=\{\(\) => onSection\('look'\)\}/)
+  assert.match(source('BotLook.jsx'), /onSave\(\{ config: \{ name, avatar: draft\.avatar, handle: handle\.value \} \}\)/)
+  for (const screen of ['look', 'app/server', 'memory/history', 'connections/who']) {
+    assert.ok(details.includes(`section === '${screen}'`), screen)
+  }
+  // Each screen saves over the bot as it is now, not as it was drawn.
+  assert.match(view, /const now = workspaceRef\.current\.bots\.find\(\(item\) => item\.config\.id === id\)[\s\S]{0,120}saveBundle\(\{ \.\.\.now, \.\.\.patch/)
+  // Back, with a button, with Escape and on a phone, is one step.
+  assert.match(details, /const back = \(\) => onSection\(parent\)/)
+  assert.match(details, /event\.key !== 'Escape' \|\| !section/)
+  assert.match(view, /stepsIn\.length > 1, \(\) => setPanel\(\{ section: stepsIn\[0\] \}\)/)
 })
 
 test('the list, the conversation, the panel and the gallery render what they promise', () => {
@@ -77,7 +92,6 @@ test('the list, the conversation, the panel and the gallery render what they pro
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /GUARD_PRECEDENCE/)
-  assert.match(guard, /requiresExternalExposureWarning/)
 
   const questions = source('BotQuestions.jsx')
   assert.match(questions, /Needs you/)
@@ -116,9 +130,7 @@ test('no Bots JSX component renders a native select or says harness in user-faci
 test('bots.css uses dark tokens, zero shadows, and respects reduced motion twice', () => {
   const css = source('bots.css')
   assert.match(css, /var\(--bg-app\)/)
-  assert.match(css, /var\(--bg-side\)/)
   assert.match(css, /var\(--focus-ring\)/)
-  assert.match(css, /var\(--green\)/)
   assert.match(css, /var\(--font-mono\)/)
   assert.doesNotMatch(css, /box-shadow/)
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\)/)
@@ -134,14 +146,17 @@ test('zero em dashes (U+2014) appear in any Bots UI file', () => {
 })
 
 test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundaries/What-If, and Group chat controls are wired', () => {
-  const modal = source('BotEditorModal.jsx')
-  assert.match(modal, /AGUI_FRAMEWORK_PRESETS/)
-  assert.match(modal, /Remote AG-UI \/ Mastra/)
-  assert.match(modal, /Test connection/)
-  assert.match(modal, /Who this Bot can ask/)
-  assert.match(modal, /Isolated computer/)
-  assert.match(modal, /Store in Vault/)
-  assert.match(modal, /onSetSecret/)
+  const server = source('BotServer.jsx')
+  assert.match(server, /AGUI_FRAMEWORK_PRESETS/)
+  assert.match(server, /Test connection/)
+  assert.match(server, /vault\.set\(ref, header\)/)
+  const connections = source('BotConnections.jsx')
+  assert.match(connections, /Bots it can ask for help/)
+  assert.match(connections, /requiresExternalExposureWarning/)
+  assert.match(connections, /checkBotAccess\(acl,/)
+  assert.match(connections, /type="password"/)
+  assert.match(connections, /vault\.set\(entry\[key\], secrets\[key\]\)/)
+  assert.match(connections, /vault\.remove\(/)
 
   const questions = source('BotQuestions.jsx')
   assert.match(questions, /onRespondQuestion/)
@@ -152,17 +167,21 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /onToggleHide/)
   assert.match(details, /onResetMemory/)
   assert.match(details, /Confirm reset memory/)
-  assert.match(details, /Can ask:/)
+  assert.match(details, /isolated_computer: !config\.isolated_computer/)
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /onSaveGuardRules/)
   assert.match(guard, /onTranslateBoundary/)
   assert.match(guard, /onCheckWhatIf/)
   assert.match(guard, /onExportAuditCsv/)
-  assert.match(guard, /Audit CSV/)
+  assert.match(guard, /Download the record/)
+  // It says what it does not watch: what the App does goes by its permission.
+  assert.match(guard, /Files and commands inside its App follow its permission/)
 
   const view = source('BotsView.jsx')
-  assert.match(view, /client\.undoMemory/)
+  assert.match(view, /client\.undoMemory\(id, now, \{ snapshotId \}\)/)
+  assert.match(view, /list: client\.listSecretRefs, set: client\.setSecret, remove: client\.deleteSecret/)
+  assert.match(view, /client\.testConnection/)
   assert.match(view, /client\.duplicateBot/)
   assert.match(view, /client\.resetMemory/)
   assert.match(view, /client\.updatePreferences/)
@@ -174,7 +193,6 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(source('BotGroups.jsx'), /Open group chat/)
   // Every save says where the model comes from, so a default source cannot take it over.
   assert.equal(source('bots.js').match(/default_model_connection_id: cfg\.backend \? null/g)?.length, 2)
-  assert.doesNotMatch(modal, /More options/)
 })
 
 test('with the panel open, the text beside the workers counts the panel\'s width', () => {

@@ -10,9 +10,9 @@ import { CaretDown, CaretLeft, Desktop } from '@phosphor-icons/react'
 import BotConversation from './BotConversation.jsx'
 import BotCreate from './BotCreate.jsx'
 import BotDetails, { GroupDetails } from './BotDetails.jsx'
-import BotEditorModal from './BotEditorModal.jsx'
 import BotFace from './BotFace.jsx'
 import BotGroups from './BotGroups.jsx'
+import BotImport from './BotImport.jsx'
 import BotList, { GroupFace } from './BotList.jsx'
 import BotQuestions from './BotQuestions.jsx'
 import BotTemplateGallery from './BotTemplateGallery.jsx'
@@ -25,7 +25,7 @@ import { botsOn, rememberBots } from './bot-names.js'
 import { changesRun, chatPermission } from './bot-run.js'
 import { startersFor } from './bot-starters.js'
 import {
-  MAX_HANDOFF_HOPS, closeBotThread, countNeedsYou, createBotFromTemplate, createBotsClient, dismissBotSuggestion, loadLocalBotsState,
+  MAX_HANDOFF_HOPS, closeBotThread, countNeedsYou, createBotsClient, dismissBotSuggestion, loadLocalBotsState,
   promoteSuggestionToAutomation, replyToBotThread, saveLocalBotsState, slugifyBotId, toggleBotAutomation,
 } from './bots.js'
 import { openChanges } from './ChangesModal.jsx'
@@ -78,17 +78,17 @@ export default function BotsView({
   searchTarget = null, onShown = null, onOpenView = null,
 }) {
   const consoleState = useConsole()
-  const { api = null, sessions = NO_ROWS, chats = {}, archived = NONE, thisDevice = null, ensureChat, createChat, modelsFor } = consoleState ?? {}
+  const { api = null, sessions = NO_ROWS, chats = {}, archived = NONE, thisDevice = null, ensureChat, createChat } = consoleState ?? {}
   const answered = consoleState?.sessionsAnswered !== false
   const phone = usePhoneLayout()
   const allHarnesses = consoleState?.capabilities?.harnesses ?? NO_ROWS
-  const availableApps = useMemo(() => allHarnesses.filter(pickable), [allHarnesses])
-  const defaultAppId = availableApps[0]?.id ?? null
+  const defaultAppId = useMemo(() => allHarnesses.find(pickable)?.id ?? null, [allHarnesses])
   const place = machine ?? OWN_MACHINE
 
   // ---- the bots ----
 
   const client = useMemo(() => createBotsClient({ api }), [api])
+  const vault = useMemo(() => ({ list: client.listSecretRefs, set: client.setSecret, remove: client.deleteSecret }), [client])
   const [workspace, setWorkspace] = useState(() => lastRead.get(place) ?? loadLocalBotsState())
   const [known, setKnown] = useState(() => lastRead.has(place))
   const workspaceRef = useRef(workspace)
@@ -150,6 +150,16 @@ export default function BotsView({
     }
     if (isNew) onNavigate(botsView(id))
   }, [change, client, onNavigate])
+
+  /// What a screen of the panel changed, over the bot as it is now: a choice
+  /// saved a moment ago on another screen stays.
+  const savePatch = useCallback(async (id, patch) => {
+    const now = workspaceRef.current.bots.find((item) => item.config.id === id)
+    if (!now) throw new Error('This bot was removed.')
+    await saveBundle({ ...now, ...patch, config: { ...now.config, ...patch.config } })
+    // The machine keeps the version before a change to its memory.
+    if ('memory_md' in patch) await read()
+  }, [saveBundle, read])
 
   const mutateBot = useCallback(async (botId, transform) => {
     const existing = workspaceRef.current.bots.find((item) => item.config.id === botId)
@@ -329,11 +339,9 @@ export default function BotsView({
 
   // ---- making and changing bots ----
 
-  const [modal, setModal] = useState(null)
+  const [importing, setImporting] = useState(false)
   const existingIds = useMemo(() => bots.map((each) => each.config.id), [bots])
-  const openImport = () => setModal({
-    bot: createBotFromTemplate(null, { name: 'Imported Bot', harnessId: defaultAppId ?? 'claude', existingIds }), tab: 'import', isNew: true,
-  })
+  const openImport = () => setImporting(true)
   // A template opens the same create screen with its name and face filled in.
   const [template, setTemplate] = useState(null)
   const openFromTemplate = (chosen) => {
@@ -371,7 +379,10 @@ export default function BotsView({
   useBack(steps, onLeave)
   useBack(steps && inTalk && !none, backInBots)
   useBack(phone && Boolean(panel), () => setPanel(null))
-  useBack(phone && Boolean(panel?.section), () => setPanel({ section: null }))
+  // A screen two steps in goes back to the one before it.
+  const stepsIn = panel?.section?.split('/') ?? NO_ROWS
+  useBack(phone && stepsIn.length > 0, () => setPanel({ section: null }))
+  useBack(phone && stepsIn.length > 1, () => setPanel({ section: stepsIn[0] }))
 
   const lead = bot ?? crew?.members[0] ?? null
   const cfg = lead?.config ?? null
@@ -431,7 +442,6 @@ export default function BotsView({
     if (phone) setPanel(null)
     onNavigate(botsView(key, id))
   }
-  const openEditor = (tab) => setModal({ bot, tab, isNew: false })
   const earlier = talks.talks.filter((session) => session.id !== (isTalk ? shownId : current?.id))
 
   const renderPanel = (closePanel, { onCanvas }) => (crew ? (
@@ -440,12 +450,12 @@ export default function BotsView({
   ) : bot && (
     <BotDetails bot={bot} status={status} chat={chat} earlier={earlier} runs={talks.runs} activeId={shownId} allBots={bots}
       harnesses={allHarnesses} machine={machine} projects={consoleState.projects ?? NO_ROWS} api={api} section={panel?.section ?? null}
-      onSection={(section) => setPanel({ section })} onClose={closePanel} onEdit={openEditor} onOpenChat={openChat}
-      onSave={(patch) => saveBundle({ ...bot, ...patch, config: { ...bot.config, ...patch.config } })}
+      onSection={(section) => setPanel({ section })} onClose={closePanel} onOpenChat={openChat}
+      onSave={(patch) => savePatch(bot.config.id, patch)} vault={vault} onTestServer={client.testConnection}
       onChanges={() => openChanges(shownId)} onCanvas={onCanvas} onAutomations={onOpenView ? () => onOpenView('automations') : null}
       onDuplicate={duplicate} onToggleHide={toggleHide} onDelete={deleteBot}
       onResetMemory={(id) => change((now) => client.resetMemory(id, now))}
-      onUndoMemory={(id) => change((now) => client.undoMemory(id, now))}
+      onUndoMemory={async (id, snapshotId = null) => { await change((now) => client.undoMemory(id, now, { snapshotId }), { rethrow: true }); await read() }}
       onToggleAutomation={(id, automation) => mutateBot(id, (bundle) => toggleBotAutomation(bundle, automation))}
       onPromoteSuggestion={(id, item) => mutateBot(id, (bundle) => promoteSuggestionToAutomation(bundle, item))}
       onDismissSuggestion={(id, item) => mutateBot(id, (bundle) => dismissBotSuggestion(bundle, item))}
@@ -503,15 +513,7 @@ export default function BotsView({
         <div className="bp-empty"><p>Your bots could not be read.</p><button type="button" className="bt-btn bt-btn--sm" onClick={read}>Try again</button></div>
       )) : phone && banner && !inTalk ? <p className="bp-banner" role="alert"><span>{banner}</span></p> : null}
 
-      {modal && (
-        <BotEditorModal open initialBot={modal.bot} initialTab={modal.tab} templateName={modal.templateName}
-          onBrowseTemplates={() => { setModal(null); onNavigate(screenView('templates')) }}
-          isNew={modal.isNew} existingIds={existingIds} allBots={bots} harnesses={allHarnesses} availableApps={availableApps}
-          modelsFor={modelsFor} apiFor={consoleState?.apiFor} capabilities={consoleState?.capabilities}
-          connectionState={consoleState?.connection?.state}
-          onTestConnection={client.testConnection} onListSecretRefs={client.listSecretRefs} onSetSecret={client.setSecret} onDeleteSecret={client.deleteSecret}
-          onSave={saveBundle} onImportComplete={saveBundle} onClose={() => setModal(null)} />
-      )}
+      {importing && <BotImport harnessId={defaultAppId ?? 'claude'} existingIds={existingIds} onImport={saveBundle} onClose={() => setImporting(false)} />}
     </div>
   )
 }

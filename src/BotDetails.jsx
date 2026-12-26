@@ -2,29 +2,37 @@
 // own, what it knows, what it may touch, where it works. One list, and each
 // row opens in the same panel.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowCounterClockwise, Brain, CaretDown, CaretLeft, CaretRight, ClockCounterClockwise, Copy, Cpu, Eye, EyeSlash, FileText,
-  Files, FolderSimple, PencilSimple, Play, Plugs, Repeat, ShieldCheck, Trash, X,
+  Files, FolderSimple, Globe, PencilSimple, Play, Plugs, Repeat, ShieldCheck, Trash, X,
 } from '@phosphor-icons/react'
+import { BotAccess, BotConnection, BotConnections, connectionName } from './BotConnections.jsx'
 import BotFace from './BotFace.jsx'
 import { BotStatus, GroupFace } from './BotList.jsx'
 import BotGuard from './BotGuard.jsx'
+import BotLook from './BotLook.jsx'
+import { BotMemory, BotMemoryHistory } from './BotMemory.jsx'
+import BotServer from './BotServer.jsx'
 import BotSchedule from './BotSchedule.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
+import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
+import { HarnessMark } from './brand-marks.jsx'
 import { runTitle, runWord } from './bot-chats.js'
 import { parseBotSchedule, summarizeBotSchedule } from './bot-schedule.js'
 import {
-  backendDisplayLabel, connectorLabel, listMemorySnapshots, memoryModeLabel, partitionBotThreads, permissionModeLabel,
+  PERMISSION_MODES, aguiFrameworkLabel, connectorSpec, partitionBotThreads,
 } from './bots.js'
 import { fileChanges } from './changes.js'
 import { errorCopy } from './error-copy.js'
 import { harnessLabel } from './harness-names.js'
+import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
 import { projectName } from './projects.js'
 import { relativeTime } from './relative-time.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
+import './bot-panel.css'
 
 const base = (path) => String(path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
 const words = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
@@ -74,7 +82,7 @@ function useRoutines(api, botId, open) {
   return [rows ?? [], load]
 }
 
-function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onEdit, onAutomations, onOpenChat }) {
+function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onConnect, onAutomations, onOpenChat }) {
   const { config } = bot
   const [routines, reload] = useRoutines(api, config.id, true)
   const [busy, setBusy] = useState(null)
@@ -140,7 +148,7 @@ function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestio
             <li key={item.id}>
               <span><b>{item.title}</b>{item.detail && <small>{item.detail}</small>}</span>
               {item.action_kind === 'connectors'
-                ? <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('connectors')}>Connect</button>
+                ? <button type="button" className="bt-btn bt-btn--sm" onClick={onConnect}>Connect</button>
                 : <button type="button" className="bt-btn bt-btn--sm" onClick={() => onPromoteSuggestion(config.id, item.id)}>Add paused</button>}
               <button type="button" className="bp-icon" aria-label={`Dismiss ${item.title}`} title="Dismiss" onClick={() => onDismissSuggestion(config.id, item.id)}>
                 <X size={12} aria-hidden="true" />
@@ -171,51 +179,6 @@ function FilesSection({ chat, onChanges, onCanvas }) {
         </ul>
       ) : <p className="bp-hint">Files this conversation creates or changes show here.</p>}
       {chat && onCanvas && <button type="button" className="bt-btn bt-btn--sm" onClick={onCanvas}>Open the canvas</button>}
-    </div>
-  )
-}
-
-function Memory({ bot, onSave, onUndoMemory, onEdit }) {
-  const snapshots = listMemorySnapshots(bot.memory_history)
-  const own = bot.config.memory_mode === 'harness_native'
-  return (
-    <div className="bp-section is-tall">
-      <p className="bp-hint">
-        {own ? 'The App keeps its own memory for this bot, so these notes are not used.' : 'What it carries from one conversation to the next.'}
-      </p>
-      <Editor value={bot.memory_md} label="Memory" placeholder="Nothing remembered yet" onSave={(text) => onSave({ memory_md: text })} />
-      <div className="bp-actions">
-        {snapshots.length > 0 && (
-          <button type="button" className="bt-btn bt-btn--sm" title={`Restore ${snapshots[0].id}`} onClick={() => onUndoMemory(bot.config.id)}>
-            <ArrowCounterClockwise size={12} aria-hidden="true" />Undo last change
-          </button>
-        )}
-        <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('memory')}>
-          {snapshots.length > 0 ? `History (${snapshots.length})` : 'Memory settings'}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function Connections({ bot, handles, onEdit }) {
-  const entries = bot.connectors?.connectors ?? []
-  return (
-    <div className="bp-section">
-      {entries.length > 0 ? (
-        <ul className="bp-items">
-          {entries.map((entry) => (
-            <li key={entry.kind}><span><b>{connectorLabel(entry.kind)}</b><small>{entry.enabled ? 'On' : 'Off'}</small></span></li>
-          ))}
-        </ul>
-      ) : <p className="bp-hint">Reach this bot from Slack, GitHub and other places, or let it act there.</p>}
-      <div className="bp-actions">
-        <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('connectors')}>{entries.length ? 'Manage' : 'Connect'}</button>
-        <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('acl')}>Who may use it</button>
-      </div>
-      <h4>Other bots</h4>
-      <p className="bp-hint">{handles.length ? `Can ask: ${handles.join(', ')}` : 'It cannot ask any other bot for help yet.'}</p>
-      <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('soul')}>Change</button>
     </div>
   )
 }
@@ -271,9 +234,15 @@ function Armed({ id, armed, setArmed, icon, label, confirm, onConfirm }) {
   )
 }
 
+function connectionTitle(bot, inner) {
+  if (inner.startsWith('add-')) return connectorSpec(inner.slice(4))?.label ?? 'New connection'
+  const entry = bot.connectors?.connectors?.[Number(inner)]
+  return entry ? connectionName(entry) : 'Connection'
+}
+
 export default function BotDetails({
   bot, status, chat = null, earlier = [], runs = [], activeId = null, allBots = [], harnesses = [], projects = [], api = null, machine = null,
-  section, onSection, onClose, onSave, onEdit, onOpenChat, onChanges, onCanvas = null, onAutomations = null,
+  section, onSection, onClose, onSave, vault, onTestServer, onOpenChat, onChanges, onCanvas = null, onAutomations = null,
   onDuplicate, onToggleHide, onResetMemory, onDelete, onUndoMemory,
   onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, ...guard
 }) {
@@ -285,10 +254,8 @@ export default function BotDetails({
   useEffect(() => { setArmed(null); setError(null) }, [config.id])
   const hidden = Boolean(bot.preferences?.hidden)
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
-  const runtime = backendDisplayLabel(config, appName)
+  const server = config.backend && config.backend.kind !== 'local_app'
   const run = useBotRun(config, machine)
-  const byId = new Map(allBots.map((each) => [each.config.id, each]))
-  const handles = config.delegation_bot_ids.map((id) => `@${byId.get(id)?.config.handle ?? id}`)
   const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
   const working = routines.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
   const rules = (bot.guard_rules ?? []).length
@@ -309,32 +276,61 @@ export default function BotDetails({
   }
 
   const rows = [
-    { id: 'app', icon: Cpu, label: 'App and model', value: config.backend ? runtime : `${appName}, ${run.modelName}` },
+    { id: 'app', icon: Cpu, label: 'App and model', value: server ? 'On a server' : run.modelName, app: server ? null : config.harness_id },
     { id: 'routines', icon: Repeat, label: 'Routines', value: working ? `${working} on` : summarizeBotSchedule(parseBotSchedule(config.look_around_cron)) },
     { id: 'files', icon: Files, label: 'Files', value: '' },
     { id: 'instructions', icon: FileText, label: 'Instructions', value: bot.soul_md.trim() ? '' : 'None yet' },
-    { id: 'memory', icon: Brain, label: 'Memory', value: config.memory_mode === 'harness_native' ? memoryModeLabel(config.memory_mode) : '' },
-    { id: 'connections', icon: Plugs, label: 'Connections', value: connected.map((entry) => connectorLabel(entry.kind)).join(', ') || 'None' },
+    { id: 'memory', icon: Brain, label: 'Memory', value: config.memory_mode === 'harness_native' ? 'Kept by the App' : '' },
+    { id: 'connections', icon: Plugs, label: 'Connections', value: connected.map(connectionName).join(', ') || 'None' },
     { id: 'guard', icon: ShieldCheck, label: 'Safety Guard', value: rules ? words(rules, 'rule') : 'Standard' },
     { id: 'works-in', icon: FolderSimple, label: 'Works in', value: (project ? projectName(project) : null) ?? (config.works_in ? base(config.works_in) : 'Its own folder') },
     { id: 'earlier', icon: ClockCounterClockwise, label: 'Earlier conversations', value: earlier.length + runs.length || '' },
   ]
-  const open = rows.find((row) => row.id === section)
+  // A step further in is named after where it starts: `connections/who`.
+  const [top, inner = null] = section?.split('/') ?? []
+  const parent = inner ? top : null
+  const title = {
+    look: 'Name and face', 'app/server': 'An agent on a server', 'memory/history': 'Memory history', 'connections/who': 'Who may use it',
+    'guard/words': 'Rules in your own words', 'guard/try': 'Try an action',
+  }[section] ?? (top === 'connections' && inner ? connectionTitle(bot, inner) : rows.find((row) => row.id === top)?.label)
+  const back = () => onSection(parent)
+
+  // Going in or out leaves the keyboard on something: the way back, or the row
+  // that was opened.
+  const root = useRef(null)
+  const backButton = useRef(null)
+  const from = useRef(section)
+  useEffect(() => {
+    const left = from.current
+    from.current = section
+    const panel = root.current
+    if (left === section || (document.activeElement !== document.body && !panel.contains(document.activeElement))) return
+    const row = left?.startsWith(section ? `${section}/` : '') ? panel.querySelector(`[data-step="${CSS.escape(left)}"]`) : null
+    ;(row ?? backButton.current)?.focus({ preventScroll: true })
+  }, [section])
+
+  // One step back at a time; the first screen closes the panel.
+  const stepBack = (event) => {
+    if (event.key !== 'Escape' || !section || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    back()
+  }
 
   return (
-    <>
+    <div ref={root} className="bp-steps" onKeyDown={stepBack}>
       <header className="bp-panel-head">
-        {open
-          ? <button type="button" className="bp-icon" aria-label="Back to the bot" title="Back" onClick={() => onSection(null)}><CaretLeft size={16} aria-hidden="true" /></button>
+        {section
+          ? <button ref={backButton} type="button" className="bp-icon" aria-label={parent ? 'Back' : 'Back to the bot'} title="Back" onClick={back}><CaretLeft size={16} aria-hidden="true" /></button>
           : <span className="bp-icon" aria-hidden="true" />}
-        <h2>{open?.label ?? ''}</h2>
+        <h2>{title ?? ''}</h2>
         <button type="button" className="bp-icon" aria-label="Close" title="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
-      <div className={`bp-panel-body${open ? ' is-section' : ''}`} key={section ?? 'all'}>
+      <div className={`bp-panel-body${section ? ' is-section' : ''}`} key={section ?? 'all'} tabIndex={-1}>
         {error && <p className="bp-error" role="alert">{error}</p>}
-        {!open && <>
+        {!section && <>
           <div className="bp-ident">
-            <button type="button" className="bp-ident-face" aria-label={`Edit ${config.name}`} title="Edit name and face" onClick={() => onEdit('soul')}>
+            <button type="button" className="bp-ident-face" aria-label={`Edit ${config.name}: name and face`} title="Edit name and face" data-step="look" onClick={() => onSection('look')}>
               <BotFace botId={config.id} avatar={config.avatar} dim={config.paused} />
               <span className="bp-ident-edit" aria-hidden="true"><PencilSimple size={12} /></span>
             </button>
@@ -343,9 +339,9 @@ export default function BotDetails({
             <BotStatus status={status} />
           </div>
           <nav className="bp-nav" aria-label={`About ${config.name}`}>
-            {rows.map(({ id, icon: Icon, label, value }) => (
-              <button key={id} type="button" onClick={() => onSection(id)}>
-                <Icon size={16} aria-hidden="true" /><span>{label}</span><small className="pv">{value}</small><CaretRight size={12} aria-hidden="true" />
+            {rows.map(({ id, icon: Icon, label, value, app }) => (
+              <button key={id} type="button" data-step={id} onClick={() => onSection(id)}>
+                <Icon size={16} aria-hidden="true" /><span>{label}</span><small className="pv">{app && <><HarnessMark harness={app} size={14} /><span className="bp-sr">{appName}, </span></>}{value}</small><CaretRight size={12} aria-hidden="true" />
               </button>
             ))}
           </nav>
@@ -361,16 +357,22 @@ export default function BotDetails({
           </div>
         </>}
         {section === 'routines' && <Routines bot={bot} api={api} onSchedule={schedule} onToggleAutomation={onToggleAutomation}
-          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onEdit={onEdit} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
+          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onConnect={() => onSection('connections')} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
         {section === 'files' && <FilesSection chat={chat} onChanges={onChanges} onCanvas={onCanvas} />}
         {section === 'instructions' && <div className="bp-section is-tall">
           <p className="bp-hint">Who it is and how it should work. It reads this at the start of every conversation.</p>
           <Editor value={bot.soul_md} label="Instructions" placeholder="For example: You look after my release notes. Keep them short, and ask before you publish."
             onSave={(text) => onSave({ soul_md: text })} />
         </div>}
-        {section === 'memory' && <Memory bot={bot} onSave={onSave} onUndoMemory={onUndoMemory} onEdit={onEdit} />}
-        {section === 'connections' && <Connections bot={bot} handles={handles} onEdit={onEdit} />}
-        {section === 'guard' && <BotGuard key={config.id} bot={bot} {...guard} />}
+        {section === 'look' && <BotLook bot={bot} onSave={onSave} onDone={back} />}
+        {section === 'memory' && <BotMemory bot={bot} onSave={onSave} onUndo={onUndoMemory} onHistory={() => onSection('memory/history')}
+          editor={<Editor value={bot.memory_md} label="Memory" placeholder="Nothing remembered yet" onSave={(text) => onSave({ memory_md: text })} />} />}
+        {section === 'memory/history' && <BotMemoryHistory bot={bot} onRestore={onUndoMemory} onDone={back} />}
+        {section === 'connections' && <BotConnections bot={bot} allBots={allBots} onSave={onSave} onSection={onSection} />}
+        {section === 'connections/who' && <BotAccess bot={bot} onSave={onSave} onDone={back} />}
+        {top === 'connections' && inner && inner !== 'who' && <BotConnection bot={bot} at={inner} vault={vault} onSave={onSave} onDone={back} />}
+        {section === 'app/server' && <BotServer bot={bot} vault={vault} onTest={onTestServer} onSave={onSave} onDone={back} />}
+        {top === 'guard' && <BotGuard bot={bot} view={inner} onSection={onSection} {...guard} />}
         {section === 'works-in' && <div className="bp-section">
           <p className="bp-hint">New conversations start in this folder. Conversations you already have keep theirs.</p>
           <button type="button" className="bp-field" data-picker="bot-works-in" aria-haspopup="listbox" aria-expanded={Boolean(picker)}
@@ -385,23 +387,31 @@ export default function BotDetails({
               items={[{ id: '', name: 'Its own folder' }, ...projects.filter((each) => each.folders?.[0]).map((each) => ({ id: each.folders[0], name: projectName(each) }))]}
               onChoose={(id) => { setPicker(null); void save({ config: { works_in: id || null } }) }} onClose={() => setPicker(null)} />
           )}
+          <div className="bp-switch">
+            <span>Run commands only in its own folder<small>RMA remembers this, but does not hold the bot to it yet.</small></span>
+            <Toggle checked={Boolean(config.isolated_computer)} label="Run commands only in its own folder" onChange={() => save({ config: { isolated_computer: !config.isolated_computer } })} />
+          </div>
         </div>}
         {section === 'app' && <div className="bp-section">
-          {config.backend
-            ? <p className="bp-hint">Runs on {runtime}, which chooses its own model.</p>
-            : <>
-              <BotRunPickers run={run} value={config} onChange={(patch) => save({ config: patch })} />
-              <BotRunNotice run={run} />
-              <p className="bp-hint">New conversations and routines use this. An open conversation keeps its own until you change it there.</p>
-            </>}
-          {(config.isolated_computer || config.backend) && <dl className="bp-facts">
-            {config.backend && <div><dt>Permission</dt><dd>{permissionModeLabel(config.permission_mode)}</dd></div>}
-            {config.isolated_computer && <div><dt>Computer</dt><dd>Isolated</dd></div>}
-          </dl>}
+          {server ? <>
+            <p className="bp-hint">Its agent runs on a server, which chooses its own model.</p>
+            <PanelRow icon={Globe} step="app/server" label={aguiFrameworkLabel(config.backend.kind === 'remote_mastra' ? 'mastra' : config.backend.framework)}
+              detail={config.backend.endpoint || config.backend.base_url} onClick={() => onSection('app/server')} />
+            <PanelPick label="Permission" value={config.permission_mode} picker="bot-permission"
+              items={PERMISSION_MODES.map((mode) => ({ id: mode.id, name: mode.label, detail: mode.note }))}
+              onChange={(id) => { rememberPermission(BOT_PERMISSIONS.id, id, BOT_PERMISSIONS.permission_modes); void save({ config: { permission_mode: id } }) }} />
+            <div className="bp-nav"><Armed id="local" armed={armed} setArmed={setArmed} icon={<HarnessMark harness={config.harness_id} size={16} />}
+              label={`Run it in ${appName} instead`} confirm="Forget this server? Press again" onConfirm={() => save({ config: { backend: null } })} /></div>
+          </> : <>
+            <BotRunPickers run={run} value={config} onChange={(patch) => save({ config: patch })} />
+            <BotRunNotice run={run} />
+            <p className="bp-hint">New conversations and routines use this. An open conversation keeps its own until you change it there.</p>
+            <button type="button" className="bp-link" data-step="app/server" onClick={() => onSection('app/server')}>Use an agent on a server instead</button>
+          </>}
         </div>}
         {section === 'earlier' && <Earlier earlier={earlier} runs={runs} activeId={activeId} onOpenChat={onOpenChat} />}
       </div>
-    </>
+    </div>
   )
 }
 
