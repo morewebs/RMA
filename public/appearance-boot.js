@@ -38,6 +38,30 @@
     root.dataset.bootPane = /^bots(\/|$)/.test(view) ? 'bots' : /[:/]/.test(view) || PAGES.includes(view) ? 'page' : 'chat'
   }
 
+  // Where that new chat starts. In this order: its draft's choices, the place a
+  // reload left it in, the starred setup's project (openingChoices in
+  // src/new-chat-opening.js). No project is the home folder.
+  const parse = (text) => {
+    try { return JSON.parse(text) } catch { return null }
+  }
+  const kept = (key) => {
+    try { return sessionStorage.getItem(key) } catch { return null }
+  }
+  const starts = parse(saved('openremote-new-chat-start'))
+  const setups = parse(saved('openremote-presets'))
+  const draft = kept('openremote-draft:new') ? parse(kept('openremote-draft:new#choices')) : null
+  const left = draft ?? parse(kept('openremote-new-chat-places'))?.new
+  // A project of another computer is out of reach in Local.
+  const here = left && (cloud || !left.target) ? left : null
+  const project = here?.projectId
+    ?? (starts?.mode === 'same' && Array.isArray(setups) && !here?.workspace ? setups.find((setup) => setup?.id === starts.setupId)?.projectId : null)
+  if (project || here?.workspace) {
+    const last = parse(saved('openremote-new-chat-project'))
+    const named = project && last?.id === project && typeof last.name === 'string' && last.name && prefs.privacy_mode !== true
+    root.dataset.bootPlace = named ? 'named' : 'unknown'
+    if (named) root.style.setProperty('--boot-place', JSON.stringify(last.name))
+  }
+
   // The rows under New chat: the tools chosen, in their order, then More.
   // The rules are sidebarShortcuts and moreTools (src/sidebar-tools.js).
   const moved = (id) => (id === 'feed' ? 'board' : id)

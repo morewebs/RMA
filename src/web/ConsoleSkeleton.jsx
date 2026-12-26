@@ -1,4 +1,5 @@
-import { ArrowUp, Plus, SlidersHorizontal } from '@phosphor-icons/react'
+import { ArrowUp, CaretDown, DotsThree, Plus } from '@phosphor-icons/react'
+import { usePhoneLayout } from '../phone-layout.js'
 import './console-skeleton.css'
 
 // What the console already knows stands here as it will be, only quieter, in
@@ -39,6 +40,7 @@ function Mark({ children }) {
 }
 
 export function ChatSkeleton() {
+  const phone = usePhoneLayout()
   return (
     <div className="chatview console-skeleton" data-skeleton="chat">
       <Status>Loading chat...</Status>
@@ -56,12 +58,13 @@ export function ChatSkeleton() {
       </div>
       <div className="cv-composer" aria-hidden="true">
         <div className="cv-box">
-          <div className="cv-foot is-full">
+          <div className={`cv-foot${phone ? ' is-compact-composer is-stacked' : ' is-full'}`}>
             <Start />
             <Message>Send a message</Message>
             <div className="nc-send-group"><Send /></div>
           </div>
         </div>
+        <div className="cv-under" />
       </div>
     </div>
   )
@@ -72,40 +75,41 @@ export function NewChatSkeleton({ phone = false, children }) {
     <div className={`newchat console-skeleton${phone ? ' is-phone' : ''}`} data-skeleton="new-chat">
       <Status>{children}</Status>
       <div className="nc-welcome" aria-hidden="true">
-        <div className="nc-greeting console-skeleton-known">New chat</div>
-        {phone && <div className="nc-account-slot" />}
-      </div>
-      <div className="nc-above" aria-hidden="true">
-        <div className="nc-below">
-          <div className="nc-device">
-            <span className="nc-meta">
-              <Mark><path d="M2 5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.5 1.7h4.8A1.5 1.5 0 0 1 14 6.7v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.7Z" /></Mark>
-              <Line width="60px" />
-            </span>
-          </div>
-          <div className="nc-device">
-            <span className="nc-meta">
-              <Mark><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.75" /><path d="M8 11v2.5M5.25 13.5h5.5" /></Mark>
-              <Line width="83px" />
+        <div className="nc-headline">
+          <div className="nc-greeting">
+            <span className="console-skeleton-known">New chat in</span>
+            <span className="nc-place">
+              {/* The startup screen knows where this chat starts, and says it the same way. */}
+              <b className="nc-place-name startup-place console-skeleton-known" />
+              <span className="skeleton-shape startup-place-unknown" />
+              <CaretDown className="console-skeleton-known" size={14} />
             </span>
           </div>
         </div>
       </div>
-      <div className="nc-box" aria-hidden="true">
-        <Message>Describe the task</Message>
-        <div className="nc-foot">
-          <Start />
-          <div className="nc-pickers console-skeleton-pickers">
-            <Line width={phone ? '14px' : '94px'} />
-            <Line width={phone ? '14px' : '110px'} />
-          </div>
-          <div className="nc-send-group">
-            {phone
-              ? <span className="nc-mobile-options console-skeleton-known"><SlidersHorizontal size={20} /></span>
-              : <Line width="60px" />}
-            <Send />
+      <div className="cv-composer" aria-hidden="true">
+        <div className="nc-above">
+          <span className="nc-meta">
+            <Mark><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.75" /><path d="M8 11v2.5M5.25 13.5h5.5" /></Mark>
+            <Line width="83px" />
+          </span>
+          <span className="nc-above-end console-skeleton-known">
+            <span className="nc-meta nc-more"><DotsThree size={18} weight="bold" /></span>
+          </span>
+        </div>
+        <div className="cv-box">
+          <div className={`cv-foot${phone ? ' is-compact-composer is-stacked' : ' is-full'}`}>
+            <Start />
+            <Message>Describe the task</Message>
+            <div className="nc-pickers console-skeleton-pickers">
+              <Line width={phone ? '14px' : '94px'} />
+              <Line width={phone ? '100px' : '110px'} className="console-skeleton-model" />
+              <Line width={phone ? '14px' : '60px'} />
+            </div>
+            <div className="nc-send-group"><Send /></div>
           </div>
         </div>
+        <div className="cv-under" />
       </div>
     </div>
   )

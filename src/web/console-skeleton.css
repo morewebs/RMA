@@ -10,7 +10,7 @@
 /* The shapes' look and light are skeleton.css's. The whole placeholder is
    their field, so nothing inside it may be one. */
 .console-skeleton { position: relative; }
-.console-skeleton :is(.nc-box, .nc-below, .nc-foot, .nc-device, .nc-meta, .cv-box, .cv-foot, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
+.console-skeleton :is(.nc-above, .nc-headline, .nc-greeting, .nc-meta, .cv-box, .cv-foot, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
 .console-skeleton-line { flex: 0 1 auto; }
 .console-skeleton-known { opacity: .6; }
 
@@ -45,13 +45,13 @@
   width: min(88%, 460px);
 }
 
-/* The room of the project's own arrow. */
-.console-skeleton .nc-device:first-child .console-skeleton-line { margin-inline-end: 19.7px; }
-.console-skeleton.is-phone .nc-device:first-child .console-skeleton-line { margin-inline-end: 24.7px; }
-.console-skeleton .console-skeleton-pickers { align-items: center; gap: 14px; margin-inline-start: 4px; }
-.console-skeleton .nc-send-group .console-skeleton-line { margin-inline-end: 6px; }
-.console-skeleton.is-phone .console-skeleton-pickers { gap: 45px; margin-inline-start: 9px; }
-.console-skeleton.is-phone .console-skeleton-pickers .console-skeleton-line,
+.console-skeleton :is(.nc-welcome, .cv-composer) { pointer-events: none; }
+.console-skeleton .startup-place-unknown { width: 120px; height: 16px; }
+.console-skeleton .console-skeleton-pickers { align-items: center; padding-inline-start: 8px; }
+.console-skeleton .console-skeleton-pickers > * + * { margin-inline-start: 16px; }
+.console-skeleton.is-phone .console-skeleton-pickers > .console-skeleton-model { margin-inline-start: 31px; }
+.console-skeleton.is-phone .console-skeleton-pickers > :last-child { margin-inline-start: 24px; }
+.console-skeleton.is-phone .console-skeleton-pickers > :not(.console-skeleton-model),
 .console-panel-skeleton-mark { height: 14px; --skeleton-radius: 7px; }
 
 .console-panel-skeleton {

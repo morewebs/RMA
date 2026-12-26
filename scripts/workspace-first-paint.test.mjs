@@ -35,15 +35,17 @@ test('every loading placeholder uses the one light, which only moves by transfor
 })
 
 // Runs the head script as a page would, and answers what it left on <html>.
-function boot({ store = {}, search = '', hash = '', web = false } = {}) {
+function boot({ store = {}, session = {}, search = '', hash = '', web = false } = {}) {
   const attributes = {}
-  const root = { dataset: {}, setAttribute: (name, value) => { attributes[name] = value } }
+  const style = {}
+  const root = { dataset: {}, style: { setProperty: (name, value) => { style[name] = value } }, setAttribute: (name, value) => { attributes[name] = value } }
   runInNewContext(read('public/appearance-boot.js'), {
     URLSearchParams, Set, navigator: { userAgent: '' }, window: {}, location: { search, hash },
     matchMedia: () => ({ matches: false }), localStorage: { getItem: (key) => store[key] ?? null },
+    sessionStorage: { getItem: (key) => session[key] ?? null },
     document: { documentElement: root, currentScript: { dataset: web ? { app: 'web' } : {} }, querySelector: () => null, addEventListener() {} },
   })
-  return { attributes, data: root.dataset, tools: root.dataset.bootTools.split(' ').filter(Boolean) }
+  return { attributes, style, data: root.dataset, tools: root.dataset.bootTools.split(' ').filter(Boolean) }
 }
 
 test('the first frame knows the saved mode, density, motion and sidebar rows', () => {
@@ -95,17 +97,21 @@ test('what the startup screen draws for real is what the app draws', () => {
   says('src/TitleBar.jsx', /<SidebarSimple weight="duotone"/)
   says('src/TitleBar.jsx', /<Layout size=\{18\}/)
   says('src/InfoBadge.jsx', /<Info size=\{16\} aria-hidden/)
-  says('src/NewChat.jsx', /mobileStatus\?\.title \?\? 'New chat'/)
-  draws('aria-hidden="true">New chat</div>')
+  for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) says(file, />New chat in<\/span>/)
+  draws('>New chat in</span>')
+  says('src/NewChat.jsx', /: !unresolvedProject \? 'the home folder'/)
+  says('src/workspace-boot.css', /\.startup-place::before \{ content: 'the home folder';/)
+  says('src/NewChat.jsx', /<DotsThree size=\{18\} weight="bold"/)
+  draws('startup-choices">{{icon DotsThree bold}}</span>')
   for (const words of ['This computer', 'Describe the task']) {
     says('src/NewChat.jsx', new RegExp(words))
     draws(words)
   }
   says('src/ChatView.jsx', /'Send a message'/)
   draws('>Send a message</div>')
-  // The folder and the computer are drawn by hand in all three places.
-  const marks = [...template.matchAll(/ d="(M2 5a[^"]+|M8 11v[^"]+)"/g)].map(([, path]) => path)
-  assert.equal(marks.length, 2)
+  // The computer is drawn by hand in all three places.
+  const marks = [...template.matchAll(/ d="(M8 11v[^"]+)"/g)].map(([, path]) => path)
+  assert.equal(marks.length, 1)
   for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) {
     for (const path of marks) assert.ok(read(file).includes(path), `${file}: ${path}`)
   }
@@ -116,7 +122,40 @@ test('bars stand only for what is not known, and nothing else on the screen is o
   const sidebar = template.slice(template.indexOf('<aside'), template.indexOf('</aside>'))
   assert.equal(sidebar.match(/skeleton-shape/g).length, 8)
   const home = template.slice(template.indexOf('startup-home'), template.indexOf('startup-open-chat'))
-  assert.equal(home.match(/skeleton-shape/g).length, 6)
+  // The project and the computer are bars only where they are not known.
+  assert.equal(home.match(/skeleton-shape/g).length, 5)
+})
+
+test('the headline names the project that opens, or shows a bar, and never another name', () => {
+  const ready = { 'openremote-onboarded': '1' }
+  const last = { ...ready, 'openremote-new-chat-project': JSON.stringify({ id: 'atlas', name: 'At"las' }) }
+  const left = (place) => ({ 'openremote-new-chat-places': JSON.stringify({ new: place }) })
+  const place = (options) => { const { data, style } = boot(options); return [data.bootPlace, style['--boot-place']] }
+  assert.deepEqual(place({ store: last }), [undefined, undefined], 'no project opens in the home folder')
+  assert.deepEqual(place({ store: last, session: left({ target: null, projectId: 'atlas' }) }), ['named', '"At\\"las"'])
+  assert.deepEqual(place({ store: last, session: left({ target: null, projectId: 'website' }) }), ['unknown', undefined])
+  assert.deepEqual(place({ store: { ...last, 'openremote-prefs': '{"privacy_mode":true}' }, session: left({ projectId: 'atlas' }) }), ['unknown', undefined])
+  // A draft's own project wins over the place, and the starred setup's comes last.
+  const draft = { 'openremote-draft:new': 'words', 'openremote-draft:new#choices': JSON.stringify({ target: null, projectId: 'atlas' }) }
+  assert.equal(place({ store: last, session: { ...left({ projectId: 'website' }), ...draft } })[0], 'named')
+  const starred = {
+    ...last, 'openremote-new-chat-start': JSON.stringify({ mode: 'same', setupId: 's1' }),
+    'openremote-presets': JSON.stringify([{ id: 's1', projectId: 'atlas' }]),
+  }
+  assert.equal(place({ store: starred })[0], 'named')
+  // A project on another computer is out of reach in Local.
+  assert.equal(place({ store: last, session: left({ target: 'laptop', projectId: 'atlas' }) })[0], undefined)
+  assert.equal(place({ store: last, session: left({ target: 'laptop', projectId: 'atlas' }), web: true })[0], 'named')
+})
+
+test('the startup message box stands where New chat and a chat have theirs', () => {
+  const css = read('src/workspace-boot.css')
+  assert.match(css, /\.startup-composer \{\s*flex: none;\s*width: min\(740px, 100% - 72px\);\s*height: 98px;\s*margin-bottom: 32px;/)
+  assert.match(css, /\.startup-heading \{\s*position: absolute;\s*inset: 0 0 168px;/)
+  assert.match(read('src/newchat.css'), /--nc-rest: 168px;/)
+  assert.match(css, /\.startup-heading \{ inset: 0 0 178px;/)
+  assert.match(read('src/newchat.css'), /\.is-phone \{ --nc-rest: 178px; \}/)
+  assert.match(read('src/chatview.css'), /--cv-gutter: 28px;\s*--cv-measure: 740px;/)
 })
 
 test('the message box is drawn only where New chat is what opens', () => {

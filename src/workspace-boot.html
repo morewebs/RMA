@@ -30,19 +30,19 @@
       <div class="startup-account"><span class="startup-avatar"><b class="startup-known">{{icon User}}</b></span><span class="startup-known">Account</span><span class="startup-account-tools startup-known"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="7" height="7" rx="1.5" transform="rotate(45 12 12)" fill="currentColor" opacity=".55"/></svg><i class="startup-phone-link">{{icon DeviceMobile}}</i>{{icon Gear}}</span></div>
     </aside>
     <div class="startup-pane startup-home">
-      <div class="startup-heading startup-known" aria-hidden="true">New chat</div>
+      <div class="startup-heading" aria-hidden="true"><span class="startup-known startup-words">New chat in</span><b class="startup-known startup-place"></b><i class="skeleton-shape startup-place-unknown"></i><span class="startup-known startup-caret">{{icon CaretDown}}</span></div>
       <div class="startup-context" aria-hidden="true">
-        <span><svg class="startup-known" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.5 1.7h4.8A1.5 1.5 0 0 1 14 6.7v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.7Z"/></svg><i class="skeleton-shape" style="width: 60px"></i></span>
-        <span><svg class="startup-known" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.75"/><path d="M8 11v2.5M5.25 13.5h5.5"/></svg><b class="startup-known startup-here">This computer</b><i class="skeleton-shape startup-there" style="width: 83px"></i></span>
+        <svg class="startup-known" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.75"/><path d="M8 11v2.5M5.25 13.5h5.5"/></svg><b class="startup-known startup-here">This computer</b><i class="skeleton-shape startup-there" style="width: 83px"></i>
+        <span class="startup-known startup-choices">{{icon DotsThree bold}}</span>
       </div>
       <div class="startup-composer">
         <textarea data-startup-draft aria-label="Describe the task" placeholder="Describe the task" rows="1" readonly tabindex="-1"></textarea>
         <div class="startup-composer-tools" aria-hidden="true">
           <span class="startup-tool startup-known">{{icon Plus}}</span><span class="startup-tool startup-known"><b>/</b></span>
           <i class="skeleton-shape startup-app"></i>
-          <i class="skeleton-shape startup-wide" style="width: 110px"></i>
-          <i class="skeleton-shape startup-narrow startup-permission"></i>
-          <span class="startup-end"><i class="skeleton-shape startup-wide" style="width: 60px"></i><span class="startup-tool startup-narrow startup-known">{{icon SlidersHorizontal}}</span><span class="startup-send startup-known">{{icon ArrowUp bold}}</span></span>
+          <i class="skeleton-shape startup-model"></i>
+          <i class="skeleton-shape startup-permission"></i>
+          <span class="startup-end"><span class="startup-send startup-known">{{icon ArrowUp bold}}</span></span>
         </div>
       </div>
     </div>
@@ -52,7 +52,7 @@
         <div class="startup-message startup-known">Send a message</div>
         <div class="startup-composer-tools">
           <span class="startup-tool startup-known">{{icon Plus}}</span><span class="startup-tool startup-known"><b>/</b></span>
-          <i class="skeleton-shape startup-app"></i><i class="skeleton-shape startup-wide" style="width: 80px"></i>
+          <i class="skeleton-shape startup-app"></i><i class="skeleton-shape startup-model"></i>
           <span class="startup-end"><span class="startup-send startup-known">{{icon ArrowUp bold}}</span></span>
         </div>
       </div>
