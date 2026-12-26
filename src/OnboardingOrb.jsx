@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
+import { SplashMark } from './Splash.jsx'
 
 // The Apps placed on the welcome sphere. The marks are the real ones each App
 // ships, so the sphere names the product catalog without a word of list copy.
@@ -335,7 +336,7 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
           />
         ))}
       </div>
-      <div className="ob-orb-core" aria-hidden="true">RMA</div>
+      <SplashMark className="ob-orb-core" />
       <div className="ob-orb-tiles" aria-hidden="true">
         {ORB_APPS.map((id, index) => (
           <div
