@@ -152,6 +152,13 @@ export function answeredAsk(ask, choice) {
   return choice === 'stop' || choice === 'delete' ? { ...ask, phase: 'working', choice } : null
 }
 
+/** The workers the question names, and how many more there are. */
+export function namedWorkers(team, most = 6) {
+  const names = team.map(({ session }) => nameOf(session))
+  // Never "and 1 more": its name takes no more room than that.
+  return names.length <= most + 1 ? { names, more: 0 } : { names: names.slice(0, most), more: names.length - most }
+}
+
 /** The question when its work is done: closed when everything went, else open on what did not. */
 export function settledAsk(ask, id, failures) {
   if (!ask || ask.id !== id) return ask

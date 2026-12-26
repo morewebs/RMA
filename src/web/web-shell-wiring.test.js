@@ -83,7 +83,7 @@ test('the web shell wires desktop plugins, workspace tools, split panes, and mod
     'WebSettingsView',
     'MetricsView',
     'SplitArea',
-    'ChangesModal',
+    'openChatMenu',
     'RenameChatModal',
     'HarnessManagerModal',
     'ShortcutSheet',

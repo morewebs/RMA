@@ -45,7 +45,7 @@ test('question options stay neutral and are actionable only while pending and re
 
 test('header actions reuse the existing menu, copy and details flows', () => {
   const view = read('./ChatView.jsx')
-  assert.match(read('./ChatHeader.jsx'), /<ContextMenu anchor=\{anchor\}/)
+  assert.match(read('./ChatHeader.jsx'), /<ContextMenu x=\{menuAt\.x\} y=\{menuAt\.y\} anchor=\{menuAt\.anchor\}/)
   assert.match(view, /onCopy=\{\(\) => headerControl\(copyConversation\)\}/)
   assert.match(view, /if \(name === 'export'\) return copyConversation\(\)/)
   assert.match(view, /onDetails=\{\(\) => setSlashDialog\('status'\)\}/)

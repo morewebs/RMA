@@ -1,25 +1,25 @@
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  ArrowClockwise, ArrowSquareOut, ArrowUUpLeft, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
-  PencilSimple, Trash, UserCircle,
-} from '@phosphor-icons/react'
+import { DotsThree, FolderSimple, GitBranch, PencilSimple, UserCircle } from '@phosphor-icons/react'
+import { chatMenuItems } from './ChatMenu.jsx'
 import ChatTitle from './ChatTitle.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import RuleLink from './RuleLink.jsx'
 import { HarnessMark } from './brand-marks.jsx'
-import { chatRights, menuItems, metaItems, notices } from './chat-header.js'
+import { requestApp } from './app-requests.js'
+import { chatRights, metaItems, notices } from './chat-header.js'
+import { hostChatMenu } from './chat-menu-host.js'
+import { aroundMenu } from './chat-menu.js'
 import { canCopyChat } from './chat-markdown.js'
+import { useKeyLabel } from './keyboard.jsx'
 import { PaneSlotContext } from './pane-chrome.js'
 import { isMobile } from './platform.js'
 import { usePrivacyMode } from './privacy.js'
 import { chatTitle } from './shape.js'
+import { useConsole } from './state/console.jsx'
+import { useDeleteChat } from './useDeleteChat.jsx'
+import { useMoveChat } from './useMoveChat.jsx'
 import './chathead.css'
-
-const MENU_ICONS = {
-  popout: ArrowSquareOut, rename: PencilSimple, copy: Copy, 'copy-clean': Copy, details: Info, account: UserCircle,
-  sync: CloudArrowUp, delete: Trash,
-}
 
 function MetaItem({ item, privacy }) {
   const { kind, label, title, state, device } = item
@@ -36,43 +36,86 @@ function MetaItem({ item, privacy }) {
 }
 
 /// The chat's one header row. On its own it is a row above the conversation:
-/// the App's mark, the name (edited in place), where the chat runs, the workers
-/// button and the actions. In a split the pane's bar already says the name, so
+/// the App's mark, the name (edited in place), where the chat runs, the
+/// `tools` and the actions. In a split the pane's bar already says the name, so
 /// the rest goes into that bar and only notices stay here. A phone keeps the
-/// name and the details on two rows (`stacked`).
+/// name and the details on two rows (`stacked`). A separate window and Bots
+/// have a bar of their own (`noticesOnly`): the tools go into its slot.
+///
+/// The chat's menu lives here and nowhere else; the rest of the app opens it
+/// through chat-menu-host.js. `ofBot` leaves out what Bots decides for a chat.
 export default function ChatHeader({
   chat, app, device, gitPlace, account = null, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onRetitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
-  onSync, onDelete, onMakeMachine, error, onClearError,
-  onRevert = null,
-  onPopOut = null, noticesOnly = false, actionBridgeRef = null,
-  team = null, teamSlot = null, stacked = false,
+  onSync, onControl, onMakeMachine, error, onClearError,
+  onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
+  tools = null, toolsSlot = null, stacked = false,
 }) {
   const paneSlot = useContext(PaneSlotContext)
   const privacy = usePrivacyMode()
-  const [anchor, setAnchor] = useState(null)
+  // Where the menu is open: { anchor } or { x, y }, and the opener's own rows.
+  const [menuAt, setMenuAt] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [pendingNotice, setPendingNotice] = useState(null)
+  const { archived, setChatArchived } = useConsole()
+  const move = useMoveChat()
+  const deletion = useDeleteChat()
+  const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
   const rights = chatRights(chat, {
-    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut,
+    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut, ofBot,
   })
   const ask = (kind) => {
     onClearError()
     setConfirmation(kind)
   }
-  if (actionBridgeRef) {
-    actionBridgeRef.current = {
-      askSync: () => ask('sync'),
-      askDelete: () => ask('delete'),
-    }
-  }
+  const isArchived = Boolean(archived?.has(chat.id))
+  const archive = () => onControl(async () => {
+    const done = await setChatArchived(chat.id, !isArchived)
+    if (done !== false && !isArchived) requestApp('leave-chat', { chatId: chat.id })
+  })
+  const copyTitle = () => onControl(async () => {
+    if (!navigator.clipboard?.writeText) throw new Error('Could not copy: this window has no clipboard.')
+    await navigator.clipboard.writeText(title)
+  })
+  const movable = { id: chat.id, title, workspace: chat.workspace ?? null, executor: chat.executor ?? null }
   const actions = {
-    popout: onPopOut, rename: onRename, copy: onCopy, 'copy-clean': onCopyClean, details: onDetails, account: onAccount,
-    sync: () => ask('sync'), delete: () => ask('delete'),
+    popout: rights.popout && { onSelect: onPopOut },
+    rename: rights.rename && { onSelect: onRename },
+    move: rights.move && move.menuItem(movable),
+    refresh: onRefresh && { label: refreshing ? 'Refreshing chat…' : 'Refresh chat', disabled: !canRefresh || refreshing, onSelect: onRefresh },
+    revert: onRevert && { onSelect: onRevert },
+    'copy-clean': { disabled: !canCopyChat(chat, { conversationOnly: true }), onSelect: onCopyClean },
+    copy: { disabled: !canCopyChat(chat), onSelect: onCopy },
+    'copy-title': { onSelect: copyTitle },
+    details: { onSelect: onDetails },
+    account: rights.account && { label: accountDisconnected ? 'Reconnect App account' : 'Manage App account', onSelect: onAccount },
+    sync: rights.sync && { onSelect: () => ask('sync') },
+    archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
+    delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
   }
-  const noticeActions = { machine: onMakeMachine, sync: onSync, delete: onDelete }
+  const closeMenu = () => {
+    setMenuAt(null)
+    menuAt?.onClose?.()
+  }
+  const openMenu = (at) => {
+    const pressedAgain = at.anchor && at.anchor === menuAt?.anchor
+    if (menuAt) closeMenu()
+    if (pressedAgain) return
+    // A chat on another machine moves among that machine's projects: they are
+    // asked for now, so the list has them by the time it opens.
+    if (rights.move) move.prepare(movable)
+    setMenuAt(at)
+  }
+  const host = useRef(null)
+  host.current = { open: openMenu, actions: () => actions }
+  useEffect(() => hostChatMenu(chat.id, {
+    open: (at) => host.current.open(at),
+    actions: () => host.current.actions(),
+  }), [chat.id])
+
+  const noticeActions = { machine: onMakeMachine, sync: onSync }
   const runNotice = async (kind) => {
     if (pendingNotice) return
     setPendingNotice(kind)
@@ -102,17 +145,28 @@ export default function ChatHeader({
       ) : action && (
         <div className="ch-notice-actions">
           <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => ask(null)}>{cancel}</button>
-          <button type="button" className={`ch-action${kind === 'delete' ? ' ch-danger' : ''}`}
+          <button type="button" className="ch-action"
             disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>{action}</button>
         </div>
       )}
     </div>
   ))
 
+  const overlays = <>
+    {menuAt && (
+      <ContextMenu x={menuAt.x} y={menuAt.y} anchor={menuAt.anchor} anchorAlign={menuAt.anchorAlign} label={menuAt.label ?? 'Chat actions'}
+        compact={!isMobile} onClose={closeMenu}
+        items={aroundMenu(menuAt.before ?? [], chatMenuItems(actions), menuAt.after)} />
+    )}
+    {move.modal}
+    {deletion.modal}
+  </>
+
   if (noticesOnly) {
     return <>
-      {teamSlot && createPortal(team, teamSlot)}
+      {toolsSlot && createPortal(tools, toolsSlot)}
       {activeNotices.length > 0 && <div className="ch ch--notices-only">{noticeRows}</div>}
+      {overlays}
     </>
   }
 
@@ -130,47 +184,20 @@ export default function ChatHeader({
 
   const actionButtons = (
     <div className="ch-actions">
-      {team}
+      {tools}
       <button type="button" className="ch-action ch-more" aria-label="Chat actions" title="Chat actions"
-        aria-haspopup="menu" aria-expanded={Boolean(anchor)}
-        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+        aria-haspopup="menu" aria-expanded={Boolean(menuAt?.anchor)}
+        onClick={(event) => openMenu({ anchor: event.currentTarget })}>
         <DotsThree size={20} weight="bold" aria-hidden="true" />
       </button>
     </div>
-  )
-  const menu = anchor && (
-    <ContextMenu anchor={anchor} label="Chat actions" compact={!isMobile} onClose={() => setAnchor(null)}
-      items={[
-        ...(onRefresh ? [{
-          label: refreshing ? 'Refreshing chat…' : 'Refresh chat',
-          icon: <ArrowClockwise size={isMobile ? 16 : 14} aria-hidden="true" />,
-          disabled: !canRefresh || refreshing,
-          onSelect: onRefresh,
-        }] : []),
-        ...(onRevert ? [{
-          label: 'Revert turn',
-          icon: <ArrowUUpLeft size={isMobile ? 16 : 14} aria-hidden="true" />,
-          onSelect: onRevert,
-        }] : []),
-        ...(onRefresh || onRevert ? [{ divider: true }] : []),
-        ...menuItems(rights, {
-          copyable: canCopyChat(chat),
-          cleanCopyable: canCopyChat(chat, { conversationOnly: true }),
-          accountDisconnected,
-        }).map((item) => {
-          if (item.divider) return item
-          const Icon = MENU_ICONS[item.id]
-          return { ...item, icon: <Icon size={14} aria-hidden="true" />, onSelect: actions[item.id] }
-        }),
-      ]}
-    />
   )
 
   if (inPane) {
     return <>
       {paneSlot && createPortal(<>{meta}{actionButtons}</>, paneSlot)}
       {activeNotices.length > 0 && <div className="ch ch--notices-only">{noticeRows}</div>}
-      {menu}
+      {overlays}
     </>
   }
 
@@ -189,7 +216,7 @@ export default function ChatHeader({
       {meta}
       {actionButtons}
       {noticeRows}
-      {menu}
+      {overlays}
     </header>
   )
 }

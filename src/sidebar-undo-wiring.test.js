@@ -21,7 +21,7 @@ test('both ways into Archive offer the way back', () => {
   assert.match(side, /className="chat-more"/, 'the row carries its actions button')
   assert.match(side, /openChatMenu\(row, e\.currentTarget\)/, 'and that button opens the row menu')
   assert.match(side, /items: menuItems\(row, \{ x: rect\.left, y: rect\.bottom \}\)/, 'at its anchor')
-  assert.match(side, /label: 'Archive'[^\n]*archive\(row\.id\)/, 'the row menu')
+  assert.match(side, /archive: !paired && \{ onSelect: \(\) => archive\(row\.id\) \}/, 'the row menu')
   assert.match(side, /setUndo\(row \? \{ id: row\.id, title: row\.title \} : null\)/)
 })
 

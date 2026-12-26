@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatRights, folderName, menuItems, metaItems, notices, statusLine } from './chat-header.js'
+import { chatRights, folderName, metaItems, notices, statusLine } from './chat-header.js'
 
 test('folder labels work for both path styles and keep roots meaningful', () => {
   assert.equal(folderName('C:\\dev\\OpenRemote\\'), 'OpenRemote')
@@ -30,30 +30,31 @@ test('meta names an added account last, and leaves the existing sign-in out', ()
   assert.deepEqual(kinds({ account: 'Work' }), ['folder', 'app', 'status', 'account'])
 })
 
-test('menu keeps existing rights without empty separators', () => {
-  const rights = (chat, options) => chatRights(chat, { access: 'here', cloudReady: true, canRename: true, ...options })
-  const ids = (rights, options) => menuItems(rights, options).map((item) => item.id ?? '|')
-  assert.deepEqual(ids(rights({ status: 'running' }), { copyable: true }),
-    ['rename', 'copy', 'details', '|', 'sync'])
-  assert.deepEqual(ids(rights({ status: 'running', executor: 'elsewhere' }, { access: 'offline' })),
-    ['rename', 'copy', 'details', '|', 'delete'])
-  assert.deepEqual(ids(rights({ status: 'idle' }, { cloudReady: false })),
-    ['rename', 'copy', 'details'])
-  assert.deepEqual(ids(rights({ status: 'idle' }, { web: true, canRename: false })), ['copy', 'details'])
-  assert.equal(menuItems(rights({ status: 'idle', appAccountId: 'a' }, { canManageAccount: true }), {
-    accountDisconnected: true,
-  }).find(({ id }) => id === 'account').label, 'Reconnect App account')
+test('a chat can be filed away where it is RMA\'s own to file', () => {
+  const can = (chat, options) => {
+    const { rename, move, archive, delete: remove, sync } = chatRights(chat, { access: 'here', cloudReady: true, canRename: true, ...options })
+    return Object.entries({ rename, move, archive, remove, sync }).filter(([, yes]) => yes).map(([name]) => name)
+  }
+  assert.deepEqual(can({ id: 'a' }), ['rename', 'move', 'archive', 'remove', 'sync'])
+  assert.deepEqual(can({ id: 'a', executor: 'elsewhere' }, { access: 'offline' }), ['rename', 'move', 'archive', 'remove'])
+  assert.deepEqual(can({ id: 'a' }, { cloudReady: false }), ['rename', 'move', 'archive', 'remove'])
+  assert.deepEqual(can({ id: 'a' }, { web: true, paired: true, canRename: false }), [])
+  // Bots starts a fresh conversation instead of filing the old one away.
+  assert.deepEqual(can({ id: 'a' }, { ofBot: true, canRename: false }), [])
+  // The App keeps this one: RMA can only hide it here.
+  assert.deepEqual(can({ id: `native-${'0'.repeat(32)}` }, { cloudReady: false, canRename: false }), ['archive'])
 })
 
 test('notices keep failed operations visible next to the confirmation', () => {
   const rights = chatRights({ executor: 'another' }, { access: 'not-machine' })
   const rows = notices({ status: 'failed', lastError: 'Stopped unexpectedly' }, rights, {
-    confirmation: 'delete', error: 'Try again',
+    error: 'Try again',
   })
-  assert.deepEqual(rows.map(({ kind }) => kind), ['error', 'failure', 'machine', 'delete'])
+  assert.deepEqual(rows.map(({ kind }) => kind), ['error', 'failure', 'machine'])
   assert.equal(rows[0].text, 'Try again')
-  assert.equal(rows.at(-1).action, 'Delete everywhere')
-  assert.deepEqual(notices({}, chatRights({}, { web: true }), { confirmation: 'delete' }), [])
+  const local = chatRights({}, { access: 'here', cloudReady: true })
+  assert.equal(notices({}, local, { confirmation: 'sync', error: 'Try again' }).at(-1).action, 'Sync')
+  assert.deepEqual(notices({}, chatRights({}, { web: true }), { confirmation: 'sync' }), [])
 })
 
 test('a failed chat reports the stop without painting the terminal log across the header', () => {

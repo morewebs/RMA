@@ -1,3 +1,4 @@
+import { isNativeChatId } from './state/native-chats.js'
 import { displayWord } from './status-words.js'
 
 export const STATUS_LABEL = {
@@ -32,35 +33,22 @@ export function metaItems(chat, { app, device = null, gitPlace = null, account =
   ].filter(Boolean)
 }
 
-export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount, canPopOut = false } = {}) {
+export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount, canPopOut = false, ofBot = false } = {}) {
   const reachable = access === 'here' || access === 'remote'
+  // A bot's conversation is the bot's: Bots starts a fresh one instead of
+  // filing it away. A chat another App keeps can be hidden here, and no more.
+  const kept = !paired && !ofBot
+  const own = kept && !isNativeChatId(chat.id)
   return {
     popout: Boolean(canPopOut),
     rename: Boolean(canRename),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
-    sync: !web && !chat.executor && Boolean(cloudReady),
-    // Only synced chats have a delete operation; private chats can be archived.
-    delete: !paired && Boolean(chat.executor),
+    sync: !web && !ofBot && !chat.executor && Boolean(cloudReady),
+    move: own,
+    archive: kept,
+    delete: own,
     machine: !paired && access === 'not-machine',
   }
-}
-
-export function menuItems(rights, { copyable, cleanCopyable, accountDisconnected } = {}) {
-  const groups = [
-    [
-      rights.popout && { id: 'popout', label: 'Open in new window' },
-      rights.rename && { id: 'rename', label: 'Rename' },
-      cleanCopyable !== undefined && { id: 'copy-clean', label: 'Copy conversation', disabled: !cleanCopyable },
-      { id: 'copy', label: 'Copy with tool output', disabled: !copyable },
-      { id: 'details', label: 'Details' },
-      rights.account && { id: 'account', label: accountDisconnected ? 'Reconnect App account' : 'Manage App account' },
-    ],
-    [
-      rights.sync && { id: 'sync', label: 'Sync to Cloud' },
-      rights.delete && { id: 'delete', label: 'Delete chat', danger: true },
-    ],
-  ].map((group) => group.filter(Boolean)).filter((group) => group.length)
-  return groups.flatMap((group, i) => i ? [{ divider: true }, ...group] : group)
 }
 
 export function notices(chat, rights, { confirmation, error } = {}) {
@@ -72,9 +60,6 @@ export function notices(chat, rights, { confirmation, error } = {}) {
     rights.machine && { kind: 'machine', text: 'This device is not set up to run chats for your other devices.' },
     confirmation === 'sync' && rights.sync && {
       kind: 'sync', text: 'Copy this chat, tool output included, to your other devices?', action: 'Sync', cancel: 'Cancel',
-    },
-    confirmation === 'delete' && rights.delete && {
-      kind: 'delete', text: 'Delete this chat on all your devices?', action: 'Delete everywhere', cancel: 'Keep chat',
     },
   ].filter(Boolean)
 }

@@ -493,7 +493,6 @@ export default function BotsView({
           canStartFresh={exists && isTalk} onStartFresh={startFresh}
           pinned={bot ? isPinned(bot) : false} paused={Boolean(bot?.config.paused)}
           onPin={bot ? () => togglePin(key) : null} onPause={bot ? () => togglePause(key) : null}
-          onChanges={shownId ? () => openChanges(shownId) : null}
           panel={renderPanel} panelOpen={Boolean(panel)} onPanel={showPanel}
           banner={banner} onDismissBanner={() => { setLoadError(null); setStorageWarning(false) }} />
       ) : !phone && known && loadError ? page('Bots', (

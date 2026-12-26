@@ -46,9 +46,13 @@ test('the sidebar picker and a drop on a project both go through the confirm', (
 })
 
 test('a pane\'s right-click menu moves its chat through a submenu', () => {
-  assert.match(app, /chatMove\.menuItem\(\{ id: v, title, workspace: chat\.workspace \?\? null, executor: chat\.executor \?\? null \}\)/)
-  assert.match(app, /chatMove\.prepare\(/)
-  assert.match(app, /\{chatMove\.modal\}/)
+  // The pane opens the chat's own menu, which is where the submenu is.
+  assert.match(app, /openChatMenu\(shown, /)
+  const header = read('ChatHeader.jsx')
+  assert.match(header, /const movable = \{ id: chat\.id, title, workspace: chat\.workspace \?\? null, executor: chat\.executor \?\? null \}/)
+  assert.match(header, /move: rights\.move && move\.menuItem\(movable\)/)
+  assert.match(header, /if \(rights\.move\) move\.prepare\(movable\)/)
+  assert.match(header, /\{move\.modal\}/)
   assert.match(hook, /return \{ label: 'Move to project', icon: <Folders size=\{14\} \/>, submenu \}/)
 })
 

@@ -4,11 +4,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowClockwise, ArrowCounterClockwise, CaretLeft, Copy, DotsThree, FileText, Info, ListDashes, Pause, Play, PushPin, PushPinSlash,
+  ArrowCounterClockwise, CaretLeft, DotsThree, FileText, Pause, Play, PushPin, PushPinSlash,
 } from '@phosphor-icons/react'
 import ChatView from './ChatView.jsx'
 import BotStart from './BotStart.jsx'
 import ContextMenu from './ContextMenu.jsx'
+import { openChatMenu } from './chat-menu-host.js'
+import { aroundMenu } from './chat-menu.js'
 import { ChatSkeleton } from './web/ConsoleSkeleton.jsx'
 import { STATUS_WORDS } from './bot-chats.js'
 import { ConsoleContext } from './state/console.jsx'
@@ -22,12 +24,12 @@ function InShell({ shell, children }) {
 export default function BotConversation({
   name, face, status = null, chat = null, loading = false, aside = null, deleted = false, waiting = null, cards = null,
   start = null, onRun = null, shell = null, chatProps = null, phone = false, onBack, onReturn,
-  canStartFresh = false, onStartFresh, pinned, paused, onPin = null, onPause = null, onChanges,
+  canStartFresh = false, onStartFresh, pinned, paused, onPin = null, onPause = null,
   panel, panelOpen, onPanel, banner = null, onDismissBanner,
 }) {
   const [menu, setMenu] = useState(null)
   const [asking, setAsking] = useState(false)
-  const [teamSlot, setTeamSlot] = useState(null)
+  const [toolsSlot, setToolsSlot] = useState(null)
   const bridge = useRef(null)
   const root = useRef(null)
   const nameButton = useRef(null)
@@ -60,22 +62,21 @@ export default function BotConversation({
     onStartFresh()
   }
 
-  const items = () => {
-    const view = chat ? bridge.current : null
-    return [
-      ...(canStartFresh ? [{ label: 'Start fresh', icon: <ArrowCounterClockwise size={14} />, onSelect: () => setAsking(true) }, { divider: true }] : []),
+  // The bot's own rows, around the menu of the chat it is in.
+  const botRows = () => ({
+    before: [
+      ...(canStartFresh ? [{ label: 'Start fresh', icon: <ArrowCounterClockwise size={14} />, onSelect: () => setAsking(true) }] : []),
       ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', icon: pinned ? <PushPinSlash size={14} /> : <PushPin size={14} />, onSelect: onPin }] : []),
       ...(onPause ? [{ label: paused ? 'Resume' : 'Pause', icon: paused ? <Play size={14} /> : <Pause size={14} />, onSelect: onPause }] : []),
-      ...(view ? [
-        ...(onPin || onPause ? [{ divider: true }] : []),
-        ...(view.toggleCanvas ? [{ label: 'Canvas', icon: <FileText size={14} />, onSelect: view.toggleCanvas }] : []),
-        ...(onChanges ? [{ label: 'Changes', icon: <ListDashes size={14} />, onSelect: onChanges }] : []),
-        { label: 'Copy conversation', icon: <Copy size={14} />, disabled: !view.cleanCopyable, onSelect: () => view.copyClean() },
-        { label: 'Refresh', icon: <ArrowClockwise size={14} />, disabled: !view.refresh, onSelect: () => view.refresh?.() },
-        { label: 'Details', icon: <Info size={14} />, onSelect: () => view.openDetails() },
-      ] : []),
-      ...(!deleted ? [{ divider: true }, { label: `About ${name}`, icon: <span className="bp-menu-face">{face}</span>, onSelect: () => onPanel(true) }] : []),
-    ]
+      ...(chat && bridge.current?.toggleCanvas ? [{ label: 'Canvas', icon: <FileText size={14} />, onSelect: () => bridge.current.toggleCanvas() }] : []),
+    ],
+    after: deleted ? [] : [{ label: `About ${name}`, icon: <span className="bp-menu-face">{face}</span>, onSelect: () => onPanel(true) }],
+  })
+  const openMenu = (anchor) => {
+    const closed = () => setMenu(null)
+    const opening = !menu
+    if (chat && openChatMenu(chat.id, { anchor, label: name, ...botRows(), onClose: closed })) setMenu(opening ? { anchor, chat: true } : null)
+    else setMenu(opening ? { anchor } : null)
   }
 
   return (
@@ -97,10 +98,10 @@ export default function BotConversation({
           {aside
             ? <span className="bp-head-aside pv">{aside}</span>
             : <span className={`bp-head-status${status ? ` is-${status}` : ''}`} role="status">{status && status !== 'unread' ? STATUS_WORDS[status] : ''}</span>}
-          <span className="bp-head-team" ref={setTeamSlot} />
+          <span className="bp-head-team" ref={setToolsSlot} />
           {aside && !deleted && <button type="button" className="bp-link" onClick={onReturn}>Back to the conversation</button>}
           <button type="button" className="bp-icon" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={Boolean(menu)}
-            onClick={(event) => setMenu(menu ? null : event.currentTarget)}><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
+            onClick={(event) => openMenu(event.currentTarget)}><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
           <div className={`bp-fresh${asking ? ' is-open' : ''}`} inert={!asking} role="group" aria-label="Start fresh">
             <p>Start a new conversation? {name} keeps its memory.</p>
             <button type="button" className="bt-btn bt-btn--sm" onClick={() => setAsking(false)}>Cancel</button>
@@ -113,7 +114,7 @@ export default function BotConversation({
         <div className="bp-stage">
           {chat ? (
             <InShell shell={shell}>
-              <ChatView key={chat.id} chat={chat} {...chatProps} teamSlot={teamSlot} popoutActionsRef={bridge}
+              <ChatView key={chat.id} chat={chat} {...chatProps} toolsSlot={toolsSlot} popoutActionsRef={bridge}
                 bot={{ name, deleted, waiting, cards, onRun, onStartFresh: () => setAsking(true) }} />
             </InShell>
           ) : loading ? <ChatSkeleton /> : start && <BotStart {...start} cards={cards} />}
@@ -123,7 +124,7 @@ export default function BotConversation({
       <aside className="bp-panel" inert={!panelOpen} aria-label={`About ${name}`}>
         <div>{panel(closePanel, { onCanvas: chat && !phone ? () => bridge.current?.toggleCanvas?.() : null })}</div>
       </aside>
-      {menu && <ContextMenu anchor={menu} label={name} onClose={() => setMenu(null)} items={items()} />}
+      {menu && !menu.chat && <ContextMenu anchor={menu.anchor} label={name} onClose={() => setMenu(null)} items={aroundMenu(botRows().before, [], botRows().after)} />}
     </section>
   )
 }

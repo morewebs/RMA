@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import { X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import MotionFold from './MotionFold.jsx'
 import { descendantsOf, isAlive } from './team.js'
-import { teardownLine } from './team-teardown.js'
+import { namedWorkers, teardownLine } from './team-teardown.js'
 import './devices.css'
 import './panels.css'
 import './contextmenu.css'
@@ -49,6 +49,8 @@ function Asking({ ask }) {
   const title = chats[ask.id]?.title ?? sessions.find((s) => s.id === ask.id)?.title ?? 'This chat'
   const workers = `${team.length} worker${team.length === 1 ? '' : 's'}`
   const archive = ask.action === 'archive'
+  const { names, more } = namedWorkers(team)
+  const synced = Boolean(sessions.find((s) => s.id === ask.id)?.executor)
   const failures = ask.failures ?? []
 
   return (
@@ -74,11 +76,23 @@ function Asking({ ask }) {
         </div>
         <p className="dv-modal-hint">
           <strong className="pv">{title}</strong> has {workers}
-          {running > 0 ? `, ${running} still running` : ''}.{' '}
+          {running > 0 ? `, ${running} still running` : ''}:{' '}
+          {names.map((name, i) => (
+            <Fragment key={i}>{i > 0 && (more === 0 && i === names.length - 1 ? ' and ' : ', ')}<span className="pv">{name}</span></Fragment>
+          ))}
+          {more > 0 ? ` and ${more} more` : ''}.{' '}
           {archive
             ? 'Its workers are other chats this chat started. Archiving hides a chat on this computer; it keeps running.'
             : 'Its workers are other chats this chat started. They keep running unless you delete them too.'}
         </p>
+        {!archive && (
+          <p className="dv-modal-hint">
+            {synced
+              ? 'A deleted chat goes from every device it is synced to.'
+              : "Only RMA's copy of a deleted chat goes."}{' '}
+            The Apps&apos; own history and your project&apos;s files stay. This can&apos;t be undone.
+          </p>
+        )}
         <MotionFold open={working || done}>
           {(working || done) && (
             <div className="ctx-modal-status" role="status">

@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import DeleteChatModal from '../DeleteChatModal.jsx'
 import { harnessName } from '../harness-names.js'
 import { isMobile } from '../platform.js'
 import { chatLabel } from '../bot-names.js'
 import { useConsole } from '../state/console.jsx'
+import { useDeleteChat } from '../useDeleteChat.jsx'
 import Page from './Page.jsx'
 import { usePageReport, useShell } from './shell.js'
 
 export default function Archived({ rows, onOpenChat }) {
   const { web } = useShell()
-  const { chats, setChatArchived, deleteChat } = useConsole()
-  const [deleting, setDeleting] = useState(null)
+  const { chats, setChatArchived } = useConsole()
+  const deletion = useDeleteChat()
   // A profile that refuses storage leaves the archived flag where it was.
   const [archiveRefused, setArchiveRefused] = useState(false)
-  usePageReport('archived', { busy: Boolean(deleting) })
+  usePageReport('archived', { busy: Boolean(deletion.modal) })
   return (
     <>
       <Page
@@ -55,13 +55,13 @@ export default function Archived({ rows, onOpenChat }) {
                     Restore
                   </button>
                 )}
-                {s.executor && (
+                {!s.nativeArchived && (
                   <button
                     type="button"
                     className="pn-btn pn-btn--danger"
                     data-stg="archived-delete-action"
-                    title="Delete this chat here; other devices delete their copy when they next sync."
-                    onClick={() => setDeleting(s)}
+                    title={s.executor ? 'Delete this chat here; other devices delete their copy when they next sync.' : undefined}
+                    onClick={() => deletion.ask({ ...s, title: chatLabel(s, chats[s.id]) })}
                   >
                     Delete
                   </button>
@@ -71,13 +71,7 @@ export default function Archived({ rows, onOpenChat }) {
           )}
         </div>
       </Page>
-      {deleting && (
-        <DeleteChatModal
-          title={chats[deleting.id]?.title ?? deleting.title ?? 'This chat'}
-          onClose={() => setDeleting(null)}
-          onDelete={() => deleteChat(deleting.id)}
-        />
-      )}
+      {deletion.modal}
     </>
   )
 }

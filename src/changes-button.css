@@ -1,0 +1,38 @@
+.chg-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+}
+
+.chg-open:hover,
+.chg-open[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chg-open:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* Two figures' room, held while there is no count. */
+.chg-open-count {
+  min-width: 2ch;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-mobile .chg-open {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}

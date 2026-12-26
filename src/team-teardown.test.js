@@ -12,6 +12,7 @@ import {
   archivePlan,
   archiveTeam,
   deleteTeam,
+  namedWorkers,
   settledAsk,
   teardownFailure,
   teardownLine,
@@ -264,6 +265,14 @@ for (const [file, label] of [
     assert.doesNotMatch(console, /for \(const \{ session \} of \[\.\.\.team\]\.reverse\(\)\)/)
   })
 }
+
+test('the question names the workers, and counts only a long tail', () => {
+  const team = (n) => Array.from({ length: n }, (_, i) => ({ session: { id: `w${i}`, title: `Worker ${i}` } }))
+  assert.deepEqual(namedWorkers(team(2)), { names: ['Worker 0', 'Worker 1'], more: 0 })
+  assert.equal(namedWorkers(team(7)).names.length, 7, 'a last one takes no more room than its count')
+  assert.deepEqual([namedWorkers(team(9)).names.length, namedWorkers(team(9)).more], [6, 3])
+  assert.match(source('LeadWorkersModal.jsx'), /names\.map\(\(name, i\) =>/)
+})
 
 test('the question shows the work and what did not go in its own slot, and cannot be closed while it works', () => {
   const modal = source('LeadWorkersModal.jsx')

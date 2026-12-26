@@ -1046,11 +1046,11 @@ export function WebConsoleProvider({
       }
       const asking = descendantsOf(sessionsRef.current, id)
       const choice = asking.length > 0 ? await askTeam(id, 'delete') : 'alone'
-      if (choice == null) return
+      if (choice == null) return false
       if (choice !== 'delete') {
         await apiForChat(id).deleteSession(id)
         forget(new Set([id]))
-        return
+        return true
       }
       let result
       try {
@@ -1062,12 +1062,15 @@ export function WebConsoleProvider({
         })
       } catch (err) {
         settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
-        throw err
+        return false
       }
-      const { gone, failures, leadError } = result
+      // The question names what stayed, the chat itself included.
+      const { gone, leadError } = result
+      const named = !leadError || result.failures.some((one) => one.id === id)
+      const failures = named ? result.failures : [...result.failures, ...teardownFailure(id, sessionsRef.current, leadError)]
       forget(gone)
       settleTeamAsk(id, failures)
-      if (leadError) throw leadError
+      return gone.has(id)
     },
     [pairedMachine, askTeam, apiForChat, chatPages, executorOf, applyArchived, settleTeamAsk, stopTree],
   )

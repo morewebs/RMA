@@ -2,8 +2,7 @@
 // the parts a reader cannot see from the pure rules - that the dialog is a
 // member of the one modal family, that it takes its numbers from changes.js
 // and its caps from the transcript's own budget, that its styles live in the
-// sheet the main canvas already loads, and that the shell mounts it with a
-// chat and nothing else.
+// sheet the main canvas already loads, and that the chat's own view mounts it.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -23,14 +22,14 @@ test('the review is a member of the modal family, with the family ways out', () 
   // Backdrop click, the X, Esc and the phone's back: the family's four.
   assert.match(modal, /e\.target === e\.currentTarget/)
   assert.match(modal, /onClick=\{close\}/)
-  assert.match(modal, /useDialog\(panelRef, close, \{ open \}\)/)
+  assert.match(modal, /useDialog\(panelRef, close, \{ open: open && !dock \}\)/)
   assert.match(modal, /useBack\(open, close\)/)
 })
 
 test('it takes the numbers from the fold and the caps from the transcript budget', () => {
   const modal = source('ChangesModal.jsx')
   assert.match(modal, /import \{ fileChanges \} from '\.\/changes\.js'/)
-  assert.match(modal, /fileChanges\(chat\?\.timeline\)/)
+  assert.match(modal, /const timeline = shown \? chat\?\.timeline : null/)
   // The transcript caps its diffs at the same bound; a second number here
   // would be one more place to keep in step.
   assert.match(modal, /import \{ MAX_RENDER_ROWS, capRows \} from '\.\/render-budget\.js'/)
@@ -50,16 +49,32 @@ test('it says what it is not, and says which kind of nothing', () => {
   assert.match(modal, /transcript is not in this window/)
 })
 
-test('the shell can mount it with a chat and nothing else', () => {
+test('each chat view has its own, and a request reaches only the chat it names', () => {
   const modal = source('ChangesModal.jsx')
-  assert.match(modal, /export default function ChangesModal\(\{ chat \}\)/)
-  assert.match(modal, /if \(!open \|\| !chat\) return null/)
-  // Anything can ask it to open; App does not pass an open flag down. A
-  // request for another chat is dropped, so one modal per pane later cannot
-  // open the wrong review.
-  assert.match(modal, /export function openChanges\(chatId = null, side = 'chat'\)/)
-  assert.match(modal, /if \(chatId && chat\?\.id !== chatId\) return/)
+  assert.match(modal, /export default function ChangesModal\(\{ chat, open, onOpen, dock = false \}\)/)
+  assert.match(modal, /export function openChanges\(chatId, side = 'chat'\)/)
+  assert.match(modal, /if \(chat\?\.id !== chatId\) return/)
   assert.match(modal, /listeners\.add\(ask\)/)
+  const view = source('ChatView.jsx')
+  assert.match(view, /<ChangesModal chat=\{chat\} open=\{changesOpen\} onOpen=\{setChangesOpen\} dock=\{changesDock\} \/>/)
+  for (const shell of ['App.jsx', 'web/WebShell.jsx', 'ChatWindowShell.jsx']) {
+    assert.doesNotMatch(source(shell), /<ChangesModal/, `${shell} would open a second one`)
+  }
+})
+
+test('the header opens it, with a count that has its room before it is there', () => {
+  const view = source('ChatView.jsx')
+  assert.match(view, /\{chat\.workspace && !paired && <ChangesButton chat=\{chat\} open=\{changesOpen\}/)
+  assert.match(source('ChangesButton.jsx'), /changedFileCount\(chat\.timeline\)/)
+  assert.match(source('changes-button.css'), /\.chg-open-count \{\s*min-width: 2ch;/)
+})
+
+test('beside the chat it is a panel, not a dialog, and eases its width', () => {
+  const modal = source('ChangesModal.jsx')
+  assert.match(modal, /<aside\s+ref=\{panelRef\}\s+className=\{`chg-dock/)
+  assert.match(modal, /inert=\{!open\}/)
+  const css = source('changes.css')
+  assert.match(css, /html:not\(\[data-reduce-motion\]\) \.chg-dock \{\s*transition: width/)
 })
 
 test('its styles are its own sheet, and add no colour or shadow', () => {

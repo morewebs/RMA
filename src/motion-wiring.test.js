@@ -46,7 +46,7 @@ test('the compact Settings back shortcut defers to an open anchored picker', () 
     ['Startup', /busy: menus\.anyOpen/],
     ['Browser', /busy: menus\.anyOpen/],
     ['Keyboard', /busy: Boolean\(capturing\)/],
-    ['Archived', /busy: Boolean\(deleting\)/],
+    ['Archived', /busy: Boolean\(deletion\.modal\)/],
     ['About', /busy: about/],
   ]) assert.match(read(`./settings-pages/${name}.jsx`), busy, name)
 })

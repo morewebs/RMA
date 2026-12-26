@@ -5,7 +5,7 @@
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from '@phosphor-icons/react'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
@@ -27,12 +27,12 @@ import { voiceWindow } from '../models/voice.js'
 import CloudNotices from '../CloudNotices.jsx'
 import SplitArea from '../SplitArea.jsx'
 import ContextMenu from '../ContextMenu.jsx'
-import { useMoveChat } from '../useMoveChat.jsx'
+import { openChatMenu } from '../chat-menu-host.js'
+import { aroundMenu } from '../chat-menu.js'
 import { textFieldOf, textMenuItems } from '../text-menu.js'
 import { keepsNativeTextMenu } from '../touch.js'
 import CommandPalette from '../CommandPalette.jsx'
 import ShortcutSheet from '../ShortcutSheet.jsx'
-import ChangesModal from '../ChangesModal.jsx'
 import RaceModal from '../RaceModal.jsx'
 import AddMachineModal from '../AddMachineModal.jsx'
 import MachinePaths from '../MachinePaths.jsx'
@@ -416,7 +416,6 @@ function Shell({
   }, [chats, sessions, renamed])
 
   const kb = useKeyboard()
-  const chatMove = useMoveChat()
   const searchWorkspace = useSearchWorkspace(Boolean(palette) && !paired, api)
 
   const closeLayoutControl = useCallback(() => setLayoutControl(null), [])
@@ -759,11 +758,19 @@ function Shell({
     if (next.primaryView !== view) go(next.primaryView)
   }
 
-  const archiveFrom = (leaf, id) => {
-    Promise.resolve(setChatArchived(id, true)).then((done) => {
-      if (done === false) return
+  // An archived or deleted chat leaves every pane that shows it.
+  const leaveChat = (id) => {
+    for (const leaf of leaves(layout.root)) {
+      if ((leaf.view ?? view) !== id) continue
       if (leaf.view === null) go('new')
       else setLayout((l) => setLeafView(l, leaf.id, 'new'))
+    }
+  }
+
+  // A lead with workers asks first, and "never mind" leaves it where it is.
+  const archiveChat = (id) => {
+    Promise.resolve(setChatArchived(id, true)).then((done) => {
+      if (done !== false) leaveChat(id)
     })
   }
 
@@ -775,46 +782,35 @@ function Shell({
     const leafId = t.closest?.('[data-leaf-id]')?.dataset.leafId ?? layout.focus
     e.preventDefault()
     setLayout((l) => focusLeaf(l, leafId))
+    // An open chat draws its own menu, the same one its "..." opens, with the
+    // pane's rows around it. Any other view has the pane's rows alone.
     const shown = leafById(layout, leafId)?.view ?? view
-    if (isChatView(shown) && chats[shown]) chatMove.prepare({ id: shown, executor: chats[shown].executor ?? null })
-    setPaneMenu({ x: e.clientX, y: e.clientY, leafId })
+    const at = { x: e.clientX, y: e.clientY }
+    if (openChatMenu(shown, { ...at, ...paneRows(leafId) })) setPaneMenu(null)
+    else setPaneMenu({ ...at, leafId })
   }
 
-  const paneMenuItems = (leafId) => {
-    const leaf = leafById(layout, leafId)
-    if (!leaf) return []
-    const v = leaf.view ?? view
+  // What the pane itself offers, before and after the menu of what it shows.
+  const paneRows = (leafId) => {
+    if (!leafById(layout, leafId)) return { before: [], after: [] }
     const full = paneCount(layout) >= MAX_PANES
     const split = (dir, before) => () => splitWorkspace(leafId, dir, before)
     const blocked = (dir, before) => full || !fitsWorkspace(splitLeaf(layout, leafId, dir, 'new', before))
-    const items = [
+    const before = [
       ...(full ? [{ header: `${MAX_PANES} panes is the most` }] : []),
       { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, hint: kb?.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
       { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, hint: kb?.label('split-down'), disabled: blocked('col', false), onSelect: split('col', false) },
       { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
       { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: blocked('col', true), onSelect: split('col', true) },
     ]
-    const title = chats[v]?.title
-    if (isChatView(v) && title) {
-      const itemChat = chats[v]
-      items.push(
-        { divider: true },
-        chatMove.menuItem({ id: v, title, workspace: itemChat.workspace ?? null, executor: itemChat.executor ?? null }),
-        { label: 'Archive chat', icon: <Archive size={14} />, hint: kb?.label('archive'), onSelect: () => archiveFrom(leaf, v) },
-        {
-          label: 'Copy chat title',
-          icon: <Copy size={14} />,
-          onSelect: () => navigator.clipboard?.writeText(title).catch(() => {}),
-        },
-      )
-    }
-    if (paneCount(layout) > 1) {
-      items.push(
-        { divider: true },
-        { label: 'Close pane', icon: <X size={14} />, hint: kb?.label('close-pane'), onSelect: () => closePane(leafId) },
-      )
-    }
-    return items
+    const after = paneCount(layout) > 1
+      ? [{ label: 'Close pane', icon: <X size={14} />, hint: kb?.label('close-pane'), onSelect: () => closePane(leafId) }]
+      : []
+    return { before, after }
+  }
+  const paneMenuItems = (leafId) => {
+    const { before, after } = paneRows(leafId)
+    return aroundMenu(before, [], after)
   }
 
   const startBoardTask = (card) => {
@@ -889,6 +885,7 @@ function Shell({
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
       if (payload.session) ensureChat(payload.session)
@@ -970,7 +967,7 @@ function Shell({
     () => {
       const v = focused?.view ?? view
       if (!focused || !isChatView(v) || !chats[v]) return false
-      archiveFrom(focused, v)
+      archiveChat(v)
     },
     full,
   )
@@ -1403,7 +1400,6 @@ function Shell({
             </div>
           </div>
 
-          {chatMove.modal}
           {paneMenu && (
             <ContextMenu
               x={paneMenu.x}
@@ -1461,9 +1457,6 @@ function Shell({
               onClose={() => setRenaming(null)}
               onRename={(next) => renameTo(renaming.id, next)}
             />
-          )}
-          {!paired && (chats[focusedChatId ?? shownBotChat] ?? chat) && (
-            <ChangesModal chat={chats[focusedChatId ?? shownBotChat] ?? chat} />
           )}
           {accountManager && !paired && (
             <HarnessManagerModal

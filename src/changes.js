@@ -114,6 +114,15 @@ export function hasFileChanges(items) {
   return false
 }
 
+/** How many files `fileChanges` lists, without drawing any of their diffs. */
+export function changedFileCount(items) {
+  const keys = new Set()
+  for (const item of Array.isArray(items) ? items : []) {
+    if (item?.kind === 'tool' && item.input && editOp(item.input)) keys.add(pathKey(item.input.file_path))
+  }
+  return keys.size
+}
+
 /// Fold a chat's items into the files a harness reported changing.
 ///
 /// Returns `{ files, totals, empty }` where `empty` is null when there is

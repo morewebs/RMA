@@ -7,7 +7,8 @@ import {
   parsePopoutQuery,
   popoutWindowTitle,
 } from './chat-windows.js'
-import { chatRights, menuItems } from './chat-header.js'
+import { chatRights } from './chat-header.js'
+import { chatMenu } from './chat-menu.js'
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -39,12 +40,11 @@ test('popoutWindowTitle strips control whitespace and falls back cleanly', () =>
 test('ChatHeader menu exposes Open in new window only when popout right is granted', () => {
   const withPopout = chatRights({ status: 'idle' }, { access: 'here', canRename: true, canPopOut: true })
   assert.equal(withPopout.popout, true)
-  assert.equal(menuItems(withPopout, { copyable: true })[0].id, 'popout')
-  assert.equal(menuItems(withPopout, { copyable: true })[0].label, 'Open in new window')
+  assert.equal(chatMenu({ popout: withPopout.popout && {}, rename: {} })[0].label, 'Open in new window')
 
   const withoutPopout = chatRights({ status: 'idle' }, { access: 'here', canRename: true })
   assert.equal(withoutPopout.popout, false)
-  assert.equal(menuItems(withoutPopout, { copyable: true }).some((i) => i.id === 'popout'), false)
+  assert.equal(chatMenu({ popout: withoutPopout.popout && {}, rename: {} })[0].id, 'rename')
 })
 
 test('pop-out shell commands are declared, registered, and tightly scoped to trusted webviews', () => {
@@ -111,7 +111,10 @@ test('pop-out shell wires pin on top, reopen in main window, desktop Enter handl
   assert.match(shell, /dockChatWindow\(activeChatId\)/)
   assert.match(shell, /showMainWindow\(\)/)
   assert.match(shell, /<PhoneLayoutContext\.Provider value=\{false\}>/)
-  assert.match(shell, /<ChangesModal chat=\{chat\} \/>/)
+  // Its bar holds the chat's own tools, Changes among them.
+  assert.match(shell, /<div ref=\{setToolsSlot\} className="cw-team" \/>/)
+  assert.match(shell, /toolsSlot=\{toolsSlot\}/)
+  assert.match(shell, /if \(payload\?\.chatId === activeChatId\) closeWindow\(\)/)
   assert.match(shell, /<RenameChatModal/)
   assert.match(shell, /popoutHeader/)
 

@@ -1385,7 +1385,8 @@ export function ConsoleProvider({ children }) {
     [applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
-  // Deleting a synced chat removes it from every device. A lead's workers
+  // Deleting a synced chat removes it from every device. Says whether the
+  // chat went: a question answered with "never mind" keeps it. A lead's workers
   // are asked about first: deleted with it, or kept (they go on as chats of
   // their own). Deleting them stops the lead with its team first, so it
   // cannot start new ones while the rest goes; what did not go is named in
@@ -1403,11 +1404,11 @@ export function ConsoleProvider({ children }) {
       }
       const asking = descendantsOf(sessionsRef.current, id)
       const choice = asking.length > 0 ? await askTeam(id, 'delete') : 'alone'
-      if (choice == null) return
+      if (choice == null) return false
       if (choice !== 'delete') {
         await api.deleteSession(id)
         forget(new Set([id]))
-        return
+        return true
       }
       let result
       try {
@@ -1419,12 +1420,15 @@ export function ConsoleProvider({ children }) {
         })
       } catch (err) {
         settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
-        throw err
+        return false
       }
-      const { gone, failures, leadError } = result
+      // The question names what stayed, the chat itself included.
+      const { gone, leadError } = result
+      const named = !leadError || result.failures.some((one) => one.id === id)
+      const failures = named ? result.failures : [...result.failures, ...teardownFailure(id, sessionsRef.current, leadError)]
       forget(gone)
       settleTeamAsk(id, failures)
-      if (leadError) throw leadError
+      return gone.has(id)
     },
     [api, applyArchived, askTeam, settleTeamAsk, stopTree],
   )

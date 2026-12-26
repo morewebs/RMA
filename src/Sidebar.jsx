@@ -4,7 +4,6 @@ import { followSelection, rowPositions, settleRows } from './surface-motion.js'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Archive,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -17,7 +16,6 @@ import {
   ChatCircle,
   CheckCircle,
   Circle,
-  ClipboardText,
   ClockCounterClockwise,
   Cloud,
   Copy,
@@ -30,7 +28,6 @@ import {
   PushPin,
   PushPinSlash,
   MagnifyingGlass,
-  PencilSimple,
   Plus,
   SlidersHorizontal,
   SquaresFour,
@@ -70,7 +67,10 @@ import { listHasUnread, loadSeen, markSeen, recordSeen, seedSeen, storeSeen, unr
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
 import ContextMenu from './ContextMenu.jsx'
-import DeleteChatModal from './DeleteChatModal.jsx'
+import { chatMenuItems } from './ChatMenu.jsx'
+import { openChatActions } from './chat-menu-host.js'
+import { aroundMenu } from './chat-menu.js'
+import { useDeleteChat } from './useDeleteChat.jsx'
 import { shownTitle } from './rename-chat.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
@@ -206,7 +206,7 @@ export default function Sidebar({
   // only Needs you and search still show them; without it nothing changes.
   onOpenBotChat = null,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting } = useConsole()
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
@@ -322,7 +322,7 @@ export default function Sidebar({
   // The chat whose move is being picked for, and where the picker opens: the
   // row menu is gone by then, so its press position is the anchor.
   const [moving, setMoving] = useState(null)
-  const [deleting, setDeleting] = useState(null)
+  const deletion = useDeleteChat()
   // The archive's way back. Archive is a hover button at the row's edge, so a
   // mispress otherwise costs a hunt through Settings > Archived chats that a
   // first-time user does not know exists. One line, for a moment after the
@@ -1044,11 +1044,11 @@ export default function Sidebar({
   // reads), so the two ways in cannot say different things; this only asks,
   // writes, and shows what came back. A refusal names itself rather than
   // leaving the row silently unchanged.
-  const copyChat = (id) => {
+  const copyChat = (id, options = {}) => {
     const chat = chats?.[id] ?? null
     // The capabilities carry the daemon's own name for a harness this build
     // has none for, so a plugin harness's turns are not signed with a raw id.
-    const file = chat ? chatMarkdown(chat, { harnesses: capabilities?.harnesses }) : null
+    const file = chat ? chatMarkdown(chat, { harnesses: capabilities?.harnesses, ...options }) : null
     if (!file) {
       setCopyNote('Nothing to copy in this chat.')
       return
@@ -1059,6 +1059,15 @@ export default function Sidebar({
       return
     }
     write.then(() => setCopyNote(copiedLine(file))).catch((err) => setCopyNote(errorCopy(err)))
+  }
+
+  const copyTitle = (row) => {
+    const write = navigator.clipboard?.writeText?.(row.title)
+    if (!write) {
+      setCopyNote('Could not copy: this window has no clipboard.')
+      return
+    }
+    write.then(() => setCopyNote('Copied the title.')).catch((err) => setCopyNote(errorCopy(err)))
   }
 
   // The projects a chat can be moved to: out of every project first, then this
@@ -1297,10 +1306,10 @@ export default function Sidebar({
   }
 
   const popoutSet = useMemo(() => new Set(popoutChatIds ?? []), [popoutChatIds])
-  // Right-click on a chat: the same actions as the hover buttons, plus the
-  // split directions - the same four words the pane header and the main
-  // area's own menu use. `at` is where the menu opened: the move picker opens
-  // there too, because the menu itself is gone by the time it is chosen.
+  // Right-click on a chat, or its "...": what the list does with its row, the
+  // splits, then the chat's own menu, the one list every place shares. An open
+  // chat adds what only it can do. `at` is where the menu opened: the move
+  // picker opens there too, because the menu itself is gone by then.
   const menuItems = (row, at = null) => {
     const split = (dir, before) => () => onSplit(row.id, dir, before)
     const canSplit = onSplit && !isMobile
@@ -1312,18 +1321,9 @@ export default function Sidebar({
     const position = shown.findIndex((chat) => chat.id === row.id)
     // Only a list that left the sort the others follow can go back to it.
     const strayed = chatSort.sort !== 'manual' && chatSort.manual.includes(`${mode}:${group}`)
-    return [
+    const before = [
       { label: 'Open', icon: <ChatCircle size={14} />, onSelect: () => openChat(row) },
       ...(nativeLinks?.has(row.id) ? [{ label: 'View original history', icon: <ClockCounterClockwise size={14} />, onSelect: () => onSelect(nativeLinks.get(row.id)) }] : []),
-      ...(onPopOut && !isMobile && !row.native
-        ? [
-            {
-              label: poppedOut ? 'Focus separate window' : 'Open in new window',
-              icon: <ArrowSquareOut size={14} />,
-              onSelect: () => onPopOut(row.id),
-            },
-          ]
-        : []),
       // Pinning is an arrangement of the list, like Open is a way into the
       // chat: it sits at the top, before the edit and split rows, and it is
       // the one action whose label is the row's own state.
@@ -1351,48 +1351,6 @@ export default function Sidebar({
         onSelect: () =>
           remember(markSeen(seenRef.current, row.id, row.updatedAt, unread.has(row.id) ? 'read' : 'unread')),
       },
-      // Renaming is the first thing a new user needs and the last thing they
-      // find: `/rename` exists, and the row's name is what the list's search
-      // matches on. The dialog belongs to the shell (it is the same one the
-      // palette's row opens), so this only asks for it.
-      ...(onRenameChat && !row.native
-        ? [
-            {
-              label: 'Rename',
-              icon: <PencilSimple size={14} />,
-              onSelect: () => onRenameChat(row.id),
-            },
-          ]
-        : []),
-      // Moving a chat between projects is a fact the daemon keeps, not a view
-      // state: the row asks, the picker names the target, and the route does it.
-      // Only offered once the projects list has answered - before that the picker
-      // could only say "No project" and a move would be a guess.
-      ...((phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native
-        ? [
-            {
-              label: 'Move to project',
-              icon: <FolderSimple size={14} />,
-              onSelect: () => {
-                move.prepare(row)
-                setMoving({ row, at })
-              },
-            },
-          ]
-        : []),
-
-      // Where the copy can work, and only there: a chat with nothing to write
-      // here gets no row rather than one that answers "nothing to copy" after
-      // a press. canCopyChat is the palette's rule as well.
-      ...(canCopyChat(chats?.[row.id])
-        ? [
-            {
-              label: 'Copy as Markdown',
-              icon: <ClipboardText size={14} />,
-              onSelect: () => copyChat(row.id),
-            },
-          ]
-        : []),
       ...(canSplit && !row.native
         ? [
             { divider: true },
@@ -1403,38 +1361,28 @@ export default function Sidebar({
             { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'col', true), onSelect: split('col', true) },
           ]
         : []),
-      { divider: true },
-      ...(!paired
-        ? [{ label: 'Archive', icon: <Archive size={14} />, onSelect: () => archive(row.id) }]
-        : []),
-      // The daemon deletes synced chats only (it removes them from every
-      // device); a private chat has no delete.
-      ...(row.synced && !paired
-        ? [
-            {
-              label: 'Delete chat',
-              icon: <TrashSimple size={14} />,
-              danger: true,
-              onSelect: () => setDeleting(row),
-            },
-          ]
-        : []),
-      {
-        label: 'Copy title',
-        icon: <Copy size={14} />,
-        // The same answer its neighbour gives: a refused clipboard used to be
-        // swallowed here, so this row did nothing and said nothing while the row
-        // above it in the same menu explained exactly this case.
+    ]
+    const copyable = (options) => canCopyChat(chats?.[row.id], options)
+    return aroundMenu(before, chatMenuItems({
+      ...openChatActions(row.id),
+      popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },
+      rename: onRenameChat && !row.native && { onSelect: () => onRenameChat(row.id) },
+      // Only once the projects list has answered: before that the picker could
+      // only say "No project", and a move would be a guess.
+      move: (phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native && {
         onSelect: () => {
-          const write = navigator.clipboard?.writeText?.(row.title)
-          if (!write) {
-            setCopyNote('Could not copy: this window has no clipboard.')
-            return
-          }
-          write.then(() => setCopyNote('Copied the title.')).catch((err) => setCopyNote(errorCopy(err)))
+          move.prepare(row)
+          setMoving({ row, at })
         },
       },
-    ]
+      // A chat with nothing to write here gets no row, rather than one that
+      // answers "nothing to copy" after a press.
+      'copy-clean': copyable({ conversationOnly: true }) && { onSelect: () => copyChat(row.id, { conversationOnly: true }) },
+      copy: copyable() && { onSelect: () => copyChat(row.id) },
+      'copy-title': { onSelect: () => copyTitle(row) },
+      archive: !paired && { onSelect: () => archive(row.id) },
+      delete: !paired && !row.native && { onSelect: () => deletion.ask(row) },
+    }))
   }
 
   // The line under a list that has more to show. A page control, not a chat
@@ -2319,16 +2267,7 @@ export default function Sidebar({
         />
       )}
       {move.modal}
-      {deleting && (
-        <DeleteChatModal
-          title={deleting.title}
-          onClose={() => setDeleting(null)}
-          onDelete={async () => {
-            await deleteChat(deleting.id)
-            if (deleting.id === active) onSelect('new')
-          }}
-        />
-      )}
+      {deletion.modal}
     </aside>
   )
 }

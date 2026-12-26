@@ -89,9 +89,9 @@ import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-a
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
-import { openChanges } from './ChangesModal.jsx'
+import ChangesModal, { openChanges } from './ChangesModal.jsx'
+import ChangesButton from './ChangesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
-import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { sendOnce } from './send-again.js'
 import { useEarlyWake } from './early-start.js'
@@ -112,7 +112,7 @@ import TeamBar from './TeamBar.jsx'
 import TeamChip from './TeamChip.jsx'
 import TaskStrip from './TaskStrip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
-import { COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
+import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
@@ -632,7 +632,7 @@ export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
   onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
   onPopOut = null, popoutHeader = false, onAccountName = null,
-  popoutActionsRef = null, teamSlot = null, bot = null,
+  popoutActionsRef = null, toolsSlot = null, bot = null,
 }) {
   // Inside Bots (`bot`), the place around this view has the name, the menu and
   // the panel: only the conversation and its composer are drawn here.
@@ -665,7 +665,6 @@ export default function ChatView({
     thisDevice,
     cloud,
     setDeviceKind,
-    deleteChat,
     syncChat,
     queueMessage,
     removeQueued,
@@ -725,14 +724,21 @@ export default function ChatView({
   const [managingHarnesses, setManagingHarnesses] = useState(null)
   const [revertModal, setRevertModal] = useState(null)
   const [canvasOpen, setCanvasOpen] = useState(false)
-  const headerBridgeRef = useRef(null)
   // The workers island is simply there, beside the conversation, while the
   // view has room for both. The header's button stands in for it only when it
   // was closed or there is no room; without room it opens over the chat.
   const noTeamRoom = useCompactComposer(viewRef, WORKERS_VIEW_WIDTH)
   const [teamWanted, setTeamWanted] = useState(() => loadPrefs().show_workers)
   const [teamOver, setTeamOver] = useState(false)
-  const teamDocks = !phone && !noTeamRoom && !canvasOpen
+  // The changes stand beside the chat where both have room to be read, and
+  // over it elsewhere. They take the canvas's and the workers' place.
+  const [changesOpen, setChangesOpen] = useState(false)
+  const noChangesRoom = useCompactComposer(viewRef, CHANGES_VIEW_WIDTH)
+  const changesDock = !phone && !noChangesRoom && !canvasOpen
+  useEffect(() => {
+    if (canvasOpen) setChangesOpen(false)
+  }, [canvasOpen])
+  const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && changesOpen)
   const teamShown = teamDocks ? teamWanted : teamOver
   const showTeam = (next) => {
     if (!teamDocks) return setTeamOver(next)
@@ -2115,32 +2121,8 @@ export default function ChatView({
   }
 
   if (popoutActionsRef) {
-    const rights = chatRights(chat, {
-      access,
-      web,
-      paired,
-      cloudReady,
-      canRename: onRename,
-      canManageAccount: !paired,
-      canPopOut: false,
-    })
     popoutActionsRef.current = {
-      rights,
-      accountDisconnected: boundAccount?.status === 'disconnected',
-      copyable: canCopyChat(chat),
-      cleanCopyable: canCopyChat(chat, { conversationOnly: true }),
-      canRevert,
       gitPlace,
-      app: harnessText,
-      device: elsewhere ? where : null,
-      openDetails: () => setSlashDialog('status'),
-      refresh: canRefresh && !refreshing ? handleRefresh : null,
-      copy: () => headerControl(copyConversation),
-      copyClean: () => headerControl(() => copyConversation({ conversationOnly: true })),
-      openRevert: canRevert ? () => setRevertModal({ turn: null }) : null,
-      openAccount: !paired ? () => setManagingHarnesses(chat.harness) : null,
-      askSync: () => headerBridgeRef.current?.askSync?.(),
-      askDelete: () => headerBridgeRef.current?.askDelete?.(),
       toggleCanvas: !paired ? () => setCanvasOpen((open) => !open) : null,
     }
   }
@@ -2168,8 +2150,11 @@ export default function ChatView({
           onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onRetitle={onRetitle}
-          team={teamChip}
-          teamSlot={teamSlot}
+          tools={<>
+            {teamChip}
+            {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => setChangesOpen((open) => !open)} />}
+          </>}
+          toolsSlot={toolsSlot}
           stacked={phone}
           onDetails={() => setSlashDialog('status')}
           onRefresh={handleRefresh}
@@ -2180,12 +2165,12 @@ export default function ChatView({
           onAccount={!paired ? () => setManagingHarnesses(chat.harness) : null}
           accountDisconnected={boundAccount?.status === 'disconnected'}
           onSync={() => headerControl(() => syncChat(chat.id))}
-          onDelete={() => headerControl(() => deleteChat(chat.id))}
+          onControl={headerControl}
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
           onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}
           onPopOut={!popoutHeader && !bot ? onPopOut : null}
+          ofBot={Boolean(bot)}
           noticesOnly={popoutHeader || Boolean(bot)}
-          actionBridgeRef={popoutHeader || bot ? headerBridgeRef : null}
         />
       </ComponentBoundary>
       {bot && (carryOnReady || botBarNote) && (
@@ -2784,6 +2769,7 @@ export default function ChatView({
           </div>
           </ComponentBoundary>
         </div>
+        {!paired && <ChangesModal chat={chat} open={changesOpen} onOpen={setChangesOpen} dock={changesDock} />}
         {!paired && canvasOpen && (
           <ArtifactPanel
             open={canvasOpen}

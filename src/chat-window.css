@@ -177,16 +177,6 @@
   color: var(--text-accent);
 }
 
-.cw-tool-dot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 .cw-sep {
   width: 1px;
   height: 14px;

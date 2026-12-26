@@ -1,24 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  AppWindow,
-  Archive,
-  ArrowClockwise,
-  ArrowCounterClockwise,
-  ArrowSquareIn,
-  CloudArrowUp,
-  Copy,
-  DotsThree,
-  Info,
-  ListDashes,
-  PencilSimple,
-  PushPin,
-  Trash,
-  UserCircle,
-} from '@phosphor-icons/react'
+import { AppWindow, ArrowSquareIn, DotsThree, PushPin } from '@phosphor-icons/react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import ComponentBoundary from './ComponentBoundary.jsx'
 import ChatView from './ChatView.jsx'
-import ChangesModal, { openChanges } from './ChangesModal.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import DaemonStatus from './DaemonStatus.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -26,8 +10,8 @@ import RenameChatModal from './RenameChatModal.jsx'
 import ViewBoundary from './ViewBoundary.jsx'
 import { onAppRequest } from './app-requests.js'
 import { onBrowserRequest } from './browser-placement.js'
-import { fileChanges } from './changes.js'
 import { folderName } from './chat-header.js'
+import { openChatMenu } from './chat-menu-host.js'
 import {
   dockChatWindow,
   forwardChatWindowAction,
@@ -96,13 +80,12 @@ export default function ChatWindowShell({ initialChatId }) {
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [menuAnchor, setMenuAnchor] = useState(null)
-  const [menuItems, setMenuItems] = useState([])
   const [textMenu, setTextMenu] = useState(null)
   const [renaming, setRenaming] = useState(null)
   const [renamed, setRenamed] = useState({})
   const [everConnected, setEverConnected] = useState(false)
   const popoutActionsRef = useRef(null)
-  const [teamSlot, setTeamSlot] = useState(null)
+  const [toolsSlot, setToolsSlot] = useState(null)
   const [accountName, setAccountName] = useState(null)
 
   useEffect(() => {
@@ -177,11 +160,6 @@ export default function ChatWindowShell({ initialChatId }) {
     updateChatWindow({ chatId: activeChatId, title: clean }).catch(() => {})
   }, [activeChatId, displayTitle, privacy])
 
-  const changesCount = useMemo(
-    () => (chat ? fileChanges(chat.timeline).files.length : 0),
-    [chat],
-  )
-
   const liveStatus = displayWord(chat?.status ?? session?.status)
   const showDot = ['starting', 'running', 'waiting', 'failed'].includes(liveStatus)
 
@@ -250,6 +228,10 @@ export default function ChatWindowShell({ initialChatId }) {
 
   // Wire cross-surface chat events so no button inside a pop-out is ever dead.
   useEffect(() => onAppRequest((kind, payload) => {
+    if (kind === 'leave-chat') {
+      if (payload?.chatId === activeChatId) closeWindow()
+      return
+    }
     if (kind === 'open-chat' && payload?.chatId) {
       if (payload.session) ensureChat(payload.session)
       if (typeof payload.draft === 'string') composerDrafts.write(payload.chatId, payload.draft)
@@ -258,7 +240,7 @@ export default function ChatWindowShell({ initialChatId }) {
       return
     }
     forwardChatWindowAction(kind, payload ?? {}).catch(() => {})
-  }), [ensureChat])
+  }), [ensureChat, activeChatId, closeWindow])
 
   useEffect(() => onPopup((name, options) => {
     forwardChatWindowAction('popup', { name, options }).catch(() => {})
@@ -283,111 +265,19 @@ export default function ChatWindowShell({ initialChatId }) {
     archiveThisChat()
   }, Boolean(chat))
 
-  // Build overflow menu items on open so indices stay fixed while navigating.
-  const openOverflowMenu = (anchorEl) => {
-    if (menuAnchor) {
-      setMenuAnchor(null)
-      return
-    }
-    const bridge = popoutActionsRef.current
-    const rights = bridge?.rights ?? {}
-    const items = [
-      {
-        label: 'Open in main window',
-        icon: <ArrowSquareIn size={14} aria-hidden="true" />,
-        onSelect: dockToMain,
-      },
-      {
-        label: 'Show main window',
-        icon: <AppWindow size={14} aria-hidden="true" />,
-        onSelect: revealMain,
-      },
-      ...(chat
-        ? [
-            { divider: true },
-            {
-              label: 'Refresh chat',
-              icon: <ArrowClockwise size={14} aria-hidden="true" />,
-              disabled: !bridge?.refresh,
-              onSelect: bridge?.refresh,
-            },
-            {
-              label: 'Rename',
-              icon: <PencilSimple size={14} aria-hidden="true" />,
-              onSelect: openRename,
-            },
-            {
-              label: changesCount > 0 ? `Changes in this chat (${changesCount})` : 'Changes in this chat',
-              icon: <ListDashes size={14} aria-hidden="true" />,
-              disabled: changesCount === 0,
-              onSelect: () => openChanges(chat.id),
-            },
-            ...(bridge?.canRevert && bridge.openRevert
-              ? [
-                  {
-                    label: 'Revert turn',
-                    icon: <ArrowCounterClockwise size={14} aria-hidden="true" />,
-                    onSelect: bridge.openRevert,
-                  },
-                ]
-              : []),
-            { divider: true },
-            {
-              label: 'Copy conversation',
-              icon: <Copy size={14} aria-hidden="true" />,
-              disabled: !bridge?.cleanCopyable,
-              onSelect: () => bridge?.copyClean?.(),
-            },
-            {
-              label: 'Copy with tool output',
-              icon: <Copy size={14} aria-hidden="true" />,
-              disabled: !bridge?.copyable,
-              onSelect: () => bridge?.copy?.(),
-            },
-            {
-              label: 'Details',
-              icon: <Info size={14} aria-hidden="true" />,
-              onSelect: () => bridge?.openDetails?.(),
-            },
-            ...(rights.account && bridge?.openAccount
-              ? [
-                  {
-                    label: bridge.accountDisconnected ? 'Reconnect App account' : 'Manage App account',
-                    icon: <UserCircle size={14} aria-hidden="true" />,
-                    onSelect: bridge.openAccount,
-                  },
-                ]
-              : []),
-            { divider: true },
-            ...(rights.sync
-              ? [
-                  {
-                    label: 'Sync to Cloud',
-                    icon: <CloudArrowUp size={14} aria-hidden="true" />,
-                    onSelect: () => bridge?.askSync?.(),
-                  },
-                ]
-              : []),
-            {
-              label: 'Archive',
-              icon: <Archive size={14} aria-hidden="true" />,
-              onSelect: archiveThisChat,
-            },
-            ...(rights.delete
-              ? [
-                  {
-                    label: 'Delete chat',
-                    icon: <Trash size={14} aria-hidden="true" />,
-                    danger: true,
-                    onSelect: () => bridge?.askDelete?.(),
-                  },
-                ]
-              : []),
-          ]
-        : []),
-    ]
-    setMenuItems(items)
-    setMenuAnchor(anchorEl)
+  // The window's own ways out, over the chat's menu. Without a chat to open one,
+  // they stand alone.
+  const windowRows = [
+    { label: 'Open in main window', icon: <ArrowSquareIn size={14} aria-hidden="true" />, onSelect: dockToMain },
+    { label: 'Show main window', icon: <AppWindow size={14} aria-hidden="true" />, onSelect: revealMain },
+  ]
+  const openActions = (anchor) => {
+    const closed = () => setMenuAnchor(null)
+    if (menuAnchor && !chat) return closed()
+    const own = { anchor, anchorAlign: 'left', label: 'Conversation actions', before: windowRows, onClose: closed }
+    const opening = !menuAnchor
+    openChatMenu(activeChatId, own)
+    return setMenuAnchor(opening ? anchor : null)
   }
 
   const onContextMenu = (e) => {
@@ -435,7 +325,7 @@ export default function ChatWindowShell({ initialChatId }) {
               title="Conversation actions"
               aria-haspopup="menu"
               aria-expanded={Boolean(menuAnchor)}
-              onClick={(e) => openOverflowMenu(e.currentTarget)}
+              onClick={(e) => openActions(e.currentTarget)}
             >
               <DotsThree size={18} weight="bold" aria-hidden="true" />
             </button>
@@ -447,25 +337,8 @@ export default function ChatWindowShell({ initialChatId }) {
           </div>
 
           <div className="cw-right">
-            <div ref={setTeamSlot} className="cw-team" />
+            <div ref={setToolsSlot} className="cw-team" />
             <div className="cw-tools">
-              {chat && (
-                <button
-                  type="button"
-                  className="cw-tool"
-                  disabled={changesCount === 0}
-                  aria-label="Changes in this chat"
-                  title={
-                    changesCount > 0
-                      ? `Changes in this chat (${changesCount} ${changesCount === 1 ? 'file' : 'files'})`
-                      : 'No file changes reported yet'
-                  }
-                  onClick={() => openChanges(chat.id)}
-                >
-                  <ListDashes size={15} aria-hidden="true" />
-                  {changesCount > 0 && <span className="cw-tool-dot" aria-hidden="true" />}
-                </button>
-              )}
               <button
                 type="button"
                 className="cw-tool"
@@ -528,7 +401,7 @@ export default function ChatWindowShell({ initialChatId }) {
                   focused
                   popoutHeader
                   popoutActionsRef={popoutActionsRef}
-                  teamSlot={teamSlot}
+                  toolsSlot={toolsSlot}
                   onAccountName={setAccountName}
                   onRename={openRename}
                   onOpenPlugins={() => forwardChatWindowAction('view', { id: 'plugins' }).catch(() => {})}
@@ -556,13 +429,13 @@ export default function ChatWindowShell({ initialChatId }) {
           )}
         </main>
 
-        {menuAnchor && (
+        {menuAnchor && !chat && (
           <ContextMenu
             anchor={menuAnchor}
             anchorAlign="left"
             compact
             label="Conversation actions"
-            items={menuItems}
+            items={windowRows}
             onClose={() => setMenuAnchor(null)}
           />
         )}
@@ -583,7 +456,6 @@ export default function ChatWindowShell({ initialChatId }) {
             onRename={(next) => renameTo(renaming.id, next)}
           />
         )}
-        {chat && <ChangesModal chat={chat} />}
       </div>
     </PhoneLayoutContext.Provider>
   )

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { editOp, fileChanges, hasFileChanges, pathKey } from './changes.js'
+import { changedFileCount, editOp, fileChanges, hasFileChanges, pathKey } from './changes.js'
 
 // One tool item as the reducer folds it (state/reducer.js): the name, the
 // harness's input, and the result once it lands.
@@ -45,6 +45,13 @@ test('a whole-file write counts its lines, and a final newline is not a line', (
     'no blank row for the trailing newline',
   )
   assert.equal(totals.addedLines, 3)
+})
+
+test('the count is the number of files the fold lists', () => {
+  const items = [write('src/a.ts', 'x'), edit('src\\a.ts', 'x', 'y'), edit('b.ts', 'x', 'y'), { kind: 'message', text: 'done' }]
+  assert.equal(changedFileCount(items), 2)
+  assert.equal(changedFileCount(items), fileChanges(items).files.length)
+  assert.equal(changedFileCount(null), 0)
 })
 
 test('an edit counts the changed block as one hunk, with both sides counted', () => {

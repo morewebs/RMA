@@ -155,26 +155,18 @@ test('a row that vanishes under the keyboard hands its place to its neighbour', 
   assert.ok(source.includes('}, [orderKey])'), 'keyed on the order string, not the array')
   assert.ok(source.includes('focusedRow.current = row.id'), 'the row says it holds the keyboard')
 })
-test('a chat row offers Copy as Markdown where the copy can work', () => {
+test('a chat row offers its copies where the copy can work', () => {
   // The rule, the write and the two sentences are chat-markdown.js's, the
   // same module the palette's row reads, so the two ways in cannot drift.
   assert.match(source, /import \{ canCopyChat, chatMarkdown, copiedLine \} from '\.\/chat-markdown\.js'/)
   assert.match(source, /import \{ errorCopy \} from '\.\/error-copy\.js'/)
-  // The item sits directly after Rename, and only where there is something to
-  // write: a row that answered "nothing to copy" after a press is worse than
-  // one that is not offered.
+  // Only where there is something to write: a row that answered "nothing to
+  // copy" after a press is worse than one that is not offered. The order is
+  // the shared list's (chat-menu.test.js).
   const menu = source.slice(source.indexOf('const menuItems = (row, at = null) => {'), source.indexOf('// The Mobile tile'))
-  const renameAt = menu.indexOf("label: 'Rename'")
-  const copyAt = menu.indexOf("label: 'Copy as Markdown'")
-  // Move to project sits between them now: both are still above the copy and
-  // the copy above the split rows.
-  const moveAt = menu.indexOf("label: 'Move to project'")
-  assert.ok(renameAt > 0 && moveAt > renameAt && copyAt > moveAt, 'the copy follows Rename and Move to project')
-  assert.match(menu, /canCopyChat\(chats\?\.\[row\.id\]\)/, 'and is gated on the module rule')
-  assert.ok(copyAt < menu.indexOf("label: 'Split right'"), 'the split order stays after it')
-  assert.ok(copyAt < menu.indexOf("label: 'Archive'"))
-  assert.ok(copyAt < menu.indexOf("label: 'Delete chat'"))
-  assert.ok(copyAt < menu.indexOf("label: 'Copy title'"))
+  assert.match(menu, /canCopyChat\(chats\?\.\[row\.id\], options\)/, 'gated on the module rule')
+  assert.match(menu, /'copy-clean': copyable\(\{ conversationOnly: true \}\) && /)
+  assert.match(menu, /copy: copyable\(\) && \{ onSelect: \(\) => copyChat\(row\.id\) \}/)
   // The write is the window's own clipboard, and the answer is the module's
   // sentence, announced in the sidebar's transient line rather than dropped.
   assert.match(source, /navigator\.clipboard\?\.writeText\?\.\(file\.text\)/)
@@ -335,7 +327,7 @@ test('a chat row menu offers Move to project, and a refusal keeps the daemon wor
   const at = source.indexOf('const menuItems = (row, at = null) => {')
   assert.ok(at >= 0, 'the row menu takes the position the picker opens at')
   const menu = source.slice(at, at + 5000)
-  assert.match(menu, /label: 'Move to project'/)
+  assert.match(menu, /move: \([^\n]*projectsAnswered\) && !paired && !row\.native && \{/)
   assert.match(menu, /setMoving\(\{ row, at \}\)/)
   assert.match(source, /const moveTargets = \(place\) => place\.list/, 'no destinations until the machine answers')
   assert.match(source, /note=\{movingPlace\.note\}/, 'loading or unreachable is explained in the picker')

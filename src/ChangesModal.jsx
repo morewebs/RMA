@@ -14,11 +14,13 @@
 // row and send the whole batch into the chat's composer as structured Markdown
 // (diff-annotations.js) without losing unsaved composer text.
 //
-// It is keyed to a chat and opened through the request below, which the
-// command palette uses. The shell mounts it once for the chat on screen
-// (App.jsx), so nothing here needs a prop path through four components.
+// The chat's own view mounts it and holds whether it is open. Anything else
+// asks for it by the chat's id, through the request below. Where the chat has
+// the room (`dock`) it stands beside the messages and the chat stays usable;
+// elsewhere it is a dialog over it.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, PaperPlaneTilt, PencilSimple, Plus, TrashSimple, X } from '@phosphor-icons/react'
 import { fileChanges } from './changes.js'
 import { composerDrafts } from './composer-drafts.js'
@@ -42,26 +44,24 @@ import { harnessName } from './harness-names.js'
 import { useConsole } from './state/console.jsx'
 import { MAX_RENDER_ROWS, capRows } from './render-budget.js'
 import { useBack } from './use-back.js'
-import { useDialog } from './dialog-focus.js'
+import { captureOpener, focusOpener, useDialog } from './dialog-focus.js'
+import { useLinger } from './use-linger.js'
 import './devices.css'
 // Its own sheet, imported here rather than borrowed from the sidebar: the
 // review belongs to the dialog, not to whatever happens to be mounted
 // beside it.
 import './changes.css'
 
-// Anything that can reach the shell can ask for the review; the mounted
-// modal answers. The same shape as popups.js, kept here because the thing
-// it opens is this dialog and nothing else. A request carries the chat it
-// is about, so a shell that later mounts one review per pane cannot open
-// the wrong one: a request for another chat is dropped rather than shown
-// under this chat's name.
+// The same shape as popups.js, kept here because the thing it opens is this
+// review and nothing else. Each open chat has one, so a request names its
+// chat, and every other chat's review lets it pass.
 const listeners = new Set()
 
 /**
- * Open the review for a chat; without an id, for the chat this modal holds.
+ * Open the review for a chat.
  * `side` is 'chat' (what the App reported) or 'git' (the folder itself).
  */
-export function openChanges(chatId = null, side = 'chat') {
+export function openChanges(chatId, side = 'chat') {
   for (const fn of listeners) fn(chatId, side)
 }
 
@@ -434,8 +434,7 @@ function DiffRows({
   )
 }
 
-export default function ChangesModal({ chat }) {
-  const [open, setOpen] = useState(false)
+export default function ChangesModal({ chat, open, onOpen, dock = false }) {
   // The file whose diff is open, by the fold's own key, so a turn that keeps
   // editing it updates the open diff instead of closing it.
   const [selected, setSelected] = useState(null)
@@ -468,46 +467,56 @@ export default function ChangesModal({ chat }) {
 
   useEffect(() => {
     const ask = (chatId, wanted = 'chat') => {
-      if (chatId && chat?.id !== chatId) return
+      if (chat?.id !== chatId) return
       setSide(wanted === 'git' ? 'git' : 'chat')
       setSelected(null)
       setComposer(null)
       setEditing(null)
-      setOpen(true)
+      onOpen(true)
     }
     listeners.add(ask)
     return () => {
       listeners.delete(ask)
     }
-  }, [chat?.id])
+  }, [chat?.id, onOpen])
 
-  // The review belongs to one chat. The shell hands this modal whichever chat
-  // the primary pane is on, so a navigation closes the review rather than
+  // The review belongs to one chat, so another one closes it rather than
   // leaving one chat's files under another chat's name.
+  const shownFor = useRef(chat?.id)
   useEffect(() => {
-    setOpen(false)
+    if (shownFor.current === chat?.id) return
+    shownFor.current = chat?.id
+    onOpen(false)
     setSelected(null)
     setComposer(null)
     setEditing(null)
     setAnnotations(loadAnnotations(chat?.id))
-  }, [chat?.id])
+  }, [chat?.id, onOpen])
 
   const close = () => {
-    setOpen(false)
+    onOpen(false)
     setSelected(null)
     setComposer(null)
     setEditing(null)
   }
   // The family's shared dialog plumbing: focus in, Tab kept inside, the rest
   // of the app inert, focus back on the opener, and the Esc layer joined.
-  // Android's back answers only while the review is on screen.
+  // Android's back answers only while the review is on screen. Beside the chat
+  // it is no dialog: the chat stays in reach.
   useBack(open, close)
-  useDialog(panelRef, close, { open })
+  useDialog(panelRef, close, { open: open && !dock })
+  const docked = open && dock
+  const leaving = useLinger(docked)
+  useDockFocus(panelRef, docked)
+  const shown = open || leaving
 
-  const folded = useMemo(() => fileChanges(chat?.timeline), [chat?.timeline])
+  // Folded only while it is read: a closed review costs a long chat nothing.
+  const timeline = shown ? chat?.timeline : null
+  const folded = useMemo(() => fileChanges(timeline), [timeline])
   const file = selected ? folded.files.find((f) => f.key === selected) ?? null : null
 
-  if (!open || !chat) return null
+  if (!chat || (!shown && !dock)) return null
+  if (!shown) return <aside className="chg-dock" inert />
 
   const title = chat.title ?? 'this chat'
   const harness = harnessName(chat.harness) || 'the app'
@@ -613,21 +622,8 @@ export default function ChangesModal({ chat }) {
     close()
   }
 
-  return (
-    <div
-      className="dv-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close()
-      }}
-    >
-      <div
-        ref={panelRef}
-        className="dv-modal chg-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Changes in ${title}`}
-        tabIndex={-1}
-      >
+  const body = (
+    <>
         <div className="dv-modal-head">
           <h2 className="dv-modal-title">Changes in this chat</h2>
           <button className="dv-modal-close" onClick={close} title="Close">
@@ -828,7 +824,65 @@ export default function ChangesModal({ chat }) {
         )}
         </>
         )}
-      </div>
-    </div>
+    </>
   )
+
+  if (docked || !open) {
+    return (
+      <aside
+        ref={panelRef}
+        className={`chg-dock${docked ? ' is-open' : ''}`}
+        aria-label={`Changes in ${title}`}
+        tabIndex={-1}
+        inert={!open}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || e.defaultPrevented) return
+          e.preventDefault()
+          e.stopPropagation()
+          close()
+        }}
+      >
+        <div className="chg-dock-body">{body}</div>
+      </aside>
+    )
+  }
+
+  return createPortal(
+    <div
+      className="dv-modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="dv-modal chg-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Changes in ${title}`}
+        tabIndex={-1}
+      >
+        {body}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/// Beside the chat the panel takes the focus as it opens and gives it back as
+/// it goes, unless the person has moved on to something else by then.
+function useDockFocus(panelRef, docked) {
+  const opener = useRef(null)
+  const was = useRef(false)
+  if (docked && !was.current) opener.current = captureOpener(document.activeElement)
+  was.current = docked
+  useEffect(() => {
+    if (!docked) return undefined
+    const panel = panelRef.current
+    panel?.focus({ preventScroll: true })
+    return () => {
+      const at = document.activeElement
+      if (!at || at === document.body || panel?.contains(at)) focusOpener(opener.current)
+    }
+  }, [docked, panelRef])
 }

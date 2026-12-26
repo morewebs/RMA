@@ -97,8 +97,26 @@ test('Settings: Reset every shortcut is one press and says what it clears', () =
 test('Settings: the archived Delete goes through the chat delete dialog', () => {
   // A chat delete is the un-undoable one, so it is the family's confirm, not a
   // press on the row.
-  assert.match(settings, /onClick=\{\(\) => setDeleting\(s\)\}/)
-  assert.match(settings, /<DeleteChatModal/)
+  assert.match(settings, /onClick=\{\(\) => deletion\.ask\(/)
+  assert.match(settings, /\{deletion\.modal\}/)
+})
+test('every place that deletes a chat asks through the one dialog', () => {
+  const hook = source('useDeleteChat.jsx')
+  assert.match(hook, /<DeleteChatModal chat=\{asking\.chat\}/)
+  // A lead's question names its workers, so it is asked there instead.
+  assert.match(hook, /if \(descendantsOf\(sessions, chat\.id\)\.length === 0\) setAsking\(\{ chat \}\)/)
+  // "Never mind" leaves the chat on the screen.
+  assert.match(hook, /if \(await deleteChat\(id\)\) requestApp\('leave-chat', \{ chatId: id \}\)/)
+  for (const file of ['Sidebar.jsx', 'ChatHeader.jsx', 'settings-pages/Archived.jsx']) {
+    assert.match(source(file), /useDeleteChat\(\)/, file)
+    assert.doesNotMatch(source(file), /deleteChat\(/, file)
+  }
+})
+test('deleting a chat that is not synced says what goes and what stays', () => {
+  const modal = source('DeleteChatModal.jsx')
+  assert.match(modal, /RMA&apos;s copy of <strong className="pv">\{title\}<\/strong> is deleted from this computer/)
+  assert.match(modal, /own history and your project&apos;s files stay/)
+  assert.match(modal, /isActive\(chat\.status\) && [^\n]*it is stopped first/)
 })
 test('the chat delete says when the other devices learn of it', () => {
   const modal = source('DeleteChatModal.jsx')

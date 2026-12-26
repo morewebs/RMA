@@ -12,6 +12,10 @@ export const COMPACT_COMPOSER_VIEW_WIDTH = 600
 // whatever its width: there the whole composer is one row.
 export const COMPACT_CHAT_VIEW_WIDTH = 560
 
+// The narrowest chat that can hold its changes beside it: 480 px of them, and
+// a composer that keeps its whole row.
+export const CHANGES_VIEW_WIDTH = 1040
+
 // The narrowest chat that can hold the workers island beside its text.
 export const WORKERS_VIEW_WIDTH = 640
 
