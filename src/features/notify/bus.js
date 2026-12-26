@@ -33,6 +33,7 @@ export function createNotifyBus({
   play,
   storage = null,
   isFocused = () => false,
+  isOnScreen = () => false,
   canPlay = () => true,
   now = () => new Date(),
 }) {
@@ -114,8 +115,9 @@ export function createNotifyBus({
     if (seen && kind.seenQuiets) return { delivered: false, reason: 'looking' }
 
     let id = null
-    // A request whose chat is on screen already has its own card there.
-    if (prefs.cards && wanted.toast && !seen && payload.toast !== false && !skipped.includes('toast')) {
+    // A chat on screen, in any pane or window, already shows what happened.
+    const inView = payload.quietWhenLooking !== false && payload.chatId != null && safely(() => isOnScreen(payload.chatId), false)
+    if (prefs.cards && wanted.toast && !seen && !inView && payload.toast !== false && !skipped.includes('toast')) {
       id = toasts.push({
         source: 'notify',
         kind: kind.id,
@@ -159,6 +161,12 @@ export function createNotifyBus({
     for (const adapter of channels.values()) safely(() => adapter.retract?.(key))
   }
 
+  /** Chats came on screen: their cards have nothing left to say. */
+  function clearShown(onScreen) {
+    toasts.clear((toast) => toast.source === 'notify' && toast.chatId != null
+      && toast.payload?.quietWhenLooking !== false && onScreen(toast.chatId))
+  }
+
   // Switching cards off takes the ones on screen with it. Notes a plugin or a
   // feature put in the stack itself are not the bus's to remove.
   store.subscribe(() => { if (!store.read().cards) toasts.clear((toast) => toast.source === 'notify') })
@@ -166,6 +174,7 @@ export function createNotifyBus({
   return {
     notify,
     settle,
+    clearShown,
     isLooking,
     isQuietHours,
     registerLooking: (fn) => add(looking, fn),

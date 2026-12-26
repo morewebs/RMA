@@ -1,12 +1,51 @@
 // The cards in the corner of a console window. It draws the queue in
 // toasts.js over the page, so a card arriving moves nothing underneath.
 
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { X } from '@phosphor-icons/react'
 import { canOpenChat, openChat } from './features/notify/notify.js'
 import { t } from './i18n/index.js'
+import { toastPlace } from './toast-place.js'
 import { toastStore } from './toasts.js'
 import './toasts.css'
+
+// Keeps the stack at its place while it holds a card: the sidebar's list gets
+// shorter when "Needs you" opens under it, and a message box grows with its text.
+function usePlace(stack, shown) {
+  useLayoutEffect(() => {
+    if (!shown) return undefined
+    const parts = () => ({ list: document.querySelector('.sidebar:not(.collapsed) > .sb-list'), boxes: [...document.querySelectorAll('.cv-composer')] })
+    const watch = new ResizeObserver(place)
+    let watched = []
+    function place() {
+      const { list, boxes } = parts()
+      const now = [list, ...boxes].filter(Boolean)
+      if (now.length !== watched.length || now.some((part, at) => part !== watched[at])) {
+        watch.disconnect()
+        watched = now
+        for (const part of now) watch.observe(part)
+      }
+      const at = toastPlace({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        list: list?.getBoundingClientRect(),
+        boxes: boxes.map((box) => box.getBoundingClientRect()),
+      })
+      for (const [name, value] of Object.entries(at)) stack.current?.style.setProperty(name, `${value}px`)
+    }
+    place()
+    // A drawer slides without changing size, and a page can change under a card.
+    const beat = setInterval(place, 500)
+    window.addEventListener('resize', place)
+    document.addEventListener('transitionend', place)
+    return () => {
+      watch.disconnect()
+      clearInterval(beat)
+      window.removeEventListener('resize', place)
+      document.removeEventListener('transitionend', place)
+    }
+  }, [stack, shown])
+}
 
 function Card({ toast }) {
   const dismiss = () => {
@@ -52,6 +91,8 @@ function Card({ toast }) {
 
 export default function Toasts() {
   const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.read, toastStore.read)
+  const stack = useRef(null)
+  usePlace(stack, toasts.length > 0)
 
   useEffect(() => {
     const read = () => (document.hidden ? toastStore.hold('hidden') : toastStore.release('hidden'))
@@ -64,6 +105,7 @@ export default function Toasts() {
   return (
     <div
       className="tst-stack"
+      ref={stack}
       role="status"
       aria-live="polite"
       onPointerEnter={() => toastStore.hold('pointer')}

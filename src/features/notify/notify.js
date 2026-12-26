@@ -5,7 +5,7 @@ import { toastStore } from '../../toasts.js'
 import { loadPrefs } from '../../settings.js'
 import { playCue, soundStore, soundsPrimed } from '../sounds/sounds.js'
 import { createNotifyBus } from './bus.js'
-import { createPresence } from './looking.js'
+import { SHOWN_KEY, createPresence } from './looking.js'
 import { createNotifyStore, moveSoundSwitches } from './prefs.js'
 import { systemAvailable, systemChannel } from './system.js'
 
@@ -29,9 +29,12 @@ export const presence = createPresence({
   storage,
   owner: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
   isFocused,
+  isHidden: () => Boolean(doc?.hidden),
 })
+win?.addEventListener('storage', (event) => { if (event.key === SHOWN_KEY) presence.changed() })
 
-const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, canPlay: soundsPrimed, storage, isFocused })
+const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, canPlay: soundsPrimed, storage, isFocused, isOnScreen: presence.onScreen })
+presence.onShown(bus.clearShown)
 bus.registerLooking((_kind, payload) => Boolean(payload.chatId) && presence.sees(payload.chatId))
 if (systemAvailable) bus.registerChannel('os', systemChannel(() => loadPrefs().privacy_mode))
 

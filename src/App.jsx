@@ -1971,10 +1971,11 @@ function Shell() {
         canForward={workspaceReady && hIndex < history.length - 1}
         onSplit={workspaceReady && !isMobile ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
+        chatsInView={popup ? '' : watchKey}
       />}
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
-      <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
+      <NotifyWatcher visible={popup ? '' : watchKey} marked={!botsOnPhone} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
       <IslandBridge onOpenSettings={() => showPopup('settings', { section: 'island' })} />
       {manualConnect ? (
         <div className="app-body">

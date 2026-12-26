@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Globe, Info, Layout, SidebarSimple } from '@phos
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AboutModal from './AboutModal.jsx'
 import InfoBadge from './InfoBadge.jsx'
+import NeedsYouMark from './features/notify/NeedsYouMark.jsx'
 import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
 import { isMac, useHint } from './keyboard.jsx'
@@ -61,6 +62,7 @@ export default function TitleBar({
   workspaceLayoutOpen = false,
   onBrowser,
   browserOn = false,
+  chatsInView = '',
 }) {
   const { api, capabilities } = useConsole()
   const hintSidebar = useHint('toggle-sidebar')
@@ -108,6 +110,7 @@ export default function TitleBar({
           </button>
         )}
         <div className="tb-title">RMA</div>
+        <NeedsYouMark visible={chatsInView} />
         {onBrowser && (
           <button
             className="tb-toggle"
@@ -150,6 +153,7 @@ export default function TitleBar({
         <button className="tb-toggle" onClick={onForward} disabled={!canForward} title="Forward">
           <ArrowRight {...ARROW} />
         </button>
+        <NeedsYouMark visible={chatsInView} />
       </div>
       <div className="tb-title" data-tauri-drag-region>
         RMA

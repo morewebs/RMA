@@ -216,3 +216,17 @@ test('switching cards off leaves a note a feature put in the stack itself', () =
   store.setCards(false)
   assert.deepEqual(cards().map((toast) => toast.title), ['The screen could not be captured'])
 })
+
+test('no card for a chat on screen in any window, and its card leaves once it is shown', () => {
+  const shown = new Set(['pane'])
+  const toasts = createToastStore({ setTimer: () => 0, clearTimer: () => {} })
+  const bus = createNotifyBus({ store: setup().store, toasts, play: async () => true, isOnScreen: (id) => shown.has(id) })
+  const cards = () => toasts.read().filter((toast) => !toast.leaving).map((toast) => toast.chatId)
+  bus.notify('approval', { key: 'a', chatId: 'pane' })
+  assert.deepEqual(cards(), [])
+  bus.notify('approval', { key: 'b', chatId: 'other' })
+  bus.notify('finished', { key: 'c', chatId: 'loud', quietWhenLooking: false })
+  assert.deepEqual(cards(), ['other', 'loud'])
+  bus.clearShown((id) => id === 'other' || id === 'loud')
+  assert.deepEqual(cards(), ['loud'])
+})

@@ -31,7 +31,7 @@ switches to Settings.
 | `title`, `body` (or `line`) | Words on the card, already through `t()`. Never a command, a path or file content. |
 | `actions` | `[{ label, run }]` buttons on the card. |
 | `render` | A component `({ toast, dismiss })` that draws the whole card. |
-| `sticky`, `duration` | Requests stay until settled; other cards leave after 8 s. |
+| `sticky`, `duration` | Requests stay until settled; other cards leave after 8 s. The console's own requests leave after 10 s where a title bar keeps their count. |
 | `tone` | `service` only: `failure`, `review` or `success`. |
 | `cue` | A cue name instead of the kind's own, or null. |
 | `sound`, `toast` | `false` to leave that out. |
@@ -48,6 +48,10 @@ switches to Settings.
   sounds, and reaches the island, but gets no card and no system notification.
   A focused window refreshes its record every 5 s, and a record older than
   15 s is ignored, so a window that closed cannot keep a chat quiet.
+- **On screen:** a chat shown in any window that is not hidden, in a pane, in
+  Bots or in a window of its own, focused or not, gets no card, and a card
+  about it leaves as soon as it is shown. The sound and the system
+  notification still follow "already looking".
 - **Quiet hours** (off by default, 22:00 to 08:00, half hour steps, may cross
   midnight): only requests sound and reach the island. Cards still arrive, and
   the system notification channel is asked to be silent.
@@ -86,6 +90,14 @@ The Focus timer says when it moves from work to rest and back (`focus`) from its
 own `Plugin.jsx`, while that built-in plugin is on
 ([built-in.md](plugins/built-in.md)).
 
+## What still waits
+
+A card is news and leaves. A request stays in the sidebar's "Needs you" bar,
+and in the title bar's "Needs you" count (`NeedsYouMark.jsx`) while that bar is
+not on screen or does not list the chat. Pressing the count opens the chat that
+has waited longest. In Bots on a phone there is no title bar, so there the card
+stays until it is answered or closed.
+
 ## Desktop notifications
 
 `system.js` hands what the bus says to the shell (`system_notify.rs`), only
@@ -98,6 +110,8 @@ mode the App's name stands in for the chat's title.
 
 `src/toasts.js` is the queue (four on screen, twenty waiting, requests first),
 `src/Toasts.jsx` draws it. Switching cards off removes the bus's cards only,
-not a note a feature pushed into the queue itself. A plugin's `ui.toast` goes into the same stack, at
+not a note a feature pushed into the queue itself. `src/toast-place.js` says
+where the stack goes: on the end of the sidebar's list, or above the message box
+when no sidebar is open, never over a page's title or its main button. A plugin's `ui.toast` goes into the same stack, at
 most three at once, and is not affected by the card switches. The stack is
 drawn by `PluginProvider`, so every console window has it.

@@ -10,31 +10,40 @@ import { notify, presence, setChatOpener, settle } from './notify.js'
 import { createSignalTracker, signalRows } from './signals.js'
 import { onSystemOpen } from './system.js'
 
+// Long enough to read. The request itself stays in "Needs you".
+const REQUEST_CARD_MS = 10_000
+
 /** `visible` is the ids of the chats on screen, joined by commas. */
 export function useLookingPresence(visible) {
   useEffect(() => {
     presence.show(visible ? visible.split(',') : [])
-    const read = () => (document.hidden || !document.hasFocus() ? presence.release() : presence.publish())
+    const read = () => {
+      if (document.hidden || !document.hasFocus()) presence.release()
+      presence.publish()
+    }
     window.addEventListener('focus', presence.publish)
     window.addEventListener('blur', presence.release)
-    window.addEventListener('pagehide', presence.release)
+    window.addEventListener('pagehide', presence.leave)
     document.addEventListener('visibilitychange', read)
     const beat = setInterval(presence.publish, BEAT_MS)
     return () => {
       clearInterval(beat)
       window.removeEventListener('focus', presence.publish)
       window.removeEventListener('blur', presence.release)
-      window.removeEventListener('pagehide', presence.release)
+      window.removeEventListener('pagehide', presence.leave)
       document.removeEventListener('visibilitychange', read)
     }
   }, [visible])
 }
 
-export default function NotifyWatcher({ visible, onOpenChat }) {
+/** `marked`: the shell has a title bar or sidebar that keeps count of what waits. */
+export default function NotifyWatcher({ visible, onOpenChat, marked = false }) {
   const { api, sessions, sessionsAnswered, chats, archived, devices, thisDevice } = useConsole()
   // Before the news effect, so a finish is judged against what is on screen now.
   useLookingPresence(visible)
 
+  const counted = useRef(marked)
+  counted.current = marked
   const open = useRef(onOpenChat)
   open.current = onOpenChat
   useEffect(() => setChatOpener((id) => open.current(id)), [])
@@ -59,7 +68,12 @@ export default function NotifyWatcher({ visible, onOpenChat }) {
         continue
       }
       const { kind, ...about } = event
-      notify(kind, { ...about, from: harnessName(about.harness) })
+      const request = kind === 'approval' || kind === 'question'
+      notify(kind, {
+        ...about,
+        from: harnessName(about.harness),
+        ...(request && counted.current && { sticky: false, duration: REQUEST_CARD_MS }),
+      })
     }
   }, [api, sessions, sessionsAnswered, chats, archived, devices, thisDevice])
 

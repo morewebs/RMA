@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, ArrowRight, Info, Layout, List, Plus, SidebarSimple } from '@phosphor-icons/react'
 import AboutModal from '../AboutModal.jsx'
+import NeedsYouMark from '../features/notify/NeedsYouMark.jsx'
 import { useConsole } from '../state/console.jsx'
 
 // The desktop's titlebar without Tauri: no drag region, no caption buttons,
@@ -17,6 +18,7 @@ export default function WebTitleBar({
   onNewChat,
   onSplit = null,
   workspaceLayoutOpen = false,
+  chatsInView = '',
 }) {
   const { api, capabilities } = useConsole()
   const [about, setAbout] = useState(false)
@@ -29,6 +31,7 @@ export default function WebTitleBar({
           <List size={23} />
         </button>
         <div className="web-tb-title">RMA</div>
+        <NeedsYouMark visible={chatsInView} />
         {canBack && <button type="button" className="web-tb-toggle" onClick={onBack} aria-label="Back">
           <ArrowLeft size={21} />
         </button>}
@@ -75,6 +78,7 @@ export default function WebTitleBar({
         >
           <ArrowRight size={16} weight="bold" />
         </button>
+        <NeedsYouMark visible={chatsInView} />
       </div>
       <div className="web-tb-title">
         RMA

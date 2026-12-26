@@ -47,6 +47,7 @@ import { visibleToolsForMode } from './integration-mode.js'
 import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
+import { dockedChats } from './features/notify/waiting.js'
 import { attentionForSession, attentionTitle, isAttentionRow, needsYou } from './needs-you.js'
 import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
@@ -523,6 +524,9 @@ export default function Sidebar({
   // a chat whose harness is starving should not be hidden by a query typed for
   // something else.
   const needs = useMemo(() => needsYou(rows), [rows])
+  // The title bar counts only the waiting chats this bar does not show.
+  useEffect(() => dockedChats.set(open && !botSlot ? needs.chats.map((row) => row.id) : []), [open, botSlot, needs])
+  useEffect(() => () => dockedChats.set([]), [])
 
   // The chat list is one Tab stop, not one per row. A working sidebar holds
   // dozens of chats, and a Tab per row (plus a Tab for each row's hover archive

@@ -1,15 +1,15 @@
-/* The corner stack, below the title bar and pane headers and clear of the
-   composer. A new card joins underneath, so it never moves one already being
-   read; the stack floats over the page and takes no room in it. */
+/* The stack stands on its bottom edge, at the place toast-place.js finds. A new
+   card joins on top, so it never moves one already being read; the stack
+   floats over the page and takes no room in it. */
 
 .tst-stack {
   position: fixed;
-  top: calc(84px + env(safe-area-inset-top, 0px));
-  right: 18px;
+  bottom: 16px;
+  left: 16px;
   z-index: 80;
   display: flex;
-  flex-direction: column;
-  width: min(360px, calc(100vw - 36px));
+  flex-direction: column-reverse;
+  width: min(360px, calc(100vw - 32px));
   pointer-events: none;
 }
 
@@ -113,15 +113,6 @@
   color: var(--text-primary);
 }
 
-@media (max-width: 639px) {
-  .tst-stack {
-    top: calc(52px + env(safe-area-inset-top, 0px));
-    right: 16px;
-    left: 16px;
-    width: auto;
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .tst-slot {
     transition:
@@ -137,6 +128,6 @@
 @keyframes tst-arrive {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(6px);
   }
 }

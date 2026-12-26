@@ -7,7 +7,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('each main shell watches for news and a pop-out reports what it shows', () => {
   for (const shell of ['../../App.jsx', '../../web/WebShell.jsx']) {
-    assert.match(read(shell), /<NotifyWatcher visible=\{popup \? '' : watchKey\} onOpenChat=/, shell)
+    assert.match(read(shell), /<NotifyWatcher visible=\{popup \? '' : watchKey\} marked=\{[^\n]+\} onOpenChat=/, shell)
+    assert.match(read(shell), /chatsInView=\{popup \? '' : watchKey\}/, shell)
   }
   assert.match(read('../../ChatWindowShell.jsx'), /useLookingPresence\(activeChatId/)
 })
@@ -35,6 +36,14 @@ test('Settings has a Notifications tab with only the kinds that are sent', () =>
   // A column where there is a way to tell: no desktop notes in a browser, no sound on a phone.
   assert.match(page, /systemAvailable && \{\s*id: 'os'/)
   assert.match(page, /!isMobile && \{ id: 'sound'/)
+})
+
+test('a card that leaves by itself leaves its count in the bar', () => {
+  assert.match(read('./NotifyWatcher.jsx'), /request && counted\.current && \{ sticky: false, duration: REQUEST_CARD_MS \}/)
+  for (const bar of ['../../TitleBar.jsx', '../../web/WebTitleBar.jsx']) {
+    assert.equal(read(bar).match(/<NeedsYouMark visible=\{chatsInView\} \/>/g)?.length, 2, `${bar}: phone and desktop`)
+  }
+  assert.match(read('../../Sidebar.jsx'), /dockedChats\.set\(open && !botSlot \?/)
 })
 
 test('a focused window keeps its record fresh', () => {

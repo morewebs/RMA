@@ -1361,9 +1361,10 @@ function Shell({
               onNewChat={() => select('new')}
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
+              chatsInView={popup ? '' : watchKey}
             />}
             <FeatureShortcuts onOpen={goView} enabled={full} web />
-            <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openSession(id) }} />
+            <NotifyWatcher visible={popup ? '' : watchKey} marked={!(phone && isBotsView(view))} onOpenChat={(id) => { setPopup(null); openSession(id) }} />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>
