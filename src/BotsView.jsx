@@ -408,15 +408,19 @@ export default function BotsView({
     starters: crew ? NO_ROWS : startersFor(key),
     disabled: online ? null : 'This machine is offline',
     onRun: crew ? (patch) => setCrewRun({ ...crewRun, ...patch, key }) : saveRun,
-    create: (text, options) => createChat(text, null, runCfg.harness_id, runCfg.model ?? null, null, runCfg.effort ?? null, chatPermission(runCfg.permission_mode, allHarnesses.find((app) => app.id === runCfg.harness_id)), {
-      ...options,
-      deviceId: machine,
-      synced: Boolean(shell?.synced) || Boolean(machine),
-      endpointId: runCfg.default_model_connection_id ?? null,
-      appAccountId: runCfg.app_account_id ?? null,
-      botId: cfg.id,
-      ...(crew ? { participantBotIds: crew.members.map((each) => each.config.id) } : {}),
-    }),
+    // `run`: what the message itself changed about this run (/model).
+    create: (text, { run: said = null, ...options }) => {
+      const runs = said ? { ...runCfg, ...said } : runCfg
+      return createChat(text, null, runs.harness_id, runs.model ?? null, null, runs.effort ?? null, chatPermission(runs.permission_mode, allHarnesses.find((app) => app.id === runs.harness_id)), {
+        ...options,
+        deviceId: machine,
+        synced: Boolean(shell?.synced) || Boolean(machine),
+        endpointId: runs.default_model_connection_id ?? null,
+        appAccountId: runs.app_account_id ?? null,
+        botId: cfg.id,
+        ...(crew ? { participantBotIds: crew.members.map((each) => each.config.id) } : {}),
+      })
+    },
     onCreated: (id, text) => {
       setJustSent({ id, text })
       keep(place, { chats: { [key]: { chat: id } } })

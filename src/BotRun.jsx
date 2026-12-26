@@ -96,14 +96,16 @@ export function useBotRun(value, machine = null) {
 }
 
 /// `look` is `fields` (a form, a panel) or `composer` (the row under a
-/// message). `named` spells the App's name beside its mark there.
-export function BotRunPickers({ run, value, onChange, look = 'fields', named = true, disabled = false }) {
+/// message). `named` spells the App's name beside its mark there. `openRef`
+/// opens a picker from elsewhere in the same message box, by its name.
+export function BotRunPickers({ run, value, onChange, look = 'fields', named = true, disabled = false, openRef = null }) {
   const [picker, setPicker] = useState(null)
   const [adding, setAdding] = useState(false)
   const [managing, setManaging] = useState(false)
   const web = isWeb()
   const composer = look === 'composer'
   const optionsRef = useRef(null)
+  const rowRef = useRef(null)
   const permission = value.permission_mode ?? BOT_PERMISSIONS.default_permission
   const permissionName = permissionModeLabel(permission)
   // The bot keeps it, and the next new chat, bot or automation starts with it.
@@ -153,6 +155,13 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
   )
   // A narrow composer keeps these behind Chat options, as a chat's does.
   const fromOptions = (kind) => () => setPicker({ kind, opener: optionsRef.current?.querySelector('.nc-compact-options') })
+  if (openRef) {
+    openRef.current = (kind) => {
+      const opener = rowRef.current?.querySelector(`[data-picker='${kind}']`)
+      if (opener) setPicker({ kind, opener })
+      else fromOptions(kind)()
+    }
+  }
   const folded = composer && !named && [
     ...(run.efforts.length > 0 ? [{ label: 'Effort', hint: effortLabel(run.effort), onSelect: fromOptions('effort') }] : []),
     { label: 'Permission', hint: permissionName, onSelect: fromOptions('permission') },
@@ -161,7 +170,7 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
   return (
     <>
       {composer ? <>
-        <div className="nc-pickers">{appButton}{modelButton}{effortButton}{permissionButton}</div>
+        <div className="nc-pickers" ref={rowRef}>{appButton}{modelButton}{effortButton}{permissionButton}</div>
         {folded && <span className="bp-options" ref={optionsRef}><ComposerOptions items={folded}
           label={`Chat options: ${folded.map((item) => `${item.label} ${item.hint}`).join(', ')}`} title={folded.map((item) => item.label).join(' and ')} /></span>}
       </> : (

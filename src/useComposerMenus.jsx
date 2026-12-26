@@ -39,6 +39,8 @@ export function useComposerMenus({
   choicesFor = null,
   // What the / panel can do in this message box (slash-menu.js, restingRows).
   panel = null,
+  // The actions of RMA's own words this message box can run; null is all.
+  runs = null,
   enabled = true,
 }) {
   const { commandsFor, commandsRev, filesFor, chats, connection } = useConsole()
@@ -62,7 +64,9 @@ export function useComposerMenus({
   // Where the / button put a slash. Closing the panel takes that one back.
   const placed = useRef(null)
 
-  const appConsole = consoleCommands(view?.commands ?? [])
+  const canRun = (c) => !runs || runs.includes(c.action ?? c.name)
+  const listed = (view?.commands ?? []).filter((c) => c.route !== 'console' || canRun(c))
+  const appConsole = consoleCommands(listed)
   const menu = enabled ? menuAt(text, caret, appConsole) : null
   const menuKey = menuKeyOf(menu)
   const open = Boolean(menu) && dismissed !== menuKey
@@ -171,8 +175,8 @@ export function useComposerMenus({
   if (open) {
     if (menu.kind === '/') {
       items = slashRows(menu.query, {
-        commands: view?.commands ?? [],
-        own: ownCommands({ inChat, cloud: cloudReady }),
+        commands: listed,
+        own: ownCommands({ inChat, cloud: cloudReady }).filter(canRun),
         inChat,
         panel: {
           mention: () => begin('@'),
