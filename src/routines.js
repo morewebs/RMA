@@ -114,7 +114,7 @@ export function routineLine(row, zone) {
   const when = whenWords(row, zone)
   // The machine keeps an event, and nothing listens for it yet.
   const waits = row.kind === 'goal' && row.triggers?.length > 0
-  const parts = [when, ...(waits ? ['not automatic yet'] : []), ...(row.kind === 'check_in' ? ['only tells you'] : []), ...(row.until ? [`until ${row.until}`] : [])]
+  const parts = [waits ? `Not automatic yet: ${when.charAt(0).toLowerCase()}${when.slice(1)}` : when, ...(row.kind === 'check_in' ? ['only tells you'] : []), ...(row.until ? [`until ${row.until}`] : [])]
   const band = routineBand(row)
   if (band === 'running') return { text: `Working now · ${when}`, trouble: false }
   if (row.last_error) return { text: `Did not finish: ${row.last_error}`, trouble: true }

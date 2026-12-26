@@ -4,7 +4,7 @@
 .rt-items small.is-error { color: var(--red); }
 .rt-items li[data-band='off_or_done'] b { color: var(--text-2); }
 .rt-findings li { align-items: flex-start; padding-block: 8px; }
-.rt-findings b { white-space: normal; }
+.bp-items.rt-findings b { white-space: normal; }
 .rt-findings .bp-icon[aria-pressed='true'], .rt-findings .bp-icon[aria-pressed='true'] svg { color: var(--text-accent); }
 .bp-items .rt-summary { display: -webkit-box; overflow: hidden; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 

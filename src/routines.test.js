@@ -41,7 +41,7 @@ test('the merged list and the lists behind it become one row each', () => {
   assert.deepEqual(rows.map((row) => row.id), ['d', 'c', 'a', 'b'])
   const line = (id) => routineLine(rows.find((row) => row.id === id), HERE)
   assert.match(line('a').text, /^Weekdays at 9:00.*, Tokyo time$/)
-  assert.equal(line('b').text, 'When GitHub says push · not automatic yet · until it ships')
+  assert.equal(line('b').text, 'Not automatic yet: when GitHub says push · until it ships')
   assert.equal(line('c').text, 'Twice a day · only tells you')
   assert.deepEqual(line('d'), { text: 'Did not finish: no network', trouble: true })
   // An older machine answers without its merged list.

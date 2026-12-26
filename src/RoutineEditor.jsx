@@ -133,11 +133,11 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
               {away && <p className="bp-hint">On {draft.timezone.replaceAll('_', ' ')} time.</p>}
             </>}
             {!draft.tells && draft.onEvent && <>
+              <p className="bp-notice">RMA keeps this, but nothing starts it by itself yet. To start work from a webhook today, make a rule in Automations.</p>
               <PanelPick label="From" value={draft.source} picker="routine-source" items={EVENT_SOURCES.map(({ id, name }) => ({ id, name }))}
                 onChange={(source) => pick({ source, event: EVENT_SOURCES.find((each) => each.id === source).event })} />
               <PanelField label="What happens there"><input value={draft.event} spellCheck={false} placeholder="pull_request.opened" onChange={(event) => pick({ event: event.target.value })} /></PanelField>
               <PanelField label="Stop when (optional)"><input value={draft.until} placeholder="The release is out" onChange={(event) => pick({ until: event.target.value })} /></PanelField>
-              <p className="bp-notice">RMA keeps this, but nothing starts it by itself yet. To start work from a webhook today, make a rule in Automations.</p>
             </>}
           </div>
         </div>
