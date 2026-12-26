@@ -2009,9 +2009,6 @@ export default function NewChat({
   const accountTriggerLabel = accountNote
     ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
     : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`
-  // In the desktop setup row the default sign-in is just the account icon.
-  // Its name stays in the tooltip and on the phone under the greeting.
-  const quietAccount = !phone && !accountNote && chosenAccount.selected?.id === 'existing'
   const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
     && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
       <div className="nc-app-account">
@@ -2029,15 +2026,13 @@ export default function NewChat({
           })}
         >
           <UserCircle size={16} aria-hidden="true" />
-          {!quietAccount && (
-            <span className="nc-account-name">
-              <strong className={chosenAccount.selected ? 'pv' : undefined}>
-                {accountNote
-                  ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
-                  : chosenAccount.selected?.label ?? 'Choose account'}
-              </strong>
-            </span>
-          )}
+          <span className="nc-account-name">
+            <strong className={chosenAccount.selected ? 'pv' : undefined}>
+              {accountNote
+                ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
+                : chosenAccount.selected?.label ?? 'Choose account'}
+            </strong>
+          </span>
           <CaretDown size={13} aria-hidden="true" />
         </button>
         {accountPickerOpen && (
