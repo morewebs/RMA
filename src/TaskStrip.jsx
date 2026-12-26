@@ -7,6 +7,7 @@ import { CaretUp, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
 import MotionFold from './MotionFold.jsx'
 import { errorCopy } from './error-copy.js'
 import { useEscLayer } from './esc-layer.js'
+import { usePrivacyMode } from './privacy.js'
 import { ranFor, stripWords } from './running-tasks.js'
 import { roomAbove } from './room-above.js'
 import { elapsedLabel } from './step-words.js'
@@ -17,6 +18,8 @@ import './task-strip.css'
 function TaskRow({ task, readAt, now, canAct, onStop }) {
   const [stopping, setStopping] = useState(false)
   const [problem, setProblem] = useState(null)
+  // The blur does not reach a tooltip.
+  const privacy = usePrivacyMode()
   const stop = async () => {
     setStopping(true)
     setProblem(null)
@@ -31,7 +34,7 @@ function TaskRow({ task, readAt, now, canAct, onStop }) {
   return (
     <li className="ts-row" data-failed={task.failed || undefined}>
       <div className="ts-row-top">
-        <span className="ts-name pv" title={task.title}>{task.title}</span>
+        <span className="ts-name pv" title={privacy ? undefined : task.title}>{task.title}</span>
         <span className="ts-time">{task.failed ? `Failed after ${time}` : time}</span>
         {task.canStop && (
           <button type="button" className="ts-stop" disabled={stopping || !canAct} onClick={stop} aria-label="Stop this task">
@@ -39,8 +42,8 @@ function TaskRow({ task, readAt, now, canAct, onStop }) {
           </button>
         )}
       </div>
-      {task.command && <code className="ts-line pv" title={task.command}>{task.command}</code>}
-      {task.output && <code className="ts-line ts-output pv" title={task.output}>{task.output}</code>}
+      {task.command && <code className="ts-line pv" title={privacy ? undefined : task.command}>{task.command}</code>}
+      {task.output && <code className="ts-line ts-output pv" title={privacy ? undefined : task.output}>{task.output}</code>}
       {problem && <p className="ts-problem" role="alert">{problem}</p>}
     </li>
   )

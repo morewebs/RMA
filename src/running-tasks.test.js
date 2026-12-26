@@ -89,7 +89,7 @@ test('the strip follows privacy mode and both reduced-motion switches', () => {
   for (const rule of css.matchAll(/^ {2}(html[^{]*)\{/gm)) assert.match(rule[1], /html:not\(\[data-reduce-motion\]\)/)
   const jsx = source('TaskStrip.jsx')
   for (const part of ['task.title', 'task.command', 'task.output']) {
-    assert.match(jsx, new RegExp(`className="[^"]*\\bpv\\b[^"]*" title=\\{${part.replace('.', '\\.')}\\}`), `${part} is veiled`)
+    assert.match(jsx, new RegExp(`className="[^"]*\\bpv\\b[^"]*" title=\\{privacy \\? undefined : ${part.replace('.', '\\.')}\\}`), `${part} is veiled`)
   }
 })
 
