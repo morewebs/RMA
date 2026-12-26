@@ -13,6 +13,16 @@ const backdrop = (url = '') => (url.includes('window=island')
   ? [{ tag: 'style', injectTo: 'head', children: 'html { background: #3d4a5c !important }' }]
   : [])
 
+// The web console, on the same sample data: signed in, and with a link to the
+// one computer of the account that is this backend.
+const webConsole = `
+        localStorage.setItem('openremote-web-tokens', JSON.stringify({ access: 'mock-preview', refresh: null, expiresAt: 0 }));
+        window.__OPENREMOTE_CLOUD__ = { api: location.origin + '/__mock', issuer: location.origin + '/__mock' };
+        window.__OPENREMOTE_PEER__ = {
+          ensureDevice: async () => ({ id: 'preview-browser' }), knowDevices() {}, close() {},
+          fetchFor: () => (url, init) => { const at = new URL(url); return fetch('/__mock' + at.pathname + at.search, init) },
+        };`
+
 // Signing in on this computer belongs to the desktop app, and its button opens
 // the provider's own page. The preview offers it in a browser, and every App
 // sign-in opens the stand-in page instead: nothing here may reach a provider.
@@ -47,7 +57,7 @@ const server = await createServer({
       tag: 'script', injectTo: 'head-prepend', children: `
         localStorage.setItem('openremote-daemon-url', location.origin + '/__mock');
         localStorage.setItem('openremote-daemon-token', 'mock-preview');
-        localStorage.setItem('openremote-onboarded', '1');
+        localStorage.setItem('openremote-onboarded', '1');${originalUrl?.startsWith('/web.html') ? webConsole : ''}
       `,
     }] },
     configureServer(vite) {
@@ -60,7 +70,7 @@ const server = await createServer({
   }],
 })
 await server.listen()
-console.log(`\nRMA mock preview: http://127.0.0.1:${port}/#new\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n`)
+console.log(`\nRMA mock preview: http://127.0.0.1:${port}/#new\nThe web console:  http://127.0.0.1:${port}/web.html\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n`)
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
   backend.close()
   await server.close()

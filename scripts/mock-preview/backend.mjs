@@ -3,12 +3,14 @@ import { readFile } from 'node:fs/promises'
 import { APP_ACCOUNTS, CHAT_APPS, Refusal, createMockModels } from './models.mjs'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
+import { botsScenario, createMockBots } from './bots.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
 const LAST = ['rivera', 'park', 'haddad', 'okafor', 'novak', 'silva', 'tanaka', 'berg', 'costa', 'dubois', 'moreau', 'patel', 'quinn', 'reyes', 'lind']
 const DAY = 86400
+const DEVICE = 'preview-desktop'
 
 function previewCrowd(self, count, invited) {
   const now = Date.now() / 1000
@@ -82,7 +84,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -99,12 +101,23 @@ async function dictationPlugin(enabled) {
 /** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
-  let recap, bots, apps, dictation
+  let recap, apps, dictation
   let cloudSigningIn
   let usageOut = false
   let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
+  // A routine that ran while nobody was there: its chat is there, finished.
+  function startRun(botId, title) {
+    const chat = { ...session(randomUUID(), title, 'claude', `/preview/bots/${botId}`), bot_id: botId, started_by: 'routine', brief_mode: 'interactive' }
+    sessions.unshift(chat)
+    say(chat, 'user', title)
+    say(chat, 'assistant', 'Finished. Two pull requests went in since the last report.')
+    status(chat, 'idle')
+    return chat
+  }
+  const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
+  const mockBots = createMockBots({ startRun })
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   let revision = 1
@@ -168,7 +181,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       session('navigation', 'Simplify navigation', 'codex', '/preview/rma'),
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
-    bots = []
+    mockBots.reset()
     if (next === 'showcase') {
       const workspace = '/preview/calendar'
       projects = [{ id: 'calendar', name: 'Calendar', folders: [workspace] }]
@@ -193,7 +206,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         connector: 'github', guard_action: 'ask', quick_replies: ['Post comment', 'Keep as draft'],
         updated_at: now - 4 * 60_000,
       }]
-      bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
+      mockBots.reset({ bots: [reviewer, createBotFromTemplate('release-notes-drafter', { now })] })
     }
     if (next === 'team') {
       // With a model and an effort of its own, so its chat box shows all it can.
@@ -256,6 +269,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         worker('atlas-check', 'Check the redraw on a slow phone', 'opencode', stamp - 60, 'idle'),
       ]
     }
+    // What people have with their bots today, and the lists it must leave.
+    const bots = next === 'bots' ? botsScenario({ session, now }) : null
+    if (bots) {
+      mockBots.reset(bots)
+      projects = bots.projects
+      sessions = bots.chats.map(({ lines: _lines, ago: _ago, ...chat }) => chat)
+    }
     // Listed newest first, an hour apart, so every sort has something to sort.
     sessions.forEach((chat, i) => { chat.created_at = now - i * 3_600_000 })
     automations = []
@@ -269,6 +289,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
     for (const chat of sessions) {
       if (next === 'showcase') continue
+      if (bots) {
+        const { lines, ago } = bots.chats.find((each) => each.id === chat.id)
+        for (const { role, text } of lines) say(chat, role, text)
+        Object.assign(chat, { created_at: now - ago, updated_at: now - ago, ...(chat.started_by || chat.parent ? {} : { last_prompt_at: now - ago }) })
+        continue
+      }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: chat.title } })
       // The three ways an App can report its context: with a limit, without
       // one, and not at all yet.
@@ -309,9 +335,6 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       review.updated_at = now - 2 * 3_600_000
     }
     if (next === 'showcase') {
-      const say = (chat, role, text) => addEvent(chat, {
-        type: 'message.added', message: { id: randomUUID(), role, text },
-      })
       const [parser, review, docs, fixtures, changelog, timezone, exports] = sessions
       say(parser, 'user', 'Reject impossible dates before they reach the calendar. Add a regression test and ask me before committing.')
       say(parser, 'assistant', 'The parser no longer rolls February 30 into March. I added regression tests for invalid month lengths and leap years. All nine tests pass.')
@@ -571,6 +594,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         askApproval(chat, body.command)
         return reply(res, { ok: true })
       }
+      if (path === '/__preview/routine' && method === 'POST') return reply(res, startRun(body.bot, body.title ?? 'Morning report'))
       if (path === '/__preview/outage' && method === 'POST') {
         usageOut = body.out === true
         return reply(res, { ok: true })
@@ -604,13 +628,39 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         res.on('close', () => streams.get('workspace')?.delete(res))
         return
       }
-      if (scenario === 'showcase' && path === '/bots' && method === 'GET') return reply(res, { bots })
+      if (['showcase', 'bots', 'first-bot'].includes(scenario)) {
+        const answer = mockBots.handle(method, path, body)
+        if (answer) return reply(res, answer.body, answer.status)
+      }
+      // A synced chat's log and the list of them, as the web console reads both.
+      if (path === '/sync/summary') return reply(res, { v: 1, tombstones: [], sessions: sessions.map((chat) => ({
+        id: chat.id, executor: DEVICE, head: (chat.events.at(-1)?.seq ?? 0) + 1, created_at: chat.created_at, updated_at: chat.updated_at,
+        last_prompt_at: chat.last_prompt_at, bot_id: chat.bot_id,
+      })) })
+      const log = path.match(/^\/sync\/sessions\/([^/]+)\/events$/)?.[1]
+      if (log) {
+        const chat = sessions.find((row) => row.id === log)
+        if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        const { events, ...row } = chat
+        const from = Number(url.searchParams.get('from')) || 0
+        const created = { v: 1, seq: 0, session_id: chat.id, at: chat.created_at, type: 'session.created', session: { ...row, executor: DEVICE, status: 'idle' } }
+        const all = [created, ...events.map((event) => ({ v: 1, session_id: chat.id, ...event }))]
+        return reply(res, { events: all.filter((event) => event.seq >= from), head: (events.at(-1)?.seq ?? 0) + 1 })
+      }
+      // The account the web console signs in to, with this computer in it.
+      if (path === '/devices') return reply(res, {
+        account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
+        devices: [{ id: DEVICE, name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.24', online: true }],
+      })
+      if (path === '/oauth/userinfo') return reply(res, { sub: 'preview-account', email: 'alex@example.test' })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (['/sessions', '/sessions/with-app-account'].includes(path) && method === 'POST') {
         // No source takes the App's default; "app" is always the App's own.
         const source = body.app_account_id ? { endpoint_id: null, model: body.model }
           : models.bind(body.harness, body.endpoint_id, body.model, { useDefault: true })
-        const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/rma')
+        const chat = session(randomUUID(), null, body.harness, body.workspace || (body.bot_id ? `/preview/bots/${body.bot_id}` : '/preview/rma'))
+        if (body.bot_id) chat.bot_id = body.bot_id
+        if (body.participant_bot_ids?.length) chat.participant_bot_ids = body.participant_bot_ids
         Object.assign(chat, { effort: body.effort, permission_mode: body.permission_mode ?? 'default', fast: body.fast === true, model: source.model })
         if (source.endpoint_id) chat.endpoint_id = source.endpoint_id
         if (body.app_account_id) chat.app_account_id = body.app_account_id
@@ -905,7 +955,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })
@@ -1011,6 +1061,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           addEvent(chat, { type: 'session.updated', session })
           return reply(res, { ...session, updated_at: chat.updated_at })
         }
+        if (action === 'history') return reply(res, { events: chat.events.slice(-(Number(url.searchParams.get('limit')) || 200)), has_more: false })
         if (action === 'decisions') return reply(res, chat.status === 'waiting'
           ? pendingDecisions(chat) : [])
         const dismissQuestions = action === 'steer' && body.dismiss_questions === true
