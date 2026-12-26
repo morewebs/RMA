@@ -138,6 +138,12 @@
 .is-mobile .sm-row { min-height: var(--control-touch); font-size: 14px; }
 .is-mobile .sm-slider .effort-panel-slider { block-size: var(--control-touch); }
 
+/* A window this narrow, or a finger, gets the same rows outside the phone apps. */
+@media (max-width: 480px), (pointer: coarse) {
+  .sm-row { min-height: var(--control-touch); font-size: 14px; }
+  .sm-slider .effort-panel-slider { block-size: var(--control-touch); }
+}
+
 /* The + and the / of a message box. */
 .ca-start { display: flex; flex: none; align-items: center; }
 .ca-slash > span { font: 500 15px/1 var(--font-sans); }
