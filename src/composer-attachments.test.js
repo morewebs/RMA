@@ -18,6 +18,7 @@ import {
   outgoing,
   outgoingOrThrow,
   pastedPictures,
+  preferredClipboardType,
   takePictures,
   takesNoPictures,
   takesPictures,
@@ -200,4 +201,12 @@ test('the composer pastes through the plan, so words are never dropped with a pi
   const view = readFileSync(new URL('./ComposerAttachments.jsx', import.meta.url), 'utf8')
   assert.match(view, /const plan = pastePlan\(e, \{ enabled, refuse \}\)/)
   assert.match(view, /if \(!plan\.keepDefault\) e\.preventDefault\(\)/)
+})
+
+test('clipboard reading prefers supported image MIME types over other image formats and text', () => {
+  assert.equal(preferredClipboardType(['text/plain', 'image/bmp', 'image/png']), 'image/png')
+  assert.equal(preferredClipboardType(['image/svg+xml', 'image/jpeg']), 'image/jpeg')
+  assert.equal(preferredClipboardType(['text/html', 'image/bmp']), 'image/bmp')
+  assert.equal(preferredClipboardType(['text/plain']), 'text/plain')
+  assert.equal(preferredClipboardType(['text/html']), null)
 })
