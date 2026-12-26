@@ -1,8 +1,12 @@
-.chatview {
+/* New chat has the same message box, at the same edges. */
+:is(.chatview, .newchat) {
   --cv-gutter: 28px;
   --cv-measure: 740px;
-  --cv-paper: var(--surface-rail);
   --cv-attention: var(--attention);
+}
+
+.chatview {
+  --cv-paper: var(--surface-rail);
   --trace-expand: 245ms;
   --trace-fold: 185ms;
   --trace-step: 190ms;
@@ -615,13 +619,13 @@
 .cv-foot.is-stacked > textarea { min-height: 48px; }
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
-:is(.cv-box textarea, .nc-box > textarea),
-:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .ca-start) {
+.cv-box textarea,
+.cv-foot > :is(.nc-pickers, .ca-start) {
   transform-origin: left center;
 }
-:is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
+.cv-foot > .nc-send-group { transform-origin: right center; }
 
-.cv-foot :is(.nc-meta:not(.ca-attach), .nc-compact-options) {
+.cv-foot .nc-meta:not(.ca-attach) {
   border-radius: var(--radius-compact);
   cursor: pointer;
 }
@@ -647,9 +651,11 @@
 .cv-foot .cv-send-actions { margin-left: 4px; }
 
 .cv-foot button:disabled { cursor: default; }
-:is(.cv-foot, .nc-foot) .nc-meta { color: var(--text-2); }
+.cv-foot .nc-meta { color: var(--text-2); }
+/* What may do anything is said in colour, in every size of the box. */
+.cv-foot .nc-meta:has(.nc-permission-icon.is-full) .nc-picker-value { color: var(--attention); }
 
-.chatview :is(.cv-foot button, .cv-trace-toggle, .cv-input-panel button, .cv-file-list button):focus-visible {
+:is(.chatview, .newchat) :is(.cv-foot button, .cv-trace-toggle, .cv-input-panel button, .cv-file-list button):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -676,21 +682,15 @@
   margin-top: 6px;
 }
 
-.cv-foot.is-compact-composer.is-stacked :is(.nc-pickers > .nc-meta, .nc-compact-options) { min-width: var(--control-touch); height: var(--control-touch); font-size: 13px; }
-.cv-foot.is-stacked .nc-compact-options > svg { width: 20px; height: 20px; }
+.cv-foot.is-compact-composer.is-stacked .nc-pickers > .nc-meta { min-width: var(--control-touch); height: var(--control-touch); font-size: 13px; }
 /* The smallest phones hold all of it on one line: the marks give up a little
    width and the model's name shortens. With a plugin's button too, what does
    not fit takes a second line. */
-.cv-foot.is-compact-composer.is-stacked :is(.nc-pickers > [data-picker='permission'], .nc-compact-options) { width: 36px; min-width: 36px; padding: 0; }
+.cv-foot.is-compact-composer.is-stacked .nc-pickers > [data-picker='permission'] { width: 36px; min-width: 36px; padding: 0; }
 .cv-foot.is-compact-composer.is-stacked .nc-pickers > [data-picker='permission']:not(:has(.nc-permission-icon)) { width: auto; padding: 0 6px; }
 .cv-foot.is-compact-composer.is-stacked .nc-pickers > [data-picker='model'] { min-width: 0; }
 .cv-foot.is-compact-composer.is-stacked > .nc-pickers { min-width: 108px; }
 .cv-foot.is-compact-composer.is-stacked > .nc-send-group { margin-left: auto; }
-@media (max-width: 428px) {
-  /* A follow-up typed during a reply shows Stop beside Send. It takes the place
-     of Chat options until the message is sent, so the line does not wrap. */
-  .cv-foot.is-compact-composer.is-stacked:has(.cv-stop-button.is-secondary) > .nc-compact-options { display: none; }
-}
 .is-mobile .cv-foot .nc-send { border-radius: 50%; }
 
 .cv-send-actions {
@@ -742,7 +742,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 }
 
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split .chatview {
+  .split-area.is-split :is(.chatview, .newchat) {
     --cv-gutter: 12px;
   }
 
@@ -1136,7 +1136,7 @@ html[data-reduce-motion] .cv-caret {
 
 /* ---- phone width: tighter gutters, the language holds ---- */
 @media (max-width: 640px) {
-  .chatview {
+  :is(.chatview, .newchat) {
     --cv-gutter: 12px;
   }
 

@@ -1,253 +1,125 @@
+/* New chat: the headline in the space over the message box, and the box where
+   a chat has it. The box is the chat's own (chatview.css), so the first message
+   leaves it standing still. */
 .newchat {
+  /* What a resting message box takes of the page, with the line on top of it. */
+  --nc-rest: 168px;
   position: relative;
   z-index: 0;
   flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto auto 1fr;
-  justify-items: center;
-  padding: 0 40px;
-  background: var(--bg-app);
-}
-
-/* A grid's automatic minimum otherwise follows the unbroken composer row,
-   making a narrow workspace pane wider than its assigned rectangle. */
-.split-area.is-split .newchat {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  background: var(--bg-app);
 }
 
-.split-area.is-split .newchat > :is(.nc-welcome, .nc-above, .nc-box, .nc-under) {
-  min-width: 0;
-  max-width: 100%;
-}
+.newchat > .cv-composer { margin-top: auto; }
 
+/* Out of the flow: a box that grows covers this space, and moves nothing in it. */
 .nc-welcome {
-  grid-row: 1;
-  align-self: end;
-  text-align: center;
-  min-width: 0;
-  max-width: 100%;
+  position: absolute;
+  inset: 0 0 var(--nc-rest);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(var(--cv-gutter) + 8px);
+  overflow: clip;
+}
+
+.nc-headline {
+  position: relative;
+  width: 100%;
+  max-width: var(--cv-measure);
 }
 
 .nc-greeting {
-  margin-block: 0 var(--space-6);
-  color: var(--text-primary);
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-
-.nc-above {
-  grid-row: 2;
-  align-self: end;
-  width: min(620px, 100%);
-}
-
-.nc-box {
   position: relative;
-  grid-row: 3;
-  inline-size: min(620px, 100%);
-  padding: var(--space-3) var(--space-4) var(--space-2);
-}
-
-.nc-box textarea {
-  display: block;
-  width: 100%;
-  min-height: 64px;
-  max-height: 200px;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: none;
-  resize: none;
-  color: var(--text-1);
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.nc-box textarea::placeholder {
-  color: var(--text-3);
-}
-
-.nc-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  column-gap: var(--space-2);
-  margin-block-start: var(--space-3);
+  justify-content: center;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 36px;
+  letter-spacing: -0.02em;
+  text-align: center;
 }
 
-.nc-foot > .nc-pickers {
-  flex: 1 1 0;
-  min-inline-size: 0;
-}
+.nc-greeting > span { flex: none; color: var(--text-secondary); }
 
-/* The App mark and its name, side by side. */
-.nc-provider {
-  column-gap: var(--space-1);
-  place-items: center;
+/* The project's name in the headline is its picker. */
+.nc-place {
   display: inline-flex;
-}
-
-/* The action group keeps its own width as model and provider labels change. */
-.nc-foot > .nc-send-group {
-  flex: 0 0 auto;
-  align-self: center;
-  margin-inline-start: auto;
-}
-
-.nc-effort-wrap > button > svg:not(.nc-picker-caret) {
-  flex-shrink: 0;
-  color: var(--text-accent);
-}
-
-.nc-right {
-  display: flex;
   align-items: center;
-  gap: 4px;
-}
-
-
-.nc-under {
-  grid-row: 4;
-  align-self: start;
-  width: min(620px, 100%);
-}
-
-.nc-below {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 4px;
-  margin: 0 8px 6px;
-}
-
-.nc-below .nc-device {
-  min-width: 0;
-  max-width: 55%;
-}
-
-.nc-below .nc-device:first-child {
-  max-width: 45%;
-}
-
-.nc-below .nc-meta {
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
-  min-height: 32px;
-  gap: 7px;
-  padding: 0 8px;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The App account joins the destination row on the right, with the same
-   compact ghost button shape as the project and machine controls. */
-.nc-below .nc-account-slot {
-  display: flex;
-  flex: 0 1 auto;
-  justify-content: flex-end;
-  min-width: 0;
-  min-height: 0;
-  margin-left: auto;
-}
-
-.nc-below .nc-app-account {
-  margin: 0;
-}
-
-.nc-below .nc-account-trigger {
-  min-width: 0;
-  min-height: 32px;
-  gap: 5px;
   padding: 0 6px;
-  color: var(--text-2);
-}
-
-.nc-below .nc-account-name {
-  max-width: 110px;
-}
-
-.nc-below .nc-account-trigger:hover,
-.nc-below .nc-account-trigger[aria-expanded='true'] {
-  background: var(--bg-hover);
-  color: var(--text-1);
-}
-
-
-
-.nc-below .nc-meta:is(:hover, [aria-expanded='true']):not(.nc-context-static) {
-  color: var(--text-1);
-  background: var(--bg-hover);
-}
-
-.nc-below button.nc-meta:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.nc-below .nc-context-static:hover {
+  border: 0;
+  border-radius: var(--radius-control);
   background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
 }
 
-.nc-context-label {
+.nc-place:is(:hover, [aria-expanded='true']) { background: var(--bg-hover); }
+.nc-place:active { background: var(--surface-pressed); }
+.nc-place:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.nc-place > svg { flex: none; color: var(--text-3); }
+.nc-place[aria-expanded='true'] > svg { transform: rotate(180deg); }
+
+.nc-place-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nc-below svg,
-.nc-destination-mark {
-  flex: none;
+/* Below the headline without a place of its own, so the headline keeps the
+   centre with or without it. */
+.nc-beneath {
+  position: absolute;
+  inset: 100% 0 auto;
+  display: flex;
+  justify-content: center;
+  padding-top: 14px;
 }
 
-.nc-below .nc-destination-mark {
-  color: currentColor;
+.nc-mobile-guidance {
+  max-width: 290px;
+  text-align: center;
 }
 
-.nc-project-inset {
-  stroke: var(--accent);
+.nc-mobile-guidance p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
 
-.nc-computer-lamp[data-status='online'] {
-  fill: var(--green);
-  stroke: none;
+.nc-mobile-guidance button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-1);
+  font-size: 14px;
 }
 
-.nc-computer-lamp[data-status='offline'] {
-  stroke: currentColor;
-  stroke-width: 1;
-}
-
-.nc-computer-lamp[data-status='waiting'] {
-  stroke: var(--accent);
-}
-
-.nc-below .nc-context-caret {
-  color: currentColor;
-  opacity: .7;
-}
-
-.nc-app-account {
-  width: fit-content;
-  max-width: 100%;
-  margin: 0 auto 12px;
-}
-
-.nc-account-slot {
-  /* The picker's own height and the gap under it. */
-  display: flow-root;
-  min-height: 55px;
-}
-
-/* Read out only: the picker shows the same words. */
-.nc-account-said {
+/* Read out only. */
+.nc-said {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -257,333 +129,97 @@
   white-space: nowrap;
 }
 
-.nc-account-trigger {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 38px;
-  max-width: 100%;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  color: var(--text-2);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: left;
-}
+/* ---- the line on top of the message box: where the chat runs, and More ---- */
 
-.nc-account-trigger:hover,
-.nc-account-trigger[aria-expanded='true'] {
-  background: var(--bg-active);
-}
-
-.nc-account-trigger svg {
-  flex: none;
-}
-
-.nc-account-name {
-  min-width: 0;
-  line-height: 1.25;
-}
-
-.nc-account-name > strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-1);
-  font-weight: 500;
-}
-
-.nc-account-trigger:focus-visible {
-  outline: 2px solid var(--accent);
-}
-
-.nc-resume {
-  margin-top: 28px;
-  margin-left: 16px;
-}
-
-.nc-resume-label {
-  padding: 0 4px 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.nc-resume button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 4px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-1);
-  font: inherit;
-  font-size: 13.5px;
-  text-align: left;
-}
-
-.nc-resume button:hover {
-  background: var(--bg-hover);
-}
-
-.nc-resume-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nc-resume-meta {
-  margin-left: auto;
-  flex: none;
-  color: var(--text-3);
-  font-size: 12px;
-}
-
-
-.nc-overlay {
-  display: none;
-}
-
-
-.nc-error {
-  margin: 10px 0 0;
-  color: var(--red, #f87171);
-  font-size: 12.5px;
-}
-
-/* The composer's own bound, inside the box above the send button: the same red
-   the error line under the box uses, because it is the same kind of refusal -
-   only this one is said before the send instead of after it. Right-aligned so
-   it reads against the control it explains. */
-.nc-bound {
-  margin: 8px 0 0;
-  color: var(--red, #f87171);
-  font-size: 12.5px;
-  text-align: right;
-}
-
-/* ---- the auth strip: an extension of the chatbox, not a card. It hangs
-       directly under the composer with the same width, its top corners
-       square into the box and only the bottom two round - one continuous
-       surface. A faint red edge and glow says it needs attention. ---- */
-
-.nc-box--auth {
-  border-bottom: 0;
-  border-radius: 14px 14px 0 0;
-}
-
-.nc-auth {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 10px 16px;
-  border: 1px solid rgba(248, 113, 113, 0.28);
-  border-top: 0;
-  border-radius: 0 0 14px 14px;
-  background: rgba(248, 113, 113, 0.05);
-  box-shadow:
-    0 0 0 1px rgba(248, 113, 113, 0.06),
-    0 10px 32px rgba(248, 113, 113, 0.1);
-}
-
-.nc-auth-note {
-  min-width: 0;
-  overflow: hidden;
-  margin: 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nc-accounts-wait {
-  margin-block-start: 8px;
-}
-
-/* Takes no room of its own, so the greeting stays where it is. */
-.nc-late-notes {
+.nc-above {
   position: relative;
-  align-self: stretch;
-  block-size: 0;
-}
-
-.nc-late-notes > p {
-  position: absolute;
-  inset-block-end: 12px;
-  inset-inline-start: 50%;
-  inline-size: max-content;
-  max-inline-size: 38ch;
-  margin: 0;
-  text-align: center;
-  translate: -50% 0;
-}
-
-.nc-gone-note {
-  white-space: normal;
-  text-wrap: pretty;
-}
-
-.nc-auth-name {
-  color: var(--text-2);
-  font-weight: 600;
-}
-
-.nc-auth-btn {
-  flex: none;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
+  max-width: var(--cv-measure);
+  height: 38px;
+  margin: 0 auto;
+  padding: 0 7px 6px;
+}
+
+.nc-above .nc-meta {
+  min-width: 0;
+  height: 28px;
+  gap: 7px;
+  padding: 0 8px;
+  color: var(--text-2);
+}
+
+.nc-above .nc-meta:is(:hover, [aria-expanded='true']):not(.nc-context-static, :disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.nc-above .nc-context-static:hover { background: none; }
+.nc-above .nc-meta > svg { flex: none; color: currentColor; }
+.nc-above .nc-context-caret,
+.nc-above .nc-chip > svg:last-child { opacity: .7; }
+
+.nc-above-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
   margin-left: auto;
-  padding: 4px 6px;
+}
+
+.nc-above .nc-more { flex: none; justify-content: center; width: 28px; padding: 0; }
+.nc-above .nc-account-trigger { max-width: 260px; }
+
+.nc-context-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nc-destination-mark { flex: none; }
+.nc-project-inset { stroke: var(--accent); }
+.nc-computer-lamp[data-status='online'] { fill: var(--green); stroke: none; }
+.nc-computer-lamp[data-status='offline'] { stroke: currentColor; stroke-width: 1; }
+.nc-computer-lamp[data-status='waiting'] { stroke: var(--accent); }
+
+.nc-under-act {
+  position: relative;
+  margin-left: 4px;
+  padding: 0 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: none;
-  color: var(--red, #f87171);
+  color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
+.nc-under-act:hover { background: var(--bg-hover); color: var(--text-1); }
+.nc-under-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.is-phone .nc-under-act { padding-inline: 10px; }
 
-.nc-auth-btn:hover {
-  background: rgba(248, 113, 113, 0.1);
-}
+/* ---- the saved setups ---- */
 
-.nc-auth--key {
-  gap: 8px;
-  padding: 3px 14px;
-  border-color: var(--line);
-  background: transparent;
-  box-shadow: none;
-}
-
-.nc-auth--key .nc-auth-note {
-  font-size: 12px;
-  color: var(--text-2);
-}
-
-.nc-auth--plan .nc-auth-note {
-  white-space: normal;
-}
-
-.nc-auth--plan > svg {
-  flex: none;
-}
-
-.nc-auth-btn--quiet {
-  color: var(--text-2);
-  font-weight: 500;
-}
-
-.nc-auth-btn--quiet:hover {
-  background: var(--bg-hover);
-  color: var(--text-1);
-}
-
-/* The same strip standing alone (no chatbox above it): all four corners
-   round and a neutral edge. */
-
-.nc-auth--solo {
-  margin-top: 14px;
-  border-top: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgb(var(--ink-rgb) / 3%);
-  box-shadow: none;
-}
-
-.nc-auth--solo .nc-auth-btn {
-  color: var(--accent);
-}
-
-.nc-auth--solo .nc-auth-btn:hover {
-  background: var(--bg-hover);
-}
-
-/* ---- the clash warning: two plugins share a name ---- */
-
-.nc-signin {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  margin: -8px 0 16px;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.nc-signin-note {
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-
-.nc-signin-btn {
-  flex-shrink: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-1);
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 7px 13px;
-  cursor: default;
-}
-
-.nc-signin-btn:hover {
-  background: rgb(var(--ink-rgb) / 5%);
-}
-
-/* ---- phone width: the greeting centers its margins ---- */
-@media (max-width: 640px) {
-  .nc-greeting {
-    margin: 0 16px 22px;
-    font-size: 20px;
-  }
-}
-
-/* Saved setups directly under the chatbox: the chips belong beside the pickers
-   they set, but stay outside the box so they do not crowd them. One line,
-   scrolling sideways when there are many; the save button is the last button
-   in the same sequence. */
 .nc-presets-bar {
   display: flex;
-  align-items: center;
-  gap: 4px;
   min-width: 0;
-  /* Flush with the chatbox on both sides, so the first chip lines up with
-     the box edge and the row gets the full width to show the next chip. */
-  margin: 8px 0 0;
+  max-width: 100%;
 }
 
 .nc-presets {
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
-  flex: 1 1 auto;
+  gap: 6px;
   min-width: 0;
-  margin: 0;
-  padding: 0 4px 0 0;
-  min-height: 30px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
-.nc-presets::-webkit-scrollbar {
-  display: none;
-}
+.nc-presets::-webkit-scrollbar { display: none; }
 
 /* A soft fade where the row continues past the edge, never at rest or at an
    end. It takes the hard clip off a half-seen chip. */
@@ -685,25 +321,6 @@
   cursor: default;
 }
 
-/* Saving is the one action at the end of the row, not a saved thing: it wears a
-   real button edge and a light accent wash so it reads apart from the chips. */
-.nc-preset-save {
-  height: 30px;
-  gap: 5px;
-  padding: 0 11px 0 9px;
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--text-1);
-  font-weight: 600;
-}
-
-.nc-preset-save:hover {
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--text-1);
-}
-
 /* Naming in place: the chip's own footprint, with the wash held on so the
    field reads as editable. */
 .nc-preset-input {
@@ -711,6 +328,14 @@
   background: rgb(var(--ink-rgb) / 5%);
   color: var(--text-1);
   cursor: text;
+}
+
+.nc-above .nc-preset-input {
+  width: 200px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-control);
 }
 
 /* One action menu per chip: hidden at rest so the row is just setups, and
@@ -754,23 +379,6 @@
   outline-offset: 1px;
 }
 
-.nc-preset-note {
-  margin: 0 0 8px;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.45;
-}
-/* A first-day fact the screen says once, without raising its voice: no
-   border, no tint, no button. The amber box beside it is for something
-   wrong; a computer with nothing installed yet is simply a beginning. */
-.nc-first-run {
-  max-width: 620px;
-  margin: 0 0 12px;
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
 /* The model menu's footer gives the captured catalog's age one quiet line
    above the Refresh row. It can carry the daemon's own sentence instead (a
    chat is running, or the capture failed), so it wraps rather than
@@ -804,648 +412,50 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   animation: none;
 }
 
-/* The phone's composer follows the available viewport. Android already
-   reserves the keyboard in MainActivity, so no second keyboard offset is used. */
-.newchat.is-phone {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0 16px 12px;
-  overflow-y: auto;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-place-name { animation: ui-settle var(--motion-view) var(--motion-out); }
+  html:not([data-reduce-motion]) .nc-place > svg { transition: transform var(--motion-menu) var(--motion-land); }
 }
 
-.newchat.is-phone::before {
-  display: none;
-}
+/* ---- phones ---- */
 
-.is-phone .nc-welcome {
-  order: 0;
-  flex: 1 0 auto;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 160px;
-  padding: 32px 4px;
-}
+.newchat.is-phone { --nc-rest: 178px; }
 
+.is-phone .nc-welcome { padding: 0 16px; }
+
+/* A name that does not fit beside the words has a line of its own. */
 .is-phone .nc-greeting {
-  align-self: center;
-  margin: 0;
-  max-width: 300px;
-  font-size: 24px;
+  flex-wrap: wrap;
   font-weight: 500;
-  line-height: 1.25;
   letter-spacing: -0.035em;
-  color: var(--text-1);
-  text-wrap: balance;
 }
-
-.nc-mobile-guidance {
-  max-width: 290px;
-}
-
-.nc-mobile-guidance p {
-  margin: 12px 0 0;
-  color: var(--text-2);
-  font-size: 14px;
-  line-height: 1.6;
-  text-wrap: pretty;
-}
-
-.nc-mobile-guidance button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  margin-top: 14px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg-hover);
-  color: var(--text-1);
-  font-size: 14px;
-}
-
-.is-phone .nc-under {
-  order: 1;
-  flex: none;
-  align-self: center;
-  width: 100%;
-  max-width: 620px;
-}
+.is-phone .nc-place { min-height: var(--control-touch); }
 
 .is-phone .nc-above {
-  order: 2;
-  flex: none;
-  align-self: center;
-  width: 100%;
-  max-width: 620px;
-  padding-bottom: 6px;
+  height: 48px;
+  padding: 0 2px 4px;
 }
-
-.is-phone .nc-below {
-  margin: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.is-phone .nc-below::-webkit-scrollbar {
-  display: none;
-}
-
-.is-phone .nc-below .nc-meta {
-  min-height: 44px;
+.is-phone .nc-above .nc-meta {
+  height: var(--control-touch);
   font-size: 13px;
-  text-align: left;
 }
+.is-phone .nc-above .nc-more { width: var(--control-touch); }
+.is-phone .nc-above .nc-account-trigger { max-width: 160px; }
 
-.is-phone[data-home-state='no-machine'] .nc-below,
-.is-phone[data-home-state='cloud-offline'] .nc-below,
-.is-phone[data-home-state='loading-machines'] .nc-below,
-.is-phone[data-home-state='unreachable'] .nc-device:first-child,
-.is-phone[data-home-state='offline'] .nc-device:first-child,
-.is-phone[data-home-state='loading'] .nc-device:first-child {
-  display: none;
-}
-
-.is-phone:is([data-home-state='offline'], [data-home-state='unreachable'], [data-home-state='loading']) .nc-below .nc-device:last-child {
-  max-width: 100%;
-}
-
-.is-phone .nc-box {
-  order: 3;
-  flex: none;
-  align-self: center;
-  width: 100%;
-  max-width: 620px;
-  padding: 14px 12px 8px;
-  border-radius: 22px;
-}
-
-.is-phone .nc-box textarea {
-  min-height: 24px;
-  max-height: min(144px, 28dvh);
-  padding: 0 4px;
-  font-size: 16px;
-  line-height: 24px;
-}
-
-.is-phone .nc-box textarea::placeholder {
-  color: var(--text-2);
-}
-
-.is-phone .nc-foot {
-  gap: 4px;
-  margin-top: 6px;
-}
-
-
-.is-phone .nc-pickers {
-  min-width: 0;
-  gap: 2px;
-}
-
-.is-phone .nc-foot .nc-meta {
-  min-height: 44px;
-  min-width: 44px;
-  max-width: 100%;
-  padding: 0 8px;
-  font-size: 13px;
-  color: var(--text-2);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.is-phone .ca-attach {
-  width: 44px;
-  justify-content: center;
-}
-
-.is-phone .nc-provider {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.is-phone .nc-provider-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.is-phone .nc-foot .nc-meta:disabled {
-  color: var(--text-3);
-}
-
-.is-phone .nc-control-label {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nc-mobile-field-label {
-  display: none;
-}
-
-.is-phone .nc-foot .nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker, :has(> .nc-picker-caret)) {
-  padding-right: 24px;
-}
-
-.is-phone .nc-foot .nc-meta:disabled::after {
-  display: none;
-}
-
-.is-phone:not([data-options-open]) .nc-pickers > .nc-meta:not([data-picker='harness'], [data-picker='permission']),
-.is-phone:not([data-options-open]) .nc-effort-wrap,
-.is-phone:not([data-options-open]) .nc-skeleton,
-.is-phone:not([data-options-open]) [data-picker='permission'] .nc-permission-icon ~ * {
-  display: none;
-}
-
-/* One line beside the + and the /: the App shows as its mark, as in a chat. */
-@media (min-width: 340px) and (max-width: 428px) {
-  .is-phone:not([data-options-open]) .nc-pickers { flex-wrap: nowrap; }
-  .is-phone:not([data-options-open]) .nc-provider-name { display: none; }
-}
-
-.nc-mobile-options {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-2);
-}
-
-.nc-mobile-options[aria-expanded='true'] {
-  background: var(--bg-active);
-  color: var(--text-1);
-}
-
-.is-phone .nc-send-group {
-  min-width: 0;
-  gap: 4px;
-}
-
-.is-phone .nc-send {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-}
-
-.is-phone .nc-send:disabled {
-  background: var(--bg-active);
-}
-
-.is-phone .nc-send svg {
-  width: 20px;
-  height: 20px;
-}
-
-.is-phone[data-options-open] .nc-foot {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 44px auto;
-  gap: 4px;
-}
-
-.is-phone[data-options-open] .nc-foot > .ca-start {
-  grid-column: 1;
-  grid-row: 2;
-}
-
-.is-phone[data-options-open] .nc-pickers {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 0 4px;
-}
-
-.is-phone[data-options-open] .nc-mobile-options {
-  grid-area: 2 / 3;
-}
-
-.is-phone[data-options-open] .nc-mobile-presets {
-  grid-area: 2 / 2;
-}
-
-.is-phone[data-options-open] .nc-pickers > [data-picker='permission'] {
-  grid-column: 2;
-}
-
-.is-phone[data-options-open] .nc-mobile-options {
-  grid-area: 2 / 3;
-}
-
-.is-phone[data-options-open] .nc-mobile-presets {
-  grid-area: 2 / 2;
-}
-
-.is-phone[data-options-open] .nc-pickers > .nc-meta,
-.is-phone[data-options-open] .nc-effort-wrap > .nc-meta {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  width: 100%;
-  min-width: 0;
-  min-height: 52px;
-  gap: 3px;
-}
-
-.is-phone[data-options-open] .nc-mobile-field-label {
-  display: block;
-  max-width: 100%;
-  color: var(--text-3);
-  font-size: 11px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.is-phone[data-options-open] .nc-pickers > [data-picker='harness'] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  align-content: center;
-}
-
-.is-phone[data-options-open] [data-picker='harness'] > .nc-mobile-field-label {
-  grid-column: 1 / -1;
-}
-
-.is-phone[data-options-open] .nc-pickers .nc-meta[aria-haspopup='listbox'][data-unset]::after {
-  top: 68%;
-}
-
-.is-phone[data-options-open] .nc-send-group {
-  grid-area: 2 / 4;
-  flex-wrap: nowrap;
-  max-width: 100%;
-  width: 100%;
-  justify-content: flex-end;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .is-phone[data-options-open] :is(
-    .nc-pickers > :not([data-picker='harness']), .nc-mobile-presets
-  ) {
-    animation: ui-settle var(--motion-view) var(--motion-out);
-  }
-}
-
-.nc-mobile-presets {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.is-phone .nc-presets-bar {
-  margin: 0;
-}
-
-.is-phone .nc-presets {
-  width: auto;
-}
-
-.is-phone .nc-preset-save {
-  padding: 0 10px;
-}
+.is-phone[data-home-state='no-machine'] .nc-above,
+.is-phone[data-home-state='cloud-offline'] .nc-above,
+.is-phone[data-home-state='loading-machines'] .nc-above { visibility: hidden; }
 
 .is-phone .nc-preset,
-.is-phone .nc-preset-wrap {
-  min-height: 44px;
-}
-
-.is-phone .nc-preset-menu {
-  width: 44px;
-  height: 44px;
-  opacity: 1;
-}
-
-.is-phone .nc-preset-wrap {
-  max-width: 100%;
-}
-
-.is-phone .nc-preset {
-  min-width: 0;
-}
-
-.is-phone .nc-auth {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 8px;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-rail) 88%, transparent);
-  box-shadow: none;
-}
-
-.is-phone .nc-auth-note {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  line-height: 1.4;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.is-phone .nc-auth-btn {
-  flex: none;
-  min-height: 40px;
-  padding: 6px 12px;
-  border: 1px solid var(--line-control);
-  border-radius: 999px;
-  background: var(--surface-control);
-  color: var(--text-1);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.is-phone .nc-error {
-  margin: 4px 8px 8px;
-}
-
-.is-phone button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+.is-phone .nc-preset-wrap { height: var(--control-touch); }
+.is-phone .nc-preset-menu { width: var(--control-touch); height: var(--control-touch); opacity: 1; }
+.is-phone .nc-above .nc-preset-input { height: 36px; font-size: 16px; }
 
 @media (max-height: 560px) {
-  .is-phone .nc-welcome {
-    min-height: 100px;
-    padding: 16px 4px;
-  }
+  .is-phone[data-home-state] .nc-welcome { align-items: flex-start; padding-top: 12px; }
 }
 
-@container workspace-pane (max-width: 560px) {
-  .split-area.is-split .newchat:not(.is-phone) {
-    grid-template-rows: minmax(100px, 1fr) auto auto auto;
-    padding: 0 12px 12px;
-  }
+/* ---- split panes ---- */
 
-  .split-area.is-split .nc-presets {
-    max-width: 100%;
-    scrollbar-width: thin;
-  }
-
-  .split-area.is-split .nc-greeting {
-    margin: 0 0 20px;
-    font-size: 20px;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-    text-wrap: balance;
-  }
-
-  .split-area.is-split .nc-box {
-    padding: 12px 10px 8px;
-    border-radius: 18px;
-  }
-
-  .split-area.is-split .nc-below {
-    margin-inline: 0;
-  }
-
-  .split-area.is-split .nc-auth {
-    flex-wrap: wrap;
-    padding: 8px 10px;
-    gap: 6px;
-  }
-
-  .split-area.is-split .nc-auth-note {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
-
-/* Empty panes share the same bottom composer line as active conversations. */
-.split-area.is-split .newchat:not(.is-phone) { grid-template-rows: minmax(0, 1fr) auto auto auto; padding: 0 14px 14px; }
-.split-area.is-split .nc-welcome { min-width: 0; align-self: center; }
-.split-area.is-split .nc-greeting { margin: 0 0 16px; font-size: 20px; }
-.split-area.is-split .nc-above { grid-row: 2; align-self: end; margin: 0; }
-.split-area.is-split .nc-box { grid-row: 3; padding: 12px 10px 8px; border-radius: 18px; }
-.split-area.is-split .nc-under { grid-row: 4; align-self: start; margin: 0; padding: 0 0 8px; }
-.split-area.is-split .nc-presets-bar { margin-inline: 0; }
-.split-area.is-split .nc-below { margin: 0; }
-
-@media (max-width: 480px) {
-  .nc-below, .nc-box .nc-foot, .cv-box .cv-foot { flex-wrap: wrap; gap: 4px; }
-  .nc-box .nc-pickers, .cv-box .nc-pickers { flex-wrap: wrap; min-width: 0; }
-}
-
-.nc-update-slot {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  margin-top: 0;
-}
-
-.nc-update-slot[data-open='true'] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  margin-top: 8px;
-}
-
-.nc-update-inner {
-  overflow: hidden;
-  min-height: 0;
-}
-
-.nc-update {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 6px 10px 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  color: var(--text-2);
-  font-size: 12px;
-}
-
-.nc-update.is-error {
-  border-color: color-mix(in srgb, var(--red, #f87171) 40%, var(--line));
-  background: color-mix(in srgb, var(--red, #f87171) 6%, transparent);
-}
-
-.nc-update-copy {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  min-width: 0;
-}
-
-.nc-update-label {
-  color: var(--text-1);
-  font-weight: 550;
-}
-
-.nc-update-ver {
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.nc-update-err {
-  width: 100%;
-  color: var(--red, #f87171);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nc-update-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-
-.nc-update-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.nc-update-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
-}
-
-.nc-update-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.nc-update-dismiss {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.nc-update-dismiss:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-1);
-}
-
-@keyframes nc-spin {
-  to {
-    rotate: 360deg;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .nc-update-slot {
-    transition:
-      grid-template-rows 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-      opacity 160ms ease,
-      margin-top 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  html:not([data-reduce-motion]) .nc-spin {
-    animation: nc-spin 1s linear infinite;
-  }
-}
-
-/* "New worktree": appears once the folder is known to be in git, at the end
-   of the row so nothing already shown moves, and eases in. */
-.nc-below .nc-worktree {
-  animation: nc-worktree-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.nc-below .nc-worktree[data-on='true'] {
-  color: var(--text-1);
-}
-
-.nc-below .nc-worktree[data-on='true'] svg {
-  color: var(--accent);
-}
-
-@keyframes nc-worktree-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nc-below .nc-worktree {
-    animation: none;
-  }
-}
-
-html[data-reduce-motion] .nc-below .nc-worktree {
-  animation: none;
-}
+.split-area.is-split .newchat:not(.is-phone) { --nc-rest: 116px; }
+.split-area.is-split .nc-greeting { font-size: 20px; line-height: 30px; }

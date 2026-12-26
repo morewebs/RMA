@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { COMPACT_CHAT_VIEW_WIDTH, COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact, growsTall } from './compact-composer.js'
+import { COMPACT_CHAT_VIEW_WIDTH, composerIsCompact, growsTall } from './compact-composer.js'
 
 test('a view too narrow for the full row of pickers gets the compact composer', () => {
   // A 700 px window with the sidebar open leaves a 436 px view: the App
   // label crushed to "C..." and the model picker to a bare caret.
   assert.equal(composerIsCompact(436, false), true)
-  assert.equal(composerIsCompact(COMPACT_COMPOSER_VIEW_WIDTH - 1, false), true)
+  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH - 1, false), true)
 })
 
 test('a view wide enough keeps the full composer', () => {
-  assert.equal(composerIsCompact(COMPACT_COMPOSER_VIEW_WIDTH, false), false)
+  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH, false), false)
   assert.equal(composerIsCompact(1016, false), false)
 })
 
@@ -36,9 +36,9 @@ test('the compact toolbar follows the class the view sets, in a split or not', (
   const css = readFileSync(new URL('./composer.css', import.meta.url), 'utf8')
   // A New chat narrowed by the sidebar is not in a split; its toolbar must
   // still tighten once the view marks it compact.
-  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ flex-wrap: nowrap;/)
+  assert.match(css, /\.cv-foot\.is-compact-composer > \.nc-pickers \{ flex-wrap: nowrap;/)
   assert.doesNotMatch(css, /\.nc-pickers \{ display: none; \}/, 'the App and the model are never hidden')
-  assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
+  assert.doesNotMatch(css, /\.split-area\.is-split \.cv-foot\.is-compact-composer/)
 })
 
 test('a chat folds its pickers at its own width', () => {
@@ -51,6 +51,24 @@ test('a chat folds its pickers in a split, however wide its pane', () => {
   assert.match(view, /useCompactComposer\(viewRef, COMPACT_CHAT_VIEW_WIDTH, true\)/)
   assert.equal(composerIsCompact(1200, true, COMPACT_CHAT_VIEW_WIDTH), true)
   assert.match(view, /compactControls \? ' is-compact-composer' : ' is-full'/, 'on its own it has the full composer')
+})
+
+test('New chat has the chat\'s own message box, so the first message leaves it in place', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
+  const page = read('./NewChat.jsx')
+  assert.match(page, /useCompactComposer\(viewRef, COMPACT_CHAT_VIEW_WIDTH, compact\)/, 'it folds where a chat folds')
+  assert.match(page, /useComposerGrow\(inputRef, text, compactControls\)/, 'and grows as a chat does')
+  assert.match(page, /className="cv-composer"/)
+  assert.match(page, /className="cv-box nc-box"/)
+  assert.match(page, /className="cv-under"/)
+  assert.match(page, /cv-foot nc-foot\$\{compactControls \? ' is-compact-composer' : ' is-full'\}\$\{phone \? ' is-stacked' : tall \? ' is-tall' : ''\}/)
+  // The edges come from one place.
+  assert.match(read('./chatview.css'), /:is\(\.chatview, \.newchat\) \{\s*--cv-gutter: 28px;\s*--cv-measure: 740px;/)
+  for (const file of ['./newchat.css', './composer.css', './split.css']) {
+    assert.doesNotMatch(read(file), /\.nc-box|\.nc-foot/, `${file} gives New chat no box of its own`)
+  }
+  // Nothing in the space over the box is in its flow, so neither moves the other.
+  assert.match(read('./newchat.css'), /\.nc-welcome \{\s*position: absolute;\s*inset: 0 0 var\(--nc-rest\);/)
 })
 
 test('a message takes its own row once it wraps, and keeps it until it is cleared', () => {

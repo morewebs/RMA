@@ -61,13 +61,7 @@
 /* The box is as wide as the messages and cards above it, whose scroller keeps
    8px at each side. */
 .split-area.is-split .split-body .cv-composer { padding: 0 calc(var(--cv-gutter) + 8px) 14px; }
-.split-area.is-split .split-body .newchat { padding: 0 14px 14px; }
 @container workspace-pane (max-width: 560px) {
   .split-area.is-split .split-body .cv-composer { padding-bottom: 12px; }
-  .split-area.is-split .split-body .newchat { padding-right: 10px; padding-left: 10px; padding-bottom: 12px; }
 }
 @media (hover: none) { .split-actions { opacity: 1; pointer-events: auto; } }
-@container workspace-pane (max-height: 230px) {
-  .split-area.is-split .nc-welcome { display: none; }
-  .split-area.is-split .nc-box > textarea { min-height: 32px; max-height: 64px; }
-}

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, DotsThreeVertical, GitBranch, Lightning, PencilSimple, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, CaretDown, DotsThree, DotsThreeVertical, GitBranch, PencilSimple, Plus, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import ChatSendActions from './ChatSendActions.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -13,6 +14,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import SignInModal from './SignInModal.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
+import ModelButton from './models/ModelButton.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import AddModels from './models/AddModels.jsx'
 import { isChatGpt, openingModel, startingApp, voiceOnly } from './models/connections.js'
@@ -25,7 +27,7 @@ import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { EffortLabel, EffortSlider, effortLabel } from './EffortPicker.jsx'
+import { BoxNotice, ProblemNotice } from './ComposerNotices.jsx'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -76,19 +78,24 @@ import { composerDrafts } from './composer-drafts.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
 import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
-import ComposerOptions from './ComposerOptions.jsx'
+import { lastProject } from './last-project.js'
+import { startupShown } from './startup-workspace.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
-import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
+import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
+import { useCompactComposer, usePhoneLayout, useShortView } from './phone-layout.js'
+import { useComposerGrow } from './use-composer-grow.js'
+import { useRowGlide } from './use-row-glide.js'
 import { attachments, moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
-import './newchat.css'
 import './composer.css'
+import './chatview.css'
+import './newchat.css'
 import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import {
@@ -97,7 +104,6 @@ import {
 } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
-import { useBack } from './use-back.js'
 
 function ProjectMark({ assigned }) {
   return (
@@ -156,15 +162,17 @@ function NewChatPage({
   topRight = null,
   composerScope = null,
   bootDraft = null,
-  compact: splitCompact = false,
+  compact = false,
   placeRef,
   // Where the page was when it opened again under Settings, which keeps the focus.
   reopenedAt = null,
 }) {
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
-  const narrowComposer = useCompactComposer(viewRef)
-  const compact = !phone && (splitCompact || narrowComposer)
+  // The chat's own measure, so the box does not change shape with the first message.
+  const narrow = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, compact)
+  const compactControls = phone || narrow
+  const short = useShortView(viewRef)
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
@@ -281,8 +289,10 @@ function NewChatPage({
   // The chip whose action menu is open: { id, anchor }.
   const [presetMenu, setPresetMenu] = useState(null)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
-  const [optionsOpen, setOptionsOpen] = useState(false)
-  const optionsAnchors = useRef([])
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef(null)
+  const greetingRef = useRef(null)
+  const pickersRef = useRef(null)
   const presetsListRef = useRef(null)
   const [presetFades, setPresetFades] = useState({ left: false, right: false })
   // Fade only the edge that still hides more chips, so the cut-off chip reads as
@@ -304,7 +314,7 @@ function NewChatPage({
       list.removeEventListener('scroll', sync)
       observer.disconnect()
     }
-  }, [presets, phone, optionsOpen, presetEditing])
+  }, [presets, phone, short, presetEditing])
   // A wheel over the saved-setup chips scrolls the row sideways, not the page:
   // the row is one line with its own horizontal scroll, and a mouse wheel only
   // has a vertical delta. Trackpad sideways scrolls pass through unchanged.
@@ -364,17 +374,7 @@ function NewChatPage({
       list.removeEventListener('wheel', onWheel)
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [phone, optionsOpen])
-  const showPhoneOptions = (open) => {
-    const view = boxRef.current?.closest('.newchat')
-    if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        && !document.documentElement.hasAttribute('data-reduce-motion')) {
-      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-above, .nc-under, .nc-box > textarea')]
-        .map(node => ({ node, top: node.getBoundingClientRect().top }))
-    }
-    setOptionsOpen(open)
-  }
-  useBack(phone && optionsOpen, () => showPhoneOptions(false))
+  }, [phone, short, presets.length > 0])
   // The project the chat runs in: one of the registered projects, or
   // null - a chat that belongs to no project and runs in the home folder.
   const [projectId, setProjectId] = useState(opening.projectId)
@@ -384,7 +384,6 @@ function NewChatPage({
   const harnessLeaving = exiting === 'harness'
   const modelClosing = exiting === 'model'
   const permissionLeaving = exiting === 'permission'
-  const effortLeaving = exiting === 'effort'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
@@ -1285,7 +1284,7 @@ function NewChatPage({
     setFast(slots.fast && currentHarness?.fast_supported === true)
     if (slots.projectId) setProjectId(slots.projectId)
   }
-  // Naming a preset is one step, in place: the Save chip becomes an input
+  // Naming a setup is one step: an input beside More, or in place of the chip,
   // prefilled with what the setup is, and Enter keeps it. The ref holds the
   // editing value so Enter and the blur it causes cannot both commit and
   // save the same setup twice.
@@ -1461,9 +1460,9 @@ function NewChatPage({
     // A connected model runs on no account, so that is a choice too.
     if (accountLost && connectionOf(from)) setAskedAccount(null)
     pinnedModel.current = null
+    // The effort goes along where the new model has the same one.
     setModel(next || null)
     setSource(from)
-    setEffort(null)
     closeModel()
   }
   const offer = paired || !currentHarness ? null : startOffer({
@@ -1512,33 +1511,33 @@ function NewChatPage({
     }
   }
 
-  const openPicker = (kind) => (e) => {
-    const opener = composerOpener(boxRef.current, kind, e?.currentTarget)
+  const openPicker = (kind, part = null) => (e) => {
+    const opener = composerOpener(viewRef.current, kind, e?.currentTarget)
     if (!opener) return false
     cancelExit()
-    setPicker({ kind, opener })
+    setMoreOpen(false)
+    setPicker({ kind, opener, part })
     return true
   }
   const leavePermission = () => dismiss('permission')
-  const leaveEffort = () => dismiss('effort')
   const closeModel = () => dismiss('model')
   const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true)
     : intent === 'accounts' ? openAccounts : null)
 
-  const togglePicker = (kind) => (event) => {
-    if (picker?.kind !== kind) return openPicker(kind)(event)
+  const togglePicker = (kind, part = null) => (event) => {
+    if (picker?.kind !== kind) return openPicker(kind, part)(event)
     if (kind === 'project') setPicker(null)
     else dismiss(kind)
     return true
   }
   const openPermissionPicker = togglePicker('permission')
   const toggleProject = togglePicker('project')
-  const toggleEffort = togglePicker('effort')
-  const openModelPicker = (event) => {
+  // `part` is where the keyboard starts in that menu: the effort, or else the models.
+  const openModelPicker = (part = null) => (event) => {
     // A server can have gone since the last look; the list on hand shows
     // meanwhile.
     if (connections && picker?.kind !== 'model') refreshConnections(target).catch(() => {})
-    return togglePicker('model')(event)
+    return togglePicker('model', part)(event)
   }
 
   // The keyboard acts on the focused pane's composer (keyboard.jsx); a
@@ -1546,21 +1545,6 @@ function NewChatPage({
   // its key fall through.
   const boxRef = useRef(null)
   const inputRef = useRef(null)
-  useLayoutEffect(() => {
-    // Options expand above a fixed toolbar. Ease the affected content from
-    // its current visual position, including when the user reverses mid-move.
-    for (const { node, top } of optionsAnchors.current) {
-      if (!node.isConnected) continue
-      node.getAnimations().find(animation => animation.id === 'phone-options')?.cancel()
-      const shift = top - node.getBoundingClientRect().top
-      if (Math.abs(shift) >= 1) {
-        node.animate([{ translate: `0 ${shift}px` }, { translate: '0 0' }], {
-          id: 'phone-options', duration: 180, easing: 'cubic-bezier(0.2, 0.65, 0.3, 1)',
-        })
-      }
-    }
-    optionsAnchors.current = []
-  }, [optionsOpen])
   const bootDraftApplied = useRef(false)
   const pendingBootCaret = useRef(null)
   useLayoutEffect(() => {
@@ -1578,17 +1562,17 @@ function NewChatPage({
     field.focus({ preventScroll: true })
     field.setSelectionRange(caret.start, caret.end)
   }, [bootDraft, text])
-  useEffect(() => {
-    if (!phone || !inputRef.current) return
-    const field = inputRef.current
-    const fit = () => {
-      field.style.height = 'auto'
-      field.style.height = `${Math.min(field.scrollHeight, 144)}px`
-    }
-    fit()
-    window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  }, [text])
+  const tall = useComposerGrow(inputRef, text, compactControls)
+  const effortChoice = model && effortTiers.length ? { tiers: effortTiers, value: chosenEffort, set: setEffort } : null
+  const fastChoice = !planSelected && currentHarness?.fast_supported === true ? { on: fast, set: () => toggleFast() } : null
+  const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
+  // The placeholder for a model is as wide as the last one, so what follows it stays.
+  const modelWidth = useRef(null)
+  useLayoutEffect(() => {
+    const shown = pickersRef.current?.querySelector('[data-picker=model]')?.offsetWidth
+    if (shown) modelWidth.current = shown
+  })
+  useRowGlide(pickersRef, [appName, modelsPending, shownModelName, chosenEffort, Boolean(fastChoice?.on), chosenPermissionLabel].join('\n'))
   // The / and @ menus for the chat this screen will start: its harness,
   // its folder, the machine it will run on.
   const cloudReady = signedIn(cloud)
@@ -1611,19 +1595,12 @@ function NewChatPage({
     // The same pickers and values as the controls under the message.
     panel: {
       attach: () => attachInput.pickFile(),
-      model: canPickModel ? { value: shownModelName ?? 'Default model', open: () => fromPanel(openModelPicker) } : null,
-      effort: model && effortTiers.length ? { tiers: effortTiers, value: chosenEffort, set: setEffort } : null,
-      fast: !planSelected && currentHarness?.fast_supported === true ? { on: fast, set: () => toggleFast() } : null,
-      permission: permissionItems.length ? { value: chosenPermissionLabel, open: () => fromPanel(openPermissionPicker) } : null,
+      model: canPickModel ? { value: shownModelName ?? 'Default model', open: () => openModelPicker()() } : null,
+      effort: effortChoice,
+      fast: fastChoice,
+      permission: permissionItems.length ? { value: chosenPermissionLabel, open: () => openPermissionPicker() } : null,
     },
   })
-  // On a phone these controls wait behind Chat options, and a picker opens
-  // from its control.
-  const fromPanel = (open) => {
-    if (open()) return
-    showPhoneOptions(true)
-    requestAnimationFrame(() => open())
-  }
   // The browser pane's "attach to the chat" lands here: appended to the
   // draft, then the focus comes back so the user keeps writing. Claimed
   // again on focus, so the focused composer wins when panes split.
@@ -1676,7 +1653,6 @@ function NewChatPage({
     pinnedModel.current = null
     setModel(id)
     setSource(APP_SOURCE)
-    setEffort(null)
   }
   useShortcut(
     'focus-composer',
@@ -1695,8 +1671,8 @@ function NewChatPage({
     },
     focused,
   )
-  useShortcut('pick-model', () => canPickModel ? openModelPicker() : false, focused)
-  useShortcut('pick-effort', () => model && effortTiers.length ? toggleEffort() : false, focused)
+  useShortcut('pick-model', () => canPickModel ? openModelPicker()() : false, focused)
+  useShortcut('pick-effort', () => effortChoice ? openModelPicker('effort')() : false, focused)
   useShortcut('pick-permission', () => permissionItems.length ? openPermissionPicker() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
   useShortcut(
@@ -1755,10 +1731,8 @@ function NewChatPage({
     focused,
   )
   const hintModel = useHint('pick-model')
-  const hintEffort = useHint('pick-effort')
   const hintHarness = useHint('pick-harness')
   const hintPermission = useHint('pick-permission')
-  const hintFast = useHint('toggle-fast')
 
   const start = async () => {
     if (!canSend) return
@@ -1977,32 +1951,10 @@ function NewChatPage({
     setPicker(null)
   }
 
-  // The saved setups, directly under the chatbox and above the destination
-  // row: the chips and the Save chip belong with the App/model/effort pickers
-  // they set, but stay outside the box so they do not crowd them. The chips
-  // keep to one line and scroll sideways; Save setup stays fixed at the end.
-  // Every control is a real button (or an input while naming), so the row is
-  // Tab-reachable.
-  const savePreset = (
-    <>
-      {presetEditing?.id === 'new' ? (
-        presetNameInput(presetEditing)
-      ) : (
-        <button
-          type="button"
-          className="nc-preset nc-preset-save"
-          onClick={beginSave}
-          disabled={!currentHarness}
-          title={currentHarness ? 'Save the current App, model, effort and permission as a setup' : 'Pick an App first.'}
-        >
-          <Plus size={12} weight="bold" aria-hidden="true" />
-          Save this setup
-        </button>
-      )}
-    </>
-  )
-
-  const presetsRow = (
+  // The setups the person saved, under the headline. They keep to one line and
+  // scroll sideways. Every control is a real button (or an input while
+  // naming), so the row is Tab-reachable.
+  const presetsRow = presets.length > 0 && (
     <div className="nc-presets-bar" role="group" aria-label="Saved setups">
       <div
         className="nc-presets"
@@ -2026,11 +1978,8 @@ function NewChatPage({
                   onClick={() => applyPreset(preset)}
                   onDoubleClick={() => beginRename(preset)}
                 >
-                  {/* A preset carries the name the person gave it (and, in
-                      the summary form, the project it was saved in), so it
-                      blurs with their other content. */}
-                  {/* The mark says which harness the setup opens in, so a
-                      row of presets reads as setups rather than as names. */}
+                  {/* The mark says which App the setup opens in. The name is
+                      the person's own, so it blurs with their other content. */}
                   <HarnessMark harness={preset.harness} size={12} />
                   <span className="pv">{name}</span>
                   {isStarred && (
@@ -2084,7 +2033,6 @@ function NewChatPage({
             </span>
           )
         })}
-        {savePreset}
       </div>
     </div>
   )
@@ -2103,11 +2051,9 @@ function NewChatPage({
           data-picker="permission"
           title={hintPermission(permissionTitle === 'Mode' ? 'Kilo Code mode' : 'What the app may do without asking')}
         >
-          <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
             <PermissionIcon mode={chosenPermission ?? defaultPermission} />
             <span className="nc-control-label">{chosenPermissionLabel}</span>
-            {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
           </span>
         </button>
       )}
@@ -2116,8 +2062,7 @@ function NewChatPage({
           label={permissionTitle}
           portal
           wide
-          align="right"
-          place={phone ? 'above' : 'below'}
+          place="above"
           hideSearch
           leaving={permissionLeaving}
           items={permissionItems}
@@ -2142,26 +2087,10 @@ function NewChatPage({
     </>
   )
 
-  const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
-  // They come and go on their own, so they sit where they move nothing: under
-  // the setups, or in the room over the greeting where the box is held to the bottom.
-  const docked = phone || splitCompact
-  const lateNotes = (
-    <>
-      {providerAccounts && accountState.loading && (
-        <p className="nc-auth-note nc-accounts-wait" role="status">Checking App accounts…</p>
-      )}
-      {goneNote && <p className="nc-auth-note nc-accounts-wait nc-gone-note" role="status">{goneNote}</p>}
-    </>
-  )
-  // What a folded box keeps behind Chat options.
-  const foldedOptions = [
-    ...(model && effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
-  ]
   const appTrigger = (
     <button
       type="button"
-      className="nc-meta"
+      className="nc-meta nc-run-app"
       data-unset={!currentHarness || undefined}
       onClick={togglePicker('harness')}
       aria-haspopup="listbox"
@@ -2171,12 +2100,9 @@ function NewChatPage({
       disabled={phone && !available.length}
       title={hintHarness('App')}
     >
-      <span className="nc-mobile-field-label">App</span>
-      <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
-        <HarnessMark harness={currentHarness?.id} size={16} />
-        {!compact && <span className="nc-provider-name">{appName}</span>}
-      </span>
-      {(phone || compact) && <CaretDown className="nc-picker-caret" size={phone ? 13 : 11} aria-hidden="true" />}
+      <HarnessMark harness={currentHarness?.id} size={16} />
+      {(!compactControls || !currentHarness) && <span className="nc-app-name">{appName}</span>}
+      {compactControls && <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />}
     </button>
   )
   const harnessPicker = (
@@ -2186,7 +2112,7 @@ function NewChatPage({
         <PickerMenu
           label="App"
           portal
-          place={phone || compact ? 'above' : 'below'}
+          place="above"
           searchPlaceholder="Search apps"
           leaving={harnessLeaving}
           items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
@@ -2232,134 +2158,315 @@ function NewChatPage({
   const signsInHere = SIGNIN_HARNESSES.has(currentHarness?.id)
   // An App without accounts keeps the place once a choice was asked for there.
   const asksWithoutAccounts = !accountsUsable && Boolean(accountLost || (chosenHere && !sourceId))
-  const holdsAccountSlot = providerAccounts || asksWithoutAccounts
+  const picksAccount = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
+    && asksForAccountChoice(chosenAccount)
+  // The App's own sign-in is the everyday case and waits under More. Another
+  // account, or a choice that is still due, stays in sight.
+  const showsAccount = picksAccount && Boolean(accountNote || !chosenAccount.selected || pickedAccountId(chosenAccount.selected.id))
   const accountTriggerLabel = accountNote
     ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
     : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`
-  const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
-    && asksForAccountChoice(chosenAccount) && (
-      <div className="nc-app-account">
+  const openAccountPicker = (opener) => setPicker(accountPickerOpen ? null : { kind: 'account', accountKey, opener })
+  const accountPicker = picksAccount && (
+    <>
+      {showsAccount && (
         <button
           type="button"
-          className="nc-account-trigger"
+          className="nc-meta nc-account-trigger"
+          data-glide="account"
           aria-label={accountTriggerLabel}
           title={accountTriggerLabel}
           aria-haspopup="listbox"
           aria-expanded={accountPickerOpen}
-          onClick={(event) => setPicker(accountPickerOpen ? null : {
-            kind: 'account',
-            accountKey,
-            opener: event.currentTarget,
-          })}
+          onClick={(event) => openAccountPicker(event.currentTarget)}
         >
           <UserCircle size={16} aria-hidden="true" />
-          <span className="nc-account-name">
-            <strong className={chosenAccount.selected ? 'pv' : undefined}>
-              {accountNote
-                ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
-                : chosenAccount.selected?.label ?? 'Choose account'}
-            </strong>
+          <span className={`nc-context-label${!accountNote && chosenAccount.selected ? ' pv' : ''}`}>
+            {accountNote
+              ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
+              : chosenAccount.selected?.label ?? 'Choose account'}
           </span>
-          <CaretDown size={13} aria-hidden="true" />
+          <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
         </button>
-        {accountPickerOpen && (
-          <PickerMenu
-            label="App account"
-            portal
-            hideSearch={chosenAccount.choices.length < 6}
-            items={chosenAccount.choices.map(({ id, label, auth_kind }) => ({
-              id, name: label, veiled: true, detail: auth_kind === CHATGPT_PLAN ? 'ChatGPT plan' : null,
-            }))}
-            selectedId={chosenAccount.selected?.id ?? ''}
-            opener={picker.opener}
-            onChoose={(id) => {
-              setAskedAccount(null)
-              setAccountSelection({ key: accountKey, id })
-              rememberAppAccount(accountKey, id)
-              // The App's default connection must not take over from this choice.
-              if (sourceRef.current === null && appDefault) setSource(APP_SOURCE)
-              setPicker(null)
-            }}
-            onClose={() => setPicker(null)}
-            footer={<>
-              {planSelected && <ChatGPTUsageLink />}
-              {!paired && <button type="button" onClick={openAccounts}>Manage accounts…</button>}
-            </>}
-          />
-        )}
-      </div>
-    )
+      )}
+      {accountPickerOpen && (
+        <PickerMenu
+          label="App account"
+          portal
+          align="right"
+          place="above"
+          hideSearch={chosenAccount.choices.length < 6}
+          items={chosenAccount.choices.map(({ id, label, auth_kind }) => ({
+            id, name: label, veiled: true, detail: auth_kind === CHATGPT_PLAN ? 'ChatGPT plan' : null,
+          }))}
+          selectedId={chosenAccount.selected?.id ?? ''}
+          opener={picker.opener}
+          onChoose={(id) => {
+            setAskedAccount(null)
+            setAccountSelection({ key: accountKey, id })
+            rememberAppAccount(accountKey, id)
+            // The App's default connection must not take over from this choice.
+            if (sourceRef.current === null && appDefault) setSource(APP_SOURCE)
+            setPicker(null)
+          }}
+          onClose={() => setPicker(null)}
+          footer={<>
+            {planSelected && <ChatGPTUsageLink />}
+            {!paired && <button type="button" onClick={openAccounts}>Manage accounts…</button>}
+          </>}
+        />
+      )}
+      <span className="nc-said" role="status">{accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</span>
+    </>
+  )
 
-  const accountSlot = holdsAccountSlot ? (
-    <div className="nc-account-slot">
-      {appAccountPicker}
-      <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
-    </div>
-  ) : null
+  const offersWorktree = !planSelected && inGit && Boolean(workspace) && !botTarget
+  const toggleWorktree = () => setWorktree((on) => saveWorktreeChoice(!on))
+  const moreItems = [
+    ...(offersWorktree ? [{
+      label: 'Start in a new worktree',
+      icon: <GitBranch size={14} aria-hidden="true" />,
+      checked: worktree,
+      many: true,
+      onSelect: toggleWorktree,
+    }] : []),
+    ...(picksAccount ? [{
+      label: 'App account',
+      icon: <UserCircle size={14} aria-hidden="true" />,
+      onSelect: () => openAccountPicker(moreRef.current),
+    }] : []),
+    ...(offersWorktree || picksAccount ? [{ divider: true }] : []),
+    {
+      label: 'Save this setup',
+      icon: <Plus size={14} aria-hidden="true" />,
+      disabled: !currentHarness,
+      onSelect: beginSave,
+    },
+    ...(presets.length ? [{
+      label: 'Saved setups',
+      icon: <Star size={14} aria-hidden="true" />,
+      submenu: presets.map((preset) => ({
+        label: chipLabel(preset),
+        icon: <HarnessMark harness={preset.harness} size={14} />,
+        onSelect: () => applyPreset(preset),
+      })),
+    }] : []),
+  ]
 
-  return (
-    <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
-      {topRight}
-      <div className="nc-welcome">
-        {docked && <div className="nc-late-notes">{lateNotes}</div>}
-        <h1 className="nc-greeting">
-          {mobileStatus?.title ?? 'New chat'}
-        </h1>
-        {/* On a phone the account keeps its own spot under the greeting. */}
-        {phone && accountSlot}
-        {mobileStatus && (
-          <div className="nc-mobile-guidance" role="status">
-            <p>{mobileStatus.detail}</p>
-            {mobileStatus.action && (
-              <button
-                type="button"
-                onClick={mobileStatus.action === 'machine' ? openPicker('machine')
-                  : mobileStatus.action === 'retry' ? () => setTargetRevision(revision => revision + 1)
-                  : () => onOpen('machines')}
-                data-picker={mobileStatus.action === 'machine' ? 'machine' : undefined}
-              >
-                {mobileStatus.action === 'retry' ? 'Try again'
-                  : mobileStatus.action === 'machine' ? 'Choose a computer'
-                  : mobileStatus.kind === 'no-apps' ? 'Manage Apps'
-                  : mobileStatus.kind === 'disabled-apps' ? 'View computer' : 'Connect a computer'}
-                <ArrowRight size={16} />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+  // What the chat needs and does not have yet. The box grows upward for these
+  // lines, so the field and the buttons stay where they are.
+  const notices = (
+    <>
       {clashing.map((c) => (
-        <div className="nc-signin" key={c.name}>
-          <div className="nc-signin-note">
-            Two plugins named {c.name} are on ({c.ids.join(' and ')}). A Claude chat may mix up their
-            commands.
-          </div>
-          {onOpenPlugins && (
-            <button className="nc-signin-btn" onClick={onOpenPlugins}>
-              Plugins
+        <BoxNotice key={c.name} open actions={onOpenPlugins && (
+          <button type="button" className="cv-notice-act" onClick={onOpenPlugins}>Plugins</button>
+        )}>
+          Two plugins named {c.name} are on ({c.ids.join(' and ')}). A Claude chat may mix up their commands.
+        </BoxNotice>
+      ))}
+      {/* On a phone the headline says this. */}
+      <BoxNotice open={!phone && connection.state === 'connected' && !available.length}>
+        No App is installed on this computer yet, so a chat has nowhere to run. Install one from the App picker in this box.
+      </BoxNotice>
+      <BoxNotice open={Boolean(needsSignIn) && !accountsBlocked} actions={(signsInHere || providerAccounts) && (
+        <button type="button" className="cv-notice-act" onClick={signInFromAccounts || !signsInHere ? openAccounts : () => setSignInFor(currentHarness.id)}>
+          {signInFromAccounts || !signsInHere ? 'Add account' : 'Sign in'}
+        </button>
+      )}>
+        {signsInHere
+          ? `${harnessLabel(currentHarness)} isn’t signed in on ${targetItem?.name ?? 'this computer'}. Send anyway if it uses its own key or a local model.`
+          : `${harnessLabel(currentHarness)} isn’t signed in - it signs in through its own setup.`}
+      </BoxNotice>
+      <BoxNotice open={planSelected} kind="note" actions={<ChatGPTUsageLink className="cv-notice-act" />}>
+        ChatGPT plan preview: chats stay on this computer. Coding tools and plugins are unavailable.
+      </BoxNotice>
+      <BoxNotice open={providerAccounts && Boolean(accountState.error)} actions={(
+        <button type="button" className="cv-notice-act" onClick={accountState.refresh}>Try again</button>
+      )}>
+        Couldn’t load App accounts.
+      </BoxNotice>
+      <BoxNotice open={Boolean(appUpdate)} kind={appUpdateError ? 'problem' : 'note'} actions={appUpdate && (
+        <>
+          {appUpdate.canUpdate && !appUpdateError ? (
+            <button type="button" className="cv-notice-act" disabled={appUpdateBusy} onClick={runSelectedAppUpdate}>
+              {appUpdateBusy ? 'Updating…' : 'Update'}
+            </button>
+          ) : (
+            <button type="button" className="cv-notice-act" onClick={() => setManagingHarnesses(appUpdate.id)}>
+              Open Apps
             </button>
           )}
-        </div>
-      ))}
-      {/* Nothing to run a chat on: the screen says so once, where the task
-          box is, rather than leaving a composer whose send button is dead
-          for a reason nobody can see. No button here - the harness picker
-          under the box is the one control that starts this, and a second
-          "Install" that opened something else would be the dead control
-          the console does not ship. */}
-      {!phone && connection.state === 'connected' && !available.length && (
-        <p className="nc-first-run" key="no-agent">
-          No App is installed on this computer yet, so a chat has nowhere to run. Install one from
-          the App picker under the box.
-        </p>
-      )}
-      <div className="nc-above">
-        <div className="nc-below" role="group" aria-label="Chat destination">
-          {/* The project is picked, never typed: the registered projects
-              on the machine the chat runs on, "No project" for a chat
-              that belongs to none, and the one way to add - the picker's
-              own Add project row opens the folder picker. */}
-          <div className="nc-device">
+          <button
+            type="button"
+            className="cv-notice-act"
+            aria-label={`Dismiss ${appUpdate.name} update notice`}
+            disabled={appUpdateBusy}
+            onClick={() => dismissSelectedUpdate(appUpdate.dismissKey)}
+          >
+            <X size={12} weight="bold" aria-hidden="true" />
+          </button>
+        </>
+      )}>
+        {appUpdate && (appUpdateBusy
+          ? `Updating ${appUpdate.name}…`
+          : appUpdateError
+            ? `${appUpdate.name} update failed. ${appUpdateError}`
+            : `${appUpdate.name} needs an update${appUpdate.version && appUpdate.latestVersion ? `, from ${appUpdate.version} to ${appUpdate.latestVersion}` : ''}.`)}
+      </BoxNotice>
+      <BoxNotice open={!phone && targetOffline}>
+        <span className="pv">{targetItem?.name}</span> is offline.
+      </BoxNotice>
+      <BoxNotice open={connection.state === 'error'} kind="problem">{connection.error}</BoxNotice>
+      <BoxNotice open={Boolean(sourceTrouble) && !error} actions={(
+        <button type="button" className="cv-notice-act" onClick={() => openModelPicker()()}>Choose another model</button>
+      )}>
+        {sourceTrouble}
+      </BoxNotice>
+      <BoxNotice open={Boolean(carryNote ?? selectionNote)} kind="note">{carryNote ?? selectionNote}</BoxNotice>
+      <BoxNotice open={Boolean(goneNote)} kind="note">{goneNote}</BoxNotice>
+      <BoxNotice open={Boolean(addProjectError)} kind="problem">{addProjectError}</BoxNotice>
+      <ProblemNotice text={error ?? bound} />
+    </>
+  )
+
+  const place = chosenProject ? projectName(chosenProject)
+    : !unresolvedProject ? 'the home folder'
+    : projectUnavailable ? 'a missing project'
+    : lastProject.nameOf(projectId) ?? 'your project'
+  const placeTitle = unresolvedProject ? projectBlocked
+    : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'
+  useRowGlide(greetingRef, place)
+  useEffect(() => {
+    if (chosenProject) lastProject.remember({ id: chosenProject.id, name: projectName(chosenProject) })
+  }, [chosenProject?.id, place])
+  // What the page started with holds for its first chat, not for a placeholder later.
+  useEffect(() => () => { if (!startupShown()) document.documentElement.dataset.bootPlace = 'unknown' }, [])
+  const projectPicker = (
+    <ProjectPicker
+      projects={targetProjects}
+      selectedId={projectId}
+      // The list under this picker is the last one the daemon sent: a failed
+      // fetch keeps it rather than showing none, so a machine mid-reconnect no
+      // longer reads as a machine with no projects.
+      note={projectPickerNote}
+      onChoose={(id) => {
+        setProjectId(id)
+        pendingWorkspace.current = null
+        setPicker(null)
+      }}
+      onClose={() => setPicker(null)}
+      opener={picker?.opener}
+      onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
+        ? () => {
+          setPicker(null)
+          setPicking(true)
+        }
+        : null
+      }
+    />
+  )
+
+  return (
+    <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-home-state={mobileStatus?.kind}>
+      {topRight}
+      {/* It has the space over a resting message box, whatever the box does,
+          so nothing written or chosen there moves the headline. */}
+      <div className="nc-welcome">
+        {short && !mobileStatus ? <h1 className="nc-said">New chat</h1> : (
+          <div className="nc-headline">
+            <h1 className="nc-greeting" ref={greetingRef}>
+              {mobileStatus?.title ?? (
+                <>
+                  <span data-glide="words">New chat in</span>
+                  <button
+                    type="button"
+                    className="nc-place"
+                    onClick={toggleProject}
+                    data-picker="project"
+                    aria-haspopup="listbox"
+                    aria-expanded={picker?.kind === 'project'}
+                    aria-label={`${place}, change project`}
+                    title={placeTitle}
+                  >
+                    <bdi key={place} className={chosenProject || unresolvedProject ? 'nc-place-name pv' : 'nc-place-name'}>{place}</bdi>
+                    <CaretDown className="nc-picker-caret" size={14} aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </h1>
+            <div className="nc-beneath">
+              {mobileStatus ? (
+                <div className="nc-mobile-guidance" role="status">
+                  <p>{mobileStatus.detail}</p>
+                  {mobileStatus.action && (
+                    <button
+                      type="button"
+                      onClick={mobileStatus.action === 'machine' ? openPicker('machine')
+                        : mobileStatus.action === 'retry' ? () => setTargetRevision(revision => revision + 1)
+                        : () => onOpen('machines')}
+                      data-picker={mobileStatus.action === 'machine' ? 'machine' : undefined}
+                    >
+                      {mobileStatus.action === 'retry' ? 'Try again'
+                        : mobileStatus.action === 'machine' ? 'Choose a computer'
+                        : mobileStatus.kind === 'no-apps' ? 'Manage Apps'
+                        : mobileStatus.kind === 'disabled-apps' ? 'View computer' : 'Connect a computer'}
+                      <ArrowRight size={16} />
+                    </button>
+                  )}
+                </div>
+              ) : presetsRow}
+            </div>
+          </div>
+        )}
+      </div>
+      {picker?.kind === 'project' && projectPicker}
+      <div className="cv-composer">
+        <div className="nc-above" role="group" aria-label="Where the chat runs">
+          {cloudMode ? (
+            <button
+              type="button"
+              className="nc-meta"
+              disabled={Boolean(lockedTarget)}
+              onClick={openPicker('machine')}
+              data-picker="machine"
+              aria-haspopup={lockedTarget ? undefined : 'listbox'}
+              aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
+              title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
+            >
+              <ComputerMark status={machineStatus} />
+              <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
+                {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
+              </span>
+              {!lockedTarget && <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />}
+            </button>
+          ) : (
+            <span className="nc-meta nc-context-static" title="Local chats run on this computer">
+              <ComputerMark status={machineStatus} />
+              <span className="nc-context-label">This computer</span>
+            </span>
+          )}
+          {!lockedTarget && picker?.kind === 'machine' && (
+            <PickerMenu
+              label="Run on"
+              portal
+              place="above"
+              searchPlaceholder="Search machines"
+              items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
+              groups={null}
+              selectedId={target ?? 'here'}
+              onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
+              onClose={() => setPicker(null)}
+              opener={picker?.opener}
+              renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
+              renderSubline={(m) =>
+                m.here ? null : (
+                  <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
+                )
+              }
+            />
+          )}
+          {/* A pane too short for the headline keeps the project here. */}
+          {short && !mobileStatus && (
             <button
               type="button"
               className="nc-meta"
@@ -2367,495 +2474,255 @@ function NewChatPage({
               data-picker="project"
               aria-haspopup="listbox"
               aria-expanded={picker?.kind === 'project'}
-              title={unresolvedProject ? projectBlocked : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'}
+              aria-label={`Project: ${chosenProject || unresolvedProject ? place : 'none'}`}
+              title={placeTitle}
             >
               <ProjectMark assigned={Boolean(chosenProject)} />
-              <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
-                {chosenProject ? projectName(chosenProject) : projectLabel}
-              </span>
-              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
+              <bdi className={chosenProject || unresolvedProject ? 'nc-context-label pv' : 'nc-context-label'}>
+                {chosenProject || unresolvedProject ? place : 'No project'}
+              </bdi>
+              <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
             </button>
-            {picker?.kind === 'project' && (
-              <ProjectPicker
-                projects={targetProjects}
-                selectedId={projectId}
-                // The list under this picker is the last one the daemon sent: a failed
-                // fetch keeps it rather than showing none, so a machine mid-reconnect no
-                // longer reads as a machine with no projects.
-                note={projectPickerNote}
-                onChoose={(id) => {
-                  setProjectId(id)
-                  pendingWorkspace.current = null
-                  setPicker(null)
-                }}
-                onClose={() => setPicker(null)}
-                opener={picker?.opener}
-                onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
-                  ? () => {
-                    setPicker(null)
-                    setPicking(true)
-                  }
-                  : null
-                }
-              />
-            )}
-          </div>
-          {cloudMode ? (
-            <div className="nc-device">
-              <button
-                type="button"
-                className="nc-meta"
-                disabled={Boolean(lockedTarget)}
-                onClick={openPicker('machine')}
-                data-picker="machine"
-                aria-haspopup={lockedTarget ? undefined : 'listbox'}
-                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
-                title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
-              >
-                <ComputerMark status={machineStatus} />
-                <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
-                </span>
-                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
-              </button>
-              {!lockedTarget && picker?.kind === 'machine' && (
-                <PickerMenu
-                  label="Run on"
-                  portal
-                  place={phone ? 'above' : 'below'}
-                  searchPlaceholder="Search machines"
-                  items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
-                  groups={null}
-                  selectedId={target ?? 'here'}
-                  onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
-                  onClose={() => setPicker(null)}
-                  opener={picker?.opener}
-                  renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
-                  renderSubline={(m) =>
-                    m.here ? null : (
-                      <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
-                    )
-                  }
-                />
-              )}
-            </div>
-          ) : (
-            <div className="nc-device">
-              <span className="nc-meta nc-context-static" title="Local chats run on this computer">
-                <ComputerMark status={machineStatus} />
-                <span className="nc-context-label">This computer</span>
-              </span>
-            </div>
+          )}
+          {offersWorktree && worktree && (
+            <button
+              type="button"
+              className="nc-meta nc-chip"
+              aria-label="New worktree, turn off"
+              onClick={toggleWorktree}
+              title="The chat works in a new git worktree on a branch of its own; your folder stays as it is. Click to use the project folder."
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="nc-context-label">New worktree</span>
+              <X size={10} weight="bold" aria-hidden="true" />
+            </button>
           )}
           {botTarget && !paired && (
             <button
               type="button"
-              className="nc-meta"
+              className="nc-meta nc-chip"
               onClick={() => setBotTarget(null)}
               title="Click to start a normal chat instead of a bot session"
             >
               <span className="nc-context-label">
                 {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
-                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
-                  : `Bot: ${botTarget.name} ×`}
+                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''}`
+                  : `Bot: ${botTarget.name}`}
               </span>
+              <X size={10} weight="bold" aria-hidden="true" />
             </button>
           )}
-          {!planSelected && inGit && workspace && !botTarget && (
+          <span className="nc-above-end">
+            {presetEditing?.id === 'new' ? presetNameInput(presetEditing) : accountPicker}
             <button
               type="button"
-              className="nc-meta nc-worktree"
-              aria-pressed={worktree}
-              data-on={worktree ? 'true' : undefined}
-              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
-              title={worktree
-                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
-                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
-            >
-              <GitBranch size={14} aria-hidden="true" />
-              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
-            </button>
-          )}
-          {!phone && accountSlot}
-        </div>
-      </div>
-      <div
-        className={`nc-box${needsSignIn || usingApiKey ? ' nc-box--auth' : ''}${fast ? ' is-fast' : ''}`}
-        ref={boxRef}
-        onDragOver={attachInput.onDragOver}
-        onDrop={attachInput.onDrop}
-      >
-        {(carryNote || selectionNote) && (
-          <p className="nc-preset-note" role="status">
-            {carryNote ?? selectionNote}
-          </p>
-        )}
-        {menus.element}
-        <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessLabel(currentHarness) ?? 'This app'} />
-        <textarea
-          {...menus.fieldProps}
-          value={text}
-          onFocus={takeInserter}
-          onPaste={attachInput.onPaste}
-          // Leaving the composer closes the / or @ list: a click somewhere
-          // else in the window never moves the caret, so the caret's word
-          // alone could not retire it and the menu hung over an unfocused box.
-          onBlur={menus.dismiss}
-          onChange={(e) => {
-            setText(e.target.value)
-            menus.track(e)
-          }}
-          onKeyUp={menus.track}
-          onClick={menus.track}
-          onKeyDown={(e) => {
-            // The / and @ menus take their keys first.
-            if (menus.onKeyDown(e)) return
-            // A phone's keyboard Enter is a new line; the send button sends.
-            if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone) {
-              e.preventDefault()
-              start()
-            }
-          }}
-          ref={inputRef}
-          placeholder="Describe the task"
-          aria-label="Describe the task"
-          rows={phone ? 1 : undefined}
-          autoFocus={!phone && focused && !reopenedAt}
-          spellCheck={false}
-        />
-        {/* Said above the send control, where the person is looking when the
-            button will not press: the same sentence the rule gives, carrying
-            this message's size and the limit. */}
-        {bound && (
-          <p className="nc-bound" role="status">
-            {bound}
-          </p>
-        )}
-        <div className={`nc-foot${compact ? ' is-compact-composer' : ''}`}>
-          <ComposerStart menus={menus}>{attachInput.button}</ComposerStart>
-          <div className="nc-pickers">
-            {harnessPicker}
-            {modelsPending ? (
-              <span className="nc-skeleton" aria-hidden="true" />
-            ) : hasModel && (
-              <>
-                {canPickModel ? (
-                  <button
-                    type="button"
-                    className="nc-meta nc-meta--picker"
-                    onClick={openModelPicker}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'model'}
-                    data-picker="model"
-                    data-unset={!model || undefined}
-                    title={hintModel(sourceName ? `Model from ${sourceName}` : 'Model')}
-                  >
-                    <span className="nc-mobile-field-label">Model</span>
-                    <span className="nc-picker-value">
-                      <span className="nc-control-label">{shownModelName ?? 'Default model'}</span>
-                      {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
-                    </span>
-                  </button>
-                ) : (
-                  // No catalog to pick from, but the harness's own config
-                  // says what a fresh chat runs - its words, shown as the
-                  // fact it is. The wire's first-turn truth replaces it.
-                  <span className="nc-meta nc-static" title="The model this app runs, from its own config">
-                    <span className="nc-mobile-field-label">Model</span>
-                    <span className="nc-control-label">{defaultLabel}</span>
-                  </span>
-                )}
-                {(picker?.kind === 'model' || modelClosing) && (
-                  <ModelPicker
-                    app={currentHarness?.id}
-                    appName={harnessLabel(currentHarness)}
-                    appModels={appModelItems}
-                    connections={connections}
-                    sharing={sharing}
-                    selected={{ model, source }}
-                    canConnect={connectHere}
-                    emptyLine={`Add models on ${targetItem?.name ?? 'that computer'}`}
-                    note={borrowedModels ? BORROWED_MODELS : null}
-                    onPick={pickModel}
-                    onConnect={() => {
-                      setPicker(null)
-                      setAddingModels(true)
-                    }}
-                    onClose={closeModel}
-                    place={phone || compact ? 'above' : 'below'}
-                    leaving={modelClosing}
-                    opener={picker?.opener}
-                    footer={
-                      catalogCapturedAt || offer || startsHere || startError ? (
-                        <>
-                          {startError && <span className="nc-catalog-age" role="alert">{startError}</span>}
-                          {offer && (
-                            <button type="button" onClick={startThere} aria-disabled={startSaving || undefined}>
-                              {startSaving ? 'Saving…' : `Always start on ${offer.name}`}
-                            </button>
-                          )}
-                          {startsHere && <span className="nc-catalog-age" role="status">New {harnessLabel(currentHarness)} chats start here</span>}
-                          {catalogCapturedAt && (
-                            <span className="nc-catalog-age" role="status">
-                              {catalogError ?? `Captured ${relativeTime(catalogCapturedAt, Date.now())}`}
-                            </span>
-                          )}
-                          {catalogCapturedAt && !target && (
-                            <button type="button" onClick={refreshCatalog} disabled={catalogRefreshing}>
-                              {catalogRefreshing ? 'Refreshing…' : 'Refresh'}
-                            </button>
-                          )}
-                        </>
-                      ) : null
-                    }
-                  />
-                )}
-              </>
-            )}
-            {model && effortTiers.length > 0 && (
-              <div className="nc-effort-wrap">
-                {!compact && <button
-                  type="button"
-                  className="nc-meta nc-meta--picker"
-                  onClick={toggleEffort}
-                  aria-haspopup="dialog"
-                  aria-expanded={picker?.kind === 'effort'}
-                  data-picker="effort"
-                  title={hintEffort("The app's own effort tier")}
-                >
-                  <span className="nc-mobile-field-label">Effort</span>
-                  <span className="nc-picker-value">
-                    {!planSelected && fast && currentHarness?.fast_supported === true && (
-                      <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
-                    )}
-                    <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
-                    {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
-                  </span>
-                </button>}
-                {(picker?.kind === 'effort' || effortLeaving) && (
-                  <EffortSlider
-                    tiers={effortTiers}
-                    value={chosenEffort}
-                    modelLabel={shownModelName ?? defaultLabel}
-                    leaving={effortLeaving}
-                    opener={picker?.opener}
-                    fast={fast}
-                    fastSupported={!planSelected && currentHarness?.fast_supported === true}
-                    onEffort={setEffort}
-                    onFast={toggleFast}
-                    onPickModel={canPickModel ? () => openModelPicker() : null}
-                    onClose={leaveEffort}
-                  />
-                )}
-              </div>
-            )}
-            {phone && permissionPicker}
-          </div>
-          {phone && (
-            <button
-              type="button"
-              className="nc-mobile-options"
-              aria-label="Chat options"
-              aria-expanded={optionsOpen}
+              ref={moreRef}
+              className="nc-meta nc-more"
+              aria-label="More choices for this chat"
+              title="More"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
               onClick={() => {
-                // Keep an exiting menu's anchor until its animation retires it.
-                if (picker?.kind === 'model') closeModel()
-                else if (picker?.kind === 'harness') leaveHarness('close')
-                else if (picker?.kind === 'permission') leavePermission()
-                else if (picker?.kind === 'effort') leaveEffort()
-                else setPicker(null)
-                showPhoneOptions(!optionsOpen)
+                setPicker(null)
+                setMoreOpen((open) => !open)
               }}
-              title="Model, effort, permissions and saved setups"
             >
-              <SlidersHorizontal size={20} aria-hidden="true" />
+              <DotsThree size={18} weight="bold" aria-hidden="true" />
             </button>
+          </span>
+          {moreOpen && (
+            <ContextMenu anchor={moreRef.current} anchorSide="above" label="More choices for this chat" items={moreItems} onClose={() => setMoreOpen(false)} />
           )}
-          {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
-          {compact && foldedOptions.length > 0 && <ComposerOptions
-            label={`Chat options: ${foldedOptions.map((item) => `${item.label} ${item.hint}`).join(', ')}`}
-            title={foldedOptions.map((item) => item.label).join(' and ')}
-            items={foldedOptions} />}
-          <div className="nc-send-group">
-            {/* The buttons plugins add to the composer (dictation's
-                microphone, say), beside the send button; a project's plugin
-                only while its project is the one chosen. */}
-            {allowsIntegrations(capabilities) && (
-              <ComponentBoundary label="Plugin controls" fallback={null}>
-                <PluginComposerButtons
-                  inputRef={inputRef}
-                  setText={setText}
-                  composer={composerKey}
-                  workspace={workspace}
-                  actions={attachInput.pluginActions}
-                  disabled={busy}
+        </div>
+        <div className="cv-box nc-box" ref={boxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+          {menus.element}
+          {notices}
+          <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessLabel(currentHarness) ?? 'This app'} />
+          <div className={`cv-foot nc-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tall ? ' is-tall' : ''}`}>
+            <ComposerStart menus={menus}>{attachInput.button}</ComposerStart>
+            <textarea
+              {...menus.fieldProps}
+              value={text}
+              onFocus={takeInserter}
+              onPaste={attachInput.onPaste}
+              // Leaving the composer closes the / or @ list: a click somewhere
+              // else in the window never moves the caret, so the caret's word
+              // alone could not retire it and the menu hung over an unfocused box.
+              onBlur={menus.dismiss}
+              onChange={(e) => {
+                setText(e.target.value)
+                menus.track(e)
+              }}
+              onKeyUp={menus.track}
+              onClick={menus.track}
+              onKeyDown={(e) => {
+                // The / and @ menus take their keys first.
+                if (menus.onKeyDown(e)) return
+                // A phone's keyboard Enter is a new line; the send button sends.
+                if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone) {
+                  e.preventDefault()
+                  start()
+                }
+              }}
+              ref={inputRef}
+              placeholder="Describe the task"
+              aria-label="Describe the task"
+              rows={1}
+              autoFocus={!phone && focused && !reopenedAt}
+              spellCheck={false}
+            />
+            <div className="nc-pickers" ref={pickersRef}>
+              {harnessPicker}
+              {modelsPending ? (
+                <span className="nc-skeleton" data-glide="model" style={modelWidth.current ? { width: modelWidth.current - 16 } : undefined} aria-hidden="true" />
+              ) : canPickModel ? (
+                <ModelButton
+                  model={shownModelName ?? 'Default model'}
+                  unset={!model}
+                  tiers={effortChoice?.tiers}
+                  effort={chosenEffort}
+                  fast={Boolean(fastChoice?.on)}
+                  open={picker?.kind === 'model'}
+                  title={hintModel(sourceName ? `Model from ${sourceName}` : 'Model')}
+                  onClick={openModelPicker()}
                 />
-              </ComponentBoundary>
-            )}
-            {/* What the agent may do without asking sits by the send button:
-                the last thing to check before a message goes. */}
-            {!phone && permissionPicker}
-            <button className="nc-send" onClick={start} disabled={!canSend} aria-label="Start chat" title={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')}>
-              <ArrowUp size={18} weight="bold" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="nc-under">
-        {/* The picked harness isn't signed in: one quiet row under the
-            chatbox - its mark, the fact, and the way in. Not a card. */}
-        {planSelected && <div className="nc-auth nc-auth--key nc-auth--plan">
-          <UserCircle size={16} aria-hidden="true" />
-          <p className="nc-auth-note">ChatGPT plan preview: chats stay on this computer. Coding tools and plugins are unavailable.</p>
-          <ChatGPTUsageLink className="nc-auth-btn nc-auth-btn--quiet" />
-        </div>}
-        {providerAccounts && accountState.error && (
-          <div className="nc-auth">
-            <p className="nc-auth-note">Couldn’t load App accounts.</p>
-            <button type="button" className="nc-auth-btn" onClick={accountState.refresh}>Retry</button>
-          </div>
-        )}
-        {usingApiKey && !accountsBlocked && (
-          <div className="nc-auth nc-auth--key">
-            <p className="nc-auth-note">{harnessLabel(currentHarness)} is using an API key</p>
-            {SIGNIN_HARNESSES.has(currentHarness.id) && (
-              <button type="button" className="nc-auth-btn nc-auth-btn--quiet" onClick={() => setSignInFor(currentHarness.id)}>
-                Sign in
-              </button>
-            )}
-          </div>
-        )}
-        {needsSignIn && !accountsBlocked && (
-          <div className="nc-auth">
-            <HarnessMark harness={currentHarness.id} size={16} />
-            <p className="nc-auth-note">
-              <span className="nc-auth-name">{harnessLabel(currentHarness)}</span>
-              {SIGNIN_HARNESSES.has(currentHarness.id) ? (
-                <> isn’t signed in on {targetItem?.name ?? 'this computer'}. Send anyway if it uses its own key or a local model.</>
-              ) : (
-                <> isn’t signed in - it signs in through its own setup.</>
+              ) : hasModel && (
+                // No catalog to pick from, but the App's own config says what
+                // a fresh chat runs, so that is shown as the fact it is.
+                <span className="nc-meta nc-static" title="The model this app runs, from its own config">
+                  <span className="nc-control-label">{defaultLabel}</span>
+                </span>
               )}
-            </p>
-            {(signsInHere || providerAccounts) && (
-              <button type="button" className="nc-auth-btn" onClick={signInFromAccounts || !signsInHere ? openAccounts : () => setSignInFor(currentHarness.id)}>
-                {signInFromAccounts || !signsInHere ? 'Add account' : 'Sign in'} <ArrowRight size={13} />
-              </button>
-            )}
-          </div>
-        )}
-        {!phone && presetsRow}
-        {!docked && lateNotes}
-        <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
-          <div className="nc-update-inner">
-            {appUpdate && (
-              <div className={`nc-update${appUpdateError ? ' is-error' : ''}`} role="status">
-                <HarnessMark harness={appUpdate.id} size={14} />
-                <div className="nc-update-copy">
-                  <span className="nc-update-label">
-                    {appUpdateBusy
-                      ? `Updating ${appUpdate.name}…`
-                      : appUpdateError
-                        ? `${appUpdate.name} update failed`
-                        : `${appUpdate.name} needs an update`}
-                  </span>
-                  {!appUpdateBusy && !appUpdateError && appUpdate.version && appUpdate.latestVersion && (
-                    <span className="nc-update-ver">{appUpdate.version} {'->'} {appUpdate.latestVersion}</span>
-                  )}
-                  {appUpdateError && <span className="nc-update-err">{appUpdateError}</span>}
-                </div>
-                <div className="nc-update-actions">
-                  {appUpdate.canUpdate && !appUpdateError ? (
-                    <button
-                      type="button"
-                      className="nc-update-btn"
-                      disabled={appUpdateBusy}
-                      onClick={runSelectedAppUpdate}
-                    >
-                      <ArrowsClockwise size={12} className={appUpdateBusy ? 'nc-spin' : undefined} aria-hidden="true" />
-                      <span>{appUpdateBusy ? 'Updating…' : 'Update'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="nc-update-btn"
-                      onClick={() => setManagingHarnesses(appUpdate.id)}
-                    >
-                      Open Apps
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="nc-update-dismiss"
-                    aria-label={`Dismiss ${appUpdate.name} update notice`}
-                    disabled={appUpdateBusy}
-                    onClick={() => dismissSelectedUpdate(appUpdate.dismissKey)}
-                  >
-                    <X size={12} weight="bold" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
+              {canPickModel && (picker?.kind === 'model' || modelClosing) && (
+                <ModelPicker
+                  app={currentHarness?.id}
+                  appName={harnessLabel(currentHarness)}
+                  appModels={appModelItems}
+                  connections={connections}
+                  sharing={sharing}
+                  selected={{ model, source }}
+                  canConnect={connectHere}
+                  emptyLine={`Add models on ${targetItem?.name ?? 'that computer'}`}
+                  note={borrowedModels ? BORROWED_MODELS : null}
+                  onPick={pickModel}
+                  onConnect={() => {
+                    setPicker(null)
+                    setAddingModels(true)
+                  }}
+                  onClose={closeModel}
+                  place="above"
+                  leaving={modelClosing}
+                  opener={picker?.opener}
+                  effort={effortChoice}
+                  fast={fastChoice}
+                  startAt={picker?.part}
+                  footer={
+                    catalogCapturedAt || offer || startsHere || startError ? (
+                      <>
+                        {startError && <span className="nc-catalog-age" role="alert">{startError}</span>}
+                        {offer && (
+                          <button type="button" onClick={startThere} aria-disabled={startSaving || undefined}>
+                            {startSaving ? 'Saving…' : `Always start on ${offer.name}`}
+                          </button>
+                        )}
+                        {startsHere && <span className="nc-catalog-age" role="status">New {harnessLabel(currentHarness)} chats start here</span>}
+                        {catalogCapturedAt && (
+                          <span className="nc-catalog-age" role="status">
+                            {catalogError ?? `Captured ${relativeTime(catalogCapturedAt, Date.now())}`}
+                          </span>
+                        )}
+                        {catalogCapturedAt && !target && (
+                          <button type="button" onClick={refreshCatalog} disabled={catalogRefreshing}>
+                            {catalogRefreshing ? 'Refreshing…' : 'Refresh'}
+                          </button>
+                        )}
+                      </>
+                    ) : null
+                  }
+                />
+              )}
+              {permissionPicker}
+            </div>
+            <div className="nc-send-group">
+              {/* The buttons plugins add to the composer (dictation's
+                  microphone, say), beside the send button; a project's plugin
+                  only while its project is the one chosen. */}
+              {allowsIntegrations(capabilities) && (
+                <ComponentBoundary label="Plugin controls" fallback={null}>
+                  <PluginComposerButtons
+                    inputRef={inputRef}
+                    setText={setText}
+                    composer={composerKey}
+                    workspace={workspace}
+                    actions={attachInput.pluginActions}
+                    disabled={busy}
+                  />
+                </ComponentBoundary>
+              )}
+              <ChatSendActions runAction={null} showSend canSend={Boolean(canSend)} sendLabel="Start chat"
+                sendHint={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')} onSend={start} />
+            </div>
           </div>
         </div>
-        {addProjectError && <p className="nc-error">{addProjectError}</p>}
-        {!phone && targetOffline && <p className="nc-error"><span className="pv">{targetItem.name}</span> is offline.</p>}
-        {picking && !missingMachine && !targetOffline && createPortal(
-          <FolderPickerModal
-            api={apiFor(target)}
-            where={targetItem?.name ?? 'this computer'}
-            start={workspace}
-            onChoose={chooseProjectFolder}
-            onClose={() => {
-              setPicking(false)
-              onAddProjectDone?.()
-            }}
-          />, document.body
-        )}
-        {connection.state === 'error' && <p className="nc-error">{connection.error}</p>}
-        {sourceTrouble && !error && (
-          <p className="nc-error mp-source-gone" role="status">
-            {sourceTrouble}
-            <button type="button" onClick={openModelPicker}>Choose another model</button>
-          </p>
-        )}
-        {showHelp && (
-          <HelpModal
-            app={harnessLabel(currentHarness) ?? 'this App'}
-            own={ownCommands({ inChat: false, cloud: cloudReady })}
-            commands={menus.commands}
-            onClose={() => setShowHelp(false)}
-          />
-        )}
-        {error && <p className="nc-error">{error}</p>}
-        {signInFor && createPortal(
-          <SignInModal
-            harnessId={signInFor}
-            deviceId={target}
-            signInMethods={harnessList?.find((row) => row.id === signInFor)?.sign_in_methods}
-            app={harnessList?.find((row) => row.id === signInFor)}
-            web={web}
-            onDone={() => {
-              setSignInFor(null)
-              reloadAppSetup()
-            }}
-          />, document.body
-        )}
-        {managingHarnesses && !paired && createPortal(
-          <HarnessManagerModal
-            web={web}
-            initialDeviceId={target}
-            initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
-            onClose={() => {
-              setManagingHarnesses(false)
-              reloadAppSetup()
-            }}
-          />, document.body
-        )}
-        {addingModels && currentHarness && createPortal(
-          <AddModels web={web} onAdded={takeAdded} onClose={() => setAddingModels(false)} />, document.body
-        )}
-
+        {/* The line under the box keeps its height, so these move nothing. */}
+        <div className="cv-under">
+          {providerAccounts && accountState.loading ? (
+            <p className="cv-under-note" role="status">Checking App accounts…</p>
+          ) : usingApiKey && !accountsBlocked && (
+            <p className="cv-under-note">
+              {harnessLabel(currentHarness)} is using an API key
+              {signsInHere && <button type="button" className="nc-under-act" onClick={() => setSignInFor(currentHarness.id)}>Sign in</button>}
+            </p>
+          )}
+        </div>
       </div>
+      {picking && !missingMachine && !targetOffline && createPortal(
+        <FolderPickerModal
+          api={apiFor(target)}
+          where={targetItem?.name ?? 'this computer'}
+          start={workspace}
+          onChoose={chooseProjectFolder}
+          onClose={() => {
+            setPicking(false)
+            onAddProjectDone?.()
+          }}
+        />, document.body
+      )}
+      {showHelp && (
+        <HelpModal
+          app={harnessLabel(currentHarness) ?? 'this App'}
+          own={ownCommands({ inChat: false, cloud: cloudReady })}
+          commands={menus.commands}
+          onClose={() => setShowHelp(false)}
+        />
+      )}
+      {signInFor && createPortal(
+        <SignInModal
+          harnessId={signInFor}
+          deviceId={target}
+          signInMethods={harnessList?.find((row) => row.id === signInFor)?.sign_in_methods}
+          app={harnessList?.find((row) => row.id === signInFor)}
+          web={web}
+          onDone={() => {
+            setSignInFor(null)
+            reloadAppSetup()
+          }}
+        />, document.body
+      )}
+      {managingHarnesses && !paired && createPortal(
+        <HarnessManagerModal
+          web={web}
+          initialDeviceId={target}
+          initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
+          onClose={() => {
+            setManagingHarnesses(false)
+            reloadAppSetup()
+          }}
+        />, document.body
+      )}
+      {addingModels && currentHarness && createPortal(
+        <AddModels web={web} onAdded={takeAdded} onClose={() => setAddingModels(false)} />, document.body
+      )}
     </div>
   )
 }

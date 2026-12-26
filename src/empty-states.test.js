@@ -16,12 +16,10 @@ test('New chat says there is nothing to run a task on, and where the installer i
   // is "not yet", not "nothing installed".
   assert.match(newchat, /connection\.state === 'connected' && !available\.length/)
   assert.match(newchat, /No App is installed on this computer yet, so a chat has nowhere to run\./)
-  assert.match(newchat, /Install one from\s+the App picker under the box/)
-  // A calm row: no border, no tint, and no button in it.
-  assert.match(source('newchat.css'), /\.nc-first-run \{/)
-  // One calm row, no second control: the picker under the box is the way in.
-  const row = newchat.match(/<p className="nc-first-run" key="no-agent">([\s\S]*?)<\/p>/)
-  assert.ok(row, 'the empty state renders its own paragraph')
+  assert.match(newchat, /Install one from the App picker in this box/)
+  // One calm line, no second control: the picker in the box is the way in.
+  const row = newchat.match(/<BoxNotice open=\{!phone && connection\.state === 'connected' && !available\.length\}>([\s\S]*?)<\/BoxNotice>/)
+  assert.ok(row, 'the empty state has its own line')
   assert.doesNotMatch(row[1], /</, 'the paragraph contains only text')
 })
 

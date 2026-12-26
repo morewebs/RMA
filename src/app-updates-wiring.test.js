@@ -41,7 +41,7 @@ test('Settings > Apps shows tiles, or one dropdown when narrow, while the Apps w
 test('NewChat shows an update notice strictly for the currently selected app', () => {
   const view = read('NewChat.jsx')
   assert.match(view, /selectedAppUpdate\(currentHarness,\s*dismissedUpdates,\s*target \?\? 'here'\)/)
-  assert.match(view, /className="nc-update-slot"/)
+  assert.match(view, /<BoxNotice open=\{Boolean\(appUpdate\)\}/)
   assert.match(view, /updateHarness\(machineId,\s*appUpdate\.id,\s*\{ deviceId: target \}\)/)
 })
 

@@ -34,6 +34,17 @@ export function QuestionNotice({ question, attached, canDismiss, onDismiss }) {
   )
 }
 
+/// What a new chat needs first, or should know: `children` are the words and
+/// `actions` the buttons beside them. A `note` asks for nothing.
+export function BoxNotice({ open, kind = 'attention', actions = null, children }) {
+  return (
+    <Strip open={open} kind={kind} role="status">
+      <span className="cv-notice-text">{children}</span>
+      {actions && <span className="cv-notice-actions">{actions}</span>}
+    </Strip>
+  )
+}
+
 /// Why something did not go through, with another try where one can help.
 export function ProblemNotice({ text, canRetry = false, onRetry = null }) {
   // The words stay while the line folds away.

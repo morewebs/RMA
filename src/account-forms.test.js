@@ -63,7 +63,8 @@ test('the forms and New chat wait for a choice instead of going on without the a
   assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)
   const canSend = newchat.slice(newchat.indexOf('const canSend ='), newchat.indexOf('const sendWhy ='))
   assert.doesNotMatch(canSend, /needsSignIn|looksSignedOut/, 'an App with a key of its own reads as signed out, and still works')
-  assert.match(newchat, /const accountSlot = holdsAccountSlot \? \(\s*<div className="nc-account-slot">\s*\{appAccountPicker\}/)
+  // A choice that is due stays in sight; only the App's own sign-in waits under More.
+  assert.match(newchat, /const showsAccount = picksAccount && Boolean\(accountNote \|\| !chosenAccount\.selected \|\| pickedAccountId/)
 })
 
 test('App usage goes by the machine that runs the chat, not by this one', () => {

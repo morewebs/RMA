@@ -4,7 +4,7 @@ import { composerOpener } from './composer-controls.js'
 import { selectCatalogModel } from './harness-carry.js'
 import { pluginTitle } from './plugins.js'
 
-test('a composer menu opens from its clicked button or its visible compact control', () => {
+test('a composer menu opens from its clicked button or the one of its kind that is on screen', () => {
   const visible = { getClientRects: () => [{}] }
   const app = { getClientRects: () => [{}] }
   const hidden = { getClientRects: () => [] }
@@ -12,13 +12,12 @@ test('a composer menu opens from its clicked button or its visible compact contr
   const root = {
     querySelectorAll: (selector) => ({
       '[data-picker="model"]': [hidden, disabled],
+      '[data-picker="project"]': [hidden, visible],
       '[data-picker="harness"]': [hidden, app],
-      '[data-picker="effort"]': [hidden],
-      '.nc-compact-options': [visible],
     })[selector] ?? [],
   }
-  assert.equal(composerOpener(root, 'model'), visible)
-  assert.equal(composerOpener(root, 'effort'), visible)
+  assert.equal(composerOpener(root, 'model'), null)
+  assert.equal(composerOpener(root, 'project'), visible, 'the headline or the line on top of the box, whichever shows')
   assert.equal(composerOpener(root, 'harness'), app)
   assert.equal(composerOpener(root, 'model', visible), visible)
   assert.equal(composerOpener(null, 'model'), null)

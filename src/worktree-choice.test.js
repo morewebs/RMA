@@ -32,7 +32,8 @@ test('New chat sends worktree only for a git folder and never for a Bot chat', (
   const src = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
   assert.match(src, /const startInWorktree = !planSelected && worktree && inGit && Boolean\(workspace\) && !botTarget/)
   assert.match(src, /startInWorktree && !resolvedBotId && !resolvedParticipants \? \{ worktree: true \}/)
-  assert.match(src, /\{!planSelected && inGit && workspace && !botTarget && \(/)
+  assert.match(src, /const offersWorktree = !planSelected && inGit && Boolean\(workspace\) && !botTarget/)
+  assert.match(src, /\{offersWorktree && worktree && \(/, 'and says so while it is on')
 })
 
 test('both consoles pass the worktree choice through to the daemon', () => {

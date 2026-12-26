@@ -25,18 +25,11 @@ test('App selection opens a working picker and management is an explicit action'
 test('the App, the model and the permission are one press away in every composer, folded or not', () => {
   for (const file of ['ChatView.jsx', 'NewChat.jsx']) {
     const source = read(file)
-    const button = (kind) => {
-      const at = source.indexOf(`data-picker="${kind}"`)
-      return source.slice(source.lastIndexOf('<button', at) - 40, at)
+    for (const start of ['<button', '<ModelButton']) {
+      assert.doesNotMatch(source, new RegExp(`compact(Controls)? && ${start}`), `${file} keeps every control when folded`)
     }
-    for (const kind of ['harness', 'model', 'permission']) {
-      assert.doesNotMatch(button(kind), /!compact(Controls)? && <button/, `${file} keeps the ${kind} button when folded`)
-    }
-    const folded = source.match(/const foldedOptions = \[[\s\S]*?\n  \]/)?.[0]
-    assert.ok(folded, `${file} lists what it folds`)
-    assert.match(folded, /label: 'Effort'/)
-    assert.doesNotMatch(folded, /permissionTitle/, `${file} keeps its permission in sight`)
-    assert.doesNotMatch(folded, /label: '(App|Model)'/, `${file} never hides the App or the model in that menu`)
+    for (const control of ['data-picker="harness"', '<ModelButton', 'data-picker="permission"']) assert.ok(source.includes(control), `${file}: ${control}`)
+    assert.doesNotMatch(source, /ComposerOptions|Chat options/, `${file} has no second menu for what did not fit`)
   }
 })
 

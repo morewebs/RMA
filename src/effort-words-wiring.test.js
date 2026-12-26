@@ -20,7 +20,6 @@ test('the effort chip prints the App tier, not a name OpenRemote made up', () =>
   assert.equal(effortLabel('xhigh'), 'xhigh')
   assert.equal(effortLabel('50 tokens'), '50 tokens')
   assert.equal(effortLabel(null), 'Default effort')
-  assert.match(view, /from '\.\/EffortPicker\.jsx'/)
   // The tiers offered are the catalog's own strings, untouched: the slider
   // shows what the App accepts rather than a parallel set of labels.
   assert.match(view, /const effortTiers = activeModel\?\.reasoning_efforts \?\? \[\]/)
@@ -31,16 +30,18 @@ test('the chip and the status dialog agree on the word', () => {
   assert.match(view, /<StatusModal chat=\{chat\}/)
   assert.match(read('SlashDialogs.jsx'), /const rows = statusRows\(chat, /)
   assert.match(read('slash-actions.js'), /rows\.push\(\['Effort', chat\.effort\]\)/)
-  assert.match(view, /<EffortLabel text=\{effortLabel\(chat\.effort\)\} \/>/)
+  assert.match(view, /<ModelButton[\s\S]*?effort=\{chat\.effort\}/)
 })
 
-test('both composers show App, model, then effort without a via separator', () => {
+test('both composers show the App, then the model with its effort as one control', () => {
   for (const [file, appHook] of [['NewChat.jsx', '{harnessPicker}'], ['ChatView.jsx', 'data-picker="harness"']]) {
-    const row = read(file).split('<div className="nc-pickers">')[1]
+    const row = read(file).split('className="nc-pickers" ref={pickersRef}>')[1]
     assert.ok(row, file)
-    const positions = [appHook, 'data-picker="model"', 'data-picker="effort"']
+    const positions = [appHook, '<ModelButton', '<ModelPicker']
       .map(hook => row.indexOf(hook))
     assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])), file)
+    assert.doesNotMatch(row, /data-picker="effort"/, file)
+    assert.match(row, /<ModelPicker[\s\S]*?effort=\{effortChoice\}\s+fast=\{fastChoice\}/, `${file} changes both in one menu`)
     // The model says its source in its own menu: there is no second control.
     assert.doesNotMatch(row, /data-picker="endpoint"/, file)
     assert.doesNotMatch(row, /className="nc-via"/, file)

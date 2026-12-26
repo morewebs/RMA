@@ -11,6 +11,9 @@ const screen = () => globalThis.document?.getElementById('ui-recovery') ?? null
 /** Where a waiting screen puts its words, or null on a page without one. */
 export const startupSlot = () => screen()?.querySelector('[data-startup-status]') ?? null
 
+/** Whether the startup screen is on the page, over the app or fading off it. */
+export const startupShown = () => Boolean(screen()?.matches('[data-workspace-pending], [data-workspace-leaving]'))
+
 const still = () => document.documentElement.hasAttribute('data-reduce-motion')
   || matchMedia('(prefers-reduced-motion: reduce)').matches
 

@@ -1,5 +1,5 @@
 /* Both ends of the first-send transition use the same writing surface. */
-:where(.nc-box, .cv-box) {
+:where(.cv-box) {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface-composer);
@@ -7,22 +7,22 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.nc-box, .cv-box):hover {
+  .cv-box:hover {
     border-color: var(--line-control);
   }
 }
 
-:is(.nc-box, .cv-box):focus-within {
+.cv-box:focus-within {
   border-color: var(--focus-edge);
   box-shadow: 0 2px 5px rgb(0 0 0 / 16%), 0 6px 18px rgb(0 0 0 / 12%);
 }
 
 /* The box shows the focus, so the field in it draws no second ring. */
-:is(.nc-box, .cv-box) textarea:focus-visible {
+.cv-box textarea:focus-visible {
   outline: none;
 }
 
-:is(.nc-box, .cv-box) textarea {
+.cv-box textarea {
   caret-color: var(--focus-ring);
 }
 
@@ -34,19 +34,14 @@
 }
 
 /* Keep the App name and Send steady when a long model name arrives. */
-:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers :is(.nc-meta, .nc-provider) {
+.cv-foot .nc-pickers .nc-meta {
   min-width: 0;
 }
 
-:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers :is(.nc-control-label, .nc-provider-name) {
+.cv-foot .nc-pickers .nc-control-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers > .nc-meta:has(.nc-provider) {
-  flex-shrink: 0;
-  max-width: 42%;
 }
 
 .nc-meta {
@@ -219,7 +214,7 @@ button.nc-meta:not(:disabled) {
    light are the shared placeholder's: skeleton.css. */
 .nc-skeleton {
   width: 110px;
-  margin-inline: 6px;
+  margin-inline: 8px;
 }
 
 .nc-fast {
@@ -407,7 +402,7 @@ button.nc-meta:not(:disabled) {
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) {
-    :is(.nc-box, .cv-box) {
+    .cv-box {
       transition: border-color var(--motion-feedback) ease, box-shadow var(--motion-view) ease;
     }
     .nc-picker-caret {
@@ -437,7 +432,7 @@ html[data-reduce-motion] .ca-remove {
 
 /* In a split, long names give way inside their own control. */
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split :is(.nc-pickers, .nc-send-group) > :is(.nc-meta, .nc-effort-wrap) {
+  .split-area.is-split :is(.nc-pickers, .nc-send-group) > .nc-meta {
     min-width: 0;
     max-width: 100%;
   }
@@ -449,21 +444,13 @@ html[data-reduce-motion] .ca-remove {
     text-align: left;
   }
 
-  .split-area.is-split :is(.nc-control-label, .nc-provider-name) {
+  .split-area.is-split .nc-control-label {
     min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .split-area.is-split .nc-provider {
-    min-width: 0;
-  }
-
   .split-area.is-split :is(.nc-meta svg, .nc-send) {
     flex: none;
-  }
-
-  .split-area.is-split .effort-chip-label {
-    white-space: normal;
   }
 
   .split-area.is-split .ca-chip {
@@ -482,56 +469,44 @@ html[data-reduce-motion] .ca-remove {
   }
 }
 
-/* Narrow composers keep one steady toolbar. The App, the model and the
-   permission stay on it, each opening its own list; the effort lives behind
-   Chat options.
+/* Narrow composers keep one steady toolbar. The App, the model with its
+   effort and the permission stay on it, each opening its own list.
    A long model name shortens, so it cannot push Send onto another row. */
-:is(.cv-foot, .nc-foot).is-compact-composer {
+.cv-foot.is-compact-composer {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 4px 2px;
   min-width: 0;
-  margin-top: 8px;
 }
-/* A chat's field shares that row; a long message or a phone gives the field a
-   row of its own. */
-.cv-foot.is-compact-composer { gap: 4px 2px; margin-top: 0; }
+/* The field shares that row; a long message or a phone gives the field a row of
+   its own. */
 .cv-foot.is-compact-composer > .nc-send-group { gap: 2px; }
 .cv-foot.is-compact-composer:is(.is-tall, .is-stacked) { flex-wrap: wrap; }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { flex-wrap: nowrap; gap: 0; min-width: 0; }
-:is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > [data-picker='harness'] { flex: none; gap: 3px; height: 28px; padding: 0 6px; }
-:is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > :is([data-picker='model'], .nc-static) { flex: 0 1 auto; height: 28px; padding: 0 6px; }
+.cv-foot.is-compact-composer > .nc-pickers { flex-wrap: nowrap; gap: 0; min-width: 0; }
+.cv-foot.is-compact-composer .nc-pickers > [data-picker='harness'] { flex: none; gap: 3px; height: 28px; padding: 0 6px; }
+.cv-foot.is-compact-composer .nc-pickers > :is([data-picker='model'], .nc-static) { flex: 0 1 auto; height: 28px; padding: 0 6px; }
 .cv-foot.is-compact-composer .nc-pickers > [data-picker='permission'] { flex: none; justify-content: center; height: 28px; padding: 0 6px; }
 .cv-foot.is-stacked > .nc-pickers { flex: 1 1 0; }
-.nc-compact-options { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
-.nc-compact-options > svg { width: 16px; height: 16px; }
-.nc-compact-options:hover, .nc-compact-options[aria-expanded='true'] { color: var(--text-1); background: var(--bg-hover); }
-.nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* A tight pane has no room for the message, the model and Send side by side:
    the hint was cut mid-word, the name was crushed, and a few typed words made
    the box jump to two rows. There the message has the first row from the
    start, and the controls sit under it, so typing never moves them. */
 @container workspace-pane (max-width: 520px) {
-  .cv-foot.is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .cv-foot.is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
   .cv-foot.is-compact-composer:not(.is-stacked) > textarea { order: -1; grid-column: 1 / -1; margin-left: 0; padding-inline: 8px; }
   .cv-foot.is-compact-composer:not(.is-stacked) > .nc-pickers { margin-left: 0; }
-  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-send-group { grid-column: 4; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-send-group { grid-column: 3; }
 }
 /* The narrowest panes cannot hold the model, Stop and Send side by side. What
    runs gets a row, and the actions get the one under it. */
 @container workspace-pane (max-width: 330px) {
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 2px; }
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-pickers { grid-area: 2 / 1 / auto / 3; }
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-compact-options { grid-area: 2 / 3; }
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .ca-start { grid-area: 3 / 1; }
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-send-group { grid-area: 3 / 2 / auto / 4; justify-self: end; }
+  .cv-foot.is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 2px; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-pickers { grid-area: 2 / 1 / auto / -1; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .ca-start { grid-area: 3 / 1; }
+  .cv-foot.is-compact-composer:not(.is-stacked) > .nc-send-group { grid-area: 3 / 2; justify-self: end; }
 }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
-.nc-foot.is-compact-composer > .nc-send-group { gap: 5px; }
+.cv-foot.is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
 .cv-foot.is-compact-composer > .nc-send-group > .nc-meta { display: none; }
 /* The permission stays in sight, as its mark where there is no room for its name. */
-.nc-foot.is-compact-composer > .nc-send-group > .nc-meta { height: 28px; padding: 0 6px; }
-.nc-foot.is-compact-composer > .nc-send-group > .nc-meta .nc-permission-icon ~ .nc-control-label,
 .cv-foot.is-compact-composer .nc-permission-icon ~ .nc-control-label { display: none; }
-.split-area.is-split .nc-box > textarea { min-height: 48px; }

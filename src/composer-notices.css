@@ -5,6 +5,7 @@
 .cv-strip .cv-notice { margin: -1px 0 6px; padding-top: 0; }
 .cv-strip .cv-notice::before { top: 11px; }
 .cv-strip[data-kind='problem'] .cv-notice::before { background: var(--red); }
+.cv-strip[data-kind='note'] .cv-notice::before { background: var(--text-3); }
 .cv-notice-act:disabled { color: var(--text-3); cursor: default; }
 .cv-notice-act:disabled:hover { background: none; }
 
