@@ -58,7 +58,7 @@ import { questionDrafts } from './question-drafts.js'
 import { splitReferences } from './document-reference.js'
 import LatestButton from './LatestButton.jsx'
 import { CopyReply, Reply, copyCode } from './ReplyTools.jsx'
-import { atLatest, jumpStart, newestWords } from './latest.js'
+import { jumpStart, newestWords, stillFollows } from './latest.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
@@ -945,6 +945,9 @@ export default function ChatView({
   const tallMessage = useComposerGrow(inputRef, text, compactControls)
   const threadRef = useRef(null)
   const followLatest = useRef(true)
+  const scrolledTo = useRef(0)
+  // Where a jump to the latest is going, while it is on its way.
+  const jumpingTo = useRef(null)
   const rail = railItems(chat)
   const quiet = workRail(rail)
   const activity = railActivity(quiet, chat.status, { reachable })
@@ -1618,6 +1621,8 @@ export default function ChatView({
     const el = scrollRef.current
     if (!el) return
     followLatest.current = true
+    scrolledTo.current = 0
+    jumpingTo.current = null
     const keepLatest = () => {
       if (followLatest.current) el.scrollTop = el.scrollHeight
     }
@@ -1640,21 +1645,20 @@ export default function ChatView({
     launch.current = null
   }, [firstPrompt?.id])
 
+  const settleAtLatest = (el) => {
+    jumpingTo.current = null
+    followLatest.current = true
+    el.scrollTop = el.scrollHeight
+  }
   const goToLatest = () => {
     const el = scrollRef.current
     if (!el) return
-    const settle = () => {
-      followLatest.current = true
-      el.scrollTop = el.scrollHeight
-    }
     if (!phone) inputRef.current?.focus({ preventScroll: true })
-    if (!motionAllowed()) return settle()
+    if (!motionAllowed()) return settleAtLatest(el)
     const start = jumpStart(el)
     if (start != null) el.scrollTop = start
     const end = el.scrollHeight - el.clientHeight
-    // Text that came in on the way is followed too; a reader who scrolled off
-    // meanwhile is left alone.
-    el.addEventListener('scrollend', () => { if (el.scrollTop >= end - 2) settle() }, { once: true })
+    jumpingTo.current = end
     el.scrollTo({ top: end, behavior: 'smooth' })
   }
 
@@ -2285,7 +2289,13 @@ export default function ChatView({
           </ComponentBoundary>
           <div className="cv-scroll" ref={scrollRef} onScroll={(event) => {
             const el = event.currentTarget
-            followLatest.current = atLatest(el)
+            const from = scrolledTo.current
+            scrolledTo.current = el.scrollTop
+            followLatest.current = stillFollows(el, followLatest.current, from)
+            // Text that came in during a jump is followed too; a reader who
+            // scrolls off meanwhile is left alone.
+            if (el.scrollTop < from) jumpingTo.current = null
+            else if (jumpingTo.current != null && el.scrollTop >= jumpingTo.current - 2) settleAtLatest(el)
           }}>
             <div className="cv-thread" ref={threadRef}>
               {rail.length === 0 && bot ? bot.waiting ?? null : rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>

@@ -57,7 +57,9 @@ test('every place draws the one list', () => {
     assert.match(read(shell), /kind === 'leave-chat' && payload\.chatId\) leaveChat\(payload\.chatId\)/, shell)
   }
   assert.match(read('./ChatWindowShell.jsx'), /openChatMenu\(activeChatId, own\)/)
-  assert.match(read('./BotConversation.jsx'), /openChatMenu\(chat\.id, \{ anchor, label: name, \.\.\.botRows\(\), onClose: closed \}\)/)
+  assert.match(read('./BotConversation.jsx'), /openChatMenu\(chat\.id, \{ \.\.\.at, label: name, \.\.\.rows, onClose: /)
+  assert.match(read('./BotConversation.jsx'), /data-chat-menu=\{menuId\}/)
+  for (const shell of ['./App.jsx', './web/WebShell.jsx']) assert.match(read(shell), /closest\?\.\('\[data-chat-menu\]'\)/, shell)
   assert.match(read('./Sidebar.jsx'), /chatMenuItems\(\{\s*\.\.\.openChatActions\(row\.id\),/)
   // None of them names a chat's own action again.
   for (const file of ['./App.jsx', './web/WebShell.jsx', './ChatWindowShell.jsx', './BotConversation.jsx', './Sidebar.jsx']) {

@@ -9,7 +9,7 @@ import {
 import ChatView from './ChatView.jsx'
 import BotStart from './BotStart.jsx'
 import ContextMenu from './ContextMenu.jsx'
-import { openChatMenu } from './chat-menu-host.js'
+import { hostChatMenu, openChatMenu } from './chat-menu-host.js'
 import { aroundMenu } from './chat-menu.js'
 import { ChatSkeleton } from './web/ConsoleSkeleton.jsx'
 import { STATUS_WORDS } from './bot-chats.js'
@@ -72,15 +72,22 @@ export default function BotConversation({
     ],
     after: deleted ? [] : [{ label: `About ${name}`, icon: <span className="bp-menu-face">{face}</span>, onSelect: () => onPanel(true) }],
   })
-  const openMenu = (anchor) => {
-    const closed = () => setMenu(null)
-    const opening = !menu
-    if (chat && openChatMenu(chat.id, { anchor, label: name, ...botRows(), onClose: closed })) setMenu(opening ? { anchor, chat: true } : null)
-    else setMenu(opening ? { anchor } : null)
+  // From the "..." button (`anchor`) or a right-click (`x`, `y`), which brings
+  // the pane's own rows.
+  const openMenu = ({ before = [], after = [], ...at }) => {
+    const own = botRows()
+    const rows = { before: aroundMenu(before, own.before), after: aroundMenu(own.after, after) }
+    const opening = !at.anchor || menu?.anchor !== at.anchor
+    if (chat && openChatMenu(chat.id, { ...at, label: name, ...rows, onClose: () => setMenu(null) })) setMenu(opening ? { ...at, chat: true } : null)
+    else setMenu(opening ? { ...at, ...rows } : null)
   }
+  const menuId = `bot:${chat?.id ?? name}`
+  const latestMenu = useRef(openMenu)
+  latestMenu.current = openMenu
+  useEffect(() => hostChatMenu(menuId, { open: (at) => latestMenu.current(at) }), [menuId])
 
   return (
-    <section ref={root} className={`bp-conv${panelOpen ? ' has-panel' : ''}`} aria-label={name}
+    <section ref={root} className={`bp-conv${panelOpen ? ' has-panel' : ''}`} aria-label={name} data-chat-menu={menuId}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return
         if (asking) { event.preventDefault(); event.stopPropagation(); setAsking(false) }
@@ -100,8 +107,8 @@ export default function BotConversation({
             : <span className={`bp-head-status${status ? ` is-${status}` : ''}`} role="status">{status && status !== 'unread' ? STATUS_WORDS[status] : ''}</span>}
           <span className="bp-head-team" ref={setToolsSlot} />
           {aside && !deleted && <button type="button" className="bp-link" onClick={onReturn}>Back to the conversation</button>}
-          <button type="button" className="bp-icon" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={Boolean(menu)}
-            onClick={(event) => openMenu(event.currentTarget)}><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
+          <button type="button" className="bp-icon" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={Boolean(menu?.anchor)}
+            onClick={(event) => openMenu({ anchor: event.currentTarget })}><DotsThree size={20} weight="bold" aria-hidden="true" /></button>
           <div className={`bp-fresh${asking ? ' is-open' : ''}`} inert={!asking} role="group" aria-label="Start fresh">
             <p>Start a new conversation? {name} keeps its memory.</p>
             <button type="button" className="bt-btn bt-btn--sm" onClick={() => setAsking(false)}>Cancel</button>
@@ -124,7 +131,7 @@ export default function BotConversation({
       <aside className="bp-panel" inert={!panelOpen} aria-label={`About ${name}`}>
         <div>{panel(closePanel, { onCanvas: chat && !phone ? () => bridge.current?.toggleCanvas?.() : null })}</div>
       </aside>
-      {menu && !menu.chat && <ContextMenu anchor={menu.anchor} label={name} onClose={() => setMenu(null)} items={aroundMenu(botRows().before, [], botRows().after)} />}
+      {menu && !menu.chat && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} label={name} onClose={() => setMenu(null)} items={aroundMenu(menu.before, menu.after)} />}
     </section>
   )
 }

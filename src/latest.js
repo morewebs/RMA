@@ -9,6 +9,10 @@ const AWAY = 160
 const below = (el) => el.scrollHeight - el.scrollTop - el.clientHeight
 
 export const atLatest = (el) => below(el) <= FOLLOW
+/// Whether new text keeps scrolling into view after a scroll that began at
+/// `from`. Text can arrive between a scroll and its event, so only moving up,
+/// or being at the end, changes it.
+export const stillFollows = (el, was, from) => atLatest(el) || (was && el.scrollTop >= from)
 export const isAway = (el) => below(el) > AWAY
 
 /// The last words an agent wrote. A reply that settles keeps its words, so it

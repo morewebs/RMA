@@ -928,7 +928,8 @@ function Shell() {
     setLayout((l) => focusLeaf(l, leafId))
     // An open chat draws its own menu, the same one its "..." opens, with the
     // pane's rows around it. Any other view has the pane's rows alone.
-    const shown = leafById(layout, leafId)?.view ?? view
+    // A bot's conversation names its menu, since the pane shows Bots.
+    const shown = t.closest?.('[data-chat-menu]')?.dataset.chatMenu ?? leafById(layout, leafId)?.view ?? view
     const at = { x: e.clientX, y: e.clientY }
     if (openChatMenu(shown, { ...at, ...paneRows(leafId) })) setPaneMenu(null)
     else setPaneMenu({ ...at, leafId })
