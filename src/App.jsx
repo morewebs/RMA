@@ -1123,8 +1123,9 @@ function Shell() {
     setPluginNavigation?.({
       openView: (key) => openInFocus(key),
       frontProject: () => frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo }),
-      openSettings: (pluginId) => {
-        showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
+      // A plugin that ships with RMA names its own page (`section`).
+      openSettings: (pluginId, section = null) => {
+        showPopup('settings', section ? { section } : { section: 'plugins', key: settingsKey(pluginId) })
       },
       openModels: (need) => setAccountManager(need),
     })
@@ -1882,6 +1883,7 @@ function Shell() {
       teamOffers={directory.offers}
       cloudNoticeSlot={sidebarOpen && !isMobile ? setCloudNoticeTarget : undefined}
       onMode={switchMode}
+      onOpenBotChat={openBotChat}
       onSelect={(id) => (POPUP_VIEWS.includes(id) ? showPopup(id) : openInFocus(id))}
       onSplit={openBeside}
       canSplitChat={canSplitChat}

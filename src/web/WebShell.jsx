@@ -923,8 +923,9 @@ function Shell({
     setPluginNavigation?.({
       openView: (key) => openInFocus(key),
       frontProject: () => frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo }),
-      openSettings: (pluginId) => {
-        showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
+      // A plugin that ships with RMA names its own page (`section`).
+      openSettings: (pluginId, section = null) => {
+        showPopup('settings', section ? { section } : { section: 'plugins', key: settingsKey(pluginId) })
       },
       openModels: paired ? null : (need) => setAccountManager(need),
     })
@@ -1297,6 +1298,7 @@ function Shell({
           if (next === 'teams') select('teams')
           else if (sidebarActive === 'teams') select('new')
         }}
+        onOpenBotChat={openBotChat}
         onSelect={select}
         machineShortcut={paired ? null : <DeviceScopePicker scope={deviceScope} onSelect={onWorkspaceChange}
           missingSources={missingSources} onManage={() => showPopup('settings', { section: 'workspace-devices' })} />}
