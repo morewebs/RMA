@@ -426,6 +426,10 @@ pub struct BotConfig {
     pub look_around_cron: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_upkeep_cron: Option<String>,
+    /// The project folder a new conversation with this bot starts in. None is
+    /// the bot's own workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub works_in: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -473,6 +477,7 @@ impl BotConfig {
             default_model_connection_id: None,
             look_around_cron: None,
             memory_upkeep_cron: None,
+            works_in: None,
             enabled: true,
             paused: false,
             owner_id: None,

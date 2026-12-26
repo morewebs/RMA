@@ -249,6 +249,7 @@ pub(super) fn session() -> Session {
         bot_id: None,
         participant_bot_ids: Vec::new(),
         brief_mode: None,
+        started_by: None,
         imported_from: None,
         pinned: false,
         parent: None,

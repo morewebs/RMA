@@ -275,11 +275,20 @@ async fn start_bot_session(
     workspace: Option<PathBuf>,
     permission_mode: String,
     mode: BriefMode,
+    started_by: &str,
     title: String,
 ) -> Result<openremote_core::Session, String> {
-    open_bot_session(app, config, workspace, permission_mode, mode, title)
-        .await
-        .map_err(|failed| failed.why)
+    open_bot_session(
+        app,
+        config,
+        workspace,
+        permission_mode,
+        mode,
+        started_by,
+        title,
+    )
+    .await
+    .map_err(|failed| failed.why)
 }
 
 /// Why a bot's chat did not start, and the chat that says so, if there is one.
@@ -294,6 +303,7 @@ async fn open_bot_session(
     workspace: Option<PathBuf>,
     permission_mode: String,
     mode: BriefMode,
+    started_by: &str,
     title: String,
 ) -> Result<openremote_core::Session, NotStarted> {
     let account = config.app_account_id.as_deref();
@@ -321,6 +331,7 @@ async fn open_bot_session(
             bot_id: config.id.clone(),
             participant_bot_ids: Vec::new(),
             brief_mode: Some(mode.as_str().to_string()),
+            started_by: Some(started_by.to_string()),
             title: Some(title),
         })
         .await
@@ -410,6 +421,7 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 workspace,
                 perm_word,
                 BriefMode::Interactive,
+                "handoff",
                 format!("Handoff from @{source_label}: {}", req.item_id),
             )
             .await?;
@@ -552,7 +564,8 @@ impl BotRuntimeBridge for DaemonBotBridge {
                         .then(|| record.workspace_dir.clone());
                     let title = format!("{} ({})", record.config.name, req.mode.as_str());
                     let config = &record.config;
-                    start_bot_session(&app, config, workspace, perm_word, req.mode, title)
+                    let by = "routine";
+                    start_bot_session(&app, config, workspace, perm_word, req.mode, by, title)
                         .await?
                         .id
                 }
@@ -616,7 +629,8 @@ impl BotRuntimeBridge for DaemonBotBridge {
             let config = &record.config;
             // The delivery is tried again, and each try would leave a chat
             // nobody can use.
-            let session = open_bot_session(&app, config, workspace, perm_word, mode, title)
+            let by = "webhook";
+            let session = open_bot_session(&app, config, workspace, perm_word, mode, by, title)
                 .await
                 .map_err(|failed| {
                     if let Some(chat) = failed.chat {
@@ -1588,6 +1602,7 @@ mod tests {
                     bot_id: None,
                     participant_bot_ids: Vec::new(),
                     brief_mode: None,
+                    started_by: None,
                     imported_from: None,
                     pinned: false,
                 };
@@ -2006,6 +2021,7 @@ mod tests {
                 bot_id: Some("ops-bot".into()),
                 participant_bot_ids: Vec::new(),
                 brief_mode: Some("look_around".into()),
+                started_by: None,
                 imported_from: None,
                 pinned: false,
             };

@@ -273,6 +273,8 @@ struct CreateBotRequest {
     #[serde(default)]
     memory_upkeep_cron: Option<String>,
     #[serde(default)]
+    works_in: Option<String>,
+    #[serde(default)]
     owner_id: Option<String>,
     #[serde(default)]
     owner_name: Option<String>,
@@ -333,6 +335,8 @@ struct UpdateBotRequest {
     look_around_cron: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     memory_upkeep_cron: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    works_in: Option<Option<String>>,
     #[serde(default)]
     enabled: Option<bool>,
     #[serde(default)]
@@ -504,6 +508,25 @@ fn named_account(account: Option<String>) -> Option<String> {
     (!account.is_empty()).then(|| account.to_owned())
 }
 
+/// The project folder a request names for a bot to work in. A blank one is the
+/// bot's own workspace.
+fn named_folder(folder: Option<String>) -> ApiResult<Option<String>> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Ok(None);
+    }
+    let path = std::path::Path::new(folder);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(ApiError::bad_request(
+            "works_in must be an absolute path to an existing directory",
+        ));
+    }
+    Ok(Some(folder.to_owned()))
+}
+
 /// Refuses an account the App does not have here, before a bot is saved with
 /// it. Later on its runs say what became of it.
 fn check_account(
@@ -557,6 +580,7 @@ async fn create_bot(
     check_schedule("look_around_cron", look_around, &req.id, BotJob::LookAround)?;
     let upkeep = req.memory_upkeep_cron.as_deref();
     check_schedule("memory_upkeep_cron", upkeep, &req.id, BotJob::MemoryUpkeep)?;
+    let works_in = named_folder(req.works_in.clone())?;
 
     let record = if let Some(ref template_id) = req.template_id {
         let mut rec = state.store.create_from_template(
@@ -641,6 +665,10 @@ async fn create_bot(
             rec.config.memory_upkeep_cron = Some(cron);
             updated = true;
         }
+        if works_in.is_some() {
+            rec.config.works_in = works_in;
+            updated = true;
+        }
         if let Some(owner_id) = req.owner_id {
             rec.config.owner_id = Some(owner_id);
             updated = true;
@@ -689,6 +717,7 @@ async fn create_bot(
         config.default_model_connection_id = req.default_model_connection_id;
         config.look_around_cron = req.look_around_cron;
         config.memory_upkeep_cron = req.memory_upkeep_cron;
+        config.works_in = works_in;
         config.owner_id = req.owner_id;
         config.owner_name = req.owner_name;
         let soul = req.soul_md.unwrap_or_default();
@@ -910,6 +939,12 @@ async fn update_bot(
             check_schedule("memory_upkeep_cron", cron.as_deref(), &id, job)?;
         }
         cfg.memory_upkeep_cron = cron;
+    }
+    // One saved before its folder went away may stay as it is.
+    if let Some(folder) = req.works_in {
+        if folder != cfg.works_in {
+            cfg.works_in = named_folder(folder)?;
+        }
     }
     if let Some(enabled) = req.enabled {
         cfg.enabled = enabled;

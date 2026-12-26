@@ -636,6 +636,8 @@ pub struct BotSessionOptions {
     pub bot_id: String,
     pub participant_bot_ids: Vec<String>,
     pub brief_mode: Option<String>,
+    /// What started the chat when no person did (see `Session::started_by`).
+    pub started_by: Option<String>,
     pub title: Option<String>,
 }
 
@@ -2691,6 +2693,7 @@ impl Supervisor {
             bot_id,
             participant_bot_ids: Vec::new(),
             brief_mode: None,
+            started_by: None,
             title: None,
         })
         .await
@@ -2717,6 +2720,7 @@ impl Supervisor {
             Some(opts.bot_id),
             opts.participant_bot_ids,
             opts.brief_mode,
+            opts.started_by,
         )
         .await
     }
@@ -2755,6 +2759,7 @@ impl Supervisor {
             bot_id,
             Vec::new(),
             None,
+            None,
         )
         .await
     }
@@ -2776,6 +2781,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
+        started_by: Option<String>,
     ) -> Result<Session, SupervisorError> {
         let this = Arc::clone(self);
         let harness = harness.to_string();
@@ -2795,6 +2801,7 @@ impl Supervisor {
                 bot_id,
                 participant_bot_ids,
                 brief_mode,
+                started_by,
             )
             .await
         })
@@ -2821,12 +2828,14 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
+        started_by: Option<String>,
     ) -> Result<Session, SupervisorError> {
         let plain = parent.is_none()
             && title.is_none()
             && bot_id.is_none()
             && participant_bot_ids.is_empty()
-            && brief_mode.is_none();
+            && brief_mode.is_none()
+            && started_by.is_none();
         if plain {
             let wanted = Wanted {
                 harness: harness.to_string(),
@@ -2893,6 +2902,7 @@ impl Supervisor {
             bot_id,
             participant_bot_ids,
             brief_mode,
+            started_by,
             plan,
         )?;
         self.start_new_chat(new).await
@@ -2933,6 +2943,7 @@ impl Supervisor {
             Vec::new(),
             None,
             None,
+            None,
         )
     }
 
@@ -2956,6 +2967,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
+        started_by: Option<String>,
         plan: Option<crate::app_accounts::PlanLease>,
     ) -> Result<NewChat, SupervisorError> {
         let Draft {
@@ -2979,6 +2991,7 @@ impl Supervisor {
             bot_id,
             participant_bot_ids,
             brief_mode,
+            started_by,
             plan.is_some(),
         )?;
         let id = session.id;
@@ -3015,6 +3028,7 @@ impl Supervisor {
         bot_id: Option<String>,
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
+        started_by: Option<String>,
         on_plan: bool,
     ) -> Result<Draft, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
@@ -3108,6 +3122,7 @@ impl Supervisor {
             bot_id,
             participant_bot_ids,
             brief_mode,
+            started_by,
             imported_from: None,
             pinned: false,
             parent,

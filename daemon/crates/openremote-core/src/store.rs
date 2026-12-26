@@ -1952,6 +1952,7 @@ impl Store {
             bot_id: source.bot_id.clone(),
             participant_bot_ids: source.participant_bot_ids.clone(),
             brief_mode: source.brief_mode.clone(),
+            started_by: None,
             imported_from: source.imported_from.clone(),
             pinned: false,
         };

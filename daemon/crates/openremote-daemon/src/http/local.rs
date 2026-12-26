@@ -807,6 +807,7 @@ mod bot_mcp_policy_tests {
             bot_id: Some(bot_id.to_string()),
             participant_bot_ids: Vec::new(),
             brief_mode: brief_mode.map(str::to_string),
+            started_by: None,
             imported_from: None,
             pinned: false,
         };

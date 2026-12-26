@@ -179,6 +179,7 @@ fn core_schemas() -> Value {
                     "type": ["string", "null"],
                     "enum": ["interactive", "look_around", "memory_upkeep", null]
                 },
+                "started_by": { "type": ["string", "null"], "description": "What started a bot's chat when no person did: routine, handoff or webhook. Absent when a person started it, and on chats made before this was kept." },
                 "imported_from": { "type": ["string", "null"] },
                 "pinned": { "type": "boolean" }
             }

@@ -610,6 +610,12 @@ pub struct Session {
     /// Bot brief execution mode (`"interactive" | "look_around" | "memory_upkeep"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_mode: Option<String>,
+    /// What started a bot's chat when no person did: `"routine"`, `"handoff"`
+    /// or `"webhook"`. None when a person started it, and on a chat made
+    /// before this was kept. Free text, so an older RMA still reads a chat a
+    /// newer one started in some other way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
     /// Source assistant when imported from an external history export
     /// (`"chatgpt" | "claude" | "grok"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

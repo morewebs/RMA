@@ -3314,6 +3314,27 @@ async fn start_early(State(app): State<Arc<App>>, Json(body): Json<CreateSession
     Json(json!({ "started": started })).into_response()
 }
 
+/// Where a bot's chat works when nobody named a folder: the project the bot is
+/// set to work in, else the bot's own workspace. None, when neither is there,
+/// is the home folder, as for any chat without a project.
+fn bot_workspace(
+    store: &openremote_bots::BotStore,
+    config: &openremote_bots::BotConfig,
+) -> Option<std::path::PathBuf> {
+    let project = config
+        .works_in
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|folder| folder.is_absolute() && folder.is_dir());
+    project.or_else(|| {
+        let own = store.workspace_dir(&config.id).ok()?;
+        let _ = std::fs::create_dir_all(&own);
+        own.is_dir().then_some(own)
+    })
+}
+
 async fn create_session(
     State(app): State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
@@ -3464,6 +3485,7 @@ async fn create_session(
                 }
             }
         }
+        let workspace = workspace.or_else(|| bot_workspace(&app.bots.store, &cfg));
         // The bot's own account, unless the chat names another or a model
         // source that takes its place.
         let own_source = body
@@ -3490,6 +3512,7 @@ async fn create_session(
                 bot_id: bid,
                 participant_bot_ids,
                 brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                started_by: None,
                 title: None,
             })
             .await
@@ -4966,6 +4989,7 @@ async fn post_assistant_imports(
             bot_id: None,
             participant_bot_ids: Vec::new(),
             brief_mode: None,
+            started_by: None,
             imported_from: Some(source.clone()),
             pinned: false,
         };
@@ -6241,6 +6265,7 @@ mod bot_parity_http_tests {
             bot_id: bot_id.map(str::to_string),
             participant_bot_ids: participants,
             brief_mode: None,
+            started_by: None,
             imported_from: None,
             pinned: false,
         };
