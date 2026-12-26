@@ -332,16 +332,23 @@ async fn follow(socket: tokio::net::TcpStream, key: &str, app: &mut Client) -> R
     let (read, mut write) = socket.into_split();
     let mut upstream = BufReader::new(read).lines();
     let mut stdout = tokio::io::stdout();
-    write.write_all(key.as_bytes()).await?;
-    // A leader that took the session over has not met this App.
-    if let Some(hello) = &app.hello {
-        let mut again = hello.clone();
-        again["id"] = json!(HELLO_AGAIN);
-        write.write_all(format!("{again}\n").as_bytes()).await?;
-        if app.ready {
-            let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-            write.write_all(format!("{ready}\n").as_bytes()).await?;
+    let greet = async {
+        write.write_all(key.as_bytes()).await?;
+        // A leader that took the session over has not met this App.
+        if let Some(hello) = &app.hello {
+            let mut again = hello.clone();
+            again["id"] = json!(HELLO_AGAIN);
+            write.write_all(format!("{again}\n").as_bytes()).await?;
+            if app.ready {
+                let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+                write.write_all(format!("{ready}\n").as_bytes()).await?;
+            }
         }
+        Ok::<_, std::io::Error>(())
+    };
+    // A leader on its way out can still take the connection for a moment.
+    if greet.await.is_err() {
+        return Ok(Followed::LeaderLeft);
     }
     let mut pending: Vec<Value> = Vec::new();
     let left = loop {
@@ -497,5 +504,26 @@ pub async fn run(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bridge of a chat that goes can still accept for a moment. The one
+    /// that joined it then elects again; it must not end with it.
+    #[tokio::test]
+    async fn a_leader_that_goes_during_the_greeting_has_left() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let mut socket = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        // Nothing can be written any more, as after the leader's reset.
+        socket.shutdown().await.unwrap();
+        let ended = follow(socket, "key", &mut Client::new()).await.unwrap();
+        assert!(matches!(ended, Followed::LeaderLeft));
     }
 }
