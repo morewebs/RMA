@@ -777,6 +777,8 @@ try {
     await evalPage(`document.querySelector('[aria-label="Use inline sidebar search"]').click()`)
     await wait("Boolean(document.querySelector('.sb-search-launch'))")
     await key('Escape', 'Escape', 27)
+    // A layer still closing at phone width steps back in history, and would take the next check's page with it.
+    await wait("!document.querySelector('.kb-palette') && !document.querySelector('[aria-modal=true]')")
     await evalPage("localStorage.removeItem('openremote-prefs'); localStorage.removeItem('openremote-task-board')")
     await send('Emulation.clearDeviceMetricsOverride')
   })
@@ -1269,7 +1271,8 @@ try {
         await navigate('/', '#new')
         await wait(visible('.nc-box textarea'))
         await evalPage("document.querySelector('.nc-box textarea').focus()")
-        await send('Input.insertText', { text: 'Review the build and check the navigation changes' })
+        // One line at either width: the box is as tall with it as without.
+        await send('Input.insertText', { text: phone ? 'Review the build' : 'Review the build and check the navigation changes' })
         await wait(visible('.nc-box .nc-send:enabled'))
         const result = await evalPage(`(async () => {
           document.documentElement.toggleAttribute('data-reduce-motion', ${mode === 'app'})
