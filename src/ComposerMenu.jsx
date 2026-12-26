@@ -5,6 +5,7 @@
 
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CaretDown } from '@phosphor-icons/react'
+import BotFace from './BotFace.jsx'
 import { matchRange } from './composer-menus.js'
 import './composer-menus.css'
 
@@ -60,7 +61,7 @@ export default function ComposerMenu({ items, active, query = '', kind = '/', on
   const expandUnavailable = showUnavailable || usable.length === 0
 
   const renderRow = (item, index) => {
-    const personal = item.kind === 'file' || item.kind === 'chat'
+    const personal = item.kind === 'file' || item.kind === 'chat' || item.kind === 'bot'
     const isActive = index === active && !item.disabled
     const origin = item.badge ? (ORIGIN_LABEL[item.badge] ?? item.badge) : null
     const subline = item.disabled ? friendlyWhy(item.why) : item.detail
@@ -81,6 +82,7 @@ export default function ComposerMenu({ items, active, query = '', kind = '/', on
         }}
       >
         <div className="cm-item-top">
+          {item.bot && <BotFace botId={item.bot.id} avatar={item.bot.avatar} />}
           <HighlightedLabel label={item.label} query={query} personal={personal} />
           {item.hint && <span className="cm-hint">{item.hint}</span>}
           {origin && <span className="cm-origin">{origin}</span>}

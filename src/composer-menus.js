@@ -275,8 +275,9 @@ export function filesForQuery(held, query) {
   return held.entries.filter((f) => inOrder(f.path, query))
 }
 
-// The @ menu: files and folders, agents, MCP servers, other chats -
-// each group filtered by the query.
+// The @ menu: bots, files and folders, agents, MCP servers, other chats -
+// each group filtered by the query. A bot is offered only where picking it
+// sends the message to it: in New chat.
 //
 // Files are narrowed here as well as by the ask: the ask's answer is a beat
 // behind the typing, and a daemon that answers with a wider list than was
@@ -289,10 +290,17 @@ export function filesForQuery(held, query) {
 // `filesUnavailable` is the same for the files, which are asked separately and
 // fail separately. Both are read, never picked.
 const MENTION_ROWS = 80
+/// Before anything is typed the bots leave room for the files under them.
+const BOTS_AT_REST = 5
+
+/// The bots a message can go to: the ones in the person's own list.
+export const askableBots = (bots = []) => bots.filter(({ config, preferences }) => (
+  config?.handle && config.deleted_at == null && config.enabled !== false && !preferences?.hidden))
 
 export function mentionItems(
   query,
   {
+    bots = [],
     files = [],
     agents = [],
     servers = [],
@@ -303,6 +311,23 @@ export function mentionItems(
   } = {},
 ) {
   const items = []
+  const named = askableBots(bots)
+    .map(({ config }, at) => ({ config, at, rank: Math.max(rankBy(query, config.name), rankBy(query, config.handle)) }))
+    .filter(({ rank }) => rank > 0)
+    .sort((a, b) => b.rank - a.rank || a.at - b.at)
+  for (const { config } of query ? named : named.slice(0, BOTS_AT_REST)) {
+    items.push({
+      key: `bot:${config.id}`,
+      kind: 'bot',
+      group: 'Bots',
+      label: config.name,
+      hint: `@${config.handle}`,
+      detail: '',
+      bot: { id: config.id, avatar: config.avatar ?? null },
+      insertion: `@${config.handle}`,
+      disabled: false,
+    })
+  }
   for (const f of files) {
     if (!inOrder(f.path, query)) continue
     items.push({

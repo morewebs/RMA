@@ -22,6 +22,7 @@ import {
   ownCommands,
   stepPickableIndex,
 } from './composer-menus.js'
+import { createBotsClient } from './bots.js'
 import { beginCompletion } from './composer-actions.js'
 import { consoleCommands, pendingHint } from './slash-actions.js'
 import { effortStep, slashRows, withoutSlash } from './slash-menu.js'
@@ -41,9 +42,11 @@ export function useComposerMenus({
   panel = null,
   // The actions of RMA's own words this message box can run; null is all.
   runs = null,
+  // Whether naming a bot here sends the message to it, so @ offers them.
+  bots = false,
   enabled = true,
 }) {
-  const { commandsFor, commandsRev, filesFor, chats, connection } = useConsole()
+  const { apiFor, commandsFor, commandsRev, filesFor, chats, connection } = useConsole()
   const [caret, setCaret] = useState(0)
   const [active, setActive] = useState(0)
   // The menu the user closed with Esc stays closed until the caret leaves
@@ -64,7 +67,11 @@ export function useComposerMenus({
   // Where the / button put a slash. Closing the panel takes that one back.
   const placed = useRef(null)
 
-  const canRun = (c) => !runs || runs.includes(c.action ?? c.name)
+  // /effort is offered with the values it takes, as its row in the panel is.
+  const canRun = (c) => {
+    const word = c.action ?? c.name
+    return (!runs || runs.includes(word)) && (word !== 'effort' || Boolean(panel?.effort?.tiers?.length))
+  }
   const listed = (view?.commands ?? []).filter((c) => c.route !== 'console' || canRun(c))
   const appConsole = consoleCommands(listed)
   const menu = enabled ? menuAt(text, caret, appConsole) : null
@@ -160,6 +167,19 @@ export function useComposerMenus({
     }
   }, [fileQuery, workspace, sessionId, deviceId, filesFor])
 
+  // The machine's bots, asked as the @ list opens. An older machine has none.
+  const [named, setNamed] = useState({ place: null, bots: [] })
+  const place = deviceId ?? ''
+  const asksBots = bots && open && menu.kind === '@'
+  useEffect(() => {
+    if (!asksBots) return undefined
+    let live = true
+    createBotsClient({ api: apiFor?.(deviceId) ?? null }).list()
+      .then(({ workspace }) => live && setNamed({ place, bots: workspace.bots }))
+      .catch(() => {})
+    return () => { live = false }
+  }, [asksBots, apiFor, deviceId, place])
+
   // Other chats to point at: the most recent first, never this one.
   const otherChats = useMemo(
     () =>
@@ -187,6 +207,7 @@ export function useComposerMenus({
       })
     } else if (menu.kind === '@') {
       items = mentionItems(menu.query, {
+        bots: bots && named.place === place ? named.bots : [],
         files: filesForQuery(files, menu.query),
         agents: view?.agents ?? [],
         servers: view?.mcp_servers ?? [],

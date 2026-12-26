@@ -318,3 +318,27 @@ test('a message of RMA commands alone has nothing for the App', () => {
   assert.equal(onlyCommands('/status and more', OPENREMOTE_COMMANDS), false)
   assert.equal(onlyCommands('use files', OPENREMOTE_COMMANDS), false)
 })
+
+const asBot = (id, name, config = {}, preferences = {}) => ({ config: { id, name, handle: id, ...config }, preferences })
+
+test('@ offers bots by name first, then files, and a pick writes the handle', () => {
+  const bots = [asBot('scout', 'Scout'), asBot('digest', 'Morning Digest')]
+  const files = [{ path: 'src/scope.js', kind: 'file' }]
+  assert.deepEqual(mentionItems('', { bots, files }).map((row) => row.kind), ['bot', 'bot', 'file'])
+  const [scout, file] = mentionItems('sco', { bots, files })
+  assert.equal(scout.label, 'Scout')
+  assert.equal(scout.insertion, '@scout')
+  assert.equal(file.kind, 'file')
+  assert.equal(mentionItems('morn', { bots })[0].insertion, '@digest')
+  assert.deepEqual(mentionItems('zzz', { bots }), [], 'a word that names nobody stays ordinary text')
+})
+
+test('@ leaves out bots that are hidden, deleted or turned off, and leaves room for files', () => {
+  const bots = [
+    asBot('a', 'A', {}, { hidden: true }), asBot('b', 'B', { deleted_at: 5 }), asBot('c', 'C', { enabled: false }),
+    ...Array.from({ length: 9 }, (_, at) => asBot(`bot-${at}`, `Bot ${at}`)),
+  ]
+  assert.equal(mentionItems('', { bots }).length, 5)
+  assert.equal(mentionItems('bot', { bots }).length, 9)
+  assert.deepEqual(mentionItems('', {}), [], 'a chat that cannot hand its message to a bot offers none')
+})

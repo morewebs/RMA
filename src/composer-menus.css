@@ -106,6 +106,11 @@
   white-space: nowrap;
 }
 
+/* A bot is a name, not something typed: its face and the words of the app. */
+.cm-item-top .bt-face { display: inline-grid; flex: none; width: 18px; }
+.cm-item-top .bt-face svg { display: block; width: 100%; height: auto; }
+.cm-item-top .bt-face + .cm-label { font-family: var(--font-sans); font-size: 13px; }
+
 .cm-item.off .cm-label {
   color: var(--text-2);
 }
