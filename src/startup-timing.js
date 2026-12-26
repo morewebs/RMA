@@ -2,7 +2,7 @@
 export const SKELETON_AFTER_MS = 150
 
 // How long the skeleton takes to fade off the finished app.
-export const SKELETON_FADE_MS = 150
+export const SKELETON_FADE_MS = 220
 
 // When a start has taken long enough that a way out is worth offering.
 export const DESKTOP_SLOW_START_MS = 8000

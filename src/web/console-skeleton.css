@@ -10,15 +10,16 @@
 /* The shapes' look and light are skeleton.css's. The whole placeholder is
    their field, so nothing inside it may be one. */
 .console-skeleton { position: relative; }
-.console-skeleton :is(.nc-box, .cv-box, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
+.console-skeleton :is(.nc-box, .nc-below, .nc-foot, .nc-device, .nc-meta, .cv-box, .cv-foot, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
 .console-skeleton-line { flex: 0 1 auto; }
+.console-skeleton-known { opacity: .6; }
 
 .console-skeleton,
 .console-skeleton-row {
   pointer-events: none;
 }
 
-.console-skeleton :is(.ch-title, .ch-meta, .ch-actions, .nc-greeting) {
+.console-skeleton :is(.ch-title, .ch-meta) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -26,8 +27,6 @@
 
 .console-skeleton .ch-title { min-height: 24px; }
 .console-skeleton .ch-meta { min-height: 16px; }
-.console-skeleton .nc-greeting { min-height: 30px; }
-.console-skeleton :is(.nc-greeting, .ch-title) .console-skeleton-line { height: 13px; }
 
 .console-skeleton .cv-scroll {
   overflow: hidden;
@@ -46,35 +45,14 @@
   width: min(88%, 460px);
 }
 
-.console-skeleton-input {
-  min-height: 64px;
-  padding-block-start: 6px;
-}
-
-.console-skeleton-tools.is-chat { min-height: 32px; }
-.console-skeleton.is-phone .console-skeleton-input { min-height: 24px; }
-
-.console-skeleton-tools {
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 8px;
-}
-
-.console-skeleton .console-skeleton-chip { height: 24px; }
-.console-skeleton .console-skeleton-send { margin-inline-start: auto; }
-
-.console-skeleton-context {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 12px;
-  padding-block-start: 12px;
-}
-
-.console-skeleton.is-phone .console-skeleton-context {
-  align-items: center;
-  min-height: 44px;
-}
+/* The room of the project's own arrow. */
+.console-skeleton .nc-device:first-child .console-skeleton-line { margin-inline-end: 19.7px; }
+.console-skeleton.is-phone .nc-device:first-child .console-skeleton-line { margin-inline-end: 24.7px; }
+.console-skeleton .console-skeleton-pickers { align-items: center; gap: 14px; margin-inline-start: 4px; }
+.console-skeleton .nc-send-group .console-skeleton-line { margin-inline-end: 6px; }
+.console-skeleton.is-phone .console-skeleton-pickers { gap: 45px; margin-inline-start: 9px; }
+.console-skeleton.is-phone .console-skeleton-pickers .console-skeleton-line,
+.console-panel-skeleton-mark { height: 14px; --skeleton-radius: 7px; }
 
 .console-panel-skeleton {
   position: relative;
@@ -92,12 +70,11 @@
   padding: 6px 9px;
   border-block-end: 1px solid var(--line);
 }
-.console-panel-skeleton-row .console-panel-skeleton-mark {
-  height: 27px;
-  --skeleton-radius: var(--radius-control, 8px);
-}
 .console-panel-skeleton-label { display: grid; gap: 6px; flex: 1; min-width: 0; }
-.console-panel-skeleton-label > :last-child { height: 6px; opacity: .7; }
+.console-panel-skeleton-label > :last-child { opacity: .7; }
+/* The rows fade out down the list. */
+.console-panel-skeleton-row:nth-child(2) { opacity: .7; }
+.console-panel-skeleton-row:nth-child(3) { opacity: .4; }
 
 .console-skeleton-row { position: relative; }
 

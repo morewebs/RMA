@@ -68,8 +68,7 @@ export default function DaemonStatus({ onManualConnect = null }) {
     const words = (
       <>
         <p className="startup-note" role="status">
-          <span className="startup-live-dot" aria-hidden="true" />
-          {status.title}
+          {slow ? status.title : 'Starting RMA'}
         </p>
         {/* Always laid out, so showing it moves nothing above. */}
         <div className="startup-native-actions" data-visible={slow || undefined}>

@@ -1,19 +1,22 @@
-/* The one loading placeholder: grey shapes, and one soft band of light that
-   passes over all of them together, left to right.
+/* The one loading placeholder: quiet bars for what is not known yet, and a
+   soft band that passes over all of them together, left to right.
 
-   Every shape carries its own strip of the band, laid out against the nearest
-   positioned ancestor (the field) and not against the shape, so the strips
-   line up as one light. clip-path keeps each strip inside its shape, because
-   it clips children it does not position. Only `transform` moves, so the
+   Every bar carries its own strip of the band, laid out against the nearest
+   positioned ancestor (the field) and not against the bar, so the strips line
+   up as one light. clip-path keeps each strip inside its bar, because it
+   clips children it does not position. Only `transform` moves, so the
    compositor keeps the light going while the app is busy starting. All strips
-   run on one clock from page start: see public/appearance-boot.js. */
+   run on one clock from page start: see public/appearance-boot.js.
+
+   Fill and band are both ink, so the band adds contrast in either theme and a
+   bar is never fainter than it rests. */
 :root {
-  --skeleton-fill: rgb(var(--ink-rgb, 255 255 255) / 8%);
-  --skeleton-light: rgb(255 255 255 / 9%);
-  --skeleton-pass: 1.8s;
-}
-:root[data-theme='light'] {
-  --skeleton-light: rgb(255 255 255 / 62%);
+  --skeleton-fill: rgb(var(--ink-rgb, 255 255 255) / 7%);
+  --skeleton-light: rgb(var(--ink-rgb, 255 255 255) / 8%);
+  /* The band comes round every --skeleton-gap, once a pass. */
+  --skeleton-band: 240px;
+  --skeleton-gap: 640px;
+  --skeleton-pass: 1600ms;
 }
 
 /* No weight of its own: each placeholder sizes its shapes. */
@@ -21,9 +24,9 @@
   display: block;
   flex: none;
   max-width: 100%;
-  height: 9px;
-  border-radius: var(--skeleton-radius, 6px);
-  clip-path: inset(0 round var(--skeleton-radius, 6px));
+  height: 8px;
+  border-radius: var(--skeleton-radius, 4px);
+  clip-path: inset(0 round var(--skeleton-radius, 4px));
   background: var(--skeleton-fill);
 }
 
@@ -32,17 +35,20 @@
     content: '';
     position: absolute;
     /* No top: the strip starts where its shape does. */
-    left: 0;
-    width: 100%;
-    height: 64px;
-    background: linear-gradient(90deg, transparent 30%, var(--skeleton-light) 50%, transparent 70%);
+    left: calc(-1 * var(--skeleton-gap));
+    width: calc(100% + var(--skeleton-gap));
+    height: 48px;
+    background: linear-gradient(90deg,
+      transparent,
+      color-mix(in srgb, var(--skeleton-light) 50%, transparent) calc(var(--skeleton-band) * .25),
+      var(--skeleton-light) calc(var(--skeleton-band) * .5),
+      color-mix(in srgb, var(--skeleton-light) 50%, transparent) calc(var(--skeleton-band) * .75),
+      transparent var(--skeleton-band)) 0 0 / var(--skeleton-gap) 100% repeat-x;
     pointer-events: none;
-    transform: translateX(-75%);
-    animation: skeleton-light var(--skeleton-pass) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    animation: skeleton-light var(--skeleton-pass) linear infinite;
   }
 }
 
 @keyframes skeleton-light {
-  from { transform: translateX(-75%); }
-  to { transform: translateX(75%); }
+  to { transform: translateX(var(--skeleton-gap)); }
 }

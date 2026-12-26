@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { SKELETON_AFTER_MS, SKELETON_FADE_MS, startupDelayRemaining } from '../src/startup-timing.js'
+import { FEATURES } from '../src/features/views.js'
+import { SHORTCUTS, moreTools, sidebarShortcuts, splitShortcuts } from '../src/sidebar-tools.js'
 import { readStartupDraft } from '../src/web/startup-draft.js'
 import { workspaceBoot } from '../vite.workspace-boot.js'
 
@@ -15,14 +17,14 @@ test('a start under 150ms shows no skeleton, and the wait counts from page start
   assert.equal(startupDelayRemaining(SKELETON_AFTER_MS, 2300), 0)
   const css = read('src/workspace-boot.css')
   assert.match(css, new RegExp(`startup-show 120ms linear ${SKELETON_AFTER_MS}ms both`))
-  assert.match(css, new RegExp(`startup-leave ${SKELETON_FADE_MS}ms linear both`))
+  assert.match(css, new RegExp(`startup-leave ${SKELETON_FADE_MS}ms cubic-bezier\\(\\.2, 0, 0, 1\\) both`))
   assert.match(read('src/workspace-boot.html'), /animation\.startTime = 0/)
 })
 
 test('every loading placeholder uses the one light, which only moves by transform', () => {
   const css = read('src/skeleton.css')
   const frames = css.slice(css.indexOf('@keyframes skeleton-light'))
-  assert.deepEqual([...frames.matchAll(/([a-z-]+): /g)].map(([, name]) => name), ['transform', 'transform'])
+  assert.deepEqual([...frames.matchAll(/([a-z-]+): /g)].map(([, name]) => name), ['transform'])
   // Under either switch there is no light to move at all.
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) :is\(\.skeleton-shape, \.nc-skeleton\)::after/)
   assert.match(read('src/web/ConsoleSkeleton.jsx'), /`skeleton-shape console-skeleton-line/)
@@ -35,46 +37,109 @@ test('every loading placeholder uses the one light, which only moves by transfor
 // Runs the head script as a page would, and answers what it left on <html>.
 function boot({ store = {}, search = '', hash = '', web = false } = {}) {
   const attributes = {}
-  const style = {}
-  const root = { dataset: {}, setAttribute: (name, value) => { attributes[name] = value }, style: { setProperty: (name, value) => { style[name] = value } } }
+  const root = { dataset: {}, setAttribute: (name, value) => { attributes[name] = value } }
   runInNewContext(read('public/appearance-boot.js'), {
     URLSearchParams, Set, navigator: { userAgent: '' }, window: {}, location: { search, hash },
     matchMedia: () => ({ matches: false }), localStorage: { getItem: (key) => store[key] ?? null },
     document: { documentElement: root, currentScript: { dataset: web ? { app: 'web' } : {} }, querySelector: () => null, addEventListener() {} },
   })
-  return { attributes, data: root.dataset, tools: style['--startup-tools'] }
+  return { attributes, data: root.dataset, tools: root.dataset.bootTools.split(' ').filter(Boolean) }
 }
 
 test('the first frame knows the saved mode, density, motion and sidebar rows', () => {
   const ready = { 'openremote-onboarded': '1' }
   const prefs = (value) => ({ ...ready, 'openremote-prefs': JSON.stringify(value) })
   const local = boot({ store: ready })
-  assert.deepEqual({ ...local.data }, { boot: 'desktop' })
-  assert.equal(local.tools, 5)
-  const cloud = boot({ store: { ...ready, 'openremote-mode': 'cloud' } })
-  assert.equal(cloud.data.bootMode, 'cloud')
-  assert.equal(cloud.tools, 6)
-  assert.equal(boot({ web: true }).tools, 6)
-  assert.equal(boot({ store: prefs({ sidebar_tools: ['board'], sidebar_tools_version: 2 }) }).tools, 2)
-  assert.equal(boot({ store: prefs({ sidebar_tools: ['board'] }) }).tools, 3, 'an older list gains Automations')
+  assert.deepEqual({ ...local.data }, { boot: 'desktop', bootTools: 'bots board automations skills' })
+  assert.equal(boot({ store: { ...ready, 'openremote-mode': 'cloud' } }).data.bootMode, 'cloud')
+  assert.equal(boot({ web: true }).data.bootMode, 'cloud')
+  assert.equal(boot({ store: ready, search: '?mobile' }).data.bootMode, 'cloud', 'a phone is never local')
+  assert.equal(boot({ store: prefs({ sidebar_search: 'inline' }) }).data.bootSearch, 'inline')
   assert.ok('data-reduce-motion' in boot({ store: prefs({ reduce_motion: true }) }).attributes)
   assert.ok('data-reduce-motion' in boot({ store: { 'openremote-reduce-motion': '1' } }).attributes)
   assert.equal(boot({ store: prefs({ density: 'compact' }) }).attributes['data-density'], 'compact')
 })
 
+test('the startup rows are the sidebar\'s own rows, in its order', () => {
+  const lists = [undefined, [], ['board'], ['issues', 'bots', 'board'], ['skills', 'machines', 'bots', 'feed'], ['bots', 'board', 'issues', 'skills', 'automations'], ['machines', 'issues']]
+  for (const list of lists) for (const version of [1, 2]) for (const mode of ['local', 'cloud']) {
+    const where = JSON.stringify({ list, version, mode })
+    const seen = boot({ store: {
+      'openremote-onboarded': '1', 'openremote-mode': mode,
+      'openremote-prefs': JSON.stringify({ sidebar_tools: list, sidebar_tools_version: version }),
+    } })
+    const chosen = sidebarShortcuts(list, version).filter((id) => id !== 'browser')
+    const { fixed, scrolling } = splitShortcuts(chosen)
+    const expected = [...fixed, ...scrolling].filter((id) => mode === 'cloud' || id !== 'machines')
+    assert.deepEqual(seen.tools, expected, where)
+    const more = moreTools({ shown: chosen, offered: (id) => id !== 'browser' }).length > 0
+    assert.equal(seen.data.bootMore !== 'none', more, where)
+  }
+})
+
+test('what the startup screen draws for real is what the app draws', () => {
+  const template = read('src/workspace-boot.html')
+  const says = (file, pattern) => assert.match(read(file), pattern, file)
+  const draws = (text) => assert.ok(template.includes(text), text)
+  for (const [id, label, icon] of [['local', 'Local', 'House'], ['cloud', 'Cloud', 'Cloud'], ['teams', 'Teams', 'UsersThree']]) {
+    says('src/Sidebar.jsx', new RegExp(`\\['${id}', '${label}', ${icon}\\]`))
+    draws(`{{icon ${icon}}}${label}</b>`)
+  }
+  says('src/Sidebar.jsx', /<Plus size=\{20\} weight="bold" \/>\s*New chat/)
+  draws('{{icon Plus bold}}<span>New chat</span>')
+  says('src/Sidebar.jsx', /<SlidersHorizontal size=\{16\} weight="bold" \/>/)
+  draws('<span>Projects</span>{{icon SlidersHorizontal bold}}{{icon Plus bold}}')
+  says('src/SidebarTools.jsx', /<DotsThree size=\{18\} weight="bold"/)
+  says('src/SidebarFooter.jsx', /label="Account"/)
+  draws('>Account</span>')
+  says('src/TitleBar.jsx', /<SidebarSimple weight="duotone"/)
+  says('src/TitleBar.jsx', /<Layout size=\{18\}/)
+  says('src/InfoBadge.jsx', /<Info size=\{16\} aria-hidden/)
+  says('src/NewChat.jsx', /mobileStatus\?\.title \?\? 'New chat'/)
+  draws('aria-hidden="true">New chat</div>')
+  for (const words of ['This computer', 'Describe the task']) {
+    says('src/NewChat.jsx', new RegExp(words))
+    draws(words)
+  }
+  says('src/ChatView.jsx', /'Send a message'/)
+  draws('>Send a message</div>')
+  // The folder and the computer are drawn by hand in all three places.
+  const marks = [...template.matchAll(/ d="(M2 5a[^"]+|M8 11v[^"]+)"/g)].map(([, path]) => path)
+  assert.equal(marks.length, 2)
+  for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) {
+    for (const path of marks) assert.ok(read(file).includes(path), `${file}: ${path}`)
+  }
+})
+
+test('bars stand only for what is not known, and nothing else on the screen is one', () => {
+  const template = read('src/workspace-boot.html')
+  const sidebar = template.slice(template.indexOf('<aside'), template.indexOf('</aside>'))
+  assert.equal(sidebar.match(/skeleton-shape/g).length, 8)
+  const home = template.slice(template.indexOf('startup-home'), template.indexOf('startup-open-chat'))
+  assert.equal(home.match(/skeleton-shape/g).length, 6)
+})
+
 test('the message box is drawn only where New chat is what opens', () => {
   const ready = { 'openremote-onboarded': '1' }
   assert.equal(boot({ store: ready, hash: '#new' }).data.bootPane, undefined)
-  assert.equal(boot({ store: { ...ready, 'openremote-last-view': 'board' } }).data.bootPane, 'view')
+  assert.equal(boot({ store: { ...ready, 'openremote-last-view': 'board' } }).data.bootPane, 'page')
+  assert.equal(boot({ store: { ...ready, 'openremote-last-view': 'bots/daily' } }).data.bootPane, 'bots')
+  assert.equal(boot({ store: { ...ready, 'openremote-last-view': '0f3a-chat' } }).data.bootPane, 'chat')
+  // A view the script does not know would be taken for a chat.
+  for (const view of FEATURES.ids) {
+    if (!['new', 'settings', 'metrics', 'mobile'].includes(view)) assert.notEqual(boot({ store: ready, hash: `#${view}` }).data.bootPane, 'chat', view)
+  }
   assert.equal(boot({ store: ready, search: '?window=chat&chatId=a' }).data.bootPane, 'none')
   assert.equal(boot().data.bootPane, 'none', 'the first run')
 })
 
-test('both entry documents use the same complete workspace before React mounts', () => {
+test('both entry documents use the same complete workspace before React mounts', async () => {
   const template = read('src/workspace-boot.html')
   for (const document of ['index.html', 'web.html']) {
-    const html = workspaceBoot().transformIndexHtml.handler(read(document))
-    assert.ok(html.includes(template))
+    const html = await workspaceBoot().transformIndexHtml.handler(read(document))
+    assert.doesNotMatch(html, /\{\{/, 'an icon or label was left undrawn')
+    for (const id of Object.keys(SHORTCUTS)) assert.match(html, new RegExp(`data-tool="${id}"><svg`), id)
+    for (const weight of [400, 500, 600]) assert.match(html, new RegExp(`rel="preload" as="font"[^>]+inter-latin-${weight}-normal\\.woff2`))
     assert.match(html, /class="startup-sidebar"/)
     assert.match(html, /<textarea data-startup-draft [^>]+readonly/)
     assert.ok(html.indexOf('data-startup-draft') < html.lastIndexOf('type="module"'))

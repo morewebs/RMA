@@ -2,6 +2,7 @@
 // appearance even if the React bundle is slow or unavailable. It runs in the
 // head, so what it sets is right on the first frame.
 (() => {
+  const PAGES = ['board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'account', 'teams', 'feed', 'memory', 'artifacts']
   const root = document.documentElement
   const web = document.currentScript?.dataset.app === 'web'
   const saved = (key) => {
@@ -25,23 +26,48 @@
   const params = new URLSearchParams(location.search)
   const phone = !web && (params.has('mobile') || ('__TAURI_INTERNALS__' in window && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)))
   root.dataset.boot = web ? 'web' : phone ? 'phone' : 'desktop'
-  const cloud = web || saved('openremote-mode') === 'cloud'
+  // A phone has no computer of its own to be local to.
+  const cloud = web || phone || saved('openremote-mode') === 'cloud'
   if (cloud) root.dataset.bootMode = 'cloud'
   // No workspace follows a chat's own window or the first run.
   if (!web && (params.get('window') === 'chat' || saved('openremote-onboarded') !== '1')) root.dataset.bootPane = 'none'
-  else if (!['', 'new'].includes(location.hash.slice(1) || (web ? '' : saved('openremote-last-view') ?? ''))) root.dataset.bootPane = 'view'
-
-  // The rows under New chat: the tools chosen, Machines in Cloud, and More.
-  const chosen = Array.isArray(prefs.sidebar_tools) ? [...new Set(prefs.sidebar_tools)] : ['bots', 'board', 'automations', 'skills']
-  let rows = chosen.filter((id) => id !== 'machines').length + 1
-  // An older saved list gains Automations: see sidebarShortcuts.
-  if (prefs.sidebar_tools?.length && !(prefs.sidebar_tools_version >= 2) && !chosen.includes('automations')) rows += 1
-  if (cloud) rows += 1
-  if (prefs.sidebar_search === 'inline') {
-    rows += 1
-    root.dataset.bootSearch = 'inline'
+  // The view that opens: these three open over New chat, any other name is a
+  // page, and what is left is a chat.
+  const view = location.hash.slice(1) || (web ? '' : saved('openremote-last-view')) || 'new'
+  if (!root.dataset.bootPane && !['new', 'settings', 'metrics', 'mobile'].includes(view)) {
+    root.dataset.bootPane = /^bots(\/|$)/.test(view) ? 'bots' : /[:/]/.test(view) || PAGES.includes(view) ? 'page' : 'chat'
   }
-  root.style.setProperty('--startup-tools', rows)
+
+  // The rows under New chat: the tools chosen, in their order, then More.
+  // The rules are sidebarShortcuts and moreTools (src/sidebar-tools.js).
+  const moved = (id) => (id === 'feed' ? 'board' : id)
+  const list = Array.isArray(prefs.sidebar_tools) ? [...new Set(prefs.sidebar_tools.map(moved))] : ['bots', 'board', 'automations', 'skills', 'machines']
+  if (prefs.sidebar_tools?.length && !(prefs.sidebar_tools_version >= 2) && !list.includes('automations')) {
+    list.splice(list.includes('board') ? list.indexOf('board') + 1 : list.length, 0, 'automations')
+  }
+  const browser = '__TAURI_INTERNALS__' in window
+  const rows = [
+    ...list.filter((id) => id === 'bots'),
+    ...list.filter((id) => id !== 'bots' && id !== 'machines' && (id !== 'browser' || browser)),
+  ]
+  // Machines stands where it was put, and only in Cloud.
+  if (cloud) {
+    const scrolling = list.filter((id) => id !== 'bots' && (id !== 'browser' || browser))
+    const at = scrolling.indexOf('machines')
+    if (at >= 0) rows.splice(rows.length - (scrolling.length - 1 - at), 0, 'machines')
+  }
+  if (['bots', 'board', 'issues', 'skills', ...(browser ? ['browser'] : [])].every((id) => list.includes(id))) root.dataset.bootMore = 'none'
+  if (prefs.sidebar_search === 'inline') root.dataset.bootSearch = 'inline'
+  // The open page's own row, or More when it has none.
+  const place = { plugins: 'skills', feed: 'board' }[view] ?? view
+  const open = rows.includes(place) ? `[data-tool="${place}"]` : ['board', 'issues', 'skills'].includes(place) ? '.startup-more' : null
+  root.dataset.bootTools = rows.join(' ')
+  try {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(rows.map((id, order) => `.startup-tools > [data-tool="${CSS.escape(id)}"] { display: flex; order: ${order + 1}; }`).join('')
+      + (open ? `.startup-tools > ${open} { background: var(--surface-selected); } .startup-tools > ${open} > svg { color: var(--text-accent); }` : ''))
+    document.adoptedStyleSheets = [sheet]
+  } catch { /* An old browser starts without the tools. */ }
 
   // One clock for every loading placeholder, so they share one light and a
   // new one joins the pass that is already on its way.

@@ -1,21 +1,14 @@
 import { Fragment } from 'react'
-import {
-  CalendarDots, Desktop, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
-} from '@phosphor-icons/react'
+import { DotsThree, PuzzlePiece } from '@phosphor-icons/react'
 import BotsBadge from './BotsBadge.jsx'
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
+import { TOOL_ICONS } from './sidebar-tool-icons.js'
 import { FEATURE_ICONS } from './features/index.jsx'
 import { UpdateBadge } from './PluginUpdates.jsx'
 
 const ICONS = {
-  bots: Robot,
-  board: Kanban,
-  issues: GitPullRequest,
-  automations: CalendarDots,
-  skills: PuzzlePiece,
-  browser: Globe,
-  machines: Desktop,
+  ...TOOL_ICONS,
   ...FEATURE_ICONS,
 }
 

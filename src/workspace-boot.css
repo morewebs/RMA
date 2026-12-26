@@ -1,9 +1,17 @@
 /* The startup screen: the workspace's own geometry, drawn before the app
    loads and kept over it until the app is ready (src/startup-workspace.js).
-   Each shape stands where the control that replaces it will. The html
-   attributes and --startup-tools come from public/appearance-boot.js. */
+   What RMA already knows is drawn as it will be, only quieter; a bar stands
+   for what it does not know yet. Each thing stands where the control that
+   replaces it will. Labels and icons: vite.workspace-boot.js. The html
+   attributes come from public/appearance-boot.js. */
 @import './palette.css';
 @import './skeleton.css';
+
+/* The app's own font files, under a name of their own: the app's bundle
+   declares Inter again, and these words must not be set twice. */
+@font-face { font-family: 'Inter Startup'; font-weight: 400; font-display: block; src: url('../node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter Startup'; font-weight: 500; font-display: block; src: url('../node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter Startup'; font-weight: 600; font-display: block; src: url('../node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2') format('woff2'); }
 
 #ui-recovery:has(> .startup-workspace) { display: block; }
 #root:not(:empty) + #ui-recovery:is([data-workspace-pending], [data-workspace-leaving]) {
@@ -12,19 +20,20 @@
   z-index: 6;
 }
 
-/* Ready: the skeleton fades off the finished app, which holds still. */
+/* Ready: the screen fades off the finished app, which holds still. What was
+   known only brightens; names take the place of bars. */
 #ui-recovery[data-workspace-leaving] {
   pointer-events: none;
-  animation: startup-leave 150ms linear both;
+  animation: startup-leave 220ms cubic-bezier(.2, 0, 0, 1) both;
 }
 @keyframes startup-leave { to { opacity: 0; } }
 
-/* A start this quick shows plain surfaces and no skeleton. */
-:is(.startup-actions, .startup-list, .startup-account, .startup-pane, .startup-bar > *) {
-  animation: startup-show 120ms linear 150ms both;
-}
+/* Known things are there on the first frame. Bars wait, so a quick start
+   never shows one. */
+.startup-workspace .skeleton-shape { animation: startup-show 120ms linear 150ms both; }
+#ui-recovery[data-workspace-leaving='quick'] .skeleton-shape { visibility: hidden; }
 /* The words wait longer: most starts end before anyone needs them. */
-.startup-notice { animation: startup-show 240ms linear 1000ms both; }
+.startup-notice { animation: startup-show 240ms linear 3000ms both; }
 @keyframes startup-show { from { opacity: 0; } }
 
 .startup-workspace {
@@ -38,13 +47,18 @@
   display: flex;
   flex-direction: column;
   color: var(--text-primary, #f2f2f2);
-  font: 13px/1.5 var(--font-sans, 'Inter', 'Segoe UI', system-ui, sans-serif);
+  font: 13px/1.5 'Inter Startup', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
 }
 html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
 
 .startup-workspace *, .startup-workspace *::before { box-sizing: border-box; }
 .startup-workspace [hidden] { display: none !important; }
-.startup-icon { width: 16px; height: 16px; --skeleton-radius: 5px; }
+.startup-workspace :is(b, i) { font: inherit; }
+.startup-workspace svg { display: block; flex: none; }
+.startup-known, .startup-new, .startup-tool-row, .startup-section { opacity: .6; }
 
 .startup-bar {
   display: grid;
@@ -55,27 +69,39 @@ html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
   flex: none;
   background: var(--startup-rail);
 }
-.startup-bar-left, .startup-bar-right { display: flex; gap: 28px; }
+.startup-bar-left, .startup-bar-right { display: flex; gap: 26px; color: var(--startup-quiet); }
 .startup-bar-right { justify-content: flex-end; }
-.startup-brand { display: flex; align-items: center; gap: 8px; color: var(--startup-quiet); font-size: 12px; font-weight: 500; }
-/* The room of the info button beside the name. */
-.startup-brand::after { content: ''; width: 18px; }
+.startup-bar :is(.startup-menu, .startup-phone-new, .startup-phone-about) { display: none; }
+.startup-off { color: var(--text-muted, #adadad); opacity: .55; }
+.startup-brand { display: flex; align-items: center; gap: 8px; color: var(--startup-quiet); font-size: 12px; line-height: 16px; font-weight: 500; }
+.startup-info { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-muted, #adadad); }
+.startup-info svg { width: 16px; height: 16px; }
+/* The console draws its own info icon filled; the app only on a phone. */
+html:not([data-boot='web']) .startup-info svg + svg,
+html[data-boot='web'] .startup-info svg:first-child,
+html[data-boot='web'] .startup-phone-about svg + svg,
+html:not([data-boot='web']) .startup-phone-about svg:first-child { display: none; }
+html[data-boot='desktop'] .startup-bar { padding-inline: 13px; }
 html[data-boot='desktop'] .startup-bar-right { padding-right: 132px; }
-html[data-boot='web'] .startup-bar { padding-right: 13px; }
+html[data-boot='web'] .startup-bar { padding-right: 12px; }
 html[data-boot='web'] .startup-bar-left { gap: 14px; }
+html[data-boot='web'] .startup-bar-left svg { width: 16px; height: 16px; }
+html[data-boot='web'] .startup-off { color: var(--startup-quiet); opacity: .35; }
+html:not([data-boot='desktop']) .startup-brand { opacity: .6; }
 html[data-boot='web'] .startup-brand { gap: 6px; margin-left: 11px; }
-html[data-boot='web'] .startup-brand::after { width: 14px; }
+html[data-boot='web'] .startup-info { width: 14px; }
+html[data-boot='web'] .startup-info svg { width: 14px; height: 14px; }
 
 /* Desktop: the real title bar is there from the first React frame, because
    the window must move and close. The skeleton shows through under it, and
    keeps the places of the buttons that arrive with the workspace. */
 #root:not(:empty) + #ui-recovery[data-desktop-boot] { background: none; pointer-events: none; }
 #root:not(:empty) + #ui-recovery[data-desktop-boot] .startup-bar { background: none; }
-#root:not(:empty) + #ui-recovery[data-desktop-boot] :is(.startup-brand, .startup-back) { visibility: hidden; }
+#root:not(:empty) + #ui-recovery[data-desktop-boot] :is(.startup-brand, .startup-back, .startup-phone-about) { visibility: hidden; }
 #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar:not(.is-mac) .tb-left { padding-left: 44px; }
 #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar.is-mac .tb-left { padding-left: 120px; }
 #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar.is-mobile { padding-left: 52px; }
-#root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar { padding-left: 90px; }
+#root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar { padding-left: 89px; }
 #root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar-right { padding-right: 0; }
 
 .startup-body { display: flex; flex: 1; min-height: 0; background: var(--surface-canvas, #191919); }
@@ -102,26 +128,41 @@ html[data-boot='web'] .startup-brand::after { width: 14px; }
   background: var(--surface-canvas, #191919);
 }
 .startup-modes > span { display: grid; place-items: center; border-radius: var(--radius-compact, 6px); }
+.startup-modes b { display: flex; align-items: center; gap: 6px; color: var(--startup-quiet); font-size: 12px; font-weight: 500; line-height: 16px; }
+.startup-modes svg { width: 17px; height: 17px; }
 html:not([data-boot-mode='cloud']) .startup-mode-local,
 html[data-boot-mode='cloud'] .startup-mode-cloud { background: var(--surface-selected, rgb(255 255 255 / 14%)); }
+html:not([data-boot-mode='cloud']) .startup-mode-local b,
+html[data-boot-mode='cloud'] .startup-mode-cloud b { color: var(--text-primary, #f2f2f2); }
 html[data-boot='web'] .startup-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 html[data-boot='web'] .startup-mode-local { display: none; }
 
-.startup-row { display: flex; align-items: center; height: var(--startup-row); margin-bottom: 1px; padding-inline: 8px; gap: 8px; }
-.startup-actions > .startup-row { margin-bottom: 0; }
-.startup-chat { padding-left: 16px; }
-.startup-search { margin-left: auto; }
-html[data-boot-search='inline'] .startup-search { visibility: hidden; }
-.startup-tools {
-  height: calc(var(--startup-tools, 5) * (var(--startup-row) + 1px) - 1px);
-  overflow: hidden;
-  clip-path: inset(0);
-}
-.startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 16px; padding-inline: 8px; }
+.startup-row { display: flex; align-items: center; height: var(--startup-row); margin-bottom: 1px; padding-inline: 8px; gap: 8px; border-radius: var(--radius-control, 8px); font-weight: 500; line-height: 18px; }
+.startup-row > svg { margin-inline: -1px; width: 18px; height: 18px; color: var(--startup-quiet); }
+.startup-new { margin-bottom: 0; }
+.startup-new .startup-search { margin: 0 -1px 0 auto; color: var(--startup-quiet); }
+.startup-new .startup-search svg { width: 18px; height: 18px; }
+html[data-boot-search='inline'] .startup-search,
+html:not([data-boot-search='inline']) .startup-find { display: none; }
+.startup-find > span { padding-left: 2px; }
+/* Which tools have a row, and in what order, is the saved list's to say. */
+.startup-tools { display: flex; flex-direction: column; }
+.startup-tools > [data-tool] { display: none; }
+.startup-more { order: 99; }
+html[data-boot-more='none'] .startup-more { display: none; }
+.startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 15px; padding-inline: 8px; color: var(--text-muted, #adadad); font-size: 12px; font-weight: 600; line-height: 16px; }
+.startup-section svg { width: 16px; height: 16px; }
 .startup-section > :nth-child(2) { margin-left: auto; }
-.startup-account { display: flex; align-items: center; gap: 6px; flex: none; height: 41px; padding: 0 20px 0 14px; border-top: 1px solid var(--startup-edge); }
-.startup-avatar { width: 30px; height: 30px; --skeleton-radius: 15px; }
-.startup-account-tools { display: flex; gap: 18px; margin-left: auto; }
+.startup-project > svg { margin-inline: 1px; width: 14px; height: 14px; color: var(--text-muted, #adadad); opacity: .6; }
+.startup-chat { padding-left: 16px; }
+.startup-mark { width: 14px; height: 14px; margin-inline: 1px; --skeleton-radius: 7px; }
+.startup-account { display: flex; align-items: center; gap: 6px; flex: none; height: 41px; padding: 0 18px 0 14px; border-top: 1px solid var(--startup-edge); }
+.startup-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-canvas, #191919); }
+.startup-avatar svg { width: 18px; height: 18px; }
+.startup-account { font-weight: 500; line-height: 16px; }
+.startup-account-tools { display: flex; align-items: center; gap: 14px; margin-left: auto; color: var(--startup-quiet); }
+.startup-account-tools svg { width: 20px; height: 20px; }
+.startup-account-tools > svg:first-child { width: 24px; height: 24px; margin-inline: -2px; }
 html[data-boot='web'] .startup-phone-link { display: none; }
 
 .startup-pane {
@@ -145,8 +186,9 @@ html[data-boot='web'] .startup-phone-link { display: none; }
   letter-spacing: -.02em;
 }
 .startup-context { grid-row: 2; width: min(620px, 100%); display: flex; gap: 26px; height: 38px; padding: 0 16px 6px; }
-.startup-context > span { display: flex; align-items: center; gap: 7px; }
+.startup-context > span { display: flex; align-items: center; gap: 7px; color: var(--startup-quiet); font-size: 12px; font-weight: 500; line-height: 15px; }
 .startup-context > span + span { margin-left: 14px; }
+html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .startup-there { display: none; }
 .startup-composer {
   grid-row: 3;
   width: min(620px, 100%);
@@ -171,16 +213,33 @@ html[data-boot='web'] .startup-phone-link { display: none; }
   resize: none;
 }
 .startup-composer textarea[readonly] { pointer-events: none; }
-.startup-composer textarea::placeholder { color: var(--text-muted, #adadad); }
-.startup-composer-tools { display: flex; align-items: center; height: 32px; margin-top: 12px; }
-.startup-tool { display: grid; place-items: center; flex: none; width: 32px; height: 32px; }
-.startup-app { display: flex; align-items: center; gap: 4px; padding-left: 12px; margin-right: 14px; }
+.startup-composer textarea::placeholder { color: var(--text-muted, #adadad); opacity: .6; }
+.startup-composer-tools { display: flex; align-items: center; height: 32px; margin-top: 12px; color: var(--startup-quiet); }
+.startup-tool { display: grid; place-items: center; flex: none; width: 32px; height: 32px; font-size: 12px; font-weight: 500; }
+.startup-tool svg { width: 21px; height: 21px; }
+.startup-tool b { padding-top: 1.5px; font-size: 15px; }
+.startup-app { width: 94px; margin: 0 14px 0 12px; }
 .startup-end { display: flex; align-items: center; gap: 16px; margin-left: auto; }
 .startup-narrow { display: none; }
-.startup-send { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-hover, rgb(255 255 255 / 8%)); color: var(--startup-quiet); }
+.startup-send { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-control, rgb(255 255 255 / 6%)); color: var(--text-muted, #adadad); }
+.startup-send svg { width: 16.2px; height: 16.2px; transform: translateY(1px); }
 
-/* A view other than New chat: its shape is not known, so none is claimed. */
-html[data-boot-pane] .startup-pane > * { display: none; }
+/* The view that opens, when it is not New chat. A chat has its header line and
+   its message box; any other page only its row in the sidebar. */
+.startup-open-chat { grid-template-rows: auto 1fr; padding: 0; }
+html:not([data-boot-pane='chat']) .startup-open-chat,
+html[data-boot-pane] .startup-home { display: none; }
+.startup-chat-head { width: 100%; height: 41px; padding: 16px 0 0 43px; border-bottom: 1px solid var(--startup-edge); }
+.startup-open-chat .startup-composer { grid-row: 2; align-self: end; width: min(740px, 100% - 72px); height: 98px; margin-bottom: 32px; padding: 6px; }
+.startup-message { height: 56px; padding: 6px 8px; color: var(--text-muted, #adadad); font-size: 14px; line-height: 21px; }
+.startup-open-chat .startup-composer-tools { height: 28px; margin-top: 0; }
+.startup-open-chat .startup-tool { width: 28px; height: 28px; }
+.startup-open-chat .startup-tool svg { width: 16px; height: 16px; }
+.startup-open-chat .startup-app { margin: 0 16px 0 9px; }
+.startup-open-chat .startup-send { width: 28px; height: 28px; }
+.startup-open-chat .startup-send svg { width: 14.4px; height: 14.4px; }
+/* Bots has a sidebar of its own. */
+html[data-boot-pane='bots'] .startup-sidebar > * { visibility: hidden; }
 html[data-boot-pane='none'] :is(.startup-sidebar, .startup-bar > :not(.startup-brand)) { visibility: hidden; }
 
 /* One line of words with its buttons under it, in a box of fixed height, so
@@ -193,14 +252,16 @@ html[data-boot-pane='none'] :is(.startup-sidebar, .startup-bar > :not(.startup-b
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  color: var(--startup-quiet);
+  color: var(--text-muted, #adadad);
+  font-size: 12px;
   line-height: 20px;
   text-align: center;
 }
+/* Above an open chat's message box, which holds this place. */
+html[data-boot-pane='chat'] .startup-notice { bottom: 138px; }
 html[data-boot-pane='none'] .startup-notice { left: 20px; }
 .startup-notice [data-startup-status] { display: contents; }
-.startup-note { margin: 0; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; }
-.startup-live-dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--accent, #8ebfff); }
+.startup-note { margin: 0; max-width: 100%; }
 /* The page's own words are for a start without React only. The web console
    keeps #root empty while it waits, so the words themselves count too. */
 .startup-notice [data-startup-status]:not(:empty) ~ :is(.startup-fallback, .startup-reload),
@@ -235,12 +296,12 @@ html[data-boot-pane='none'] .startup-notice { left: 20px; }
 .startup-native-actions button:hover { background: var(--surface-hover, rgb(255 255 255 / 8%)); }
 .startup-native-actions button:focus-visible { outline: 2px solid var(--focus-ring, #b3d4ff); outline-offset: 2px; }
 
-/* Still shapes, in place at once when the wait is long enough to need them. */
+/* No light, no fades: bars in place at once when the wait is long enough. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.startup-actions, .startup-list, .startup-account, .startup-pane, .startup-bar > *, .startup-notice) { animation-duration: 0s; }
+  :is(.startup-workspace .skeleton-shape, .startup-notice) { animation-duration: 0s; }
   :is(.startup-action-row, .startup-native-actions) { transition: none; }
 }
-html[data-reduce-motion] :is(.startup-actions, .startup-list, .startup-account, .startup-pane, .startup-bar > *, .startup-notice) { animation-duration: 0s; }
+html[data-reduce-motion] :is(.startup-workspace .skeleton-shape, .startup-notice) { animation-duration: 0s; }
 html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { transition: none; }
 
 #ui-recovery .boot-drag-region { z-index: 2; }
@@ -250,33 +311,55 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   .startup-sidebar { display: none; }
   html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(56px + env(safe-area-inset-top)); }
   html[data-boot='phone'] .startup-workspace { --startup-bar: 52px; }
-  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr 44px; padding: env(safe-area-inset-top) 8px 0; background: var(--surface-canvas, #191919); }
+  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: env(safe-area-inset-top) 8px 0; background: var(--surface-canvas, #191919); }
   html[data-boot='phone'] .startup-bar { padding-top: 0; }
-  html:not([data-boot='desktop']) :is(.startup-bar-left, .startup-bar-right) { justify-content: center; padding: 0; }
+  html:not([data-boot='desktop']) :is(.startup-bar-left, .startup-bar-right) { gap: 0; padding: 0; }
+  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-about),
+  html[data-boot='web'] .startup-bar .startup-phone-new { display: grid; place-items: center; width: 44px; height: 44px; }
+  html[data-boot='web'] .startup-bar .startup-menu svg { width: 23px; height: 23px; }
+  html[data-boot='web'] .startup-bar .startup-menu .startup-menu-app,
+  html[data-boot='phone'] .startup-bar .startup-menu-app + svg,
+  html:not([data-boot='desktop']) .startup-bar :is(.startup-info, .startup-back, .startup-toggle, .startup-layout) { display: none; }
+  .startup-phone-new svg { width: 23px; height: 23px; }
+  .startup-phone-about svg { width: 21px; height: 21px; }
+  html[data-boot='phone'] .startup-phone-about svg { width: 18px; height: 18px; }
   html:not([data-boot='desktop']) .startup-brand { margin: 0; padding-left: 6px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: inherit; }
-  html:not([data-boot='desktop']) .startup-brand::after,
-  html:not([data-boot='desktop']) .startup-back { display: none; }
-  .startup-pane { display: flex; flex-direction: column; align-items: center; padding: 0 16px calc(12px + env(safe-area-inset-bottom)); }
-  html:not([data-boot='web']) .startup-pane { padding-bottom: 12px; }
+  .startup-home { display: flex; flex-direction: column; align-items: center; padding: 0 16px 12px; }
+  html[data-boot='web'] .startup-home { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   /* 55px: the room the composer keeps under the heading for an App account. */
   .startup-heading { flex: 1 0 auto; min-height: 160px; display: grid; place-items: center; align-self: stretch; margin: 0; padding: 32px 4px 87px; font-weight: 500; letter-spacing: -.035em; }
   .startup-context { flex: none; height: 50px; padding: 0 8px 6px; }
+  .startup-context > span { font-size: 13px; line-height: 16px; }
   .startup-context > span + span { margin-left: 19px; }
-  .startup-composer { flex: none; padding: 14px 12px 8px; border-radius: 22px; }
+  .startup-home .startup-composer { flex: none; padding: 14px 12px 8px; border-radius: 22px; }
   .startup-composer textarea { min-height: 24px; padding-inline: 4px; font-size: 16px; line-height: 24px; }
   .startup-composer textarea::placeholder { color: var(--startup-quiet); }
-  .startup-composer-tools { height: 44px; margin-top: 6px; }
-  .startup-tool { width: 44px; height: 44px; }
-  .startup-app { padding-left: 12px; margin-right: 29px; }
+  .startup-home .startup-composer-tools { height: 44px; margin-top: 6px; }
+  .startup-home :is(.startup-tool, .startup-send) { width: 44px; height: 44px; }
+  .startup-home .startup-end .startup-tool svg { width: 20px; height: 20px; }
+  .startup-home .startup-send { background: var(--surface-selected, rgb(255 255 255 / 14%)); }
+  .startup-home .startup-send svg { width: 18px; height: 18px; }
   .startup-wide { display: none; }
   .startup-narrow { display: grid; }
+  /* Here the App and the permission are only their marks. */
+  .startup-home :is(.startup-app, .startup-permission) { width: 14px; height: 14px; --skeleton-radius: 7px; }
+  .startup-home .startup-app { margin: 0 45px 0 13px; }
   .startup-end { gap: 4px; }
-  .startup-send { width: 44px; height: 44px; }
-  .startup-notice, html[data-boot-pane='none'] .startup-notice { inset: calc(var(--startup-bar) + 4px) 16px auto; }
+  .startup-chat-head { height: 66px; padding: 17px 0 0 12px; }
+  .startup-open-chat .startup-composer { width: calc(100% - 40px); height: 110px; margin-bottom: 26px; }
+  .startup-message { height: 58px; padding-top: 5px; }
+  .startup-open-chat .startup-composer-tools { height: 32px; }
+  .startup-open-chat :is(.startup-tool, .startup-send) { width: 32px; height: 32px; }
+  .startup-open-chat .startup-tool svg { width: 21px; height: 21px; }
+  .startup-open-chat .startup-send svg { width: 16.2px; height: 16.2px; }
+  .startup-open-chat .startup-app { width: 14px; height: 14px; margin: 0 24px 0 15px; --skeleton-radius: 7px; }
+  .startup-open-chat .startup-wide { display: block; }
+  .startup-notice, html[data-boot-pane] .startup-notice { inset: calc(var(--startup-bar) + 4px) 16px auto; }
+  html[data-boot-pane='chat'] .startup-notice { top: calc(var(--startup-bar) + 80px); }
 }
 @media (max-width: 480px) {
-  html[data-boot='desktop'] .startup-bar { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 8px; }
-  html[data-boot='desktop'] .startup-bar-left { gap: 16px; }
+  html[data-boot='desktop'] .startup-bar { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 7px; }
+  html[data-boot='desktop'] .startup-bar-left { gap: 14px; }
   html[data-boot='desktop'] .startup-brand { justify-content: center; }
   #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar:not(.is-mac, .is-mobile) .tb-left { padding-left: 32px; }
 }

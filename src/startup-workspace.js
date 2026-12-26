@@ -30,6 +30,8 @@ export function holdStartup() {
   clearTimeout(timer)
   delete el.dataset.workspaceLeaving
   el.dataset.workspacePending = ''
+  // The app's own copy of the font, ready before the app is shown.
+  for (const weight of [400, 500, 600]) document.fonts?.load(`${weight} 13px Inter`).catch(() => {})
   let held = true
   return () => {
     if (!held) return
@@ -40,9 +42,9 @@ export function holdStartup() {
     delete el.dataset.workspacePending
     // After this commit, when what replaces the waiting screen is in the page.
     queueMicrotask(settleArrival)
-    // Nothing was shown yet, or nothing may move: just the app.
-    if (startupDelayRemaining(SKELETON_AFTER_MS) > 0 || still()) return
-    el.dataset.workspaceLeaving = ''
+    if (still()) return
+    // Before the first bar has shown, none may.
+    el.dataset.workspaceLeaving = startupDelayRemaining(SKELETON_AFTER_MS) > 0 ? 'quick' : ''
     timer = setTimeout(() => { delete el.dataset.workspaceLeaving }, SKELETON_FADE_MS + 50)
   }
 }

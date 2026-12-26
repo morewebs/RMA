@@ -113,7 +113,6 @@ export default function WebLoadingScreen({
   const progress = (
     <>
       <p className="startup-note" role="status">
-        <span className="startup-live-dot" aria-hidden="true" />
         <span className="web-boot-title">
           {deviceScoped && machineName ? <>{heading} <span className="pv">{machineName}</span></> : heading}
         </span>

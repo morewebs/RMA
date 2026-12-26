@@ -218,8 +218,8 @@ button.nc-meta:not(:disabled) {
 /* The model slot while its catalog is still on the wire. Its look and its
    light are the shared placeholder's: skeleton.css. */
 .nc-skeleton {
-  width: 58px;
-  height: 13px;
+  width: 110px;
+  margin-inline: 6px;
 }
 
 .nc-fast {
