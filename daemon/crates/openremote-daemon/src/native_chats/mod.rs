@@ -662,10 +662,10 @@ impl NativeChats {
             None
         };
         let unavailable = |_| ReadError::Unavailable;
-        if let Some(from) = query.from
-            && !tail::starts_at(&mut file, from).is_ok_and(|starts| starts)
-        {
-            return Err(ReadError::Changed);
+        if let Some(from) = query.from {
+            if !tail::starts_at(&mut file, from).is_ok_and(|starts| starts) {
+                return Err(ReadError::Changed);
+            }
         }
         let mut page = if query.after.is_some() {
             tail::after(
