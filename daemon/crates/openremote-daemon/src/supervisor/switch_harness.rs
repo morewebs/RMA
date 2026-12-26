@@ -149,7 +149,7 @@ impl Supervisor {
             }
             Some(label) => format!(" on the account ‘{label}’"),
             None if before.app_account_id.is_some() => {
-                " on its existing sign-in, not the account this chat used before".into()
+                " on its own sign-in, not the account this chat used before".into()
             }
             None => String::new(),
         };

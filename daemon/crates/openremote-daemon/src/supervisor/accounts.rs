@@ -543,7 +543,7 @@ impl Supervisor {
         let name = app.name();
         if !app.reports_models() {
             return Err(SupervisorError::Conflict(format!(
-                "{name} lists its models for its existing sign-in only."
+                "{name} lists its models for its own sign-in only."
             )));
         }
         let launch = accounts.launch(id).map_err(SupervisorError::Conflict)?;

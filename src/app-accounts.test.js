@@ -336,7 +336,7 @@ test('New chat says in one line why an account is not the choice', () => {
   assert.equal(says({ lost: 'app' }), 'This setup’s account is for an App that isn’t on Box')
   assert.equal(says({ from: 'choice' }), 'Your last Pi account isn’t on Box')
   assert.equal(says({}, { label: 'Work', status: 'disconnected' }), 'Work is signed out')
-  assert.equal(says({ id: 'existing', from: 'choice' }), 'The existing sign-in is signed out')
+  assert.equal(says({ id: 'existing', from: 'choice' }), 'The App’s own sign-in is signed out')
 })
 
 test('a setting whose account cannot be used asks for another before it is saved', () => {

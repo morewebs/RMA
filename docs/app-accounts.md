@@ -24,7 +24,7 @@ address and paste it into RMA, which hands it to the App. RMA takes only the
 address the App is waiting for.
 
 **Pick one.** A new chat, an App switch, a bot and an automation can each name an
-account. **Existing sign-in** is the login the App already has on the computer.
+account. **App's own sign-in** is the login the App already has on the computer.
 It stays first, and an added account never changes it, except where the table
 below says so. An automation or preset made from a chat takes the chat's account
 along on the computer that holds it, and says so when it can't.
@@ -37,15 +37,15 @@ What you can count on:
   another account of the same App.
 - **A choice stays a choice.** If the account that you last used, or that a setup,
   bot or automation names, can't be used where it would run, RMA says so and asks
-  you to choose. It doesn't take the existing sign-in for you.
+  you to choose. It doesn't take the App's own sign-in for you.
 - **A worker follows its lead.** When the agent of a chat on an account starts a
   worker on the same App, the worker is on that account too. A worker on another
-  App uses that App's existing sign-in.
+  App uses that App's own sign-in.
 - **Your setup comes along** where the App allows it: settings, skills,
   instructions and MCP servers. Logins never do, and neither do settings that
   would send the App to another service or use another key. The sign-ins of your
   MCP servers stay behind too, so a server may ask again. Cursor and Kilo Code
-  share those with your existing sign-in. A change you make in your own setup
+  share those with the App's own sign-in. A change you make in your own setup
   reaches the account at the next chat start. What the App changed in the account
   itself stays.
 - **Reconnect** signs the same account in again. When the App can say who signed
@@ -61,7 +61,7 @@ What you can count on:
   a plugin, install the plugin again first.
 - **Models and limits** are the account's own where the App can report them, also
   from another of your devices. Elsewhere, and on a machine with an older RMA, the
-  model picker says that its list comes from the existing sign-in. RMA then sends
+  model picker says that its list comes from the App's own sign-in. RMA then sends
   no model unless you pick one, so the App uses its default. Where there are no
   limits to show, the console says so.
 
@@ -76,18 +76,18 @@ code can't choose accounts.
 | App | How you sign in | What keeps an account apart | On reconnect | Models | Limits |
 |---|---|---|---|---|---|
 | **Codex** | A code on OpenAI's page, the browser, or a ChatGPT plan | `CODEX_HOME` | Checked | Own list | Shown |
-| **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | Existing sign-in's | Shown |
+| **Claude Code** | A page, and the code it shows | `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR` | Checked: account and organization | The App's own | Shown |
 | **Grok Build** | A page Grok opens itself | `GROK_HOME` | Checked: person or team | Own list | Shown |
 | **Pi Agent** | ChatGPT, in the browser. You may have to paste the address you land on | `PI_CODING_AGENT_DIR` | Checked | Own list | Not shown |
 | **OpenCode** | ChatGPT, on a page. From another device you paste the address you land on | `OPENCODE_DB`, `OPENCODE_CONFIG_DIR` | Checked if OpenCode names an organization, or an email, which it does from 2.4.3 | Own list | Not shown |
-| **Freehand** | ChatGPT, on a page. From another device you paste the address you land on | `FREEHAND_HOME` | Checked | Existing sign-in's | Not shown |
-| **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | Existing sign-in's | Not shown |
-| **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | Existing sign-in's | Not shown |
-| **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | Existing sign-in's | Not shown |
+| **Freehand** | ChatGPT, on a page. From another device you paste the address you land on | `FREEHAND_HOME` | Checked | The App's own | Not shown |
+| **Hermes** | Nous Portal, on a page | `HERMES_HOME` | Can't be checked | The App's own | Not shown |
+| **GitHub Copilot** | A GitHub token you paste | `COPILOT_GITHUB_TOKEN`, `COPILOT_HOME` | Checked: GitHub user | The App's own | Not shown |
+| **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | The App's own | Not shown |
 | **Kilo Code** | An API key you paste, and an organization ID if you use one | `KILO_API_KEY`, `KILO_DB`, a provider of RMA's own | Can't be checked | Own list | Not shown |
-| **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | Existing sign-in's | Not shown |
-| **Freebuff** (plugin) | A page | `FREEBUFF_CONFIG_DIR` | Checked | Existing sign-in's | Not shown |
-| **Other plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | Existing sign-in's | Not shown |
+| **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | The App's own | Not shown |
+| **Freebuff** (plugin) | A page | `FREEBUFF_CONFIG_DIR` | Checked | The App's own | Not shown |
+| **Other plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | The App's own | Not shown |
 
 An App that is not in this table has its existing sign-in only.
 
@@ -107,7 +107,7 @@ An App that is not in this table has its existing sign-in only.
   `.grok/config.toml` can't name a key or an address: Grok reads only MCP
   servers, plugins and permissions from it.
 - **Pi Agent** needs 0.99.0 or later. An account uses ChatGPT only. Your other
-  providers and their keys stay with the existing sign-in.
+  providers and their keys stay with the App's own sign-in.
 - **Pi and Codex** both wait for their browser sign-in on port 1455, so finish one
   before you start the other.
 - **OpenCode** needs 2.0.20 or later. An account uses the `openai` provider only,
@@ -128,7 +128,7 @@ An App that is not in this table has its existing sign-in only.
   save it, to ask whose it is. A GitHub with an address of its own, such as
   GitHub Enterprise with data residency, is not supported for added accounts.
   Models of your own provider (`COPILOT_PROVIDER_...`, `providers.json`) stay with
-  the existing sign-in. The folders you trust may stay behind too, because Copilot
+  the App's own sign-in. The folders you trust may stay behind too, because Copilot
   can keep them in the same file as its login.
 - **Cursor Agent** is told to keep its login in memory, so an added account never
   reads or changes the login on the computer. Cursor reads MCP servers, skills

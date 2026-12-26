@@ -684,7 +684,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
       return done(account)
     }
     if (action === 'models' && method === 'GET') {
-      if (!support.models) throw new Refusal(409, `${APP_NAME.get(app) ?? app} lists its models for its existing sign-in only.`)
+      if (!support.models) throw new Refusal(409, `${APP_NAME.get(app) ?? app} lists its models for its own sign-in only.`)
       if (account.status !== 'ready') throw new Refusal(409, `Reconnect the account ‘${account.label}’ to continue.`)
       const listed = ACCOUNT_MODELS[app] ?? PLAN_MODELS.map((m) => [m.id, m.name])
       return listed.map(([model, display_name], i) => ({ model, display_name, is_default: i === 0, reasoning_efforts: ['low', 'medium', 'high'] }))

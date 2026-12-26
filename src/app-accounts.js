@@ -96,6 +96,9 @@ export function chatAccountState({ accountId, support = null, accounts = [], loa
   return { state: account.status === 'ready' ? 'ready' : 'signed_out', account }
 }
 
+/** What every list calls the login the App already has, beside the added accounts. */
+export const OWN_SIGN_IN = 'App’s own sign-in'
+
 /** The name a chat's header gives its account, or null on the existing sign-in. */
 export function chatAccountName({ state, account }) {
   if (state === 'none' || state === 'checking') return null
@@ -142,7 +145,7 @@ export function savedAccountChoice(accounts, savedId, { planHere = false, plansH
   const offered = (accounts ?? []).filter((account) => planHere || account.auth_kind !== CHATGPT_PLAN)
   if (!offered.length && !savedId) return null
   const items = [
-    { id: EXISTING, name: 'Existing sign-in' },
+    { id: EXISTING, name: OWN_SIGN_IN },
     ...offered.map((account) => ({
       id: account.id,
       name: account.label,
@@ -197,12 +200,12 @@ export function wantedAccountWords(wanted, { account = null, appName, where = 't
   const says = (text, name = null) => ({ name, text })
   if (wanted.lost === 'app') return says(`This setup’s account is for an App that isn’t on ${where}`)
   if (wanted.lost === 'unsupported') return says(`${appName} can’t use ${whose} account on ${where}`)
-  if (!wanted.lost && !pickedAccountId(wanted.id)) return says('The existing sign-in is signed out')
+  if (!wanted.lost && !pickedAccountId(wanted.id)) return says('The App’s own sign-in is signed out')
   if (!wanted.lost && account) return says(account.status === 'ready' ? ' can’t be used from here' : ' is signed out', account.label)
   return says(`${start} ${appName} account isn’t on ${where}`)
 }
 
-export const BORROWED_MODELS = 'This list comes from the existing sign-in. This account may not have every model in it.'
+export const BORROWED_MODELS = 'This list comes from the App’s own sign-in. This account may not have every model in it.'
 
 /**
  * The models to offer for an account, and whether they are its own. Where the
@@ -300,7 +303,7 @@ export function rememberAppAccount(scope, accountId) {
 export function accountChoice(accounts, preferred, existingReady, { lost = false } = {}) {
   const ready = accounts.filter((account) => account.status === 'ready')
   const choices = existingReady
-    ? [{ id: EXISTING, label: 'Existing sign-in', status: 'ready' }, ...ready]
+    ? [{ id: EXISTING, label: OWN_SIGN_IN, status: 'ready' }, ...ready]
     : ready
   const selected = lost ? null
     : preferred

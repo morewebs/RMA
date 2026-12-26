@@ -8,7 +8,7 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, accountFieldError, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, OWN_SIGN_IN, accountFieldError, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
 import { hasTauri, openExternal } from './platform.js'
 import { animateMotion, motionAllowed } from './workspace-motion.js'
 
@@ -181,7 +181,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
         {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
       </p>}
       <ul className="dv-apps-account-list" ref={listRef}>
-        <AccountRow label="Existing sign-in" status={row.defaultSignin} ready={row.ready} existing
+        <AccountRow label={OWN_SIGN_IN} status={row.defaultSignin} ready={row.ready} existing
           usage={!row.usingApiKey && usage} app={row.id}>
           {(row.canSignIn || (row.chatGptSignIn && row.usingApiKey)) && <button type="button" className="dv-act" onClick={() => onSignIn(null)}>Sign in</button>}
         </AccountRow>
@@ -245,7 +245,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
       </ul>
       <p className="dv-apps-account-moved" role="status">{moved}</p>
       {accounts.length > 0 && !support.usage && <p className="dv-apps-account-help">{NO_ACCOUNT_LIMITS}</p>}
-      {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the existing sign-in. An added account may not have every model in it.</p>}
+      {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the App’s own sign-in. An added account may not have every model in it.</p>}
       {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
@@ -378,7 +378,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
           <h2 className="dv-modal-title">{title}</h2>
           {!screen && <button type="button" className="dv-modal-close" aria-label="Close" onClick={close} disabled={busy}><X size={14} /></button>}
         </div>
-        {plan && <p className="dv-modal-hint">Name this Codex account so you can recognize it in RMA. Your existing sign-in stays separate.</p>}
+        {plan && <p className="dv-modal-hint">Name this Codex account so you can recognize it in RMA. The App’s own sign-in stays separate.</p>}
         {deleting ? (
           <p className="dv-modal-hint">
             Delete <b className="pv">{account.label}</b> and its sign-in from this machine? Its chats stay in RMA for you to read, but any still running stop and they can’t be continued.
