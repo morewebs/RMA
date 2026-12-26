@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RETRY_MS, SETTLE_MS, createListGate, detailQueue } from './chat-details.js'
+import { RETRY_MS, SETTLE_MS, createListGate, detailQueue, listedChats } from './chat-details.js'
 
 const row = (id, more = {}) => ({ id, executor: 'm1', source: 'm1', updatedAt: 1, ...more })
 const named = (row) => Boolean(row.harness)
@@ -57,4 +57,14 @@ test('logs are read for what the person looks for first, then newest first, arch
   })
   assert.deepEqual(queue.map(({ id }) => id), ['pin', 'new', 'old', 'away'])
   assert.ok(detailQueue(rows, { known: named, readAt: new Map([['failed', 1000]]), now: 1000 + RETRY_MS }).some(({ id }) => id === 'failed'))
+})
+
+test('rows named one batch at a time wait for the list, and a chat started here does not', () => {
+  const sessions = [{ id: 'read' }, { id: 'unread', detailsPending: true }, { id: 'mine' }]
+  const ids = (options) => listedChats(sessions, options).map(({ id }) => id)
+  assert.deepEqual(ids({ open: false }), [])
+  assert.deepEqual(ids({ open: false, madeHere: (id) => id === 'mine' }), ['mine'])
+  assert.deepEqual(ids({ open: true }), ['read', 'mine'])
+  const all = [{ id: 'a' }, { id: 'b' }]
+  assert.equal(listedChats(all, { open: true }), all, 'the same list when nothing is held back')
 })

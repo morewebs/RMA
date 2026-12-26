@@ -118,7 +118,7 @@
 
 .web-shell .app-frame.is-mobile {
   overflow: clip;
-  --web-drawer-width: min(264px, calc(100% - 56px));
+  --web-drawer-width: min(320px, calc(100% - 56px));
 }
 
 .web-shell .app-frame.is-mobile .sidebar {

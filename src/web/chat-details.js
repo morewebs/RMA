@@ -27,6 +27,14 @@ export function detailQueue(rows, { known, reading = new Set(), readAt = new Map
     .sort((a, b) => rank(a) - rank(b) || made(b) - made(a) || (a.id < b.id ? -1 : 1))
 }
 
+/// The chats every list may hold. Until the list opens that is only a chat
+/// started here, so rows never arrive in batches; afterwards it is every chat
+/// that has its name.
+export function listedChats(sessions, { open, madeHere = () => false }) {
+  const listed = (row) => !row.detailsPending && (open || madeHere(row.id))
+  return sessions.every(listed) ? sessions : sessions.filter(listed)
+}
+
 /// Decides when the list opens, and which chats are late for it.
 export function createListGate({ wait = SETTLE_MS } = {}) {
   let since = null

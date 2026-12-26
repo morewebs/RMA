@@ -24,7 +24,7 @@ import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } fro
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
 import { advanceCursor, createPairedRange, createSummarySources, foldPage, lastPrompt, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
-import { READS_AT_ONCE, SETTLE_MS, createListGate, detailQueue } from './chat-details.js'
+import { READS_AT_ONCE, SETTLE_MS, createListGate, detailQueue, listedChats } from './chat-details.js'
 import { loadPins } from '../sidebar-list.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
@@ -1529,8 +1529,8 @@ export function WebConsoleProvider({
 
   // A chat that cannot be named yet is on no list, in the sidebar or elsewhere.
   const namedSessions = useMemo(
-    () => (sessions.some((row) => row.detailsPending) ? sessions.filter((row) => !row.detailsPending) : sessions),
-    [sessions],
+    () => listedChats(sessions, { open: sessionsAnswered, madeHere: (id) => madeChats.current.after(id, 0) }),
+    [sessions, sessionsAnswered],
   )
   const lateList = useMemo(() => {
     if (!lateChats.size) return null
