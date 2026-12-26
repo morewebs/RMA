@@ -60,9 +60,9 @@ test('a sent draft leaves its choices only to words typed meanwhile', () => {
   const choices = createDraftChoices(drafts)
   drafts.write('new', 'Task')
   choices.write('new', CHOICES)
-  const sent = drafts.snapshot('new')
-  drafts.write('new', 'Task and one more thing')
-  drafts.acknowledge('new', sent)
+  // The outbox takes the words at once (outbox.js), and more are typed before the chat is made.
+  drafts.write('new', '')
+  drafts.write('new', 'and one more thing')
   choices.sent('new')
   assert.equal(drafts.read('new'), 'and one more thing')
   assert.deepEqual(choices.read('new'), CHOICES)

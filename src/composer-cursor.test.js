@@ -64,7 +64,7 @@ test('every message box of a chat follows the one rule', () => {
 // A picker's button, in the view that `closest` finds first.
 const opener = (view) => ({ closest: () => view })
 const chat = (field) => ({ matches: () => true, querySelector: () => field })
-const box = (more = {}) => ({ focused: 0, focus() { this.focused += 1 }, getClientRects: () => [{}], ...more })
+const box = (more = {}) => ({ focused: 0, focus() { this.focused += 1 }, getClientRects: () => [{}], closest: () => null, ...more })
 
 test('after a pick for a message, the cursor goes on in its box', () => {
   const field = box()
