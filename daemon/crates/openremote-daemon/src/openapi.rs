@@ -653,7 +653,7 @@ fn harness_settings_paths() -> Value {
             "get": {
                 "operationId": "appUsage",
                 "summary": "Read App account plan limits and reset times on this machine",
-                "description": "Limits a check could not renew stay, with `status` (`offline`, `stale` or `rate_limited`) and the `checked_at` they are from. `refresh=true` checks now.",
+                "description": "Limits a check could not renew stay, with `status` (`offline`, `stale` or `rate_limited`) and the `checked_at` they are from. Each limit in `windows` has a `label`, what is `left` in percent, when it will `reset`, the model `group` it is for (null for every model) and its `period` (`5h`, `daily`, `weekly`, `monthly`, or null). `refresh=true` checks now.",
                 "parameters": [{ "name": "refresh", "in": "query", "schema": { "type": "boolean" } }],
                 "responses": {
                     "200": json_response("App usage", json!({ "type": "object", "properties": {

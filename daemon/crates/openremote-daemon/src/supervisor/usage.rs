@@ -12,7 +12,13 @@ use std::{
 
 #[derive(Clone, Serialize)]
 struct Window {
+    /// The whole name in one line, for a console that knows no `group` or `period`.
     label: String,
+    /// The models it is for, or none when it is for all of them.
+    group: Option<String>,
+    /// How long it runs: `5h`, `daily`, `weekly` or `monthly`. None when the
+    /// provider said nothing of the kind.
+    period: Option<String>,
     left: u8,
     reset: Option<i64>,
 }
@@ -59,10 +65,19 @@ impl Limits {
             .clamp(Duration::from_secs(45), Duration::from_secs(86400))
     }
 
-    fn add(&mut self, label: &str, used: &Value, reset: Option<i64>) {
+    fn add(
+        &mut self,
+        label: &str,
+        group: Option<&str>,
+        period: Option<&str>,
+        used: &Value,
+        reset: Option<i64>,
+    ) {
         if let Some(pct) = used.as_f64().filter(|n| *n >= 0.0) {
             self.windows.push(Window {
                 label: label.into(),
+                group: group.map(Into::into),
+                period: period.map(Into::into),
                 left: (100.0 - pct).max(0.0).round() as u8,
                 reset,
             });
@@ -92,39 +107,51 @@ fn parse(app: &str, body: &Value) -> Limits {
                 ("secondary_window", "Secondary"),
             ] {
                 let w = &body["rate_limit"][name];
-                let label = match w["limit_window_seconds"].as_i64() {
-                    Some(604800) => "Weekly".into(),
-                    Some(86400) => "Daily".into(),
-                    Some(s) if s > 0 && s % 3600 == 0 => format!("{}-hour limit", s / 3600),
-                    _ => fallback.into(),
+                let (label, period) = match w["limit_window_seconds"].as_i64() {
+                    Some(604800) => ("Weekly".into(), Some("weekly".into())),
+                    Some(86400) => ("Daily".into(), Some("daily".into())),
+                    Some(s) if s > 0 && s % 3600 == 0 => (
+                        format!("{}-hour limit", s / 3600),
+                        Some(format!("{}h", s / 3600)),
+                    ),
+                    _ => (String::from(fallback), None),
                 };
                 result.add(
                     &label,
+                    None,
+                    period.as_deref(),
                     &w["used_percent"],
                     w["reset_at"].as_i64().and_then(|s| s.checked_mul(1000)),
                 );
             }
         }
         "claude" => {
-            for (name, label) in [
-                ("five_hour", "5-hour limit"),
-                ("seven_day", "Weekly"),
-                ("seven_day_sonnet", "Weekly Sonnet"),
-                ("seven_day_opus", "Weekly Opus"),
+            for (name, label, group, period) in [
+                ("five_hour", "5-hour limit", None, "5h"),
+                ("seven_day", "Weekly", None, "weekly"),
+                (
+                    "seven_day_sonnet",
+                    "Weekly Sonnet",
+                    Some("Sonnet"),
+                    "weekly",
+                ),
+                ("seven_day_opus", "Weekly Opus", Some("Opus"), "weekly"),
             ] {
                 let w = &body[name];
-                result.add(label, &w["utilization"], reset_time(&w["resets_at"]));
+                let reset = reset_time(&w["resets_at"]);
+                result.add(label, group, Some(period), &w["utilization"], reset);
             }
         }
         "grok" if body["status"] == "ok" && body["partialFailure"].is_null() => {
             result.plan = plan(&body["plan"]);
             let period = body["period"].as_str().map(str::to_ascii_lowercase);
-            let label = match period.as_deref() {
-                Some("weekly" | "week") => "Weekly",
-                Some("monthly" | "month") => "Monthly",
-                _ => "Plan limit",
+            let (label, period) = match period.as_deref() {
+                Some("weekly" | "week") => ("Weekly", Some("weekly")),
+                Some("monthly" | "month") => ("Monthly", Some("monthly")),
+                _ => ("Plan limit", None),
             };
-            result.add(label, &body["usedPercent"], reset_time(&body["resetsAt"]));
+            let reset = reset_time(&body["resetsAt"]);
+            result.add(label, None, period, &body["usedPercent"], reset);
         }
         "grok" => {
             let config = &body["config"];
@@ -142,6 +169,8 @@ fn parse(app: &str, body: &Value) -> Limits {
             let weekly = start.zip(end).is_some_and(|(a, b)| b - a == 604_800_000);
             result.add(
                 if weekly { "Weekly" } else { "Plan limit" },
+                None,
+                weekly.then_some("weekly"),
                 &config["creditUsagePercent"],
                 end,
             );
@@ -163,10 +192,13 @@ fn parse(app: &str, body: &Value) -> Limits {
                     else {
                         continue;
                     };
-                    let base = match bucket["window"].as_str() {
-                        Some("5h") => "5-hour limit",
-                        Some("weekly") => "Weekly",
-                        _ => bucket["name"].as_str().unwrap_or("Limit"),
+                    let (base, period) = match bucket["window"].as_str() {
+                        Some("5h") => ("5-hour limit", Some("5h")),
+                        Some("weekly") => ("Weekly", Some("weekly")),
+                        window => (
+                            bucket["name"].as_str().unwrap_or("Limit"),
+                            window.filter(|w| matches!(*w, "daily" | "monthly")),
+                        ),
                     };
                     let label = if multi && !group_name.is_empty() {
                         format!("{group_name} {base}")
@@ -175,6 +207,8 @@ fn parse(app: &str, body: &Value) -> Limits {
                     };
                     result.windows.push(Window {
                         label,
+                        group: (!group_name.is_empty()).then(|| group_name.to_string()),
+                        period: period.map(Into::into),
                         left: (frac * 100.0).clamp(0.0, 100.0).round() as u8,
                         reset: reset_time(&bucket["reset_time"]),
                     });
@@ -710,6 +744,9 @@ mod tests {
         assert_eq!(data.windows[0].reset, Some(2000000000000));
         assert_eq!(data.windows[1].label, "Weekly");
         assert_eq!(data.windows[1].left, 59);
+        assert_eq!(data.windows[0].period.as_deref(), Some("5h"));
+        assert_eq!(data.windows[1].period.as_deref(), Some("weekly"));
+        assert!(data.windows.iter().all(|w| w.group.is_none()));
         assert_eq!(data.credits, Some(0.0));
         assert!(!serde_json::to_string(&data).unwrap().contains("private"));
     }
@@ -724,6 +761,18 @@ mod tests {
         assert_eq!(data.windows.len(), 1);
         assert_eq!(data.windows[0].left, 0);
         assert_eq!(data.windows[0].reset, Some(2000000000000));
+    }
+
+    #[test]
+    fn claude_says_which_models_a_limit_is_for() {
+        let data = parse(
+            "claude",
+            &json!({"seven_day":{"utilization":1},"seven_day_opus":{"utilization":2}}),
+        );
+        assert_eq!(data.windows[0].group, None);
+        assert_eq!(data.windows[1].group.as_deref(), Some("Opus"));
+        assert_eq!(data.windows[1].period.as_deref(), Some("weekly"));
+        assert_eq!(data.windows[1].label, "Weekly Opus");
     }
 
     #[test]
@@ -745,6 +794,8 @@ mod tests {
             "end":"2033-05-18T03:33:20Z"}}}),
         );
         assert_eq!(unknown.windows[0].label, "Plan limit");
+        assert_eq!(unknown.windows[0].period, None);
+        assert_eq!(billing.windows[0].period.as_deref(), Some("weekly"));
     }
 
     #[test]
@@ -810,6 +861,16 @@ mod tests {
         assert_eq!(data.windows[0].label, "Gemini Models 5-hour limit");
         assert_eq!(data.windows[0].left, 80);
         assert_eq!(data.windows[1].label, "Other Models Weekly");
+        assert_eq!(data.windows[0].group.as_deref(), Some("Gemini Models"));
+        assert_eq!(data.windows[0].period.as_deref(), Some("5h"));
+        let sent = serde_json::to_value(&data.windows[1]).unwrap();
+        assert_eq!(
+            sent,
+            json!({
+                "label": "Other Models Weekly", "group": "Other Models", "period": "weekly",
+                "left": 50, "reset": null
+            })
+        );
         assert_eq!(data.windows[1].left, 50);
     }
 
