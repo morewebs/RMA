@@ -11,6 +11,6 @@ export const rows = [
   row('sounds-cues', 'sounds', N_('Each sound'), N_('Hear each one, or play a file of your own instead.'), ['your own sounds', 'custom', 'change sound', 'approval', 'question', 'finished', 'failed', 'island', 'chime', 'wav', 'mp3']),
 ]
 
-export const blurbs = { sounds: N_('Which sounds play, how loud, and your own files in place of them.') }
+export const blurbs = { sounds: N_('How loud sounds are, and your own files in place of them.') }
 
 export const terms = { sounds: ['sound', 'audio', 'mute'] }

@@ -36,7 +36,7 @@ export default function Appearance({ extra = null }) {
           <div>
             <div className="pn-name">Density</div>
             <div className="pn-detail">
-              How close rows sit in lists and the sidebar. Chats keep their spacing.
+              How close rows sit in the sidebar, Board, Machines, Teams and lists. Chats keep their spacing.
             </div>
           </div>
           <Segmented

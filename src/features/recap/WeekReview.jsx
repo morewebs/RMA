@@ -42,7 +42,7 @@ function HistorySettings({ api, prefs, failed, onRetry, onChange, target }) {
     if (!target?.key || !prefs) return
     const row = box.current?.querySelector(`[data-stg="${CSS.escape(target.key)}"]`)
     row?.scrollIntoView({ block: 'nearest' })
-    row?.querySelector('button')?.focus({ preventScroll: true })
+    row?.querySelector(target.key === 'recap-history' ? '[role="switch"]' : 'button')?.focus({ preventScroll: true })
   }, [target, Boolean(prefs)])
 
   useEffect(() => {
@@ -73,18 +73,20 @@ function HistorySettings({ api, prefs, failed, onRetry, onChange, target }) {
           <div className="pn-name">Keep a weekly history</div>
           <div className="pn-detail">Counts and project folder names stay on this computer for 12 weeks. No prompts, commands or file contents.</div>
         </div>
-        <Toggle label="Keep a weekly history" checked={prefs?.enabled === true} disabled={!prefs} pending={pending}
-          onChange={() => run((client) => client.setEnabled(!prefs.enabled))} />
+        <div className="pn-actions">
+          <span data-stg="recap-clear">
+            <button type="button" className="pn-btn" disabled={!prefs || pending || cleared}
+              onClick={() => run((client) => client.clear(), { cleared: true, text: 'History cleared.' })}>
+              Clear history
+            </button>
+          </span>
+          <Toggle label="Keep a weekly history" checked={prefs?.enabled === true} disabled={!prefs} pending={pending}
+            onChange={() => run((client) => client.setEnabled(!prefs.enabled))} />
+        </div>
       </div>
       <div className="wr-foot">
         <span role="status">{said?.text ?? (prefs?.enabled === false ? 'New turns aren’t counted.' : '')}</span>
         {failed && <button type="button" className="pn-btn" onClick={onRetry}>Try again</button>}
-        <span data-stg="recap-clear">
-          <button type="button" className="pn-btn" disabled={!prefs || pending || cleared}
-            onClick={() => run((client) => client.clear(), { cleared: true, text: 'History cleared.' })}>
-            Clear history
-          </button>
-        </span>
       </div>
     </div>
   )

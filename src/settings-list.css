@@ -151,3 +151,8 @@
 .stg-panel .mm-list > .mm-empty {
   padding-inline: var(--space-4);
 }
+
+/* Apps: the switch over the manager. */
+.stg-section > .pn-list + .dv-apps--embedded {
+  margin-block-start: var(--space-5, 20px);
+}

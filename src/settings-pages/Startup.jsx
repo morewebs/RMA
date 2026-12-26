@@ -2,14 +2,11 @@ import { useEffect, useState } from 'react'
 import { errorCopy } from '../error-copy.js'
 import { hasTauri } from '../pick-folder.js'
 import { isMobile } from '../platform.js'
-import { Segmented } from '../settings-controls.jsx'
 import Toggle from '../Toggle.jsx'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
 import NewChatsStart from './NewChatsStart.jsx'
 import Page, { PageNote } from './Page.jsx'
 import { useEachVisit, usePageReport, usePrefs, useShell } from './shell.js'
-
-const START_VIEWS = [{ id: 'new', name: 'New chat' }, { id: 'last', name: 'Last view' }]
 
 // The time a fact was read, said plainly. A row the console cannot re-read on
 // focus says when it last looked rather than pretending to be live.
@@ -18,7 +15,7 @@ const checkedAt = (at) =>
 
 export default function Startup() {
   const { web } = useShell()
-  const { prefs, setPref, note, setNote } = usePrefs()
+  const { note, setNote } = usePrefs()
 
   // The Windows startup toggle: the shell's autostart plugin writes the Run
   // key. This one is read once on open and not re-read on focus - the row says
@@ -77,22 +74,10 @@ export default function Startup() {
       id="startup"
       title="Startup"
       lead={web || isMobile
-        ? 'Choose what opens when you return to RMA, and what new chats start with.'
-        : 'Choose what opens, what new chats start with, and whether RMA starts with this computer.'}
+        ? 'What a new chat starts with.'
+        : 'What a new chat starts with, and whether RMA starts with this computer. RMA reopens where you left off.'}
     >
       <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="startup-reopen">
-          <div>
-            <div className="pn-name">Start with</div>
-            <div className="pn-detail">What you see when RMA opens.</div>
-          </div>
-          <Segmented
-            label="Start with"
-            value={prefs.startup_view === 'last' ? 'last' : 'new'}
-            options={START_VIEWS}
-            onChange={(id) => setPref({ startup_view: id })}
-          />
-        </div>
         <NewChatsStart menus={menus} />
         {autoStart != null && (
           <div className="pn-row" data-stg="startup-launch">

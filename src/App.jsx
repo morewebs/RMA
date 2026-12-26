@@ -46,7 +46,7 @@ import MobileMachineScope, { MobileMachineBar, MobilePluginSettings } from './Mo
 import { connectionNotice } from './connection-notice.js'
 import { openStep, reconcileNav } from './nav.js'
 import { paneChatId } from './pane-header.js'
-import { hashWriteReady, loadPrefs } from './settings.js'
+import { hashWriteReady, loadPrefs, reopenedView } from './settings.js'
 import { archivedSessions } from './archive.js'
 import { searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-search.js'
 import { useSearchWorkspace } from './use-search-workspace.js'
@@ -100,6 +100,7 @@ import { onBesideRequest } from './team-placement.js'
 import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView, promotionMode } from './workspace-layout.js'
 import LeadWorkersModal from './LeadWorkersModal.jsx'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
+import { featureOn } from './features/built-in.js'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import IslandBridge from './features/island/Bridge.jsx'
@@ -1078,6 +1079,22 @@ function Shell() {
   const pluginHost = usePlugins()
   const setPluginNavigation = pluginHost?.setNavigation
   const pluginViewInfo = pluginHost?.viewInfo
+  // The place RMA reopened at gives way to New chat once it is known to be
+  // gone. A chat of RMA's own needs nothing here: bootSeed only opens one the
+  // session list holds.
+  const [reopened, setReopened] = useState(reopenedView)
+  const reopenedPlugin = isPluginView(reopened) ? pluginViewInfo?.(reopened) : null
+  const reopenedGone = isNativeChatId(reopened)
+    ? nativeCatalog.revision != null && !nativeIndex.byId.has(reopened)
+    : isPluginView(reopened)
+      ? shellConsole.plugins != null && (!reopenedPlugin?.plugin?.enabled || (reopenedPlugin.record != null && !reopenedPlugin.view))
+      : isFeatureView(reopened) && !featureOn(reopened)
+  useEffect(() => {
+    if (!reopenedGone) return
+    setReopened(null)
+    if (view === reopened) navigate('new', { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reopenedGone])
   // What the sidebar shows as current: a popup over the focused pane's view.
   const activePane = focused?.view ?? view
   const linkedActive = nativeIndex.byId.get(activePane)?.rma_session_id

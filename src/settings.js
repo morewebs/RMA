@@ -68,7 +68,6 @@ export function loadPrefs() {
     appearance: APPEARANCES.includes(raw.appearance) ? raw.appearance : 'dark',
     reduce_motion: reduce === true,
     density: DENSITIES.includes(raw.density) ? raw.density : 'comfortable',
-    startup_view: raw.startup_view === 'last' ? 'last' : 'new',
     privacy_mode: raw.privacy_mode === true,
     sidebar_search: raw.sidebar_search === 'inline' ? 'inline' : 'palette',
     sidebar_tools: sidebarShortcuts(raw.sidebar_tools, raw.sidebar_tools_version ?? 1),
@@ -140,24 +139,33 @@ export function applyPrivacyMode(doc, value) {
   else doc.documentElement.removeAttribute('data-privacy')
 }
 
-// Run once before first React paint: restores the persisted look and,
-// when the user asked to reopen their last view, seeds the hash the
-// router already knows how to validate. A garbage last-view is left
-// for loadViewState's known-set to fall back from - never a crash.
-export function restoreBootPrefs(doc, loc = window.location) {
+// The view this window was reopened at, or null. The shell gives it up for New
+// chat when it turns out to be gone; a link to the same place it keeps.
+let reopened = null
+export const reopenedView = () => reopened
+
+// Run once before first React paint: restores the persisted look and, with
+// `reopen` (the app's main window), seeds the hash with the view the person
+// left, which the router already knows how to validate. A garbage last-view is
+// left for loadViewState's known-set to fall back from - never a crash.
+export function restoreBootPrefs(doc, loc = window.location, { reopen = false } = {}) {
   const prefs = loadPrefs()
   applyAppearance(doc, prefs.appearance)
   applyReduceMotion(doc, prefs.reduce_motion)
   applyDensity(doc, prefs.density)
   applyPrivacyMode(doc, prefs.privacy_mode)
-  if (prefs.startup_view === 'last' && !loc.hash) {
+  reopened = null
+  if (reopen && !loc.hash) {
     let last = null
     try {
       last = localStorage.getItem('openremote-last-view')
     } catch {
       last = null
     }
-    if (last) loc.hash = `#${last}`
+    if (last) {
+      loc.hash = `#${last}`
+      reopened = last
+    }
   }
 }
 

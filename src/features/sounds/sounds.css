@@ -3,10 +3,6 @@
   padding-block: 6px;
 }
 
-[data-stg='sounds-cues'] {
-  margin-block-start: var(--space-6, 24px);
-}
-
 .snd-volume,
 .snd-actions {
   display: flex;

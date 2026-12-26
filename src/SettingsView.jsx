@@ -443,8 +443,8 @@ export default function SettingsView({
             {sectionIds.has('keyboard') && <Keyboard linked={flash} />}
 
             <Projects onAddProject={onAddProject} />
-            <Archived rows={archivedRows} onOpenChat={onOpenChat} />
             {sectionIds.has('native-history') && <OutsideChats history={nativeHistory} />}
+            <Archived rows={archivedRows} onOpenChat={onOpenChat} />
 
             <Apps target={selectedAppTarget} />
             <Agents />

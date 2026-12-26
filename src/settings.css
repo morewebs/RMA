@@ -622,6 +622,26 @@ html[data-density='compact'] .stg-fold-head {
   padding-block: 7px;
 }
 
+/* Board cards, Machines and the people in a team. */
+html[data-density='compact'] .bd-col-body {
+  gap: 5px;
+}
+
+html[data-density='compact'] .bd-card-main {
+  gap: 4px;
+  padding-block: 6px;
+}
+
+html[data-density='compact'] .machines-row {
+  min-height: 46px;
+  padding-block: 4px;
+}
+
+html[data-density='compact'] .teams-row {
+  min-height: 40px;
+  contain-intrinsic-size: auto 39px;
+}
+
 html[data-density='compact'] .am-rule {
   padding-top: 8px;
   padding-bottom: 8px;

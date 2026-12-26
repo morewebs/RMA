@@ -90,12 +90,13 @@ export default function Window() {
     }
   }
 
-  usePageReport('window', { absent: [!tray?.available && 'startup-tray', !above && 'startup-above'] })
+  // Nothing to set here, so no title over nothing.
+  const none = !tray?.available && !above
+  usePageReport('window', { absent: [none && 'window', !tray?.available && 'startup-tray', !above && 'startup-above'] })
 
   return (
-    <Page id="window" title="Window" lead="What closing the window does, and whether it stays in front.">
-      {/* No answer from the shell yet draws no empty card. */}
-      {(tray?.available || above) && (
+    <Page id="window" title="Window" lead="What closing the window does, and whether it stays in front." hidden={none}>
+      {!none && (
         <div className="pn-list pn-list--tight">
           {tray?.available && (
             <div className="pn-row" data-stg="startup-tray">

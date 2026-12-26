@@ -32,8 +32,8 @@ if (overlay) {
 
 // Before first paint: the persisted reduce-motion, density and privacy
 // mode, so the app never flashes animated, mis-spaced or readable on a
-// restart.
-restoreBootPrefs(document, window.location)
+// restart. The main window also comes back to where the person left it.
+restoreBootPrefs(document, window.location, { reopen: !overlay && !isPopoutChatWindow() })
 watchAppearance(document)
 openLinksOutside(document)
 // Sound cues may only start after a gesture.
