@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  ISSUE_LIMIT,
   classifyGithubError,
   collectLabels,
   createGithubClient,
@@ -8,6 +9,7 @@ import {
   formatFailingCheckPrompt,
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
+  githubNotice,
   normalizeCheck,
   normalizeIssue,
   normalizePr,
@@ -102,71 +104,78 @@ test('prompt formatters produce actionable prompts with zero em dashes and prese
   assert.doesNotMatch(reviewPrompt, /\u2014/)
 })
 
-test('createGithubClient surfaces gh-missing, unmounted, and live daemon responses cleanly', async () => {
-  const unmounted = createGithubClient({ api: null })
-  assert.equal((await unmounted.listIssues()).status, 'unmounted')
-  assert.equal((await unmounted.listPrs()).status, 'unmounted')
-
-  const missingGhApi = {
-    ready: true,
-    async call() {
-      throw new Error('gh CLI is not installed on PATH (ENOENT)')
-    },
-  }
-  const missingClient = createGithubClient({ api: missingGhApi })
-  assert.equal((await missingClient.listIssues()).status, 'gh-missing')
-  assert.equal(classifyGithubError(new Error('not logged into any github hosts')), 'gh-missing')
-
+const answering = (answer) => {
   const calls = []
-  const bodies = []
-  const liveApi = {
-    ready: true,
-    async call(method, path, body) {
-      calls.push(`${method} ${path}`)
-      if (body) bodies.push(body)
-      if (path.startsWith('/github/issues')) {
-        return { available: true, issues: [{ number: 5, title: 'Live issue', state: 'open' }] }
-      }
-      if (path.startsWith('/github/prs/5/checks')) {
-        return { available: true, checks: [{ name: 'ci', conclusion: 'failure' }] }
-      }
-      if (path.startsWith('/github/prs/5/comments')) {
-        return { available: true, comments: [{ author: 'bob', path: 'a.js', line: 10, body: 'Rename var' }] }
-      }
-      if (method === 'POST' && path === '/github/prs/5/fix-prompt') {
-        return { prompt: 'Daemon fix prompt for PR #5' }
-      }
-      return {
-        available: true,
-        prs: [{ number: 5, title: 'Live PR', state: 'open', head_ref: 'feat/sync', base_ref: 'main' }],
-      }
-    },
+  return {
+    calls,
+    client: createGithubClient({ api: { ready: true, async call(method, path, body) {
+      calls.push([method, path, body])
+      return answer(method, path, body)
+    } } }),
   }
-  const live = createGithubClient({ api: liveApi })
-  const issuesRes = await live.listIssues({ repo: 'org/repo' })
-  assert.equal(issuesRes.status, 'ready')
-  assert.equal(issuesRes.items[0].key, '#5')
+}
+const refusing = (status, message, body = null) => answering(() => {
+  throw Object.assign(new Error(message), { status, body })
+}).client
 
-  const prsRes = await live.listPrs({ repo: 'org/repo' })
-  assert.equal(prsRes.status, 'ready')
-  assert.equal(prsRes.items[0].branch, 'feat/sync')
-  assert.equal(prsRes.items[0].baseBranch, 'main')
-  const checksRes = await live.getPrChecks(5)
-  assert.equal(checksRes.checks[0].status, 'failing')
-  const commentsRes = await live.getPrComments(5)
-  assert.equal(commentsRes.comments[0].line, 10)
-  const prompt = await live.getPrFixPrompt(prsRes.items[0], { kind: 'checks' })
-  assert.equal(prompt, 'Daemon fix prompt for PR #5')
-  assert.ok(calls.includes('GET /github/issues?repo=org%2Frepo'))
-  assert.ok(calls.includes('POST /github/prs/5/fix-prompt'))
-  assert.equal(bodies[0].kind, 'failing_checks')
-
-  // `available: false` (daemon github.rs response) maps to `gh-missing`.
-  const unavailable = createGithubClient({
-    api: { ready: true, async call() { return { available: false, error: 'gh missing' } } },
+test('every read names the project folder, the state and the limit', async () => {
+  const { calls, client } = answering((method, path) => {
+    if (path.startsWith('/github/issues')) return { issues: [{ number: 5, title: 'Live issue', state: 'open' }] }
+    if (path.includes('/checks')) return { checks: [{ name: 'ci', conclusion: 'failure' }] }
+    if (path.includes('/comments')) return { comments: [{ author: 'bob', path: 'a.js', line: 10, body: 'Rename var' }] }
+    if (method === 'POST') return { prompt: 'Fix prompt with logs' }
+    return { prs: [{ number: 5, title: 'Live PR', state: 'open', head_ref: 'feat/sync', base_ref: 'main' }] }
   })
-  assert.equal((await unavailable.listIssues()).status, 'gh-missing')
-  assert.equal((await unavailable.listPrs()).status, 'gh-missing')
+  const cwd = 'C:\\work\\calendar app'
+  assert.equal((await client.listIssues({ cwd, state: 'all' })).items[0].key, '#5')
+  const pr = (await client.listPrs({ cwd, state: 'closed' })).items[0]
+  assert.equal(pr.branch, 'feat/sync')
+  assert.equal((await client.getPrChecks(5, { cwd })).items[0].status, 'failing')
+  assert.equal((await client.getPrComments(5, { cwd })).items[0].line, 10)
+  assert.equal(await client.getChecksPrompt(pr, { cwd }), 'Fix prompt with logs')
+
+  const query = (at) => new URLSearchParams(calls[at][1].split('?')[1])
+  for (const at of [0, 1, 2, 3]) assert.equal(query(at).get('cwd'), cwd)
+  assert.equal(query(0).get('state'), 'all', 'All asks for closed issues too')
+  assert.equal(query(1).get('state'), 'closed')
+  assert.equal(query(0).get('limit'), String(ISSUE_LIMIT))
+  assert.deepEqual(calls[4][2], { cwd, kind: 'failing_checks', include_logs: true, pr_title: 'Live PR' })
+})
+
+test('each reason for having no list is told apart', async () => {
+  const cwd = '/work/calendar'
+  const reasons = [
+    [503, 'GitHub CLI (gh) was not found', { available: false }, 'not-installed'],
+    [502, 'gh failed: To get started with GitHub CLI, please run:  gh auth login', null, 'signed-out'],
+    [502, 'gh failed: HTTP 401: Bad credentials (https://api.github.com/graphql)', null, 'signed-out'],
+    [502, 'gh failed: not a git repository (or any of the parent directories): .git', null, 'not-github'],
+    [502, 'gh failed: no git remotes found', null, 'not-github'],
+    [502, 'gh failed: none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`', null, 'not-github'],
+    [502, "gh failed: the 'org/repo' repository has disabled issues", null, 'issues-off'],
+    [400, 'cwd must point to an existing directory', null, 'no-folder'],
+    [502, "gh failed: Could not resolve to a Repository with the name 'org/repo'.", null, 'no-access'],
+    [502, 'gh failed: HTTP 404: Not Found', null, 'no-access'],
+    [404, 'HTTP 404', null, 'unsupported'],
+    [502, 'gh failed: HTTP 500', null, 'error'],
+  ]
+  for (const [status, message, body, kind] of reasons) {
+    const res = await refusing(status, message, body).listIssues({ cwd })
+    assert.equal(res.status, kind, message)
+    assert.deepEqual(res.items, [])
+    const notice = githubNotice(kind, { project: 'calendar', folder: cwd, detail: 'It said no.' })
+    assert.ok(notice.title && notice.text, kind)
+    assert.ok(notice.steps.length || notice.link, `${kind} has a next step`)
+    assert.doesNotMatch(JSON.stringify(notice), /\u2014/)
+  }
+  assert.equal((await createGithubClient({ api: null }).listPrs({ cwd })).status, 'offline')
+  assert.equal(classifyGithubError(null), 'error')
+})
+
+test('a pull request without checks has none, and a missing log does not stop the chat', async () => {
+  const none = await refusing(502, "gh failed: no checks reported on the 'main' branch").getPrChecks(5, { cwd: '/a' })
+  assert.deepEqual(none, { status: 'ready', items: [] })
+  const pr = normalizePr({ number: 5, title: 'Live PR', checks: [{ name: 'ci', conclusion: 'failure' }] })
+  assert.match(await refusing(504, 'timed out').getChecksPrompt(pr, { cwd: '/a' }), /ci \[failure\]/)
 })
 
 test('safeExternalUrl and normalizers reject javascript:, data:, file:, and malformed URLs', () => {

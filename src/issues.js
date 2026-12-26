@@ -2,7 +2,6 @@
 // `/github/*` client adapter with graceful `gh` missing / unmounted handling.
 
 import { carryAppDraft } from './app-selection.js'
-import { consoleError } from './error-copy.js'
 
 export const ISSUE_TABS = [
   { id: 'issues', label: 'Issues' },
@@ -297,153 +296,129 @@ export function formatReviewCommentsPrompt(pr, comments = null) {
   return lines.join('\n')
 }
 
+// gh asks for this many at most, so a longer list says it was cut.
+export const ISSUE_LIMIT = 100
+
+/**
+ * Why GitHub could not be read, from the daemon's answer. The status decides
+ * where it can; the rest are gh's own words. Order matters: gh ends its "not a
+ * GitHub remote" line with a hint to run `gh auth login`.
+ */
 export function classifyGithubError(err) {
   const status = err?.status ?? err?.code
-  if (status === 404 || status === 405 || status === 501) return 'unmounted'
-  const msg = String(err?.message ?? err?.body ?? '').toLowerCase()
-  if (
-    msg.includes('gh not found') ||
-    msg.includes('gh cli') ||
-    msg.includes('gh is not installed') ||
-    msg.includes('not installed') ||
-    msg.includes('enoent') ||
-    msg.includes('gh auth') ||
-    msg.includes('not authenticated') ||
-    msg.includes('not logged into any github')
-  ) {
-    return 'gh-missing'
-  }
-  if (msg.includes('404') || msg.includes('not implemented') || msg.includes('route not found')) {
-    return 'unmounted'
-  }
+  const msg = String(err?.message ?? '').toLowerCase()
+  const says = (...words) => words.some((word) => msg.includes(word))
+  if (err?.body?.available === false || says('gh not found', 'gh cli is not installed', 'gh is not installed', 'not installed', 'enoent')) return 'not-installed'
+  if (status === 404 || status === 405 || status === 501) return 'unsupported'
+  if (says('not a git repository', 'no git remotes', 'none of the git remotes')) return 'not-github'
+  if (says('has disabled issues')) return 'issues-off'
+  if (says('must point to an existing directory')) return 'no-folder'
+  if (says('gh auth login', 'gh auth', 'not logged in', 'not authenticated', 'bad credentials', 'http 401', 'authentication token')) return 'signed-out'
+  if (says('could not resolve to a repository', 'http 404', 'http 403')) return 'no-access'
   return 'error'
+}
+
+/**
+ * What the page says when it has no list, and the next step. `steps` are the
+ * buttons: check again, another project, or the pull requests.
+ */
+export function githubNotice(kind, { project, folder = '', machine = 'this computer', detail = '' }) {
+  switch (kind) {
+    case 'not-installed': return {
+      title: `GitHub CLI is not installed on ${machine}`,
+      text: 'RMA reads GitHub through it. Install it, sign in with gh auth login, then check again.',
+      link: { label: 'Get GitHub CLI', url: 'https://cli.github.com' }, steps: ['check'],
+    }
+    case 'signed-out': return {
+      title: `Not signed in to GitHub on ${machine}`,
+      text: 'Run this in a terminal there, then check again.', command: 'gh auth login', steps: ['check'],
+    }
+    case 'not-github': return {
+      title: `${project} is not a GitHub project`,
+      text: 'Its folder has no GitHub remote.', steps: ['choose', 'check'],
+    }
+    case 'issues-off': return {
+      title: `Issues are turned off for ${project}`,
+      text: 'The repository still has its pull requests.', steps: ['prs', 'choose'],
+    }
+    case 'no-folder': return {
+      title: `The folder for ${project} is missing`,
+      text: `${folder} is not on ${machine}.`, steps: ['choose', 'check'],
+    }
+    case 'no-access': return {
+      title: `GitHub did not open the repository for ${project}`,
+      text: `The GitHub account signed in on ${machine} may not have access to it.`, steps: ['check', 'choose'],
+    }
+    case 'unsupported': return {
+      title: `RMA on ${machine} cannot read GitHub yet`,
+      text: 'Update RMA there, then check again.', steps: ['check', 'choose'],
+    }
+    case 'offline': return {
+      title: 'RMA is not connected',
+      text: 'The list loads when it is connected again.', steps: [],
+    }
+    default: return {
+      title: 'Could not load from GitHub', text: detail, steps: ['check', 'choose'],
+    }
+  }
 }
 
 function buildQuery(params) {
   const sp = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
-    if (v != null && String(v).trim() !== '' && v !== 'all') {
-      sp.set(k, String(v).trim())
-    }
+    if (v != null && String(v).trim() !== '') sp.set(k, String(v).trim())
   }
   const str = sp.toString()
   return str ? `?${str}` : ''
 }
 
 /**
- * Daemon `/github/*` adapter:
- * - `GET /github/issues`
- * - `GET /github/prs`
- * - `GET /github/prs/{number}/checks`
- * - `GET /github/prs/{number}/comments`
- * - `POST /github/prs/{number}/fix-prompt`
+ * Daemon `/github/*` adapter. `cwd` is the project's folder on the machine the
+ * api points at: gh finds the repository from it. A read never throws: it
+ * answers `ready` with items, or the reason from `classifyGithubError`.
  */
 export function createGithubClient({ api = null } = {}) {
   const canCall = () => Boolean(api?.ready && typeof api.call === 'function')
-  const isGhUnavailable = (res) => res?.available === false || res?.gh_available === false
+  async function read(path, field, normalize) {
+    if (!canCall()) return { status: 'offline', items: [] }
+    try {
+      const res = await api.call('GET', path)
+      if (res?.available === false) return { status: 'not-installed', items: [] }
+      const rows = Array.isArray(res?.[field]) ? res[field] : []
+      return { status: 'ready', items: rows.map(normalize).filter(Boolean) }
+    } catch (error) {
+      return { status: classifyGithubError(error), items: [], error }
+    }
+  }
+  const pr = (number) => `/github/prs/${encodeURIComponent(number)}`
 
   return {
-    async listIssues({ repo = null, state = 'all' } = {}) {
-      if (!canCall()) return { status: 'unmounted', items: [] }
-      try {
-        const qs = buildQuery({ repo, state })
-        const res = await api.call('GET', `/github/issues${qs}`)
-        if (isGhUnavailable(res)) return { status: 'gh-missing', items: [] }
-        const rows = Array.isArray(res?.issues) ? res.issues : Array.isArray(res) ? res : []
-        return { status: 'ready', items: rows.map(normalizeIssue).filter(Boolean) }
-      } catch (err) {
-        const kind = classifyGithubError(err)
-        if (kind === 'gh-missing' || kind === 'unmounted') return { status: kind, items: [] }
-        throw err
-      }
-    },
+    listIssues: ({ cwd, state = 'open' }) =>
+      read(`/github/issues${buildQuery({ cwd, state, limit: ISSUE_LIMIT })}`, 'issues', normalizeIssue),
+    listPrs: ({ cwd, state = 'open' }) =>
+      read(`/github/prs${buildQuery({ cwd, state, limit: ISSUE_LIMIT })}`, 'prs', normalizePr),
 
-    async listPrs({ repo = null, state = 'all' } = {}) {
-      if (!canCall()) return { status: 'unmounted', items: [] }
-      try {
-        const qs = buildQuery({ repo, state })
-        const res = await api.call('GET', `/github/prs${qs}`)
-        if (isGhUnavailable(res)) return { status: 'gh-missing', items: [] }
-        const rows = Array.isArray(res?.prs)
-          ? res.prs
-          : Array.isArray(res?.pull_requests)
-            ? res.pull_requests
-            : Array.isArray(res)
-              ? res
-              : []
-        return { status: 'ready', items: rows.map(normalizePr).filter(Boolean) }
-      } catch (err) {
-        const kind = classifyGithubError(err)
-        if (kind === 'gh-missing' || kind === 'unmounted') return { status: kind, items: [] }
-        throw err
-      }
+    async getPrChecks(number, { cwd }) {
+      const res = await read(`${pr(number)}/checks${buildQuery({ cwd, logs: false })}`, 'checks', normalizeCheck)
+      // gh fails on a pull request whose branch runs no checks.
+      if (/no checks reported/i.test(res.error?.message ?? '')) return { status: 'ready', items: [] }
+      return res
     },
+    getPrComments: (number, { cwd }) =>
+      read(`${pr(number)}/comments${buildQuery({ cwd })}`, 'comments', normalizeReviewComment),
 
-    async getPrChecks(number, { repo = null } = {}) {
-      if (!number) throw consoleError('A pull request number is required to load checks.')
-      if (!canCall()) return { status: 'unmounted', checks: [] }
+    /** The prompt that fixes a pull request's failing checks, with their logs. */
+    async getChecksPrompt(row, { cwd }) {
       try {
-        const qs = buildQuery({ repo })
-        const res = await api.call('GET', `/github/prs/${encodeURIComponent(number)}/checks${qs}`)
-        if (isGhUnavailable(res)) return { status: 'gh-missing', checks: [] }
-        const rows = Array.isArray(res?.checks) ? res.checks : Array.isArray(res) ? res : []
-        return {
-          status: 'ready',
-          checks: rows.map((c, idx) => normalizeCheck(c, idx)).filter(Boolean),
-        }
-      } catch (err) {
-        const kind = classifyGithubError(err)
-        if (kind === 'gh-missing' || kind === 'unmounted') return { status: kind, checks: [] }
-        throw err
+        const res = await api.call('POST', `${pr(row.number)}/fix-prompt`, {
+          cwd, kind: 'failing_checks', include_logs: true, pr_title: row.title,
+        })
+        const prompt = cleanString(res?.prompt)
+        if (prompt) return prompt
+      } catch {
+        /* The checks themselves are known, so the chat starts without logs. */
       }
-    },
-
-    async getPrComments(number, { repo = null } = {}) {
-      if (!number) throw consoleError('A pull request number is required to load review comments.')
-      if (!canCall()) return { status: 'unmounted', comments: [] }
-      try {
-        const qs = buildQuery({ repo })
-        const res = await api.call('GET', `/github/prs/${encodeURIComponent(number)}/comments${qs}`)
-        if (isGhUnavailable(res)) return { status: 'gh-missing', comments: [] }
-        const rows = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : []
-        return {
-          status: 'ready',
-          comments: rows.map((c, idx) => normalizeReviewComment(c, idx)).filter(Boolean),
-        }
-      } catch (err) {
-        const kind = classifyGithubError(err)
-        if (kind === 'gh-missing' || kind === 'unmounted') return { status: kind, comments: [] }
-        throw err
-      }
-    },
-
-    async getPrFixPrompt(pr, { repo = null, kind = 'checks' } = {}) {
-      if (!pr) throw consoleError('Select a pull request before building a prompt.')
-      if (canCall() && pr.number != null) {
-        try {
-          const daemonKind =
-            kind === 'comments' || kind === 'review_comments'
-              ? 'review_comments'
-              : kind === 'both'
-                ? 'both'
-                : 'failing_checks'
-          const body = {
-            kind: daemonKind,
-            include_logs: true,
-            ...(repo ? { repo } : {}),
-            ...(pr.title ? { pr_title: pr.title } : {}),
-          }
-          const res = await api.call('POST', `/github/prs/${encodeURIComponent(pr.number)}/fix-prompt`, body)
-          const prompt = cleanString(res?.prompt)
-          if (prompt) return prompt
-        } catch (err) {
-          const classified = classifyGithubError(err)
-          if (classified === 'error') throw err
-        }
-      }
-      return kind === 'comments' || kind === 'review_comments'
-        ? formatReviewCommentsPrompt(pr)
-        : formatFailingCheckPrompt(pr)
+      return formatFailingCheckPrompt(row)
     },
   }
 }

@@ -228,6 +228,58 @@
   position: relative;
 }
 
+/* Which project the page is about, under its title. */
+.op-project {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 10px;
+}
+
+.op-project-btn {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.op-project-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-project-machine {
+  color: var(--text-3);
+}
+
+/* Why there is no list, and the next step. */
+.op-reason {
+  align-items: flex-start;
+}
+
+.op-reason > div:first-child {
+  flex: 1 1 300px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.op-reason h2 {
+  margin: 0 0 4px;
+  font: 600 var(--type-ui) var(--font-sans);
+  color: var(--text-1);
+}
+
+.op-reason code {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 8px;
+  border-radius: var(--radius-compact);
+  background: var(--surface-control);
+  color: var(--text-1);
+  user-select: all;
+}
+
+.op-reason a {
+  text-decoration: none;
+}
+
 /* Buttons */
 .op-btn-row {
   display: inline-flex;

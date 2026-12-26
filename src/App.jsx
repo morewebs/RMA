@@ -1196,7 +1196,7 @@ function Shell() {
   // Seed a new chat draft from IssuesView or a feature without losing unsaved text.
   const launchPromptInNewChat = (
     prompt,
-    { harnessId = null, model = null } = {},
+    { harnessId = null, model = null, project = null } = {},
   ) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
@@ -1210,7 +1210,11 @@ function Shell() {
         ? harnessId
         : (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
       : null
-    if (allowedApp || (isMobile && activeMobileMachine)) {
+    if (project) {
+      // An issue's chat runs in its project's folder, on the machine that has it.
+      setSetupSeed(null)
+      setPresetProject({ id: project.id, target: project.machine, nonce: Date.now(), leafId })
+    } else if (allowedApp || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
         nonce: Date.now(),
@@ -1671,8 +1675,11 @@ function Shell() {
       (() => {
         const issuesView = (
           <IssuesView
-            onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
-            onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
+            key={isMobile ? activeMobileMachine : mode}
+            machine={isMobile ? activeMobileMachine : null}
+            everyMachine={!isMobile && mode === 'cloud'}
+            onStartChat={launchPromptInNewChat}
+            onAddProject={addProject}
           />
         )
         return isMobile ? (

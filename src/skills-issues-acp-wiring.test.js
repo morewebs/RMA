@@ -9,6 +9,8 @@ const OWNED_FILES = [
   'issues.js',
   'IssuesView.jsx',
   'issues.test.js',
+  'issues-project.js',
+  'issues-project.test.js',
   'acp-manager.js',
   'AcpManagerSection.jsx',
   'QuotaBar.jsx',
@@ -63,8 +65,9 @@ test('views follow console error-copy, Toggle, PickerMenu, row-confirm, and Stri
   assert.match(issuesView, /aria-haspopup="listbox"/)
   assert.match(issuesView, /import \{ errorCopy \} from '\.\/error-copy\.js'/)
   assert.match(issuesView, /Start chat from issue/)
-  assert.match(issuesView, /Send failing check to chat/)
-  assert.match(issuesView, /Send review comments to chat/)
+  assert.match(issuesView, /Start a chat to fix the failing checks/)
+  assert.match(issuesView, /Start a chat to address the review comments/)
+  assert.doesNotMatch(issuesView, /for this repository|Sent /, 'the page names its project and claims nothing it did not do')
 
   const acpView = read('AcpManagerSection.jsx')
   assert.match(acpView, /import \{ HarnessMark \} from '\.\/brand-marks\.jsx'/)

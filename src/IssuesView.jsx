@@ -1,8 +1,8 @@
-// GitHub & Linear Issues / PR CI Checks panel: clean underline tabs, title-first
-// divided rows, quiet inline metadata, and 1-click chat handoff actions.
+// One project's issues and pull requests. The page names its project, keeps
+// the last one, and starts chats in that project's folder.
 
 import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowSquareOut,
   ArrowsClockwise,
@@ -11,10 +11,10 @@ import {
   ChatCircleText,
   CheckCircle,
   Clock,
+  FolderSimple,
   MagnifyingGlass,
   PaperPlaneTilt,
   Tag,
-  Terminal,
   WarningCircle,
   X,
   XCircle,
@@ -26,42 +26,80 @@ import {
   ISSUE_STATES,
   ISSUE_TABS,
   collectLabels,
+  ISSUE_LIMIT,
   createGithubClient,
   filterIssues,
-  formatFailingCheckPrompt,
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
-  normalizeIssue,
-  normalizePr,
+  githubNotice,
   safeExternalUrl,
   summarizeChecks,
 } from './issues.js'
+import { defaultIssueProject, issueProjects, readIssueProject, rememberIssueProject } from './issues-project.js'
+import { machinePickerItems } from './cloud.js'
 import { useConsole } from './state/console.jsx'
 import './overhaul-panels.css'
 import MotionFold from './MotionFold.jsx'
 
-async function deliverPrompt(prompt, handler, meta) {
-  if (typeof handler === 'function') {
-    await handler(prompt, meta)
-    return 'sent'
+const NO_LIST = { status: 'loading', items: [] }
+
+/** The projects of the account's other machines that are online, for Cloud. */
+function useMachineProjects(on) {
+  const { apiFor, devices, thisDevice } = useConsole()
+  const machines = useMemo(
+    () => (on ? machinePickerItems(devices, thisDevice, { phone: true }) : []),
+    [on, devices, thisDevice],
+  )
+  const online = machines.filter((machine) => machine.online)
+  const ids = online.map((machine) => machine.id).join('\n')
+  const [read, setRead] = useState({})
+  useEffect(() => {
+    let stopped = false
+    for (const id of ids ? ids.split('\n') : []) {
+      apiFor(id).projects().then(
+        (rows) => { if (!stopped) setRead((all) => ({ ...all, [id]: rows ?? [] })) },
+        () => { if (!stopped) setRead((all) => ({ ...all, [id]: all[id] ?? null })) },
+      )
+    }
+    return () => { stopped = true }
+  }, [apiFor, ids])
+  return {
+    sources: online.map(({ id, name }) => ({ machine: id, name, projects: read[id] ?? [] })),
+    answered: online.every(({ id }) => id in read),
+    away: machines.filter((machine) => !machine.online || read[machine.id] === null).map(({ name }) => name),
   }
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(prompt)
-    return 'copied'
-  }
-  return 'ready'
 }
 
+/**
+ * `machine` is the one machine a phone or web page shows, null for this
+ * computer; `everyMachine` adds the account's other machines (Cloud).
+ */
 export default function IssuesView({
-  repo = null,
-  initialIssues = null,
-  initialPrs = null,
-  onStartChatFromIssue = null,
-  onSendToChat = null,
+  machine = null,
+  everyMachine = false,
+  onStartChat,
+  onAddProject = null,
 }) {
-  const consoleState = useConsole()
-  const api = consoleState?.api ?? null
-  const client = useMemo(() => createGithubClient({ api }), [api])
+  const { api, apiFor, connection, devices, projects, projectsAnswered, sessions, thisDevice } = useConsole()
+  const others = useMachineProjects(everyMachine)
+  const choices = useMemo(() => {
+    const name = machine ? (devices ?? []).find((device) => device.id === machine)?.name ?? 'that machine' : 'this computer'
+    return issueProjects([{ machine, name, projects }, ...others.sources])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machine, devices, projects, JSON.stringify(others.sources)])
+  const scope = everyMachine ? 'all' : machine ?? 'here'
+  const [picked, setPicked] = useState(() => readIssueProject(globalThis.localStorage, scope))
+  const answered = projectsAnswered && others.answered
+  // A remembered project on a machine that has not answered is waited for.
+  const project = choices.find((choice) => choice.key === picked)
+    ?? (answered ? defaultIssueProject(choices, sessions, thisDevice) : null)
+  const [projectMenu, setProjectMenu] = useState(null)
+  const projectBtnRef = useRef(null)
+  const noticeId = useId()
+  const cwd = project?.folder ?? null
+  const projectApi = project && project.machine !== machine ? apiFor(project.machine) : api
+  const client = useMemo(() => createGithubClient({ api: projectApi }), [api, project?.machine])
+  const online = connection?.state === 'connected'
 
   const [tab, setTab] = useState('issues')
   const [stateFilter, setStateFilter] = useState('open')
@@ -71,51 +109,54 @@ export default function IssuesView({
   const [labelMenuOpen, setLabelMenuOpen] = useState(false)
   const labelBtnRef = useRef(null)
 
-  const [issues, setIssues] = useState(() =>
-    Array.isArray(initialIssues) ? initialIssues.map(normalizeIssue).filter(Boolean) : [],
-  )
-  const [prs, setPrs] = useState(() =>
-    Array.isArray(initialPrs) ? initialPrs.map(normalizePr).filter(Boolean) : [],
-  )
-  const [status, setStatus] = useState(initialIssues || initialPrs ? 'ready' : 'idle')
+  // Both lists for one project and state. An answer for a project the page
+  // has left is dropped, never shown under the new name.
+  const wanted = project ? `${project.key}\n${stateFilter}` : null
+  const [lists, setLists] = useState({ of: null, issues: NO_LIST, prs: NO_LIST })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [feedback, setFeedback] = useState(null)
   const [expandedPrId, setExpandedPrId] = useState(null)
   const [prLoadingId, setPrLoadingId] = useState(null)
+  // What a pull request's button found: nothing to fix, nothing to answer.
+  const [rowNote, setRowNote] = useState(null)
+  const run = useRef(0)
 
   const refresh = useCallback(async () => {
+    const mine = ++run.current
+    if (!wanted || !online) return setLoading(false)
     setLoading(true)
     setError(null)
-    try {
-      const [issueRes, prRes] = await Promise.all([
-        client.listIssues({ repo, state: 'all' }),
-        client.listPrs({ repo, state: 'all' }),
-      ])
-      if (issueRes.status === 'ready') setIssues(issueRes.items)
-      if (prRes.status === 'ready') setPrs(prRes.items)
-      if (issueRes.status === 'gh-missing' || prRes.status === 'gh-missing') {
-        setStatus('gh-missing')
-      } else if (issueRes.status === 'unmounted' && prRes.status === 'unmounted') {
-        setStatus('unmounted')
-      } else {
-        setStatus('ready')
-      }
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setLoading(false)
-    }
-  }, [client, repo])
-
+    setRowNote(null)
+    const [issues, prs] = await Promise.all([
+      client.listIssues({ cwd, state: stateFilter }),
+      client.listPrs({ cwd, state: stateFilter }),
+    ])
+    if (run.current !== mine) return
+    setLists({ of: wanted, issues, prs })
+    setLoading(false)
+  }, [client, cwd, stateFilter, wanted, online])
   useEffect(() => {
-    if (initialIssues || initialPrs) return
-    refresh()
-  }, [initialIssues, initialPrs, refresh])
+    void refresh()
+    return () => { run.current += 1 }
+  }, [refresh])
 
-  const activeItems = tab === 'issues' ? issues : prs
+  const shown = lists.of === wanted ? lists : { issues: NO_LIST, prs: NO_LIST }
+  const { issues: { items: issues }, prs: { items: prs } } = shown
+  const list = shown[tab]
+  const activeItems = list.items
   const allLabels = useMemo(() => collectLabels(activeItems), [activeItems])
   const hasLinear = useMemo(() => issues.some((item) => item.source === 'linear'), [issues])
+
+  const chooseProject = (key) => {
+    setProjectMenu(false)
+    projectBtnRef.current?.focus()
+    setPicked(key)
+    rememberIssueProject(globalThis.localStorage, scope, key)
+    setLabelFilter('all')
+    setSourceFilter('all')
+    setQuery('')
+    setExpandedPrId(null)
+  }
 
   const labelPickerItems = useMemo(
     () => [
@@ -136,118 +177,161 @@ export default function IssuesView({
     [activeItems, stateFilter, labelFilter, sourceFilter, query, tab],
   )
 
-  const handleTogglePr = useCallback(
-    async (pr) => {
-      if (expandedPrId === pr.id) {
-        setExpandedPrId(null)
-        return
-      }
-      setExpandedPrId(pr.id)
-      if (!pr.number || (pr.checks.length > 0 && pr.comments.length > 0)) return
-      setPrLoadingId(pr.id)
-      setError(null)
-      try {
-        const [checksRes, commentsRes] = await Promise.all([
-          client.getPrChecks(pr.number, { repo }),
-          client.getPrComments(pr.number, { repo }),
-        ])
-        if (checksRes.status === 'ready' || commentsRes.status === 'ready') {
-          setPrs((prev) =>
-            prev.map((item) => {
-              if (item.id !== pr.id) return item
-              const nextChecks = checksRes.status === 'ready' ? checksRes.checks : item.checks
-              const nextComments =
-                commentsRes.status === 'ready' ? commentsRes.comments : item.comments
-              return {
-                ...item,
-                checks: nextChecks,
-                comments: nextComments,
-                checksSummary: summarizeChecks(nextChecks),
-              }
-            }),
-          )
-        }
-      } catch (err) {
-        setError(errorCopy(err))
-      } finally {
-        setPrLoadingId(null)
-      }
-    },
-    [client, expandedPrId, repo],
-  )
+  // Checks and comments are read once per list, by the fold or by a button.
+  const readPr = async (pr, part) => {
+    if (pr[`${part}Read`]) return pr[part]
+    const res = part === 'checks'
+      ? await client.getPrChecks(pr.number, { cwd })
+      : await client.getPrComments(pr.number, { cwd })
+    if (res.status !== 'ready') throw res.error ?? new Error('GitHub gave no answer')
+    setLists((all) => all.of !== wanted ? all : {
+      ...all,
+      prs: {
+        ...all.prs,
+        items: all.prs.items.map((item) => item.id !== pr.id ? item : {
+          ...item,
+          [part]: res.items,
+          [`${part}Read`]: true,
+          ...(part === 'checks' ? { checksSummary: summarizeChecks(res.items) } : {}),
+        }),
+      },
+    })
+    return res.items
+  }
 
-  const handleStartFromIssue = useCallback(
-    async (issue) => {
-      setError(null)
-      try {
-        const prompt = formatIssueChatPrompt(issue)
-        const outcome = await deliverPrompt(
-          prompt,
-          onStartChatFromIssue
-            ? (text) => onStartChatFromIssue({ prompt: text, issue })
-            : onSendToChat,
-          { kind: 'issue', issue },
-        )
-        setFeedback(
-          outcome === 'sent'
-            ? `Started draft from ${issue.key}.`
-            : `Copied prompt for ${issue.key}.`,
-        )
-      } catch (err) {
-        setError(errorCopy(err))
-      }
-    },
-    [onSendToChat, onStartChatFromIssue],
-  )
+  const handleTogglePr = async (pr) => {
+    if (expandedPrId === pr.id) return setExpandedPrId(null)
+    setExpandedPrId(pr.id)
+    if (!pr.number) return
+    setPrLoadingId(pr.id)
+    setError(null)
+    try {
+      await Promise.all([readPr(pr, 'checks'), readPr(pr, 'comments')])
+    } catch (err) {
+      setError(errorCopy(err))
+    } finally {
+      setPrLoadingId((id) => (id === pr.id ? null : id))
+    }
+  }
 
-  const handleSendPrContext = useCallback(
-    async (pr, kind) => {
-      setError(null)
-      try {
-        const prompt =
-          kind === 'comments'
-            ? pr.comments.length > 0
-              ? formatReviewCommentsPrompt(pr)
-              : await client.getPrFixPrompt(pr, { repo, kind: 'comments' })
-            : pr.checks.some((c) => c.status === 'failing')
-              ? formatFailingCheckPrompt(pr)
-              : await client.getPrFixPrompt(pr, { repo, kind: 'checks' })
-        const outcome = await deliverPrompt(prompt, onSendToChat, { kind, pr })
-        const subject = kind === 'comments' ? 'review comments' : 'failing check details'
-        setFeedback(
-          outcome === 'sent'
-            ? `Sent ${subject} from ${pr.key} to chat.`
-            : `Copied ${subject} from ${pr.key}.`,
-        )
-      } catch (err) {
-        setError(errorCopy(err))
+  const startChat = (prompt) =>
+    onStartChat(prompt, { project: { id: project.id, folder: project.folder, machine: project.machine } })
+
+  // The two pull request buttons read first: a chat about nothing is not started.
+  const startFromPr = async (pr, part) => {
+    const asked = run.current
+    setError(null)
+    setRowNote({ id: pr.id, part, busy: true })
+    try {
+      const found = await readPr(pr, part)
+      const work = part === 'checks' ? found.filter((check) => check.status === 'failing') : found
+      const row = { ...pr, [part]: found }
+      const prompt = !work.length ? null
+        : part === 'checks' ? await client.getChecksPrompt(row, { cwd }) : formatReviewCommentsPrompt(row)
+      if (run.current !== asked) return
+      if (prompt) {
+        setRowNote(null)
+        return startChat(prompt)
       }
-    },
-    [client, onSendToChat, repo],
-  )
+      setRowNote({ id: pr.id, part, text: part === 'checks' ? 'No failing checks' : 'No review comments' })
+    } catch (err) {
+      if (run.current !== asked) return
+      setRowNote(null)
+      setError(errorCopy(err))
+    }
+  }
 
   const hasFilters =
-    stateFilter !== 'open' || labelFilter !== 'all' || sourceFilter !== 'all' || Boolean(query.trim())
+    labelFilter !== 'all' || sourceFilter !== 'all' || Boolean(query.trim())
+
+  const where = project?.machine ?? null
+  const machineName = project?.machineName ?? 'this computer'
+  const severalMachines = new Set(choices.map((choice) => choice.machine)).size > 1
+  const noun = tab === 'issues' ? 'issues' : 'pull requests'
+  const kind = connection?.state === 'error' ? 'offline' : list.status
+  const notice = kind === 'offline' || (project && !['ready', 'loading'].includes(kind))
+    ? githubNotice(kind, {
+        project: project?.name, folder: project?.folder, machine: machineName,
+        detail: list.error ? errorCopy(list.error) : '',
+      })
+    : null
+  const openProjectMenu = () => setProjectMenu(true)
+  const STEPS = {
+    check: () => (
+      <button key="check" type="button" className="op-btn op-btn--sm" onClick={refresh} disabled={loading || !online}>
+        {loading ? 'Checking...' : 'Check again'}
+      </button>
+    ),
+    choose: () => choices.length > 1 && (
+      <button key="choose" type="button" className="op-btn op-btn--sm" onClick={openProjectMenu}>Choose another project</button>
+    ),
+    prs: () => (
+      <button key="prs" type="button" className="op-btn op-btn--sm" onClick={() => setTab('prs')}>Show pull requests</button>
+    ),
+  }
+  const awayNote = others.away.length
+    ? `${others.away.join(', ')} ${others.away.length > 1 ? 'are' : 'is'} offline, so ${others.away.length > 1 ? 'their' : 'its'} projects are not listed.`
+    : null
 
   return (
     <div className="op-page">
       <div className="op-wrap">
         <header className="op-head">
-          <h1>Issues &amp; pull requests</h1>
+          <div>
+            <h1>Issues &amp; pull requests</h1>
+            <div className="op-picker-anchor op-project">
+              <button
+                ref={projectBtnRef}
+                type="button"
+                className="op-btn op-project-btn"
+                aria-haspopup="listbox"
+                aria-expanded={Boolean(projectMenu)}
+                aria-label={project ? `Project: ${project.name}` : 'Choose a project'}
+                data-picker="issues-project"
+                title={project?.folder}
+                disabled={!choices.length}
+                onClick={() => setProjectMenu((open) => !open)}
+              >
+                <FolderSimple size={16} aria-hidden="true" />
+                <span className="pv">{project?.name ?? (answered ? 'No projects' : 'Loading projects')}</span>
+                {where && everyMachine && <span className="op-project-machine pv">{machineName}</span>}
+                <CaretDown size={11} aria-hidden="true" />
+              </button>
+              {projectMenu && (
+                <PickerMenu
+                  label="project"
+                  searchPlaceholder="Search projects..."
+                  items={choices.map((choice) => ({
+                    id: choice.key, name: choice.name, veiled: true, folder: choice.folder,
+                    searchText: choice.folder, ...(severalMachines ? { group: choice.machine ? choice.machineName : 'This computer' } : {}),
+                  }))}
+                  groups={severalMachines ? [] : null}
+                  selectedId={project?.key}
+                  opener={projectBtnRef.current}
+                  renderSubline={(item) => <span className="nc-item-sub pv">{item.folder}</span>}
+                  note={awayNote}
+                  hideSearch={choices.length < 6}
+                  wide
+                  onChoose={chooseProject}
+                  onClose={() => setProjectMenu(false)}
+                />
+              )}
+            </div>
+          </div>
           <button
             type="button"
             className="op-btn op-btn--sm"
             onClick={refresh}
-            disabled={loading}
+            disabled={loading || !project || !online}
           >
             <ArrowsClockwise size={13} aria-hidden="true" />
-            {loading ? 'Refreshing...' : 'Refresh'}
+            Refresh
           </button>
         </header>
 
         <div className="op-tabs" role="group" aria-label="Tracker sections">
           {ISSUE_TABS.map((entry) => {
-            const count = entry.id === 'issues' ? issues.length : prs.length
+            const count = shown[entry.id].items.length
             const active = tab === entry.id
             return (
               <button
@@ -262,35 +346,11 @@ export default function IssuesView({
                 }}
               >
                 <span>{entry.label}</span>
-                {count > 0 && <span className="op-tab-count">{count}</span>}
+                {count > 0 && <span className="op-tab-count">{count >= ISSUE_LIMIT ? `${ISSUE_LIMIT}+` : count}</span>}
               </button>
             )
           })}
         </div>
-
-        {status === 'gh-missing' && (
-          <div className="op-notice" role="status">
-            <Terminal size={14} aria-hidden="true" />
-            <span>
-              Install GitHub CLI (<code>gh</code>) and run <code>gh auth login</code>, then click
-              Refresh.
-            </span>
-          </div>
-        )}
-
-        {feedback && (
-          <div className="op-notice op-notice--ok" role="status">
-            <span>{feedback}</span>
-            <button
-              type="button"
-              className="op-icon-btn"
-              onClick={() => setFeedback(null)}
-              aria-label="Dismiss notice"
-            >
-              <X size={14} weight="bold" aria-hidden="true" />
-            </button>
-          </div>
-        )}
 
         {error && (
           <p className="op-error" role="alert">
@@ -298,7 +358,7 @@ export default function IssuesView({
           </p>
         )}
 
-        {activeItems.length > 0 && (
+        {project && !notice && (
           <div className="op-toolbar">
             <label className="op-search">
               <MagnifyingGlass size={16} aria-hidden="true" />
@@ -393,18 +453,37 @@ export default function IssuesView({
           </div>
         )}
 
-        {globalThis.window?.__OPENREMOTE_WEB__ && status === 'idle' && !error && !activeItems.length ? (
-          <PanelSkeleton label={tab === 'issues' ? 'Loading issues' : 'Loading pull requests'} />
+        {!project && answered && !notice ? (
+          <section className="op-empty-box">
+            <p>Add a project folder to see its issues and pull requests.{awayNote ? ` ${awayNote}` : ''}</p>
+            {onAddProject && (
+              <button type="button" className="op-btn op-btn--sm" onClick={onAddProject}>Add project</button>
+            )}
+          </section>
+        ) : notice ? (
+          <section className="op-empty-box op-reason" role="status" aria-labelledby={noticeId}>
+            <div>
+              <h2 id={noticeId} className="pv">{notice.title}</h2>
+              <p className="pv">{notice.text}</p>
+              {notice.command && <code>{notice.command}</code>}
+            </div>
+            <div className="op-btn-row">
+              {notice.link && (
+                <a className="op-btn op-btn--sm" href={notice.link.url} target="_blank" rel="noreferrer">
+                  {notice.link.label} <ArrowSquareOut size={14} aria-hidden="true" />
+                </a>
+              )}
+              {notice.steps.map((step) => STEPS[step]())}
+            </div>
+          </section>
+        ) : !project || list.status === 'loading' ? (
+          <PanelSkeleton label={project ? `Loading ${noun} for ${project.name}` : 'Loading projects'} />
         ) : visible.length === 0 ? (
           <section className="op-empty-box">
             <p>
               {activeItems.length === 0
-                ? status === 'gh-missing'
-                  ? 'Sign in with gh auth login to view issues and pull requests.'
-                  : tab === 'issues'
-                    ? 'No issues found for this repository.'
-                    : 'No pull requests found for this repository.'
-                : 'No items match the current filters.'}
+                ? <><span className="pv">{project.name}</span> has no {stateFilter === 'all' ? '' : `${stateFilter} `}{noun}.</>
+                : `No ${noun} match.`}
             </p>
             {activeItems.length > 0 && hasFilters && (
               <button
@@ -412,7 +491,6 @@ export default function IssuesView({
                 className="op-btn op-btn--sm"
                 onClick={() => {
                   setQuery('')
-                  setStateFilter('all')
                   setLabelFilter('all')
                   setSourceFilter('all')
                 }}
@@ -466,7 +544,7 @@ export default function IssuesView({
                         className="op-btn op-btn--sm"
                         title="Start chat from issue"
                         aria-label={`Start chat from issue ${issue.key}`}
-                        onClick={() => handleStartFromIssue(issue)}
+                        onClick={() => startChat(formatIssueChatPrompt(issue))}
                       >
                         <PaperPlaneTilt size={16} aria-hidden="true" />
                         Start chat
@@ -515,6 +593,9 @@ export default function IssuesView({
                           {failingCount > 0 && (
                             <span className="op-tone-danger">{failingCount} failing</span>
                           )}
+                          {rowNote?.id === pr.id && rowNote.text && (
+                            <span role="status">{rowNote.text}</span>
+                          )}
                           {failingCount === 0 && passingCount > 0 && (
                             <span className="op-tone-ok">{passingCount} passing</span>
                           )}
@@ -526,9 +607,10 @@ export default function IssuesView({
                       <button
                         type="button"
                         className={`op-btn op-btn--sm${failingCount > 0 ? ' op-btn--danger' : ''}`}
-                        title="Send failing check to chat"
-                        aria-label={`Send failing check to chat for ${pr.key}`}
-                        onClick={() => handleSendPrContext(pr, 'checks')}
+                        title="Start a chat to fix the failing checks"
+                        aria-label={`Start a chat to fix the failing checks of ${pr.key}`}
+                        disabled={rowNote?.busy}
+                        onClick={() => startFromPr(pr, 'checks')}
                       >
                         <WarningCircle size={13} aria-hidden="true" />
                         Fix checks
@@ -536,12 +618,13 @@ export default function IssuesView({
                       <button
                         type="button"
                         className="op-btn op-btn--sm"
-                        title="Send review comments to chat"
-                        aria-label={`Send review comments to chat for ${pr.key}`}
-                        onClick={() => handleSendPrContext(pr, 'comments')}
+                        title="Start a chat to address the review comments"
+                        aria-label={`Start a chat to address the review comments of ${pr.key}`}
+                        disabled={rowNote?.busy}
+                        onClick={() => startFromPr(pr, 'comments')}
                       >
                         <ChatCircleText size={13} aria-hidden="true" />
-                        Comments
+                        Address comments
                       </button>
                     </div>
                   </div>
@@ -617,6 +700,9 @@ export default function IssuesView({
               )
             })}
           </ul>
+        )}
+        {project && !notice && activeItems.length >= ISSUE_LIMIT && (
+          <p className="op-hint">Only the newest {ISSUE_LIMIT} {noun} are listed. Search on GitHub for older ones.</p>
         )}
       </div>
     </div>

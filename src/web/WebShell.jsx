@@ -839,7 +839,7 @@ function Shell({
     go('new')
   }
 
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, project = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
@@ -850,7 +850,7 @@ function Shell({
     const allowedApp = harnessId
       ? (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
       : null
-    setPresetProject(null)
+    setPresetProject(project ? { id: project.id, target: project.machine, nonce: Date.now(), leafId } : null)
     setSetupSeed(
       allowedApp
         ? {
@@ -1081,8 +1081,10 @@ function Shell({
     if (view === 'issues') {
       return (
         <IssuesView
-          onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
-          onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
+          key={machineId}
+          machine={machineId}
+          onStartChat={launchPromptInNewChat}
+          onAddProject={addProject}
         />
       )
     }
