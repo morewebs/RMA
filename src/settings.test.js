@@ -153,6 +153,11 @@ test('sign-in pages open by themselves only when a person turned that on', () =>
   assert.equal(loadPrefs().open_sign_in_pages, false)
   assert.equal(savePrefs({ open_sign_in_pages: true }), true)
   assert.equal(loadPrefs().open_sign_in_pages, true)
+  assert.equal(loadPrefs().open_links_in, 'external')
+  localStorage.setItem('openremote-prefs', JSON.stringify({ open_links_in: 'popup' }))
+  assert.equal(loadPrefs().open_links_in, 'external')
+  assert.equal(savePrefs({ open_links_in: 'browser' }), true)
+  assert.equal(loadPrefs().open_links_in, 'browser')
   localStorage.removeItem('openremote-prefs')
 })
 

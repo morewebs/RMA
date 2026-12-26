@@ -541,6 +541,9 @@ mod tests {
             .is_empty()
         );
         let end = turn.result(&json!({"status": "SUCCESS", "response": ""}));
-        assert_eq!(short(end), ["says Conversation compacted.", "SUCCESS Completed "]);
+        assert_eq!(
+            short(end),
+            ["says Conversation compacted.", "SUCCESS Completed "]
+        );
     }
 }

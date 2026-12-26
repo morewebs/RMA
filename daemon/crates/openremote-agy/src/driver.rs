@@ -812,7 +812,12 @@ mod tests {
             .collect();
         assert_eq!(
             scoped_args,
-            ["--gemini_dir=/accounts/one", "--no-server", "usage", "--json"]
+            [
+                "--gemini_dir=/accounts/one",
+                "--no-server",
+                "usage",
+                "--json"
+            ]
         );
     }
 }

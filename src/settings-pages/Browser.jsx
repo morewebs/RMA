@@ -9,14 +9,21 @@ import BrowserFilterLists from '../BrowserFilterLists.jsx'
 import BrowserImport from '../BrowserImport.jsx'
 import { errorCopy } from '../error-copy.js'
 import { hasTauri } from '../pick-folder.js'
+import { isIOS } from '../platform.js'
 import PickerMenu from '../PickerMenu.jsx'
 import { SettingsFold, SettingsGroup } from '../settings-controls.jsx'
 import Toggle from '../Toggle.jsx'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
 import Page from './Page.jsx'
-import { useEachVisit, usePageReport } from './shell.js'
+import { useEachVisit, usePageReport, usePrefs } from './shell.js'
+
+const LINK_TARGET_CHOICES = [
+  { id: 'external', name: 'Default browser' },
+  { id: 'browser', name: 'Built-in browser' },
+]
 
 export default function Browser() {
+  const { prefs, setPref } = usePrefs()
   const menus = useAnchoredPicker('settings')
   useEachVisit(() => menus.close())
   // The store's or the daemon's own words when an action finishes or fails.
@@ -99,6 +106,7 @@ export default function Browser() {
   usePageReport('browser', {
     absent: [
       !hasTauri && ['browser-search', 'browser-bookmarks-bar', 'browser-permissions', 'browser-startup', 'browser-import', 'browser-agent-tabs'],
+      (!hasTauri || isIOS) && 'browser-open-links',
       !adblockShown && ['browser-adblock', 'browser-adblock-lists', 'browser-adblock-sites'],
     ],
     busy: menus.anyOpen,
@@ -113,6 +121,36 @@ export default function Browser() {
       {hasTauri && (
         <>
           <SettingsGroup>
+            {!isIOS && (
+              <div className="pn-row" data-stg="browser-open-links">
+                <div>
+                  <div className="pn-name">Open links in</div>
+                  <div className="pn-detail">Where web links in chats and menus open when you click them.</div>
+                </div>
+                <button
+                  type="button"
+                  className="pn-btn"
+                  {...menus.trigger('browser-open-links')}
+                >
+                  {LINK_TARGET_CHOICES.find((c) => c.id === prefs.open_links_in)?.name ?? 'Default browser'}
+                  <CaretDown size={12} aria-hidden="true" />
+                </button>
+                {menus.isOpen('browser-open-links') && (
+                  <PickerMenu
+                    label="Open links in"
+                    searchPlaceholder="Search"
+                    items={LINK_TARGET_CHOICES}
+                    groups={null}
+                    selectedId={prefs.open_links_in}
+                    onChoose={(id) => {
+                      setPref({ open_links_in: id })
+                      menus.close()
+                    }}
+                    {...menus.menu}
+                  />
+                )}
+              </div>
+            )}
             <div className="pn-row" data-stg="browser-search">
               <div>
                 <div className="pn-name">Search engine</div>

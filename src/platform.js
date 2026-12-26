@@ -3,6 +3,9 @@
 // user's machines - so on a phone the console is Cloud only. A browser can
 // try the phone layout with `?mobile`.
 
+import { requestBrowser } from './browser-placement.js'
+import { loadPrefs } from './settings.js'
+
 export const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 
 /** The app on an iPhone (the iOS app ships for iPhone only). */
@@ -61,20 +64,28 @@ export async function openExternal(url, { signIn = false } = {}) {
 }
 
 /**
- * In the Android app a link that would open a new tab opens in the phone's
- * browser instead: the webview has no tabs, and following it would replace
- * the console.
+ * In the desktop and phone apps, clicking an http(s) link opens it in the
+ * OS default browser (or RMA's built-in browser when chosen in Settings >
+ * Browsing & privacy). Desktop webviews do not open `target="_blank"` windows,
+ * and mobile webviews have no tabs, so following a link in place would do
+ * nothing or replace the console.
+ *
+ * Uses the bubble phase so component `onClick` handlers that call
+ * `preventDefault()` keep control of their own links.
  */
 export function openLinksOutside(doc) {
-  if (!isMobile || !hasTauri) return
-  doc.addEventListener(
-    'click',
-    (e) => {
-      const link = e.target instanceof Element ? e.target.closest('a[href]') : null
-      if (!link || !/^https?:\/\//i.test(link.getAttribute('href') ?? '')) return
-      e.preventDefault()
-      openExternal(link.href).catch(() => {})
-    },
-    true,
-  )
+  if (!hasTauri) return
+  doc.addEventListener('click', (e) => {
+    if (e.defaultPrevented || (e.button !== undefined && e.button !== 0)) return
+    const link = e.target instanceof Element ? e.target.closest('a[href]') : null
+    if (!link || !/^https?:\/\//i.test(link.getAttribute('href') ?? '')) return
+    const page = webLink(link.href)
+    if (!page) return
+    e.preventDefault()
+    if (!isIOS && loadPrefs().open_links_in === 'browser') {
+      requestBrowser({ chatId: null, url: page })
+    } else {
+      openExternal(page).catch(() => {})
+    }
+  })
 }

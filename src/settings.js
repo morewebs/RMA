@@ -25,6 +25,7 @@ const OLD_REDUCE_KEY = 'openremote-reduce-motion'
 
 const DENSITIES = ['comfortable', 'compact']
 export const APPEARANCES = ['system', 'light', 'dark']
+export const LINK_TARGETS = ['external', 'browser']
 const systemLight = '(prefers-color-scheme: light)'
 
 export function applyAppearance(doc, value, light = doc.defaultView?.matchMedia?.(systemLight).matches) {
@@ -81,6 +82,9 @@ export function loadPrefs() {
     // Signing in to an App or to RMA offers the page as a link until this
     // opens it in the default browser by itself.
     open_sign_in_pages: raw.open_sign_in_pages === true,
+    // Where clicked web links open in the desktop and Android apps: the OS
+    // default browser by default, or RMA's built-in browser.
+    open_links_in: LINK_TARGETS.includes(raw.open_links_in) ? raw.open_links_in : 'external',
   }
 }
 
