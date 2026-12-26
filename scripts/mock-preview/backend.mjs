@@ -12,6 +12,7 @@ import { createMockTasks } from './tasks.mjs'
 import { createMockReplies } from './replies.mjs'
 import { createMockOutside } from './outside.mjs'
 import { createMockSearch, searchChats } from './search.mjs'
+import { usageAccounts } from './usage.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -92,7 +93,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'outside', 'search']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -112,6 +113,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let recap, apps, dictation, integrationLevel
   let cloudSigningIn
   let usageOut = false
+  let usageKind = 'usage'
   let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
@@ -682,6 +684,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/__preview/outage' && method === 'POST') {
         usageOut = body.out === true
         return reply(res, { ok: true })
+      }
+      if (path === '/__preview/usage' && method === 'POST') {
+        usageKind = body.kind ?? 'usage'
+        return reply(res, { ok: true })
+      }
+      if (scenario === 'usage' && path === '/app-usage') {
+        const rows = usageAccounts(usageKind)
+        return reply(res, { accounts: usageOut ? rows.map((row) => ({ ...row, status: 'offline', checked_at: usageAt })) : rows })
       }
       // An outage keeps what was read before it, as the daemon does.
       if (path === '/app-usage') return reply(res, { accounts: [

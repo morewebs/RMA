@@ -20,6 +20,12 @@ It neither reads real credentials nor starts an agent or daemon. State resets
 when the mock process restarts. UI preferences remain in the preview origin's
 browser storage.
 
+Use `usage` for App limits of every shape: two Antigravity accounts that report
+different limits, Claude Code, Codex with credits, Grok, a long account name and an
+account that could not be checked. `POST {"kind": "low"}` to `/__mock/__preview/usage`
+for limits that ran out, `"older"` for a daemon that sends labels alone, `"none"`
+for no accounts, and `"usage"` to put it right.
+
 To see the limits in an outage, `POST {"out": true}` to
 `/__mock/__preview/outage`, and `false` to end it.
 
@@ -35,7 +41,7 @@ location.reload()
 ```
 
 Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`, `showcase`, `team`,
-`models`, `sidebar`, `automations`. In `questions`,
+`models`, `sidebar`, `automations`, `usage`. In `questions`,
 open **Polish the chat composer** to try a radio question, a checkbox
 question, a custom answer, and an existing queued message. They affect sample API data,
 not the real app's behavior. Use `attention` to compare a chat with two
