@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,8 @@ struct Chat {
     bytes: usize,
     /// Its words are not here: no room for them, or its log can't be read.
     left_out: bool,
+    /// The room it needed when there was none.
+    needs: usize,
 }
 
 /// One message and its folded words.
@@ -171,6 +173,8 @@ pub struct ChatSearch {
     kept: Mutex<Kept>,
     /// One reading at a time: a second would read the same logs.
     reading: Mutex<()>,
+    /// Somebody waits already to give the memory back.
+    pub resting: AtomicBool,
 }
 
 struct Match {
@@ -193,6 +197,7 @@ impl ChatSearch {
             threads,
             kept: Mutex::default(),
             reading: Mutex::default(),
+            resting: AtomicBool::new(false),
         }
     }
 
@@ -259,7 +264,10 @@ impl ChatSearch {
         let next = AtomicUsize::new(0);
         let work = || {
             while let Some((place, before)) = stale.get(next.fetch_add(1, Ordering::Relaxed)) {
-                if let Some(chat) = read_chat(place, before.as_deref()) {
+                if let Some(chat) = self
+                    .still_no_room(place, before.as_deref())
+                    .or_else(|| read_chat(place, before.as_deref()))
+                {
                     self.kept().put(&place.id, chat, self.room);
                 }
                 if Instant::now() >= until {
@@ -273,6 +281,21 @@ impl ChatSearch {
             }
             work();
         });
+    }
+
+    /// A chat that had no room and only grew has none now either, unless
+    /// others left: it is not read again to find that out.
+    fn still_no_room(&self, place: &Place, before: Option<&Chat>) -> Option<Chat> {
+        let before = before.filter(|chat| chat.needs > 0 && chat.rewinds == place.rewinds)?;
+        (self.kept().bytes + before.needs > self.room).then(|| Chat {
+            head: place.head,
+            rewinds: place.rewinds,
+            read: 0,
+            said: Vec::new(),
+            bytes: 0,
+            left_out: true,
+            needs: before.needs,
+        })
     }
 
     fn unread(&self, places: &[Place]) -> Unread {
@@ -361,12 +384,14 @@ impl ChatSearch {
         *self.kept() = Kept::default();
     }
 
-    /// Give the memory back when nobody has searched for `IDLE`.
-    pub fn rest(&self) {
+    /// Give the memory back when nobody has searched for `IDLE`. Says whether
+    /// some is still held.
+    pub fn rest(&self) -> bool {
         let mut kept = self.kept();
         if kept.used.is_some_and(|used| used.elapsed() >= IDLE) {
             *kept = Kept::default();
         }
+        kept.used.is_some()
     }
 }
 
@@ -386,6 +411,7 @@ impl Kept {
                 said: Vec::new(),
                 bytes: 0,
                 left_out: true,
+                needs: chat.bytes,
                 ..chat
             };
         }
@@ -438,6 +464,7 @@ fn read_chat(place: &Place, before: Option<&Chat>) -> Option<Chat> {
         said: Vec::new(),
         bytes: 0,
         left_out: false,
+        needs: 0,
     };
     let goes_on = |before: &&Chat| before.rewinds == chat.rewinds && !before.left_out;
     let before = before.filter(goes_on);
@@ -679,6 +706,33 @@ mod tests {
         assert!(chats.messages("brief").is_empty());
         let hits = chats.find("map").hits;
         assert_eq!(hits[0].excerpt, ["Fix the ", "map", ""]);
+    }
+
+    #[test]
+    fn a_chat_with_no_room_is_not_read_again_until_there_is_some() {
+        let mut chats = Chats::new();
+        let (small, large) = (chats.add(), chats.add());
+        chats.say(small, 1, "user", "A word");
+        chats.say(large, 1, "user", &"Another word ".repeat(400));
+        let until = Instant::now() + Duration::from_secs(20);
+        chats.search.read(&chats.places[..1], until);
+        chats.search.room = chats.search.kept().bytes + 100;
+        assert_eq!(chats.search.read(&chats.places, until).left_out, 1);
+        // It grows. Reading it now would fail, for its log is out of reach.
+        let log = chats.log(large).to_path_buf();
+        chats.say(large, 2, "user", "More");
+        let away = log.with_extension("away");
+        std::fs::rename(&log, &away).unwrap();
+        let unread = chats.search.read(&chats.places, until);
+        assert_eq!((unread.waiting, unread.left_out), (0, 1));
+        std::fs::rename(&away, &log).unwrap();
+        let needs = chats.search.kept().chats[&chats.places[large].id].needs;
+        assert!(needs > 100, "it was carried over and not read");
+        // There is room again.
+        chats.search.room = usize::MAX;
+        chats.say(large, 3, "user", "And more");
+        assert_eq!(chats.search.read(&chats.places, until).left_out, 0);
+        assert_eq!(chats.messages("more").len(), 2);
     }
 
     #[test]

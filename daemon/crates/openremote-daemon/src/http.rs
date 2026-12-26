@@ -3927,12 +3927,24 @@ async fn unified_search(
 
 /// The words are given back once nobody searches any more.
 fn forget_words_when_idle(app: &Arc<App>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    // One waits for all the searches.
+    if app.chat_search.resting.swap(true, SeqCst) {
+        return;
+    }
     let idle = Arc::downgrade(app);
     tokio::spawn(async move {
-        tokio::time::sleep(crate::chat_search::IDLE).await;
-        if let Some(app) = idle.upgrade() {
-            app.chat_search.rest();
-            app.outside_search.rest();
+        loop {
+            tokio::time::sleep(crate::chat_search::IDLE).await;
+            let Some(app) = idle.upgrade() else {
+                return;
+            };
+            // Said first: a search from here on starts a wait of its own.
+            app.chat_search.resting.store(false, SeqCst);
+            let held = app.chat_search.rest() | app.outside_search.rest();
+            if !held || app.chat_search.resting.swap(true, SeqCst) {
+                return;
+            }
         }
     });
 }
