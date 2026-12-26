@@ -52,7 +52,7 @@ import { ACTIONS, comboFromEvent, comboLabel, rankMatches } from './shortcuts.js
 import { rankSearchRows, scopeSearchRows, searchMessageRows, SEARCH_SCOPES } from './app-search.js'
 import { reopenAvailable, reopenClosed, browserMounted, getState, setState, subscribe } from './browser-store.js'
 import { BROWSER_GROUP, browserTabs } from './palette-tabs.js'
-import { chatTitle } from './shape.js'
+import { botLabel, chatLabel } from './bot-names.js'
 import { canSeedChat, chatSetup } from './chat-setup.js'
 import { pickable } from './harness-manager.js'
 import { activeSessions } from './archive.js'
@@ -249,7 +249,7 @@ export default function CommandPalette({
     () =>
       activeSessions(sessions ?? [], archived).map((session) => ({
         id: session.id,
-        title: chatTitle(session),
+        title: chatLabel(session),
         harness: session.harness,
         updatedAt: session.updated_at ?? 0,
         status: chatStatus(session.status),
@@ -428,9 +428,10 @@ export default function CommandPalette({
     const chatRows = activeSessions([...sessions, ...(!cloudChatsOnly && includeChats ? nativeSessions.filter((row) => !row.nativeArchived) : NO_ROWS)], archived).map((s) => ({
       key: `chat:${s.id}`,
       section: 'Chats',
-      name: chatTitle(s),
+      name: chatLabel(s),
       sub: harnessName(s.harness),
-      terms: s.native && s.workspace ? [s.workspace] : undefined,
+      // A bot's chat goes by its bot, and is still found by its own title.
+      terms: s.native && s.workspace ? [s.workspace] : botLabel(s) && s.title ? [s.title] : undefined,
       icon: <HarnessMark harness={s.harness} size={15} />,
       veiled: true,
       run: { chat: s.id },

@@ -1,8 +1,8 @@
 // What the console already knows about every chat, read for news: a request
 // that just arrived, a turn that just ended. Pure; NotifyWatcher feeds it.
 
+import { chatLabel } from '../../bot-names.js'
 import { attentionForSession } from '../../needs-you.js'
-import { chatTitle } from '../../shape.js'
 import { canonical } from '../../status-words.js'
 
 // Older than this is history, not news: a computer waking from sleep or a
@@ -23,7 +23,7 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
       id: session.id,
       status: canonical((current ? live.status : null) ?? session.status),
       attention: attentionForSession(session, live),
-      title: chatTitle({ title: live?.title ?? session.title }),
+      title: chatLabel(session, live),
       harness: session.harness,
       updatedAt: session.updated_at ?? 0,
       offline: elsewhere && !(devices ?? []).find((device) => device.id === session.executor)?.online,

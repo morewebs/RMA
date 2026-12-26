@@ -42,6 +42,13 @@ export const subscribeBotNames = (listener) => {
   return () => listeners.delete(listener)
 }
 
+// The island and pop-out windows read what the main window learned.
+globalThis.addEventListener?.('storage', (event) => {
+  if (event.key !== KEY) return
+  known = null
+  for (const listener of listeners) listener()
+})
+
 /// The whole record, the same object until something in it changes.
 export const botNames = () => load()
 

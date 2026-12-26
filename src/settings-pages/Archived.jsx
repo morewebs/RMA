@@ -2,7 +2,7 @@ import { useState } from 'react'
 import DeleteChatModal from '../DeleteChatModal.jsx'
 import { harnessName } from '../harness-names.js'
 import { isMobile } from '../platform.js'
-import { chatTitle } from '../shape.js'
+import { chatLabel } from '../bot-names.js'
 import { useConsole } from '../state/console.jsx'
 import Page from './Page.jsx'
 import { usePageReport, useShell } from './shell.js'
@@ -39,7 +39,7 @@ export default function Archived({ rows, onOpenChat }) {
             rows.map((s) => (
               <div className="pn-row" key={s.id} data-stg={`archived-${s.id}`}>
                 <div>
-                  <div className="pn-name pv">{chatTitle({ title: chats[s.id]?.title ?? s.title })}</div>
+                  <div className="pn-name pv">{chatLabel(s, chats[s.id])}</div>
                   <div className="pn-detail">
                     {harnessName(s.harness)}
                     {s.workspace ? <> · <span className="pv">{s.workspace}</span></> : ''}

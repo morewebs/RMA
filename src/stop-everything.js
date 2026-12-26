@@ -29,7 +29,7 @@
 // DOM.
 
 import { errorCopy } from './error-copy.js'
-import { chatTitle } from './shape.js'
+import { chatLabel } from './bot-names.js'
 import { isActive, isRunning as runningStatus, isWaiting } from './status-words.js'
 import { FAILED, NOT_RUNNING, STOPPED, isLive, runsElsewhere } from './stop-tree.js'
 import { descendantsOf } from './team.js'
@@ -186,7 +186,7 @@ export function stopOutcome(plan, results) {
   const failures = []
   const fail = (member, session) => {
     failed += 1
-    failures.push({ id: member.id, name: session ? chatTitle(session) : member.title || 'A chat', reason: member.reason ?? null })
+    failures.push({ id: member.id, name: session ? chatLabel(session) : member.title || 'A chat', reason: member.reason ?? null })
   }
   for (const [id, session] of planned) {
     const member = said.get(id)
@@ -235,7 +235,7 @@ export function namedChats(chats, cap = NAMED_CAP) {
     // The same name every other surface prints, from the one reader (shape.js),
     // so the row under "Stop everything?" cannot call a chat something the
     // sidebar does not.
-    name: chatTitle(chat),
+    name: chatLabel(chat),
     harness: chat.harness ?? null,
   }))
   return { rows, more: Math.max(0, (chats ?? []).length - cap) }

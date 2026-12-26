@@ -25,6 +25,9 @@
   right: var(--space-2);
 }
 
+/* Bots that wait for you. */
+.pg-update-badge--needs { background: var(--attention-button); color: var(--on-attention-button); }
+
 .pg-update-badge-label {
   position: absolute;
   width: 1px;

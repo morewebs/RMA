@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import {
   CalendarDots, ClockCounterClockwise, Desktop, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
 } from '@phosphor-icons/react'
+import BotsBadge from './BotsBadge.jsx'
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
 import { FEATURE_ICONS } from './features/index.jsx'
@@ -51,6 +52,7 @@ export default function SidebarTools({
             <Icon size={18} aria-hidden="true" />
             {SHORTCUTS[id]}
             {id === 'skills' && <UpdateBadge />}
+            {id === 'bots' && <BotsBadge />}
           </button>
         )
       })}
@@ -61,7 +63,7 @@ export default function SidebarTools({
           aria-haspopup="menu" aria-expanded={moreOpen} onClick={onMore}>
           <DotsThree size={18} weight="bold" aria-hidden="true" />
           More
-          {hidden.includes('skills') && <UpdateBadge />}
+          {hidden.includes('bots') ? <BotsBadge /> : hidden.includes('skills') && <UpdateBadge />}
         </button>
       )}
     </div>

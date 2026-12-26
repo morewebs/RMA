@@ -12,7 +12,7 @@ import { attentionForSession } from './needs-you.js'
 import { harnessLabel } from './harness-names.js'
 import { projectIndex, projectName, projectWorkspace } from './projects.js'
 import { shownTitle } from './rename-chat.js'
-import { chatTitle } from './shape.js'
+import { chatLabel } from './bot-names.js'
 import { chatStatus, titleFrom, workspaceName } from './state/reducer.js'
 import { canonical, isBusy, isWaiting } from './status-words.js'
 import { isUnread } from './unread.js'
@@ -371,7 +371,7 @@ export function buildBoardCards({
     cards.push({
       kind: 'chat',
       id: session.id,
-      title: shownTitle(renamedTitles?.[session.id], chatTitle({ title: record?.title ?? session.title })),
+      title: shownTitle(renamedTitles?.[session.id], chatLabel(session, record)),
       prompt: '',
       stage,
       derivedStage,
