@@ -61,6 +61,7 @@
 .bp-choice button { flex: 1; min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 500 var(--type-ui) var(--font-sans); white-space: nowrap; cursor: pointer; }
 .bp-choice button:hover { color: var(--text-1); }
 .bp-choice button[aria-checked='true'] { background: var(--surface-selected); color: var(--text-1); }
+html[data-theme='light'] .bp-choice button[aria-checked='true'] { background: var(--surface-raised); }
 .bp-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; }
 .bp-switch > span { display: grid; gap: 2px; min-width: 0; }
 
