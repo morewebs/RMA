@@ -233,9 +233,10 @@ try {
     return !!document.querySelector('.newchat.is-phone') &&
       !!header && [...header.querySelectorAll('button')].every(button => button.offsetWidth >= 44)
   })()`), true, 'phone should use the native-style composer and touch bar')
-  await until(() => click('button[aria-label="Chat options"]'), 'Phone composer options could not be tapped')
-  assert.equal(await tab.eval("document.querySelector('.newchat').hasAttribute('data-options-open')"), true)
-  await click('button[aria-label="Chat options"]')
+  await until(() => click('.newchat button[aria-label="More choices for this chat"]'), 'More choices could not be tapped')
+  await until(() => tab.eval("document.querySelector('[role=menu]')?.innerText.includes('Save this setup')"), 'More choices did not open')
+  await click('.newchat button[aria-label="More choices for this chat"]')
+  await until(() => tab.eval("!document.querySelector('[role=menu]')"), 'More choices did not close')
   const openSidebar = () => click('button[aria-label="Expand the sidebar"]')
   await openSidebar()
   await until(() => tab.eval("document.querySelector('.drawer-open .sidebar')?.innerText.includes('Seed QR conversation')"),

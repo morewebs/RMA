@@ -479,23 +479,25 @@ try {
         for (const width of widths) assert.equal(width, size, `${selector} icon width`)
       }
 
-      const options = "document.querySelector('.nc-mobile-options')"
-      const toolbarPositions = `[...document.querySelectorAll('.nc-foot :is(.ca-attach, .nc-mobile-options, .nc-send)')]
+      const model = "document.querySelector('.nc-foot [data-picker=model]')"
+      const toolbarPositions = `[...document.querySelectorAll('.nc-greeting, .nc-foot :is(.ca-attach, [data-picker], .nc-send)')]
         .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })`
       for (const height of [620, 490]) {
         await resize(390, height)
         await navigate('/', '#new')
-        await wait(visible('.nc-mobile-options'))
-        assert.equal(await evalPage(`document.querySelectorAll('.nc-foot button[aria-label="Chat options"]').length`), 1)
-        assert.equal(await evalPage(`${options}.offsetHeight`), 44)
+        // The App, the model and the permission are in the box, not behind a button.
+        for (const control of ['harness', 'model', 'permission']) await wait(visible(`.nc-foot [data-picker=${control}]`))
+        assert.equal(await evalPage(`${model}.offsetHeight`), 44)
+        await evalPage('Promise.all(document.querySelector(".newchat").getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))).then(() => true)')
         const toolbar = await evalPage(toolbarPositions)
-        await evalPage(`${options}.click()`)
-        await wait(visible('.nc-foot [data-picker=model]'))
-        assert.equal(await evalPage(`${options}.getAttribute('aria-expanded')`), 'true')
-        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening options must not move the toolbar')
-        await evalPage(`${options}.click()`)
-        await wait(`!document.querySelector('.newchat').hasAttribute('data-options-open')`)
-        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing options must not move the toolbar')
+        await evalPage(`${model}.click()`)
+        await wait(visible('.nc-menu.is-phone'))
+        assert.equal(await evalPage(`${model}.getAttribute('aria-expanded')`), 'true')
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening the model menu must not move the headline or the toolbar')
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await wait("!document.querySelector('.nc-menu')")
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing the model menu must not move the headline or the toolbar')
       }
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
@@ -860,13 +862,10 @@ try {
     }
     const bounds = (selector) => evalPage(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
     const open = async ({ web = false } = {}) => {
-      // New chat's App picker opens it. A phone keeps the picker behind Chat options.
+      // New chat's App picker opens it.
       if (web) await navigate('/web.html', '#fixture-settings')
       else await navigate('/', '#new')
-      const options = '.newchat .nc-mobile-options'
       const picker = '.newchat [data-picker=harness]'
-      await wait(`${visible(options)} || ${visible(picker)}`)
-      if (await evalPage(visible(options))) await press(options)
       await wait(`${visible(picker)} && !document.querySelector(${JSON.stringify(picker)}).disabled`)
       await press(picker)
       const manageApps = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Manage apps…')"
@@ -1235,7 +1234,7 @@ try {
           const source = document.querySelector('.nc-box').getBoundingClientRect()
           const first = new Promise(resolve => {
             const observer = new MutationObserver(() => {
-              const box = document.querySelector('.cv-box')
+              const box = document.querySelector('.chatview .cv-box')
               if (!box) return
               observer.disconnect()
               resolve(box.getBoundingClientRect())
@@ -1248,7 +1247,7 @@ try {
           const firstTop = scroller.getBoundingClientRect().top
           let drift = 0
           let maxScroll = 0
-          const box = document.querySelector('.cv-box')
+          const box = document.querySelector('.chatview .cv-box')
           do {
             await new Promise(requestAnimationFrame)
             maxScroll = Math.max(maxScroll, scroller.scrollTop)
@@ -1259,9 +1258,8 @@ try {
         await wait(visible('.cv-user'))
         assert.equal(result.maxScroll, 0, `${mode}: the first message must not create scroll overflow`)
         assert.ok(result.drift < 1, `${mode}: the transcript moved ${result.drift}px during the handoff`)
-        const expected = mode === 'full' || phone ? result.origin : result.end
-        assert.ok(Math.abs(result.start - expected) < 1, `${mode}: wrong first frame ${JSON.stringify(result)}`)
-        if (!phone) assert.ok(result.end > result.origin, 'the composer docks below the conversation')
+        assert.ok(Math.abs(result.start - result.origin) < 1, `${mode}: wrong first frame ${JSON.stringify(result)}`)
+        assert.ok(Math.abs(result.end - result.origin) < 1, `${mode}: the message box moved ${JSON.stringify(result)}`)
       }
     } finally {
       await send('Emulation.setEmulatedMedia', { features: [] })

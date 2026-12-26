@@ -200,13 +200,15 @@ try {
       assert.deepEqual(await evaluate('[document.activeElement.selectionStart, document.activeElement.selectionEnd]'), [2, 8])
       const liveComposer = await evaluate('document.querySelector(".newchat .nc-box").getBoundingClientRect().toJSON()')
       await capture(`web-ready-${width}x${height}`)
-      assert.ok(Math.abs(bootComposer.width - liveComposer.width) < 3, `composer width: ${bootComposer.width} -> ${liveComposer.width}`)
-      const liveHeadline = await headlineTop('.nc-greeting')
+      for (const edge of ['left', 'width', 'bottom']) {
+        assert.ok(Math.abs(bootComposer[edge] - liveComposer[edge]) < 1, `composer ${edge}: ${bootComposer[edge]} -> ${liveComposer[edge]}`)
+      }
+      const liveHeadline = await headlineTop('.newchat h1')
       assert.ok(Number.isFinite(bootHeadline) && Number.isFinite(liveHeadline), 'both startup and live headings render')
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="projects"]\'))'), 'projects show a skeleton while pending')
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="chats"]\'))'), 'history shows a skeleton while pending')
       await evaluate('document.fonts.ready.then(() => true)')
-      const composerAnchor = 'Array.from(document.querySelectorAll(".nc-greeting, .newchat textarea, .nc-send"), (node) => node.getBoundingClientRect().toJSON())'
+      const composerAnchor = 'Array.from(document.querySelectorAll(".newchat h1, .newchat textarea, .nc-send"), (node) => node.getBoundingClientRect().toJSON())'
       const composerBefore = await evaluate(composerAnchor)
       const chatListAnchor = 'document.querySelector(".sb-chats-title").getBoundingClientRect().toJSON()'
       const beforeProjects = await evaluate(chatListAnchor)

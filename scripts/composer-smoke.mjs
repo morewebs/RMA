@@ -73,65 +73,57 @@ await send('Runtime.enable')
 await send('Page.enable')
 try {
 
-  const effortChip = '[data-picker="effort"]'
+  const modelButton = '[data-picker="model"]'
   const effortSlider = '[aria-label="Reasoning effort"]'
-  const effortGap = `(() => {
-    const label = document.querySelector('.effort-chip-label')
-    const caret = label.nextElementSibling
-    const text = document.createRange()
-    text.selectNodeContents(label)
-    return caret.getBoundingClientRect().left - text.getBoundingClientRect().right
-  })()`
+  const shownEffort = 'document.querySelector(".nc-model-effort")?.textContent'
+  const menuStill = 'Promise.all(document.querySelector(".nc-menu").getAnimations().map(a => a.finished))'
   for (const [view, query] of [['new', 'effort-picker'], ['chat', 'chat&effort-picker']]) {
     await navigate(query, 1000, 700)
-    await wait('document.querySelector(".effort-chip-label")?.textContent === "medium"')
-    await click(effortChip)
-    await wait('document.activeElement === document.querySelector(' + JSON.stringify(effortSlider) + ')')
-    await evaluate('Promise.all(document.querySelector(".effort-panel").getAnimations().map(a => a.finished))')
+    await wait(shownEffort + ' === "medium"')
+    assert.match(await evaluate('document.querySelector(' + JSON.stringify(modelButton) + ').getAttribute("aria-label")'), /^Model: Claude Sonnet.*, effort: medium/)
+    await click(modelButton)
+    await wait('Boolean(document.querySelector(' + JSON.stringify(effortSlider) + '))')
+    await evaluate(menuStill)
     await screenshot('effort-' + view)
-    const gap = await evaluate(effortGap)
-    assert.ok(gap >= 3 && gap <= 6, view + ': effort caret should sit beside the label; gap ' + gap)
     assert.equal(await evaluate('document.querySelector(".effort-panel-track")?.offsetHeight'), 24, view + ': restore the full-height rail')
     assert.equal(await evaluate('document.querySelector(".effort-panel-thumb")?.offsetWidth'), 26, view + ': restore the circular thumb')
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".effort-panel-fill")).backgroundColor'), 'rgb(59, 130, 246)', view + ': restore the blue fill')
-    assert.match(await evaluate('document.querySelector(".effort-panel-model, .effort-panel-caption").textContent'), /Claude Sonnet/)
     if (view === 'new') {
+      await evaluate('document.querySelector(' + JSON.stringify(effortSlider) + ').focus()')
       await key('ArrowRight')
-      await wait('document.querySelector(".effort-chip-label")?.textContent === "high"')
+      await wait(shownEffort + ' === "high"')
       const track = await evaluate(`(() => {
         const {left, top, width, height} = document.querySelector('[aria-label="Reasoning effort"]').getBoundingClientRect()
         return {x: left + width / 2, y: top + height / 2}
       })()`)
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...track, button: 'left', clickCount: 1 })
       await wait('document.querySelector(' + JSON.stringify(effortSlider) + ').getAttribute("aria-valuetext") === "medium"')
-      assert.equal(await evaluate('document.querySelector(".effort-chip-label").textContent'), 'high', 'Dragging previews without changing the applied tier')
+      assert.equal(await evaluate(shownEffort), 'high', 'Dragging previews without changing the applied tier')
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...track, button: 'left', clickCount: 1 })
-      await wait('document.querySelector(".effort-chip-label")?.textContent === "medium"')
+      await wait(shownEffort + ' === "medium"')
     }
     await key('Escape')
-    await wait('!document.querySelector(".effort-panel")')
-    assert.equal(await evaluate('document.activeElement === document.querySelector(' + JSON.stringify(effortChip) + ')'), true)
+    await wait('!document.querySelector(".nc-menu")')
+    assert.equal(await evaluate('document.activeElement === document.querySelector(' + JSON.stringify(modelButton) + ')'), true)
   }
 
   await navigate('mobile&effort-picker', 390, 460)
-  await click('.nc-mobile-options')
-  await wait('document.querySelector(".newchat[data-options-open]") && document.querySelector(".effort-chip-label")?.textContent === "medium"')
-  await evaluate('Promise.all(document.querySelector(".newchat").getAnimations({ subtree: true }).map(a => a.finished))')
+  await wait(shownEffort + ' === "medium"')
   const composer = 'document.querySelector(".nc-box").getBoundingClientRect().top'
   const anchor = await evaluate(composer)
-  await click(effortChip)
-  await wait('Boolean(document.querySelector(".effort-panel--phone"))')
-  await evaluate('Promise.all(document.querySelector(".effort-panel").getAnimations().map(a => a.finished))')
-  assert.equal(await evaluate(composer), anchor, 'Opening reasoning should not shift the composer')
+  await click(modelButton)
+  await wait('Boolean(document.querySelector(".nc-menu.is-phone .effort-panel-range"))')
+  await evaluate(menuStill)
+  assert.equal(await evaluate(composer), anchor, 'Opening the model menu should not shift the composer')
   assert.equal(await evaluate(`(() => {
-    const panel = document.querySelector('.effort-panel--phone')
+    const panel = document.querySelector('.nc-menu.is-phone')
     const { left, right, top, bottom } = panel.getBoundingClientRect()
     return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
       panel.querySelector('.effort-panel-range').offsetHeight >= 44
   })()`), true, 'The short viewport contains the panel and keeps a touch-sized slider')
   await screenshot('effort-phone')
 
-  console.log('PASS reasoning slider restores its blue rail and compact label on desktop and phone, with keyboard and pointer selection')
+  console.log('PASS the model menu changes the effort on desktop and phone, with keyboard and pointer selection')
 
   await navigate('project-picker', 1000, 700)
   await click('[data-picker="project"]')
@@ -153,7 +145,7 @@ try {
   await send('Input.insertText', { text: 'lAb' })
   await wait('document.querySelectorAll(".project-picker [role=option]").length === 1')
   await key('Enter')
-  await wait('document.querySelector(".nc-context-label").textContent === "app"')
+  await wait('document.querySelector(".nc-place-name").textContent === "app"')
   await click('[data-picker="project"]')
   await wait('document.querySelector(".project-picker .selected")?.textContent.includes("Lab")')
   await evaluate('document.documentElement.setAttribute("data-privacy", "")')
@@ -179,50 +171,48 @@ try {
   await send('Input.insertText', { text: 'Work in the selected project' })
   await evaluate('document.querySelector(".nc-send").click()')
   assert.equal(await evaluate('Boolean(window.delivered)'), false, 'An unresolved project must not send a chat in the home folder')
-  assert.match(await evaluate('document.querySelector(".nc-below").textContent'), /Loading project.*This computer/)
+  assert.match(await evaluate('document.querySelector(".nc-greeting").innerText'), /^New chat in\s+(your project|alpha)$/)
   await evaluate('window.finishProjectRead()')
-  await wait('document.querySelector(".nc-context-label").textContent === "alpha"')
-  assert.ok(await evaluate('Boolean(document.querySelector(".nc-below .nc-project-inset"))'))
-  await click('.nc-below button')
+  await wait('document.querySelector(".nc-place-name").textContent === "alpha"')
+  await click('.nc-place')
   await wait('document.querySelector("[role=listbox]") !== null')
   await key('Escape')
-  await wait('document.activeElement === document.querySelector(".nc-below button")')
+  await wait('document.activeElement === document.querySelector(".nc-place")')
   await screenshot('workspace-strip')
   await click('.nc-send')
   assert.equal(await evaluate('window.delivered[1]'), '/alpha')
   console.log('PASS selected workspace stays authoritative while loading and is sent after resolving')
 
   await navigate('project-pending&project-retry', 1000, 700)
-  await wait('document.querySelector(".nc-context-label").textContent === "Project unavailable"')
+  await wait('document.querySelector(".nc-place-name").textContent === "a missing project"')
   await evaluate('window.finishProjectRead()')
-  await wait('document.querySelector(".nc-context-label").textContent === "alpha"')
+  await wait('document.querySelector(".nc-place-name").textContent === "alpha"')
   console.log('PASS failed project lookup reports the failure and recovers without reselection')
 
   await navigate('cloud-destinations', 1000, 700)
-  await click('.nc-below [data-picker="machine"]')
+  await click('.nc-above [data-picker="machine"]')
   await wait('Boolean(document.querySelector("[role=option] svg[aria-label=Offline]"))')
   await evaluate('document.querySelector("[role=option] svg[aria-label=Offline]").closest("[role=option]").click()')
-  await wait('Boolean(document.querySelector(".nc-below svg[aria-label=Offline] .nc-computer-lamp[data-status=offline]"))')
+  await wait('Boolean(document.querySelector(".nc-above svg[aria-label=Offline] .nc-computer-lamp[data-status=offline]"))')
   await screenshot('workspace-strip-offline')
   console.log('PASS the machine picker and destination control both show the offline computer mark')
 
   for (const width of [320, 412]) {
     await navigate('mobile', width)
-    await wait("Array.from(document.querySelectorAll('.nc-below button')).some(button => button.textContent.trim() === 'Save setup' && !button.disabled)")
+    await wait("document.querySelector('.nc-above [data-picker=machine]')?.textContent.trim() === 'Workstation'")
     const destinationControls = await evaluate(`(() => {
-      const strip = document.querySelector('.nc-below').getBoundingClientRect()
-      return [...document.querySelectorAll('.nc-below button')].map(button => {
+      const strip = document.querySelector('.nc-above').getBoundingClientRect()
+      return [...document.querySelectorAll('.nc-above button')].map(button => {
         const rect = button.getBoundingClientRect()
         return {
-          text: button.textContent.trim(),
+          text: button.getAttribute('aria-label') ?? button.textContent.trim(),
           fits: rect.height >= 44 && rect.left >= strip.left && rect.right <= strip.right,
         }
       })
     })()`)
     assert.deepEqual(destinationControls, [
-      { text: 'No project', fits: true },
       { text: 'Workstation', fits: true },
-      { text: 'Save setup', fits: true },
+      { text: 'More choices for this chat', fits: true },
     ], `Mobile destination controls fit the strip and keep their touch targets at ${width}px`)
     await click('[aria-label="Add to chat"]')
     await wait('document.querySelector(".ca-add-menu") !== null')
