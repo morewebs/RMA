@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowClockwise, ArrowSquareOut, ArrowUUpLeft, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
+  ArrowClockwise, ArrowSquareOut, ArrowUUpLeft, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
   PencilSimple, Trash, UserCircle,
 } from '@phosphor-icons/react'
 import ChatTitle from './ChatTitle.jsx'
@@ -45,7 +45,7 @@ export default function ChatHeader({
   onRename, onRetitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
   onSync, onDelete, onMakeMachine, error, onClearError,
-  onRevert = null, onSideChat = null, sideChatOpen = false,
+  onRevert = null,
   onPopOut = null, noticesOnly = false, actionBridgeRef = null,
   team = null, teamSlot = null, stacked = false,
 }) {
@@ -131,18 +131,6 @@ export default function ChatHeader({
   const actionButtons = (
     <div className="ch-actions">
       {team}
-      {onSideChat && (
-        <button
-          type="button"
-          className={`ch-action ch-more${sideChatOpen ? ' is-active' : ''}`}
-          aria-label="Side chat"
-          aria-pressed={Boolean(sideChatOpen)}
-          title="Open /btw side chat"
-          onClick={onSideChat}
-        >
-          <ChatCircleText size={16} aria-hidden="true" />
-        </button>
-      )}
       <button type="button" className="ch-action ch-more" aria-label="Chat actions" title="Chat actions"
         aria-haspopup="menu" aria-expanded={Boolean(anchor)}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>

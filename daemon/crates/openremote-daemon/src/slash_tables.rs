@@ -23,7 +23,6 @@ pub const CONSOLE_ACTIONS: &[&str] = &[
     "fast",
     "permissions",
     "rename",
-    "btw",
 ];
 
 /// Why a command that picks among saved conversations is not run here.
@@ -201,6 +200,7 @@ const OPENCODE: &[Builtin] = &[
     native("init", "Write an AGENTS.md for this project"),
     native("review", "Review changes").hint("[commit|branch|pr]"),
     console("sessions", "resume", "Resume a stopped chat").aka(&["resume", "continue"]),
+    refuse("btw", "Side question", "is not a command OpenCode has; ask it as a message, or in a new chat"),
     console("new", "new", "Start a new chat").aka(&["clear"]),
     console("models", "model", "Switch the model").aka(&["mo"]).pick("model"),
     console("variants", "effort", "Switch the model variant").pick("effort"),
@@ -238,6 +238,7 @@ const OWN_SETTINGS: &str = "opens the App's own settings screen in its terminal"
 const PI: &[Builtin] = &[
     refuse("settings", "Settings menu", OWN_SETTINGS),
     console("model", "model", "Pick a model").hint("[provider/model]").pick("model"),
+    refuse("btw", "Side question", "is not a command pi has; ask it as a message, or in a new chat"),
     refuse("tree", "Navigate the session tree", "opens the terminal's session tree"),
     console("thinking", "effort", "Set the thinking level").hint("<level>").pick("effort"),
     refuse("scoped-models", "Models for quick cycling", TERMINAL_ONLY),

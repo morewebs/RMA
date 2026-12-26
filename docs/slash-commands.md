@@ -37,6 +37,16 @@ Every App also gets OpenRemote's own commands: `/model`, `/effort`,
 `/new`, `/help`, `/status`, `/copy`, `/export` and `/diff`. Where an App's
 command has the same name, OpenRemote's runs.
 
+`/btw` is the App's own: Claude Code runs it, and every other App refuses it.
+For an App with no table here, the composer refuses it when the App's list does
+not name it.
+
+With only `/` typed the menu is a panel of what the chat can do: files, the last
+turn and answer, the model, effort, fast mode and permission, then the App's
+commands. More letters make it one list of commands: exact name, start of the
+name, inside the name, then another name or the description. A refused command
+shows there only, dimmed and last (`src/slash-menu.js`).
+
 Two rules decide between an App's built-in and a user's command of the same
 name. Claude's own list holds its built-ins too, and Claude runs its
 built-in first, so the table's route stands; but a row this table refuses
@@ -256,6 +266,7 @@ server where a call exists.
 | /init |  |  | Write an AGENTS.md for this project | Sent to the App |  |
 | /review |  | [commit\|branch\|pr] | Review changes | Sent to the App |  |
 | /sessions | /resume, /continue |  | Resume a stopped chat | OpenRemote | resume a stopped chat |
+| /btw |  |  | Side question | Refused | is not a command OpenCode has; ask it as a message, or in a new chat |
 | /new | /clear |  | Start a new chat | OpenRemote | new chat, same App and folder |
 | /models | /mo |  | Switch the model | OpenRemote | model picker |
 | /variants |  |  | Switch the model variant | OpenRemote | effort picker |
@@ -296,6 +307,7 @@ as text.
 |---|---|---|---|---|---|
 | /settings |  |  | Settings menu | Refused | opens the App's own settings screen in its terminal |
 | /model |  | [provider/model] | Pick a model | OpenRemote | model picker |
+| /btw |  |  | Side question | Refused | is not a command pi has; ask it as a message, or in a new chat |
 | /tree |  |  | Navigate the session tree | Refused | opens the terminal's session tree |
 | /thinking |  | <level> | Set the thinking level | OpenRemote | effort picker |
 | /scoped-models |  |  | Models for quick cycling | Refused | only works in the App's own terminal window |

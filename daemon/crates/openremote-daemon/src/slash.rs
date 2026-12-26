@@ -267,6 +267,20 @@ mod tests {
     }
 
     #[test]
+    fn a_side_question_runs_where_the_app_has_it_and_is_refused_elsewhere() {
+        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
+            let row = builtins(harness).iter().find(|b| b.answers_to("btw"));
+            let route = row.map(|b| b.route);
+            let wanted = if harness == "claude" {
+                Route::Native
+            } else {
+                Route::Refuse
+            };
+            assert_eq!(route, Some(wanted), "{harness}");
+        }
+    }
+
+    #[test]
     fn every_console_row_names_an_action_the_console_runs() {
         for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
             for b in builtins(harness)

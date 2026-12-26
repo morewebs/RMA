@@ -5,7 +5,6 @@ import {
   ArrowClockwise,
   ArrowCounterClockwise,
   ArrowSquareIn,
-  ChatCircleText,
   CloudArrowUp,
   Copy,
   DotsThree,
@@ -95,7 +94,6 @@ export default function ChatWindowShell({ initialChatId }) {
   useLookingPresence(activeChatId ?? '')
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
-  const [sideChatOpen, setSideChatOpen] = useState(false)
   const [menuAnchor, setMenuAnchor] = useState(null)
   const [menuItems, setMenuItems] = useState([])
   const [textMenu, setTextMenu] = useState(null)
@@ -254,7 +252,6 @@ export default function ChatWindowShell({ initialChatId }) {
     if (kind === 'open-chat' && payload?.chatId) {
       if (payload.session) ensureChat(payload.session)
       if (typeof payload.draft === 'string') composerDrafts.write(payload.chatId, payload.draft)
-      setSideChatOpen(false)
       setActiveChatId(payload.chatId)
       return
     }
@@ -322,11 +319,6 @@ export default function ChatWindowShell({ initialChatId }) {
               icon: <ListDashes size={14} aria-hidden="true" />,
               disabled: changesCount === 0,
               onSelect: () => openChanges(chat.id),
-            },
-            {
-              label: sideChatOpen ? 'Close side chat (/btw)' : 'Side chat (/btw)',
-              icon: <ChatCircleText size={14} aria-hidden="true" />,
-              onSelect: () => setSideChatOpen((open) => !open),
             },
             ...(bridge?.canRevert && bridge.openRevert
               ? [
@@ -472,18 +464,6 @@ export default function ChatWindowShell({ initialChatId }) {
                   {changesCount > 0 && <span className="cw-tool-dot" aria-hidden="true" />}
                 </button>
               )}
-              {chat && (
-                <button
-                  type="button"
-                  className={`cw-tool${sideChatOpen ? ' is-active' : ''}`}
-                  aria-label="Side chat"
-                  aria-pressed={sideChatOpen}
-                  title={sideChatOpen ? 'Close /btw side chat' : 'Open /btw side chat'}
-                  onClick={() => setSideChatOpen((open) => !open)}
-                >
-                  <ChatCircleText size={15} aria-hidden="true" />
-                </button>
-              )}
               <button
                 type="button"
                 className="cw-tool"
@@ -545,8 +525,6 @@ export default function ChatWindowShell({ initialChatId }) {
                   chat={chat}
                   focused
                   popoutHeader
-                  sideChatOpen={sideChatOpen}
-                  onSideChatOpenChange={setSideChatOpen}
                   popoutActionsRef={popoutActionsRef}
                   teamSlot={teamSlot}
                   onAccountName={setAccountName}

@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowClockwise, ArrowCounterClockwise, CaretLeft, ChatCircleText, Copy, DotsThree, FileText, Info, ListDashes, Pause, Play, PushPin, PushPinSlash,
+  ArrowClockwise, ArrowCounterClockwise, CaretLeft, Copy, DotsThree, FileText, Info, ListDashes, Pause, Play, PushPin, PushPinSlash,
 } from '@phosphor-icons/react'
 import ChatView from './ChatView.jsx'
 import BotStart from './BotStart.jsx'
@@ -66,7 +66,6 @@ export default function BotConversation({
       ...(onPause ? [{ label: paused ? 'Resume' : 'Pause', icon: paused ? <Play size={14} /> : <Pause size={14} />, onSelect: onPause }] : []),
       ...(view ? [
         ...(onPin || onPause ? [{ divider: true }] : []),
-        ...(view.toggleSideChat && !deleted ? [{ label: 'Side chat', icon: <ChatCircleText size={14} />, onSelect: view.toggleSideChat }] : []),
         ...(view.toggleCanvas ? [{ label: 'Canvas', icon: <FileText size={14} />, onSelect: view.toggleCanvas }] : []),
         ...(onChanges ? [{ label: 'Changes', icon: <ListDashes size={14} />, onSelect: onChanges }] : []),
         { label: 'Copy conversation', icon: <Copy size={14} />, disabled: !view.cleanCopyable, onSelect: () => view.copyClean() },
