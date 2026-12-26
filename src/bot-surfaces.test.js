@@ -1,5 +1,4 @@
 // Unit and wiring tests for the RMA Bot Surfaces bundle:
-// - RoutineBox pure helpers (5-band grouping, sentence formatting, NL read copy)
 // - MemoryView pure helpers (review-gate partitioning, scope + search filtering)
 // - ArtifactPanel pure helpers (drawer width clamping, keyboard resize steps,
 //   6 typed kinds, strict page iframe sandbox + CSP security, SVG sanitization)
@@ -14,7 +13,6 @@ import { readFileSync } from 'node:fs'
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
 const NEW_JSX_FILES = [
-  'RoutineBox.jsx',
   'MemoryView.jsx',
   'ArtifactPanel.jsx',
   'ApprovalCard.jsx',
@@ -50,72 +48,6 @@ async function loadPureExports(file) {
   pureCache.set(file, mod)
   return mod
 }
-
-// ---- 1. RoutineBox pure helpers ----
-
-test('RoutineBox groupRoutineBands sorts unified items into the exact 5 priority bands', async () => {
-  const { groupRoutineBands, ROUTINE_BANDS } = await loadPureExports('RoutineBox.jsx')
-  assert.deepEqual(
-    ROUTINE_BANDS.map((b) => b.label),
-    ['Running', 'Warning', 'Scheduled', 'Event / Manual', 'Paused / Done'],
-  )
-
-  const grouped = groupRoutineBands([
-    { id: 'r-paused', kind: 'routine', name: 'Old report', enabled: false, band: 'off_or_done' },
-    { id: 'r-later', kind: 'routine', name: 'Evening summary', enabled: true, band: 'scheduled_on', next_fire_at_ms: 2000 },
-    { id: 'r-soon', kind: 'routine', name: 'Morning brief', enabled: true, band: 'scheduled_on', next_fire_at_ms: 1000 },
-    { id: 'r-warn', kind: 'routine', name: 'Broken sync', enabled: true, last_error: 'HTTP 500' },
-    { id: 'r-run', kind: 'routine', name: 'Live triage', enabled: true, running: true },
-    { id: 'g-active', kind: 'goal', name: 'Cut CI time', enabled: true, band: 'event_or_manual' },
-  ])
-
-  assert.equal(grouped.length, 5)
-  assert.deepEqual(grouped[0].items.map((x) => x.id), ['r-run'])
-  assert.deepEqual(grouped[1].items.map((x) => x.id), ['r-warn'])
-  assert.deepEqual(grouped[2].items.map((x) => x.id), ['r-soon', 'r-later'])
-  assert.deepEqual(grouped[3].items.map((x) => x.id), ['g-active'])
-  assert.deepEqual(grouped[4].items.map((x) => x.id), ['r-paused'])
-})
-
-test('RoutineBox formatRoutineSentence and routineReadStatusCopy produce clean copy for all outcomes', async () => {
-  const { formatRoutineSentence, routineReadStatusCopy } = await loadPureExports('RoutineBox.jsx')
-
-  assert.equal(
-    formatRoutineSentence({
-      starts: '0 9 * * 1-5 (UTC)',
-      does: 'Act for you',
-      what: 'Check open PRs',
-      until: 'release ships',
-    }),
-    '0 9 * * 1-5 (UTC) - Act for you - Check open PRs - until release ships',
-  )
-
-  const ready = routineReadStatusCopy({
-    status: 'ready',
-    draft: { name: 'Daily triage', does: 'only_tell', starts: 'schedule' },
-  })
-  assert.equal(ready.tone, 'ok')
-  assert.match(ready.title, /Proactive check ready/)
-
-  const needsTime = routineReadStatusCopy({ status: 'needs_more', missing: 'time', draft: {} })
-  assert.equal(needsTime.missing, 'time')
-  assert.match(needsTime.detail, /when or how often/i)
-
-  const needsEvent = routineReadStatusCopy({ status: 'needs_more', missing: 'event', draft: {} })
-  assert.equal(needsEvent.missing, 'event')
-  assert.match(needsEvent.detail, /App event/)
-
-  const refused = routineReadStatusCopy({
-    status: 'refused',
-    detail: 'This Bot does not currently have access to linear.',
-    fix: 'connect_app',
-  })
-  assert.equal(refused.tone, 'danger')
-  assert.equal(refused.fix, 'connect_app')
-
-  const notRoutine = routineReadStatusCopy({ status: 'not_routine', detail: "Couldn't read that as a routine." })
-  assert.equal(notRoutine.status, 'not_routine')
-})
 
 // ---- 2. MemoryView pure helpers ----
 
@@ -316,13 +248,12 @@ test('Carry on is offered only for a call that has not run and that the daemon s
 
 // ---- 5. Wiring, styling, naming, and em-dash invariants ----
 
-test('all 4 new Bot surface components use PickerMenu (zero <select>) and say App (never harness)', () => {
+test('the Bot surface components use PickerMenu (zero <select>) and say App (never harness)', () => {
   for (const file of NEW_JSX_FILES) {
     const text = source(file)
     assert.doesNotMatch(text, /<select\b/, `${file} must not render native <select>`)
     assert.doesNotMatch(text, /\bharness(?:es)?\b/i, `${file} must say App instead of harness`)
   }
-  assert.match(source('RoutineBox.jsx'), /import PickerMenu from '\.\/PickerMenu\.jsx'/)
   assert.match(source('MemoryView.jsx'), /import PickerMenu from '\.\/PickerMenu\.jsx'/)
   assert.match(source('ArtifactPanel.jsx'), /import PickerMenu from '\.\/PickerMenu\.jsx'/)
 })
@@ -345,13 +276,13 @@ test('zero em dashes (U+2014) exist in any owned Bot surface file', () => {
   }
 })
 
-test('existing views cleanly integrate RoutineBox, MemoryView, ArtifactPanel, ApprovalCard, and Group chat routing', () => {
+test('existing views cleanly integrate BotRoutines, MemoryView, ArtifactPanel, ApprovalCard, and Group chat routing', () => {
   const automations = source('AutomationsView.jsx')
-  assert.match(automations, /import RoutineBox from '\.\/RoutineBox\.jsx'/)
-  assert.match(automations, /id: 'routines', label: 'Bot Routines'/)
-  assert.match(automations, /<RoutineBox onOpenChat=\{onOpenChat\} \/>/)
+  assert.match(automations, /import BotRoutines from '\.\/BotRoutines\.jsx'/)
+  assert.match(automations, /id: 'routines', label: 'Bot routines'/)
+  assert.match(automations, /<BotRoutines onOpenChat=\{onOpenChat\}/)
   // A run started here is in no list yet, so it is opened by its bot, inside Bots.
-  assert.match(source('RoutineBox.jsx'), /onOpenChat\?\.\(row\.bot_id \? botsView\(row\.bot_id, res\.session_id\)/)
+  assert.match(source('BotRoutines.jsx'), /onOpenChat\?\.\(botsView\(row\.bot_id, chat\)\)/)
 
   const app = source('App.jsx')
   assert.match(app, /import MemoryView from '\.\/MemoryView\.jsx'/)

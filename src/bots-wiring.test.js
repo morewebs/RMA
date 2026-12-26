@@ -30,11 +30,15 @@ const JSX_FILES = [
   'BotServer.jsx',
   'bot-panel-parts.jsx',
   'BotSchedule.jsx',
+  'BotRoutines.jsx',
+  'RoutineList.jsx',
+  'RoutineEditor.jsx',
+  'RoundUp.jsx',
 ]
 
 const ALL_FILES = [
   ...JSX_FILES, 'bots.js', 'bots.css', 'bots-place.css', 'bot-panel.css', 'bots.test.js', 'bots-wiring.test.js',
-  'bot-chats.js', 'bot-names.js', 'bot-run.js', 'bot-starters.js', 'use-bot-desk.js',
+  'bot-chats.js', 'bot-names.js', 'bot-run.js', 'bot-starters.js', 'routines.js', 'routines.css', 'use-bot-desk.js',
 ]
 
 test('the import window follows the dv-modal family and the shared dialog Esc layer', () => {
@@ -203,4 +207,33 @@ test('with the panel open, the text beside the workers counts the panel\'s width
 test('the @ list in New chat offers bots, and only where one can take the message', () => {
   const chat = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
   assert.match(chat, /useComposerMenus\(\{[\s\S]{0,400}bots: !paired && !planSelected && !botTarget/)
+})
+
+test('routines have one list and one editor, in the panel and in Automations', () => {
+  const panel = source('BotDetails.jsx')
+  const all = source('BotRoutines.jsx')
+  for (const place of [panel, all]) {
+    assert.match(place, /<RoutineList /)
+    assert.match(place, /<RoutineEditor /)
+    assert.match(place, /<RoutineFindings /)
+  }
+  // Each leads to the other: the bot's own routines, and every bot's.
+  assert.match(all, /botPanelRequest\.send\(\{ bot: id, section \}\)/)
+  assert.match(source('BotsView.jsx'), /botPanelRequest\.follow\(show\)/)
+  assert.match(panel, /routinesRequest\.send\(true\); onAutomations\(\)/)
+  assert.match(source('AutomationsView.jsx'), /routinesRequest\.follow\(show\)/)
+})
+
+test('routines are called routines, whatever the machine keeps them as', () => {
+  for (const file of ['BotRoutines.jsx', 'RoutineList.jsx', 'RoutineEditor.jsx', 'RoundUp.jsx', 'BotDetails.jsx']) {
+    const shown = source(file).replace(/\/chief-of-staff[\w/-]*|chief_of_staff/g, '')
+    assert.doesNotMatch(shown, /Chief of Staff|[Pp]roactive check|Pick @Bot|>\s*Goal/, file)
+  }
+})
+
+test('a sentence never takes back what was set by hand in the routine editor', () => {
+  const editor = source('RoutineEditor.jsx')
+  assert.match(editor, /if \(byHand\.current \|\| !sentence\) return null/)
+  assert.match(editor, /if \(reading\.current !== asked \|\| byHand\.current\) return null/)
+  assert.match(editor, /const patch = await read\(\)/)
 })

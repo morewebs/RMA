@@ -4,8 +4,8 @@ import AutomationForm from './AutomationForm.jsx'
 import AutomationReview, { useRunReview } from './AutomationReview.jsx'
 import AutomationRule from './AutomationRule.jsx'
 import AutomationStarter from './AutomationStarter.jsx'
+import BotRoutines from './BotRoutines.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
-import RoutineBox from './RoutineBox.jsx'
 import { useConsole } from './state/console.jsx'
 import { RULE_EMPTY_NONE, machineNotice, ruleCountLine, ruleEmptyLine, searchRules } from './automation.js'
 import { waitingRows } from './automation-review.js'
@@ -14,13 +14,14 @@ import { useKeyboard } from './keyboard.jsx'
 import { signedIn } from './cloud.js'
 import { errorCopy } from './error-copy.js'
 import { nextRunLabel, nextScheduledRule } from './next-run.js'
+import { routinesRequest } from './routines.js'
 import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl, ruleRequest } from './rule-run.js'
 import './devices.css'
 import './automations.css'
 
 const VIEWS = [
   { id: 'rules', label: 'Rules' },
-  { id: 'routines', label: 'Bot Routines' },
+  { id: 'routines', label: 'Bot routines' },
   { id: 'activity', label: 'Run activity' },
 ]
 
@@ -36,6 +37,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
   const [starting, setStarting] = useState(false)
+  const [addingRoutine, setAddingRoutine] = useState(false)
   const [query, setQuery] = useState('')
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState(null)
@@ -64,6 +66,13 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     const asked = ruleRequest.take()
     if (asked) show(asked)
     return ruleRequest.follow(show)
+  }, [])
+
+  // A bot's panel asks for the routines of every bot.
+  useEffect(() => {
+    const show = () => setView('routines')
+    if (routinesRequest.take()) show()
+    return routinesRequest.follow(show)
   }, [])
 
   // A chat can stage a draft before navigation or send one to this open view.
@@ -160,10 +169,10 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         <header className="am-head">
           <div>
             <h1>Automations</h1>
-            <p>Start chats on a schedule or when a webhook arrives.</p>
+            <p>{view === 'routines' ? 'What your bots do without being asked.' : 'Start chats on a schedule or when a webhook arrives.'}</p>
           </div>
-          <button type="button" className="am-button am-button--primary" onClick={() => setStarting(true)}>
-            <Plus size={16} aria-hidden="true" /> New rule
+          <button type="button" className="am-button am-button--primary" onClick={() => (view === 'routines' ? setAddingRoutine(true) : setStarting(true))}>
+            <Plus size={16} aria-hidden="true" /> {view === 'routines' ? 'New routine' : 'New rule'}
           </button>
         </header>
 
@@ -288,7 +297,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         </section>
 
         <section className="am-panel" id={`${workspaceId}-panel-routines`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-routines`} hidden={view !== 'routines'}>
-          {view === 'routines' && <RoutineBox onOpenChat={onOpenChat} />}
+          {view === 'routines' && <BotRoutines onOpenChat={onOpenChat} adding={addingRoutine} onAdding={setAddingRoutine} />}
         </section>
 
         <section className="am-panel" id={`${workspaceId}-panel-activity`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-activity`} hidden={view !== 'activity'}>

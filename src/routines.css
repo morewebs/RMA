@@ -1,0 +1,69 @@
+/* Routines: the same rows in a bot's panel and in Automations, the editor both
+   open, and the round-up. */
+
+.rt-items small.is-error { color: var(--red); }
+.rt-items li[data-band='off_or_done'] b { color: var(--text-2); }
+.rt-findings li { align-items: flex-start; padding-block: 8px; }
+.rt-findings b { white-space: normal; }
+.rt-findings .bp-icon[aria-pressed='true'], .rt-findings .bp-icon[aria-pressed='true'] svg { color: var(--text-accent); }
+.bp-items .rt-summary { display: -webkit-box; overflow: hidden; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
+/* ---- every bot, in Automations ---- */
+
+.rt-all { display: grid; gap: 22px; color: var(--text-1); font: 400 var(--type-ui) var(--font-sans); }
+.rt-bot { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.rt-bot h2 { margin: 0 0 2px; font: 600 var(--type-ui) var(--font-sans); }
+.rt-bot h2 > button { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-height: 40px; margin-left: -8px; padding: 0 10px 0 8px; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; cursor: pointer; }
+.rt-bot h2 > button:disabled { cursor: default; }
+.rt-bot h2 > button:hover:not(:disabled) { background: var(--surface-hover); }
+.rt-bot h2 > button > span:not(.bt-face) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rt-bot h2 small { color: var(--text-3); font-weight: 400; }
+.rt-bot h2 svg { flex: none; color: var(--text-3); }
+.rt-bot h2 .bt-face { --face-size: 24px; flex: none; }
+.rt-bot h2 + .rt-items { padding-left: 34px; }
+.rt-none { display: grid; justify-items: center; gap: 14px; padding: 56px 0; color: var(--text-2); text-align: center; }
+.rt-none p { max-width: 44ch; margin: 0; text-wrap: balance; }
+
+/* ---- the round-up ---- */
+
+.rt-roundup > .bp-fold > summary { gap: 8px; font: 400 var(--type-ui) var(--font-sans); }
+.rt-roundup > .bp-fold > summary b { color: var(--text-1); font-weight: 600; }
+.rt-roundup > .bp-fold > summary small { color: var(--text-3); font-size: inherit; }
+.rt-roundup > .bp-fold > div { justify-items: stretch; gap: 16px; max-width: 620px; padding: 10px 0 24px 20px; }
+.rt-roundup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.rt-roundup-row .bt-btn { height: 40px; }
+.rt-coverage { display: grid; gap: 6px; }
+.rt-coverage > div { display: grid; grid-template-columns: minmax(0, 1fr) 190px; align-items: center; gap: 12px; }
+.rt-coverage > div > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rt-roundup-foot > .is-said { color: var(--text-3); }
+
+/* ---- the editor ---- */
+
+/* One height for every choice in it: the part that changes is at the end. */
+.dv-modal.bt-modal.rt-editor { width: min(540px, calc(100vw - 28px)); height: min(88dvh, 740px); font: 400 var(--type-ui) var(--font-sans); }
+.rt-editor:focus-visible { outline: none; }
+.rt-form { display: grid; align-content: start; }
+.rt-form > * { min-width: 0; }
+.rt-face { display: inline-grid; flex: none; }
+.rt-face .bt-face { --face-size: 22px; }
+.rt-who { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 500; }
+.rt-say { display: grid; gap: 6px; }
+.rt-starters { display: flex; flex-wrap: wrap; gap: 6px; }
+.rt-starters button { min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text-2); font: 400 12px/16px var(--font-sans); cursor: pointer; }
+.rt-starters button:hover { background: var(--surface-hover); color: var(--text-1); }
+.rt-heard { min-height: 28px; margin: 0; color: var(--text-2); font-size: 12px; line-height: 28px; }
+.rt-heard .bp-link { margin-left: 4px; font-size: inherit; }
+.rt-form .bp-choice { box-sizing: border-box; width: 100%; }
+.rt-form .bt-schedule[data-fixed] .bt-schedule-editor { margin: 0; padding: 0; border: 0; }
+.rt-foot { flex-wrap: wrap; padding-top: 12px; }
+.rt-foot > .bp-remove { margin-left: -10px; }
+
+@media (max-width: 639px) {
+  .rt-bot h2 + .rt-items { padding-left: 0; }
+  .rt-bot h2 > button, .rt-starters button, .rt-roundup > .bp-fold > summary { min-height: 44px; }
+  .rt-coverage > div { grid-template-columns: minmax(0, 1fr) 160px; }
+  .rt-items .bp-icon, .rt-findings .bp-icon { width: 40px; height: 40px; }
+  .rt-heard { min-height: 36px; line-height: 18px; }
+  .rt-foot > span:empty { display: none; }
+  .rt-foot > .bt-btn--primary { flex: 1; }
+}

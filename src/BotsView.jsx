@@ -34,6 +34,7 @@ import { pickable } from './harness-manager.js'
 import { harnessLabel } from './harness-names.js'
 import { useShortcut } from './keyboard.jsx'
 import { usePhoneLayout } from './phone-layout.js'
+import { botPanelRequest } from './routines.js'
 import { isMobile } from './platform.js'
 import { useConsole } from './state/console.jsx'
 import { isUnread } from './unread.js'
@@ -370,7 +371,22 @@ export default function BotsView({
 
   const [justSent, setJustSent] = useState(null)
   const [panel, setPanel] = useState(null)
-  useEffect(() => setPanel(null), [key])
+  // Another place can ask for one screen of a bot's panel (its routines, from
+  // Automations). It opens with the bot.
+  const wantedPanel = useRef(null)
+  const [panelAsked, setPanelAsked] = useState(0)
+  useEffect(() => {
+    const show = (asked) => { wantedPanel.current = asked; setPanelAsked((count) => count + 1) }
+    const held = botPanelRequest.take()
+    if (held) show(held)
+    return botPanelRequest.follow(show)
+  }, [])
+  useEffect(() => setPanel((now) => (now?.of === key ? now : null)), [key])
+  useEffect(() => {
+    if (wantedPanel.current?.bot !== key) return
+    setPanel({ section: wantedPanel.current.section, of: key })
+    wantedPanel.current = null
+  }, [key, panelAsked])
   const showPanel = (isOpen) => setPanel(isOpen ? { section: null } : null)
   const inTalk = Boolean(key || creating || screen)
   const backInBots = useCallback(() => (onBackInBots ? onBackInBots() : onNavigate(botsView(), { replace: true })), [onBackInBots, onNavigate])

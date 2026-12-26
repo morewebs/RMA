@@ -4,7 +4,7 @@
 .bp-steps > .bp-panel-body:focus-visible { outline: none; }
 .bp-form { gap: 16px; }
 .bp-section.bp-form > *, .bp-import > * { width: 100%; box-sizing: border-box; }
-.bp-section > :is(.bp-step, .bp-choice, .bp-switch, .bp-notice) { width: 100%; box-sizing: border-box; }
+.bp-section > :is(.bp-step, .bp-choice, .bp-switch, .bp-notice, .bt-schedule) { width: 100%; box-sizing: border-box; }
 .bp-section.bp-form > :is(.bt-btn, .bp-remove) { width: auto; }
 .bp-form > h4 { margin-bottom: -8px; }
 .bp-form-field { display: grid; gap: 6px; width: 100%; min-width: 0; }

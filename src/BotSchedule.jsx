@@ -17,7 +17,8 @@ const MODES = [
   ['off', 'Off'],
 ]
 
-export default function BotSchedule({ label, value, onChange }) {
+/// `fixed`: only the days and the time, for a routine that always has them.
+export default function BotSchedule({ label, value, onChange, fixed = false }) {
   const id = useId()
   const [editingCron, setEditingCron] = useState(false)
   const lastFixed = useRef(null)
@@ -36,8 +37,8 @@ export default function BotSchedule({ label, value, onChange }) {
   }
 
   return (
-    <section className="bt-schedule" aria-labelledby={`${id}-label`}>
-      <div className="bt-schedule-head">
+    <section className="bt-schedule" data-fixed={fixed || undefined} aria-labelledby={fixed ? undefined : `${id}-label`} aria-label={fixed ? label : undefined}>
+      {!fixed && <div className="bt-schedule-head">
         <h3 id={`${id}-label`}>{label}</h3>
         <div className="bt-schedule-modes" role="radiogroup" aria-labelledby={`${id}-label`}>
           {MODES.map(([value, name]) => (
@@ -47,7 +48,7 @@ export default function BotSchedule({ label, value, onChange }) {
             </label>
           ))}
         </div>
-      </div>
+      </div>}
       {mode === 'fixed' && <div className="bt-schedule-editor">
         {custom ? (
           <label className="bt-field">

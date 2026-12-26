@@ -86,9 +86,47 @@ export function botsScenario({ session, now }) {
     { ...session('plain-shell', 'Why does my shell start slowly?', 'codex', null), ago: 8 * HOUR, lines: talk('Why does my shell start slowly?', 'Your profile loads a completion script that takes 700 ms.') },
   ]
   const routines = [
-    { id: 'routine-digest', kind: 'routine', bot_id: 'morning-repo-digest', name: 'Morning report', instruction: 'Tell me what changed since yesterday.', cron_5: '0 8 * * 1-5', starts: 'Weekdays at 8:00', enabled: true },
+    { id: 'routine-digest', kind: 'routine', bot_id: 'morning-repo-digest', name: 'Morning report', instruction: 'Tell me what changed since yesterday.', cron_5: '0 8 * * 1-5', timezone: zone, enabled: true },
+    { id: 'routine-deps', kind: 'routine', bot_id: 'scout', name: 'Look for outdated packages', instruction: 'List packages with a known hole, and open a pull request for the small ones.', cron_5: '0 */4 * * *', timezone: zone, enabled: true,
+      last_run_status: 'failed', last_error: 'npm registry did not answer' },
+    { id: 'goal-release', kind: 'goal', bot_id: 'pr-reviewer', name: 'Get the release branch green', instruction: 'Fix what fails on the release branch.', enabled: true, status: 'active', until: 'the release is out',
+      triggers: [{ id: 't1', source: 'github', event: 'check_run.failed' }] },
+    { id: 'check-prs', kind: 'check_in', bot_id: 'pr-reviewer', name: 'Pull requests that wait too long', instruction: 'Tell me when one waits for more than two days.', cadence: 'every4_hours', enabled: true },
   ]
-  return { bots, groups, routines, chats: [...chats, worker, ...plain], projects: [{ id: 'rma', name: 'RMA', folders: ['/preview/rma'] }, { id: 'website', name: 'Website', folders: ['/preview/website'] }] }
+  const findings = [
+    { id: 'find-1', bot_id: 'pr-reviewer', check_in_id: 'check-prs', title: 'Two pull requests have waited three days', summary: 'Redraw the map (#214) and Cache the tiles (#219) wait for a review from you.', status: 'open', created_at_ms: now - 2 * HOUR },
+  ]
+  return { bots, groups, routines, findings, chats: [...chats, worker, ...plain], projects: [{ id: 'rma', name: 'RMA', folders: ['/preview/rma'] }, { id: 'website', name: 'Website', folders: ['/preview/website'] }] }
+}
+
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+
+const freshRoundUp = () => ({
+  enabled: false, cadence: 'every4_hours', coverage: {},
+  instructions: 'Raise only urgent blockers, security alerts, failed releases, or decisions waiting on the user. Hold back routine chatter and duplicate updates.',
+  closed_items: [
+    { id: 'c1', bot_id: 'pr-reviewer', title: 'A release check failed twice', reason: 'It blocks today\'s release.', disposition: 'raised', recorded_at_ms: Date.now() - 5 * HOUR },
+    { id: 'c2', bot_id: 'scout', title: 'A minor version of vite is out', reason: 'Nothing depends on it yet.', disposition: 'held_back', recorded_at_ms: Date.now() - 26 * HOUR },
+  ],
+})
+
+/// A small part of what the daemon reads from a sentence.
+function readSentence({ sentence = '', bot_id = null, timezone = zone }) {
+  const said = sentence.toLowerCase()
+  const draft = { bot_id, name: sentence.slice(0, 56), what: sentence, does: 'act', starts: 'schedule', cron_5: null, timezone, done_when: null, how_often: null }
+  if (/every [1-9] minutes/.test(said)) return { status: 'refused', detail: 'Routines cannot run every 5 minute(s); minimum cadence is every 15 minutes.', fix: null }
+  if (/tomorrow at/.test(said)) return { status: 'refused', detail: 'One-shot future timestamps cannot be expressed as a repeating 5-field routine.', fix: null }
+  if (/linear/.test(said)) return { status: 'refused', detail: 'This Bot does not currently have access to linear.', fix: 'connect_app' }
+  if (/let me know|only tell|notify me/.test(said)) {
+    const how_often = /every 4 hours/.test(said) ? 'every4_hours' : /every hour/.test(said) ? 'every_hour' : /every day|daily/.test(said) ? 'once_daily' : null
+    return how_often ? { status: 'ready', draft: { ...draft, does: 'only_tell', how_often } } : { status: 'needs_more', missing: 'time', draft: { ...draft, does: 'only_tell' } }
+  }
+  if (/^when |whenever /.test(said)) return { status: 'ready', draft: { ...draft, starts: 'event' } }
+  const at = said.match(/at (\d{1,2})(?::(\d\d))?\s*(am|pm)?/)
+  const hour = at ? (Number(at[1]) % 12) + (at[3] === 'pm' ? 12 : 0) : 9
+  const days = /weekday/.test(said) ? '1-5' : /monday/.test(said) ? '1' : /every (day|morning)|daily/.test(said) ? '*' : null
+  if (days) return { status: 'ready', draft: { ...draft, cron_5: `${Number(at?.[2] ?? 0)} ${hour} * * ${days}` } }
+  return /every /.test(said) ? { status: 'needs_more', missing: 'time', draft } : { status: 'not_routine', detail: "Couldn't read that as a routine." }
 }
 
 /**
@@ -99,6 +137,8 @@ export function createMockBots({ startRun }) {
   let bots = []
   let groups = []
   let routines = []
+  let findings = []
+  let roundUp = null
   let boundaries = []
   let secrets = new Set()
   let audit = []
@@ -108,7 +148,9 @@ export function createMockBots({ startRun }) {
   function reset(next = {}) {
     bots = next.bots ?? []
     groups = next.groups ?? []
-    routines = next.routines ?? []
+    routines = structuredClone(next.routines ?? [])
+    findings = structuredClone(next.findings ?? [])
+    roundUp = freshRoundUp()
     boundaries = []
     secrets = new Set(['openremote/bots/pr-reviewer/github-app_credential'])
     audit = []
@@ -121,11 +163,61 @@ export function createMockBots({ startRun }) {
   }
 
   function handle(method, path, body = {}) {
-    if (path === '/routines' && method === 'GET') return ok({ rows: routines })
-    if (path === '/routines' && method === 'POST') {
-      const row = { id: randomUUID(), kind: 'routine', enabled: true, ...body }
+    if (path === '/routines' && method === 'GET') {
+      return ok({ routines: routines.filter((row) => row.kind === 'routine'), rows: routines.map(({ id, kind, bot_id, name, instruction, enabled, until = null, last_error = null, ...row }) => ({
+        id, kind, bot_id, name, what: instruction, enabled, until, last_error,
+        starts: kind === 'routine' ? `${row.cron_5} (${row.timezone})` : kind === 'goal' ? `${row.triggers.length} trigger(s)` : row.cadence,
+        does: kind === 'check_in' ? 'Only tell you' : 'Act for you',
+        band: !enabled ? 'off_or_done' : last_error ? 'warning' : kind === 'goal' ? 'event_or_manual' : 'scheduled_on',
+        next_fire_at_ms: enabled && kind !== 'goal' ? Date.now() + HOUR : null,
+      })) })
+    }
+    if (path === '/goals' && method === 'GET') return ok({ goals: routines.filter((row) => row.kind === 'goal') })
+    if (path === '/check-ins' && method === 'GET') return ok({ check_ins: routines.filter((row) => row.kind === 'check_in') })
+    if (path === '/routines/read') return ok(readSentence(body))
+    if (/^\/(routines|goals|check-ins)$/.test(path) && method === 'POST') {
+      const kind = path === '/goals' ? 'goal' : path === '/check-ins' ? 'check_in' : 'routine'
+      const row = { id: randomUUID(), kind, enabled: true, ...body, name: body.name ?? body.title ?? body.subject }
+      if (kind === 'goal') Object.assign(row, { status: 'active', triggers: [], until: body.success_criteria ?? null })
       routines.push(row)
-      return ok(row, 201)
+      return ok({ [kind]: row }, 201)
+    }
+    const one = path.match(/^\/(?:routines|goals)\/([^/]+)(\/(?:triggers|complete|pause|resume))?$/)
+    const target = one && routines.find((each) => each.id === one[1])
+    if (one && !target && (!one[2] || path.startsWith('/goals'))) return ok({ error: `routine '${one[1]}' not found` }, 404)
+    if (one && method === 'DELETE') {
+      routines = routines.filter((each) => each !== target)
+      return ok({ deleted: true, id: one[1] })
+    }
+    if (one && method === 'PATCH') {
+      const { trigger, success_criteria, ...rest } = body
+      Object.assign(target, rest, trigger && { triggers: [{ id: randomUUID(), ...trigger }] }, success_criteria !== undefined && { until: success_criteria })
+      if (rest.enabled) target.last_error = null
+      return ok({ row: target })
+    }
+    if (one?.[2] === '/triggers') {
+      target.triggers.push({ id: randomUUID(), ...body })
+      return ok({ goal: target }, 201)
+    }
+    if (one?.[2] && path.startsWith('/goals')) {
+      target.enabled = one[2] === '/resume'
+      target.status = { '/complete': 'completed', '/pause': 'paused', '/resume': 'active' }[one[2]]
+      return ok({ goal: target })
+    }
+    if (path === '/check-in-items') return ok({ items: findings })
+    const found = path.match(/^\/check-in-items\/([^/]+)\/(feedback|dismiss)$/)
+    if (found) {
+      const item = findings.find((each) => each.id === found[1])
+      if (!item) return ok({ error: 'No such finding' }, 404)
+      Object.assign(item, found[2] === 'dismiss' ? { status: 'dismissed' } : { feedback: body.feedback })
+      return ok({ item })
+    }
+    if (path.startsWith('/chief-of-staff')) {
+      if (path.endsWith('/set-up')) Object.assign(roundUp, { cadence: body.cadence, coverage: body.coverage, enabled: body.enabled !== false })
+      else if (path.endsWith('/reset')) roundUp.instructions = freshRoundUp().instructions
+      else if (path.endsWith('/instructions')) roundUp.instructions = body.instructions
+      const swept = path.endsWith('/sweep') ? { swept_bot_ids: bots.map((bot) => bot.config.id).filter((id) => (roundUp.coverage[id] ?? 'report_to_chief') === 'report_to_chief') } : {}
+      return ok({ chief_of_staff: roundUp, ...swept })
     }
     const routine = path.match(/^\/routines\/([^/]+)\/(pause|resume|run)$/)
     if (routine && method === 'POST') {

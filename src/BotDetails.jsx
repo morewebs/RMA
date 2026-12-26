@@ -2,10 +2,10 @@
 // own, what it knows, what it may touch, where it works. One list, and each
 // row opens in the same panel.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowCounterClockwise, Brain, CaretDown, CaretLeft, CaretRight, ClockCounterClockwise, Copy, Cpu, Eye, EyeSlash, FileText,
-  Files, FolderSimple, Globe, PencilSimple, Play, Plugs, Repeat, ShieldCheck, Trash, X,
+  Files, FolderSimple, Globe, PencilSimple, Plugs, Plus, Repeat, ShieldCheck, Trash, X,
 } from '@phosphor-icons/react'
 import { BotAccess, BotConnection, BotConnections, connectionName } from './BotConnections.jsx'
 import BotFace from './BotFace.jsx'
@@ -16,6 +16,8 @@ import { BotMemory, BotMemoryHistory } from './BotMemory.jsx'
 import BotServer from './BotServer.jsx'
 import BotSchedule from './BotSchedule.jsx'
 import PickerMenu from './PickerMenu.jsx'
+import RoutineEditor from './RoutineEditor.jsx'
+import RoutineList, { RoutineFindings, useRoutines } from './RoutineList.jsx'
 import Toggle from './Toggle.jsx'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
@@ -31,6 +33,7 @@ import { harnessLabel } from './harness-names.js'
 import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
 import { projectName } from './projects.js'
 import { relativeTime } from './relative-time.js'
+import { routinesRequest } from './routines.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import './bot-panel.css'
 
@@ -68,47 +71,16 @@ function Editor({ value, label, placeholder, onSave }) {
   )
 }
 
-function useRoutines(api, botId, open) {
-  const [rows, setRows] = useState(null)
-  const load = useMemo(() => async () => {
-    if (!api?.ready || typeof api.call !== 'function') return setRows([])
-    const answer = await api.call('GET', '/routines').catch(() => null)
-    const all = Array.isArray(answer?.rows) ? answer.rows : Array.isArray(answer?.routines) ? answer.routines : []
-    return setRows(all.filter((row) => row.bot_id === botId && (row.kind ?? 'routine') === 'routine'))
-  }, [api, botId])
-  useEffect(() => {
-    if (open) void load()
-  }, [open, load])
-  return [rows ?? [], load]
-}
-
-function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onConnect, onAutomations, onOpenChat }) {
+function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onConnect, onAutomations, onOpenChat }) {
   const { config } = bot
-  const [routines, reload] = useRoutines(api, config.id, true)
-  const [busy, setBusy] = useState(null)
-  const [error, setError] = useState(null)
+  const [editing, setEditing] = useState(null)
   const automations = bot.automations ?? []
   const suggestions = bot.suggestions ?? []
   const { active } = partitionBotThreads(bot.threads)
-  const act = async (id, action) => {
-    setBusy(id)
-    setError(null)
-    try {
-      const answer = await api.call('POST', `/routines/${encodeURIComponent(id)}/${action}`)
-      if (answer?.error) throw new Error(answer.error)
-      if (action === 'run' && answer?.session_id) return onOpenChat(answer.session_id)
-      await reload()
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(null)
-    }
-    return undefined
-  }
   return (
     <div className="bp-section">
       <p className="bp-hint">What {config.name} does without being asked. Results never replace your conversation.</p>
-      {error && <p className="bp-error" role="alert">{error}</p>}
+      {list.error && <p className="bp-error" role="alert">{list.error}</p>}
       {active.length > 0 && <>
         <h4>Open work</h4>
         <ul className="bp-items">
@@ -117,32 +89,25 @@ function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestio
           ))}
         </ul>
       </>}
-      {(routines.length > 0 || automations.length > 0) && (
-        <ul className="bp-items">
-          {routines.map((routine) => (
-            <li key={routine.id}>
-              <span>
-                <b className="pv">{routine.name}</b>
-                <small className="pv">{routine.starts ?? routine.cron_5}{routine.last_error ? ` · ${routine.last_error}` : ''}</small>
-              </span>
-              <button type="button" className="bp-icon" disabled={busy === routine.id} aria-label={`Run ${routine.name} now`} title="Run now"
-                onClick={() => act(routine.id, 'run')}><Play size={14} aria-hidden="true" /></button>
-              <Toggle checked={routine.enabled !== false} label={`${routine.enabled === false ? 'Resume' : 'Pause'} ${routine.name}`}
-                onChange={() => act(routine.id, routine.enabled === false ? 'resume' : 'pause')} />
-            </li>
-          ))}
+      {list.findings.length > 0 && <>
+        <h4>What it noticed</h4>
+        <RoutineFindings api={api} list={list} findings={list.findings} />
+      </>}
+      {(list.rows.length > 0 || automations.length > 0) && (
+        <RoutineList api={api} list={list} rows={list.rows} onEdit={setEditing} onRan={(_, chat) => onOpenChat(chat)}>
           {automations.map((auto) => (
             <li key={auto.id}>
-              <span><b className="pv">{auto.name}</b><small>{auto.schedule_or_event || auto.trigger_type}</small></span>
+              <span><b className="pv">{auto.name}</b><small className="pv">{auto.schedule_or_event || auto.trigger_type} · came with the bot</small></span>
               <Toggle checked={!auto.paused} onChange={() => onToggleAutomation(config.id, auto.id)} label={`${auto.paused ? 'Resume' : 'Pause'} ${auto.name}`} />
             </li>
           ))}
-        </ul>
+        </RoutineList>
       )}
+      <button type="button" className="bt-btn bt-btn--sm" onClick={() => setEditing({})}><Plus size={14} aria-hidden="true" />New routine</button>
       <BotSchedule label="Look around" value={config.look_around_cron} onChange={(value) => onSchedule('look_around_cron', value)} />
       <BotSchedule label="Tidy memory" value={config.memory_upkeep_cron} onChange={(value) => onSchedule('memory_upkeep_cron', value)} />
       {suggestions.length > 0 && <>
-        <h4>Automations and suggestions</h4>
+        <h4>Suggestions</h4>
         <ul className="bp-items">
           {suggestions.map((item) => (
             <li key={item.id}>
@@ -157,7 +122,8 @@ function Routines({ bot, api, onSchedule, onToggleAutomation, onPromoteSuggestio
           ))}
         </ul>
       </>}
-      {onAutomations && <button type="button" className="bp-link" onClick={onAutomations}>Set up a routine in Automations</button>}
+      {onAutomations && <button type="button" className="bp-link" onClick={() => { routinesRequest.send(true); onAutomations() }}>See the routines of every bot</button>}
+      {editing && <RoutineEditor api={api} bot={bot} row={editing.id ? editing : null} onSaved={list.reload} onConnect={() => { setEditing(null); onConnect() }} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -250,14 +216,16 @@ export default function BotDetails({
   const [picker, setPicker] = useState(null)
   const [error, setError] = useState(null)
   const { config } = bot
-  const [routines] = useRoutines(api, config.id, section == null)
+  const everyRoutine = useRoutines(api, section == null || section === 'routines')
+  const ofBot = (each) => each.bot_id === config.id
+  const routines = { ...everyRoutine, rows: everyRoutine.rows.filter(ofBot), findings: everyRoutine.findings.filter(ofBot) }
   useEffect(() => { setArmed(null); setError(null) }, [config.id])
   const hidden = Boolean(bot.preferences?.hidden)
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const server = config.backend && config.backend.kind !== 'local_app'
   const run = useBotRun(config, machine)
   const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
-  const working = routines.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
+  const working = routines.rows.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
   const rules = (bot.guard_rules ?? []).length
   const project = projects.find((each) => each.folders?.includes(config.works_in))
 
@@ -311,7 +279,8 @@ export default function BotDetails({
 
   // One step back at a time; the first screen closes the panel.
   const stepBack = (event) => {
-    if (event.key !== 'Escape' || !section || event.defaultPrevented) return
+    // A window opened from here answers its own Escape.
+    if (event.key !== 'Escape' || !section || event.defaultPrevented || !root.current.contains(event.target)) return
     event.preventDefault()
     event.stopPropagation()
     back()
@@ -356,7 +325,7 @@ export default function BotDetails({
               label="Delete" confirm={`Delete ${config.name}? Press again`} onConfirm={() => onDelete(config.id)} />
           </div>
         </>}
-        {section === 'routines' && <Routines bot={bot} api={api} onSchedule={schedule} onToggleAutomation={onToggleAutomation}
+        {section === 'routines' && <Routines bot={bot} api={api} list={routines} onSchedule={schedule} onToggleAutomation={onToggleAutomation}
           onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onConnect={() => onSection('connections')} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
         {section === 'files' && <FilesSection chat={chat} onChanges={onChanges} onCanvas={onCanvas} />}
         {section === 'instructions' && <div className="bp-section is-tall">
