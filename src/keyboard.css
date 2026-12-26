@@ -184,6 +184,21 @@ html[data-reduce-motion] .kb-sheet {
     display: none;
   }
 
+  /* The App and the day go under the chat's name, which keeps the whole line. */
+  .kb-palette .kb-message-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .kb-palette .kb-message-head > .kb-name {
+    align-self: flex-start;
+  }
+
+  .kb-palette .kb-message-meta {
+    margin-left: 0;
+  }
+
   /* Two lines, for the names of the machines that were not searched. */
   .kb-palette .kb-note {
     height: 48px;
