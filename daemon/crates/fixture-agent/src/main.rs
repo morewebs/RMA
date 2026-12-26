@@ -741,6 +741,9 @@ impl FixtureAgent {
             // Something works on after the run that started it, as Claude Code
             // 2.1.346 tells it: a subagent, or for "build" a command.
             "background-claude" => self.scenario_background(&prompt),
+            // Two commands left running, and an agent beside them. One of
+            // the commands fails once the workspace has `fixture-release`.
+            "tasks" => self.scenario_tasks(),
             // A turn the suite ends when it is ready: it waits, polling,
             // for `fixture-release` in the workspace instead of sleeping
             // for a window the test has to beat. An assertion that races
@@ -1001,6 +1004,42 @@ impl FixtureAgent {
         });
     }
 
+    fn scenario_tasks(&mut self) {
+        let task = |id: &str, kind: &str, title: &str| serde_json::json!({"task_id": id, "task_type": kind, "description": title});
+        let serve = task("b1", "local_bash", "Start the dev server");
+        let watch = task("b2", "local_bash", "Watch the tests");
+        let look = task("a1", "local_agent", "Look around");
+        for (call, id, title) in [
+            ("toolu_b1", "b1", "Start the dev server"),
+            ("toolu_b2", "b2", "Watch the tests"),
+        ] {
+            let input = serde_json::json!({"command": format!("run {id}"),
+                "description": title, "run_in_background": true});
+            self.assistant_tool_use(call, "Bash", input);
+            self.background_tasks(serde_json::json!([serve, watch, look]));
+            self.out(
+                serde_json::json!({"type": "system", "subtype": "task_started",
+                "task_id": id, "tool_use_id": call, "description": title,
+                "is_backgrounded": true, "task_type": "local_bash",
+                "session_id": self.session_id}),
+            );
+            self.tool_result(call, "Command running in background", false);
+        }
+        self.background_tasks(serde_json::json!([serve, watch]));
+        self.assistant_text("Both run.");
+        self.result("success", "Both run.", "completed");
+        let session = self.session_id.clone();
+        std::thread::spawn(move || {
+            wait_for_release();
+            let line = serde_json::json!({"type": "system", "subtype": "task_notification",
+                "task_id": "b2", "tool_use_id": "toolu_b2", "status": "failed",
+                "session_id": session});
+            let mut stdout = std::io::stdout().lock();
+            stdout.write_all(format!("{line}\n").as_bytes()).ok();
+            stdout.flush().ok();
+        });
+    }
+
     fn background_tasks(&self, tasks: serde_json::Value) {
         self.out(serde_json::json!({
             "type": "system",
@@ -1089,6 +1128,23 @@ impl FixtureAgent {
                     &request_id,
                     serde_json::json!({"still_queued": [], "cancelled": []}),
                 );
+            }
+            Some("get_task_output") => {
+                let task = frame["request"]["task_id"].as_str().unwrap_or("");
+                let output = format!("starting\n{task} is ready\n");
+                self.control_response_ok(
+                    &request_id,
+                    serde_json::json!({"output": output, "truncated": false, "task_id": task}),
+                );
+            }
+            // The real CLI reports a command it stopped like one that ended.
+            Some("stop_task") => {
+                self.out(
+                    serde_json::json!({"type": "system", "subtype": "task_notification",
+                    "task_id": frame["request"]["task_id"], "status": "stopped",
+                    "session_id": self.session_id}),
+                );
+                self.control_response_ok(&request_id, serde_json::json!({}));
             }
             // What is left of the plan signed in to this folder: the used
             // percentage that a test wrote there.
