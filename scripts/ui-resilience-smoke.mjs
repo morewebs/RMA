@@ -189,9 +189,11 @@ const server = await createServer({
     // switch in either shipped entry point.
     transform(source, id) {
       if (id.endsWith('/Sidebar.jsx')) {
+        const row = '  const renderChatItem = (row, workerCount, open, group) => ('
+        assert.ok(source.includes(row), 'the sidebar draws its rows where the fault goes in')
         return source.replace(
-          '  const renderChatItem = (row, workerCount, open, group, attention) => (',
-          '  const renderChatItem = (row, workerCount, open, group, attention) => (' +
+          row,
+          row +
           "new URLSearchParams(location.search).has('rowFault') && row.id === 'design-review'" +
           " ? (() => { throw new Error('Fixture row render failed') })() :"
         )
@@ -586,7 +588,8 @@ try {
         await resize(width, height)
         await evalPage(`document.documentElement.dataset.density = '${height < 400 ? 'compact' : 'comfortable'}'`)
         await moveMouse(width - 10, 100)
-        await evalPage(`${header}.scrollIntoView({ block: 'nearest' })`)
+        // The first project under it too: on a short screen the list has to scroll to both.
+        await evalPage(`${query('.project-head')}.scrollIntoView({ block: 'nearest' })`)
         await wait(`${opacity(organize, 1)} && ${opacity(add, 1)} && ${opacity(rowAction, 0)}`,
           'the section keeps its buttons with the pointer away, and a project shows none')
         const before = await evalPage(anchor)
@@ -688,7 +691,7 @@ try {
     await wait("document.activeElement.matches('.kb-palette input')")
     await evalPage("document.querySelectorAll('.kb-scope')[1].click()")
     await send('Input.insertText', { text: 'sample conversation data' })
-    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent.includes('sample conversation data')")
+    await wait("document.querySelector('.kb-item.cursor .kb-excerpt')?.textContent.includes('sample conversation data')")
     await key('Enter', 'Enter', 13)
     await wait("document.activeElement.matches('[data-search-message]')")
 
@@ -857,15 +860,16 @@ try {
     }
     const bounds = (selector) => evalPage(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
     const open = async ({ web = false } = {}) => {
-      if (web) {
-        await navigate('/web.html', '#fixture-settings')
-        const account = '.sb-foot [data-labeled]'
-        await wait(visible(account))
-        await press(account)
-      } else {
-        await navigate('/', '#account')
-      }
-      const manageApps = "[...document.querySelectorAll('.account-link .pn-btn')].find(button => button.textContent.includes('Manage Apps'))"
+      // New chat's App picker opens it. A phone keeps the picker behind Chat options.
+      if (web) await navigate('/web.html', '#fixture-settings')
+      else await navigate('/', '#new')
+      const options = '.newchat .nc-mobile-options'
+      const picker = '.newchat [data-picker=harness]'
+      await wait(`${visible(options)} || ${visible(picker)}`)
+      if (await evalPage(visible(options))) await press(options)
+      await wait(`${visible(picker)} && !document.querySelector(${JSON.stringify(picker)}).disabled`)
+      await press(picker)
+      const manageApps = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Manage apps…')"
       await wait(`Boolean(${manageApps}?.getClientRects().length)`)
       await evalPage(`${manageApps}.click()`)
       await wait(visible('.dv-apps-app-head'))
