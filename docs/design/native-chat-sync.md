@@ -13,6 +13,25 @@ App's own session: the same ID, in the App's own storage and folder. Its past is
 copied into RMA's log, and turns added in the App later are read in before the
 next message goes out.
 
+**What it runs with.** The chat keeps the model, effort and permission its log
+last names, however far back that is. The log is read again when the chat goes
+on, so a change made in the App meanwhile counts. A change made in the message
+box comes before both. A mode RMA has no word for becomes the nearest one that
+allows no more, for example Claude's `dontAsk` becomes Manual, and Codex's
+read-only becomes Plan. Only when the log names no permission does the last one
+picked in RMA apply. When the log can't be read, RMA asks the person to choose.
+If the first message fails, the chat exists already: what is picked after that
+is changed on it before the next message.
+
+**Which turns are RMA's.** Claude Code writes the program into each record, and
+Codex names each turn, so RMA keeps the names of its own latest turns. Matching
+by the message's text is left for logs without either. Notes alone, such as a
+compaction, are never a missed turn.
+
+**Where the log is.** It is looked for by its conversation when it is no longer
+where it was, compressed ones included. If it can't be read, the message is not
+sent and stays in the box.
+
 RMA says a chat is open elsewhere only on evidence, and checks again when a
 message is sent:
 
@@ -20,12 +39,17 @@ message is sent:
   The process has to be running, and has to be the one that was listed.
 - **Codex** holds the chat's log open while it works in it. A lock file that was
   left behind proves nothing.
-- **Either App**: an unfinished turn in a log written in the last 20 seconds.
+- **Either App**: an unfinished turn in a log written in the last 20 seconds,
+  unless the turn is one of RMA's own.
+
+These checks run before every message, not only the first, while RMA has no turn
+of its own under way in the chat.
 
 A chat that is open elsewhere takes no message in RMA. "Continue in a copy" forks
 it instead. A Codex chat that is open but idle in its App holds nothing RMA can
 see. When there is an unfinished turn and no evidence of a program, RMA says that
-it can't tell and lets the person continue.
+it can't tell and lets the person continue. In a chat that was continued already
+it says so once, as a note. A lookup that fails counts the same way.
 
 Archived chats, chats with two different copies and chats whose folder is gone
 can't be continued until that is put right in the App or on disk.
