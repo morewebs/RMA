@@ -17,17 +17,25 @@ const {
   CHATS_PAGE,
   CHAT_SORTS,
   PROJECT_PAGE,
+  STATUS_FILTERS,
   arrangeByHand,
   arrangeChatRows,
   chatDropIntent,
   chatMark,
+  filterIn,
+  filterLine,
   followSort,
+  holdFiltered,
+  isFiltering,
+  loadChatFilter,
   loadChatOrders,
   loadChatSort,
   loadPins,
   markLabel,
+  matchingIds,
   moreHint,
   nestTeams,
+  normalizeFilter,
   ordersForManual,
   pinnedRows,
   planList,
@@ -37,9 +45,11 @@ const {
   sortChatRows,
   sortOfList,
   splitPinnedRows,
+  storeChatFilter,
   storeChatOrders,
   storeChatSort,
   storePins,
+  toggleFilter,
   togglePin,
   withoutBotChats,
 } = await import('./sidebar-list.js')
@@ -64,7 +74,7 @@ const DATED = [
 ]
 
 test('each sort reads one fact, and none of them reads what a chat does by itself', () => {
-  assert.deepEqual(CHAT_SORTS.map(({ label }) => label), ['Newest first', 'Recent activity', 'Name', 'Manual'])
+  assert.deepEqual(CHAT_SORTS.map(({ label }) => label), ['Newest first', 'Recent activity', 'Name', 'Manual order'])
   assert.deepEqual(ids(sortChatRows(DATED, 'newest')), ['c', 'b', 'a'])
   assert.deepEqual(ids(sortChatRows(DATED, 'recent')), ['a', 'b', 'c'])
   assert.deepEqual(ids(sortChatRows(DATED, 'name')), ['c', 'b', 'a'], 'numbers in a name count as numbers')
@@ -84,6 +94,73 @@ test('ties break on the id, whatever order the rows arrive in', () => {
     assert.deepEqual(ids(sortChatRows(same, id)), ['a', 'b', 'c'], id)
     assert.deepEqual(ids(sortChatRows([...same].reverse(), id)), ['a', 'b', 'c'], id)
   }
+})
+
+// ---- which chats a list shows ----
+
+const MIXED = [
+  row('a', { harness: 'codex', status: 'running', executor: 'm1' }),
+  row('b', { harness: 'codex', status: 'idle', executor: 'm2' }),
+  row('c', { harness: 'claude', status: 'idle', executor: 'm1' }),
+  row('d', { harness: 'claude', status: 'waiting', attention: { kind: 'approval' }, executor: 'm2' }),
+]
+const matching = (filter, unread = new Set(['b', 'c'])) => [...matchingIds(MIXED, normalizeFilter(filter), unread)]
+
+test('a filter takes any choice within a part, and every part at once', () => {
+  assert.deepEqual(matching({}), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(matching({ status: ['unread'] }), ['b', 'c'])
+  assert.deepEqual(matching({ status: ['working'] }), ['a'])
+  assert.deepEqual(matching({ status: ['waiting'] }), ['d'])
+  assert.deepEqual(matching({ status: ['unread', 'working'] }), ['a', 'b', 'c'])
+  assert.deepEqual(matching({ status: ['unread'], apps: ['codex'] }), ['b'])
+  assert.deepEqual(matching({ apps: ['codex', 'claude'], machines: ['m2'] }), ['b', 'd'])
+  assert.deepEqual(matching({ apps: ['gone'] }), [])
+})
+
+test('a filter is kept as it was chosen, repaired, and says itself in words', () => {
+  store.clear()
+  assert.equal(isFiltering(loadChatFilter()), false)
+  let filter = toggleFilter(loadChatFilter(), 'apps', 'codex')
+  filter = toggleFilter(filter, 'status', 'working')
+  filter = toggleFilter(filter, 'status', 'unread')
+  storeChatFilter(filter)
+  assert.deepEqual(loadChatFilter(), { status: ['unread', 'working'], apps: ['codex'], machines: [] })
+  assert.equal(filterLine(filter, (_part, id) => id.toUpperCase()), 'Unread, Working, CODEX')
+  assert.equal(isFiltering(toggleFilter(toggleFilter(toggleFilter(filter, 'apps', 'codex'), 'status', 'working'), 'status', 'unread')), false)
+  store.set('openremote-chat-filter', '{"status":["nonsense",4],"apps":"codex"}')
+  assert.deepEqual(loadChatFilter(), { status: [], apps: [], machines: [] })
+  store.set('openremote-chat-filter', '{')
+  assert.equal(isFiltering(loadChatFilter()), false)
+  assert.deepEqual(STATUS_FILTERS.map(({ label }) => label), ['Unread', 'Working', 'Needs you'])
+})
+
+test('a machine is a choice of Cloud, so Local reads past it and keeps it', () => {
+  const filter = normalizeFilter({ apps: ['codex'], machines: ['m1'] })
+  assert.deepEqual(filterIn(filter, 'local'), { status: [], apps: ['codex'], machines: [] })
+  assert.equal(filterIn(filter, 'cloud'), filter)
+})
+
+test('a filtered list lets no row go and takes none in while the person is in it', () => {
+  const shown = (held) => [...held.ids].sort()
+  const at = (held, matches, over = {}) => holdFiltered(held, { view: 'unread', matches: new Set(matches), ...over })
+  let held = at(null, ['a', 'b'])
+  assert.deepEqual(shown(held), ['a', 'b'])
+  // Read by opening it, or finished in the background: it stays, and the same
+  // answer is the same object, so nothing is drawn again.
+  assert.equal(at(held, ['b']), held)
+  // A new match waits for the pointer and the keyboard to leave.
+  assert.equal(at(held, ['a', 'b', 'c'], { still: false }), held)
+  held = at(held, ['a', 'b', 'c'])
+  assert.deepEqual(shown(held), ['a', 'b', 'c'])
+  // Opening a chat keeps it, and lets go of what stopped matching before.
+  held = at(held, ['b', 'c'], { active: 'b', still: false })
+  assert.deepEqual(shown(held), ['b', 'c'])
+  held = at(held, ['c'], { active: 'b' })
+  assert.deepEqual(shown(held), ['b', 'c'])
+  held = at(held, ['c'], { active: 'c' })
+  assert.deepEqual(shown(held), ['c'])
+  // Another filter, or Local for Cloud, starts again.
+  assert.deepEqual(shown(at(held, ['d'], { view: 'codex' })), ['d'])
 })
 
 test('recent activity is the last message the user sent, then the creation time, then the last change', () => {

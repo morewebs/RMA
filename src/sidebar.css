@@ -496,6 +496,52 @@
   color: var(--text-3);
 }
 
+/* What a filter shows, under the heading whose button set it. */
+.sb-project-organize[data-filtering] {
+  color: var(--text-accent);
+}
+
+.sb-filter-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  color: var(--text-2);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.sb-filter-line > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-filter-line > button {
+  flex: none;
+  height: 24px;
+  margin-inline-end: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sb-filter-line > button:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+/* A row the filter no longer asks for stays where it is, a step back. */
+.chat-row[data-held] > :is(.chat-app, .chat-titles, .chat-device) {
+  opacity: 0.55;
+}
+
 /* The slot at the end of a row, and the one mark in it. */
 .sb-mark {
   display: grid;

@@ -13,6 +13,24 @@ export function menuActions(items) {
     .filter(({ item }) => (item.onSelect || item.submenu) && !item.disabled)
 }
 
+/** Where the keys start in a list: on its current choice, else on its first row. */
+export function firstChoice(items) {
+  const rows = menuActions(items)
+  return (rows.find(({ item }) => item.checked) ?? rows.find(({ item }) => !item.back))?.i ?? -1
+}
+
+/**
+ * A row's own list as a page of the menu, for a finger or a narrow window,
+ * where a list beside it would lie over what it belongs to: a way back with
+ * the row's name, then the list.
+ */
+export function menuPage(parent, back) {
+  return [
+    { label: 'Back', hint: parent.label, back: true, keepOpen: true, onSelect: back },
+    ...parent.submenu,
+  ]
+}
+
 /**
  * Where an arrow, Home or End moves the cursor among `list` ({ i } rows)
  * from position `at` (-1: nothing under the cursor yet). `null` for any

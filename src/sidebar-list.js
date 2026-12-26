@@ -9,6 +9,7 @@ import { canonical } from './status-words.js'
 const PIN_KEY = 'openremote-pinned-chats'
 const ORDER_KEY = 'openremote-chat-order'
 const SORT_KEY = 'openremote-chat-sort'
+const FILTER_KEY = 'openremote-chat-filter'
 const validIds = (value) => [...new Set((Array.isArray(value) ? value : []).filter((id) => typeof id === 'string' && id))]
 
 // Five per project: a head, its chats and the next head within one glance; a
@@ -68,12 +69,12 @@ export function withoutBotChats(rows) {
 
 // ---- the order of a list ----
 
-/** The sorts the Projects menu offers for chats, in its order. */
+/** The sorts the menu offers for chats, in its order. */
 export const CHAT_SORTS = [
   { id: 'newest', label: 'Newest first' },
   { id: 'recent', label: 'Recent activity' },
   { id: 'name', label: 'Name' },
-  { id: 'manual', label: 'Manual' },
+  { id: 'manual', label: 'Manual order' },
 ]
 
 const isListKey = (key) => /^(local|cloud):(flat|project:.+)$/.test(key)
@@ -149,6 +150,86 @@ export function ordersForManual(orders, shown) {
   const next = { ...orders }
   for (const [key, ids] of Object.entries(shown)) if (!next[key]?.length && ids.length) next[key] = ids
   return next
+}
+
+// ---- which chats a list shows ----
+
+/** The states the menu can filter by, each with the mark its chats wear. */
+export const STATUS_FILTERS = [
+  { id: 'unread', label: 'Unread', mark: 'unread' },
+  { id: 'working', label: 'Working', mark: 'running' },
+  { id: 'waiting', label: 'Needs you', mark: 'waiting' },
+]
+
+export function normalizeFilter(value) {
+  const known = validIds(value?.status)
+  return {
+    status: STATUS_FILTERS.map(({ id }) => id).filter((id) => known.includes(id)),
+    apps: validIds(value?.apps),
+    machines: validIds(value?.machines),
+  }
+}
+
+export function loadChatFilter() {
+  try { return normalizeFilter(JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null')) } catch { return normalizeFilter(null) }
+}
+
+export function storeChatFilter(filter) {
+  try { localStorage.setItem(FILTER_KEY, JSON.stringify(filter)) } catch { /* Keep this run's filter. */ }
+}
+
+/** The filter after a press on one of its choices: `part` is status, apps or machines. */
+export function toggleFilter(filter, part, id) {
+  const on = filter[part]
+  return normalizeFilter({ ...filter, [part]: on.includes(id) ? on.filter((other) => other !== id) : [...on, id] })
+}
+
+/** What of the filter counts in this mode: Local has one machine, so none to choose. */
+export function filterIn(filter, mode) {
+  return mode === 'cloud' || !filter.machines.length ? filter : { ...filter, machines: [] }
+}
+
+export function isFiltering(filter) {
+  return filter.status.length + filter.apps.length + filter.machines.length > 0
+}
+
+const HAS_STATUS = {
+  unread: (row, unread) => unread.has(row.id),
+  working: (row) => chatMark([row]) === 'running',
+  waiting: (row) => chatMark([row]) === 'waiting',
+}
+
+/** The ids of the rows a filter asks for: any choice within a part, and every part. */
+export function matchingIds(rows, filter, unread = new Set()) {
+  const any = (chosen, test) => chosen.length === 0 || chosen.some(test)
+  return new Set((rows ?? []).filter((row) =>
+    any(filter.status, (id) => HAS_STATUS[id](row, unread))
+    && any(filter.apps, (id) => row.harness === id)
+    && any(filter.machines, (id) => row.executor === id)).map((row) => row.id))
+}
+
+/**
+ * The ids a filtered list shows, given what it showed (`held`). A row that
+ * stops matching stays until the person changes the filter or goes to another
+ * view, so none goes from under the pointer; the chat they opened stays while
+ * it is open. A row that starts matching joins only while the list is `still`:
+ * no pointer over it and no keyboard in it. `view` names the filter and mode.
+ */
+export function holdFiltered(held, { view, matches, active = null, still = true }) {
+  if (!held || held.view !== view) return { view, active, ids: new Set(matches) }
+  const kept = held.active === active ? held.ids
+    : new Set([...held.ids].filter((id) => matches.has(id) || id === active))
+  const ids = still && [...matches].some((id) => !kept.has(id)) ? new Set([...kept, ...matches]) : kept
+  return ids === held.ids ? held : { view, active, ids }
+}
+
+/** The filter in words: "Unread, Codex". `nameOf` answers for an App or a machine. */
+export function filterLine(filter, nameOf = (_part, id) => id) {
+  return [
+    ...STATUS_FILTERS.filter(({ id }) => filter.status.includes(id)).map(({ label }) => label),
+    ...filter.apps.map((id) => nameOf('apps', id)),
+    ...filter.machines.map((id) => nameOf('machines', id)),
+  ].join(', ')
 }
 
 function normalizeOrders(value) {

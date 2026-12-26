@@ -263,6 +263,15 @@ test('section buttons are always there, and those of one project wait for the po
   assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
 })
 
+test('a filter narrows the lists, never Needs you or a search, and says so', () => {
+  assert.match(source, /const filtering = isFiltering\(filter\) && !searching/)
+  assert.match(source, /const needs = useMemo\(\(\) => needsYou\(rows\), \[rows\]\)/)
+  assert.match(source, /still: !sessionsAnswered \|\| !\(inList\.pointer \|\| inList\.keyboard\)/)
+  assert.match(source, /className="sb-filter-line"[\s\S]{0,700}>Clear<\/button>/)
+  assert.match(source, /useEffect\(\(\) => \{ storeChatFilter\(chatFilter\) \}, \[chatFilter\]\)/)
+  assert.match(css, /\.chat-row\[data-held\][^{]*\{\s*opacity: 0\.55;/)
+})
+
 test('New chat and Bots stay while the other tools scroll away under a clean edge', () => {
   const above = source.slice(source.indexOf('<div className="sb-actions">'), source.indexOf('<div className="sb-notes">'))
   assert.match(above, /<SidebarTools [^>]*tools=\{fixed\}/)
@@ -287,10 +296,12 @@ test('the keyboard shows a cut-off name in full, as the tooltip does for the poi
   assert.match(hook, /name\.scrollWidth/)
 })
 
-test('the menu sorts projects and chats in two labelled groups, and a drag makes one list Manual', () => {
-  const menu = source.slice(source.indexOf('const organizationItems = () => ['), source.indexOf("label: 'Collapse all projects'"))
-  assert.ok(menu.indexOf("{ header: 'Sort projects' }") < menu.indexOf("{ header: 'Sort chats' }"))
-  assert.match(menu, /\.\.\.CHAT_SORTS\.map\(/)
+test('the menu is a few rows that open their choices, and a drag makes one list Manual', () => {
+  const menu = source.slice(source.indexOf('const organizationItems = (choices) => {'), source.indexOf('const openedBySearch'))
+  const rows = ["label: 'Sort chats by'", "label: 'Sort projects by'", "label: 'Filter by'", "'Expand all projects' : 'Collapse all projects'"].map((text) => menu.indexOf(text))
+  assert.ok(rows.every((at, i) => at > (rows[i - 1] ?? 0)), 'chats, projects, filter, folds, in that order')
+  assert.match(menu, /submenu: choice\(CHAT_SORTS, chatSort\.sort, chooseChatSort\)/)
+  assert.match(menu, /many: true, keepOpen: true, checked: filter\[part\]\.includes\(id\)/)
   assert.match(source, /setChatSort\(\(current\) => arrangeByHand\(current, key\)\)/)
   assert.match(source, /useEffect\(\(\) => \{ storeChatSort\(chatSort\) \}, \[chatSort\]\)/, 'and the choice survives a reload')
 })

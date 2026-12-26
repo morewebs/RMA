@@ -10,7 +10,9 @@ import {
   ArrowRight,
   ArrowSquareOut,
   ArrowUp,
+  ArrowsDownUp,
   ArrowsInLineVertical,
+  ArrowsOutLineVertical,
   CaretDown,
   ChatCircle,
   CheckCircle,
@@ -23,12 +25,14 @@ import {
   DotsThree,
   FolderOpen,
   FolderSimple,
+  FunnelSimple,
   House,
   PushPin,
   PushPinSlash,
   MagnifyingGlass,
   PencilSimple,
   Plus,
+  SlidersHorizontal,
   TrashSimple,
   UsersThree,
   X,
@@ -61,6 +65,7 @@ import './move.css'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { listHasUnread, loadSeen, markSeen, recordSeen, seedSeen, storeSeen, unreadIds } from './unread.js'
 import { HarnessMark } from './brand-marks.jsx'
+import { harnessLabel } from './harness-names.js'
 import ContextMenu from './ContextMenu.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
 import { shownTitle } from './rename-chat.js'
@@ -69,9 +74,10 @@ import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
 import {
-  CHATS_PAGE, CHAT_SORTS, PROJECT_PAGE, arrangeByHand, chatDropIntent, chatMark, followSort, loadChatOrders, loadChatSort, loadPins,
-  markLabel, moreHint, nestTeams, ordersForManual, placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, sortChatRows,
-  sortOfList, splitPinnedRows, storeChatOrders, storeChatSort, storePins, togglePin, withoutBotChats,
+  CHATS_PAGE, CHAT_SORTS, PROJECT_PAGE, STATUS_FILTERS, arrangeByHand, chatDropIntent, chatMark, filterIn, filterLine, followSort, holdFiltered,
+  isFiltering, loadChatFilter, loadChatOrders, loadChatSort, loadPins, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
+  placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, sortChatRows, sortOfList, splitPinnedRows, storeChatFilter, storeChatOrders,
+  storeChatSort, storePins, toggleFilter, togglePin, withoutBotChats,
 } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useKeyLabel, useShortcut } from './keyboard.jsx'
@@ -101,6 +107,8 @@ const PINNED = 'pinned'
 const PROJECT_DRAG_TYPE = 'application/x-openremote-project'
 const projectGroup = (id) => `project:${id}`
 // The end of "Sort ..." on a row whose list is Manual and of the line after it.
+const PROJECT_SORTS = [{ id: 'manual', label: 'Manual order' }, { id: 'name', label: 'Name' }, { id: 'recent', label: 'Recent activity' }]
+
 const SORT_WORDS = { newest: 'newest first', recent: 'by recent activity', name: 'by name' }
 
 // The slot at a row's end. It is always there, so a mark that comes or goes
@@ -352,6 +360,11 @@ export default function Sidebar({
   const [pins, setPins] = useState(loadPins)
   const [chatOrders, setChatOrders] = useState(loadChatOrders)
   const [chatSort, setChatSort] = useState(() => loadChatSort(chatOrders))
+  const [chatFilter, setChatFilter] = useState(loadChatFilter)
+  useEffect(() => { storeChatFilter(chatFilter) }, [chatFilter])
+  // Whether the pointer is over the list or the keyboard is on one of its rows:
+  // a filtered list takes no new row while it is.
+  const [inList, setInList] = useState({ pointer: false, keyboard: false })
   const [revealedChat, setRevealedChat] = useState(null)
   useEffect(() => { storePins(pins) }, [pins])
   useEffect(() => { storeChatOrders(chatOrders) }, [chatOrders])
@@ -445,7 +458,23 @@ export default function Sidebar({
     // A search looks through a bot's chats too. The lists at rest do not.
     return searching ? everywhere : { ...everywhere, rows: listRows }
   }, [orderedProjects, rows, listRows, query, projectFilter, searching])
-  const listed = filtered.rows
+  // The ids that should carry the quiet mark. Ordering never consults it, so
+  // nothing jumps under the pointer when a mark appears or clears.
+  const unread = useMemo(() => unreadIds(seen, rows), [seen, rows])
+  // The filter narrows Pinned, Projects and Chats. A search looks past it, and
+  // Needs you never reads it. Which rows stay is holdFiltered's rule.
+  const filter = useMemo(() => filterIn(chatFilter, mode), [chatFilter, mode])
+  const filtering = isFiltering(filter) && !searching
+  const matches = useMemo(() => filtering ? matchingIds(listRows, filter, unread) : null, [filtering, listRows, filter, unread])
+  const heldRows = useRef(null)
+  heldRows.current = matches && holdFiltered(heldRows.current, {
+    view: `${mode} ${JSON.stringify(filter)}`,
+    matches,
+    active,
+    still: !sessionsAnswered || !(inList.pointer || inList.keyboard),
+  })
+  const heldIds = heldRows.current?.ids ?? null
+  const listed = useMemo(() => heldIds ? filtered.rows.filter((row) => heldIds.has(row.id)) : filtered.rows, [filtered, heldIds])
   // Search can reveal results without changing the saved fold.
   const chatsExpanded = !chatsCollapsed || searching
   const filterProject = (projects ?? []).find(p => p.id === projectFilter)
@@ -492,7 +521,16 @@ export default function Sidebar({
   for (let id = revealedChat; id && !revealedBranch.has(id); id = nest.parents.get(id)) revealedBranch.add(id)
   const teamOpen = (id) => !foldedTeams[id] || (revealedBranch.has(id) && id !== revealedChat)
   const rest = nest.top
-  const grouped = useMemo(() => sections(filtered.projects, rest, folders), [filtered.projects, rest, folders])
+  const grouped = useMemo(() => {
+    const all = sections(filtered.projects, rest, folders)
+    return filtering ? { ...all, projects: all.projects.filter(({ items }) => items.length > 0) } : all
+  }, [filtered.projects, rest, folders, filtering])
+  // The lists without the filter, which is what an order made by hand is for.
+  const whole = useMemo(() => {
+    if (!filtering) return grouped
+    const { regular } = splitPinnedRows(listRows, pins)
+    return sections(orderedProjects, nestTeams(regular, (row) => folders.get(projectWorkspace(row))).top, folders)
+  }, [filtering, grouped, listRows, pins, orderedProjects, folders])
   // Every lead's workers among all the rows, for the status a lead's row
   // shows of its whole team, wherever each worker is listed.
   const teams = useMemo(() => nestTeams(rows).kids, [rows])
@@ -512,10 +550,6 @@ export default function Sidebar({
   // The names two or more projects share, so each head can say which folder it is.
   const sharedNames = useMemo(() => duplicatedNames(projects), [projects])
 
-  // The ids that should carry the quiet mark. Ordering never consults it:
-  // the sorts above keep the order they had, so nothing jumps under the
-  // pointer when a mark appears or clears.
-  const unread = useMemo(() => unreadIds(seen, rows), [seen, rows])
   // Which project groups hold an unread chat: one pass over the rows, where a
   // count per group re-walked every group.
   const unreadIn = useMemo(() => unreadProjects(listRows, unread, folders), [listRows, unread, folders])
@@ -558,7 +592,7 @@ export default function Sidebar({
     const at = orderedProjects.findIndex(p => p.id === project.id)
     const canMove = delta => {
       const neighbor = orderedProjects[at + delta]
-      return !searching && Boolean(neighbor) && neighbor.projectMachine === project.projectMachine &&
+      return !searching && !filtering && Boolean(neighbor) && neighbor.projectMachine === project.projectMachine &&
         projectPreferences.pins.includes(neighbor.id) === pinned
     }
     return [
@@ -625,32 +659,56 @@ export default function Sidebar({
   // their order in store, for the next time Manual is chosen.
   const chooseChatSort = (sort) => {
     rememberRows('chat')
-    if (sort === 'manual' && !searching) setChatOrders((current) => ordersForManual(current, arrangement.current.drawn))
+    if (sort === 'manual' && !searching) setChatOrders((current) => ordersForManual(current,
+      Object.fromEntries(Object.entries(arrangement.current.drawn).map(([key, items]) => [key, items.map((row) => row.id)]))))
     setChatSort({ sort, manual: [] })
   }
-  const byHand = chatSort.manual.filter((key) => key.startsWith(`${mode}:`)).length
+  const changeFilter = (next) => {
+    rememberRows('chat')
+    setChatFilter(next)
+  }
+  // What a filter can name, read when the menu opens so its rows hold still.
+  const filterChoices = () => ({
+    apps: [...new Set([...listRows.map((row) => row.harness), ...filter.apps])].filter(Boolean)
+      .sort((a, b) => filterName('apps', a).localeCompare(filterName('apps', b))),
+    machines: mode === 'cloud' ? [...new Set([...listRows.map((row) => row.executor), ...filter.machines])].filter(Boolean)
+      .sort((a, b) => filterName('machines', a).localeCompare(filterName('machines', b))) : [],
+  })
+  const filterName = (part, id) => String((part === 'apps' ? harnessLabel(id, capabilities?.harnesses) : deviceName(devices, id)) ?? id)
+  const filterWords = filtering ? filterLine(filter, filterName) : null
+  const allFolded = (projects ?? []).length > 0 && projects.every((project) => collapsed[project.id])
+  const foldAll = (fold) => {
+    const next = fold ? Object.fromEntries((projects ?? []).map((project) => [project.id, true])) : {}
+    setCollapsed(next)
+    storeCollapsed(next)
+  }
 
-  const organizationItems = () => [
-    { header: 'Sort projects' },
-    ...[['manual', 'Manual order'], ['name', 'Name'], ['recent', 'Recent activity']].map(([id, label]) => ({
-      label, icon: projectPreferences.sort === id ? <CheckCircle size={14} /> : <Circle size={14} />,
-      onSelect: () => arrangeProjects(current => ({ ...current, sort: id })),
-    })),
-    { divider: true },
-    { header: 'Sort chats' },
-    ...CHAT_SORTS.map(({ id, label }) => ({
-      label, icon: chatSort.sort === id ? <CheckCircle size={14} /> : <Circle size={14} />,
-      hint: id === 'manual' && chatSort.sort !== 'manual' && byHand > 0 ? `${byHand} ${byHand === 1 ? 'list' : 'lists'}` : undefined,
-      onSelect: () => chooseChatSort(id),
-    })),
-    { divider: true },
-    { label: 'Collapse all projects', icon: <ArrowsInLineVertical size={14} />, onSelect: () => {
-      const next = Object.fromEntries((projects ?? []).map(p => [p.id, true]))
-      setCollapsed(next)
-      storeCollapsed(next)
-    } },
-    { label: 'Expand all projects', icon: <CaretDown size={14} />, onSelect: () => { setCollapsed({}); storeCollapsed({}) } },
-  ]
+  // `choices` is what filterChoices found as the menu opened.
+  const organizationItems = (choices) => {
+    const choice = (list, current, choose) => list.map(({ id, label }) => ({ label, checked: current === id, onSelect: () => choose(id) }))
+    const filters = (part, list) => list.map(({ id, label, icon }) => ({
+      label, icon, many: true, keepOpen: true, checked: filter[part].includes(id),
+      onSelect: () => changeFilter((current) => toggleFilter(current, part, id)),
+    }))
+    return [
+      { label: 'Sort chats by', icon: <ArrowsDownUp size={14} />, submenu: choice(CHAT_SORTS, chatSort.sort, chooseChatSort) },
+      { label: 'Sort projects by', icon: <FolderSimple size={14} />,
+        submenu: choice(PROJECT_SORTS, projectPreferences.sort, (sort) => arrangeProjects((current) => ({ ...current, sort }))) },
+      { label: 'Filter by', icon: <FunnelSimple size={14} />, submenu: [
+        { header: 'Status' },
+        ...filters('status', STATUS_FILTERS.map(({ mark, ...status }) => ({ ...status, icon: <span aria-hidden="true"><StatusMark mark={mark} /></span> }))),
+        ...(choices.apps.length > 0 ? [{ header: 'App' }] : []),
+        ...filters('apps', choices.apps.map((id) => ({ id, label: filterName('apps', id), icon: <HarnessMark harness={id} size={14} /> }))),
+        ...(choices.machines.length > 1 ? [
+          { header: 'Machine' },
+          ...filters('machines', choices.machines.map((id) => ({ id, label: filterName('machines', id), icon: <Desktop size={14} /> }))),
+        ] : []),
+      ] },
+      { divider: true },
+      { label: allFolded ? 'Expand all projects' : 'Collapse all projects', disabled: !projects?.length,
+        icon: allFolded ? <ArrowsOutLineVertical size={14} /> : <ArrowsInLineVertical size={14} />, onSelect: () => foldAll(!allFolded) },
+    ]
+  }
 
   // A search opens the projects it matches, whatever the person had folded
   // away: the grouped rows only draw while a project is open, so a folded
@@ -709,9 +767,13 @@ export default function Sidebar({
   }
   const groupsByChat = new Map()
   for (const [group, plan] of lists) for (const row of plan.shown) groupsByChat.set(row.id, group)
-  // Every list as it stands, folded ones too, by the key its order is kept under.
-  const drawn = Object.fromEntries([['flat', flatPlan], ...[...projectPlans].map(([id, plan]) => [projectGroup(id), plan])]
-    .map(([group, plan]) => [`${mode}:${group}`, plan.items.map((row) => row.id)]))
+  // Every list as it stands, folded ones and filtered rows too, by the key its
+  // order is kept under.
+  const drawn = Object.fromEntries([['flat', whole.flat], ...whole.projects.map(({ project, items }) => [projectGroup(project.id), items])]
+    .map(([group, items]) => {
+      const key = `${mode}:${group}`
+      return [key, sortChatRows(items, sortOfList(chatSort, key), chatOrders[key])]
+    }))
   // Menus hold their rows while open, but a poll may have changed the chat's
   // list before an action is chosen.
   const arrangement = useRef(null)
@@ -1029,7 +1091,7 @@ export default function Sidebar({
       const key = `${view.mode}:${target.group}`
       // A list on a sort starts from the order it is seen in.
       const previous = (sortOfList(view.chatSort, key) === 'manual' && view.chatOrders[key]) || []
-      const next = reorderChatRows(previous, list.items, id, target.id, target.side)
+      const next = reorderChatRows(previous, view.drawn[key] ?? [], id, target.id, target.side)
       if (next === previous) return
       rememberRows('chat')
       setChatOrders((current) => ({ ...current, [key]: next }))
@@ -1512,6 +1574,8 @@ export default function Sidebar({
         // The quiet mark: a brighter name, and a dot in the status slot while
         // nothing more pressing is in it.
         data-unread={unread.has(row.id) ? 'true' : undefined}
+        // Still listed, though the filter no longer asks for it.
+        data-held={matches && !matches.has(row.id) && row.id !== active ? '' : undefined}
         // The row's tooltip while its stream is between attempts: the same
         // word the pane header shows, so a transcript that stopped is not read
         // as an agent still thinking. No dot, no status change.
@@ -1777,6 +1841,10 @@ export default function Sidebar({
         {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
       </div>
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}
+        onPointerEnter={() => setInList((now) => ({ ...now, pointer: true }))}
+        onPointerLeave={() => setInList((now) => ({ ...now, pointer: false }))}
+        onFocus={({ target }) => setInList((now) => ({ ...now, keyboard: target.matches(':focus-visible') && target.closest('.sb-rows, .project') != null }))}
+        onBlur={() => setInList((now) => ({ ...now, keyboard: false }))}
         // The edge under the rows above is drawn only while something is beneath it.
         onScroll={({ currentTarget }) => currentTarget.parentElement.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0)}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
@@ -1843,9 +1911,10 @@ export default function Sidebar({
 
         <div className="section-title sb-projects-head">
           Projects
-          <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" aria-expanded={menu?.organizingProjects === true} onClick={e => {
-            setMenu({ anchor: e.currentTarget, organizingProjects: true, items: organizationItems() })
-          }}><DotsThree size={20} weight="bold" /></button>
+          <button type="button" className="sb-project-organize" aria-label="Sort and filter" title={filterWords ? `Sort and filter. Showing ${filterWords}` : 'Sort and filter'}
+            data-filtering={filterWords ? '' : undefined} aria-haspopup="menu" aria-expanded={menu?.organizing != null} onClick={e => {
+              setMenu(menu?.organizing ? null : { anchor: e.currentTarget, organizing: filterChoices(), label: 'Sort and filter' })
+            }}><SlidersHorizontal size={16} weight="bold" /></button>
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
           {!paired && (
@@ -1860,9 +1929,17 @@ export default function Sidebar({
             </button>
           )}
         </div>
+        {filterWords && (
+          <div className="sb-filter-line">
+            <span className={filter.machines.length > 0 ? 'pv' : undefined} role="status" title={filterWords}>
+              {pinned.length + grouped.projects.length + grouped.flat.length > 0 || !sessionsAnswered ? filterWords : `No chats match ${filterWords}`}
+            </span>
+            <button type="button" aria-label="Clear the filter" onClick={() => changeFilter(normalizeFilter(null))}>Clear</button>
+          </div>
+        )}
         {phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
         {catalogNotices.map(notice => <p key={notice.id} className="sb-empty" role="status">{notice.text}</p>)}
-        {!phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && (
+        {!phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && !filtering && (
           web && !projectsAnswered ? (
             <SidebarSkeleton area="projects">Loading your projects...</SidebarSkeleton>
           ) : <p className="sb-empty">{projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}</p>
@@ -2082,7 +2159,7 @@ export default function Sidebar({
             {/* Only while there are chats to be outside a project: with every
                 project at zero, the projects say it and this line would be a
                 second sentence about nothing. */}
-            {!searching && grouped.projects.length > 0 && grouped.flat.length === 0 && listRows.length > 0 && (
+            {!searching && !filtering && grouped.projects.length > 0 && grouped.flat.length === 0 && listRows.length > 0 && (
               <p className="sb-empty">
                 {relocatedChatsLine(pinned.some((row) => !folders.has(projectWorkspace(row)))) ?? (sessionsAnswered ? 'No chats outside projects.' : chatLoadText)}
               </p>
@@ -2108,7 +2185,7 @@ export default function Sidebar({
                 says it has no chats yet; the generic line would say it twice. An
                 unanswered first poll is not "no chats yet": until the list has
                 answered, the line says it is still reading. */}
-            {!searching && listRows.length === 0 && grouped.projects.length === 0 && (
+            {!searching && !filtering && listRows.length === 0 && grouped.projects.length === 0 && (
               canShowChatSkeleton ? (
                 <SidebarSkeleton area="chats">Loading your chats...</SidebarSkeleton>
               ) : (
@@ -2145,7 +2222,7 @@ export default function Sidebar({
       {menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
-        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign={menu.align} items={menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign={menu.align} items={menu.organizing ? organizationItems(menu.organizing) : menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? (menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined)} onClose={() => setMenu(null)} />
       )}
       {moving && (
         // The project picker the app already has, opened where the row's menu

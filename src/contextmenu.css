@@ -91,6 +91,20 @@
   color: var(--text-2);
 }
 
+/* The current choice, and only that one, is ticked. */
+.ctx-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-left: auto;
+  color: var(--text-1);
+}
+
+/* A row that is off says why at its end. */
+.ctx-hint + .ctx-caret {
+  margin-left: 0;
+}
+
 /* The submenu: names (projects, folders) can run long, so they end in an
    ellipsis, and a long list scrolls inside the window. */
 .ctx-sub {

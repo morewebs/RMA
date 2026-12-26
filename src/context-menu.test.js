@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { SUBMENU_LINGER_MS, menuActions, stepCursor, submenuPlace } from './context-menu.js'
+import { SUBMENU_LINGER_MS, firstChoice, menuActions, menuPage, stepCursor, submenuPlace } from './context-menu.js'
 
 const noop = () => {}
 
@@ -23,6 +23,30 @@ test('the keys land on actions and on rows that open a list, never on the rest',
     [1, 3],
   )
   assert.deepEqual(menuActions([]), [])
+})
+
+test('the keys start on the current choice, else on the first row that acts', () => {
+  assert.equal(firstChoice([{ header: 'Sort' }, { label: 'A', checked: false, onSelect: noop }, { label: 'B', checked: true, onSelect: noop }]), 2)
+  assert.equal(firstChoice([{ header: 'Sort' }, { label: 'A', onSelect: noop }]), 1)
+  assert.equal(firstChoice([]), -1)
+  assert.equal(firstChoice(undefined), -1)
+})
+
+test('under a finger a list becomes a page, with a way back and the name it had', () => {
+  const child = { label: 'Name', onSelect: noop }
+  const page = menuPage({ label: 'Sort chats by', submenu: [child] }, noop)
+  assert.equal(firstChoice(page), 1, 'the keys start past the way back')
+  assert.deepEqual(page, [{ label: 'Back', hint: 'Sort chats by', back: true, keepOpen: true, onSelect: noop }, child])
+  const source = readFileSync(new URL('./ContextMenu.jsx', import.meta.url), 'utf8')
+  assert.match(source, /isMobile \|\| pressedByTouch\(\) \|\| window\.innerWidth < NARROW/)
+  assert.match(source, /if \(page != null\) back\(\)\s*else onClose\(\)/, 'Esc goes back before it closes')
+})
+
+test('a choice says it is one, and only the current one is ticked', () => {
+  const source = readFileSync(new URL('./ContextMenu.jsx', import.meta.url), 'utf8')
+  assert.match(source, /item\.checked == null \? 'menuitem' : item\.many \? 'menuitemcheckbox' : 'menuitemradio'/)
+  assert.match(source, /\{item\.checked && <span className="ctx-check"/)
+  assert.match(source, /if \(!item\.keepOpen\) onClose\(\)/, 'a filter takes several presses')
 })
 
 test('the arrows wrap, Home and End go to the ends, other keys are not steps', () => {

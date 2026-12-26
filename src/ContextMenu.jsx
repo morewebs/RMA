@@ -1,12 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CaretRight } from '@phosphor-icons/react'
+import { CaretLeft, CaretRight, Check } from '@phosphor-icons/react'
 import { captureOpener, focusOpener } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { isMobile } from './platform.js'
 import { dismissesOnResize, pressedByTouch } from './touch.js'
 import { fitPicker, fitTriggerPicker } from './picker-anchor.js'
-import { SUBMENU_LINGER_MS, menuActions, stepCursor, submenuPlace } from './context-menu.js'
+import { SUBMENU_LINGER_MS, firstChoice, menuActions, menuPage, stepCursor, submenuPlace } from './context-menu.js'
 import './pickermenu.css'
 import { menuEdge } from './surface-motion.js'
 import './contextmenu.css'
@@ -19,11 +19,16 @@ import './contextmenu.css'
  * items: [{ label, icon, onSelect, disabled, hint, danger }], a { header: 'Text' }
  * for a group label, { divider: true }, or { label, icon, submenu: [items] }:
  * a row whose own list opens beside the menu - on hover, a click or a tap,
- * or the right arrow (the left arrow or Esc goes back). Four adjacent
+ * or the right arrow (the left arrow or Esc goes back). Under a finger or in a
+ * narrow window that list takes the menu's place instead, under a Back row.
+ * `checked` marks a choice (true: the current one), `many` one of several, and
+ * `keepOpen` leaves the menu open after it. Four adjacent
  * icon actions with inline: true share a row. The rules live in context-menu.js.
  * Pass x/y for a pointer menu or anchor for a button that toggles this menu.
  */
-export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below', anchorAlign = 'right', items, onClose, compact = false, label = null }) {
+const NARROW = 600
+
+export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below', anchorAlign = 'right', items: given, onClose, compact = false, label = null }) {
   const menuId = useId()
   const ref = useRef(null)
   const subRef = useRef(null)
@@ -35,6 +40,14 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
   close.current = onClose
   // On a phone, where a long press opens it, back closes it.
   useBack(true, onClose)
+  const [paged] = useState(() => isMobile || pressedByTouch() || window.innerWidth < NARROW)
+  const [page, setPage] = useState(null)
+  const back = () => {
+    setPage(null)
+    setCursor(page)
+    ref.current?.focus()
+  }
+  const items = page != null && given[page]?.submenu ? menuPage(given[page], back) : given
   const actions = menuActions(items)
   const hasInlineActions = items.some((item) => item.inline)
   const [cursor, setCursor] = useState(actions[0]?.i ?? -1)
@@ -147,19 +160,24 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       window.visualViewport?.removeEventListener('resize', fit)
       window.visualViewport?.removeEventListener('scroll', fit)
     }
-  }, [x, y, anchor, anchorSide, anchorAlign, open])
+  }, [x, y, anchor, anchorSide, anchorAlign, open, page])
 
   const run = (item) => {
     if (item.disabled) return
-    onClose()
+    if (!item.keepOpen) onClose()
     item.onSelect()
   }
 
   const openSub = (i, byKeys) => {
     clearTimeout(linger.current)
+    if (paged) {
+      setPage(i)
+      setCursor(firstChoice(menuPage(items[i], back)))
+      ref.current?.focus()
+      return
+    }
     setOpen(i)
-    const first = (items[i]?.submenu ?? []).findIndex((item) => item.onSelect && !item.disabled)
-    setSubCursor(byKeys ? first : -1)
+    setSubCursor(byKeys ? firstChoice(items[i]?.submenu) : -1)
     // The keys move into the list; the pointer leaves the focus where it is.
     if (byKeys) requestAnimationFrame(() => subRef.current?.focus())
   }
@@ -176,7 +194,13 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      onClose()
+      if (page != null) back()
+      else onClose()
+      return
+    }
+    if (page != null && e.key === 'ArrowLeft') {
+      e.preventDefault()
+      back()
       return
     }
     if (actions.length === 0) return
@@ -238,7 +262,8 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
         id={id}
         ref={keep}
         type="button"
-        role="menuitem"
+        role={item.checked == null ? 'menuitem' : item.many ? 'menuitemcheckbox' : 'menuitemradio'}
+        aria-checked={item.checked ?? undefined}
         className={`nc-item${current ? ' cursor' : ''}${item.danger ? ' ctx-danger' : ''}${item.inline ? ' ctx-inline-action' : ''}`}
         disabled={item.disabled}
         aria-label={item.inline ? item.label : undefined}
@@ -250,9 +275,11 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
         onMouseEnter={onEnter}
       >
         <span className="nc-item-main">
+          {item.back && <span className="ctx-icon" aria-hidden="true"><CaretLeft size={14} weight="bold" /></span>}
           {item.icon && <span className="ctx-icon" aria-hidden={item.inline || undefined}>{item.icon}</span>}
           <span className="nc-item-name">{item.label}</span>
           {item.hint && !item.inline && <span className="ctx-hint">{item.hint}</span>}
+          {item.checked && <span className="ctx-check" aria-hidden="true"><Check size={14} weight="bold" /></span>}
           {item.submenu && (
             <span className="ctx-caret" aria-hidden="true">
               <CaretRight size={14} weight="bold" />
@@ -302,7 +329,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
               onEnter: () => {
                 if (item.disabled) return
                 setCursor(i)
-                if (item.submenu) {
+                if (item.submenu && !paged) {
                   if (open !== i) openSub(i, false)
                   else clearTimeout(linger.current)
                 } else if (open != null) {
