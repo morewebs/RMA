@@ -105,6 +105,9 @@ pub enum DriverEvent {
     ApprovalRequested {
         approval: ApprovalRequest,
     },
+    /// What the App said of a command it runs, for the list of running tasks.
+    /// It is never part of the transcript.
+    Task(crate::tasks::TaskReport),
     /// The App closed a request without a reply from this console.
     DecisionClosed {
         harness_ref: String,

@@ -916,6 +916,20 @@ impl Run {
                 input: frame.get("args").cloned().unwrap_or_else(|| frame.clone()),
                 parent_call_id: None,
             }],
+            // All of what the tool wrote so far, or its end.
+            "tool_execution_update" => {
+                let blocks = frame
+                    .pointer("/partialResult/content")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                vec![DriverEvent::Task(
+                    openremote_harness::tasks::TaskReport::Tail {
+                        id: tool_call_id(frame),
+                        text: openremote_harness::anthropic_wire::content_text(blocks),
+                    },
+                )]
+            }
             "tool_execution_end" => {
                 let result = frame.get("result");
                 // Pi's result is a tool result body: `content` blocks of

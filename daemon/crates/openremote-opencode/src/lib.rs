@@ -22,6 +22,7 @@ pub mod listen;
 mod missed;
 mod reader;
 pub mod resolve;
+mod shells;
 
 pub use catalog::{models, models_on};
 pub use commands::commands;

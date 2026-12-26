@@ -13,6 +13,7 @@ pub mod linux_guard;
 pub mod paths;
 pub mod process;
 pub mod question;
+pub mod tasks;
 
 pub use events::{ApprovalRequest, DecisionSpec, DriverEvent, offer_stderr, without_ansi};
 pub use line_reader::LineReader;

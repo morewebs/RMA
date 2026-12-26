@@ -749,8 +749,12 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/next-app",
     "/sessions/{id}/app/with-app-account",
     "/sessions/{id}/next-app/with-app-account",
+    "/sessions/{id}/tasks/{task}/stop",
     "/decisions/{id}/answer",
 ];
+
+/// Reads that only the device running the chat can answer.
+const FORWARDED_READS: &[&str] = &["/sessions/{id}/tasks"];
 
 /// Actions on a copy of a chat that runs on another device go to that
 /// device, so the console never has to know where a chat runs.
@@ -761,7 +765,12 @@ pub async fn forward_remote(
     next: axum::middleware::Next,
 ) -> Response {
     let path = matched.as_ref().map(|m| m.as_str()).unwrap_or_default();
-    if request.method() != Method::POST || !FORWARDED.contains(&path) {
+    let forwards = match *request.method() {
+        Method::POST => FORWARDED.contains(&path),
+        Method::GET => FORWARDED_READS.contains(&path),
+        _ => false,
+    };
+    if !forwards {
         return next.run(request).await;
     }
     let id = request
@@ -808,7 +817,7 @@ pub async fn forward_remote(
                 .is_some_and(|id| !id.trim().is_empty())
         });
     let forwarded = openremote_cloud::rpc::Request {
-        method: "POST".into(),
+        method: parts.method.to_string(),
         path: if names_account {
             format!("{}/with-app-account", parts.uri.path())
         } else {

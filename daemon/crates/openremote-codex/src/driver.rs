@@ -25,6 +25,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::chatgpt_plan;
+use crate::tasks::Commands;
 
 /// Default approval policy when the session didn't pick one - Codex's own
 /// word for "ask me before running things".
@@ -159,6 +160,7 @@ struct Shared {
 struct ChatState {
     active_turn: StdMutex<ActiveTurn>,
     threads: StdMutex<Threads>,
+    commands: StdMutex<Commands>,
 }
 
 #[derive(Default)]
@@ -601,6 +603,28 @@ impl Driver {
             .await?;
         }
         Ok(())
+    }
+
+    /// The end of what a running command wrote.
+    pub fn task_output(&self, item: &str) -> Option<openremote_harness::tasks::TaskAnswer> {
+        let written = self.shared.chat.commands.lock().unwrap().written(item)?;
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Ok(written));
+        Some(rx)
+    }
+
+    /// End one command, by the item that started it.
+    pub async fn stop_task(&mut self, item: &str) -> Result<(), DriverError> {
+        let process = self.shared.chat.commands.lock().unwrap().process(item);
+        let Some(process) = process else {
+            return Err(DriverError::NotFound("the command is over".into()));
+        };
+        self.call(
+            "thread/backgroundTerminals/terminate",
+            json!({"threadId": self.thread_id, "processId": process}),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Answer one of Codex's requests with the choice picked. Each kind of
@@ -1342,6 +1366,11 @@ async fn read_stdout(
         } else if has_method {
             let method = frame["method"].as_str().unwrap_or_default().to_string();
             let params = frame.get("params").cloned().unwrap_or(Value::Null);
+            for report in command_reports(&method, &params, &shared.chat) {
+                if tx.send(DriverEvent::Task(report)).await.is_err() {
+                    return;
+                }
+            }
             if let Some(event) =
                 notification(&method, &params, &shared.chat, shared.managed_account)
             {
@@ -1765,6 +1794,19 @@ fn answer_result(choice: &str, request: &Value) -> Value {
         }
         _ => json!({"decision": choice}),
     }
+}
+
+/// What a notification says of the chat's own running commands. A subagent's
+/// are its own work, and leave the list with it.
+fn command_reports(
+    method: &str,
+    params: &Value,
+    chat: &ChatState,
+) -> Vec<openremote_harness::tasks::TaskReport> {
+    if chat.threads.lock().unwrap().other(params).is_some() {
+        return Vec::new();
+    }
+    chat.commands.lock().unwrap().read(method, params)
 }
 
 /// Notifications → driver events, from every thread on the connection.

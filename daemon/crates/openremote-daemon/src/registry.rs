@@ -175,6 +175,36 @@ impl SessionDriver {
         }
     }
 
+    /// Ask for the end of what a running task wrote. `None` for an App that
+    /// sends that by itself, or not at all.
+    pub async fn ask_task_output(
+        &mut self,
+        task: &str,
+    ) -> Option<openremote_harness::tasks::TaskAnswer> {
+        match self {
+            SessionDriver::Claude(driver) => driver.ask_task_output(task).await.ok(),
+            SessionDriver::Codex(driver) => driver.task_output(task),
+            SessionDriver::Opencode(driver) => driver.ask_task_output(task),
+            _ => None,
+        }
+    }
+
+    /// End one running task. An App that answers later leaves its answer to
+    /// wait for.
+    pub async fn stop_task(
+        &mut self,
+        task: &str,
+    ) -> Result<Option<openremote_harness::tasks::TaskAnswer>, DriverError> {
+        match self {
+            SessionDriver::Claude(driver) => driver.stop_task(task).await.map(Some),
+            SessionDriver::Codex(driver) => driver.stop_task(task).await.map(|()| None),
+            SessionDriver::Opencode(driver) => driver.stop_task(task).await.map(|()| None),
+            _ => Err(DriverError::Harness(
+                "this App has no call that stops one task".into(),
+            )),
+        }
+    }
+
     /// Set the size the App summarizes at on its own, or let it pick.
     pub async fn set_auto_compact(&mut self, size: Option<u64>) -> Result<(), DriverError> {
         match self {

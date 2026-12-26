@@ -457,6 +457,26 @@ pub fn context_usage_envelope(request_id: &str) -> String {
     serde_json::to_string(&envelope).expect("envelope serializes")
 }
 
+/// End one running task. The CLI says what became of it in a
+/// `task_notification`.
+pub fn stop_task_envelope(request_id: &str, task_id: &str) -> String {
+    task_envelope(request_id, "stop_task", task_id)
+}
+
+/// Read the end of what a background command wrote.
+pub fn task_output_envelope(request_id: &str, task_id: &str) -> String {
+    task_envelope(request_id, "get_task_output", task_id)
+}
+
+fn task_envelope(request_id: &str, subtype: &str, task_id: &str) -> String {
+    let envelope = serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": subtype, "task_id": task_id}
+    });
+    serde_json::to_string(&envelope).expect("envelope serializes")
+}
+
 /// The `initialize` control request (host → CLI) - the SDK's own startup
 /// handshake. Its response carries the session's model catalog: the same
 /// list the CLI's `/model` picker serves, pick words and effort levels.

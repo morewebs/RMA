@@ -31,6 +31,7 @@ use crate::account;
 use crate::background::Background;
 use crate::listen::{Wire, parse_listen_line};
 use crate::reader::{EventReader, TurnUsage};
+use crate::shells::{self, Shells};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -59,6 +60,7 @@ pub struct Driver {
     usage: Arc<Mutex<TurnUsage>>,
     /// The subagents that the open turn waits for.
     background: Arc<Mutex<Background>>,
+    shells: Arc<Mutex<Shells>>,
     current_model: Option<String>,
     current_effort: Option<String>,
     /// Where a chat on an added account works. What the project's settings
@@ -385,6 +387,27 @@ impl Driver {
             }
         }
         Ok(())
+    }
+
+    /// End one running command. OpenCode tells its agent.
+    pub async fn stop_task(&mut self, id: &str) -> Result<(), DriverError> {
+        let path = shells::stop_path(&self.shells.lock().expect("shells"), id);
+        let Some(path) = path else {
+            return Err(DriverError::NotFound("the command is over".into()));
+        };
+        self.client.delete(&path).await.map(|_| ())
+    }
+
+    /// Read the end of what a running command wrote, beside everything else.
+    pub fn ask_task_output(&self, id: &str) -> Option<openremote_harness::tasks::TaskAnswer> {
+        let path = shells::output_path(&self.shells.lock().expect("shells"), id)?;
+        let client = self.client.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let text = shells::tail(&client, &path).await;
+            let _ = tx.send(text.map_err(|e| e.to_string()));
+        });
+        Some(rx)
     }
 
     /// Kill the serve child (the session stays in OpenCode's own store).
@@ -851,6 +874,7 @@ async fn spawn_serve(
     // Opened by the first message.
     let turn_open = Arc::new(AtomicBool::new(false));
     let background: Arc<Mutex<Background>> = Arc::default();
+    let shells: Arc<Mutex<Shells>> = Arc::default();
     let usage = Arc::new(Mutex::new(TurnUsage::default()));
     let driver = Driver {
         child: Arc::clone(&child),
@@ -861,6 +885,7 @@ async fn spawn_serve(
         turn_open: Arc::clone(&turn_open),
         usage: Arc::clone(&usage),
         background: Arc::clone(&background),
+        shells: Arc::clone(&shells),
         current_model: initial_model,
         current_effort: initial_effort,
         held_in: opts.account.is_some().then(|| opts.cwd.clone()),
@@ -881,6 +906,7 @@ async fn spawn_serve(
         usage,
     );
     reader.background = background;
+    reader.shells = shells;
     let reader = Arc::new(AsyncMutex::new(reader));
     let event_path = event_stream_path(wire);
     tokio::spawn(async move {
@@ -2201,6 +2227,7 @@ mod tests {
             turn_open: Arc::new(AtomicBool::new(false)),
             usage: Arc::default(),
             background: Arc::default(),
+            shells: Arc::default(),
             current_model: None,
             current_effort: None,
             held_in: None,

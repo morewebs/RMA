@@ -111,6 +111,7 @@ pub fn router(app: Arc<App>) -> Router {
         // `peer_router` under `PEER_ROUTES`, Chat tier).
         .merge(crate::ledger::routes::routes())
         .merge(crate::chat_context::routes())
+        .merge(crate::chat_tasks::routes())
         // Per-turn shadow git snapshots, file revert, and local chat fork
         // (selected routes are also exposed on `peer_router` under `PEER_ROUTES`).
         .merge(crate::snapshots::routes())
@@ -180,6 +181,7 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::chat_git::routes())
         .merge(crate::ledger::routes::routes())
         .merge(crate::chat_context::routes())
+        .merge(crate::chat_tasks::routes())
         .merge(crate::snapshots::routes())
         .with_state(Arc::clone(&app))
         .merge(crate::bots::router(app.bots.clone()))
@@ -548,6 +550,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // The App's own context figures, and when it summarizes.
     ("GET", "/sessions/{id}/context", Tier::Chat),
     ("POST", "/sessions/{id}/context", Tier::Chat),
+    // The commands the App has running, and the stop of one.
+    ("GET", "/sessions/{id}/tasks", Tier::Chat),
+    ("POST", "/sessions/{id}/tasks/{task}/stop", Tier::Chat),
     ("PATCH", "/sessions/{id}/bot", Tier::Chat),
     ("POST", "/sessions/{id}/carry-on", Tier::Chat),
     ("POST", "/sessions/{id}/members", Tier::Chat),

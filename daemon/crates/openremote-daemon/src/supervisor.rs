@@ -46,6 +46,7 @@ mod next_app;
 mod permissions;
 mod reading;
 mod switch_harness;
+mod tasks;
 mod undelivered;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
@@ -344,6 +345,8 @@ pub struct Supervisor {
     /// Entries ride with the session map entry - created at spawn, gone
     /// at removal - so the map never outlives the session it explains.
     stderr_ring: StdMutex<HashMap<SessionId, VecDeque<String>>>,
+    /// What runs in each chat now (tasks.rs). Never stored.
+    tasks: StdMutex<HashMap<SessionId, tasks::TaskBoard>>,
     /// A message steered into a harness that cannot take input mid-turn
     /// (one process per prompt): the turn was interrupted for it, and the
     /// turn's end sends it before anything queued.
@@ -693,6 +696,7 @@ impl Supervisor {
             fired: StdMutex::new(HashMap::new()),
             webhooks: StdMutex::new(WebhookMemory::default()),
             stderr_ring: StdMutex::new(HashMap::new()),
+            tasks: StdMutex::new(HashMap::new()),
             steer_next: StdMutex::new(HashMap::new()),
             starting: StdMutex::new(HashMap::new()),
             early: early::EarlyStarts::default(),
@@ -1112,6 +1116,7 @@ impl Supervisor {
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         crate::features::recap::record(self, id, events);
+        self.note_tasks(id, events);
         if let Some(listener) = self.turn_listener.get() {
             for event in events {
                 if let EventPayload::TurnCompleted { coarse, .. } = &event.payload {
@@ -5206,6 +5211,7 @@ impl Supervisor {
     /// What the process just replaced held went with it: its open requests can
     /// no longer be answered, and Claude Code's grants for the chat are gone.
     fn forget_replaced_process(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        self.forget_tasks(id);
         let mut payloads: Vec<EventPayload> = self
             .decisions(id)
             .iter()
@@ -6470,6 +6476,7 @@ impl Supervisor {
                     )?;
                 }
             }
+            DriverEvent::Task(report) => self.task_report(id, report),
             DriverEvent::DecisionClosed { harness_ref } => {
                 self.close_request(id, &harness_ref)?;
             }
@@ -6643,6 +6650,7 @@ impl Supervisor {
             sessions.remove(id).and_then(|e| e.done)
         };
         lock_recovering(&self.stderr_ring).remove(id);
+        self.forget_tasks(id);
         forget_live_settings(id);
         if let Some(tx) = done {
             if let Ok(session) = self.session(id) {

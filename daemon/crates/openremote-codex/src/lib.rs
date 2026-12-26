@@ -19,6 +19,7 @@ mod connection;
 pub mod driver;
 mod managed_account;
 pub mod resolve;
+mod tasks;
 mod tool_hook;
 
 use std::path::Path;

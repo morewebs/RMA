@@ -12,6 +12,7 @@ use tokio::net::TcpStream;
 /// How long an event stream that sends heartbeats may say nothing.
 const SILENCE: Duration = Duration::from_secs(60);
 
+#[derive(Clone)]
 pub struct HttpClient {
     pub port: u16,
     auth: String,

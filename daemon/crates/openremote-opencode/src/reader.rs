@@ -19,6 +19,7 @@ use crate::driver::{
 use crate::http::HttpClient;
 use crate::listen::Wire;
 use crate::missed::Told;
+use crate::shells::Shells;
 
 /// How far up a session's parents are followed. Subagents nest a few deep.
 const MAX_DEPTH: usize = 16;
@@ -34,6 +35,8 @@ pub(crate) struct EventReader {
     pub(crate) subagents: HashMap<String, HashSet<String>>,
     pub(crate) told: Told,
     pub(crate) background: Arc<Mutex<Background>>,
+    /// The chat's own commands that run.
+    pub(crate) shells: Arc<Mutex<Shells>>,
 }
 
 impl EventReader {
@@ -54,6 +57,7 @@ impl EventReader {
             subagents: HashMap::new(),
             told: Told::default(),
             background: Arc::default(),
+            shells: Arc::default(),
         }
     }
 
@@ -62,11 +66,16 @@ impl EventReader {
         // The first word on a new connection. What happened between two
         // connections is in no stream.
         if kind == "server.connected" {
-            return self.catch_up().await;
+            let mut events = self.missed_shells().await;
+            events.extend(self.catch_up().await);
+            return events;
         }
         let Some(properties) = payload(&event) else {
             return Vec::new();
         };
+        if kind.starts_with("shell.") {
+            return self.note_shells(&event, properties).into_iter().collect();
+        }
         if kind == "session.created" {
             self.note_subagent(properties);
             return Vec::new();
@@ -102,7 +111,9 @@ impl EventReader {
         }
         self.note_background(kind, properties).await;
         let ends = is_end(kind);
-        let mut events = self.own(event);
+        let mut events: Vec<DriverEvent> =
+            self.note_shells(&event, properties).into_iter().collect();
+        events.extend(self.own(event));
         if ends {
             events.extend(self.check_background().await);
         }

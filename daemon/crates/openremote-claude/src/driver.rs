@@ -27,9 +27,12 @@ use crate::grant;
 use crate::turn::TurnGate;
 use openremote_harness::context::ContextUsage;
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
+use openremote_harness::tasks::TaskAnswer;
 
 /// Who waits for which `get_context_usage` answer, by request id.
 type ContextAsks = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ContextUsage>>>>;
+/// The same for what is asked about a task.
+type TaskAsks = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<String, String>>>>>;
 
 pub struct Driver {
     /// Shared with the task that writes the reader's own answers.
@@ -46,6 +49,7 @@ pub struct Driver {
     /// end it.
     stopping: Arc<AtomicBool>,
     context_asks: ContextAsks,
+    task_asks: TaskAsks,
 }
 
 impl Driver {
@@ -105,12 +109,14 @@ impl Driver {
         let stopping = Arc::new(AtomicBool::new(false));
         let stdin = Arc::new(Mutex::new(stdin));
         let context_asks = ContextAsks::default();
+        let task_asks = TaskAsks::default();
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
             tx.clone(),
             TurnGate::new(Arc::clone(&written), Arc::clone(&stopping)),
             Arc::clone(&commands),
             Arc::clone(&context_asks),
+            Arc::clone(&task_asks),
             answer_for_the_reader(Arc::downgrade(&stdin)),
         ));
         tokio::spawn(read_stderr(
@@ -126,6 +132,7 @@ impl Driver {
                 commands,
                 stopping,
                 context_asks,
+                task_asks,
             },
             rx,
         ))
@@ -203,6 +210,32 @@ impl Driver {
         self.write_line(frames::context_usage_envelope(&request_id))
             .await?;
         Ok(rx)
+    }
+
+    /// End one background command. The receiver gets the CLI's answer.
+    pub async fn stop_task(&mut self, task_id: &str) -> Result<TaskAnswer, DriverError> {
+        let (request_id, answer) = self.task_ask();
+        self.write_line(frames::stop_task_envelope(&request_id, task_id))
+            .await?;
+        Ok(answer)
+    }
+
+    /// Ask for the end of what a command wrote.
+    pub async fn ask_task_output(&mut self, task_id: &str) -> Result<TaskAnswer, DriverError> {
+        let (request_id, answer) = self.task_ask();
+        self.write_line(frames::task_output_envelope(&request_id, task_id))
+            .await?;
+        Ok(answer)
+    }
+
+    fn task_ask(&mut self) -> (String, TaskAnswer) {
+        let request_id = format!("or-{}", self.next_request_id);
+        self.next_request_id += 1;
+        let (tx, rx) = oneshot::channel();
+        let mut asks = self.task_asks.lock().unwrap_or_else(|e| e.into_inner());
+        asks.retain(|_, ask| !ask.is_closed());
+        asks.insert(request_id.clone(), tx);
+        (request_id, rx)
     }
 
     /// Ask the CLI to cancel the running turn.
@@ -375,6 +408,30 @@ fn answer_context_ask(asks: &ContextAsks, response: &Value) -> bool {
     {
         let _ = ask.send(usage);
     }
+    true
+}
+
+/// The same for a question about a task.
+fn answer_task_ask(asks: &TaskAsks, response: &Value) -> bool {
+    let ask = response
+        .get("request_id")
+        .and_then(Value::as_str)
+        .and_then(|id| asks.lock().unwrap_or_else(|e| e.into_inner()).remove(id));
+    let Some(ask) = ask else {
+        return false;
+    };
+    let _ = ask.send(match response.get("subtype").and_then(Value::as_str) {
+        Some("success") => Ok(response
+            .pointer("/response/output")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()),
+        _ => Err(response
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Claude Code did not say why")
+            .to_string()),
+    });
     true
 }
 
@@ -1107,6 +1164,7 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
     mut gate: TurnGate,
     commands: Arc<AtomicU64>,
     context_asks: ContextAsks,
+    task_asks: TaskAsks,
     replies: mpsc::UnboundedSender<String>,
 ) {
     // The last assistant frame was the CLI's own answer to a command.
@@ -1380,7 +1438,9 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
             // An answer about the context, or the response to an interrupt,
             // where the result frame is the truth if a run was under way.
             Frame::ControlResponse { response } => {
-                if answer_context_ask(&context_asks, &response) {
+                if answer_context_ask(&context_asks, &response)
+                    || answer_task_ask(&task_asks, &response)
+                {
                     None
                 } else {
                     gate.stopped()
@@ -1393,6 +1453,11 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 }
                 if raw.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed") {
                     gate.background(raw.get("tasks"));
+                }
+                if let Some(report) = crate::tasks::report(&raw) {
+                    if tx.send(DriverEvent::Task(report)).await.is_err() {
+                        return;
+                    }
                 }
                 // The CLI no longer wants an answer it asked for.
                 if kind == "control_cancel_request" {
@@ -1601,6 +1666,7 @@ mod tests {
             TurnGate::new(Arc::default(), Arc::default()),
             Arc::default(),
             ContextAsks::default(),
+            TaskAsks::default(),
             mpsc::unbounded_channel().0,
         )
         .await;
@@ -1627,6 +1693,59 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_commands_reports_ride_beside_the_turn_and_an_agents_do_not() {
+        let (events, _) = read(
+            &[
+                json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+                    {"task_id": "b1", "task_type": "local_bash", "description": "Serve"},
+                    {"task_id": "a1", "task_type": "local_agent", "description": "Look"}]}),
+                json!({"type": "system", "subtype": "task_notification", "task_id": "b1",
+                    "status": "failed"}),
+            ],
+            0,
+        )
+        .await;
+        use openremote_harness::tasks::{TaskOutcome, TaskReport};
+        let reports: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                DriverEvent::Task(report) => Some(report),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(
+                reports.as_slice(),
+                [TaskReport::Background(tasks), TaskReport::Ended { outcome: TaskOutcome::Failed, .. }]
+                    if tasks.len() == 1 && tasks[0].id == "b1"
+            ),
+            "{reports:?}"
+        );
+    }
+
+    #[test]
+    fn an_answer_about_a_task_reaches_whoever_asked() {
+        let asks = TaskAsks::default();
+        let mut waits = Vec::new();
+        for id in ["or-1", "or-2"] {
+            let (tx, rx) = oneshot::channel();
+            asks.lock().unwrap().insert(id.into(), tx);
+            waits.push(rx);
+        }
+        let told = json!({"subtype": "success", "request_id": "or-1",
+            "response": {"output": "ready", "total_bytes": 5}});
+        let refused = json!({"subtype": "error", "request_id": "or-2", "error": "no such task"});
+        assert!(answer_task_ask(&asks, &told));
+        assert!(answer_task_ask(&asks, &refused));
+        assert!(!answer_task_ask(&asks, &told), "answered once");
+        assert_eq!(waits[0].try_recv().unwrap(), Ok("ready".to_string()));
+        assert_eq!(
+            waits[1].try_recv().unwrap(),
+            Err("no such task".to_string())
+        );
+    }
+
     /// The reader's events and its own answers, with `commands` settings
     /// commands still unanswered.
     async fn read(lines: &[Value], commands: u64) -> (Vec<DriverEvent>, Vec<Value>) {
@@ -1639,6 +1758,7 @@ mod tests {
             TurnGate::new(Arc::default(), Arc::default()),
             Arc::new(AtomicU64::new(commands)),
             ContextAsks::default(),
+            TaskAsks::default(),
             replies,
         )
         .await;

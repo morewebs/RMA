@@ -881,6 +881,19 @@ impl SessionStreamState {
             });
         }
 
+        // What a running tool has written so far.
+        if !is_initial && !tool_use_id.is_empty() && status == Some("in_progress") {
+            let written = update.get("content").and_then(Value::as_array);
+            if written.is_some_and(|content| !content.is_empty()) {
+                events.push(DriverEvent::Task(
+                    openremote_harness::tasks::TaskReport::Tail {
+                        id: tool_use_id.clone(),
+                        text: extract_tool_output(update).0,
+                    },
+                ));
+            }
+        }
+
         if matches!(status, Some("completed" | "failed")) {
             let (text, images) = extract_tool_output(update);
             events.push(DriverEvent::ToolResult {
