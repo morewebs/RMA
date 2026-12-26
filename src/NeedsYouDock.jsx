@@ -24,8 +24,8 @@ export default function NeedsYouDock({ count, children }) {
       <button type="button" className="sb-needs-head" aria-expanded={open} aria-controls={listId} onClick={toggle}>
         <span className="sb-mark" data-mark="waiting" aria-hidden="true"><i /></span>
         Needs you
+        <CaretUp size={12} aria-hidden="true" className={`sb-needs-caret${open ? ' open' : ''}`} />
         <span className="sb-needs-count">{count}</span>
-        <CaretUp size={14} aria-hidden="true" className={`sb-needs-caret${open ? ' open' : ''}`} />
       </button>
       <MotionFold id={listId} open={open}>
         {open && <div className="sb-needs-list">{children}</div>}

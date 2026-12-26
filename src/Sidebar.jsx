@@ -2078,11 +2078,11 @@ export default function Sidebar({
                     {nameSuffix}
                   </span>
                 )}
+                {isCollapsed && <StatusMark mark={heldMark} />}
                 {held && (
                   <span className="project-count" aria-hidden="true">{chatCount > 0 ? chatCount : null}</span>
                 )}
                 {held && <span className="attention-a11y">{heldWords}</span>}
-                {isCollapsed && <StatusMark mark={heldMark} />}
               </button>
               {isArmed ? (
                 <>
@@ -2187,9 +2187,9 @@ export default function Sidebar({
                 <span className={`project-caret${isFolded ? ' closed' : ''}`}><CaretDown size={14} /></span>
                 <span className="chat-app" aria-hidden="true">{app && <HarnessMark harness={app} size={16} />}</span>
                 <span className="project-name">{name}</span>
+                {isFolded && <StatusMark mark={held?.find((part) => part.kind !== 'chats')?.kind ?? (listHasUnread(team, unread) ? 'unread' : null)} />}
                 {held && <span className="project-count" aria-hidden="true">{team.length}</span>}
                 {held && <span className="attention-a11y">{heldWords}</span>}
-                {isFolded && <StatusMark mark={held?.find((part) => part.kind !== 'chats')?.kind ?? (listHasUnread(team, unread) ? 'unread' : null)} />}
               </button>
               <MotionFold open={!isFolded}>{!isFolded && (
                 <div className="project-chat-list">

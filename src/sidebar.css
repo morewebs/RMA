@@ -82,9 +82,11 @@
   --sb-row-radius: var(--radius-control);
   --sb-action-size: 24px;
   --sb-action-icon-size: 16px;
-  /* Icons, carets and marks each stand in a 16px column, 8px from a row's
-     edge, so every name starts on one line and every mark ends on another. */
-  --sb-action-inset: calc(16px - var(--sb-action-size) / 2);
+  /* Everything at a row's end stands in one 16px column: buttons, marks and
+     counts all have their centre this far from the edge. Icons and carets
+     stand in another at its start, so every name starts on one line. */
+  --sb-end: 16px;
+  --sb-action-inset: calc(var(--sb-end) - var(--sb-action-size) / 2);
   --sb-dock-height: 34px;
   position: relative;
   z-index: 5;
@@ -216,7 +218,7 @@
 .side-tile {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   width: 100%;
   height: var(--sb-row-height);
   padding: 0 var(--space-2);
@@ -230,6 +232,8 @@
 
 .side-tile svg {
   flex: none;
+  /* 18px, centred in the 16px column the rows below use. */
+  margin-inline: -1px;
   width: var(--icon-action);
   height: var(--icon-action);
   color: var(--text-2);
@@ -460,12 +464,21 @@
   transform: rotate(-90deg);
 }
 
-.project-name {
-  flex: 1;
+/* The name takes only the room it needs, so what follows it holds still when
+   the actions come. */
+.project-name,
+.project-folder {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.project-folder {
+  flex-shrink: 4;
+  color: var(--text-3);
+  font: 500 var(--type-caption) var(--font-sans);
 }
 
 /* The whole of a cut-off name, beside the row the keyboard is on. */
@@ -488,12 +501,35 @@
   translate: 0 -50%;
 }
 
-/* How many chats a folded project holds. */
-.project-count {
+/* How many chats a folded project holds, and how many wait. A count too wide
+   for the slot ends where the slot does and grows toward the name. */
+.project-count,
+.sb-needs-count {
   flex: none;
+  min-width: 16px;
+  margin-inline-start: auto;
   font: 500 var(--type-caption) var(--font-sans);
   font-variant-numeric: tabular-nums;
+  text-align: center;
   color: var(--text-3);
+}
+
+/* What the fold hides stands before the count, and takes no room without it. */
+.project-head > .sb-mark {
+  margin-inline-start: auto;
+}
+
+.project-head > .sb-mark:empty {
+  display: none;
+}
+
+.project-head:has(> .sb-mark:not(:empty)) > .project-count {
+  margin-inline-start: 0;
+}
+
+.sidebar .sb-tool-tile > .pg-update-badge {
+  right: calc(var(--sb-end) - 8px);
+  min-width: 16px;
 }
 
 /* What a filter shows, under the heading whose button set it. */
@@ -723,7 +759,7 @@
   align-items: center;
   gap: var(--space-2);
   height: calc(var(--sb-dock-height) - 1px);
-  padding: 0 calc(var(--rail-inset) + var(--space-2));
+  padding: 0 calc(var(--rail-inset) + var(--sb-end) - 8px) 0 calc(var(--rail-inset) + var(--space-2));
   border: 0;
   background: transparent;
   color: var(--text-1);
@@ -743,13 +779,12 @@
 
 .sb-needs-count {
   color: var(--attention);
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .sb-needs-caret {
   flex: none;
-  width: 16px;
-  margin-inline-start: auto;
+  margin-inline-start: -4px;
   color: var(--text-3);
 }
 
@@ -826,7 +861,6 @@
     --sb-row-gap: 2px;
     --sb-action-size: 32px;
     --sb-action-icon-size: 20px;
-    --sb-action-inset: 2px;
   }
 }
 
@@ -839,6 +873,11 @@
 
   .project:not(.sb-app) .project-head {
     padding-right: calc(2 * var(--sb-action-size) + 6px);
+  }
+
+  /* The actions have their own room here, so a tap hides nothing. */
+  .sidebar .project:not(.armed) > .project-head > :is(.project-count, .sb-mark:not(:empty)) {
+    display: grid;
   }
 }
 
@@ -1637,6 +1676,7 @@ button.chat-more {
 }
 
 .app-frame.is-mobile .chat-item > .chat-more {
+  inset-inline-end: calc(var(--sb-end) - 22px);
   width: 44px;
   height: 44px;
   opacity: 1;
@@ -1653,6 +1693,10 @@ button.chat-more {
 
 .app-frame.is-mobile .project:not(.armed, .sb-app) > .project-head {
   padding-right: calc(2 * var(--sb-action-size) + 6px);
+}
+
+.app-frame.is-mobile .project:not(.armed) > .project-head > :is(.project-count, .sb-mark:not(:empty)) {
+  display: grid;
 }
 
 /* The same on a tablet, where the sidebar keeps its desktop layout. Pin stays
@@ -1840,7 +1884,7 @@ button.chat-more {
   --sb-row-radius: 12px;
   --sb-action-size: 40px;
   --sb-action-icon-size: 20px;
-  --sb-action-inset: 2px;
+  --sb-end: 23px;
   --sb-dock-height: 48px;
 }
 
@@ -1877,22 +1921,38 @@ button.chat-more {
 .app-frame.is-mobile .search-icon {
   width: 22px;
   height: 22px;
+  margin-inline: 0;
 }
 
 .app-frame.is-mobile .section-title {
   height: 40px;
+  padding-inline-start: 12px;
   font-size: 14px;
+}
+
+.app-frame.is-mobile .sb-chats-title {
+  padding-inline-start: 0;
+}
+
+.app-frame.is-mobile .sb-chats-toggle {
+  padding-inline-start: 12px;
 }
 
 .app-frame.is-mobile .sb-needs-head {
+  padding-inline-start: calc(var(--rail-inset) + 12px);
   font-size: 14px;
 }
 
-.app-frame.is-mobile .chat-app {
-  width: 20px;
+.app-frame.is-mobile :is(.chat-app, .project-caret, .sb-needs-head > .sb-mark) {
+  width: 22px;
+}
+
+.app-frame.is-mobile .sb-chats-toggle > .project-caret {
+  width: 16px;
 }
 
 .app-frame.is-mobile .project-head {
+  padding-inline-start: 12px;
   font-size: 15px;
 }
 
