@@ -1,9 +1,10 @@
 //! Chats that began in another App: going on with one here, and never at the
 //! same time as the program that has it open.
 use super::{Supervisor, SupervisorError};
-use crate::native_chats::{Dated, NativeChats, Open};
+use crate::native_chats::{Dated, NativeChats, Open, Settings};
 use openremote_core::store::StoreError;
 use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId, SessionStatus, Store};
+use openremote_harness::SessionSettings;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -21,6 +22,59 @@ pub(crate) struct ContinueWith {
     permission_mode: Option<String>,
     #[serde(default)]
     fast: bool,
+    /// The names of the fields above that the person chose. For the others the
+    /// App's log is asked now, and what is given counts where it says nothing.
+    #[serde(default)]
+    picked: Vec<String>,
+}
+
+impl ContinueWith {
+    fn chose(&self, field: &str) -> bool {
+        self.picked.iter().any(|picked| picked == field)
+    }
+
+    /// What the chat goes on with, once its log was read. `None` for a log
+    /// that could not tell: then only the person can.
+    fn settle(&self, logged: Option<Settings>) -> Result<Settings, SupervisorError> {
+        if logged.is_none() && !self.chose("permission_mode") {
+            return Err(SupervisorError::Conflict(
+                "RMA could not read which permission this chat last ran with. Choose one in the message box, then send again.".into(),
+            ));
+        }
+        let logged = logged.unwrap_or_default();
+        let settle = |field, own: &Option<String>, logged: Option<String>| {
+            let logged = logged.filter(|_| !self.chose(field));
+            logged.or_else(|| given(own.clone()))
+        };
+        Ok(Settings {
+            model: settle("model", &self.model, logged.model),
+            effort: settle("effort", &self.effort, logged.effort),
+            permission_mode: settle(
+                "permission_mode",
+                &self.permission_mode,
+                logged.permission_mode,
+            ),
+        })
+    }
+
+    /// What the person chose that a chat which is here already does not have.
+    fn changes(&self, session: &Session) -> SessionSettings {
+        let word = |field, own: &Option<String>, now: &Option<String>| {
+            let own = own.clone().unwrap_or_default();
+            (self.chose(field) && now.as_deref().unwrap_or_default() != own).then_some(own)
+        };
+        SessionSettings {
+            model: word("model", &self.model, &session.model),
+            effort: word("effort", &self.effort, &session.effort),
+            fast: (self.chose("fast") && self.fast != session.fast).then_some(self.fast),
+            permission_mode: word(
+                "permission_mode",
+                &self.permission_mode,
+                &session.permission_mode,
+            )
+            .filter(|word| !word.is_empty()),
+        }
+    }
 }
 
 fn given(word: Option<String>) -> Option<String> {
@@ -65,7 +119,7 @@ impl Supervisor {
 
     /// Makes another App's chat one of RMA's, stopped, with all its history.
     /// The next message goes on in the App's own conversation. Asked again,
-    /// it is the same chat.
+    /// it is the same chat, with what the person chose since.
     pub(crate) async fn continue_outside(
         self: &Arc<Self>,
         id: String,
@@ -77,14 +131,19 @@ impl Supervisor {
         // Two sends at once must not make two chats.
         let _one = self.continuing.lock().await;
         let this = Arc::clone(self);
-        off_thread(move || this.adopt(&chats, &id, with)).await?
+        let with = Arc::new(with);
+        let asked = Arc::clone(&with);
+        let session = off_thread(move || this.adopt(&chats, &id, &asked)).await??;
+        // A chat made just now has them already.
+        self.update_settings(&session.id, with.changes(&session))
+            .await
     }
 
     fn adopt(
         &self,
         chats: &NativeChats,
         id: &str,
-        with: ContinueWith,
+        with: &ContinueWith,
     ) -> Result<Session, SupervisorError> {
         let gone =
             |_| SupervisorError::NotFound("This App chat is no longer available here.".into());
@@ -104,6 +163,7 @@ impl Supervisor {
                 return Err(open_in(standing.place.as_deref()));
             }
         }
+        let settings = with.settle(chats.settings(id).ok())?;
         let session_id = SessionId::new();
         let blobs = self.blobs();
         let read = chats
@@ -118,10 +178,10 @@ impl Supervisor {
             app_account_id: read.account.clone(),
             workspace: Some(read.workspace.clone()),
             status: SessionStatus::Stopped,
-            model: given(with.model),
+            model: settings.model,
             endpoint_id: None,
-            effort: given(with.effort),
-            permission_mode: given(with.permission_mode),
+            effort: settings.effort,
+            permission_mode: settings.permission_mode,
             harness_session_ref: Some(read.native_id.clone()),
             created_at: read
                 .created_at
@@ -305,5 +365,36 @@ mod tests {
         assert_eq!(now.permission_mode.as_deref(), Some("plan"));
         assert!(now.pinned);
         assert_eq!(now.next_turn, 3);
+    }
+
+    fn with(body: serde_json::Value) -> ContinueWith {
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn the_persons_choice_wins_then_the_log_then_what_was_used_last() {
+        let logged = |mode: Option<&str>| {
+            Some(Settings {
+                model: Some("theirs".into()),
+                permission_mode: mode.map(str::to_owned),
+                ..Settings::default()
+            })
+        };
+        let last = with(serde_json::json!({"model":"last","permission_mode":"bypass_permissions"}));
+        let settled = last.settle(logged(Some("plan"))).unwrap();
+        assert_eq!(settled.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(settled.model.as_deref(), Some("theirs"));
+        let settled = last.settle(logged(None)).unwrap();
+        assert_eq!(
+            settled.permission_mode.as_deref(),
+            Some("bypass_permissions")
+        );
+        assert!(last.settle(None).is_err(), "a failed read is not none");
+        let chosen =
+            with(serde_json::json!({"permission_mode":"manual","picked":["permission_mode"]}));
+        for log in [logged(Some("bypass_permissions")), None] {
+            let settled = chosen.settle(log).unwrap();
+            assert_eq!(settled.permission_mode.as_deref(), Some("manual"));
+        }
     }
 }

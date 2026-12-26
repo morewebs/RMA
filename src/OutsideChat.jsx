@@ -7,11 +7,13 @@ import { errorCopy } from './error-copy.js'
 import { loadStoredPresets } from './settings.js'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import {
-  alreadyRunning, canContinue, continueChat, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, readState, recordOf,
+  alreadyRunning, canContinue, continueChat, madeSettings, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, permissionNote,
+  readSettings, readState, recordOf,
 } from './state/outside-chat.js'
 import './outside-chat.css'
 
-const UNREAD = { events: null, settings: null, before: null, next: null }
+const UNREAD = { events: null, before: null, next: null }
+const UNKNOWN = { known: 'reading', settings: null }
 // Opening or closing a chat in another App changes no file RMA watches.
 const LOOK_AGAIN_MS = 5_000
 const OLDER_AT = 900
@@ -27,7 +29,10 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
   const [history, setHistory] = useState(UNREAD)
   const [state, setState] = useState(null)
   const [failed, setFailed] = useState(null)
+  const [logged, setLogged] = useState(UNKNOWN)
   const [picked, setPicked] = useState({})
+  // The RMA chat a first try made, when only its message failed.
+  const [made, setMade] = useState(null)
   const [retry, setRetry] = useState(0)
   const [copying, setCopying] = useState(false)
   const [copyError, setCopyError] = useState(null)
@@ -69,7 +74,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
       lookedFor.current = searchMessage
       setFailed(null)
       setHistory((old) => fresh
-        ? { events, settings: page.settings ?? null, before: page.before, next: page.next }
+        ? { events, before: page.before, next: page.next }
         : { ...old, events: mergeEvents(old.events ?? [], events), next: page.next })
     }
     read().catch((err) => { if (!signal.aborted) setFailed(err.status === 404 ? 'missing' : 'unread') })
@@ -94,6 +99,30 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
       document.removeEventListener('visibilitychange', look)
     }
   }, [api, row.id, row.conflict, revision, retry])
+
+  useEffect(() => {
+    if (row.conflict) return undefined
+    const controller = new AbortController()
+    const { signal } = controller
+    readSettings(api, row.id, { signal })
+      .then((settings) => { if (!signal.aborted) setLogged({ known: 'ready', settings }) })
+      // The daemon reads them again when the chat goes on, so what was read before stays.
+      .catch(() => { if (!signal.aborted) setLogged((old) => (old.known === 'ready' ? old : { known: 'failed', settings: null })) })
+    return () => controller.abort()
+  }, [api, row.id, row.conflict, revision, retry])
+
+  // A message sent before the settings are read waits for them, and for the
+  // box to show them.
+  const waiting = useRef([])
+  useLayoutEffect(() => {
+    if (logged.known !== 'reading') for (const { go } of waiting.current.splice(0)) go()
+  }, [logged])
+  useEffect(() => {
+    const left = waiting.current
+    return () => {
+      for (const { stop } of left.splice(0)) stop(new Error('The chat was closed before its settings were read. Your message was not sent.'))
+    }
+  }, [])
 
   const scroller = () => box.current?.querySelector('.cv-scroll')
   const loadOlder = useCallback(async () => {
@@ -139,24 +168,34 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
 
   const app = shell.capabilities?.harnesses?.find(({ id }) => id === row.app) ?? null
   const settings = useMemo(
-    () => ({ ...outsideSettings(row, history.settings, app, { setups: loadStoredPresets() }), ...picked }),
+    () => ({ ...(made ? madeSettings(made) : outsideSettings(row, logged.settings, app, { setups: loadStoredPresets() })), ...picked }),
     // Only the row's App decides here; its times and title change as it works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [row.app, history.settings, app, picked],
+    [row.app, logged.settings, app, picked, made],
   )
   const writable = canContinue(row, state)
   const chat = useMemo(
-    () => outsideChat(row, history.events, settings),
-    [row, history.events, settings],
+    () => outsideChat(row, history.events, settings, made ? null : permissionNote(logged.known, settings)),
+    [row, history.events, settings, logged.known, made],
   )
 
   const latest = useRef(null)
-  latest.current = { shell, settings, onContinued }
+  latest.current = { shell, settings, picked, made, known: logged.known, onContinued }
   const value = useMemo(() => {
-    const adopt = async (options) => {
-      const { shell: at, settings: withThese } = latest.current
-      const session = await continueChat(at.api, row.id, withThese, options)
+    const adopt = async ({ copy = false } = {}) => {
+      const settled = () => latest.current.made || latest.current.picked.permissionMode || latest.current.known !== 'reading'
+      if (!settled()) await new Promise((go, stop) => { waiting.current.push({ go, stop }) })
+      const { shell: at, settings: withThese, picked: chosen } = latest.current
+      if (!latest.current.made && latest.current.known === 'failed' && !chosen.permissionMode) {
+        throw new Error('RMA could not read which permission this chat last ran with. Choose one below, then send again.')
+      }
+      const session = await continueChat(at.api, row.id, withThese, { copy, picked: chosen })
       at.takeNewChat(session)
+      if (!copy) {
+        // From here on the box shows what this chat has, and what is picked since.
+        setMade(session)
+        setPicked((now) => Object.fromEntries(Object.entries(now).filter(([key, word]) => chosen[key] !== word)))
+      }
       return session
     }
     // Everything that changes the chat itself makes it RMA's first.
@@ -219,7 +258,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
     }
   }
 
-  const notice = outsideNotice(row, state, { failed })
+  const notice = outsideNotice(row, state, { failed, unsure: logged.known === 'failed' && !made && !picked.permissionMode })
   const shown = useRef(notice)
   if (notice) shown.current = notice
   const said = notice ?? shown.current

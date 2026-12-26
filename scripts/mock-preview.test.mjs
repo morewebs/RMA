@@ -623,6 +623,8 @@ test('the outside scenario continues a chat once, refuses one that is open elsew
   const idle = named('legend')
   const first = await go(idle)
   assert.equal((await go(idle)).id, first.id)
+  assert.equal(first.permission_mode, (await api.call('GET', `/native-chats/${idle}/settings`)).permission_mode)
+  assert.equal((await go(idle, { permission_mode: 'plan', picked: ['permission_mode'] })).permission_mode, 'plan')
   assert.equal((await api.nativeChats()).rows.find(({ id }) => id === idle).managed, true)
   const busy = named('release script')
   await assert.rejects(go(busy), /open in VS Code/)

@@ -21,6 +21,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/native-chats/search", get(search))
         .route("/native-chats/{id}/history", get(history))
         .route("/native-chats/{id}/state", get(standing))
+        .route("/native-chats/{id}/settings", get(settings))
         .route(
             "/native-chats/{id}/pictures/{offset}/{number}",
             get(picture),
@@ -174,6 +175,14 @@ async fn standing(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -
         .await;
     match found {
         Ok(standing) => Json(standing).into_response(),
+        Err(err) => read_error(err),
+    }
+}
+
+/// What the chat last ran with. What its log never says is left out.
+async fn settings(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    match app.native_chats.read_settings(id).await {
+        Ok(settings) => Json(settings).into_response(),
         Err(err) => read_error(err),
     }
 }

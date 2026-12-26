@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  canContinue, continueChat, mergeEvents, numberTurns, outsideApi, outsideChat, outsideNotice, outsideSettings, recordOf,
+  canContinue, continueChat, madeSettings, mergeEvents, numberTurns, outsideApi, outsideChat, outsideNotice, outsideSettings, permissionNote, recordOf,
 } from './outside-chat.js'
 
 const row = { id: 'a'.repeat(32), app: 'codex', title: 'Fix the legend', cwd: 'C:/Tides', updated_at: 9 }
@@ -68,6 +68,28 @@ test('it goes on with its own settings, then with what was used last on that App
   assert.equal(outsideSettings(row, {}, app, { start: other, permission }).model, null, 'never another App\'s model')
 })
 
+test('a permission is never guessed while the log has not said, and never grows', () => {
+  const app = { id: 'codex', permission_modes: ['manual', 'accept_edits', 'bypass_permissions'].map((w) => ({ w, means: w })) }
+  const last = { start: null, permission: () => 'bypass_permissions' }
+  const reading = outsideSettings(row, null, app, last)
+  assert.equal(reading.permissionMode, null)
+  assert.equal(permissionNote('reading', reading), 'Reading…')
+  assert.equal(permissionNote('failed', reading), 'Choose permission')
+  assert.equal(outsideSettings(row, {}, app, last).permissionMode, 'bypass_permissions', 'the log says none: the last choice')
+  assert.equal(permissionNote('ready', { permissionMode: null }), null)
+  assert.equal(outsideSettings(row, { permission_mode: 'plan' }, app, last).permissionMode, 'manual', 'the strictest it has')
+  assert.equal(outsideSettings(row, { permission_mode: 'auto' }, app, last).permissionMode, 'manual')
+  assert.equal(outsideSettings(row, { permission_mode: 'plan' }, null, last).permissionMode, 'plan', 'before the App is known')
+  const unsure = outsideNotice(row, { open: 'no', folder: true }, { unsure: true })
+  assert.match(unsure.words, /which permission/)
+  assert.equal(unsure.action, 'again')
+})
+
+test('after a first try the box shows what the chat that was made has', () => {
+  const made = madeSettings({ id: 's', model: 'gpt', permission_mode: 'plan' })
+  assert.deepEqual(made, { model: 'gpt', effort: null, permissionMode: 'plan', fast: false })
+})
+
 test('open elsewhere is only said of what was found', () => {
   const state = { open: 'no', busy: false, folder: true }
   assert.equal(outsideNotice(row, null), null)
@@ -110,8 +132,9 @@ test('reading asks the daemon for no RMA chat, and a change makes one first', as
 test('continuing names the settings and asks for a copy only when told to', async () => {
   const sent = []
   const api = { call: async (...args) => { sent.push(args) } }
-  await continueChat(api, 'x', { ...settings, permissionMode: 'manual' })
+  await continueChat(api, 'x', { ...settings, permissionMode: 'manual' }, { picked: { permissionMode: 'manual', model: 'gpt' } })
   await continueChat(api, 'x', settings, { copy: true })
   assert.deepEqual(sent.map(([, path, body]) => [path, body.copy]), [['/native-chats/x/continue', false], ['/native-chats/x/continue', true]])
   assert.equal(sent[0][2].permission_mode, 'manual')
+  assert.deepEqual(sent.map(([, , body]) => body.picked), [['permission_mode', 'model'], []])
 })

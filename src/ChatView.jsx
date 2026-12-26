@@ -1131,7 +1131,9 @@ export default function ChatView({
     : runModelId ? modelDisplayName(runModels, runModelId, runApp) : null
   const permissionValue = chat.permissionMode ?? chat.permission_mode
   const resolvedPermission = resolvePermissionWord(permissionWords, permissionValue)
-  const permissionLabel = permissionModeLabel(
+  // A chat of another App says so while its permission is not known.
+  const permissionNote = permissionValue ? null : chat.permissionNote ?? null
+  const permissionLabel = permissionNote ?? permissionModeLabel(
     permissionWords,
     permissionValue,
     attachmentHarness?.default_permission,
@@ -2598,7 +2600,7 @@ export default function ChatView({
                   title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
-                    <PermissionIcon mode={resolvedPermission ?? permissionValue ?? defaultPermission} />
+                    <PermissionIcon mode={resolvedPermission ?? permissionValue ?? (permissionNote ? null : defaultPermission)} />
                     <span className="nc-control-label">{permissionLabel}</span>
                   </span>
                 </button>

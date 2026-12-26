@@ -142,81 +142,6 @@ pub(super) fn written_at(record: &Value) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-/// What a chat last ran with, in RMA's words, as far as its log says.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub(super) struct Settings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<String>,
-}
-
-impl Settings {
-    /// Reads the newest records first, until each setting is known.
-    pub fn of<'a>(app: AppKind, newest_first: impl Iterator<Item = &'a Value>) -> Self {
-        let mut found = Self::default();
-        for record in newest_first {
-            let (model, effort, permission) = match app {
-                AppKind::Claude if record["isSidechain"] != true => (
-                    record["message"]["model"]
-                        .as_str()
-                        .filter(|model| *model != "<synthetic>"),
-                    record["effort"].as_str(),
-                    record["permissionMode"].as_str().and_then(claude_mode),
-                ),
-                AppKind::Codex if record["type"] == "turn_context" => {
-                    let turn = &record["payload"];
-                    (
-                        turn["model"].as_str(),
-                        turn["effort"].as_str(),
-                        codex_mode(turn),
-                    )
-                }
-                _ => continue,
-            };
-            let keep = |slot: &mut Option<String>, value: Option<&str>| {
-                if slot.is_none() {
-                    *slot = value.map(str::to_owned);
-                }
-            };
-            keep(&mut found.model, model);
-            keep(&mut found.effort, effort);
-            keep(&mut found.permission_mode, permission);
-            if found.model.is_some() && found.effort.is_some() && found.permission_mode.is_some() {
-                break;
-            }
-        }
-        found
-    }
-}
-
-fn claude_mode(mode: &str) -> Option<&'static str> {
-    Some(match mode {
-        "default" => "manual",
-        "acceptEdits" => "accept_edits",
-        "plan" => "plan",
-        "auto" => "auto",
-        "bypassPermissions" => "bypass_permissions",
-        _ => return None,
-    })
-}
-
-/// The reverse of what the Codex driver sends. A pair RMA has no word for
-/// stays unknown.
-fn codex_mode(turn: &Value) -> Option<&'static str> {
-    let sandbox = turn["sandbox_policy"]["type"].as_str()?;
-    Some(match (turn["approval_policy"].as_str()?, sandbox) {
-        ("never", "danger-full-access") => "bypass_permissions",
-        ("on-request", "read-only") => "plan",
-        ("on-request", "workspace-write") if turn["approvals_reviewer"] == "auto_review" => "auto",
-        ("on-request", "workspace-write") => "accept_edits",
-        ("untrusted", "workspace-write") => "manual",
-        _ => return None,
-    })
-}
-
 fn note(text: Option<&str>) -> Vec<Step> {
     text.map(str::trim)
         .filter(|text| !text.is_empty())
@@ -968,25 +893,6 @@ mod tests {
         );
         assert!(matches!(&steps[2], Step::Started { input, .. }
             if input["changes"][0]["path"] == "a.txt" && input["changes"][0]["diff"] == "@@\n-old\n+new\n"));
-    }
-
-    #[test]
-    fn settings_come_from_the_newest_record_that_says() {
-        let newest_first = [
-            json!({"type":"assistant","message":{"model":"<synthetic>"}}),
-            json!({"type":"assistant","effort":"high","message":{"model":"opus"}}),
-            json!({"type":"user","permissionMode":"acceptEdits"}),
-            json!({"type":"user","permissionMode":"plan"}),
-        ];
-        let found = Settings::of(AppKind::Claude, newest_first.iter());
-        assert_eq!(found.model.as_deref(), Some("opus"));
-        assert_eq!(found.effort.as_deref(), Some("high"));
-        assert_eq!(found.permission_mode.as_deref(), Some("accept_edits"));
-        let turn = json!({"type":"turn_context","payload":{"model":"gpt","approval_policy":"never",
-            "sandbox_policy":{"type":"workspace-write"}}});
-        let found = Settings::of(AppKind::Codex, std::iter::once(&turn));
-        assert_eq!(found.model.as_deref(), Some("gpt"));
-        assert_eq!(found.permission_mode, None, "never widened to full access");
     }
 
     #[test]

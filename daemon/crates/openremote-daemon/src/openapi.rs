@@ -1073,6 +1073,19 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/native-chats/{id}/settings": {
+            "parameters": [path_id_param("id", "Local catalog chat ID")],
+            "get": {
+                "operationId": "readNativeChatSettings",
+                "summary": "What an App chat last ran with, in RMA's words; what its log never says is left out",
+                "responses": {
+                    "200": json_response("model, effort and permission_mode", json!({"type":"object","properties":{
+                        "model":{"type":"string"},"effort":{"type":"string"},"permission_mode":{"type":"string"}}})),
+                    "404": json_response("Chat unavailable on this device", ref_schema("ErrorResponse")),
+                    "503": json_response("The log could not tell which permission the chat ran with", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/native-chats/{id}/pictures/{offset}/{number}": {
             "parameters": [
                 path_id_param("id", "Local catalog chat ID"),
@@ -1102,14 +1115,19 @@ fn session_paths() -> Value {
                             "model": {"type": "string"},
                             "effort": {"type": "string"},
                             "permission_mode": {"type": "string"},
-                            "fast": {"type": "boolean", "default": false}
+                            "fast": {"type": "boolean", "default": false},
+                            "picked": {
+                                "type": "array",
+                                "items": {"type": "string", "enum": ["model", "effort", "permission_mode", "fast"]},
+                                "description": "The settings a person chose. For the others the App's log is read again now, and the value given counts only where the log says none."
+                            }
                         }
                     }}}
                 },
                 "responses": {
                     "200": json_response("The RMA chat, stopped until its next message", ref_schema("Session")),
                     "404": json_response("Chat unavailable on this device", ref_schema("ErrorResponse")),
-                    "409": json_response("Open elsewhere, archived, in two copies, or its folder is gone", ref_schema("ErrorResponse"))
+                    "409": json_response("Open elsewhere, archived, in two copies, its folder is gone, or its permission can't be read", ref_schema("ErrorResponse"))
                 }
             }
         },
@@ -2050,6 +2068,7 @@ mod tests {
             "/native-chats/search",
             "/native-chats/{id}/history",
             "/native-chats/{id}/state",
+            "/native-chats/{id}/settings",
             "/native-chats/{id}/pictures/{offset}/{number}",
             "/native-chats/{id}/continue",
             "/native-chats/stream",

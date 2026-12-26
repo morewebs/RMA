@@ -4,7 +4,7 @@
 
 import { chatFromSession, foldEvents } from './reducer.js'
 import { loadStart, resolveStart } from '../new-chat-start.js'
-import { startingPermission } from '../last-permission.js'
+import { carryPermission, startingPermission } from '../last-permission.js'
 import { carriedPermissionWord } from '../permission-modes.js'
 
 /** Two pages as one history, in the log's order, each event once. */
@@ -42,25 +42,44 @@ export function numberTurns(events) {
   })
 }
 
-/** What the chat goes on with: its own settings where its log says, then what the person used last. */
+// The App's own mode, or the nearest one it lists that allows no more.
+const ownPermission = (app, word) => word && app
+  ? carriedPermissionWord(app.permission_modes, word) ?? carryPermission({ chosen: { app: 'log', word, means: word } }, app) ?? word
+  : word ?? null
+
+/**
+ * What the chat goes on with: its own settings where its log says, then what
+ * the person used last. `logged` is null while the log has not said yet, and
+ * then the permission is not guessed.
+ */
 export function outsideSettings(row, logged, app, { start = loadStart(), setups = [], permission = startingPermission } = {}) {
   const last = resolveStart({ start, setups })
   const used = last.harness === row.app ? last : null
   return {
     model: logged?.model ?? used?.model ?? null,
     effort: logged?.effort ?? (logged?.model ? null : used?.effort ?? null),
-    permissionMode: carriedPermissionWord(app?.permission_modes, logged?.permission_mode) ?? (app ? permission(app) : null),
+    permissionMode: ownPermission(app, logged?.permission_mode) ?? (logged && app ? permission(app) : null),
     fast: false,
   }
 }
 
+/** The settings of the RMA chat a first try has made already, in the same shape. */
+export const madeSettings = (session) => ({
+  model: session.model ?? null, effort: session.effort ?? null, permissionMode: session.permission_mode ?? null, fast: Boolean(session.fast),
+})
+
+/** What stands on the permission control while nobody can say which it is. */
+export const permissionNote = (known, settings) =>
+  settings.permissionMode || known === 'ready' ? null : known === 'failed' ? 'Choose permission' : 'Reading…'
+
 /** The row and what was read of it as one chat. `events` is null until the first page is in. */
-export function outsideChat(row, events, settings) {
+export function outsideChat(row, events, settings, note = null) {
   const chat = chatFromSession({
     id: 'native-' + row.id, harness: row.app, title: row.title, workspace: row.cwd, status: 'idle',
     model: settings.model, effort: settings.effort, fast: settings.fast, permission_mode: settings.permissionMode,
     updated_at: row.updated_at,
   })
+  chat.permissionNote = note
   if (!events) return chat
   foldEvents(chat, numberTurns(events))
   // A log with nothing to show has been read all the same.
@@ -85,7 +104,7 @@ const APPS = { claude: 'Claude', codex: 'Codex' }
  * What stands over the chat: `{ words, action, quiet }`, or null when there is
  * nothing to say. `action` is 'copy' or 'again'.
  */
-export function outsideNotice(row, state, { failed = null } = {}) {
+export function outsideNotice(row, state, { failed = null, unsure = false } = {}) {
   const app = APPS[row.app] ?? 'the original App'
   if (row.conflict) {
     return { words: `There are two different copies of this chat on this computer. Open it in ${app} to choose one, then try again.`, action: 'again' }
@@ -99,6 +118,7 @@ export function outsideNotice(row, state, { failed = null } = {}) {
     const place = state.place ? `Open in ${state.place}` : 'Another App is writing in this chat'
     return { words: `${place}${state.place && state.busy ? ' and working' : ''}. New messages show here. Close it there to continue in RMA.`, action: 'copy' }
   }
+  if (unsure) return { words: 'RMA could not read which permission this chat last ran with. Try again, or choose one below.', action: 'again' }
   if (state.open === 'unknown') return { words: 'RMA can’t tell whether this chat is still open in another App.', quiet: true }
   return null
 }
@@ -138,8 +158,18 @@ export const alreadyRunning = (err) => /already running/i.test(err?.message ?? '
 
 export const readState = (api, id, options) => api.call('GET', `/native-chats/${encodeURIComponent(id)}/state`, undefined, options)
 
-/** Makes the chat one of RMA's, stopped, or a copy of it. */
-export const continueChat = (api, id, settings, { copy = false } = {}) =>
+/** What the chat last ran with. A setting that is missing is one its log never says. */
+export const readSettings = (api, id, options) =>
+  api.call('GET', `/native-chats/${encodeURIComponent(id)}/settings`, undefined, { ...options, timeoutMs: 60_000 })
+
+const FIELDS = { permissionMode: 'permission_mode' }
+
+/**
+ * Makes the chat one of RMA's, stopped, or a copy of it. `picked` holds what
+ * the person chose here; the daemon reads the App's log again for the rest.
+ */
+export const continueChat = (api, id, settings, { copy = false, picked = {} } = {}) =>
   api.call('POST', `/native-chats/${encodeURIComponent(id)}/continue`, {
     copy, model: settings.model, effort: settings.effort, permission_mode: settings.permissionMode, fast: settings.fast,
+    picked: Object.keys(picked).map((key) => FIELDS[key] ?? key),
   }, { timeoutMs: 120_000 })

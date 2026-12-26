@@ -502,7 +502,7 @@ impl NativeChats {
         })
     }
 
-    fn entry_of(&self, id: &str) -> Result<Entry, ReadError> {
+    pub(super) fn entry_of(&self, id: &str) -> Result<Entry, ReadError> {
         let state = self.state();
         state.entries.get(id).cloned().ok_or(ReadError::NotFound)
     }

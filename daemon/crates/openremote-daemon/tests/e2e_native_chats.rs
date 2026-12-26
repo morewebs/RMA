@@ -113,6 +113,7 @@ async fn native_chat_routes_do_not_exist_on_the_peer_router() {
         ("PUT", "/native-chats/sources"),
         ("GET", "/native-chats/sample/history"),
         ("GET", "/native-chats/sample/state"),
+        ("GET", "/native-chats/sample/settings"),
         ("GET", "/native-chats/sample/pictures/0/0"),
         ("POST", "/native-chats/sample/continue"),
     ] {
@@ -265,6 +266,63 @@ async fn an_app_chat_continues_as_one_chat_on_its_own_session() {
     let argv = started_with(&ws.path().join("fixture-claude-argv")).await;
     assert!(argv.contains(&format!("--resume={CHAT}")), "{argv}");
     assert!(!argv.contains("--fork-session"), "{argv}");
+}
+
+/// Adds records to the chat's log, as Claude Code would.
+fn write_on(home: &std::path::Path, folder: &std::path::Path, records: &str) {
+    use std::io::Write;
+    let key = openremote_claude::conversations::folder_key(&folder.to_string_lossy());
+    let log = home
+        .join("projects")
+        .join(key)
+        .join(format!("{CHAT}.jsonl"));
+    let mut log = std::fs::File::options().append(true).open(log).unwrap();
+    log.write_all(records.as_bytes()).unwrap();
+}
+
+#[tokio::test]
+async fn a_chat_goes_on_with_its_own_permission_until_the_person_picks_one() {
+    let ws = workspace(None);
+    let (home, daemon, id) = listed_chat(ws.path()).await;
+    let path = format!("/native-chats/{id}/continue");
+    let last = json!({"permission_mode":"bypass_permissions"});
+    // Nothing says what it ran with, and a part of the log can't be read.
+    write_on(
+        home.path(),
+        ws.path(),
+        "{\"type\":\"user\",\"permissionMo\n",
+    );
+    let refused = call(&daemon, "POST", &path, Some(last.clone())).await;
+    assert_eq!(refused.status, 409, "raw: {}", refused.raw);
+    assert!(refused.raw.contains("which permission"), "{}", refused.raw);
+    let sessions = call(&daemon, "GET", "/sessions", None).await.body;
+    assert_eq!(sessions, json!([]));
+
+    // The App ran it with another one meanwhile: that counts, not the guess.
+    let turn = json!({"type":"user","sessionId":CHAT,"isMeta":true,"permissionMode":"dontAsk",
+        "message":{"role":"user","content":"x"}});
+    write_on(home.path(), ws.path(), &format!("{turn}\n"));
+    let settings = format!("/native-chats/{id}/settings");
+    let read = call(&daemon, "GET", &settings, None).await.body;
+    assert_eq!(read["permission_mode"], "manual");
+    let first = call(&daemon, "POST", &path, Some(last)).await;
+    assert_eq!(first.status, 200, "raw: {}", first.raw);
+    assert_eq!(first.body["permission_mode"], "manual");
+
+    // The first message failed, and the person changed the box before the next.
+    let chosen =
+        json!({"permission_mode":"plan","model":"opus","picked":["permission_mode","model"]});
+    let again = call(&daemon, "POST", &path, Some(chosen)).await;
+    assert_eq!(again.body["id"], first.body["id"], "raw: {}", again.raw);
+    assert_eq!(again.body["permission_mode"], "plan");
+    assert_eq!(again.body["model"], "opus");
+    let chat = first.body["id"].as_str().unwrap();
+    let resume = format!("/sessions/{chat}/resume");
+    let ask = Some(json!({"request_id": "resume"}));
+    let resumed = call(&daemon, "POST", &resume, ask).await;
+    assert_eq!(resumed.status, 200, "raw: {}", resumed.raw);
+    let argv = started_with(&ws.path().join("fixture-claude-argv")).await;
+    assert!(argv.contains("--permission-mode plan"), "{argv}");
 }
 
 #[tokio::test]

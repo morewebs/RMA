@@ -5,10 +5,10 @@ mod convert;
 mod holder;
 mod provider;
 mod said;
+mod settings;
 mod tail;
 
 pub(crate) use continued::{Dated, Open};
-use convert::Settings;
 use notify::{RecursiveMode, Watcher};
 pub(crate) use provider::NativeHistoryQuery;
 use provider::{
@@ -17,6 +17,7 @@ use provider::{
 };
 pub(crate) use said::Log;
 use serde::{Deserialize, Serialize};
+pub(crate) use settings::Settings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,7 +34,6 @@ const HISTORY_STEPS: usize = 60;
 const HISTORY_READS: usize = 40;
 /// A record with a picture in it is one long line.
 const MAX_HISTORY_LINE: usize = 32 * 1024 * 1024;
-const SETTINGS_LINES: usize = 400;
 const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
 
 /// A compressed log's path, its revision, and its unpacked bytes.
@@ -52,6 +52,8 @@ pub(crate) struct NativeChats {
     /// The chats that were told since this start that nothing says whether
     /// another App has them.
     doubted: Mutex<BTreeSet<openremote_core::SessionId>>,
+    /// What the chats ran with, as far as their logs were read for it.
+    settings: Mutex<BTreeMap<String, settings::Known>>,
     /// The compressed log read last, unpacked: its next page is likely next.
     unpacked: Mutex<Option<UnpackedLog>>,
 }
@@ -131,9 +133,6 @@ pub(crate) struct HistoryPage {
     items: Vec<Item>,
     /// The same records as RMA's own events. The console numbers the turns.
     events: Vec<serde_json::Value>,
-    /// What the chat last ran with. Only with its newest page.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    settings: Option<Settings>,
     before: Option<String>,
     next: String,
     more: bool,
@@ -190,6 +189,7 @@ impl NativeChats {
             links_path,
             links: Mutex::new(links),
             doubted: Mutex::default(),
+            settings: Mutex::default(),
             unpacked: Mutex::new(None),
         })
     }
@@ -721,15 +721,6 @@ impl NativeChats {
                 page.more = rest.more && !rest.records.is_empty();
             }
         }
-        let settings = if offset.is_none() {
-            let latest = tail::latest(&mut file, None, SETTINGS_LINES, MAX_LINE)
-                .map_err(unavailable)?
-                .records;
-            let newest_first = latest.iter().rev().filter_map(|r| r.value.as_ref());
-            Some(Settings::of(entry.app, newest_first))
-        } else {
-            None
-        };
         let make_cursor = |file: &mut LogFile, offset| {
             cursor(file, &entry.generation, offset).map_err(|_| ReadError::Changed)
         };
@@ -755,7 +746,6 @@ impl NativeChats {
         Ok(HistoryPage {
             items,
             events,
-            settings,
             before,
             next,
             more: page.more,

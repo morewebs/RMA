@@ -130,11 +130,12 @@ export function createMockOutside({ session, add, addEvent }) {
         res.on('close', () => streams.delete(res))
         return { streaming: true }
       }
-      const [, id, part] = path.match(/^\/native-chats\/([a-f0-9]{32})\/(history|state|continue|pictures\/\d+\/\d+)$/) ?? []
+      const [, id, part] = path.match(/^\/native-chats\/([a-f0-9]{32})\/(history|state|settings|continue|pictures\/\d+\/\d+)$/) ?? []
       const kind = kinds.get(id)
       if (!kind) return null
       if (part.startsWith('pictures/')) return { picture: PIXEL }
       if (part === 'state') return { body: state(kind) }
+      if (part === 'settings') return { body: { permission_mode: 'accept_edits' } }
       const refuse = (error) => ({ status: 409, body: { error } })
       if (part === 'history') {
         if (kind === 'conflict') return refuse('This App history changed. Reload the latest view.')
@@ -147,15 +148,15 @@ export function createMockOutside({ session, add, addEvent }) {
         return { body: {
           items: [], events: events.slice(from, to), before: from && Number.isNaN(after) ? String(from) : null,
           next: String(events.length), more: false, gaps: 0,
-          ...(query.has('before') || query.has('after') ? {} : { settings: { permission_mode: 'accept_edits' } }),
         } }
       }
       if (method !== 'POST') return null
-      if (!body.copy && taken.has(id)) return { body: taken.get(id) }
+      const picked = Object.fromEntries((body.picked ?? []).map((field) => [field, body[field] ?? null]))
+      if (!body.copy && taken.has(id)) return { body: Object.assign(taken.get(id), picked) }
       if (!body.copy && state(kind).open === 'elsewhere') return refuse('This chat is open in VS Code. Close it there, then send again.')
       const row = rows.find((one) => one.id === id)
       const chat = session(randomUUID(), row.title, row.app, row.cwd)
-      Object.assign(chat, { status: 'stopped', model: body.model ?? null, permission_mode: body.permission_mode ?? null, harness_session_ref: id })
+      Object.assign(chat, { status: 'stopped', model: body.model ?? null, permission_mode: 'accept_edits', harness_session_ref: id }, picked)
       let turn = 0
       for (const event of histories[kind]) {
         const { seq: _seq, ...rest } = event
