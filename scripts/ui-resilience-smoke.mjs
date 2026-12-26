@@ -188,7 +188,7 @@ const server = await createServer({
     // Deliberately crash a shell outside its pane guards. There is no fault
     // switch in either shipped entry point.
     transform(source, id) {
-      if (id.endsWith('/Sidebar.jsx')) {
+      if (id.endsWith('/src/Sidebar.jsx')) {
         const row = '  const renderChatItem = (row, workerCount, open, group) => ('
         assert.ok(source.includes(row), 'the sidebar draws its rows where the fault goes in')
         return source.replace(
