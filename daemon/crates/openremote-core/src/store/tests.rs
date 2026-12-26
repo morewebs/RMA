@@ -240,6 +240,36 @@ fn only_a_chat_that_failed_before_a_word_was_said_is_forgotten() {
     }
 }
 
+#[test]
+fn a_private_chat_is_deleted_only_once_it_is_down() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let mut stopped = session();
+    stopped.status = SessionStatus::Stopped;
+    let mut running = session();
+    running.status = SessionStatus::Idle;
+    let mut synced = session();
+    synced.status = SessionStatus::Stopped;
+    synced.executor = Some(DeviceId::new());
+    let (gone, kept) = (stopped.id, [running.id, synced.id]);
+    for chat in [stopped, running, synced] {
+        let made = EventPayload::SessionCreated {
+            session: chat.clone(),
+        };
+        store.append(chat.id, made).unwrap();
+    }
+    assert!(store.delete_private(&gone).unwrap());
+    assert!(store.session(&gone).is_err());
+    assert!(!store.tombstoned(&gone), "no other device ever knew of it");
+    assert!(!store.delete_private(&gone).unwrap());
+    for chat in kept {
+        assert!(!store.delete_private(&chat).unwrap());
+        assert!(store.session(&chat).is_ok());
+    }
+    drop(store);
+    assert!(Store::open(dir).unwrap().session(&gone).is_err());
+}
+
 pub(super) fn session() -> Session {
     Session {
         app_account_id: None,

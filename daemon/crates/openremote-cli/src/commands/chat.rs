@@ -178,7 +178,7 @@ pub enum ChatCommand {
         #[arg(long)]
         disable: bool,
     },
-    /// Delete a synced chat (stops it and broadcasts a tombstone).
+    /// Delete a chat, stopping it first. A synced chat goes from every device.
     Delete { chat_id: String },
     /// Stream live Server-Sent Events from a chat.
     Tail {

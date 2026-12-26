@@ -1138,7 +1138,7 @@ fn session_paths() -> Value {
             },
             "delete": {
                 "operationId": "deleteSession",
-                "summary": "Delete a stopped chat",
+                "summary": "Delete a chat, stopping it first",
                 "responses": {
                     "200": json_response("Deleted", json!({ "type": "object" })),
                     "404": json_response("Chat not found", ref_schema("ErrorResponse"))

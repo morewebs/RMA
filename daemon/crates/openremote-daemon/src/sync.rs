@@ -347,6 +347,37 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
     app.supervisor.team_forget(&id);
 }
 
+/// Deletes a private chat from this computer, stopping it first. Only RMA's
+/// copy goes: the App's own history, the folder it worked in and its workers
+/// stay. There is no tombstone, since no other device ever knew of it.
+pub async fn delete_private(app: &Arc<App>, id: SessionId) -> Result<(), String> {
+    let running = {
+        let store = lock_recovering(&app.store);
+        let session = store.session(&id).map_err(|e| e.to_string())?;
+        session.status.is_alive()
+    };
+    if running {
+        // A row whose App is still running stays, as for a synced chat: without
+        // it nothing could stop that App.
+        if let Err(reason) = stop_chat(app, &id).await {
+            eprintln!("openremote-daemon: could not stop {id} before deleting it: {reason}");
+            return Err("This chat did not stop, so it was not deleted".into());
+        }
+    }
+    let gone = lock_recovering(&app.store)
+        .delete_private(&id)
+        .map_err(|e| e.to_string())?;
+    if !gone {
+        return Err("This chat started again, so it was not deleted".into());
+    }
+    app.sync.forget(id);
+    app.supervisor.ledger().forget(&id);
+    crate::supervisor::forget_live_settings(&id);
+    app.supervisor.team_forget(&id);
+    app.supervisor.bump_workspace_rev();
+    Ok(())
+}
+
 /// Whether a stop attempt reported the child gone. Only a stop that succeeded
 /// may be followed by the tombstone; a chat that is not here at all also
 /// reports an error, and keeping its row until the next attempt is the

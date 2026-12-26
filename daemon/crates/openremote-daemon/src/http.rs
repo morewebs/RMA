@@ -5188,8 +5188,8 @@ async fn sync_range(
     }
 }
 
-/// Deletes a synced chat everywhere: stopped if it runs here, removed from
-/// this device, and a tombstone for every other device.
+/// Deletes a chat, stopping it first if it runs here. A private one goes from
+/// this computer; a synced one also leaves a tombstone for every other device.
 async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
     let Some(id) = SessionId::parse(&id) else {
         return error(StatusCode::NOT_FOUND, "no such chat");
@@ -5199,7 +5199,12 @@ async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
         .map(|s| s.executor);
     let runner = match runner {
         Err(_) => return error(StatusCode::NOT_FOUND, "no such chat"),
-        Ok(None) => return error(StatusCode::CONFLICT, "only synced chats can be deleted"),
+        Ok(None) => {
+            return match crate::sync::delete_private(&app, id).await {
+                Ok(()) => StatusCode::NO_CONTENT.into_response(),
+                Err(reason) => error(StatusCode::CONFLICT, reason),
+            };
+        }
         Ok(Some(runner)) => runner,
     };
     let Some(me) = app.cloud.device_id() else {

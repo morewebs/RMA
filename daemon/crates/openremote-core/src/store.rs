@@ -2391,6 +2391,21 @@ impl Store {
         Ok(true)
     }
 
+    /// Delete a private chat that is not running: RMA's own copy of it, its
+    /// pictures included. Says whether it did. A synced chat goes by its
+    /// tombstone, so its other copies go too.
+    pub fn delete_private(&mut self, session_id: &SessionId) -> Result<bool, StoreError> {
+        let Some(session) = self.state.sessions.get(session_id) else {
+            return Ok(false);
+        };
+        if session.executor.is_some() || session.status.is_alive() {
+            return Ok(false);
+        }
+        self.forget_session(session_id)?;
+        self.persist()?;
+        Ok(true)
+    }
+
     fn forget_session(&mut self, session_id: &SessionId) -> Result<(), StoreError> {
         for rule in self.state.rules.values_mut() {
             if let Some(run) = rule

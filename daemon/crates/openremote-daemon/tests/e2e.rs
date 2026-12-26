@@ -123,6 +123,37 @@ async fn a_prompt_runs_a_real_turn_end_to_end() {
 }
 
 #[tokio::test]
+async fn deleting_a_private_chat_stops_it_and_leaves_its_folder_alone() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("plain"));
+    let kept = ws.path().join("kept.txt");
+    std::fs::write(&kept, "the project's own file").unwrap();
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "r-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let path = format!("/sessions/{}", created.body["id"].as_str().unwrap());
+    until_kinds(
+        &daemon,
+        &format!("{path}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let deleted = call(&daemon, "DELETE", &path, None).await;
+    assert_eq!(deleted.status, 204, "raw: {}", deleted.raw);
+    assert_eq!(call(&daemon, "GET", &path, None).await.status, 404);
+    let index = call(&daemon, "GET", "/sessions", None).await;
+    assert!(!index.raw.contains(created.body["id"].as_str().unwrap()));
+    assert!(kept.is_file(), "only RMA's copy of the chat goes");
+    assert_eq!(call(&daemon, "DELETE", &path, None).await.status, 404);
+}
+
+#[tokio::test]
 async fn approvals_flow_through_decisions() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
     let ws = workspace(Some("approve"));
