@@ -17,6 +17,11 @@
   box-shadow: 0 2px 5px rgb(0 0 0 / 16%), 0 6px 18px rgb(0 0 0 / 12%);
 }
 
+/* The box shows the focus, so the field in it draws no second ring. */
+:is(.nc-box, .cv-box) textarea:focus-visible {
+  outline: none;
+}
+
 :is(.nc-box, .cv-box) textarea {
   caret-color: var(--focus-ring);
 }
