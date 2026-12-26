@@ -10,7 +10,7 @@ import { projectName } from './projects.js'
 import { ranLabel } from './ran-label.js'
 import { armRow, rowIsArmed } from './row-confirm.js'
 import { ruleBlockedRowLine, ruleCannotRun, ruleCannotRunTitle, ruleControl, ruleMachineState, ruleWaitingChat } from './rule-run.js'
-import { chatTitle } from './shape.js'
+import { chatLabel } from './bot-names.js'
 import { useArmedRow } from './use-armed-row.js'
 
 export default function AutomationRule({
@@ -40,9 +40,7 @@ export default function AutomationRule({
     : blockedReason ? blocked === 'not-answered' ? 'Checking machine' : 'Waiting for machine'
     : webhook ? 'On webhook'
     : nextRun ? nextRun[0].toUpperCase() + nextRun.slice(1) : 'Not scheduled'
-  const stopName = chatTitle({
-    title: chats?.[rule.last_chat]?.title ?? (sessions ?? []).find((s) => s.id === rule.last_chat)?.title,
-  })
+  const stopName = chatLabel((sessions ?? []).find((s) => s.id === rule.last_chat), chats?.[rule.last_chat])
   const pending = busyId === rule.id
   const Trigger = webhook ? LinkSimple : CalendarDots
 

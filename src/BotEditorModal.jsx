@@ -68,6 +68,9 @@ import {
   validateKeychainRef,
 } from './bots.js'
 import { useDialog } from './dialog-focus.js'
+import { pickAccount, pickApp, pickModel } from './bot-run.js'
+import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
+import { APP_SOURCE } from './models/model-sections.js'
 import { errorCopy } from './error-copy.js'
 import { BORROWED_MODELS, accountModels, accountSupport, pickedAccountId } from './app-accounts.js'
 import { useSavedAccountChoice } from './use-app-accounts.js'
@@ -139,11 +142,6 @@ export default function BotEditorModal({
   const [draft, setDraft] = useState(() => (initialBot ? cloneBundle(initialBot) : null))
   const [originalMemory, setOriginalMemory] = useState(() => initialBot?.memory_md ?? '')
   const [facePickerOpen, setFacePickerOpen] = useState(false)
-  const [optionsOpen, setOptionsOpen] = useState(false)
-  const optionsRef = useRef(null)
-  useEffect(() => {
-    if (optionsOpen) optionsRef.current?.scrollIntoView({ block: 'start' })
-  }, [optionsOpen])
   const [customIdentity, setCustomIdentity] = useState(false)
   const [picker, setPicker] = useState(null)
   const [error, setError] = useState(null)
@@ -785,15 +783,7 @@ export default function BotEditorModal({
                 {fromTemplate && <small className="bt-field-note">You can edit these instructions from {templateName}.</small>}
               </label>
 
-              {creating && (
-                <button type="button" className="bt-options-toggle" ref={optionsRef}
-                  aria-expanded={optionsOpen} onClick={() => setOptionsOpen(!optionsOpen)}>
-                  <span>More options</span>
-                  <small>{isRemoteBackend ? 'Remote bot' : draftAppName} · {permissionModeLabel(draft.config.permission_mode)}</small>
-                  <CaretDown size={14} aria-hidden="true" />
-                </button>
-              )}
-              <div className="bt-form-stack" hidden={creating && !optionsOpen}>
+              <div className="bt-form-stack">
               <div className="bt-field">
                 <span>How this bot runs</span>
                 <div className="bt-seg" role="radiogroup" aria-label="Backend engine">
@@ -858,13 +848,13 @@ export default function BotEditorModal({
                   </div>
 
                   <div className="bt-field">
-                    <span>Approval policy</span>
+                    <span>Permission</span>
                     <button
                       ref={permBtnRef}
                       type="button"
                       className="dv-select"
                       data-picker="bot-perm"
-                      aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
+                      aria-label={`Choose permission, ${permissionModeLabel(draft.config.permission_mode)}`}
                       aria-haspopup="listbox"
                       aria-expanded={picker === 'perm'}
                       onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
@@ -919,13 +909,13 @@ export default function BotEditorModal({
                     </div>
 
                     <div className="bt-field">
-                      <span>Approval policy</span>
+                      <span>Permission</span>
                       <button
                         ref={permBtnRef}
                         type="button"
                         className="dv-select"
                         data-picker="bot-perm"
-                        aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
+                        aria-label={`Choose permission, ${permissionModeLabel(draft.config.permission_mode)}`}
                         aria-haspopup="listbox"
                         aria-expanded={picker === 'perm'}
                         onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
@@ -2031,7 +2021,7 @@ export default function BotEditorModal({
             onChoose={(id) => {
               if (id !== appId) {
                 setCatalog(null)
-                updateConfig({ harness_id: id, app_account_id: null, model: null, effort: null })
+                updateConfig(pickApp(id))
               }
               setPicker(null)
             }}
@@ -2051,7 +2041,7 @@ export default function BotEditorModal({
             onChoose={(id) => {
               const next = pickedAccountId(id)
               // A model belongs to the sign-in whose list it was picked from.
-              if (next !== accountId) updateConfig({ app_account_id: next, model: null, effort: null })
+              if (next !== accountId) updateConfig(pickAccount(next))
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -2076,7 +2066,7 @@ export default function BotEditorModal({
             anchor={anchorFor(modelBtnRef)}
             opener={modelBtnRef.current}
             onChoose={(id) => {
-              if (id !== selectedModel) updateConfig({ model: id || null, effort: null })
+              if (id !== selectedModel) updateConfig(pickModel({ model: id, source: id ? APP_SOURCE : null }))
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -2105,7 +2095,7 @@ export default function BotEditorModal({
 
         {picker === 'perm' && (
           <PickerMenu
-            label="Choose approval policy"
+            label="Choose permission"
             hideSearch
             wide
             items={PERMISSION_MODES.map((m) => ({ id: m.id, name: m.label, detail: m.note }))}
@@ -2113,6 +2103,7 @@ export default function BotEditorModal({
             anchor={anchorFor(permBtnRef)}
             opener={permBtnRef.current}
             onChoose={(id) => {
+              rememberPermission(BOT_PERMISSIONS.id, id, BOT_PERMISSIONS.permission_modes)
               updateConfig({ permission_mode: id })
               setPicker(null)
             }}

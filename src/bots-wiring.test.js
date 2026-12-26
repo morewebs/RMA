@@ -11,13 +11,25 @@ const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'ut
 
 const JSX_FILES = [
   'BotsView.jsx',
-  'BotHome.jsx',
+  'BotList.jsx',
+  'BotConversation.jsx',
+  'BotStart.jsx',
+  'BotCreate.jsx',
+  'BotRun.jsx',
+  'BotDetails.jsx',
+  'BotGuard.jsx',
+  'BotGroups.jsx',
+  'BotQuestions.jsx',
+  'BotsBadge.jsx',
   'BotTemplateGallery.jsx',
   'BotEditorModal.jsx',
   'BotSchedule.jsx',
 ]
 
-const ALL_FILES = [...JSX_FILES, 'bots.js', 'bots.css', 'bots.test.js', 'bots-wiring.test.js']
+const ALL_FILES = [
+  ...JSX_FILES, 'bots.js', 'bots.css', 'bots-place.css', 'bots.test.js', 'bots-wiring.test.js',
+  'bot-chats.js', 'bot-names.js', 'bot-run.js', 'bot-starters.js', 'use-bot-desk.js',
+]
 
 test('BotEditorModal follows the dv-modal family and shared dialog Esc layer', () => {
   const modal = source('BotEditorModal.jsx')
@@ -41,25 +53,34 @@ test('BotEditorModal follows the dv-modal family and shared dialog Esc layer', (
   }
 })
 
-test('BotsView, BotHome, and BotTemplateGallery render required sections cleanly', () => {
+test('the list, the conversation, the panel and the gallery render what they promise', () => {
   const view = source('BotsView.jsx')
-  assert.match(view, /groupBotsForSidebar\(/)
-  assert.match(view, /Needs you/)
-  assert.match(view, /Pinned/)
-  assert.match(view, /Bot Groups/)
+  assert.match(view, /orderBots\(/)
   assert.match(view, /MAX_HANDOFF_HOPS/)
   // Persistence runs via workspaceRef outside React setState updater callbacks.
   assert.match(view, /workspaceRef\.current = next\s+setWorkspace\(next\)/)
   assert.doesNotMatch(view, /setWorkspace\(\([^)]*\)\s*=>[\s\S]{0,120}saveLocalBotsState/)
+  // A bot is talked to here: no way from Bots to the new chat page.
+  assert.doesNotMatch(view, /launchPromptInNewChat|onStartChat|goView\('new'\)|onNavigate\('new'\)/)
 
-  const home = source('BotHome.jsx')
-  assert.match(home, /from '\.\/row-confirm\.js'/)
-  assert.match(home, /Needs you/)
-  assert.match(home, /Open work/)
-  assert.match(home, /Automations and suggestions/)
-  assert.match(home, /GUARD_PRECEDENCE/)
-  assert.match(home, /requiresExternalExposureWarning/)
-  assert.match(home, /className="bt-reply-chip"/)
+  const list = source('BotList.jsx')
+  assert.match(list, /Groups/)
+  assert.match(list, /Show hidden/)
+  assert.match(source('bot-chats.js'), /Needs you/)
+
+  const details = source('BotDetails.jsx')
+  assert.match(details, /from '\.\/row-confirm\.js'/)
+  assert.match(details, /Open work/)
+  const rows = [...details.matchAll(/\{ id: '([a-z]+)', icon: /g)].map((match) => match[1])
+  assert.equal(rows[0], 'app', 'App and model come first')
+
+  const guard = source('BotGuard.jsx')
+  assert.match(guard, /GUARD_PRECEDENCE/)
+  assert.match(guard, /requiresExternalExposureWarning/)
+
+  const questions = source('BotQuestions.jsx')
+  assert.match(questions, /Needs you/)
+  assert.match(questions, /className="bt-reply-chip"/)
 
   const gallery = source('BotTemplateGallery.jsx')
   assert.match(gallery, /STARTER_TEMPLATES/)
@@ -120,19 +141,23 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(modal, /Store in Vault/)
   assert.match(modal, /onSetSecret/)
 
-  const home = source('BotHome.jsx')
-  assert.match(home, /onRespondQuestion/)
-  assert.match(home, /onDismissQuestion/)
-  assert.match(home, /onDuplicate/)
-  assert.match(home, /onToggleHide/)
-  assert.match(home, /onResetMemory/)
-  assert.match(home, /Confirm reset memory/)
-  assert.match(home, /Can ask:/)
-  assert.match(home, /onSaveGuardRules/)
-  assert.match(home, /onTranslateBoundary/)
-  assert.match(home, /onCheckWhatIf/)
-  assert.match(home, /onExportAuditCsv/)
-  assert.match(home, /Audit CSV/)
+  const questions = source('BotQuestions.jsx')
+  assert.match(questions, /onRespondQuestion/)
+  assert.match(questions, /onDismissQuestion/)
+
+  const details = source('BotDetails.jsx')
+  assert.match(details, /onDuplicate/)
+  assert.match(details, /onToggleHide/)
+  assert.match(details, /onResetMemory/)
+  assert.match(details, /Confirm reset memory/)
+  assert.match(details, /Can ask:/)
+
+  const guard = source('BotGuard.jsx')
+  assert.match(guard, /onSaveGuardRules/)
+  assert.match(guard, /onTranslateBoundary/)
+  assert.match(guard, /onCheckWhatIf/)
+  assert.match(guard, /onExportAuditCsv/)
+  assert.match(guard, /Audit CSV/)
 
   const view = source('BotsView.jsx')
   assert.match(view, /client\.undoMemory/)
@@ -144,6 +169,8 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(view, /client\.saveGuardRules/)
   assert.match(view, /client\.saveGroup/)
   assert.match(view, /client\.deleteGroup/)
-  assert.match(view, /Open group chat/)
-  assert.match(view, /Show hidden/)
+  assert.match(source('BotGroups.jsx'), /Open group chat/)
+  // Every save says where the model comes from, so a default source cannot take it over.
+  assert.equal(source('bots.js').match(/default_model_connection_id: cfg\.backend \? null/g)?.length, 2)
+  assert.doesNotMatch(modal, /More options/)
 })

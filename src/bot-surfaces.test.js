@@ -358,8 +358,8 @@ test('existing views cleanly integrate RoutineBox, MemoryView, ArtifactPanel, Ap
   assert.match(app, /'artifacts'/)
   assert.match(app, /<MemoryView \/>/)
   assert.match(app, /<ArtifactPanel standalone \/>/)
-  assert.match(app, /onStartGroupChat=/)
-  assert.match(app, /participantBotIds/)
+  // A group is talked to inside Bots, which hands its members to the new chat.
+  assert.match(source('BotsView.jsx'), /participantBotIds: crew\.members/)
 
   const newChat = source('NewChat.jsx')
   assert.match(newChat, /\/sessions\/route/)
