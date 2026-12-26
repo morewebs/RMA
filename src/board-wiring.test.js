@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { stringLiterals } from './console-sources.js'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
@@ -40,7 +41,7 @@ test('BoardView uses PickerMenu, row-confirm, App vocabulary, and no native sele
   assert.match(view, /from '\.\/row-confirm\.js'/)
   assert.doesNotMatch(view, /<select\b/, 'never renders a native select')
   // User-facing strings inside rendered JSX and string literals must say App, never harness.
-  const quoted = [...view.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2])
+  const quoted = stringLiterals(view)
   const jsx = view.slice(view.indexOf('<div className="board">'))
   const visibleText = [...jsx.matchAll(/(?<!=)>([^<>{]+)</g)].map((m) => m[1])
   for (const snippet of visibleText) {

@@ -6,6 +6,13 @@
 
 import { readdirSync, statSync } from 'node:fs'
 
+/// The string literals of a source text. An apostrophe in a comment or in the
+/// text on screen opens no string, so quotes pair up within one line.
+export function stringLiterals(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/.*$/gm, '$1')
+  return [...code.matchAll(/(['"])((?:\\.|(?!\1)[^\\\r\n])*)\1|`((?:\\.|[^`\\])*)`/g)].map((m) => m[2] ?? m[3])
+}
+
 const SRC = new URL('./', import.meta.url)
 
 export function consoleSources(test = () => true) {

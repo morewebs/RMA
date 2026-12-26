@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { stringLiterals } from './console-sources.js'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
@@ -94,6 +95,8 @@ test('no Bots JSX component renders a native select or says harness in user-faci
     './harness-names.js',
     'harness_native',
     'harness_id',
+    // The name of the composer's App picker, which its own code looks for.
+    'harness',
   ])
   for (const file of JSX_FILES) {
     const text = source(file)
@@ -103,8 +106,7 @@ test('no Bots JSX component renders a native select or says harness in user-faci
     for (const match of jsx.matchAll(/(?<!=)>([^<>{]+)</g)) {
       assert.doesNotMatch(match[1], /\bharness(?:es)?\b/i, `${file} visible text must say App: ${match[1]}`)
     }
-    for (const match of text.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)) {
-      const value = match[2]
+    for (const value of stringLiterals(text)) {
       if (allowedLiterals.has(value)) continue
       assert.doesNotMatch(value, /\bharness(?:es)?\b/i, `${file} literal must say App: ${value}`)
     }
