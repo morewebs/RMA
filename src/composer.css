@@ -548,7 +548,7 @@ html[data-reduce-motion] .ca-remove {
   :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 2px; }
   :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-pickers { grid-area: 2 / 1 / auto / 3; }
   :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-compact-options { grid-area: 2 / 3; }
-  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .ca-attach { grid-area: 3 / 1; }
+  :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .ca-start { grid-area: 3 / 1; }
   :is(.cv-foot, .nc-foot).is-compact-composer:not(.is-stacked) > .nc-send-group { grid-area: 3 / 2 / auto / 4; justify-self: end; }
 }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }

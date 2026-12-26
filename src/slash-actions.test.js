@@ -10,11 +10,10 @@ import {
   lastAnswer,
   leadingCommand,
   pendingHint,
-  recentKey,
   refusalFor,
   statusRows,
 } from './slash-actions.js'
-import { commandItems, fuzzyScore, menuAt, takeCommands, ownCommands } from './composer-menus.js'
+import { menuAt, takeCommands, ownCommands } from './composer-menus.js'
 
 // What GET /commands answers for a chat, trimmed to what these tests read.
 const commands = [
@@ -50,6 +49,13 @@ test('a terminal-only command is refused with its reason, and the rest pass', ()
   assert.equal(refusalFor('just words', commands), null)
 })
 
+test('/btw goes to an App that has it and is refused, with why, on every other', () => {
+  assert.equal(refusalFor('/btw why?', [{ name: 'btw', route: 'native' }], { app: 'Claude Code', listed: true }), null)
+  assert.equal(refusalFor('/btw why?', [{ name: 'btw', route: 'refuse', why: 'needs a turn to join' }]), '/btw needs a turn to join')
+  assert.match(refusalFor('/btw why?', commands, { app: 'Kilo Code', listed: true }), /^\/btw is not a command Kilo Code has/)
+  assert.equal(refusalFor('/btw why?', [], { app: 'Kilo Code' }), null, 'its list has not been read yet')
+})
+
 test("an App's console rows run as RMA's own, under every name they answer to", () => {
   const rows = consoleCommands(commands)
   assert.deepEqual(
@@ -69,32 +75,6 @@ test("an App's console rows run as RMA's own, under every name they answer to", 
   })
   // /models opens the model list for its argument, like /model.
   assert.equal(menuAt('/models ', 8, rows)?.arg, 'model')
-})
-
-test('fuzzy search finds a command by the starts of its words', () => {
-  assert.ok(fuzzyScore('sr', 'security-review'))
-  assert.ok(fuzzyScore('secrev', 'security-review'))
-  assert.equal(fuzzyScore('deep', 'auto-mode-setup'), 0)
-  const labels = commandItems('sr', { harnessCommands: commands }).map((i) => i.label)
-  assert.ok(labels.includes('/security-review'), labels.join(' '))
-})
-
-test('rows carry a badge for where they came from', () => {
-  const badge = (q) => commandItems(q, { harnessCommands: commands }).find((i) => i.label === `/${q}`)?.badge ?? null
-  assert.equal(badge('ship'), 'custom')
-  assert.equal(badge('mcp__docs__search'), 'MCP')
-  assert.equal(badge('compact'), null)
-  const jot = commandItems('jot', { harnessCommands: commands }).find((i) => i.label === '/notes:jot')
-  assert.equal(jot.badge, 'plugin')
-  // A refused row is shown, dimmed, with its reason.
-  const theme = commandItems('theme', { harnessCommands: commands }).find((i) => i.label === '/theme')
-  assert.equal(theme.disabled, true)
-  assert.match(theme.why, /terminal/)
-})
-
-test('recent commands are kept per App', () => {
-  assert.notEqual(recentKey('codex'), recentKey('claude'))
-  assert.equal(recentKey(null), 'openremote-recent-commands')
 })
 
 test('a picked command shows what it takes until something is typed', () => {

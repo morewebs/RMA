@@ -198,5 +198,5 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
       <ComposerAddMenu composerKey={composerKey} takesImages={enabled} disabled={disabled} pickPhoto={() => photoRef.current?.click()} pickFile={() => fileRef.current?.click()} pickCamera={() => cameraRef.current?.click()} pasteClipboard={pasteClipboard} onReference={onReference} onCommands={onCommands} onPlugins={onPlugins} pluginActions={pluginActions} onError={onError} />
     </>
   )
-  return { onPaste, onDragOver, onDrop, button, pluginActions }
+  return { onPaste, onDragOver, onDrop, button, pluginActions, pickFile: () => fileRef.current?.click() }
 }

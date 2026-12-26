@@ -1,0 +1,161 @@
+/* The / menu over a message box: the shared dropdown shell (the --menu-*
+   tokens in base.css) with one-line rows. */
+
+.sm {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 24;
+  box-sizing: border-box;
+  max-height: min(440px, var(--room-above, 440px));
+  padding: var(--menu-pad);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--menu-radius);
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
+  container: slash-menu / inline-size;
+}
+
+.sm-group {
+  padding: 8px 8px 3px;
+  color: var(--text-3);
+  font: 500 11px/16px var(--font-sans);
+}
+
+.sm-group:first-child { padding-top: 3px; }
+
+.sm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--menu-row-radius);
+  color: var(--text-1);
+  font: 400 13px/18px var(--font-sans);
+  scroll-margin-block: 28px 4px;
+  cursor: pointer;
+}
+
+.sm-row[data-active] { background: var(--menu-fill); }
+.sm-row[aria-disabled] { cursor: default; }
+.sm-row[aria-disabled] .sm-name { color: var(--text-3); }
+
+.sm-icon { flex: none; color: var(--text-2); }
+
+.sm-label { flex: none; }
+
+.sm-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* At rest no letter is matched, so the whole name is the name. */
+.sm-name:not(:has(b)) { color: var(--text-1); }
+.sm-name b { color: var(--text-1); font-weight: 650; }
+
+.sm-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The reason is what a refused row is there for, so all of it shows. */
+.sm-row[aria-disabled] .sm-detail { white-space: normal; }
+
+.sm-also,
+.sm-origin,
+.sm-state {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.sm-state {
+  min-width: 0;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-slider {
+  flex: 0 1 190px;
+  min-width: 90px;
+  margin-left: auto;
+}
+
+.sm-slider .effort-panel-slider { margin: 0; }
+.sm-slider ~ .sm-state { width: 76px; margin-left: 4px; text-align: right; }
+
+.sm-switch {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgb(var(--ink-rgb) / 18%);
+}
+
+.sm-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+
+.sm-switch[data-on] { background: #3b82f6; }
+.sm-switch[data-on]::after { translate: 12px; }
+
+.sm-note {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--text-3);
+  font: 400 12px/16px var(--font-sans);
+}
+
+.is-mobile .sm-row { min-height: var(--control-touch); font-size: 14px; }
+.is-mobile .sm-slider .effort-panel-slider { block-size: var(--control-touch); }
+
+/* The + and the / of a message box. */
+.ca-start { display: flex; flex: none; align-items: center; }
+.ca-slash > span { font: 500 15px/1 var(--font-sans); }
+
+@container slash-menu (max-width: 420px) {
+  .sm-row[data-kind='command'] { flex-wrap: wrap; gap: 0 8px; }
+  .sm-name { max-width: 75%; }
+  .sm-detail { flex: 1 0 100%; order: 1; }
+  .sm-origin { margin-left: auto; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .sm {
+    --menu-crop: 45% 0 0 0;
+    animation: menu-unroll var(--motion-menu-in) var(--motion-land);
+  }
+  html:not([data-reduce-motion]) .sm-switch,
+  html:not([data-reduce-motion]) .sm-switch::after {
+    transition: background var(--motion-feedback) var(--motion-out), translate var(--motion-feedback) var(--motion-out);
+  }
+}

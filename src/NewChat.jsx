@@ -61,6 +61,7 @@ import { clashes } from './plugins.js'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
+import { ComposerStart } from './SlashMenu.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, refusalFor } from './slash-actions.js'
 import { HelpModal } from './SlashDialogs.jsx'
@@ -1601,7 +1602,22 @@ function NewChatPage({
       if (arg === 'permission') return permissionWords.map((w) => ({ id: w.w, name: w.l }))
       return []
     },
+    // The same pickers and values as the controls under the message.
+    panel: {
+      attach: () => attachInput.pickFile(),
+      model: canPickModel ? { value: shownModelName ?? 'Default model', open: () => fromPanel(openModelPicker) } : null,
+      effort: model && effortTiers.length ? { tiers: effortTiers, value: chosenEffort, set: setEffort } : null,
+      fast: !planSelected && currentHarness?.fast_supported === true ? { on: fast, set: () => toggleFast() } : null,
+      permission: permissionItems.length ? { value: chosenPermissionLabel, open: () => fromPanel(openPermissionPicker) } : null,
+    },
   })
+  // On a phone these controls wait behind Chat options, and a picker opens
+  // from its control.
+  const fromPanel = (open) => {
+    if (open()) return
+    showPhoneOptions(true)
+    requestAnimationFrame(() => open())
+  }
   // The browser pane's "attach to the chat" lands here: appended to the
   // draft, then the focus comes back so the user keeps writing. Claimed
   // again on focus, so the focused composer wins when panes split.
@@ -1750,7 +1766,7 @@ function NewChatPage({
       // the first message.
       // A command the App can only run in its terminal is refused, with the
       // reason, before a chat is made for it.
-      const refused = refusalFor(text.trim(), menus.commands)
+      const refused = refusalFor(text.trim(), menus.commands, { app: harnessLabel(currentHarness), listed: menus.listed })
       if (refused) throw new Error(refused)
       // The App's own words for what this screen sets (/models, /thinking)
       // count as RMA's; the ones that need a chat wait for one.
@@ -2471,6 +2487,7 @@ function NewChatPage({
         {menus.element}
         <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessLabel(currentHarness) ?? 'This app'} />
         <textarea
+          {...menus.fieldProps}
           value={text}
           onFocus={takeInserter}
           onPaste={attachInput.onPaste}
@@ -2509,7 +2526,7 @@ function NewChatPage({
           </p>
         )}
         <div className={`nc-foot${compact ? ' is-compact-composer' : ''}`}>
-          {attachInput.button}
+          <ComposerStart menus={menus}>{attachInput.button}</ComposerStart>
           <div className="nc-pickers">
             {harnessPicker}
             {modelsPending ? (

@@ -6,7 +6,6 @@ import {
   applyPick,
   argItems,
   chatInsertion,
-  commandItems,
   fileInsertion,
   filesForQuery,
   firstPickableIndex,
@@ -16,7 +15,6 @@ import {
   mentionedChats,
   menuAt,
   menuKeyOf,
-  ownCommands,
   stepPickableIndex,
   takeCommands,
 } from './composer-menus.js'
@@ -94,52 +92,6 @@ test("RMA's commands run at send and leave the rest of the message", () => {
   assert.deepEqual(takeCommands('/compact please'), { run: [], text: '/compact please' })
 })
 
-test('the / menu hides harness names RMA takes over and dims what cannot run', () => {
-  const own = ownCommands({ inChat: true, cloud: false })
-  assert.ok(!own.some((c) => c.name === 'sync'), 'no Cloud, no /sync')
-  assert.ok(!ownCommands({ inChat: false, cloud: true }).some((c) => c.name === 'stop'))
-  const items = commandItems('', {
-    harnessCommands: [
-      { name: 'compact', description: 'Compact', source: 'harness', available: true },
-      { name: 'model', description: "claude's own", source: 'harness', available: true },
-      { name: 'notes:jot', description: 'Jot', source: 'plugin', available: false, why: 'needs a harness that runs plugins' },
-    ],
-    own,
-  })
-  const labels = items.map((i) => i.label)
-  assert.ok(labels.includes('/compact'), 'an everyday command shows before typing')
-  assert.equal(items.filter((i) => i.label === '/model').length, 1)
-  assert.equal(items.find((i) => i.label === '/model').group, 'RMA')
-  assert.ok(!labels.includes('/notes:jot'), 'skills wait for a search')
-  assert.ok(items.at(-1).note, 'and the menu says how much a search finds')
-  const jot = commandItems('jot', {
-    harnessCommands: [{ name: 'notes:jot', description: 'Jot', source: 'plugin', available: false, why: 'x' }],
-  }).find((i) => i.label === '/notes:jot')
-  assert.equal(jot.group, 'Skills')
-  assert.equal(jot.disabled, true)
-  assert.equal(jot.badge, 'plugin')
-  // a query ranks names that start with it first
-  assert.equal(commandItems('com', { harnessCommands: [{ name: 'compact' }, { name: 'recompile' }] })[0].label, '/compact')
-})
-
-test('the / menu leaves out what the harness keeps for itself and keeps rows short', () => {
-  const harnessCommands = [
-    { name: '__remote-workflow', description: 'Internal' },
-    { name: 'agents', description: '(removed) Ask Claude to manage subagents' },
-    { name: 'advisor', description: 'Let Claude consult a stronger model at key moments. More text here.', argument_hint: '[fable|opus|sonnet|off]' },
-    { name: 'auto-mode-setup', description: 'Set up', argument_hint: '[--request-id <uuid>] (--wizard posture=...)' },
-    { name: 'deep-research', description: 'Use this skill when the prompt needs research' },
-  ]
-  const labels = commandItems('a', { harnessCommands }).map((i) => i.label)
-  assert.ok(!labels.includes('/__remote-workflow'))
-  assert.ok(!labels.includes('/agents'))
-  const advisor = commandItems('advisor', { harnessCommands })[0]
-  assert.equal(advisor.detail, 'Let Claude consult a stronger model at key moments.')
-  assert.equal(advisor.hint, '[fable|opus|sonnet|off]', 'a short hint stays')
-  assert.equal(commandItems('auto', { harnessCommands })[0].hint, '', 'a usage line goes')
-  assert.equal(commandItems('deep', { harnessCommands })[0].group, 'Skills')
-})
-
 test('an Esc closes the word it was pressed in, never the composer', () => {
   // The composer's menu as the hook runs it: the word under the caret, the
   // dismissal an Esc left behind, and what the helpers say to do with it on
@@ -185,20 +137,16 @@ test('an Esc closes the word it was pressed in, never the composer', () => {
 
 test('a list that did not load says so instead of showing another chat rows', () => {
   const line = 'Commands and agents did not load. They load again when you switch chats or the connection comes back.'
-  const own = ownCommands({ inChat: true, cloud: false })
-  const empty = commandItems('', { harnessCommands: [], own, unavailable: line })
-  const last = empty[empty.length - 1]
+  const last = mentionItems('', { unavailable: line }).at(-1)
   assert.equal(last.note, true)
   assert.equal(last.detail, line)
   assert.equal(last.disabled, true, 'a note is read, never picked')
   assert.equal(last.insertion, '')
-  // While typing, and in the @ menu, the same line closes the list.
-  assert.equal(commandItems('mod', { own, unavailable: line }).at(-1).detail, line)
   const at = mentionItems('', { chats: [{ id: 'abc', title: 'Notes' }], unavailable: line })
   assert.deepEqual(at.map((i) => i.group), ['Chats', undefined])
   assert.equal(at.at(-1).detail, line)
   // An ask that answered adds no line.
-  assert.ok(!commandItems('', { own }).some((i) => i.detail === line))
+  assert.deepEqual(mentionItems('', {}), [])
 })
 
 test('a menu trimmed to its last row still ends with the line that says it did not load', () => {
@@ -330,22 +278,6 @@ test('an ask that answered nothing leaves an empty menu, or the line if it faile
     [],
     'a successful answer says nothing',
   )
-})
-
-test('available prefix and word-prefix matches outrank disabled commands and short description noise', () => {
-  const harnessCommands = [
-    { name: 'plan', description: 'Switch to plan mode', available: false, why: 'unavailable here' },
-    { name: 'plugins', description: 'Manage plugins', available: true },
-    { name: 'writing-plans', description: 'Write a plan', source: 'custom', available: true },
-    { name: 'verification-before-completion', description: 'Verify before claiming results', source: 'custom', available: true },
-    { name: 'brainstorming', description: 'Explore design examples and options', source: 'custom', available: true },
-  ]
-  const hits = commandItems('pl', { harnessCommands })
-  const labels = hits.map((i) => i.label)
-  assert.deepEqual(labels, ['/plugins', '/writing-plans', '/verification-before-completion', '/plan'])
-  assert.ok(!labels.includes('/brainstorming'), '2-char query does not match unrelated descriptions')
-  // 3+ char queries still find commands by description when needed.
-  assert.ok(commandItems('example', { harnessCommands }).some((i) => i.label === '/brainstorming'))
 })
 
 test('matchRange highlights prefix, word-prefix, and substring matches past the sigil', () => {

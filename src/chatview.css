@@ -616,7 +616,7 @@
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
 :is(.cv-box textarea, .nc-box > textarea),
-:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .ca-attach) {
+:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .ca-start) {
   transform-origin: left center;
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }

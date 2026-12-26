@@ -1,7 +1,8 @@
-// The composer's / and @ menus: when one opens, what it offers for what
-// was typed, what a pick puts in the text, and - when the message is sent
-// - the RMA commands taken out of it to run in the app. A pick is
-// plain text: what you see is what is sent. Pure: tested without a DOM.
+// The composer's / and @ menus: when one opens, what @ offers for what was
+// typed (slash-menu.js has the / rows), what a pick puts in the text, and -
+// when the message is sent - the RMA commands taken out of it to run in the
+// app. A pick is plain text: what you see is what is sent. Pure: tested
+// without a DOM.
 import { maskReferences, normalizeAuthoredText } from './document-reference.js'
 
 // RMA's own commands. They run in the app when the message is
@@ -28,7 +29,6 @@ export const OPENREMOTE_COMMANDS = [
   { name: 'copy', action: 'copy', description: 'Copy the last answer', chat: true },
   { name: 'export', action: 'export', description: 'Copy the whole chat as Markdown', chat: true },
   { name: 'diff', action: 'changes', description: 'Show the files this chat changed', chat: true },
-  { name: 'btw', action: 'btw', description: 'Ask a read-only side question beside this chat', chat: true },
 ]
 
 const OWN = new Map(OPENREMOTE_COMMANDS.map((c) => [c.name, c]))
@@ -226,21 +226,13 @@ export function stepPickableIndex(items = [], current = 0, step = 1) {
 const SKILL_WORDS = /^(use (this skill|when)|read this skill|this skill)\b/i
 const NOISE_WORDS = /^\((removed|deprecated)\)|\bdeprecated\b/i
 
-// The harness commands most people reach for, shown before any typing
-// when the harness has them.
-const EVERYDAY = ['compact', 'init', 'review', 'code-review', 'security-review', 'context', 'usage', 'goal']
-
-// The badge a row carries, so the user can tell the App's /review from
-// their own /review-pr.
-const BADGES = { plugin: 'plugin', mcp: 'MCP', custom: 'custom' }
-
-function shortDescription(text = '') {
+export function shortDescription(text = '') {
   const first = text.split(/(?<=[.!?])\s/)[0].trim()
   return first.length > 80 ? `${first.slice(0, 79).trimEnd()}…` : first
 }
 
 // An argument hint worth showing: short and plain, not a usage line.
-function shortHint(hint = '') {
+export function shortHint(hint = '') {
   return hint && hint.length <= 24 && !hint.includes('--') ? hint : ''
 }
 
@@ -253,100 +245,8 @@ export function commandKind(c) {
   return 'command'
 }
 
-function commandRow(c, group, score) {
-  return {
-    key: `cmd:${c.name}`,
-    kind: 'command',
-    group,
-    label: `/${c.name}`,
-    detail: shortDescription(c.description),
-    hint: shortHint(c.argument_hint),
-    badge: BADGES[c.source] ?? null,
-    disabled: c.available === false,
-    why: c.why ?? null,
-    route: c.route ?? 'native',
-    insertion: `/${c.name}`,
-    score,
-  }
-}
-
-function note(text) {
+export function note(text) {
   return { key: `note:${text}`, kind: 'note', note: true, detail: text, disabled: true, insertion: '' }
-}
-
-// The / menu. Before any typing: RMA's own commands, the ones used
-// lately, a few everyday harness commands, and how much more a search
-// finds. While typing: the best matches, grouped, a dozen or so at most.
-// `unavailable` is the line the menu shows in place of a list that could not
-// be read: an empty menu that says so beats another chat's rows.
-export function commandItems(query, { harnessCommands = [], own = [], recent = [], unavailable = null } = {}) {
-  const taken = new Set(own.map((c) => c.name))
-  const known = harnessCommands.filter((c) => !taken.has(c.name) && commandKind(c) !== 'hidden')
-  const commands = known.filter((c) => commandKind(c) === 'command')
-  const skills = known.filter((c) => commandKind(c) === 'skill')
-  const ownRow = (c, score) => ({
-    key: `own:${c.name}`,
-    kind: 'openremote',
-    group: 'RMA',
-    label: `/${c.name}`,
-    detail: c.description,
-    hint: '',
-    badge: null,
-    disabled: false,
-    why: null,
-    insertion: `/${c.name}`,
-    score,
-  })
-
-  if (!query) {
-    const items = own.map((c) => ownRow(c, 1))
-    const byName = new Map(known.map((c) => [c.name, c]))
-    const lately = recent.filter((n) => byName.has(n)).slice(0, 5)
-    for (const name of lately) items.push(commandRow(byName.get(name), 'Recent', 1))
-    for (const name of EVERYDAY) {
-      if (lately.includes(name) || !byName.has(name)) continue
-      if (commandKind(byName.get(name)) === 'command') items.push(commandRow(byName.get(name), 'Commands', 1))
-    }
-    const shown = items.length - own.length
-    const more = commands.length + skills.length - shown
-    if (more > 0) {
-      const parts = []
-      if (commands.length) parts.push(`${commands.length} commands`)
-      if (skills.length) parts.push(`${skills.length} skills`)
-      items.push(note(`Type to search ${parts.join(' and ')}`))
-    }
-    if (unavailable) items.push(note(unavailable))
-    return items
-  }
-
-  const scored = (list) =>
-    list
-      .map((c) => ({
-        c,
-        score: Math.max(...[c.name, ...(c.aliases ?? [])].map((n) => rankBy(query, n, c.description ?? ''))),
-      }))
-      .filter((x) => x.score)
-      .sort(
-        (a, b) =>
-          Number(a.c.available === false) - Number(b.c.available === false) ||
-          b.score - a.score ||
-          a.c.name.localeCompare(b.c.name),
-      )
-  const ownHits = own
-    .map((c) => ({ c, score: rankBy(query, c.name, c.description) }))
-    .filter((x) => x.score)
-    .sort((a, b) => b.score - a.score || a.c.name.localeCompare(b.c.name))
-  const commandHits = scored(commands)
-  const skillHits = scored(skills)
-  const items = [
-    ...ownHits.map((x) => ownRow(x.c, x.score)),
-    ...commandHits.slice(0, 8).map((x) => commandRow(x.c, 'Commands', x.score)),
-    ...skillHits.slice(0, 8).map((x) => commandRow(x.c, 'Skills', x.score)),
-  ]
-  const hidden = Math.max(0, commandHits.length - 8) + Math.max(0, skillHits.length - 8)
-  if (hidden > 0) items.push(note(`${hidden} more - keep typing to narrow`))
-  if (unavailable) items.push(note(unavailable))
-  return items
 }
 
 // Whether `query` is in `path` the way the daemon looks for it: every

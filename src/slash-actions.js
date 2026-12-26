@@ -26,7 +26,6 @@ export const CONSOLE_ACTIONS = [
   'fast',
   'permissions',
   'rename',
-  'btw',
 ]
 
 // Where the view-opening actions go: a view of the app, or a section of
@@ -73,12 +72,15 @@ export function consoleCommands(commands = []) {
 // The sentence for a message whose command cannot run here, or null. The
 // daemon refuses the same message; saying it here keeps the draft in the
 // composer and costs no round trip.
-export function refusalFor(text, commands = []) {
+//
+// Every App is asked about /btw, so one that lists no such command is refused
+// too: its model would only read the words. `listed` says the App's list is
+// here to be read.
+export function refusalFor(text, commands = [], { app = null, listed = false } = {}) {
   const lead = leadingCommand(text)
   if (!lead) return null
-  // RMA runs /btw locally as a read-only side-chat drawer for every App.
-  if (lead.name.toLowerCase() === 'btw') return null
   const row = byName(commands, lead.name)
+  if (!row && listed && lead.name === 'btw') return `/btw is not a command ${app ?? 'this App'} has. Ask it as a message, or in a new chat.`
   if (!row || row.route !== 'refuse') return null
   return `/${row.name} ${row.why ?? 'only works in the App\'s own terminal window'}`
 }
@@ -173,12 +175,6 @@ export function statusRows(chat, { app = null, permissionLabel = null, modelLabe
   if (chat?.thinkingTokens > 0) rows.push(['Thinking tokens', chat.thinkingTokens.toLocaleString('en-US')])
   if (chat?.approvedTools?.length) rows.push(['Allowed for this chat', chat.approvedTools.join(', ')])
   return rows
-}
-
-// The recent / commands, kept per App: what was used on one App says
-// nothing about another.
-export function recentKey(harness) {
-  return harness ? `openremote-recent-commands:${harness}` : 'openremote-recent-commands'
 }
 
 // The last answer the App gave in a chat, for /copy: its newest assistant

@@ -4,14 +4,15 @@
 // plus the key handling the textarea runs first. The composer stays the
 // owner of its text.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useConsole } from './state/console.jsx'
 import ComposerMenu from './ComposerMenu.jsx'
+import SlashMenu from './SlashMenu.jsx'
 import {
   applyPick,
   argItems,
   chatList,
-  commandItems,
   filesForQuery,
   firstPickableIndex,
   holdDismissal,
@@ -22,28 +23,8 @@ import {
   stepPickableIndex,
 } from './composer-menus.js'
 import { beginCompletion } from './composer-actions.js'
-import { consoleCommands, pendingHint, recentKey } from './slash-actions.js'
-
-// The / commands this device picked lately on each App, newest first: the
-// menu's "Recent" before anything is typed.
-function readRecent(harness) {
-  try {
-    const list = JSON.parse(localStorage.getItem(recentKey(harness)) ?? '[]')
-    return Array.isArray(list) ? list.filter((n) => typeof n === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function noteRecent(harness, name) {
-  try {
-    const list = [name, ...readRecent(harness).filter((n) => n !== name)].slice(0, 8)
-    localStorage.setItem(recentKey(harness), JSON.stringify(list))
-  } catch {
-    /* storage unavailable: no recents, nothing else lost */
-  }
-}
-
+import { consoleCommands, pendingHint } from './slash-actions.js'
+import { effortStep, slashRows, withoutSlash } from './slash-menu.js'
 
 export function useComposerMenus({
   text,
@@ -56,6 +37,8 @@ export function useComposerMenus({
   inChat = false,
   cloudReady = false,
   choicesFor = null,
+  // What the / panel can do in this message box (slash-menu.js, restingRows).
+  panel = null,
   enabled = true,
 }) {
   const { commandsFor, commandsRev, filesFor, chats, connection } = useConsole()
@@ -72,6 +55,12 @@ export function useComposerMenus({
   // The file ask fails on its own: it is a separate request to the machine, so
   // its failure gets its own line and never borrows the commands' one.
   const [filesFailed, setFilesFailed] = useState(false)
+  const menuId = useId()
+  // The effort picked in the panel, until the chat has it: the next step
+  // counts from here.
+  const [wanted, setWanted] = useState(null)
+  // Where the / button put a slash. Closing the panel takes that one back.
+  const placed = useRef(null)
 
   const appConsole = consoleCommands(view?.commands ?? [])
   const menu = enabled ? menuAt(text, caret, appConsole) : null
@@ -181,10 +170,15 @@ export function useComposerMenus({
   let items = []
   if (open) {
     if (menu.kind === '/') {
-      items = commandItems(menu.query, {
-        harnessCommands: view?.commands ?? [],
+      items = slashRows(menu.query, {
+        commands: view?.commands ?? [],
         own: ownCommands({ inChat, cloud: cloudReady }),
-        recent: readRecent(view?.harness ?? harness),
+        inChat,
+        panel: {
+          mention: () => begin('@'),
+          ...panel,
+          effort: panel?.effort && { ...panel.effort, value: wanted ?? panel.effort.value },
+        },
         unavailable: unavailableLine,
       })
     } else if (menu.kind === '@') {
@@ -214,9 +208,34 @@ export function useComposerMenus({
       ? active
       : firstUsable
 
+  const pickEffort = useCallback((row, tier) => {
+    if (!tier) return
+    setWanted(tier)
+    Promise.resolve(row.set(tier)).catch(() => {}).finally(() => setWanted((held) => (held === tier ? null : held)))
+  }, [])
+
   const pick = (item) => {
     if (!item || item.disabled || !menu) return
-    if (item.kind === 'command') noteRecent(view?.harness ?? harness, item.insertion.slice(1))
+    // A value changes in place, and the panel stays for the next one.
+    if (item.kind === 'slider') return
+    if (item.kind === 'switch') {
+      item.set(!item.on)
+      return
+    }
+    placed.current = null
+    if (item.kind === 'action') {
+      const next = withoutSlash(text, menu)
+      // The draft and the field are as they will stay before the row acts:
+      // a picker measures its button, and @ is written where the / was.
+      const field = inputRef.current
+      flushSync(() => {
+        setText(next.text)
+        setCaret(next.caret)
+      })
+      field?.setSelectionRange(next.caret, next.caret)
+      item.run()
+      return
+    }
     const next = applyPick(text, menu, item.insertion, { space: item.space !== false })
     setText(next.text)
     setCaret(next.caret)
@@ -234,10 +253,17 @@ export function useComposerMenus({
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      setDismissed(menuKey)
+      dismiss()
       return true
     }
     if (!items.length) return false
+    const effort = e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ? null : effortStep(items[resolvedActive], e.key)
+    if (effort) {
+      e.preventDefault()
+      e.stopPropagation()
+      pickEffort(items[resolvedActive], effort.tier)
+      return true
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       e.stopPropagation()
@@ -245,7 +271,7 @@ export function useComposerMenus({
       setActive((i) => stepPickableIndex(items, i, step))
       return true
     }
-    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
       if (resolvedActive < 0) return false
       e.preventDefault()
       e.stopPropagation()
@@ -262,10 +288,20 @@ export function useComposerMenus({
   // raises, so a click away leaves the word exactly as Esc would. Without it
   // the list stayed on screen over a composer nobody was typing in, because
   // the caret never moved and nothing recomputed the menu.
-  const dismiss = () => setDismissed(menuKey)
+  const dismiss = () => {
+    const mine = menu?.kind === '/' && !menu.query && placed.current === menu.start
+    placed.current = null
+    if (!mine) return setDismissed(menuKey)
+    const next = withoutSlash(text, menu)
+    setText(next.text)
+    setCaret(next.caret)
+  }
 
   const menuElement =
-    open && items.length > 0 ? (
+    open && items.length > 0 && menu.kind === '/' ? (
+      <SlashMenu id={menuId} rows={items} active={resolvedActive} query={menu.query}
+        onPick={pick} onPoint={setActive} onEffort={pickEffort} />
+    ) : open && items.length > 0 ? (
       <ComposerMenu
         items={items}
         active={resolvedActive}
@@ -289,15 +325,35 @@ export function useComposerMenus({
 
   const begin = (marker) => {
     const field = inputRef.current
-    const next = beginCompletion(text, field?.selectionStart, field?.selectionEnd, marker)
+    const next = beginCompletion(field?.value ?? text, field?.selectionStart, field?.selectionEnd, marker)
     setDismissed(null)
     setText(next.text)
     setCaret(next.caret)
+    placed.current = marker === '/' ? next.caret - 1 : null
     requestAnimationFrame(() => {
       field?.focus()
       field?.setSelectionRange(next.caret, next.caret)
     })
   }
 
-  return { element, onKeyDown, track, dismiss, begin, open: Boolean(menuElement), appCommands: appConsole, commands: view?.commands ?? [] }
+  const slashOpen = Boolean(menuElement) && menu?.kind === '/'
+  return {
+    element,
+    onKeyDown,
+    track,
+    dismiss,
+    begin,
+    open: Boolean(menuElement),
+    slashOpen,
+    // The / button: opens the panel, and closes it again.
+    toggleSlash: () => (slashOpen ? dismiss() : begin('/')),
+    // For the message field, so a screen reader hears the row the arrows are on.
+    fieldProps: slashOpen
+      ? { 'aria-controls': menuId, 'aria-activedescendant': resolvedActive < 0 ? undefined : `${menuId}-${resolvedActive}` }
+      : {},
+    appCommands: appConsole,
+    commands: view?.commands ?? [],
+    // Whether the App has said what commands it has.
+    listed: Boolean(view),
+  }
 }

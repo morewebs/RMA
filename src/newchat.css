@@ -1051,11 +1051,11 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 .is-phone[data-options-open] .nc-foot {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px auto;
+  grid-template-columns: auto minmax(0, 1fr) 44px auto;
   gap: 4px;
 }
 
-.is-phone[data-options-open] .nc-foot > .ca-attach {
+.is-phone[data-options-open] .nc-foot > .ca-start {
   grid-column: 1;
   grid-row: 2;
 }

@@ -8,7 +8,6 @@ import {
   ArrowUpRight,
   ArrowsLeftRight,
   Globe,
-  ChatCircleText,
   ChatDots,
   CaretDown,
   CaretRight,
@@ -77,6 +76,7 @@ import { isBrowsing, requestBrowser } from './browser-placement.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
+import { ComposerStart } from './SlashMenu.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-actions.js'
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
@@ -110,12 +110,10 @@ import { useComposerGrow } from './use-composer-grow.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
-import SideChatDrawer from './SideChatDrawer.jsx'
 import ApprovalCard, { ConversationAllowancesBar, afterApprovalDecision } from './ApprovalCard.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import { createBotsClient } from './bots.js'
 import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
-import { mergeTakeawayIntoDraft, parseBtwCommand } from './side-chat.js'
 import { placeWords, useGitPlaces } from './git-places.js'
 import { readCatalog } from './catalog-read.js'
 import './chatview.css'
@@ -626,7 +624,7 @@ const LIVE_SETTINGS = {
 export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
   onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
-  onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null, onAccountName = null,
+  onPopOut = null, popoutHeader = false, onAccountName = null,
   popoutActionsRef = null, teamSlot = null, bot = null,
 }) {
   // Inside Bots (`bot`), the place around this view has the name, the menu and
@@ -719,13 +717,6 @@ export default function ChatView({
   // The Apps window: an App's id opens it there, true opens the list.
   const [managingHarnesses, setManagingHarnesses] = useState(null)
   const [revertModal, setRevertModal] = useState(null)
-  const [internalSideChatOpen, setInternalSideChatOpen] = useState(false)
-  const sideChatOpen = controlledSideChatOpen !== undefined ? controlledSideChatOpen : internalSideChatOpen
-  const setSideChatOpen = (next) => {
-    const resolved = typeof next === 'function' ? next(sideChatOpen) : next
-    if (onSideChatOpenChange) onSideChatOpenChange(resolved)
-    else setInternalSideChatOpen(resolved)
-  }
   const [canvasOpen, setCanvasOpen] = useState(false)
   const headerBridgeRef = useRef(null)
   // The workers island is simply there, beside the conversation, while the
@@ -734,7 +725,7 @@ export default function ChatView({
   const noTeamRoom = useCompactComposer(viewRef, WORKERS_VIEW_WIDTH)
   const [teamWanted, setTeamWanted] = useState(() => loadPrefs().show_workers)
   const [teamOver, setTeamOver] = useState(false)
-  const teamDocks = !phone && !noTeamRoom && !sideChatOpen && !canvasOpen
+  const teamDocks = !phone && !noTeamRoom && !canvasOpen
   const teamShown = teamDocks ? teamWanted : teamOver
   const showTeam = (next) => {
     if (!teamDocks) return setTeamOver(next)
@@ -746,8 +737,6 @@ export default function ChatView({
   const teamChip = phone || (teamDocks && teamWanted) ? null : (
     <TeamChip buttonRef={teamChipRef} sessions={sessions} chatId={chat.id} open={teamShown} onToggle={() => showTeam(!teamShown)} />
   )
-  const [sideAnchor, setSideAnchor] = useState(null)
-  const [sideQuestion, setSideQuestion] = useState('')
   const [rewindingId, setRewindingId] = useState(null)
 
   // Bot surface state: Artifact canvas toggle, Move to Bot, live semantic
@@ -879,11 +868,6 @@ export default function ChatView({
       return remaining
     })
     void loadSessionGovernance()
-  }
-  const openSideChat = ({ anchor = null, question = '' } = {}) => {
-    if (anchor) setSideAnchor(anchor)
-    if (question) setSideQuestion(question)
-    setSideChatOpen(true)
   }
   const handleEditAndRewind = async (item) => {
     if (rewindingId || paired) return
@@ -1108,6 +1092,20 @@ export default function ChatView({
   const runModelId = runPick.model ?? runDefault ?? null
   const runModel = runSourceId ? connectedModelName(runConnections, runSourceId, runPick.model) ?? runSource?.name ?? null
     : runModelId ? modelDisplayName(runModels, runModelId, runApp) : null
+  const permissionValue = chat.permissionMode ?? chat.permission_mode
+  const resolvedPermission = resolvePermissionWord(permissionWords, permissionValue)
+  const permissionLabel = permissionModeLabel(
+    permissionWords,
+    permissionValue,
+    attachmentHarness?.default_permission,
+  )
+  // The chat's own permission shows as soon as the chat does. Picking another
+  // waits for the App's list, and for the account the chat runs on.
+  const showsPermission = !planAccount && (attachmentHarness
+    ? permissionItems.length > 0 && Boolean(permissionValue || !waitingForBoundAccount)
+    : Boolean(permissionValue))
+  const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
+  const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
   // The / and @ menus, asking the machine that runs this chat.
   const cloudReady = signedIn(cloud)
   const menus = useComposerMenus({
@@ -1126,6 +1124,18 @@ export default function ChatView({
       if (arg === 'fast') return [{ id: 'on' }, { id: 'off' }]
       if (arg === 'permission' || arg === 'permissions') return permissionWords.map((w) => ({ id: w.w, name: w.l }))
       return []
+    },
+    // The same pickers and saves as the controls under the message.
+    panel: {
+      attach: () => attachInput.pickFile(),
+      revert: canRevert ? () => setRevertModal({ turn: null }) : null,
+      copy: lastAnswer(chat) ? () => void control(() => runCommand({ name: 'copy' }), { lockComposer: false }) : null,
+      export: canCopyChat(chat) ? () => void control(() => runCommand({ name: 'export' }), { lockComposer: false }) : null,
+      newChat: () => void runCommand({ name: 'new' }),
+      model: canChange.model && (appModelItems.length || connections) ? { value: runModel ?? 'Default model', open: () => openModelPicker()() } : null,
+      effort: !changesApp && canChange.effort && efforts.length ? { tiers: efforts, value: chat.effort, set: (effort) => saveChatOptions({ effort }) } : null,
+      fast: !changesApp && canChange.fast && harness?.fast_supported === true ? { on: Boolean(chat.fast), set: (fast) => saveChatOptions({ fast }) } : null,
+      permission: !changesApp && canPickPermission ? { value: permissionLabel, open: () => togglePicker('permission')() } : null,
     },
   })
 
@@ -1199,10 +1209,6 @@ export default function ChatView({
       openChanges(chat.id)
       return
     }
-    if (name === 'btw') {
-      openSideChat({ question: arg ?? '' })
-      return
-    }
     if (ACTION_TARGETS[name]) {
       const target = ACTION_TARGETS[name]
       if (target.view) requestApp('view', { id: target.view })
@@ -1255,7 +1261,7 @@ export default function ChatView({
   const prepare = async () => {
     // A command this App can only run in its terminal is refused here, with
     // the reason, and the draft stays.
-    const refused = refusalFor(text.trim(), menus.commands)
+    const refused = refusalFor(text.trim(), menus.commands, { app: harnessText, listed: menus.listed })
     if (refused) throw new Error(refused)
     const { run, text: message } = takeCommands(text.trim(), [
       ...ownCommands({ inChat: true, cloud: cloudReady }),
@@ -1655,15 +1661,6 @@ export default function ChatView({
 
   const send = async () => {
     if (!canSend) return
-    const btw = !paired ? parseBtwCommand(text) : null
-    if (btw) {
-      const clearSentDraft = captureDraft()
-      advanceComposerDraft(composerKey)
-      openSideChat({ question: btw.question })
-      clearSentDraft()
-      setError(null)
-      return
-    }
     const clearSentDraft = captureDraft()
     advanceComposerDraft(composerKey)
     setBusy(true)
@@ -1764,19 +1761,6 @@ export default function ChatView({
   // The keyboard acts on the focused pane's chat (keyboard.jsx). A key
   // whose action can't happen here - no running turn to interrupt, no
   // model list - falls through untouched.
-  const permissionValue = chat.permissionMode ?? chat.permission_mode
-  const resolvedPermission = resolvePermissionWord(permissionWords, permissionValue)
-  const permissionLabel = permissionModeLabel(
-    permissionWords,
-    permissionValue,
-    attachmentHarness?.default_permission,
-  )
-  // The chat's own permission shows as soon as the chat does. Picking another
-  // waits for the App's list, and for the account the chat runs on.
-  const showsPermission = !planAccount && (attachmentHarness
-    ? permissionItems.length > 0 && Boolean(permissionValue || !waitingForBoundAccount)
-    : Boolean(permissionValue))
-  const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   // What a folded box keeps behind Chat options.
   const foldedOptions = [
     ...(!changesApp && canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
@@ -1884,15 +1868,6 @@ export default function ChatView({
   // it is an ordinary send.
   const steerNow = async () => {
     if (!canSend) return false
-    const btw = !paired ? parseBtwCommand(text) : null
-    if (btw) {
-      const clearSentDraft = captureDraft()
-      advanceComposerDraft(composerKey)
-      openSideChat({ question: btw.question })
-      clearSentDraft()
-      setError(null)
-      return
-    }
     if (delivery.steer !== 'steer') return send()
     advanceComposerDraft(composerKey)
     setBusy(true)
@@ -1989,7 +1964,7 @@ export default function ChatView({
             </div>
           )
         }
-        // The words, then the pictures sent with them, plus rewind and /btw controls.
+        // The words, then the pictures sent with them, plus rewind.
         const rewindCheck = !paired ? canRewindMessage(chat, item, { thisDevice, allowRemote: reachable }) : null
         const userActions = !paired && item.id ? (
           <div className="cv-user-actions">
@@ -2002,15 +1977,6 @@ export default function ChatView({
             >
               <ArrowUUpLeft size={16} aria-hidden="true" />
               {rewindingId === item.id ? 'Rewinding…' : 'Edit & rewind'}
-            </button>
-            <button
-              type="button"
-              className="cv-user-action"
-              title="Ask a /btw side question about this message"
-              onClick={() => openSideChat({ anchor: { message_id: item.id, excerpt: item.text ?? '' } })}
-            >
-              <ChatCircleText size={16} aria-hidden="true" />
-              Ask /btw
             </button>
           </div>
         ) : null
@@ -2101,7 +2067,6 @@ export default function ChatView({
     )
   }
 
-  const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
   if (popoutActionsRef) {
     const rights = chatRights(chat, {
       access,
@@ -2129,7 +2094,6 @@ export default function ChatView({
       openAccount: !paired ? () => setManagingHarnesses(chat.harness) : null,
       askSync: () => headerBridgeRef.current?.askSync?.(),
       askDelete: () => headerBridgeRef.current?.askDelete?.(),
-      toggleSideChat: !paired ? () => setSideChatOpen((open) => !open) : null,
       toggleCanvas: !paired ? () => setCanvasOpen((open) => !open) : null,
     }
   }
@@ -2165,8 +2129,6 @@ export default function ChatView({
           onSync={() => headerControl(() => syncChat(chat.id))}
           onDelete={() => headerControl(() => deleteChat(chat.id))}
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
-          onSideChat={!paired ? () => setSideChatOpen((open) => !open) : null}
-          sideChatOpen={sideChatOpen}
           onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}
           onPopOut={!popoutHeader && !bot ? onPopOut : null}
           noticesOnly={popoutHeader || Boolean(bot)}
@@ -2456,8 +2418,9 @@ export default function ChatView({
           )}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
           <div className={`cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
-            {attachInput.button}
+            <ComposerStart menus={menus} disabled={!canCompose || !reachable}>{attachInput.button}</ComposerStart>
             <textarea
+              {...menus.fieldProps}
               ref={inputRef}
               aria-label="Message"
               rows={1}
@@ -2475,6 +2438,7 @@ export default function ChatView({
               }}
               onKeyUp={menus.track}
               onClick={menus.track}
+              onBlur={menus.dismiss}
               onKeyDown={(e) => {
                 // The / and @ menus take their keys first.
                 if (menus.onKeyDown(e)) return
@@ -2783,23 +2747,6 @@ export default function ChatView({
             onSendToBot={(note) => {
               setText((draft) => (draft.trim() ? `${draft}\n\n${note}` : note))
               requestAnimationFrame(() => inputRef.current?.focus())
-            }}
-          />
-        )}
-        {!paired && (
-          <SideChatDrawer
-            open={sideChatOpen}
-            chat={chat}
-            anchor={sideAnchor}
-            initialQuestion={sideQuestion}
-            onClearAnchor={() => setSideAnchor(null)}
-            onSendToMain={(takeaway) => {
-              setText((draft) => mergeTakeawayIntoDraft(draft, takeaway))
-              requestAnimationFrame(() => inputRef.current?.focus())
-            }}
-            onClose={() => {
-              setSideChatOpen(false)
-              setSideQuestion('')
             }}
           />
         )}
