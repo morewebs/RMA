@@ -61,6 +61,7 @@
   border: 1px solid var(--menu-edge);
   border-radius: var(--menu-radius);
   background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
 }
 
 .ts-list > ul {

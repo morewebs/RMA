@@ -81,9 +81,8 @@ test('what opens upward ends at the top of its pane', () => {
   assert.equal(roomFor({ bottom: 90, paneTop: 40 }), 120)
 })
 
-test('the strip follows privacy mode and both reduced-motion switches, and draws no shadow', () => {
+test('the strip follows privacy mode and both reduced-motion switches', () => {
   const css = source('task-strip.css')
-  assert.doesNotMatch(css, /box-shadow/)
   // Whatever moves, moves only inside both switches.
   const outside = css.replace(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*\n\}/, '')
   assert.doesNotMatch(outside, /animation|transition/)
