@@ -1977,7 +1977,19 @@ function NewChatPage({
           const isStarred = preset.id === starred
           const name = chipLabel(preset)
           return (
-            <span className={`nc-preset-wrap${isStarred ? ' is-default' : ''}`} key={preset.id}>
+            <span
+              className={`nc-preset-wrap${isStarred ? ' is-default' : ''}`}
+              key={preset.id}
+              // The setup's own menu, not the one of the pane behind it. A name
+              // being edited keeps the text menu.
+              onContextMenu={(event) => {
+                const button = event.currentTarget.querySelector('.nc-preset-menu')
+                if (!button || !event.currentTarget.contains(event.target)) return
+                event.preventDefault()
+                event.stopPropagation()
+                setPresetMenu({ id: preset.id, anchor: button })
+              }}
+            >
               {presetEditing?.id === preset.id ? (
                 presetNameInput(presetEditing)
               ) : (

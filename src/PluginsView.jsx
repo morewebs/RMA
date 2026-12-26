@@ -606,7 +606,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
           </div>
         </section>
       )}
-      <p className="pn-lead pg-mcp-note">Manage manually added servers in Settings → Apps &amp; integrations → MCP servers.</p>
+      <p className="pn-lead pg-mcp-note">Manage manually added servers in Settings → MCP servers.</p>
     </div>
     </>
   )
