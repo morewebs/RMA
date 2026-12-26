@@ -40,6 +40,9 @@ test('the creation chooser only drafts; a save goes through the shared editor', 
   assert.match(view, /<AutomationStarter[\s\S]*onDraft=\{\(draft\) => \{\s*setStarting\(false\)\s*setEditing\(draft\)/)
   assert.match(view, /<AutomationForm[^>]*rule=\{editing\}/)
   assert.doesNotMatch(starter, /saveAutomation|runAutomation/)
-  assert.match(starter, /CONNECTOR_KINDS\.includes\(draft\.trigger\.kind\)/)
+  // Every sentence reaches the review, with what it could not say in notes.
+  assert.match(starter, /readRule\(description, \{/)
+  assert.match(starter, /schedule: draft\.schedule,\s*notes: draft\.notes,/)
+  assert.doesNotMatch(starter, /Create a rule/)
   assert.match(source('AutomationForm.jsx'), /'Save rule' : 'Create rule'/)
 })

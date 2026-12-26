@@ -1,8 +1,10 @@
 // When a rule will next fire, from the same local calendar the daemon's
-// engine reads. A daily rule names its clock time; an interval rule counts
+// engine reads. A rule on the clock names its time and its days; an interval counts
 // from the run it last recorded, or from its creation. An overdue interval
 // is due on the engine's next tick, so it says so rather than naming a time
 // in the past.
+
+import { clockSchedule } from './automation.js'
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 const DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
@@ -13,6 +15,19 @@ function stamp(value) {
   if (value == null || value === '') return null
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : null
+}
+
+// The moment a clock time comes on one day, the way the engine reads it. The
+// clocks can skip that time in spring: it is then the first one after it, a
+// quarter of an hour at a time. In autumn a time comes twice, and it is the
+// first of the two.
+function momentOn(day, hour, minute) {
+  for (let quarter = 0; quarter < 12; quarter += 1) {
+    const total = hour * 60 + minute + quarter * 15
+    const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, total)
+    if (at.getHours() * 60 + at.getMinutes() === total % 1440) return at.getTime()
+  }
+  return null
 }
 
 /**
@@ -32,17 +47,19 @@ export function nextRunAt(rule, now = Date.now()) {
     if (base == null) return null
     return base + every * 60_000
   }
-  const match = /^(\d{2}):(\d{2})$/.exec(trigger.time ?? '')
-  if (!match) return null
-  const hour = Number(match[1])
-  const minute = Number(match[2])
-  if (hour > 23 || minute > 59) return null
-  const target = new Date(now)
-  target.setHours(hour, minute, 0, 0)
-  // The minute has already passed, so the next one is tomorrow. A missed
-  // day is not replayed: the engine only fires on its own minute.
-  if (target.getTime() <= now) target.setDate(target.getDate() + 1)
-  return target.getTime()
+  const clock = clockSchedule(trigger)
+  if (!clock) return null
+  const [hour, minute] = clock.time.split(':').map(Number)
+  const today = new Date(now)
+  // A minute that has passed is not today's any more, so the search goes on to
+  // the same day a week from now.
+  for (let ahead = 0; ahead <= 7; ahead += 1) {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead)
+    if (!clock.days.includes(day.getDay())) continue
+    const at = momentOn(day, hour, minute)
+    if (at !== null && at > now) return at
+  }
+  return null
 }
 
 /**

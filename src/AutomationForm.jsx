@@ -4,7 +4,7 @@
 // its folder is the chat's own working folder.
 
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDots, CaretDown, Desktop, LinkSimple, NotePencil, X } from '@phosphor-icons/react'
+import { CalendarDots, CaretDown, Desktop, LinkSimple, NotePencil, ShieldCheck, WarningCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -15,7 +15,8 @@ import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
 import { formDiffers } from './form-dirty.js'
-import { chosenEffort, scheduleTrigger } from './automation.js'
+import { chosenEffort, openedSchedule, runsByClock, scheduleTrigger, unattendedLine } from './automation.js'
+import { SCHEDULE_DAYS, WEEK_ORDER } from './bot-schedule.js'
 import { carrySetup, restoreFromCatalog } from './harness-carry.js'
 import { ruleMachineState } from './rule-run.js'
 import { jobSourceLine } from './chat-to-job.js'
@@ -42,6 +43,8 @@ const MINUTES = Array.from({ length: 60 }, (_, m) => String(m).padStart(2, '0'))
 
 const CADENCES = [
   { id: 'daily', name: 'Every day' },
+  { id: 'weekdays', name: 'Every weekday' },
+  { id: 'weekly', name: 'Weekly' },
   { id: 'once', name: 'Once' },
   { id: '1', name: 'Every minute' },
   { id: '5', name: 'Every 5 minutes' },
@@ -50,7 +53,7 @@ const CADENCES = [
   { id: '60', name: 'Every 60 minutes' },
 ]
 
-// A saved time is "HH:MM". Anything else falls back to 09:00.
+// A saved time is "HH:MM". Anything else opens the pickers on 09:00.
 function splitTime(value) {
   const match = /^(\d{2}):(\d{2})$/.exec(value ?? '')
   return match ? [match[1], match[2]] : ['09', '00']
@@ -93,14 +96,14 @@ export default function AutomationForm({ rule, onClose }) {
 
   const [name, setName] = useState(rule?.name ?? '')
   const [kind, setKind] = useState(rule?.trigger?.kind ?? 'schedule')
-  const [time, setTime] = useState(rule?.trigger?.time ?? (fromChat ? '' : '09:00'))
-  // A schedule fires daily at its time, or on an interval. The two are
-  // exclusive in the body; the form shows one at a time.
-  const [cadence, setCadence] = useState(
-    rule?.trigger?.once_at != null ? 'once'
-      : rule?.trigger?.every_minutes ? String(rule.trigger.every_minutes) : 'daily',
-  )
-  const [once, setOnce] = useState(() => localDateTime(rule?.trigger?.once_at))
+  // A schedule runs at a time on its days, once, or on an interval. They are
+  // exclusive in the body; the form shows one at a time. A description that
+  // named none a rule can have opens it with no choice made.
+  const [opening] = useState(() => openedSchedule(rule))
+  const [time, setTime] = useState(opening.time)
+  const [cadence, setCadence] = useState(opening.cadence)
+  const [days, setDays] = useState(opening.days)
+  const [once, setOnce] = useState(() => localDateTime(opening.onceAt))
   const [priority, setPriority] = useState(rule?.priority ?? null)
   const [pauseOnFailures, setPauseOnFailures] = useState(rule?.pause_on_failures ?? false)
   const [harness, setHarness] = useState(rule?.harness ?? available[0]?.id ?? null)
@@ -232,7 +235,7 @@ export default function AutomationForm({ rule, onClose }) {
   // render. `dirty` is then a comparison, not a flag each setter has to
   // remember to raise: a field added later is covered by adding it here.
   const opened = useRef(null)
-  const fields = { name, kind, time, cadence, once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures }
+  const fields = { name, kind, time, cadence, days: cadence === 'weekly' ? days.join() : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures }
   if (opened.current === null) opened.current = fields
   const dirty = formDiffers(fields, opened.current)
   const [closeHint, setCloseHint] = useState(false)
@@ -274,8 +277,8 @@ export default function AutomationForm({ rule, onClose }) {
     ? permissionModeLabel(currentHarness?.permission_modes, permission)
     : 'App default'
   const effortName = chosenEffort(effort, efforts) ?? 'Model default'
-  // A saved interval outside the form's four choices still shows itself.
-  const cadenceOptions = CADENCES.some((option) => option.id === cadence)
+  // A saved interval outside the form's choices still shows itself.
+  const cadenceOptions = cadence === null || CADENCES.some((option) => option.id === cadence)
     ? CADENCES
     : [...CADENCES, { id: cadence, name: `Every ${cadence} minutes` }]
   const currentMachine = online.find((m) => m.machine.id === machineId)
@@ -313,9 +316,7 @@ export default function AutomationForm({ rule, onClose }) {
     (projects ?? []).find((p) => p.folders.includes(workspace)) ?? null
   const workspaceName = matchedProject ? projectName(matchedProject) : workspace
   const noProjects = (projects ?? []).length === 0
-  const onceAt = once === localDateTime(rule?.trigger?.once_at) && rule?.trigger?.once_at != null
-    ? rule.trigger.once_at
-    : Date.parse(once)
+  const onceAt = opening.onceAt != null && once === localDateTime(opening.onceAt) ? opening.onceAt : Date.parse(once)
   const validTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
   const validOnce = Number.isFinite(onceAt) && (onceAt === rule?.trigger?.once_at || onceAt > Date.now())
   const ready =
@@ -326,8 +327,10 @@ export default function AutomationForm({ rule, onClose }) {
     machineId &&
     !machineGone &&
     !accountChoice?.lost &&
-    (kind !== 'schedule' || cadence !== 'daily' || validTime) &&
-    (kind !== 'schedule' || cadence !== 'once' || validOnce)
+    (kind !== 'schedule' || (cadence !== null
+      && (!runsByClock(cadence) || validTime)
+      && (cadence !== 'weekly' || days.length > 0)
+      && (cadence !== 'once' || validOnce)))
 
   const openPicker = (kind_) => (e) => setPicker({ kind: kind_, x: e.clientX, y: e.clientY })
 
@@ -345,7 +348,7 @@ export default function AutomationForm({ rule, onClose }) {
           kind === 'schedule'
             ? (cadence === 'once'
                 ? { kind: 'schedule', once_at: onceAt }
-                : scheduleTrigger(cadence, time.trim()))
+                : scheduleTrigger(cadence, time.trim(), days))
             : {
                 kind,
                 ...(rule?.trigger?.key ? { key: rule.trigger.key } : {}),
@@ -378,7 +381,10 @@ export default function AutomationForm({ rule, onClose }) {
     : !harness ? 'Choose an App.'
     : machineGone || !machineId ? 'Choose a machine.'
     : accountChoice?.lost ? 'Choose an App account.'
-    : cadence === 'once' ? 'Choose a future date and time.' : 'Choose a valid time.'
+    : cadence === null ? 'Choose a schedule.'
+    : cadence === 'once' ? 'Choose a future date and time.'
+    : cadence === 'weekly' && !days.length ? 'Choose at least one day.' : 'Choose a time.'
+  const notes = rule?.notes ?? []
 
   return (
     <div
@@ -387,7 +393,8 @@ export default function AutomationForm({ rule, onClose }) {
         if (e.target === e.currentTarget) requestClose()
       }}
     >
-      <div className="dv-modal af-modal" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="af-title" aria-busy={busy}>
+      <div className="dv-modal af-modal" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="af-title"
+        aria-describedby={notes.length ? 'af-notes' : undefined} aria-busy={busy}>
         <header className="am-modal-head">
           <div>
             <h2 id="af-title">{editing ? 'Edit rule' : 'Create rule'}</h2>
@@ -420,6 +427,15 @@ export default function AutomationForm({ rule, onClose }) {
             </p>
           )}
 
+          {/* What the description said and the rule could not take. They stay
+              put while the person chooses, so nothing below them moves. */}
+          {notes.length > 0 && (
+            <div className="af-notes" id="af-notes">
+              <WarningCircle size={15} aria-hidden="true" />
+              <div>{notes.map((note) => <p key={note}>{note}</p>)}</div>
+            </div>
+          )}
+
           <section className="af-section" aria-labelledby="af-trigger-title">
             <h3 id="af-trigger-title"><CalendarDots size={17} aria-hidden="true" /> Trigger</h3>
             <div className="af-trigger-row">
@@ -446,7 +462,7 @@ export default function AutomationForm({ rule, onClose }) {
                     onClick={openPicker('cadence')}
                     title="How often the rule fires"
                   >
-                    {cadenceOptions.find((option) => option.id === cadence)?.name}
+                    {cadenceOptions.find((option) => option.id === cadence)?.name ?? 'Choose a schedule'}
                     <CaretDown size={14} aria-hidden="true" />
                   </button>
                   {picker?.kind === 'cadence' && (
@@ -457,6 +473,8 @@ export default function AutomationForm({ rule, onClose }) {
                       groups={null}
                       selectedId={cadence}
                       onChoose={(id) => {
+                        // Every day is no choice of days, so none carries over.
+                        if (id === 'weekly' && days.length === 7) setDays([])
                         setCadence(id)
                         setPicker(null)
                       }}
@@ -466,7 +484,7 @@ export default function AutomationForm({ rule, onClose }) {
                   )}
                 </div>
               )}
-              {kind === 'schedule' && cadence === 'daily' && (
+              {kind === 'schedule' && runsByClock(cadence) && (
                 <span className="af-time">
                   {/* Two pickers, one kind each: an hour open on the clock
                       never answers for the minute beside it. A draft read off
@@ -551,13 +569,25 @@ export default function AutomationForm({ rule, onClose }) {
                 />
               )}
             </div>
-            {/* The daemon reads the local clock and arms a daily rule for its
-                exact minute (supervisor.rs, schedule_due): a minute it was not
-                running for is skipped, never caught up. An interval counts
-                from the last run, so a gap ends in one run, not several. */}
+            <MotionFold open={kind === 'schedule' && cadence === 'weekly'}>
+              <div className="af-days" role="group" aria-label="Days of the week">
+                {WEEK_ORDER.map((day) => (
+                  <button key={day} type="button" className="af-chip" aria-label={SCHEDULE_DAYS[day]} aria-pressed={days.includes(day)}
+                    onClick={() => setDays(WEEK_ORDER.filter((item) => (item === day) !== days.includes(item)))}>
+                    {SCHEDULE_DAYS[day].slice(0, 3)}
+                  </button>
+                ))}
+              </div>
+            </MotionFold>
+            {/* The daemon reads the local clock for a time of day (guards.rs,
+                schedule_due): one it was not running for is skipped, never
+                caught up. An interval counts from the last run, so a gap ends
+                in one run, not several. */}
             {kind === 'schedule' && (
               <p className="af-when-note">
-                {cadence === 'daily'
+                {cadence === null
+                  ? 'Choose how often the rule runs.'
+                  : runsByClock(cadence)
                   ? "Uses this computer's clock. If RMA is closed or the computer is asleep at that time, that day's run is skipped."
                   : cadence === 'once'
                     ? 'Runs once, then switches off. Run now uses up the scheduled run.'
@@ -779,6 +809,54 @@ export default function AutomationForm({ rule, onClose }) {
             )}
           </section>
 
+          {currentHarness && (
+            <section className="af-section" aria-labelledby="af-permission-title">
+              <h3 id="af-permission-title"><ShieldCheck size={17} aria-hidden="true" /> Permission</h3>
+              {permissionItems.length > 0 && (
+                <button
+                  type="button"
+                  className="af-pick af-permission" aria-label={`Permission: ${permissionName}`}
+                  onClick={openPicker('permission')}
+                  aria-haspopup="listbox"
+                  aria-expanded={picker?.kind === 'permission'}
+                  aria-describedby="af-unattended"
+                >
+                  <span>{permissionName}</span>
+                  <CaretDown size={12} aria-hidden="true" />
+                </button>
+              )}
+              {picker?.kind === 'permission' && (
+                <PickerMenu
+                  label="Permission"
+                  wide
+                  hideSearch
+                  items={[{ id: '', name: 'App default' }, ...permissionItems]}
+                  groups={null}
+                  selectedId={resolvedPermission ?? ''}
+                  onChoose={(id) => {
+                    setPermission(id || null)
+                    setPicker(null)
+                  }}
+                  onClose={() => setPicker(null)}
+                  anchor={{ left: picker.x, top: picker.y }}
+                  renderIcon={permissionPickerIcon}
+                  renderSubline={(item) =>
+                    item.id === defaultPermission ? (
+                      <span className="nc-item-sub">
+                        {currentHarness.name} runs this by default
+                      </span>
+                    ) : null
+                  }
+                />
+              )}
+              <p className="af-when-note af-unattended" id="af-unattended" aria-live="polite">
+                {permissionItems.length > 0
+                  ? unattendedLine(currentHarness.permission_modes, permission, defaultPermission, appName)
+                  : `${appName} has no permission settings in RMA.`}
+              </p>
+            </section>
+          )}
+
           <section className="af-section" aria-labelledby="af-task-title">
             <h3 id="af-task-title"><NotePencil size={17} aria-hidden="true" /> <label htmlFor="af-task">Task</label></h3>
             <textarea id="af-task"
@@ -793,77 +871,36 @@ export default function AutomationForm({ rule, onClose }) {
           <details className="af-advanced">
             <summary tabIndex={0}>Advanced settings</summary>
             <div className="af-advanced-body">
-              {(permissionItems.length > 0 || efforts.length > 0) && (
+              {efforts.length > 0 && (
                 <div className="af-then">
-                  {permissionItems.length > 0 && (
-                    <div className="af-then-cell">
-                      <span className="af-label">Permission</span>
-                      <button
-                        className="af-pick" aria-label={`Permission: ${permissionName}`}
-                        onClick={openPicker('permission')}
-                        aria-haspopup="listbox"
-                        aria-expanded={picker?.kind === 'permission'}
-                        title="What the app may do without asking when the rule fires"
-                      >
-                        <span>{permissionName}</span>
-                        <CaretDown size={12} aria-hidden="true" />
-                      </button>
-                      {picker?.kind === 'permission' && (
-                        <PickerMenu
-                          label="Permission"
-                          wide
-                          hideSearch
-                          items={[{ id: '', name: 'App default' }, ...permissionItems]}
-                          groups={null}
-                          selectedId={resolvedPermission ?? ''}
-                          onChoose={(id) => {
-                            setPermission(id || null)
-                            setPicker(null)
-                          }}
-                          onClose={() => setPicker(null)}
-                          anchor={{ left: picker.x, top: picker.y }}
-                          renderIcon={permissionPickerIcon}
-                          renderSubline={(item) =>
-                            item.id === defaultPermission ? (
-                              <span className="nc-item-sub">
-                                {currentHarness?.name} runs this by default
-                              </span>
-                            ) : null
-                          }
-                        />
-                      )}
-                    </div>
-                  )}
-                  {efforts.length > 0 && (
-                    <div className="af-then-cell">
-                      <span className="af-label">Effort</span>
-                      <button
-                        className="af-pick" aria-label={`Effort: ${effortName}`}
-                        onClick={openPicker('effort')}
-                        aria-haspopup="listbox"
-                        aria-expanded={picker?.kind === 'effort'}
-                        title="How hard the app should think when the rule fires"
-                      >
-                        <span>{effortName}</span>
-                        <CaretDown size={12} aria-hidden="true" />
-                      </button>
-                      {picker?.kind === 'effort' && (
-                        <PickerMenu
-                          label="Effort"
-                          searchPlaceholder="Search effort tiers"
-                          items={[{ id: '', name: 'Model default' }, ...efforts.map((tier) => ({ id: tier, name: tier }))]}
-                          groups={null}
-                          selectedId={chosenEffort(effort, efforts) ?? ''}
-                          onChoose={(id) => {
-                            setEffort(id || null)
-                            setPicker(null)
-                          }}
-                          onClose={() => setPicker(null)}
-                          anchor={{ left: picker.x, top: picker.y }}
-                        />
-                      )}
-                    </div>
-                  )}
+                  <div className="af-then-cell">
+                    <span className="af-label">Effort</span>
+                    <button
+                      className="af-pick" aria-label={`Effort: ${effortName}`}
+                      onClick={openPicker('effort')}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker?.kind === 'effort'}
+                      title="How hard the app should think when the rule fires"
+                    >
+                      <span>{effortName}</span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                    {picker?.kind === 'effort' && (
+                      <PickerMenu
+                        label="Effort"
+                        searchPlaceholder="Search effort tiers"
+                        items={[{ id: '', name: 'Model default' }, ...efforts.map((tier) => ({ id: tier, name: tier }))]}
+                        groups={null}
+                        selectedId={chosenEffort(effort, efforts) ?? ''}
+                        onChoose={(id) => {
+                          setEffort(id || null)
+                          setPicker(null)
+                        }}
+                        onClose={() => setPicker(null)}
+                        anchor={{ left: picker.x, top: picker.y }}
+                      />
+                    )}
+                  </div>
                 </div>
               )}
               <span className="af-label">Priority</span>

@@ -1,11 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { ArrowRight, FileText, Plus, TextAa, X } from '@phosphor-icons/react'
 import { automationPresets, presetDraft, suggestPresets } from './automation-presets.js'
-import { CONNECTOR_KINDS } from './automation.js'
 import { useDialog } from './dialog-focus.js'
 import { pickable } from './harness-manager.js'
-import { parsePill } from './pill.js'
 import { projectName } from './projects.js'
+import { readRule } from './rule-sentence.js'
 import { messageBound } from './send-bound.js'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
@@ -16,9 +15,7 @@ export default function AutomationStarter({ onClose, onDraft }) {
   const { automations, capabilities, machines, projects, sessions } = useConsole()
   const panelRef = useRef(null)
   const [description, setDescription] = useState('')
-  const [notice, setNotice] = useState('')
   const [scan, setScan] = useState(false)
-  const descriptionRef = useRef(null)
   useBack(true, onClose)
   useDialog(panelRef, onClose)
 
@@ -31,23 +28,19 @@ export default function AutomationStarter({ onClose, onDraft }) {
     if (!description.trim() || bound) return
     const projectRows = (projects ?? []).filter((project) => project.folders?.[0])
     const list = (machines ?? []).map((row) => row.machine).filter(Boolean)
-    const { draft, reply } = parsePill(`Create a rule: ${description.trim()}`, {
+    const apps = capabilities?.harnesses?.filter(pickable).map(({ id }) => id) ?? null
+    const draft = readRule(description, {
       machines: list,
       projects: projectRows.map(projectName),
-      defaults: {
-        harness: capabilities?.harnesses?.find(pickable)?.id,
-        machineId: list.find((machine) => machine.this_machine)?.id,
-      },
+      apps,
+      defaults: { harness: apps?.[0], machineId: list.find((machine) => machine.this_machine)?.id },
     })
-    if (!draft || CONNECTOR_KINDS.includes(draft.trigger.kind)) {
-      setNotice(reply ?? 'Use a daily schedule or a webhook in the description. For other timing options, start from scratch.')
-      descriptionRef.current?.focus()
-      return
-    }
     const project = projectRows.find((item) => projectName(item) === draft.project) ?? projectRows[0]
     onDraft({
       name: draft.name,
-      trigger: draft.trigger.kind === 'webhook' ? { kind: 'webhook' } : { kind: 'schedule', time: draft.trigger.time },
+      trigger: { kind: draft.kind },
+      schedule: draft.schedule,
+      notes: draft.notes,
       harness: draft.harness,
       machine: draft.machineId,
       workspace: project?.folders[0] ?? '',
@@ -73,10 +66,10 @@ export default function AutomationStarter({ onClose, onDraft }) {
           <section className="am-starter-section">
             <h3><TextAa size={17} aria-hidden="true" /> Describe a rule</h3>
             <form onSubmit={makeDraft}>
-              <textarea ref={descriptionRef} rows={2} aria-label="Describe when the rule runs and what it does" value={description}
-                onChange={(event) => { setDescription(event.target.value); setNotice('') }} spellCheck={false}
-                placeholder="Every day at 09:00, open a chat to summarize changes." />
-              {(notice || bound) && <p className="am-starter-notice" role="status">{bound || notice}</p>}
+              <textarea rows={2} aria-label="Describe when the rule runs and what it does" value={description}
+                onChange={(event) => setDescription(event.target.value)} spellCheck={false}
+                placeholder="Every weekday at 18:00, check the failing tests." />
+              {bound && <p className="am-starter-notice" role="status">{bound}</p>}
               <button type="submit" className="am-button" disabled={!description.trim() || Boolean(bound)}>
                 Review draft <ArrowRight size={14} aria-hidden="true" />
               </button>

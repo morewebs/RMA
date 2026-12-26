@@ -18,7 +18,10 @@ import {
   searchRules,
   whenSentence,
   chosenEffort,
+  clockSchedule,
+  openedSchedule,
   scheduleTrigger,
+  unattendedLine,
 } from './automation.js'
 
 // A rule as the daemon stores it, plus the fields the list draws.
@@ -37,8 +40,8 @@ const ruleOf = (over = {}) => ({
 test('a rule reads as the sentence a person wrote it in', () => {
   assert.equal(whenSentence({ kind: 'schedule', time: '07:30' }), 'Every day at 07:30')
   assert.equal(whenSentence({ kind: 'webhook' }), 'A webhook arrives')
-  // A rule saved without a time still reads as the default it will run at.
-  assert.equal(whenSentence({ kind: 'schedule' }), 'Every day at 09:00')
+  // A rule saved without a time never fires, so it does not claim one.
+  assert.equal(whenSentence({ kind: 'schedule' }), 'No schedule')
 })
 
 test('an interval schedule reads as its own cadence', () => {
@@ -56,6 +59,57 @@ test('the form builds the trigger its chosen cadence names', () => {
   assert.deepEqual(scheduleTrigger('daily', '07:30'), { kind: 'schedule', time: '07:30' })
   assert.deepEqual(scheduleTrigger('30', '07:30'), { kind: 'schedule', every_minutes: 30 })
   assert.deepEqual(scheduleTrigger(60, ''), { kind: 'schedule', every_minutes: 60 })
+  assert.deepEqual(scheduleTrigger('weekdays', '18:00'), { kind: 'schedule', cron: '0 18 * * 1-5' })
+  assert.deepEqual(scheduleTrigger('weekly', '09:30', [1, 4]), { kind: 'schedule', cron: '30 9 * * 1,4' })
+  // All seven days are every day, in the form rules have always had.
+  assert.deepEqual(scheduleTrigger('weekly', '09:30', [1, 2, 3, 4, 5, 6, 0]), { kind: 'schedule', time: '09:30' })
+})
+
+test('chosen days read as days', () => {
+  const cron = (value) => whenSentence({ kind: 'schedule', cron: value })
+  assert.equal(cron('0 18 * * 1-5'), 'Every weekday at 18:00')
+  assert.equal(cron('0 9 * * 1'), 'Every Monday at 09:00')
+  assert.equal(cron('30 9 * * 0,3,5'), 'Every Wednesday, Friday and Sunday at 09:30')
+  assert.equal(cron('0 9 1 * *'), 'A custom schedule')
+  assert.equal(clockSchedule({ kind: 'schedule', cron: '0 9 1 * *' }), null)
+})
+
+test('a saved rule opens on what it has, whenever it was saved', () => {
+  const opened = (trigger) => openedSchedule({ id: 'r1', trigger })
+  // Rules from before chosen days: a daily time, an interval, one date.
+  const daily = opened({ kind: 'schedule', time: '07:30' })
+  assert.equal(daily.cadence, 'daily')
+  assert.equal(daily.time, '07:30')
+  assert.deepEqual(scheduleTrigger(daily.cadence, daily.time, daily.days), { kind: 'schedule', time: '07:30' })
+  assert.equal(opened({ kind: 'schedule', every_minutes: 45 }).cadence, '45')
+  assert.equal(opened({ kind: 'schedule', once_at: 1_790_000_000_000 }).onceAt, 1_790_000_000_000)
+  // And the ones with days come back as they were saved.
+  for (const cron of ['0 18 * * 1-5', '30 9 * * 1,4', '0 0 * * 0']) {
+    const { cadence, time, days } = opened({ kind: 'schedule', cron })
+    assert.deepEqual(scheduleTrigger(cadence, time, days), { kind: 'schedule', cron })
+  }
+  // One this console cannot read asks for a choice instead of showing another.
+  assert.equal(opened({ kind: 'schedule', cron: '0 9 1 * *' }).cadence, null)
+})
+
+test('a new rule starts daily at 09:00, and a draft from a chat has no time', () => {
+  assert.deepEqual(openedSchedule({}), { cadence: 'daily', time: '09:00', days: [], onceAt: null })
+  assert.equal(openedSchedule({ fromChat: true }).time, '')
+})
+
+test('the permission line says what happens with nobody there', () => {
+  const words = (...ids) => ids.map((w) => ({ w, l: w }))
+  const claude = words('manual', 'accept_edits', 'plan', 'auto', 'bypass_permissions')
+  const line = (word, modes = claude) => unattendedLine(modes, word, 'manual', 'Claude Code')
+  assert.match(line(null), /waits for you, and the rule does not run again/, 'the App default')
+  assert.match(line('accept_edits'), /waits for you/)
+  assert.match(line('auto'), /^AI reviews each command/)
+  assert.match(line('bypass_permissions'), /^Claude Code acts without asking/)
+  // An App that cannot ask never waits, in any mode where it would have to.
+  const grok = [{ w: 'manual', l: 'Manual', d: "Refuses what needs permission, as this App can't ask you" },
+    { w: 'accept_edits', l: 'Accept edits', d: 'Accepts file edits, refuses what else needs permission' }]
+  assert.match(line('manual', grok), /cannot ask for approval/)
+  assert.match(line('accept_edits', grok), /cannot ask for approval/)
 })
 
 test("a rule's effort survives only when the picked model offers it", () => {

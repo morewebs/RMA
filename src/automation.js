@@ -1,38 +1,110 @@
 // Automation vocabulary: the trigger kinds with real event sources, and
-// their plain sentences. The connector-backed kinds (pipeline, errors,
-// review, release) appear when their connectors do - until then the form
-// offers only what can really fire.
+// their plain sentences.
 
+import { SCHEDULE_DAYS, WEEKDAYS, WEEK_ORDER, parseBotSchedule, writeBotSchedule } from './bot-schedule.js'
 import { harnessLabel } from './harness-names.js'
+import { canonicalPermissionId, permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 
 export const KINDS = ['schedule', 'webhook']
 
-// The kinds whose event sources still need connectors.
-export const CONNECTOR_KINDS = ['pipeline', 'errors', 'review', 'release']
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/**
+ * The time and the days of a schedule that follows the clock, or null for one
+ * that does not: an interval, one date, a webhook, or a schedule this console
+ * cannot read. `time` alone is every day, as rules have always stored it;
+ * chosen days are a `cron`, in the form a bot's schedule has.
+ */
+export function clockSchedule(trigger) {
+  if (trigger?.kind !== 'schedule' || trigger.once_at != null) return null
+  if (trigger.cron) {
+    const { custom, time, days } = parseBotSchedule(String(trigger.cron))
+    return !custom && time && days ? { time, days } : null
+  }
+  return CLOCK.test(trigger.time ?? '') ? { time: trigger.time, days: [...WEEK_ORDER] } : null
+}
+
+const isWeekdays = (days) => days.length === 5 && WEEKDAYS.every((day) => days.includes(day))
+
+function daySentence(days) {
+  if (days.length === 7) return 'Every day'
+  if (isWeekdays(days)) return 'Every weekday'
+  const names = WEEK_ORDER.filter((day) => days.includes(day)).map((day) => SCHEDULE_DAYS[day])
+  return `Every ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}`
+}
 
 export function whenSentence(trigger) {
   if (trigger?.kind === 'webhook') return 'A webhook arrives'
   if (Number.isFinite(trigger?.once_at)) {
     return `Once on ${new Date(trigger.once_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
   }
+  if (trigger?.cron) {
+    const clock = clockSchedule({ kind: 'schedule', cron: trigger.cron })
+    return clock ? `${daySentence(clock.days)} at ${clock.time}` : 'A custom schedule'
+  }
   if (trigger?.time) return `Every day at ${trigger.time}`
   if (trigger?.every_minutes) {
     const minutes = trigger.every_minutes
     return `Every ${minutes} minute${minutes === 1 ? '' : 's'}`
   }
-  return 'Every day at 09:00'
+  return 'No schedule'
 }
 
 export const PRIORITY_LABELS = { essential: 'Essential', recommended: 'Recommended' }
 
 /**
- * The trigger a schedule saves for the cadence the form shows. `daily`
- * keeps the picked HH:MM; a number of minutes is an interval, and the
- * daily time is deliberately absent so the two can never both be stored.
+ * The schedule fields the form opens with: what a sentence gave, else what the
+ * rule has saved, else every day at 09:00. A draft from a chat has no time,
+ * because nobody chose one. `cadence` is null when there is none to show.
  */
-export function scheduleTrigger(cadence, time) {
-  if (cadence === 'daily') return { kind: 'schedule', time }
+export function openedSchedule(rule) {
+  const none = { cadence: 'daily', time: '09:00', days: [], onceAt: null }
+  if (rule?.schedule) return { ...none, ...rule.schedule }
+  const trigger = rule?.trigger
+  if (trigger?.kind !== 'schedule') return rule?.fromChat === true ? { ...none, time: '' } : none
+  if (trigger.once_at != null) return { ...none, cadence: 'once', onceAt: trigger.once_at }
+  const clock = clockSchedule(trigger)
+  if (clock) {
+    const cadence = clock.days.length === 7 ? 'daily' : isWeekdays(clock.days) ? 'weekdays' : 'weekly'
+    return { ...none, cadence, time: clock.time, days: clock.days }
+  }
+  if (trigger.every_minutes) return { ...none, cadence: String(trigger.every_minutes) }
+  return { ...none, cadence: null, time: '' }
+}
+
+/** Whether a cadence runs at a time of day. */
+export const runsByClock = (cadence) => cadence === 'daily' || cadence === 'weekdays' || cadence === 'weekly'
+
+/**
+ * The trigger a schedule saves for the cadence the form shows. A time of day
+ * is `time` when it is for every day and a `cron` when it is for chosen days;
+ * a number of minutes is an interval. Only one of them is ever stored.
+ */
+export function scheduleTrigger(cadence, time, days = []) {
+  if (cadence === 'daily' || (cadence === 'weekly' && days.length === 7)) return { kind: 'schedule', time }
+  if (cadence === 'weekdays') return { kind: 'schedule', cron: writeBotSchedule(time, WEEKDAYS) }
+  if (cadence === 'weekly') return { kind: 'schedule', cron: writeBotSchedule(time, days) }
   return { kind: 'schedule', every_minutes: Number(cadence) }
+}
+
+/**
+ * What a run does when it needs an approval and nobody is there: the one line
+ * under the form's Permission. `modes` and `fallback` are the App's own list and
+ * default, and `word` is the rule's pick.
+ */
+export function unattendedLine(modes, word, fallback, app = 'The App') {
+  const id = resolvePermissionWord(modes, word || fallback)
+  const items = permissionModeItems(modes)
+  const item = items.find((mode) => mode.id === id)
+  const mode = item?.canonical ?? canonicalPermissionId(id)
+  if (mode === 'bypass_permissions') return `${app} acts without asking, so a run waits only if it has a question for you.`
+  // An App that cannot ask says so in its Manual mode's own words, and that is
+  // as true in its other modes.
+  if (items.some(({ detail }) => /can.t ask/i.test(detail ?? ''))) {
+    return `${app} cannot ask for approval. It refuses what this permission does not allow, and the run goes on.`
+  }
+  if (mode === 'auto') return 'AI reviews each command. If a run still needs you, it waits, and the rule does not run again until you answer.'
+  return 'If a run needs approval and nobody is there, it waits for you, and the rule does not run again until you answer.'
 }
 
 /**

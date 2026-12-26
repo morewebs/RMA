@@ -64,7 +64,8 @@ test('the editor knows it is drafting from a chat, and leaves the schedule alone
   assert.match(form, /const fromChat = rule\?\.fromChat === true/)
   // A chat cannot know a schedule or a folder it never had: both open empty,
   // where a blank new rule keeps the form's own 09:00 and first project.
-  assert.match(form, /useState\(rule\?\.trigger\?\.time \?\? \(fromChat \? '' : '09:00'\)\)/)
+  // (openedSchedule: automation.test.js holds the empty time of a chat's draft.)
+  assert.match(form, /useState\(\(\) => openedSchedule\(rule\)\)/)
   assert.match(form, /rule\?\.workspace \?\? \(fromChat \? '' : defaultWorkspace\(projects\)\)/)
   // The time field says what it is missing instead of drawing 09:00.
   assert.match(form, /Pick a time/)
@@ -101,7 +102,7 @@ test('an untouched prefilled form is not dirty: nothing clears a rule value on m
   assert.match(form, /restoreFromCatalog\(pendingCarry\.current, list\)/)
   assert.match(form, /harnessAtOpen\.current = harness/)
   // And the snapshot is still taken once, over every field.
-  assert.match(form, /const fields = \{ name, kind, time, cadence, once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures \}/)
+  assert.match(form, /const fields = \{ name, kind, time, cadence, days: cadence === 'weekly' \? days\.join\(\) : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures \}/)
   assert.match(form, /if \(opened\.current === null\) opened\.current = fields/)
   assert.match(form, /formDiffers\(fields, opened\.current\)/)
 })

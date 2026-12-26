@@ -3,6 +3,7 @@
 // where the wording is relative, so a locale's clock format stays free.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { nextRunAt, nextRunLabel } from './next-run.js'
 
@@ -21,6 +22,38 @@ test('a daily rule points at its next time, today or tomorrow', () => {
   assert.equal(nextRunAt(daily('08:00'), now), at(10, 8, 0))
   // Exactly now has just fired; the next one is tomorrow, not today.
   assert.equal(nextRunAt(daily('09:00'), now), at(10, 9, 0))
+})
+
+test('a rule on chosen days points at the next of them', () => {
+  // 9 November 2026 is a Monday.
+  const on = (cron) => ({ trigger: { kind: 'schedule', cron }, created_at: now })
+  assert.equal(nextRunAt(on('0 18 * * 1-5'), now), at(9, 18, 0))
+  assert.equal(nextRunAt(on('0 8 * * 1-5'), now), at(10, 8, 0))
+  // This Monday's has just been, so it is a week away.
+  assert.equal(nextRunAt(on('0 9 * * 1'), now), at(16, 9, 0))
+  assert.equal(nextRunAt(on('30 9 * * 0,6'), now), at(14, 9, 30))
+  // From a Friday evening a weekday rule waits for Monday.
+  assert.equal(nextRunAt(on('0 18 * * 1-5'), at(13, 19, 0)), at(16, 18, 0))
+  assert.equal(nextRunAt(on('0 9 1 * *'), now), null)
+})
+
+// The zone is read when a Date is made, so each case runs in its own process.
+function inZone(zone, cron, from) {
+  const code = `import { nextRunAt } from ${JSON.stringify(new URL('./next-run.js', import.meta.url).href)}
+    console.log(nextRunAt({ trigger: { kind: 'schedule', cron: ${JSON.stringify(cron)} } }, Date.parse(${JSON.stringify(from)})))`
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, TZ: zone }, encoding: 'utf8' })
+  return new Date(Number(out)).toISOString()
+}
+
+test('the next run is on the clock of the place, through both clock changes', () => {
+  assert.equal(inZone('Asia/Tokyo', '0 9 * * 1', '2026-11-08T12:00:00Z'), '2026-11-09T00:00:00.000Z')
+  assert.equal(inZone('Europe/Paris', '0 9 * * 1', '2026-11-08T12:00:00Z'), '2026-11-09T08:00:00.000Z')
+  // 18:00 stays 18:00 when the offset moves.
+  assert.equal(inZone('Europe/Paris', '0 18 * * 1-5', '2026-03-27T18:00:00Z'), '2026-03-30T16:00:00.000Z')
+  // 02:30 does not come on 29 March, so it is the first moment after the gap.
+  assert.equal(inZone('Europe/Paris', '30 2 * * 0', '2026-03-28T12:00:00Z'), '2026-03-29T01:00:00.000Z')
+  // It comes twice on 25 October: the first of the two.
+  assert.equal(inZone('Europe/Paris', '30 2 * * 0', '2026-10-24T12:00:00Z'), '2026-10-25T00:30:00.000Z')
 })
 
 test('an interval points one cadence after the run it last recorded', () => {
