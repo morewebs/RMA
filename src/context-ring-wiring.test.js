@@ -11,7 +11,7 @@ test('no limit is guessed for an App that reported none', () => {
   const view = read('./ChatView.jsx')
   assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{added\}/)
   assert.doesNotMatch(view, /200_000/)
-  assert.match(view, /<div className="cv-under">[\s\S]{0,260}<ContextRing/, 'it sits under the box, off the row')
+  assert.match(view, /<div className="cv-under">(?:(?!<\/div>)[\s\S])*?<ContextRing/, 'it sits under the box, off the row')
   const ring = read('./ContextRing.jsx')
   assert.match(ring, /const frac = known && limit \?/)
   assert.match(ring, /known && !limit \? <span className="nc-ring-count">/)
@@ -34,7 +34,7 @@ test('the card opens from a button, not from a passing pointer', () => {
 test('Compact sends the App its own command and leaves the draft alone', () => {
   const view = read('./ChatView.jsx')
   assert.match(view, /canRunCommand\('compact', menus\.commands\)/)
-  const action = view.slice(view.indexOf('const summarizeChat ='), view.indexOf('// A draft is never routed'))
+  const action = view.match(/const summarizeChat = [\s\S]*?\n {2}\}\)/)?.[0] ?? ''
   assert.match(action, /sendPrompt\(chat\.id, '\/compact', \[\], \[\]\)/)
   assert.doesNotMatch(action, /clearSent|setText/)
 })

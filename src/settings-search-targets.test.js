@@ -91,6 +91,6 @@ test('contextual sections and plugin links target the settings popup people actu
   const app = read('App.jsx')
   const popup = app.slice(app.indexOf("{popup === 'settings' ? ("))
   assert.match(app, /showPopup = useCallback\(\(asked, said\) => \{\s*const \{ name, options \} = popupFor\(asked, said\)/)
-  assert.match(app, /showPopup\('settings', \{ section: 'plugins', key: settingsKey\(pluginId\) \}\)/)
+  assert.match(app, /showPopup\('settings', section \? \{ section \} : \{ section: 'plugins', key: settingsKey\(pluginId\) \}\)/)
   assert.match(popup, /<SettingsView[\s\S]*?target=\{settingsTarget\}/)
 })

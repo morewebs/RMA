@@ -35,14 +35,15 @@ test('every feature view is walked by the smoke, from the registry', () => {
 
 test('every static view is walked by the smoke', () => {
   assert.ok(staticViews.length >= 8, `STATIC_VIEWS lists the views (found ${staticViews.length})`)
-  // The walk names a view one of three ways: a hash route, a sidebar tile match,
-  // or a label in the list of views opened from the sidebar's popup. Anything the
-  // app can navigate to has to appear as at least one of them.
+  // The walk names a view one of four ways: a hash route, a sidebar tile match,
+  // a label in the list of views opened from the sidebar's popup, or a check of
+  // its own. Anything the app can navigate to has to appear as at least one of them.
   const cap = (v) => v.charAt(0).toUpperCase() + v.slice(1)
   const missed = staticViews.filter(
     (view) =>
       !smoke.includes(`#${view}`) &&
       !smoke.includes(`name: '${view}'`) &&
+      !smoke.includes(`record('view "${view}" draws`) &&
       !smoke.includes(`label: '${cap(view)}'`),
   )
   assert.deepEqual(missed, [], `these views are in the app and never walked: ${missed.join(', ')}`)
