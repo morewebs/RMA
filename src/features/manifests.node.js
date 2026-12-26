@@ -27,7 +27,9 @@ async function load(file, fresh) {
 
 // Every folder under `dir` as { folder, hasManifest, manifest, hasView,
 // error } for its view (docs/feature-views.md) and { hasSettings, settings,
-// hasSettingsView, settingsError } for its settings (docs/feature-settings.md).
+// hasSettingsView, settingsError } for its settings (docs/feature-settings.md),
+// and { hasPlugin, plugin, hasPluginView, pluginError } for a built-in plugin
+// (docs/plugins/built-in.md).
 // A folder missing a file still answers, so the registries can say what it is
 // missing instead of skipping it.
 export async function readFeatureFolders(dir = FEATURES_DIR, { fresh = false } = {}) {
@@ -39,6 +41,7 @@ export async function readFeatureFolders(dir = FEATURES_DIR, { fresh = false } =
     const at = (name) => join(dir, folder, name)
     const view = await load(at('manifest.js'), fresh)
     const settings = await load(at('settings.js'), fresh)
+    const plugin = await load(at('plugin.js'), fresh)
     return {
       folder,
       hasManifest: existsSync(at('manifest.js')),
@@ -49,6 +52,10 @@ export async function readFeatureFolders(dir = FEATURES_DIR, { fresh = false } =
       settings: settings.module ? { ...settings.module } : undefined,
       hasSettingsView: existsSync(at('Settings.jsx')),
       ...(settings.error ? { settingsError: settings.error } : {}),
+      hasPlugin: existsSync(at('plugin.js')),
+      plugin: plugin.module?.default,
+      hasPluginView: existsSync(at('Plugin.jsx')),
+      ...(plugin.error ? { pluginError: plugin.error } : {}),
     }
   }))
 }

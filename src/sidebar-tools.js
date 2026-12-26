@@ -1,3 +1,4 @@
+import { featureOn } from './features/built-in.js'
 import { FEATURES, featureById } from './features/views.js'
 
 // Feature views join the group their manifest names (src/features/<id>/).
@@ -83,10 +84,11 @@ export function moreTools({ shown = [], tools = [], offered = () => true } = {})
 }
 
 // The web console routes only the feature views whose manifest says `web`,
-// so it never offers or draws a tile for one it could not open.
+// so it never offers or draws a tile for one it could not open. A view whose
+// built-in plugin is off has no tile either, and keeps its place for later.
 export function shortcutShown(id, { web = false } = {}) {
   const feature = featureById(id)
-  return !feature || !web || feature.web
+  return !feature || (featureOn(id) && (!web || feature.web))
 }
 
 export function moveSidebarShortcut(order, movable, id, target) {

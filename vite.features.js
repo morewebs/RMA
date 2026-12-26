@@ -1,17 +1,17 @@
 // Feature views (src/features/<id>/, see docs/feature-views.md) name their
 // Phosphor icon in manifest.js as a string, and so does a settings group a
-// feature adds in settings.js (docs/feature-settings.md), so both stay plain
-// data that Node can read too. This plugin serves virtual:feature-icons, one
-// module of named imports for exactly those names, which keeps the icon set
-// tree-shaken. It also refuses to build while a manifest or a settings.js
-// fails its registry's checks, and reloads the dev page when either is added,
-// edited or removed (View.jsx and Settings.jsx edits stay with React's own
+// feature adds in settings.js (docs/feature-settings.md) and a built-in plugin's
+// plugin.js (docs/plugins/built-in.md), so all stay plain data that Node can
+// read too. This plugin serves virtual:feature-icons, one module of named imports for exactly those names, which keeps the icon set
+// tree-shaken. It also refuses to build while one of those files fails its
+// registry's checks, and reloads the dev page when one is added, edited or removed (View.jsx and Settings.jsx edits stay with React's own
 // refresh).
 
 import { existsSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { buildFeatureRegistry } from './src/features/registry.js'
+import { buildPluginRegistry } from './src/features/built-in-registry.js'
 import { buildSettingsRegistry } from './src/features/settings-registry.js'
 import { readFeatureFolders } from './src/features/manifests.node.js'
 
@@ -26,9 +26,10 @@ export async function featureIconsSource(dir, { fresh = false, ownSettings = {} 
   const entries = await readFeatureFolders(dir, { fresh })
   const views = buildFeatureRegistry(entries)
   const settings = buildSettingsRegistry(entries, ownSettings)
-  const names = [...new Set([...views.features.map((f) => f.icon), ...Object.values(settings.icons)])].sort()
+  const plugins = buildPluginRegistry(entries)
+  const names = [...new Set([...views.features.map((f) => f.icon), ...Object.values(settings.icons), ...plugins.plugins.map((p) => p.icon)])].sort()
   return {
-    problems: [...views.problems, ...settings.problems],
+    problems: [...views.problems, ...settings.problems, ...plugins.problems],
     code: names.length ? `export { ${names.join(', ')} } from '@phosphor-icons/react'\n` : 'export {}\n',
   }
 }
@@ -70,7 +71,7 @@ export function featureViews() {
     configureServer(server) {
       const touched = (file) => {
         const parts = relative(dir, file).split(sep)
-        if (parts.length !== 2 || parts[0].startsWith('.') || !['manifest.js', 'settings.js'].includes(parts[1])) return
+        if (parts.length !== 2 || parts[0].startsWith('.') || !['manifest.js', 'settings.js', 'plugin.js'].includes(parts[1])) return
         const graph = server.environments?.client?.moduleGraph ?? server.moduleGraph
         const module = graph?.getModuleById(RESOLVED)
         if (module) graph.invalidateModule(module)

@@ -7,6 +7,7 @@
 // serves every desktop. `Ctrl` in a combo is only ever the literal
 // Control key on macOS (on the others it is `Mod`).
 
+import { featureOn } from './features/built-in.js'
 import { FEATURES } from './features/views.js'
 
 const PREFS_KEY = 'openremote-shortcuts'
@@ -139,9 +140,11 @@ const WINDOW_ACTIONS = ACTIONS.filter((action) => action.scope !== 'global')
 export const CATALOG = [...WINDOW_ACTIONS, ...BROWSER_ACTIONS, ...ISLAND_ACTIONS]
 
 // The actions listed where this console runs: the browser's and the island's
-// only in the desktop app, the one with a browser.
+// only in the desktop app, the one with a browser. A view whose built-in
+// plugin is off has no key to set.
 export function shownActions(hasBrowser) {
-  return hasBrowser ? CATALOG : WINDOW_ACTIONS
+  return (hasBrowser ? CATALOG : WINDOW_ACTIONS)
+    .filter(({ id }) => !id.startsWith('view-') || featureOn(id.slice('view-'.length)))
 }
 
 // macOS keeps Cmd+H (hide), Cmd+M (minimize) and Cmd+W (close the

@@ -10,6 +10,7 @@ import { Suspense, lazy } from 'react'
 import * as GLYPHS from 'virtual:feature-icons'
 import LoadingIndicator from '../LoadingIndicator.jsx'
 import { useShortcut } from '../keyboard.jsx'
+import { useBuiltInSwitches } from './built-in-host.jsx'
 import { FEATURES, featureById } from './views.js'
 
 export { FEATURES, featureById, isFeatureView } from './views.js'
@@ -33,7 +34,10 @@ export const FEATURE_ICONS = Object.freeze(Object.fromEntries(
 //   searchTarget   { view, record } when the palette opened one of its records
 //   onOpenView(id), onOpenChat(id), onStartChat(prompt, options)
 export function FeatureView({ id, ...props }) {
+  const switches = useBuiltInSwitches()
   const View = VIEWS.get(id)
+  // A link kept from before its plugin was turned off.
+  if (switches[id] === false) return <div className="cv-none">{featureById(id).label} is turned off. Turn it on in Skills &amp; Plugins, under Installed.</div>
   if (!View) return <div className="cv-none">This view is not part of this build.</div>
   return (
     <Suspense
@@ -52,7 +56,8 @@ function FeatureShortcut({ id, onOpen, enabled }) {
 // The keyboard wire for every feature view with a shortcut. The web console
 // passes `web` and wires only the views it routes.
 export function FeatureShortcuts({ onOpen, enabled, web = false }) {
+  const switches = useBuiltInSwitches()
   return FEATURES.features
-    .filter((f) => f.shortcut && (!web || f.web))
+    .filter((f) => f.shortcut && (!web || f.web) && switches[f.id] !== false)
     .map((f) => <FeatureShortcut key={f.id} id={f.id} onOpen={onOpen} enabled={enabled} />)
 }

@@ -1,7 +1,8 @@
 import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSections } from './settings-search.js'
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
 import { ACTIONS, fuzzyScore, tieRule } from './shortcuts.js'
-import { chatTitle } from './shape.js'
+import { chatLabel } from './bot-names.js'
+import { featureOn } from './features/built-in.js'
 import { FEATURES } from './features/views.js'
 
 const viewLabels = Object.fromEntries([
@@ -41,7 +42,7 @@ export function scopeSearchRows(scope, rows) {
 
 export function searchViewRows(ids, pluginViews = []) {
   return [
-    ...ids.filter((id) => viewLabels[id]).map((id) => ({
+    ...ids.filter((id) => viewLabels[id] && featureOn(id)).map((id) => ({
       key: `view:${id}`,
       section: 'Views',
       name: viewLabels[id],
@@ -63,6 +64,7 @@ const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appear
 export function searchSettingRows({ mobile = false, web = false, paired = false, browser = false, archived, chats, plugins } = {}) {
   const sections = new Set(visibleSections(mobile, { web }).map(({ id }) => id))
   return [...SETTINGS_ENTRIES, ...dynamicEntries({ archived, chats, plugins })]
+    .filter(({ key }) => !key.startsWith('keyboard-view-') || featureOn(key.slice('keyboard-view-'.length)))
     .filter(({ key, section, only }) => paired
       ? PAIRED_WEB_SETTINGS.has(key)
       : sections.has(section) && (only !== 'desktop' || !(mobile || web)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
@@ -115,7 +117,7 @@ export function searchMessageRows(query, sessions, chats, limit = 40) {
         key: `message:${session.id}:${item.id}`,
         section: 'Messages',
         name: `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
-        sub: chatTitle(chat),
+        sub: chatLabel(session, chat),
         veiled: true,
         subVeiled: true,
         run: { chat: session.id, message: item.id },
