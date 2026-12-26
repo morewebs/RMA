@@ -4,7 +4,7 @@
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto 1fr;
+  grid-template-rows: 1fr auto auto 1fr;
   justify-items: center;
   padding: 0 40px;
   background: var(--bg-app);
@@ -18,7 +18,7 @@
   overflow-y: auto;
 }
 
-.split-area.is-split .newchat > :is(.nc-welcome, .nc-box, .nc-under) {
+.split-area.is-split .newchat > :is(.nc-welcome, .nc-above, .nc-box, .nc-under) {
   min-width: 0;
   max-width: 100%;
 }
@@ -41,9 +41,15 @@
   text-wrap: balance;
 }
 
+.nc-above {
+  grid-row: 2;
+  align-self: end;
+  width: min(620px, 100%);
+}
+
 .nc-box {
   position: relative;
-  grid-row: 2;
+  grid-row: 3;
   inline-size: min(620px, 100%);
   padding: var(--space-3) var(--space-4) var(--space-2);
 }
@@ -108,7 +114,7 @@
 
 
 .nc-under {
-  grid-row: 3;
+  grid-row: 4;
   align-self: start;
   width: min(620px, 100%);
 }
@@ -118,7 +124,7 @@
   align-items: center;
   min-width: 0;
   gap: 4px;
-  margin: 5px 8px 0;
+  margin: 0 8px 6px;
 }
 
 .nc-below .nc-device {
@@ -486,10 +492,10 @@
   }
 }
 
-/* Saved setups directly under the chatbox and above the destination row: the
-   chips belong beside the pickers they set, but stay outside the box so they do
-   not crowd them. One line, scrolling sideways when there are many; the save
-   button stays fixed at the end so it never scrolls out of reach. */
+/* Saved setups directly under the chatbox: the chips belong beside the pickers
+   they set, but stay outside the box so they do not crowd them. One line,
+   scrolling sideways when there are many; the save button is the last button
+   in the same sequence. */
 .nc-presets-bar {
   display: flex;
   align-items: center;
@@ -518,10 +524,6 @@
 }
 
 .nc-presets > * {
-  flex: none;
-}
-
-.nc-presets-bar > :is(.nc-preset-save, .nc-preset-input) {
   flex: none;
 }
 
@@ -783,6 +785,14 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   align-self: center;
   width: 100%;
   max-width: 620px;
+}
+
+.is-phone .nc-above {
+  order: 2;
+  flex: none;
+  align-self: center;
+  width: 100%;
+  max-width: 620px;
   padding-bottom: 6px;
 }
 
@@ -817,7 +827,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone .nc-box {
-  order: 2;
+  order: 3;
   flex: none;
   align-self: center;
   width: 100%;
@@ -1127,7 +1137,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 @container workspace-pane (max-width: 560px) {
   .split-area.is-split .newchat:not(.is-phone) {
-    grid-template-rows: minmax(100px, 1fr) auto minmax(min-content, 1fr);
+    grid-template-rows: minmax(100px, 1fr) auto auto auto;
     padding: 0 12px 12px;
   }
 
@@ -1166,13 +1176,14 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 /* Empty panes share the same bottom composer line as active conversations. */
-.split-area.is-split .newchat:not(.is-phone) { grid-template-rows: minmax(0, 1fr) auto auto; padding: 0 14px 14px; }
+.split-area.is-split .newchat:not(.is-phone) { grid-template-rows: minmax(0, 1fr) auto auto auto; padding: 0 14px 14px; }
 .split-area.is-split .nc-welcome { min-width: 0; align-self: center; }
 .split-area.is-split .nc-greeting { margin: 0 0 16px; font-size: 20px; }
-.split-area.is-split .nc-under { grid-row: 2; align-self: end; margin: 0; padding: 0 0 8px; }
+.split-area.is-split .nc-above { grid-row: 2; align-self: end; margin: 0; }
+.split-area.is-split .nc-box { grid-row: 3; padding: 12px 10px 8px; border-radius: 18px; }
+.split-area.is-split .nc-under { grid-row: 4; align-self: start; margin: 0; padding: 0 0 8px; }
 .split-area.is-split .nc-presets-bar { margin-inline: 0; }
 .split-area.is-split .nc-below { margin: 0; }
-.split-area.is-split .nc-box { grid-row: 3; padding: 12px 10px 8px; border-radius: 18px; }
 
 @media (max-width: 480px) {
   .nc-below, .nc-box .nc-foot, .cv-box .cv-foot { flex-wrap: wrap; gap: 4px; }

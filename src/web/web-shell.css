@@ -297,7 +297,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .web-shell--ready :is(.sb-list, .nc-foot, .nc-under) {
+  html:not([data-reduce-motion]) .web-shell--ready :is(.sb-list, .nc-foot, .nc-above, .nc-under) {
     --motion-from: 0.76;
     animation: ui-settle var(--motion-view, 180ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1));
   }

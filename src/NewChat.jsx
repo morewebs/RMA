@@ -303,7 +303,7 @@ export default function NewChat({
     const view = boxRef.current?.closest('.newchat')
     if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
         && !document.documentElement.hasAttribute('data-reduce-motion')) {
-      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-under, .nc-box > textarea')]
+      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-above, .nc-under, .nc-box > textarea')]
         .map(node => ({ node, top: node.getBoundingClientRect().top }))
     }
     setOptionsOpen(open)
@@ -1874,8 +1874,8 @@ export default function NewChat({
             </span>
           )
         })}
+        {savePreset}
       </div>
-      {savePreset}
     </div>
   )
 
@@ -2120,6 +2120,131 @@ export default function NewChat({
           the App picker under the box.
         </p>
       )}
+      <div className="nc-above">
+        <div className="nc-below" role="group" aria-label="Chat destination">
+          {/* The project is picked, never typed: the registered projects
+              on the machine the chat runs on, "No project" for a chat
+              that belongs to none, and the one way to add - the picker's
+              own Add project row opens the folder picker. */}
+          <div className="nc-device">
+            <button
+              type="button"
+              className="nc-meta"
+              onClick={toggleProject}
+              data-picker="project"
+              aria-haspopup="listbox"
+              aria-expanded={picker?.kind === 'project'}
+              title={unresolvedProject ? projectBlocked : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'}
+            >
+              <ProjectMark assigned={Boolean(chosenProject)} />
+              <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
+                {chosenProject ? projectName(chosenProject) : projectLabel}
+              </span>
+              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
+            </button>
+            {picker?.kind === 'project' && (
+              <ProjectPicker
+                projects={targetProjects}
+                selectedId={projectId}
+                // The list under this picker is the last one the daemon sent: a failed
+                // fetch keeps it rather than showing none, so a machine mid-reconnect no
+                // longer reads as a machine with no projects.
+                note={projectPickerNote}
+                onChoose={(id) => {
+                  setProjectId(id)
+                  pendingWorkspace.current = null
+                  setPicker(null)
+                }}
+                onClose={() => setPicker(null)}
+                opener={picker?.opener}
+                onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
+                  ? () => {
+                    setPicker(null)
+                    setPicking(true)
+                  }
+                  : null
+                }
+              />
+            )}
+          </div>
+          {cloudMode ? (
+            <div className="nc-device">
+              <button
+                type="button"
+                className="nc-meta"
+                disabled={Boolean(lockedTarget)}
+                onClick={openPicker('machine')}
+                data-picker="machine"
+                aria-haspopup={lockedTarget ? undefined : 'listbox'}
+                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
+                title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
+              >
+                <ComputerMark status={machineStatus} />
+                <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
+                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
+                </span>
+                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
+              </button>
+              {!lockedTarget && picker?.kind === 'machine' && (
+                <PickerMenu
+                  label="Run on"
+                  portal
+                  place={phone ? 'above' : 'below'}
+                  searchPlaceholder="Search machines"
+                  items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
+                  groups={null}
+                  selectedId={target ?? 'here'}
+                  onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
+                  onClose={() => setPicker(null)}
+                  opener={picker?.opener}
+                  renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
+                  renderSubline={(m) =>
+                    m.here ? null : (
+                      <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
+                    )
+                  }
+                />
+              )}
+            </div>
+          ) : (
+            <div className="nc-device">
+              <span className="nc-meta nc-context-static" title="Local chats run on this computer">
+                <ComputerMark status={machineStatus} />
+                <span className="nc-context-label">This computer</span>
+              </span>
+            </div>
+          )}
+          {botTarget && !paired && (
+            <button
+              type="button"
+              className="nc-meta"
+              onClick={() => setBotTarget(null)}
+              title="Click to start a normal chat instead of a bot session"
+            >
+              <span className="nc-context-label">
+                {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
+                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
+                  : `Bot: ${botTarget.name} ×`}
+              </span>
+            </button>
+          )}
+          {!planSelected && inGit && workspace && !botTarget && (
+            <button
+              type="button"
+              className="nc-meta nc-worktree"
+              aria-pressed={worktree}
+              data-on={worktree ? 'true' : undefined}
+              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
+              title={worktree
+                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
+                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
+            </button>
+          )}
+        </div>
+      </div>
       <div
         className={`nc-box${needsSignIn || usingApiKey ? ' nc-box--auth' : ''}${fast ? ' is-fast' : ''}`}
         ref={boxRef}
@@ -2387,129 +2512,6 @@ export default function NewChat({
           </div>
         )}
         {!phone && presetsRow}
-        <div className="nc-below" role="group" aria-label="Chat destination">
-          {/* The project is picked, never typed: the registered projects
-              on the machine the chat runs on, "No project" for a chat
-              that belongs to none, and the one way to add - the picker's
-              own Add project row opens the folder picker. */}
-          <div className="nc-device">
-            <button
-              type="button"
-              className="nc-meta"
-              onClick={toggleProject}
-              data-picker="project"
-              aria-haspopup="listbox"
-              aria-expanded={picker?.kind === 'project'}
-              title={unresolvedProject ? projectBlocked : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'}
-            >
-              <ProjectMark assigned={Boolean(chosenProject)} />
-              <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
-                {chosenProject ? projectName(chosenProject) : projectLabel}
-              </span>
-              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
-            </button>
-            {picker?.kind === 'project' && (
-              <ProjectPicker
-                projects={targetProjects}
-                selectedId={projectId}
-                // The list under this picker is the last one the daemon sent: a failed
-                // fetch keeps it rather than showing none, so a machine mid-reconnect no
-                // longer reads as a machine with no projects.
-                note={projectPickerNote}
-                onChoose={(id) => {
-                  setProjectId(id)
-                  pendingWorkspace.current = null
-                  setPicker(null)
-                }}
-                onClose={() => setPicker(null)}
-                opener={picker?.opener}
-                onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
-                  ? () => {
-                    setPicker(null)
-                    setPicking(true)
-                  }
-                  : null
-                }
-              />
-            )}
-          </div>
-          {cloudMode ? (
-            <div className="nc-device">
-              <button
-                type="button"
-                className="nc-meta"
-                disabled={Boolean(lockedTarget)}
-                onClick={openPicker('machine')}
-                data-picker="machine"
-                aria-haspopup={lockedTarget ? undefined : 'listbox'}
-                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
-                title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
-              >
-                <ComputerMark status={machineStatus} />
-                <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
-                </span>
-                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
-              </button>
-              {!lockedTarget && picker?.kind === 'machine' && (
-                <PickerMenu
-                  label="Run on"
-                  portal
-                  place={phone ? 'above' : 'below'}
-                  searchPlaceholder="Search machines"
-                  items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
-                  groups={null}
-                  selectedId={target ?? 'here'}
-                  onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
-                  onClose={() => setPicker(null)}
-                  opener={picker?.opener}
-                  renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
-                  renderSubline={(m) =>
-                    m.here ? null : (
-                      <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
-                    )
-                  }
-                />
-              )}
-            </div>
-          ) : (
-            <div className="nc-device">
-              <span className="nc-meta nc-context-static" title="Local chats run on this computer">
-                <ComputerMark status={machineStatus} />
-                <span className="nc-context-label">This computer</span>
-              </span>
-            </div>
-          )}
-          {botTarget && !paired && (
-            <button
-              type="button"
-              className="nc-meta"
-              onClick={() => setBotTarget(null)}
-              title="Click to start a normal chat instead of a bot session"
-            >
-              <span className="nc-context-label">
-                {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
-                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
-                  : `Bot: ${botTarget.name} ×`}
-              </span>
-            </button>
-          )}
-          {!planSelected && inGit && workspace && !botTarget && (
-            <button
-              type="button"
-              className="nc-meta nc-worktree"
-              aria-pressed={worktree}
-              data-on={worktree ? 'true' : undefined}
-              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
-              title={worktree
-                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
-                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
-            >
-              <GitBranch size={14} aria-hidden="true" />
-              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
-            </button>
-          )}
-        </div>
         <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
           <div className="nc-update-inner">
             {appUpdate && (

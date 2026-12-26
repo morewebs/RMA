@@ -161,7 +161,7 @@ export function movePanes(area, { snapshot: previous, maximized }) {
   // the frame is now. Never cancel an animation inside the actual chat.
   for (const pane of panes) {
     const box = composerIn(pane)
-    const nodes = [pane, ...pane.querySelectorAll('.nc-under, .nc-welcome')]
+    const nodes = [pane, ...pane.querySelectorAll('.nc-above, .nc-under, .nc-welcome')]
     if (box) nodes.push(box, ...controlsIn(box))
     for (const node of nodes) {
       for (const animation of node.getAnimations()) {
@@ -210,18 +210,23 @@ export function movePanes(area, { snapshot: previous, maximized }) {
     const to = bounds[i]
     if (!changed(from, to)) return
     reshape(box, controlsIn(box), from, to, unfold)
-    // New chat moves its project controls from below the field to above
-    // it in a split. Carry them with the field instead of crossing its path.
+    // Carry the destination row above the field and the auth and preset
+    // rows below it with the field, instead of letting them cross its path.
     const home = box.closest('.newchat')
     if (!home) return
     const split = area.classList.contains('is-split')
-    const delta = split ? from.top - to.top : from.bottom - to.bottom
-    const row = home.querySelector('.nc-under')
+    const topDelta = from.top - to.top
+    const bottomDelta = from.bottom - to.bottom
+    const above = home.querySelector('.nc-above')
+    const under = home.querySelector('.nc-under')
     const welcome = home.querySelector('.nc-welcome')
-    if (row) move(row, [
-      { translate: `0 ${delta}px`, opacity: 0 }, { translate: '0 0', opacity: 1 },
+    if (above) move(above, [
+      { translate: `0 ${topDelta}px`, opacity: 0 }, { translate: '0 0', opacity: 1 },
     ], unfold)
-    if (welcome && split && delta < 0) move(welcome, [
+    if (under) move(under, [
+      { translate: `0 ${bottomDelta}px`, opacity: 0 }, { translate: '0 0', opacity: 1 },
+    ], unfold)
+    if (welcome && split && topDelta < 0) move(welcome, [
       { translate: '0 -76px' }, { translate: '0 0' },
     ], unfold)
   })
