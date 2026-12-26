@@ -291,7 +291,7 @@ function Shell() {
       document.removeEventListener('visibilitychange', syncViewport)
     }
   }, [])
-  // The startup preference plants the last view in the hash before first
+  // The view the person left is planted in the hash before first
   // paint (restoreBootPrefs in settings.js). A static seed validates
   // right here, but a chat id cannot - the session list is empty until
   // the first poll beat - so the seed is held as state until a beat
@@ -555,8 +555,8 @@ function Shell() {
       return
     // Keep the entry's state: on a phone it is a back step.
     replaceViewHash(`#${view}`)
-    // The last view the user was on, for the startup preference's
-    // restore path. Written only once onboarding is done - the tour's
+    // The last view the user was on, where the next start
+    // reopens. Written only once onboarding is done - the tour's
     // own views are not the user's last view.
     if (onboarded) {
       try {
