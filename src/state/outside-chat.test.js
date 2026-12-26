@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  canContinue, continueChat, mergeEvents, numberTurns, outsideApi, outsideChat, outsideNotice, outsideSettings,
+  canContinue, continueChat, mergeEvents, numberTurns, outsideApi, outsideChat, outsideNotice, outsideSettings, recordOf,
 } from './outside-chat.js'
 
 const row = { id: 'a'.repeat(32), app: 'codex', title: 'Fix the legend', cwd: 'C:/Tides', updated_at: 9 }
@@ -40,6 +40,15 @@ test('a page read twice shows once', () => {
   const events = [user(1, 'Go'), agent(2, 'Yes')]
   assert.deepEqual(mergeEvents(events, [agent(2, 'Yes'), user(3, 'On')]).map(({ seq }) => seq), [1, 2, 3])
   assert.equal(mergeEvents(events, []), events)
+})
+
+test('a message Search found is read from its record, unless it is here already', () => {
+  const events = [{ seq: 1, type: 'message.added', message: { id: 'native-900-0', role: 'user', text: 'Go' } }]
+  assert.equal(recordOf('native-120-1', events), '120')
+  assert.equal(recordOf('native-120-1', null), '120')
+  assert.equal(recordOf('native-900-0', events), null)
+  assert.equal(recordOf(null, events), null)
+  assert.equal(recordOf('m-1', events), null)
 })
 
 test('an unread chat is loading, and one with nothing to show is not', () => {

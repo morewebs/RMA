@@ -85,12 +85,13 @@ export function createMockOutside({ session, add, addEvent }) {
   }
   function reset(active) {
     clearInterval(timer)
+    rows = []
+    taken = new Map()
     if (!active) return
     now = Date.now()
     rows = makeRows()
     histories = Object.fromEntries(Object.entries(HISTORIES).map(([kind, make]) =>
-      [kind, make().map((event, i, all) => ({ ...event, seq: i + 1, at: now - (all.length - i) * 60_000 }))]))
-    taken = new Map()
+      [kind, make().map((event, i, all) => ({ ...event, ...(event.message && { message: { ...event.message, id: `native-${i}-0` } }), seq: i + 1, at: now - (all.length - i) * 60_000 }))]))
     elsewhere = true
     timer = setInterval(workOn, 4_000)
     timer.unref()
@@ -107,6 +108,14 @@ export function createMockOutside({ session, add, addEvent }) {
     reset,
     /** Whether the busy chat is still open in its own App. */
     set: (open) => { elsewhere = open; tell() },
+    /** The chats Search looks in, and those it cannot. */
+    searched: () => ({
+      chats: rows.filter((row) => !row.conflict && !taken.has(row.id)).map((row) => ({
+        id: row.id, title: row.title, updated_at: row.updated_at, events: histories[kinds.get(row.id)],
+        about: { chat_id: row.id, app: row.app, archived: row.archived },
+      })),
+      leftOut: rows.filter((row) => row.conflict).length,
+    }),
     /** `{ body, status }`, `{ picture }`, `{ streaming }`, or null for a path that is not one of these. */
     handle(method, path, query, body, res) {
       if (/^\/(sessions\/[^/]+\/)?blobs\/native-/.test(path)) return { picture: PIXEL }
@@ -133,7 +142,8 @@ export function createMockOutside({ session, add, addEvent }) {
         const after = Number(query.get('after') ?? NaN)
         const before = Number(query.get('before') ?? NaN)
         const to = Number.isNaN(before) ? events.length : before
-        const from = Number.isNaN(after) ? Math.max(0, to - PAGE) : after
+        const sought = Number(query.get('from') ?? NaN)
+        const from = !Number.isNaN(sought) ? Math.max(0, sought - PAGE) : Number.isNaN(after) ? Math.max(0, to - PAGE) : after
         return { body: {
           items: [], events: events.slice(from, to), before: from && Number.isNaN(after) ? String(from) : null,
           next: String(events.length), more: false, gaps: 0,

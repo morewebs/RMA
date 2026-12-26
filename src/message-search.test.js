@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createMessageSearch, daemonSource, joinHits, messageWhen, narrowHits, openChatsSource, searchNote } from './message-search.js'
+import { createMessageSearch, daemonSource, joinHits, messageWhen, narrowHits, openChatsSource, outsideSource, searchNote } from './message-search.js'
 
 const hit = (message, rank = 0, at = 1, excerpt = ['', 'map', '']) => ({ chat: 'c', message, rank, at, excerpt })
 const names = (hits) => hits.map(({ message }) => message).join('')
@@ -18,6 +18,8 @@ test('a row on screen keeps its place when more arrive', () => {
   const full = joinHits([], Array.from({ length: 20 }, (_, i) => hit(String.fromCharCode(97 + i), 3, 50 - i)))
   assert.equal(names(full), 'abcdefgh')
   assert.equal(names(joinHits(full, [hit('y', 3, 99), hit('z', 0)])), 'abcdefghz')
+  // Another source's first answer gets a few in all the same.
+  assert.equal(names(joinHits(full, ['v', 'w', 'x', 'y'].map((name) => hit(name, 3, 1)), { late: true })), 'abcdefghvwx')
 })
 
 test('rows for the old words stay only while they match the new ones', () => {
@@ -75,6 +77,28 @@ test('it says what failed, what is offline and what is too old', async () => {
   assert.equal(text(searchNote({ typed: 'map', state: quiet })), 'No message matches.')
   assert.equal(text(searchNote({ typed: 'map', state: quiet, elsewhere: ['A', 'B', 'C'] })), 'Local chats on A, B and 1 more were not searched.')
   assert.equal(searchNote({ typed: 'map', state: { ...quiet, searching: true } }).busy, true)
+})
+
+test('chats of other Apps join the list, and are counted and fail on their own', async () => {
+  const text = (note) => note.parts.map((part) => part.text).join('')
+  const row = (id) => ({ session_id: 'mine', message_id: id, at: 1, rank: 0, excerpt: ['', 'map', ''] })
+  const api = {
+    searchMessages: async () => ({ messages: [row('a')], found: 1, complete: true, left_out: 2 }),
+    searchNativeChats: async () => ({ messages: [{ ...row('native-40-0'), chat_id: 'f0' }], found: 1, complete: true, left_out: 1 }),
+  }
+  const look = (from) => {
+    const states = []
+    createMessageSearch((state) => states.push(state), { pause: 0, again: 0 }).look('map', [daemonSource(from), outsideSource(from)])
+    return settled(states)
+  }
+  const both = await look(api)
+  assert.deepEqual(both.hits.map(({ chat }) => chat).sort(), ['mine', 'native-f0'])
+  assert.equal(text(searchNote({ typed: 'map', state: both })), 'The 2 oldest chats were not searched. One chat from another App was not searched.')
+  const one = await look({ ...api, searchNativeChats: async () => { throw new Error('no') } })
+  const note = searchNote({ typed: 'map', state: one })
+  assert.equal(names(one.hits), 'a')
+  assert.equal(text(note), 'Chats from other Apps could not be searched. The 2 oldest chats were not searched.')
+  assert.equal(note.retry, true)
 })
 
 test('a paired window searches the messages it has open and no tool output', async () => {

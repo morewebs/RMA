@@ -706,7 +706,7 @@ function Shell() {
   const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
   const openSearchChat = (id, message) => {
     if (!isMobile && isNativeChatId(id) && nativeIndex.byId.has(id)) {
-      setSearchMessage(null)
+      setSearchMessage(message ? { chat: id, message } : null)
       if (mode === 'local') return openInFocus(id)
       keepMode('local')
       setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
@@ -1771,6 +1771,7 @@ function Shell() {
       const row = mode === 'local' ? nativeIndex.byId.get(paneView) : null
       if (row) return <OutsideChat key={row.id} row={row} revision={nativeCatalog.revision} focused={leaf.id === layout.focus}
         composerScope={scope} onOpenPlugins={() => goView('plugins')}
+        searchMessage={searchMessage?.chat === paneView ? searchMessage : null} onSearchMessageRevealed={clearSearchMessage}
         onContinued={(session) => openPaneResult(leaf.id, session.id, mode)} />
       return <div className="cv-none">{mode === 'local' && !nativeCatalog.revision
         ? <LoadingIndicator label="Opening your chat" />

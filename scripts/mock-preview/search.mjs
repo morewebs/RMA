@@ -34,8 +34,26 @@ export function searchChats({ session, now }) {
   ]
 }
 
-/** `chats()` gives the preview's chats with their events. */
-export function createMockSearch({ chats }) {
+/** The messages that match, as both of the daemon's searches answer: the best first. */
+export function findIn(chats, typed) {
+  const query = wanted(typed, 2)
+  const hits = []
+  for (const chat of query ? chats : []) {
+    for (const event of chat.events) {
+      if (event.type !== 'message.added') continue
+      const text = plainLine(event.message.text)
+      const rank = rankText(query, fold(text))
+      if (rank != null) hits.push({
+        message_id: event.message.id, role: event.message.role, at: chat.updated_at, rank,
+        excerpt: excerptOf(query, text), title: chat.title, ...chat.about,
+      })
+    }
+  }
+  return hits.sort((a, b) => a.rank - b.rank || b.at - a.at)
+}
+
+/** `chats()` gives the preview's chats with their events, `outside()` those of other Apps. */
+export function createMockSearch({ chats, outside }) {
   let how = {}
   let read = 0
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -45,36 +63,32 @@ export function createMockSearch({ chats }) {
       read = 0
     },
     /**
-     * `delay` in ms, `fail` for an error, and `step` for how many chats each
-     * answer reads, as a daemon does just after it started.
+     * `delay` in ms, `fail` for an error ('outside' for other Apps' chats
+     * alone), and `step` for how many chats each answer reads, as a daemon
+     * does just after it started.
      */
     set(next) {
       how = next ?? {}
       read = 0
     },
-    async answer(params) {
+    async answer(params, { other = false } = {}) {
       const { delay = 0, fail = false, step = Infinity } = how
       const typed = params.get('q') ?? ''
-      const limit = Number(params.get('messages')) || 40
+      const limit = Number(params.get(other ? 'limit' : 'messages')) || 40
       // Short words take longer, so an old answer comes after a newer one.
       if (delay) await wait(delay + Math.max(0, 6 - typed.length) * 150)
-      if (fail) return { status: 500, body: { error: 'The preview was told to fail' } }
+      if (fail === true || (fail === 'outside' && other)) return { status: 500, body: { error: 'The preview was told to fail' } }
+      if (other) {
+        const { chats: listed, leftOut } = outside()
+        const hits = findIn(listed, typed)
+        return { status: 200, body: { query: typed, messages: hits.slice(0, limit), found: hits.length, chats: listed.length + leftOut,
+          unread: 0, left_out: leftOut, complete: true } }
+      }
       const all = [...chats()].sort((a, b) => b.updated_at - a.updated_at)
       read = Math.min(all.length, read + step)
-      const query = wanted(typed, 2)
-      const hits = []
-      for (const chat of query ? all.slice(0, read) : []) {
-        for (const event of chat.events) {
-          if (event.type !== 'message.added') continue
-          const text = plainLine(event.message.text)
-          const rank = rankText(query, fold(text))
-          if (rank != null) hits.push({
-            session_id: chat.id, message_id: event.message.id, role: event.message.role, at: chat.updated_at, rank,
-            excerpt: excerptOf(query, text), title: chat.title, harness: chat.harness, bot_id: chat.bot_id ?? null,
-          })
-        }
-      }
-      hits.sort((a, b) => a.rank - b.rank || b.at - a.at)
+      const hits = findIn(all.slice(0, read).map((chat) => ({
+        ...chat, about: { session_id: chat.id, harness: chat.harness, bot_id: chat.bot_id ?? null },
+      })), typed)
       return { status: 200, body: { query: typed, messages: hits.slice(0, limit), found: hits.length, chats: all.length,
         unread: all.length - read, left_out: 0, complete: read >= all.length } }
     },

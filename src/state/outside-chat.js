@@ -69,6 +69,16 @@ export function outsideChat(row, events, settings) {
   return chat
 }
 
+/**
+ * Where in the App's log the message Search found is, when it is not among the
+ * events read so far. The daemon names a message by its record.
+ */
+export function recordOf(message, events) {
+  const [, offset] = /^native-(\d+)-\d+$/.exec(message ?? '') ?? []
+  if (offset == null || events?.some((event) => event.message?.id === message)) return null
+  return offset
+}
+
 const APPS = { claude: 'Claude', codex: 'Codex' }
 
 /**

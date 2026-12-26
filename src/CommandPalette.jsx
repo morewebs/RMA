@@ -50,7 +50,7 @@ import { dismissSurface, followSelection } from './surface-motion.js'
 import { useKeyboard, isMac } from './keyboard.jsx'
 import { ACTIONS, comboFromEvent, comboLabel } from './shortcuts.js'
 import { rankSearchRows, scopeSearchRows, SEARCH_SCOPES } from './app-search.js'
-import { daemonSource, messageWhen, openChatsSource, searchNote } from './message-search.js'
+import { daemonSource, messageWhen, openChatsSource, outsideSource, searchNote } from './message-search.js'
 import { useMessageSearch } from './use-message-search.js'
 import { reopenAvailable, reopenClosed, browserMounted, getState, setState, subscribe } from './browser-store.js'
 import { BROWSER_GROUP, browserTabs } from './palette-tabs.js'
@@ -717,15 +717,17 @@ export default function CommandPalette({
   const openChats = useRef(chats)
   openChats.current = chats
   const searchesMessages = !page && includeChats && ['all', 'chats'].includes(scope)
+  // None are listed while the person keeps other Apps off.
+  const outside = !cloudChatsOnly && nativeSessions.length > 0
   const sources = useMemo(() => {
     if (!searchesMessages) return NO_ROWS
     if (messagesFrom === 'open') return [openChatsSource(() => openChats.current)]
-    if (messagesFrom === 'here') return [daemonSource(api)]
+    if (messagesFrom === 'here') return [daemonSource(api), ...(outside ? [outsideSource(api)] : NO_ROWS)]
     return others.filter((d) => d.online).map((d) => daemonSource(apiFor(d.id), { id: d.id, name: d.name }))
-  }, [searchesMessages, messagesFrom, api, apiFor, others])
+  }, [searchesMessages, messagesFrom, api, apiFor, others, outside])
   const [found, searchAgain] = useMessageSearch(query, sources)
   const messages = useMemo(() => {
-    const byId = sessionsById(sessions)
+    const byId = sessionsById(outside ? [...sessions, ...nativeSessions] : sessions)
     const rows = found.hits.filter((hit) => byId.has(hit.chat)).map((hit) => {
       const session = byId.get(hit.chat)
       return {
@@ -733,7 +735,7 @@ export default function CommandPalette({
         section: 'Messages',
         name: chatLabel(session),
         excerpt: hit.excerpt,
-        meta: [archived.has(hit.chat) && 'Archived', harnessName(session.harness), messageWhen(hit.at)].filter(Boolean).join(' · '),
+        meta: [(archived.has(hit.chat) || session.nativeArchived) && 'Archived', harnessName(session.harness), messageWhen(hit.at)].filter(Boolean).join(' · '),
         icon: <ChatCircleText size={15} />,
         run: { chat: hit.chat, message: hit.message },
       }
@@ -743,7 +745,7 @@ export default function CommandPalette({
       rows.push({ key: 'more:Messages', section: 'Messages', name: `and ${rest} more`, sub: 'Refine the search to narrow it', run: null })
     }
     return rows
-  }, [found, sessions, archived])
+  }, [found, sessions, archived, outside, nativeSessions])
   const waiting = found.searching || (found.hits.length > 0 && !messages.length && !sessionsAnswered)
   const note = searchesMessages && searchNote({
     typed: query,

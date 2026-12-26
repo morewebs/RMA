@@ -45,6 +45,30 @@ export function daemonSource(api, { id = 'here', name = null } = {}) {
   }
 }
 
+/** The chats of other Apps that are listed on this computer. */
+export function outsideSource(api) {
+  return {
+    id: 'outside',
+    name: null,
+    outside: true,
+    async search(typed, { signal }) {
+      const answer = await api.searchNativeChats(typed, { limit: ASKED, signal })
+      return {
+        hits: answer.messages.map((row) => ({
+          chat: `native-${row.chat_id}`,
+          message: row.message_id,
+          at: row.at,
+          rank: row.rank,
+          excerpt: row.excerpt,
+        })),
+        found: answer.found,
+        complete: answer.complete,
+        leftOut: answer.left_out,
+      }
+    },
+  }
+}
+
 /** The chats this window has open, for a link that lets it read no others. */
 export function openChatsSource(chatsNow) {
   return {
@@ -72,15 +96,16 @@ const keyOf = (hit) => `${hit.chat}:${hit.message}`
 /**
  * `shown` with what `fresh` adds. A row on screen keeps its place: new ones go
  * under it, as many as there is room for, and a few more when they match
- * better than the last one shown.
+ * better than the last one shown. A source that answers when the list is full
+ * (`late`) still gets a few in.
  */
-export function joinHits(shown, fresh) {
+export function joinHits(shown, fresh, { late: isLate = false } = {}) {
   const known = new Set(shown.map(keyOf))
   const more = fresh.filter((hit) => !known.has(keyOf(hit))).sort(better)
   if (!shown.length) return more.slice(0, SHOWN)
   const added = more.splice(0, Math.max(0, SHOWN - shown.length))
   const worst = Math.max(...shown.map(({ rank }) => rank))
-  const late = more.filter(({ rank }) => rank < worst).slice(0, Math.max(0, MOST - shown.length - added.length))
+  const late = more.filter(({ rank }, i) => rank < worst || (isLate && i < 3)).slice(0, Math.max(0, MOST - shown.length - added.length))
   return added.length || late.length ? [...shown, ...added, ...late] : shown
 }
 
@@ -95,7 +120,7 @@ export function narrowHits(shown, typed) {
   }).sort(better)
 }
 
-export const QUIET = { typed: '', hits: [], found: 0, searching: false, failed: [], old: [], leftOut: 0 }
+export const QUIET = { typed: '', hits: [], found: 0, searching: false, failed: [], old: [], leftOut: 0, leftOutside: 0 }
 
 /**
  * One search field's search. `look` starts over for new words and drops
@@ -131,21 +156,22 @@ export function createMessageSearch(tell, { pause = PAUSE, again = AGAIN } = {})
       const failed = []
       const old = []
       let left = sources.length
-      const total = (field) => [...answers.values()].reduce((sum, answer) => sum + answer[field], 0)
+      const total = (field, outside = null) => sources.reduce((sum, source) =>
+        sum + (outside == null || Boolean(source.outside) === outside ? answers.get(source.id)?.[field] ?? 0 : 0), 0)
       const settle = () => {
         left -= 1
         set({ searching: left > 0, failed: [...failed], old: [...old] })
       }
       const hits = narrowHits(state.hits, typed)
-      set({ typed, hits, found: hits.length, searching: true, failed: [], old: [], leftOut: 0 })
+      set({ typed, hits, found: hits.length, searching: true, failed: [], old: [], leftOut: 0, leftOutside: 0 })
       const ask = async (source) => {
         try {
           for (;;) {
             const answer = await source.search(typed, { signal })
             if (signal.aborted) return
+            const joined = joinHits(state.hits, answer.hits, { late: answers.size > 0 && !answers.has(source.id) })
             answers.set(source.id, answer)
-            const joined = joinHits(state.hits, answer.hits)
-            set({ hits: joined, found: Math.max(joined.length, total('found')), leftOut: total('leftOut') })
+            set({ hits: joined, found: Math.max(joined.length, total('found')), leftOut: total('leftOut', false), leftOutside: total('leftOut', true) })
             if (answer.complete) break
             await wait(again)
             if (signal.aborted) return
@@ -182,8 +208,9 @@ export function searchNote({ typed, state, offline = [], elsewhere = [], openOnl
     if (names?.length) parts.push({ text: listed(names), named: true })
     if (tail) parts.push({ text: tail })
   }
-  const failed = state.failed.map(({ name }) => name)
+  const failed = state.failed.filter(({ outside }) => !outside).map(({ name }) => name)
   if (failed.includes(null)) say('Messages could not be searched.')
+  if (state.failed.some(({ outside }) => outside)) say('Chats from other Apps could not be searched.')
   const machines = failed.filter(Boolean)
   if (machines.length) say('No answer from ', machines, '.')
   if (offline.length) say('Not searched, offline: ', offline, '.')
@@ -192,9 +219,10 @@ export function searchNote({ typed, state, offline = [], elsewhere = [], openOnl
   else if (old.length) say('Not searched, needs an RMA update: ', old, '.')
   if (elsewhere.length) say('Local chats on ', elsewhere, ' were not searched.')
   if (state.leftOut) say(state.leftOut === 1 ? 'The oldest chat was not searched.' : `The ${state.leftOut} oldest chats were not searched.`)
+  if (state.leftOutside) say(state.leftOutside === 1 ? 'One chat from another App was not searched.' : `${state.leftOutside} chats from other Apps were not searched.`)
   if (openOnly) say('Only chats opened in this window were searched.')
   if (!parts.length) say(state.found ? `${state.found} ${state.found === 1 ? 'message matches' : 'messages match'}.` : 'No message matches.')
-  return { retry: failed.length > 0, unsure: failed.length > 0, parts }
+  return { retry: state.failed.length > 0, unsure: state.failed.length > 0, parts }
 }
 
 /** When a message was sent, as short as it can be said. */

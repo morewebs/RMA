@@ -134,3 +134,10 @@ test('messages come under everything else, with their words hidden in privacy mo
   // reads only what it has open.
   assert.match(source('web/WebShell.jsx'), /messagesFrom=\{paired \? 'open' : 'machines'\}/)
 })
+
+test('chats of other Apps are searched on this computer only, and open at the message', () => {
+  assert.match(palette, /const outside = !cloudChatsOnly && nativeSessions\.length > 0/)
+  assert.match(palette, /messagesFrom === 'here'\) return \[daemonSource\(api\), \.\.\.\(outside \? \[outsideSource\(api\)\]/)
+  assert.match(source('App.jsx'), /searchMessage\?\.chat === paneView \? searchMessage : null/)
+  assert.match(source('OutsideChat.jsx'), /searchMessage=\{searchMessage\} onSearchMessageRevealed=\{onSearchMessageRevealed\}/)
+})

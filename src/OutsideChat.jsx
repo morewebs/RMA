@@ -7,7 +7,7 @@ import { errorCopy } from './error-copy.js'
 import { loadStoredPresets } from './settings.js'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import {
-  alreadyRunning, canContinue, continueChat, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, readState,
+  alreadyRunning, canContinue, continueChat, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, readState, recordOf,
 } from './state/outside-chat.js'
 import './outside-chat.css'
 
@@ -20,7 +20,7 @@ const OLDER_AT = 900
  * A chat from another App, in the same view as RMA's own. Reading it changes
  * nothing; the first message makes it an RMA chat on the same conversation.
  */
-export default function OutsideChat({ row, revision, focused, composerScope, onOpenPlugins, onContinued }) {
+export default function OutsideChat({ row, revision, focused, composerScope, onOpenPlugins, onContinued, searchMessage = null, onSearchMessageRevealed }) {
   const shell = useConsole()
   const { api } = shell
   const chatId = 'native-' + row.id
@@ -36,6 +36,8 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
   const paging = useRef(false)
   const now = useRef(null)
   now.current = history
+  const sought = searchMessage?.message ?? null
+  const lookedFor = useRef(null)
 
   const again = () => setRetry((value) => value + 1)
 
@@ -44,11 +46,14 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
     const controller = new AbortController()
     const { signal } = controller
     const read = async () => {
-      const { next: after } = now.current
+      const { next: after, events: shown } = now.current
+      // A message Search found can be further back than what is read. It is
+      // looked for once: the log may no longer have it.
+      const from = lookedFor.current === searchMessage ? null : recordOf(sought, shown)
       let page
-      let fresh = !after
+      let fresh = !after || from != null
       try {
-        page = await api.nativeChatHistory(row.id, { after }, { signal })
+        page = await api.nativeChatHistory(row.id, from == null ? { after } : { from }, { signal })
       } catch (err) {
         // The log was replaced: what is shown is no longer its history.
         if (err.status !== 409 || signal.aborted) throw err
@@ -61,6 +66,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
         events = mergeEvents(events, page.events ?? [])
       }
       if (signal.aborted) return
+      lookedFor.current = searchMessage
       setFailed(null)
       setHistory((old) => fresh
         ? { events, settings: page.settings ?? null, before: page.before, next: page.next }
@@ -68,7 +74,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
     }
     read().catch((err) => { if (!signal.aborted) setFailed(err.status === 404 ? 'missing' : 'unread') })
     return () => controller.abort()
-  }, [api, row.id, row.conflict, revision, retry])
+  }, [api, row.id, row.conflict, revision, retry, searchMessage, sought])
 
   useEffect(() => {
     if (row.conflict) return undefined
@@ -243,7 +249,8 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
         </div>
       </div>
       <ConsoleContext.Provider value={context}>
-        <ChatView chat={chat} focused={focused} onOpenPlugins={onOpenPlugins} composerScope={composerScope} />
+        <ChatView chat={chat} focused={focused} onOpenPlugins={onOpenPlugins} composerScope={composerScope}
+          searchMessage={searchMessage} onSearchMessageRevealed={onSearchMessageRevealed} />
       </ConsoleContext.Provider>
     </div>
   )

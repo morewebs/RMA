@@ -634,6 +634,25 @@ test('the outside scenario continues a chat once, refuses one that is open elsew
   assert.equal(older.events.at(-1).seq + 1, newest.events[0].seq)
 })
 
+test('chats of other Apps are searched without opening them, and a continued one no longer', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'outside' })
+  const { messages, left_out: leftOut } = await api.searchNativeChats('part 7 of')
+  assert.equal(leftOut, 1, 'the conflicting copies')
+  assert.equal(messages[0].app, 'claude')
+  const [, record] = messages[0].message_id.split('-')
+  const page = await api.nativeChatHistory(messages[0].chat_id, { from: record })
+  assert.ok(page.events.some(({ message }) => message?.id === messages[0].message_id))
+  assert.equal(page.next, String(page.events.at(-1).seq))
+  const legend = async () => (await api.searchNativeChats('chart legend')).messages
+  const [{ chat_id: id }] = await legend()
+  await api.call('POST', `/native-chats/${id}/continue`, {})
+  assert.deepEqual(await legend(), [])
+  assert.ok((await api.searchMessages('chart legend')).messages.length)
+  await fetch(`${origin}/__preview/search`, { method: 'POST', body: '{"fail":"outside"}' })
+  await assert.rejects(api.searchNativeChats('chart legend'))
+  assert.ok((await api.searchMessages('chart legend')).messages.length)
+})
+
 test('the search scenario answers a typed search over chats never opened, in parts and with a failure', async t => {
   const { api, origin } = await fixture(t, { scenario: 'search' })
   const set = (how) => fetch(`${origin}/__preview/search`, { method: 'POST', body: JSON.stringify(how) })

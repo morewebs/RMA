@@ -525,9 +525,10 @@ export class DaemonApi {
     return this.call('PUT', '/native-chats/sources', { ids, enabled })
   }
 
+  // `from` asks for everything from one record on, which can be most of a long chat.
   nativeChatHistory(id, params = {}, { signal } = {}) {
     const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null))
-    return this.call('GET', '/native-chats/' + encodeURIComponent(id) + '/history?' + search, undefined, { signal })
+    return this.call('GET', '/native-chats/' + encodeURIComponent(id) + '/history?' + search, undefined, { signal, ...(params.from != null && { timeoutMs: 60_000 }) })
   }
 
   nativeChatStream(callbacks) {
@@ -881,6 +882,11 @@ export class DaemonApi {
   // `complete: false` means it is still reading: ask the same again.
   searchMessages(words, { limit = 40, signal = null } = {}) {
     return this.call('GET', `/search?${new URLSearchParams({ q: words, messages: limit })}`, null, { signal })
+  }
+
+  // The same for the chats of other Apps that are listed here.
+  searchNativeChats(words, { limit = 40, signal = null } = {}) {
+    return this.call('GET', `/native-chats/search?${new URLSearchParams({ q: words, limit })}`, null, { signal })
   }
 
   // @ file suggestions in a chat's workspace, or a named folder.

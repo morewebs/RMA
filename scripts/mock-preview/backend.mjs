@@ -129,7 +129,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const mockTasks = createMockTasks()
   const replies = createMockReplies()
   const mockOutside = createMockOutside({ session, addEvent, add: (chat) => sessions.unshift(chat) })
-  const mockSearch = createMockSearch({ chats: () => sessions })
+  const mockSearch = createMockSearch({ chats: () => sessions, outside: () => mockOutside.searched() })
   // A rule run by hand stops at its first command, unless its permission lets it pass.
   const mockRules = createMockRules({
     chatOf: (id) => sessions.find((chat) => chat.id === id),
@@ -564,6 +564,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         // As the daemon does: the retired level is Standard.
         if (method === 'PUT') integrationLevel = body.integration_level === 'direct' ? 'direct' : 'standard'
         return reply(res, { integration_level: integrationLevel, chat_app_switch: integrationLevel !== 'direct' })
+      }
+      if (path === '/native-chats/search' && method === 'GET') {
+        const { body: answer, status } = await mockSearch.answer(url.searchParams, { other: true })
+        return reply(res, answer, status)
       }
       if (scenario === 'outside') {
         if (path === '/__preview/outside' && method === 'POST') {
