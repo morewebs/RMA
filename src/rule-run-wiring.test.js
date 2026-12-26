@@ -86,7 +86,7 @@ test('the rule row and palette use the same refusal, with a visible reason in th
 test('the rule row stops the chat it started, by id', () => {
   assert.match(row, /const control = ruleControl\(rule, \{ chats, sessions \}\)/)
   assert.match(row, /control === 'stop'/)
-  assert.match(row, /const stopName = chatTitle\(\{/)
+  assert.match(row, /const stopName = chatLabel\(/)
   assert.match(row, /title=\{\x60Stop "\$\{stopName\}"\x60\}/)
   assert.match(view, /onStop=\{\(\) => stopRuleChat\(rule\)\}/)
   assert.match(view, /const id = rule\?\.last_chat/)

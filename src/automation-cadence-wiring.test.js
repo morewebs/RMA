@@ -10,7 +10,9 @@ const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8
 
 test('the rule editor offers a cadence beside the daily time', () => {
   const form = read('AutomationForm.jsx')
-  assert.match(form, /every_minutes/)
+  assert.match(form, /\{ id: 'daily', name: 'Every day' \}/)
+  assert.match(form, /\{ id: '30', name: 'Every 30 minutes' \}/)
+  assert.match(form, /items=\{cadenceOptions\}/)
   assert.match(form, /picker\?\.kind === 'cadence'/)
 })
 

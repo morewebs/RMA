@@ -106,7 +106,7 @@ test('the generic empty lines yield to a registered project', () => {
 
 test('the local sync icon follows the chat name in the title line', () => {
   const title = source.slice(source.indexOf('className="chat-title-line"'), source.indexOf('{group === PINNED && !row.device'))
-  assert.match(title, /\{row\.title\}<\/span>\s*\{mode === 'local' && row\.synced && \(/)
+  assert.match(title, /<RowTitle row=\{row\} \/><\/span>\s*\{mode === 'local' && row\.synced && \(/)
   assert.match(title, /<Cloud[^>]*className="chat-synced"[^>]*aria-label="Syncs to your devices"/)
 })
 
@@ -195,7 +195,7 @@ test('a row menu keeps the items it opened with', () => {
   assert.match(source, /x: e\.clientX,/)
   assert.match(source, /y: e\.clientY,/)
   assert.match(source, /items: menuItems\(row, \{ x: e\.clientX, y: e\.clientY \}\),/)
-  assert.match(source, /items=\{menu\.items\}/, 'the menu draws the rows it was given')
+  assert.match(source, /items=\{menu\.organizing \? organizationItems\(menu\.organizing\) : menu\.items\}/, 'the menu draws the rows it was given')
   assert.doesNotMatch(source, /menuItems\(menu\.row\)/, 'the open menu never rebuilds its rows')
 })
 test('a search opens the projects it matches, whatever the person folded', () => {

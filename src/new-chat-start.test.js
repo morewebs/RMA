@@ -173,8 +173,8 @@ test('what is gone is said once, until something else is chosen', () => {
   startWithSetup('p-9')
   assert.equal(tellGone({ what: 'setup' }), true)
   assert.equal(loadStart().mode, 'last')
-  assert.equal(goneWords(gone, { last: LAST }), 'Grok is not on this computer, so new chats start with what you used last.')
-  assert.match(goneWords(gone, { where: 'Server' }), /^Grok is not on Server, .* the App's own defaults\.$/)
+  assert.equal(goneWords(gone, { last: LAST }), 'Grok Build is not on this computer, so new chats start with what you used last.')
+  assert.match(goneWords(gone, { where: 'Server' }), /^Grok Build is not on Server, .* the App's own defaults\.$/)
   assert.match(goneWords({ what: 'model', harness: 'codex', model: 'gpt' }, { last: LAST }), /^Codex no longer has /)
 })
 

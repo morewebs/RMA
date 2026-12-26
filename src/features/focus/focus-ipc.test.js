@@ -9,6 +9,8 @@ const windowBefore = globalThis.window
 try {
   globalThis.window = {
     location: { search: '' },
+    // The plugin's switch is told when another window changes it.
+    addEventListener() {},
     __TAURI_INTERNALS__: {
       invoke: (...args) => send(...args),
       transformCallback(callback) {

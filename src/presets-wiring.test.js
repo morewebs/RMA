@@ -82,7 +82,7 @@ test('a saved preset is written through storePresets, never in memory only', () 
 })
 
 test('one preset is starred, and New chat opens on it', () => {
-  assert.match(newchat, /setups: loadPresets\(\) \}\)\)/)
+  assert.match(newchat, /start: loadStart\(\), setups: loadPresets\(\)/)
   assert.match(newchat, /const isStarred = preset\.id === starred/)
   assert.match(newchat, /const pendingPreset = useRef\(opening\.pending\)/)
   assert.match(newchat, /\{isStarred && \(\s*<span className="nc-preset-default" title="New chats start with this">/)

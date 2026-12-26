@@ -61,7 +61,12 @@ test('Settings can do what the connection errors point at', () => {
   // address row is read-only.
   const app = source('App.jsx')
   const settings = source('settings-pages/Diagnostics.jsx')
-  assert.match(app, /<SettingsView[\s\S]{0,400}?onManualConnect=\{\(\) => setManualConnect\(true\)\}/)
+  // Both of them: the page, and the window over a chat, which closes first.
+  const opened = app.split(/<SettingsView\b/).slice(1).map((rest) => rest.slice(0, rest.indexOf('/>')))
+  assert.equal(opened.length, 2)
+  for (const settingsView of opened) {
+    assert.match(settingsView, /onManualConnect=\{\(\) => (?:\{\s*setPopup\(null\)\s*)?setManualConnect\(true\)/)
+  }
   assert.match(source('SettingsView.jsx'), /onManualConnect = null/)
   assert.match(source('SettingsView.jsx'), /<Diagnostics onManualConnect=\{onManualConnect\} \/>/)
   assert.match(settings, /data-stg="daemon-connect"/)

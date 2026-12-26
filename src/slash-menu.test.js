@@ -87,7 +87,8 @@ test('a refused command shows only when typed, last, with its reason', () => {
 })
 
 test('RMA answers for a name the App has too, and chat commands wait for a chat', () => {
-  assert.equal(typedRows('model', { commands, own: ownCommands() }).length, 1)
+  const model = typedRows('model', { commands, own: ownCommands() }).filter((row) => row.label === '/model')
+  assert.deepEqual(model.map((row) => row.detail), ['Switch the model for this chat'])
   assert.deepEqual(labels(typedRows('clear', { commands, own: ownCommands({ inChat: false }), inChat: false })), [])
   assert.deepEqual(labels(typedRows('clear', { commands })), ['/clear'])
 })

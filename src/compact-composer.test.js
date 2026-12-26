@@ -66,7 +66,10 @@ test('a tight pane gives the message its own row from the start, so typing never
   const tight = css.match(/@container workspace-pane \(max-width: 520px\) \{\s*\.cv-foot\.is-compact-composer[\s\S]*?\n\}/)?.[0]
   assert.ok(tight, 'composer.css keeps the tight-pane layout')
   assert.match(tight, /> textarea \{ order: -1; grid-column: 1 \/ -1;/)
-  assert.doesNotMatch(css, /\.nc-control-label \{ display: none; \}/, 'the model name shortens, it never disappears')
+  // The permission has a mark to stand for its name; the model has none.
+  const hidden = [...css.matchAll(/([^{}]*)\{ display: none; \}/g)].flatMap(([, selectors]) => selectors.split(/,\n/))
+    .filter((selector) => /\.nc-control-label\s*$/.test(selector))
+  for (const selector of hidden) assert.match(selector, /\.nc-permission-icon ~ \.nc-control-label/, 'the model name shortens, it never disappears')
   // Folding changes the field's height but not its width, so it is measured again.
   const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
   assert.match(view, /useComposerGrow\(inputRef, text, compactControls\)/)

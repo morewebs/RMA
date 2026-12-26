@@ -93,6 +93,8 @@ test('no surface feeds the chat-title fallback by hand any more', () => {
       /\?\?\s*'A new task'|\|\|\s*'A new task'/,
       `${file} still writes the fallback by hand`,
     )
-    assert.match(source, /chatTitle/, `${file} prints the name through chatTitle`)
+    assert.match(source, /chatTitle|chatLabel/, `${file} prints the name through chatTitle`)
   }
+  // A list's label is the bot's name, or else the same title.
+  assert.match(readFileSync(new URL('bot-names.js', import.meta.url), 'utf8'), /chatLabel = .*\?\? chatTitle\(/)
 })

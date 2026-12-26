@@ -296,10 +296,10 @@ test('a bot\'s card does not name the folder RMA keeps for it', () => {
       { ...chat, id: 'given', bot_id: 'digest', workspace: '/work/site' },
       { ...chat, id: 'plain', workspace: '/work/loose' },
     ],
-    projects: [{ id: 'site', name: 'Site', folders: ['/work/site'] }],
+    projects: [{ id: 'site', folders: ['/work/site'] }],
   })
   const label = (id) => cards.find((card) => card.chatId === id)?.projectLabel
   assert.equal(label('own'), null)
-  assert.equal(label('given'), 'Site')
+  assert.equal(label('given'), 'site')
   assert.equal(label('plain'), 'loose')
 })

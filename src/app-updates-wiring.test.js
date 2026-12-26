@@ -17,7 +17,7 @@ test('HarnessManagerModal exports AppsManager with update checking, per-app upda
   assert.match(manager, /export function AppsManager\(/)
   assert.match(manager, /updateHarness/)
   assert.match(manager, /checkAppUpdates/)
-  assert.match(manager, /data-stg=\{app \? `harness-\$\{app\.id\}` : undefined\}/)
+  assert.match(manager, /data-stg=\{`harness-\$\{app\?\.id \?\? '__acp__'\}`\}/)
   assert.match(manager, /Check for updates/)
 })
 

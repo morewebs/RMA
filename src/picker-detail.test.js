@@ -38,7 +38,8 @@ test('a model row shows its cost tier as a second line', () => {
   assert.match(css, /\.nc-item-detail \{[^}]*flex-basis: 100%/)
   // Both model pickers carry the two fields, so the New chat menu and a
   // chat's chip read the same row the same way.
-  for (const file of ['NewChat.jsx', 'ChatView.jsx']) {
+  assert.match(source('ChatView.jsx'), /ownModelRows\(/, 'a chat takes its rows from model-display.js')
+  for (const file of ['NewChat.jsx', 'model-display.js']) {
     const view = source(file)
     assert.match(view, /detail: m\.detail \?\? null/, `${file} carries the detail`)
     assert.match(view, /note: m\.note \?\? null/, `${file} carries the note`)
