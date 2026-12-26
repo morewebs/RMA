@@ -1,4 +1,4 @@
-import { formatCount, formatDuration } from '../../recap-summary.js'
+import { formatCount, formatDuration } from './recap-summary.js'
 
 export function createRecapClient(api) {
   return {

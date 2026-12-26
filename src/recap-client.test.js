@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DaemonApi } from './api/daemon.js'
-import { createRecapClient, recapReadout } from './features/recap/client.js'
+import { createRecapClient, recapReadout } from './recap-client.js'
 
 const prefs = { enabled: true, hide_projects: false, last_shown_week: '' }
 const history = { turns: [], decisions: [], prefs }

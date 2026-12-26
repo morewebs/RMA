@@ -9,7 +9,7 @@ import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import QuotaBar from './QuotaBar.jsx'
-import WeekReview from './features/recap/WeekReview.jsx'
+import WeekReview from './WeekReview.jsx'
 import { harnessName } from './harness-names.js'
 import {
   createdPerDay,

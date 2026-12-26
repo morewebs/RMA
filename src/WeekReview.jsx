@@ -1,9 +1,9 @@
 import { useEffect, useId, useReducer, useRef, useState } from 'react'
-import { useConsole } from '../../state/console.jsx'
-import { errorCopy } from '../../error-copy.js'
-import Toggle from '../../Toggle.jsx'
-import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
-import { createRecapClient, recapReadout } from './client.js'
+import { useConsole } from './state/console.jsx'
+import { errorCopy } from './error-copy.js'
+import Toggle from './Toggle.jsx'
+import { addDays, previousWeekStart, summarize, weekRangeLabel } from './recap-summary.js'
+import { createRecapClient, recapReadout } from './recap-client.js'
 import './recap.css'
 
 const EMPTY = { counts: [], details: [] }
