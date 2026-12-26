@@ -1727,7 +1727,30 @@ html[data-reduce-motion] .bt-seg-btn {
 .bt-brief textarea { font: 400 14px/1.5 var(--font-sans); min-height: 112px; }
 .bt-modal .dv-select { min-height: 40px; border: 0; }
 .bt-modal .dv-select:hover { background: var(--surface-selected); }
-.bt-face-picker { display: flex; flex-wrap: wrap; gap: 4px; }
+.bt-face-picker { display: grid; gap: 10px; }
+.bt-face-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.bt-face-colour {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.bt-face-colour::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--face-colour);
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+}
+.bt-face-colour:hover::before { outline-color: var(--surface-hover); }
+.bt-face-colour[aria-pressed='true']::before { outline-color: var(--face-colour); }
 .bt-face-choice {
   display: grid;
   place-items: center;

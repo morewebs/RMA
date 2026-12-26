@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BOT_FACES, botFace, faceAvatar, isFaceAvatar } from './bot-faces.js'
+import { BOT_FACES, FACE_COLOURS, botFace, faceAvatar, faceColour, isFaceAvatar } from './bot-faces.js'
 import { STARTER_TEMPLATES, createBotFromTemplate } from './bots.js'
 
 test('each saved face is recovered independently of the bot name, slug or template', () => {
@@ -28,4 +28,19 @@ test('legacy initials and unknown face codes resolve to a steady decorative face
   assert.equal(isFaceAvatar('@99'), false)
   assert.equal(botFace('release-review', 'RR'), botFace('release-review'))
   assert.equal(botFace('release-review', '@99'), botFace('release-review'))
+})
+
+test('a face can wear another colour, and its own colour keeps the short form', () => {
+  assert.equal(new Set(FACE_COLOURS.map(({ color }) => color)).size, FACE_COLOURS.length)
+  assert.equal(faceAvatar('01', '01'), '@01')
+  const stored = faceAvatar('01', '05')
+  assert.equal(stored, '@01:05')
+  assert.ok(isFaceAvatar(stored))
+  const face = botFace('any-bot', stored)
+  assert.equal(face.shape, BOT_FACES[0].shape)
+  assert.equal(face.color, FACE_COLOURS.find(({ id }) => id === '05').color)
+  assert.equal(faceColour(face), '05')
+  assert.equal(faceColour(BOT_FACES[2]), '03')
+  assert.equal(botFace('other-bot', stored), face, 'the same object each time')
+  assert.equal(isFaceAvatar('@01:99'), false)
 })

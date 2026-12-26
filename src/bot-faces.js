@@ -22,11 +22,36 @@ const TEMPLATE_FACES = {
   'stale-pr-nudger': '06',
 }
 
+// The colours a face can wear: each face's own, and two more.
+const COLOURS = [
+  ...FACES.map(({ id, color }, at) => ({ id, color, name: ['Amber', 'Teal', 'Red', 'Pink', 'Blue', 'Violet'][at] })),
+  { id: '07', name: 'Lime', color: '#8fc93a' },
+  { id: '08', name: 'Silver', color: '#b9c0cc' },
+]
+
 export const BOT_FACES = FACES
-export const faceAvatar = (id) => `@${id}`
+export const FACE_COLOURS = COLOURS
+/// A face as a bot keeps it: `@01` in its own colour, `@01:05` in another.
+export const faceAvatar = (id, colour = id) => (colour === id ? `@${id}` : `@${id}:${colour}`)
+
+const drawn = new Map()
+
+function pickedFace(avatar) {
+  const [, id, colour = id] = /^@(\d\d)(?::(\d\d))?$/.exec(avatar ?? '') ?? []
+  const face = FACES.find((each) => each.id === id)
+  const paint = COLOURS.find((each) => each.id === colour)
+  if (!face || !paint) return null
+  if (paint.id === face.id) return face
+  // One object per face, so a list that compares them does not see a change.
+  if (!drawn.has(avatar)) drawn.set(avatar, { ...face, color: paint.color, colour: paint.id })
+  return drawn.get(avatar)
+}
+
+/// The colour a face wears, as its id.
+export const faceColour = (face) => face.colour ?? face.id
 
 export function botFace(id = '', avatar) {
-  const chosen = FACES.find((face) => faceAvatar(face.id) === avatar)
+  const chosen = pickedFace(avatar)
   if (chosen) return chosen
   const template = TEMPLATE_FACES[id.replace(/-\d+$/, '')]
   if (template) return FACES.find((face) => face.id === template)
@@ -37,5 +62,5 @@ export function botFace(id = '', avatar) {
 }
 
 export function isFaceAvatar(avatar) {
-  return FACES.some((face) => faceAvatar(face.id) === avatar)
+  return pickedFace(avatar) !== null
 }

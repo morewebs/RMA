@@ -24,7 +24,8 @@ import {
 import BotFace from './BotFace.jsx'
 import BotSchedule from './BotSchedule.jsx'
 import { AUTO_SCHEDULE, hasCronInput } from './bot-schedule.js'
-import { BOT_FACES, botFace, faceAvatar, isFaceAvatar } from './bot-faces.js'
+import { botFace, isFaceAvatar } from './bot-faces.js'
+import BotFacePicker from './BotFacePicker.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -773,15 +774,7 @@ export default function BotEditorModal({
                 </label>
               </div>
               {facePickerOpen && (
-                <div className="bt-face-picker" role="group" aria-label="Bot face">
-                  {BOT_FACES.map((face) => (
-                    <button key={face.id} type="button" className="bt-face-choice"
-                      aria-label={face.name} title={face.name} aria-pressed={chosenFace.id === face.id}
-                      onClick={() => updateConfig({ avatar: faceAvatar(face.id) })}>
-                      <BotFace avatar={faceAvatar(face.id)} />
-                    </button>
-                  ))}
-                </div>
+                <BotFacePicker face={chosenFace} onPick={(avatar) => updateConfig({ avatar })} />
               )}
               <label className="bt-field bt-brief">
                 <span>{creating ? 'What should it do?' : 'Instructions (SOUL.md)'}</span>
