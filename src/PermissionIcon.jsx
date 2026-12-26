@@ -13,8 +13,11 @@ const ICONS = {
 /// "Manual" reads as how the App asks and not as one more model. An App's
 /// own mode that RMA has no name for gets none.
 export default function PermissionIcon({ mode }) {
-  const Icon = ICONS[mode] ?? ICONS[canonicalPermissionId(mode)]
-  return Icon ? <Icon className="nc-permission-icon" size={14} aria-hidden="true" /> : null
+  const shared = ICONS[mode] ? mode : canonicalPermissionId(mode)
+  const Icon = ICONS[shared]
+  // What lets the App do anything is coloured wherever it shows.
+  const full = shared === 'bypass_permissions' ? ' is-full' : ''
+  return Icon ? <Icon className={`nc-permission-icon${full}`} size={14} aria-hidden="true" /> : null
 }
 
 /// A permission picker row: translated rows carry their canonical mode,

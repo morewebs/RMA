@@ -111,3 +111,8 @@ export function rememberPermission(app, word, modes) {
 
 /** What something new starts with on this App: see carryPermission. */
 export const startingPermission = (app) => carryPermission(loadPermission(), app)
+
+/** The word shown for `from`, as `to` has it, when the person goes to another App. Remembers nothing. */
+export function movedPermission(word, from, to, memory = loadPermission()) {
+  return carryPermission(word ? permissionAfter(memory, { app: from?.id, word, modes: from?.permission_modes }) : memory, to)
+}

@@ -144,6 +144,8 @@ button.nc-meta:not(:disabled) {
 }
 
 .nc-permission-icon { flex: none; }
+.nc-permission-icon.is-full,
+.nc-picker-value:has(> .nc-permission-icon.is-full) { color: var(--attention); }
 .nc-meta .nc-picker-caret {
   flex: none;
   color: currentColor;
@@ -507,7 +509,7 @@ html[data-reduce-motion] .ca-remove {
 }
 
 /* Narrow composers keep one steady toolbar. The App and the model stay on it,
-   each opening its own list; effort and permission live behind Chat options.
+   each opening its own list; the effort lives behind Chat options.
    A long model name shortens, so it cannot push Send onto another row. */
 :is(.cv-foot, .nc-foot).is-compact-composer {
   display: flex;
@@ -551,5 +553,8 @@ html[data-reduce-motion] .ca-remove {
 }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
 .nc-foot.is-compact-composer > .nc-send-group { gap: 5px; }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group > .nc-meta { display: none; }
+.cv-foot.is-compact-composer > .nc-send-group > .nc-meta { display: none; }
+/* The permission stays in sight, as its mark where there is no room for its name. */
+.nc-foot.is-compact-composer > .nc-send-group > .nc-meta { height: 28px; padding: 0 6px; }
+.nc-foot.is-compact-composer > .nc-send-group > .nc-meta .nc-permission-icon ~ .nc-control-label { display: none; }
 .split-area.is-split .nc-box > textarea { min-height: 48px; }

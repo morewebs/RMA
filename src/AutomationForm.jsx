@@ -9,8 +9,9 @@ import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
+import { movedPermission, rememberPermission, startingPermission } from './last-permission.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { permissionPickerIcon } from './PermissionIcon.jsx'
+import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
@@ -114,8 +115,10 @@ export default function AutomationForm({ rule, onClose }) {
   // chat the rule fires. Unset means the model's own default holds.
   const [effort, setEffort] = useState(rule?.effort ?? null)
   // The rule's permission word - the harness's own vocabulary, carried to
-  // the chat the rule fires. Unset means the harness's default holds.
-  const [permission, setPermission] = useState(rule?.permission_mode ?? null)
+  // the chat the rule fires. Unset means the harness's default holds. A new
+  // rule starts with the permission the person chose last.
+  const [permission, setPermission] = useState(() => rule?.permission_mode
+    ?? (rule?.id ? null : startingPermission(available.find((h) => h.id === harness))))
   // A saved rule keeps the machine it names, online or not: preselecting the
   // first online one here used to move the rule as a side effect of any edit.
   // A new rule or a draft still starts on the first machine that can run it.
@@ -180,7 +183,8 @@ export default function AutomationForm({ rule, onClose }) {
         { models: null, permissionModes: next?.permission_modes ?? [] },
       )
       setModel(kept.model)
-      setPermission(kept.permission)
+      setPermission(permission || !rule?.id
+        ? movedPermission(permission, available.find((h) => h.id === harnessAtOpen.current), next) : null)
       pendingCarry.current = dropped.includes('model') ? model : null
       harnessAtOpen.current = harness
       accountAtOpen.current = accountId
@@ -273,9 +277,7 @@ export default function AutomationForm({ rule, onClose }) {
   const permissionItems = permissionModeItems(currentHarness?.permission_modes)
   const defaultPermission = resolvePermissionWord(currentHarness?.permission_modes, currentHarness?.default_permission)
   const resolvedPermission = resolvePermissionWord(currentHarness?.permission_modes, permission)
-  const permissionName = permission
-    ? permissionModeLabel(currentHarness?.permission_modes, permission)
-    : 'App default'
+  const permissionName = permissionModeLabel(currentHarness?.permission_modes, permission, currentHarness?.default_permission)
   const effortName = chosenEffort(effort, efforts) ?? 'Model default'
   // A saved interval outside the form's choices still shows itself.
   const cadenceOptions = cadence === null || CADENCES.some((option) => option.id === cadence)
@@ -821,7 +823,7 @@ export default function AutomationForm({ rule, onClose }) {
                   aria-expanded={picker?.kind === 'permission'}
                   aria-describedby="af-unattended"
                 >
-                  <span>{permissionName}</span>
+                  <span className="nc-picker-value"><PermissionIcon mode={permission ?? defaultPermission} />{permissionName}</span>
                   <CaretDown size={12} aria-hidden="true" />
                 </button>
               )}
@@ -830,11 +832,12 @@ export default function AutomationForm({ rule, onClose }) {
                   label="Permission"
                   wide
                   hideSearch
-                  items={[{ id: '', name: 'App default' }, ...permissionItems]}
+                  items={permissionItems}
                   groups={null}
-                  selectedId={resolvedPermission ?? ''}
+                  selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={(id) => {
-                    setPermission(id || null)
+                    rememberPermission(currentHarness.id, id, currentHarness.permission_modes)
+                    setPermission(id)
                     setPicker(null)
                   }}
                   onClose={() => setPicker(null)}
