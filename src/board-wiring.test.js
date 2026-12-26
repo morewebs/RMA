@@ -20,7 +20,10 @@ test('board is registered in STATIC_VIEWS and mounted by App.jsx', () => {
   assert.match(app, /view === 'board' \? \(\s*<BoardView/)
   assert.match(app, /onOpenChat=\{openSession\}/)
   assert.match(app, /onStartTask=\{startBoardTask\}/)
-  assert.match(app, /carryAppDraft\(composerDrafts\.read\(destination\), seed\.prompt\)/)
+  for (const shell of [app, source('web/WebShell.jsx')]) {
+    assert.match(shell, /boardDrafts\.start\(destination, card\.id, seed\.prompt\)/)
+    assert.match(shell, /if \(isChatView\(id\)\) boardDrafts\.opened\(scopedComposerKey\('new', scope\), id\)/)
+  }
 })
 
 test('Board is available through workspace navigation', () => {

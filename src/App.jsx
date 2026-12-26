@@ -17,6 +17,7 @@ import { usePluginUpdateChecks } from './PluginUpdates.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
+import { boardDrafts } from './board-draft.js'
 import BotsView from './BotsView.jsx'
 import { BOTS_VIEW, botRoute, botsView, isBotsView, parseBotsView, routeHistory, sessionsById } from './bot-chats.js'
 import { useBotNames } from './use-bot-desk.js'
@@ -1173,7 +1174,7 @@ function Shell() {
     })
     if (seed.prompt) {
       const destination = scopedComposerKey('new', scope)
-      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), seed.prompt))
+      boardDrafts.start(destination, card.id, seed.prompt)
     }
     if (seed.harness || seed.projectId || seed.workspace || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
@@ -1192,6 +1193,11 @@ function Shell() {
     focusPrimary()
     navigate('new')
     closeSidebarOverlay()
+  }
+  // New chat opened something. A chat started from a board card is that card's.
+  const openStarted = (scope, id, open) => {
+    if (isChatView(id)) boardDrafts.opened(scopedComposerKey('new', scope), id)
+    open(id)
   }
   // Seed a new chat draft from IssuesView or a feature without losing unsaved text.
   const launchPromptInNewChat = (
@@ -1706,7 +1712,7 @@ function Shell() {
           ) : (
             <NewChat
               onUsageAccount={setDraftUsage}
-              onOpen={openSession}
+              onOpen={(id) => openStarted(null, id, openSession)}
               mode={mode}
               defaultTarget={isMobile ? activeMobileMachine : null}
               addProjectOpen={addProjectOpen}
@@ -1784,7 +1790,7 @@ function Shell() {
       return (
         <NewChat
           onUsageAccount={setDraftUsage}
-          onOpen={id => openPaneResult(leaf.id, id, mode)}
+          onOpen={id => openStarted(scope, id, (chat) => openPaneResult(leaf.id, chat, mode))}
           mode={mode}
           focused={leaf.id === layout.focus}
           composerScope={scope}

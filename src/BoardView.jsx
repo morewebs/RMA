@@ -1,9 +1,8 @@
 // Kanban task board view: Pending | In progress | Review | Settled.
 //
-// Live chats land in the column that matches their real status (running,
-// waiting on approval/question, unread reply, or archived) unless moved by
-// hand. Pending backlog cards hold saved prompts with an optional project and
-// App so a task can wait here until the person clicks Start chat.
+// A saved task waits in Pending until its chat starts. From then on its card
+// follows that chat (board.js), and opens it. Chats at work without a task
+// have a card of their own.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { rowPositions, settleRows } from './surface-motion.js'
@@ -13,6 +12,7 @@ import {
   ArrowCounterClockwise,
   ArrowsLeftRight,
   CaretDown,
+  Check,
   Cloud,
   FolderSimple,
   MagnifyingGlass,
@@ -29,6 +29,7 @@ import {
   BOARD_STAGES,
   NO_PROJECT_FILTER,
   addBacklogCard,
+  BOARD_STORAGE_KEY,
   boardActivity,
   buildBoardCards,
   clearChatStageOverride,
@@ -36,10 +37,10 @@ import {
   decodeBoardDrag,
   encodeBoardDrag,
   filterBoardCards,
+  followChats,
   groupCardsByStage,
   loadBoardState,
   moveBacklogCard,
-  pruneBoardOverrides,
   removeBacklogCard,
   saveBoardState,
   setChatStageOverride,
@@ -47,6 +48,7 @@ import {
   stageMoveFromKey,
   updateBacklogCard,
 } from './board.js'
+import { onBoardLinked } from './board-draft.js'
 import { pickable } from './harness-manager.js'
 import { appTag, harnessLabel } from './harness-names.js'
 import { usePhoneLayout } from './phone-layout.js'
@@ -73,8 +75,9 @@ const EMPTY_DRAFT = {
 }
 
 function cardStatusLabel(card) {
-  if (card.kind === 'backlog') return 'Saved task'
-  if (card.archived) return 'Archived'
+  if (card.gone) return 'Chat deleted'
+  if (card.archived) return card.kind === 'backlog' ? 'Chat archived' : 'Archived'
+  if (!card.live) return card.chatId ? 'Starting' : 'Saved task'
   if (card.offline) return 'Offline'
   if (card.waiting) {
     if (card.attention?.kind === 'approval') return 'Needs approval'
@@ -88,7 +91,8 @@ function cardStatusLabel(card) {
 }
 
 function cardStatusTone(card) {
-  if (card.kind === 'backlog') return null
+  if (card.gone) return 'muted'
+  if (!card.live) return card.chatId ? 'running' : null
   return boardActivity(card) ?? (card.archived || card.offline || card.status === 'stopped' ? 'muted' : null)
 }
 
@@ -187,12 +191,21 @@ export default function BoardView({
     setStorageWarning(!saved)
   }, [])
 
-  // Drop stale stage overrides once the session list has answered.
+  // A card linked from New chat, or a board changed in another window.
   useEffect(() => {
-    if (!sessionsAnswered) return
-    const liveIds = new Set((sessions ?? []).map((s) => s.id))
-    persist((current) => pruneBoardOverrides(current, liveIds))
-  }, [sessions, sessionsAnswered, persist])
+    const read = () => {
+      const next = loadBoardState()
+      boardStateRef.current = next
+      setBoardState(next)
+    }
+    const stop = onBoardLinked(read)
+    const onStorage = (event) => { if (event.key === BOARD_STORAGE_KEY) read() }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      stop()
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
 
   const allHarnesses = capabilities?.harnesses ?? []
   const availableApps = useMemo(() => allHarnesses.filter(pickable), [allHarnesses])
@@ -218,6 +231,12 @@ export default function BoardView({
       }),
     [sessions, chats, archived, seen, projects, devices, allHarnesses, thisDevice, mode, boardState, renamedTitles],
   )
+
+  // Remember what this poll settled: ended moves, each task's last stage, and
+  // the chats the board has shown.
+  useEffect(() => {
+    if (sessionsAnswered) persist((current) => current === boardState ? followChats(current, sessions, cards) : current)
+  }, [sessions, sessionsAnswered, cards, boardState, persist])
 
   const scoped = useMemo(
     () => filterBoardCards(cards, { projectId: projectFilter, query }),
@@ -256,8 +275,8 @@ export default function BoardView({
       id: card.id,
       title: card.title,
       prompt: card.prompt ?? '',
-      projectId: card.projectId ?? null,
-      harness: card.harness ?? null,
+      projectId: card.live ? card.saved.projectId ?? null : card.projectId ?? null,
+      harness: card.saved.harness ?? null,
       stage: card.stage,
     })
     requestAnimationFrame(() => titleInputRef.current?.focus())
@@ -303,10 +322,10 @@ export default function BoardView({
     (card, targetStage, focus = false) => {
       if (!card || !targetStage || card.stage === targetStage) return
       const focusKey = focus ? `${card.kind}:${card.id}` : null
-      if (card.kind === 'backlog') {
-        persist((current) => moveBacklogCard(current, card.id, targetStage), focusKey)
+      if (card.live) {
+        persist((current) => setChatStageOverride(current, card.chatId, targetStage, card.derivedStage, card.sentAt), focusKey)
       } else {
-        persist((current) => setChatStageOverride(current, card.id, targetStage, card.derivedStage), focusKey)
+        persist((current) => moveBacklogCard(current, card.id, targetStage), focusKey)
       }
     },
     [persist],
@@ -397,7 +416,7 @@ export default function BoardView({
     closeMoveMenu()
     if (!menuCard) return
     if (stage === 'automatic') {
-      persist((current) => clearChatStageOverride(current, menuCard.id), `chat:${menuCard.id}`)
+      persist((current) => clearChatStageOverride(current, menuCard.chatId), `${menuCard.kind}:${menuCard.id}`)
     } else {
       moveCard(menuCard, stage, true)
     }
@@ -654,7 +673,10 @@ export default function BoardView({
                         const isMoveMenu = menuCard?.kind === card.kind && menuCard?.id === card.id
                         const tone = cardStatusTone(card)
                         const timeText = formatActivity(card.updatedAt)
-                        const isExpanded = card.kind === 'backlog' && expandedId === card.id
+                        // A task whose chat can be opened is a way into it.
+                        const opens = Boolean(card.chatId)
+                        const isExpanded = !opens && expandedId === card.id
+                        const settles = card.live && card.stage === 'review' && !card.waiting
                         const armed = card.kind === 'backlog' && rowIsArmed(armedDelete, card.id)
                         const isBeingDragged = dragging?.kind === card.kind && dragging?.id === card.id
 
@@ -687,10 +709,10 @@ export default function BoardView({
                                 type="button"
                                 className="bd-card-main"
                                 ref={card.kind === 'backlog' && card.id === searchTarget?.record ? searchedCard : undefined}
-                                aria-expanded={card.kind === 'backlog' && card.prompt ? isExpanded : undefined}
+                                aria-expanded={!opens && card.prompt ? isExpanded : undefined}
                                 onClick={() => {
-                                  if (card.kind === 'chat') {
-                                    onOpenChat(card.id)
+                                  if (opens) {
+                                    onOpenChat(card.chatId)
                                   } else {
                                     setExpandedId((current) => (current === card.id ? null : card.id))
                                   }
@@ -708,7 +730,7 @@ export default function BoardView({
                                   )}
                                 </div>
 
-                                {card.kind === 'backlog' && card.prompt && (
+                                {!opens && card.prompt && (
                                   <p className={`bd-card-prompt pv${isExpanded ? ' is-expanded' : ''}`}>
                                     {card.prompt}
                                   </p>
@@ -743,17 +765,30 @@ export default function BoardView({
                               </button>
                             </div>
 
-                            {card.kind === 'backlog' && (
+                            {(card.kind === 'backlog' || settles) && (
                               <div className="bd-card-actions">
-                                  <button
-                                    type="button"
-                                    className="bd-mini-btn bd-mini-btn--start"
-                                    onClick={() => onStartTask(card)}
-                                    title="Open New chat with this task's prompt and folder pre-filled"
-                                  >
-                                    <Play size={14} weight="fill" aria-hidden="true" />
-                                    Start chat
-                                  </button>
+                                  {settles ? (
+                                    <button
+                                      type="button"
+                                      className="bd-mini-btn bd-mini-btn--start"
+                                      aria-label={`Settle ${card.title}`}
+                                      onClick={() => moveCard(card, 'settled', true)}
+                                    >
+                                      <Check size={14} weight="bold" aria-hidden="true" />
+                                      Settle
+                                    </button>
+                                  ) : (!opens || card.archived) && (
+                                    <button
+                                      type="button"
+                                      className="bd-mini-btn bd-mini-btn--start"
+                                      onClick={() => onStartTask(card)}
+                                      title="Open New chat with this task's prompt and folder pre-filled"
+                                    >
+                                      <Play size={14} weight="fill" aria-hidden="true" />
+                                      {card.gone || card.archived ? 'Start another chat' : 'Start chat'}
+                                    </button>
+                                  )}
+                                  {card.kind === 'backlog' && <>
                                   <button
                                     type="button"
                                     className="bd-icon-btn"
@@ -799,6 +834,7 @@ export default function BoardView({
                                       <TrashSimple size={12} />
                                     </button>
                                   )}
+                                  </>}
                               </div>
                             )}
                           </article>

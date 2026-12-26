@@ -15,6 +15,7 @@ import { usePluginUpdateChecks } from '../PluginUpdates.jsx'
 import AutomationsView from '../AutomationsView.jsx'
 import BoardView from '../BoardView.jsx'
 import { boardStartSeed } from '../board.js'
+import { boardDrafts } from '../board-draft.js'
 import BotsView from '../BotsView.jsx'
 import SkillsView from '../SkillsView.jsx'
 import SkillsPluginsPage from '../SkillsPluginsPage.jsx'
@@ -820,7 +821,7 @@ function Shell({
     })
     if (seed.prompt) {
       const destination = scopedComposerKey('new', scope)
-      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), seed.prompt))
+      boardDrafts.start(destination, card.id, seed.prompt)
     }
     setPresetProject(null)
     setSetupSeed(
@@ -1207,7 +1208,11 @@ function Shell({
           onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
           presetProject={!presetProject?.leafId || presetProject.leafId === leaf.id ? presetProject : undefined}
           setupSeed={!setupSeed?.leafId || setupSeed.leafId === leaf.id ? setupSeed : undefined}
-          onOpen={(id) => (singlePane ? openSession(id) : openPaneResult(leaf.id, id))}
+          onOpen={(id) => {
+            if (isChatView(id)) boardDrafts.opened(scopedComposerKey('new', scope), id)
+            if (singlePane) openSession(id)
+            else openPaneResult(leaf.id, id)
+          }}
           onOpenPlugins={paired ? null : () => goView('plugins')}
           topRight={null}
         />

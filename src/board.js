@@ -1,11 +1,13 @@
 // Kanban task board rules: Pending | In progress | Review | Settled.
 //
-// Live chats derive a default stage directly from real daemon/console state
-// (archived -> settled, waiting for approval/question or failed or unread ->
-// review, active/running -> in_progress). Explicit per-chat stage overrides
-// and user-authored Pending backlog cards live in localStorage on this
-// computer under one versioned key with safe JSON repair. Pure helpers only;
-// every rule runs without a DOM.
+// One card is one piece of work. A saved task starts in Pending; the chat
+// started from it is linked to it, and from then on the card stands where its
+// chat does: In progress while the App works, Review when it stops, until the
+// person settles it or sends more. A chat without a card is on the board while
+// it works or waits to be read, and stays once the board has shown it. Cards,
+// links and moves by hand live in localStorage on this computer under one
+// versioned key with safe JSON repair. Pure helpers only; every rule runs
+// without a DOM.
 
 import { deviceName, sessionsForMode } from './cloud.js'
 import { attentionForSession } from './needs-you.js'
@@ -102,8 +104,14 @@ export function stageMoveFromKey(key, stage, { altKey = false, ctrlKey = false, 
 
 /** Empty board persistence state. */
 export function emptyBoardState() {
-  return { version: 1, overrides: {}, backlog: [] }
+  return { version: 1, overrides: {}, moves: {}, shown: [], backlog: [] }
 }
+
+// How many chats the board remembers having shown.
+const SHOWN_CAP = 300
+// How long a chat just started may be missing from the list before the card
+// says it is gone.
+const LINK_GRACE = 60_000
 
 function normalizeBacklogCard(raw, fallbackNow = 0) {
   if (!raw || typeof raw !== 'object') return null
@@ -116,6 +124,8 @@ function normalizeBacklogCard(raw, fallbackNow = 0) {
   const stage = isValidStage(raw.stage) ? raw.stage : 'pending'
   const createdAt = cleanStamp(raw.createdAt, fallbackNow)
   const updatedAt = cleanStamp(raw.updatedAt, createdAt)
+  const chatId = cleanOptionalString(raw.chatId)
+  const pastChats = Array.isArray(raw.pastChats) ? raw.pastChats.filter((chat) => cleanOptionalString(chat)) : []
   return {
     id,
     title,
@@ -126,6 +136,9 @@ function normalizeBacklogCard(raw, fallbackNow = 0) {
     harness: cleanOptionalString(raw.harness),
     createdAt,
     updatedAt,
+    // The chat doing this work, the machine it runs on and the chats before it.
+    ...(chatId ? { chatId, chatMachine: cleanOptionalString(raw.chatMachine), linkedAt: cleanStamp(raw.linkedAt, 0) } : {}),
+    ...(pastChats.length ? { pastChats } : {}),
   }
 }
 
@@ -138,6 +151,14 @@ export function normalizeBoardState(raw) {
       if (chatId && isValidStage(stage)) overrides[chatId] = stage
     }
   }
+  // When the person had last sent to a chat they moved by hand.
+  const moves = {}
+  for (const id of Object.keys(overrides)) {
+    const stamp = cleanStamp(raw.moves?.[id], null)
+    if (stamp != null) moves[id] = stamp
+  }
+  const shown = Array.isArray(raw.shown)
+    ? [...new Set(raw.shown.filter((id) => cleanOptionalString(id)))].slice(-SHOWN_CAP) : []
   const seenIds = new Set()
   const backlog = []
   if (Array.isArray(raw.backlog)) {
@@ -148,7 +169,7 @@ export function normalizeBoardState(raw) {
       backlog.push(clean)
     }
   }
-  return { version: 1, overrides, backlog }
+  return { version: 1, overrides, moves, shown, backlog }
 }
 
 /** Read board overrides and backlog cards from localStorage with safe JSON fallback. */
@@ -175,46 +196,48 @@ export function saveBoardState(state, storage = defaultStorage()) {
 }
 
 /**
- * Derive a live chat's default Kanban stage from its real state:
+ * Derive a chat's Kanban stage from its real state:
  * - archived -> `settled`
  * - pending decision or waiting status (while online) -> `review`
  * - starting / working (`running`) -> `in_progress`
- * - failed turn -> `review`
- * - completed with unread activity -> `review`
- * - otherwise active unarchived chat -> `in_progress`
+ * - failed turn, or a reply nobody has read -> `review`
+ * - at rest -> `review` when it is on the board (`onBoard`: its task is, or
+ *   the board has shown it), else null: a chat nobody put here is not work
  */
-export function deriveChatStage(row, { archived = false, unread = false, waiting } = {}) {
+export function deriveChatStage(row, { archived = false, unread = false, waiting, onBoard = false } = {}) {
   if (archived || row?.archived === true) return 'settled'
   const status = canonical(row?.liveStatus ?? row?.polledStatus ?? row?.status)
   if (!row?.offline && (waiting ?? (row?.pendingDecision === true || isWaiting(status)))) return 'review'
   if (isBusy(status)) return 'in_progress'
   if (status === 'failed') return 'review'
-  if (unread) return 'review'
-  return 'in_progress'
+  if (unread || onBoard) return 'review'
+  return null
 }
 
-/** Resolve a chat's displayed stage, honoring any valid explicit user override. */
-export function resolveChatStage(row, state, opts = {}) {
-  const override = row?.id ? state?.overrides?.[row.id] : null
-  if (isValidStage(override)) return override
-  return deriveChatStage(row, opts)
+/** The stage the person moved a chat to, which holds until they send to it again. */
+export function heldStage(state, chatId, sentAt = 0) {
+  const stage = state?.overrides?.[chatId]
+  if (!isValidStage(stage)) return null
+  const moved = state.moves?.[chatId]
+  return moved != null && sentAt > moved ? null : stage
 }
 
 /**
  * Set or clear a chat's explicit stage override. Moving a chat back to its
  * derived stage deletes the override so future status changes flow naturally.
  */
-export function setChatStageOverride(state, chatId, stage, derivedStage = null) {
+export function setChatStageOverride(state, chatId, stage, derivedStage = null, sentAt = 0) {
   const base = state ?? emptyBoardState()
   if (!chatId) return base
   if (stage === null || stage === undefined || (derivedStage && stage === derivedStage)) {
     return clearChatStageOverride(base, chatId)
   }
   if (!isValidStage(stage)) return base
-  if (base.overrides?.[chatId] === stage) return base
+  if (base.overrides?.[chatId] === stage && base.moves?.[chatId] === sentAt) return base
   return {
     ...base,
     overrides: { ...base.overrides, [chatId]: stage },
+    moves: { ...base.moves, [chatId]: sentAt },
   }
 }
 
@@ -224,22 +247,47 @@ export function clearChatStageOverride(state, chatId) {
   if (!chatId || !Object.prototype.hasOwnProperty.call(base.overrides ?? {}, chatId)) return base
   const overrides = { ...base.overrides }
   delete overrides[chatId]
-  return { ...base, overrides }
+  const moves = { ...base.moves }
+  delete moves[chatId]
+  return { ...base, overrides, moves }
 }
 
-/** Drop overrides referencing chats that no longer exist in `liveSessionIds`. */
-export function pruneBoardOverrides(state, liveSessionIds) {
+/**
+ * What the board learns from a poll: a move by hand ends when the person sends
+ * more, a linked card keeps the last stage of its chat, and a chat the board
+ * shows stays on it. An empty list is no proof that every chat is gone.
+ * Returns the same state when nothing is new.
+ */
+export function followChats(state, sessions, cards) {
   const base = state ?? emptyBoardState()
-  const entries = Object.entries(base.overrides ?? {})
-  if (!entries.length) return base
-  const live = liveSessionIds instanceof Set ? liveSessionIds : new Set(liveSessionIds ?? [])
-  let changed = false
+  if (!sessions?.length) return base
+  const byId = new Map(sessions.map((session) => [session.id, session]))
   const overrides = {}
-  for (const [id, stage] of entries) {
-    if (live.has(id)) overrides[id] = stage
-    else changed = true
+  const moves = {}
+  for (const [id, stage] of Object.entries(base.overrides ?? {})) {
+    if (!byId.has(id)) continue
+    const sentAt = byId.get(id).last_prompt_at ?? 0
+    if (!heldStage(base, id, sentAt)) continue
+    overrides[id] = stage
+    moves[id] = base.moves?.[id] ?? sentAt
   }
-  return changed ? { ...base, overrides } : base
+  const shown = new Set((base.shown ?? []).filter((id) => byId.has(id)))
+  const stages = new Map()
+  for (const card of cards ?? []) {
+    if (card.kind === 'backlog') stages.set(card.id, card)
+    else if (!card.archived && !byId.get(card.id)?.parent) shown.add(card.id)
+  }
+  const backlog = (base.backlog ?? []).map((item) => {
+    const card = stages.get(item.id)
+    if (!card?.live) return item
+    const chatMachine = byId.get(item.chatId)?.executor ?? null
+    return card.stage === item.stage && chatMachine === (item.chatMachine ?? null) ? item
+      : { ...item, stage: card.stage, chatMachine }
+  })
+  const next = { ...base, overrides, moves, shown: [...shown].slice(-SHOWN_CAP), backlog }
+  const same = JSON.stringify([next.overrides, next.moves, next.shown, next.backlog])
+    === JSON.stringify([base.overrides ?? {}, base.moves ?? {}, base.shown ?? [], base.backlog ?? []])
+  return same ? base : next
 }
 
 /** Create a new backlog card (defaults to `pending`). Blank title + prompt is ignored. */
@@ -287,6 +335,19 @@ export function updateBacklogCard(state, cardId, patch, { now = Date.now() } = {
   return { ...base, backlog }
 }
 
+/**
+ * The chat started from a card is its work from now on. The one before it
+ * stays with the card, so it does not come back as a card of its own.
+ */
+export function linkBacklogChat(state, cardId, chatId, { now = Date.now() } = {}) {
+  const card = (state?.backlog ?? []).find((entry) => entry.id === cardId)
+  if (!card || !chatId || card.chatId === chatId) return state ?? emptyBoardState()
+  return updateBacklogCard(state, cardId, {
+    chatId, chatMachine: null, linkedAt: now, stage: 'in_progress',
+    pastChats: card.chatId ? [...(card.pastChats ?? []), card.chatId] : card.pastChats,
+  }, { now })
+}
+
 /** Move a backlog card to another board stage. */
 export function moveBacklogCard(state, cardId, stage, { now = Date.now() } = {}) {
   if (!isValidStage(stage)) return state ?? emptyBoardState()
@@ -322,8 +383,8 @@ export function decodeBoardDrag(raw) {
 }
 
 /**
- * Build unified card view models from live sessions (including archived chats
- * so Settled reflects them) and saved backlog cards.
+ * Build the cards: one per saved task, standing where its chat does, and one
+ * per chat that is on the board without a task.
  */
 export function buildBoardCards({
   sessions = [],
@@ -337,14 +398,18 @@ export function buildBoardCards({
   mode = 'local',
   state = emptyBoardState(),
   renamedTitles = {},
+  now = Date.now(),
 } = {}) {
   const folders = projectIndex(projects)
   const projectsById = new Map((projects ?? []).map((project) => [project.id, project]))
   const archivedSet = archived instanceof Set ? archived : new Set(archived ?? [])
-  const overrides = state?.overrides ?? {}
+  const backlog = state?.backlog ?? []
+  const linked = new Set(backlog.map((item) => item.chatId).filter(Boolean))
+  const past = new Set(backlog.flatMap((item) => item.pastChats ?? []))
+  const shown = new Set(state?.shown ?? [])
   const cards = []
 
-  for (const session of sessionsForMode(sessions, mode, thisDevice)) {
+  const chatFacts = (session) => {
     const isArchived = archivedSet.has(session.id)
     const elsewhere = Boolean(session.executor && session.executor !== thisDevice)
     const device = elsewhere ? (devices ?? []).find((d) => d.id === session.executor) : null
@@ -357,30 +422,26 @@ export function buildBoardCards({
     const unread = !isArchived && isUnread(seen, { id: session.id, liveStatus, polledStatus, status, updatedAt })
     const attention = !isArchived && !offline ? attentionForSession(session, record) : null
     const waiting = Boolean(attention)
+    const sentAt = session.last_prompt_at ?? 0
+    const override = heldStage(state, session.id, sentAt)
     const derivedStage = deriveChatStage(
       { liveStatus, polledStatus, status, offline },
-      { archived: isArchived, unread, waiting },
+      { archived: isArchived, unread, waiting, onBoard: linked.has(session.id) || shown.has(session.id) || Boolean(override) },
     )
-    const override = isValidStage(overrides[session.id]) ? overrides[session.id] : null
-    const stage = override ?? derivedStage
+    const current = liveStatus ?? polledStatus ?? status
     const workspace = record?.workspace ?? session.workspace ?? null
-    const project = workspace ? folders.get(projectWorkspace({ workspace })) ?? null : null
-    const failed = !isArchived && !offline && canonical(liveStatus ?? polledStatus ?? status) === 'failed'
-    const busy = !isArchived && !offline && !waiting && isBusy(liveStatus ?? polledStatus ?? status)
-
-    cards.push({
-      kind: 'chat',
-      id: session.id,
-      title: shownTitle(renamedTitles?.[session.id], chatLabel(session, record)),
-      prompt: '',
-      stage,
+    return {
+      live: true,
+      chatId: session.id,
+      sentAt,
+      stage: override ?? derivedStage,
       derivedStage,
       overridden: Boolean(override),
       status,
-      busy,
+      busy: !isArchived && !offline && !waiting && isBusy(current),
       waiting,
       attention,
-      failed,
+      failed: !isArchived && !offline && canonical(current) === 'failed',
       unread,
       archived: isArchived,
       offline,
@@ -389,23 +450,58 @@ export function buildBoardCards({
       harness: session.harness ?? null,
       appLabel: session.harness ? harnessLabel(session.harness, harnesses) : null,
       workspace,
-      projectId: project?.id ?? null,
-      projectLabel: project ? projectName(project) : workspace ? workspaceName(workspace) : null,
+      project: workspace ? folders.get(projectWorkspace({ workspace })) ?? null : null,
       updatedAt,
-    })
+      title: shownTitle(renamedTitles?.[session.id], chatLabel(session, record)),
+    }
+  }
+  const add = ({ project, ...card }) => cards.push({
+    ...card,
+    projectId: project?.id ?? null,
+    projectLabel: project ? projectName(project) : card.workspace ? workspaceName(card.workspace) : null,
+  })
+
+  const here = new Map()
+  for (const session of sessionsForMode(sessions, mode, thisDevice)) {
+    here.set(session.id, session)
+    if (linked.has(session.id)) continue
+    const facts = chatFacts(session)
+    // A task's earlier chat is part of its card, unless it is at work again.
+    if (past.has(session.id) && !facts.busy && !facts.waiting) continue
+    if (facts.stage) add({ kind: 'chat', id: session.id, prompt: '', ...facts })
   }
 
-  for (const item of state?.backlog ?? []) {
+  const everywhere = new Set((sessions ?? []).map((session) => session.id))
+  for (const item of backlog) {
     const project =
       (item.projectId ? projectsById.get(item.projectId) ?? null : null) ??
       (item.workspace ? folders.get(projectWorkspace({ workspace: item.workspace })) ?? null : null)
-    const workspace = item.workspace ?? project?.folders?.[0] ?? null
-    cards.push({
+    const own = {
       kind: 'backlog',
       id: item.id,
       title: item.title,
       prompt: item.prompt,
-      stage: item.stage,
+      createdAt: item.createdAt,
+      // What the task was saved with, for its form and for another chat.
+      saved: { projectId: item.projectId, workspace: item.workspace, harness: item.harness },
+    }
+    const session = item.chatId ? here.get(item.chatId) : null
+    if (session) {
+      const facts = chatFacts(session)
+      add({ ...facts, ...own, project: facts.project ?? project })
+      continue
+    }
+    // The chat belongs to the other of Local and Cloud, and so does its card.
+    const away = item.chatId && (everywhere.has(item.chatId) || (item.chatMachine && item.chatMachine !== thisDevice && mode === 'local'))
+    if (away) continue
+    const starting = Boolean(item.chatId && (chats?.[item.chatId] || now - (item.linkedAt ?? 0) < LINK_GRACE))
+    const gone = Boolean(item.chatId && !starting)
+    add({
+      ...own,
+      live: false,
+      gone,
+      ...(starting ? { chatId: item.chatId } : {}),
+      stage: gone && item.stage === 'in_progress' ? 'review' : item.stage,
       derivedStage: 'pending',
       overridden: false,
       status: 'pending',
@@ -419,10 +515,8 @@ export function buildBoardCards({
       device: null,
       harness: item.harness,
       appLabel: item.harness ? harnessLabel(item.harness, harnesses) : null,
-      workspace,
-      projectId: project?.id ?? null,
-      projectLabel: project ? projectName(project) : workspace ? workspaceName(workspace) : null,
-      createdAt: item.createdAt,
+      workspace: item.workspace ?? project?.folders?.[0] ?? null,
+      project,
       updatedAt: item.updatedAt,
     })
   }
@@ -449,7 +543,7 @@ export function filterBoardCards(cards, { projectId = null, query = '', activity
 // Stage is where the person organized the card. Activity is what its chat
 // is doing now. A stage override must never hide a request in this filter.
 export function boardActivity(card) {
-  if (card?.kind !== 'chat' || card.archived || card.offline) return null
+  if (!card?.live || card.archived || card.offline) return null
   if (card.waiting || card.failed) return 'attention'
   if (card.busy) return 'running'
   if (card.unread) return 'unread'
@@ -468,7 +562,7 @@ export function countBoardActivity(cards) {
 const byRecency = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
 
 function compareReview(a, b) {
-  const rank = (card) => card.unread ? 0 : card.kind === 'chat' ? 1 : 2
+  const rank = (card) => card.unread ? 0 : card.live ? 1 : 2
   return rank(a) - rank(b) || byRecency(a, b)
 }
 
