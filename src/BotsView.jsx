@@ -79,7 +79,7 @@ export default function BotsView({
   searchTarget = null, onShown = null, onOpenView = null,
 }) {
   const consoleState = useConsole()
-  const { api = null, sessions = NO_ROWS, chats = {}, archived = NONE, thisDevice = null, ensureChat, createChat } = consoleState ?? {}
+  const { api = null, sessions = NO_ROWS, chats = {}, archived = NONE, thisDevice = null, ensureChat, createChat, queueMessage } = consoleState ?? {}
   const answered = consoleState?.sessionsAnswered !== false
   const phone = usePhoneLayout()
   const allHarnesses = consoleState?.capabilities?.harnesses ?? NO_ROWS
@@ -369,7 +369,6 @@ export default function BotsView({
 
   // ---- the conversation ----
 
-  const [justSent, setJustSent] = useState(null)
   const [panel, setPanel] = useState(null)
   // Another place can ask for one screen of a bot's panel (its routines, from
   // Automations). It opens with the bot.
@@ -421,7 +420,6 @@ export default function BotsView({
       onCloseThread={(id, thread) => mutateBot(id, (bundle) => closeBotThread(bundle, thread))} />
   )
   const startFresh = () => {
-    setJustSent(null)
     keep(place, { chats: { [key]: { fresh: true } } })
     if (route.chat) onNavigate(botsView(key), { replace: true })
   }
@@ -448,10 +446,8 @@ export default function BotsView({
         ...(crew ? { participantBotIds: crew.members.map((each) => each.config.id) } : {}),
       })
     },
-    onCreated: (id, text) => {
-      setJustSent({ id, text })
-      keep(place, { chats: { [key]: { chat: id } } })
-    },
+    follow: queueMessage,
+    onCreated: (id) => keep(place, { chats: { [key]: { chat: id } } }),
   }
   const aside = deleted ? 'Deleted' : shown && !isTalk ? (isBackgroundRun(shown) ? `${runWord(shown)}: ${runTitle(shown)}` : shown.title || 'Worker') : null
   const openChat = (id) => {
@@ -517,7 +513,6 @@ export default function BotsView({
       )) : exists || deleted ? (
         <BotConversation key={key} name={name} face={face} status={status} deleted={deleted} aside={aside} phone={phone}
           chat={chat && (chatReady?.(shownId) ?? true) ? chat : null} loading={Boolean(shownId)}
-          waiting={justSent?.id === shownId ? <div className="cv-user pv">{justSent.text}</div> : null}
           cards={cards} start={start} onRun={bot && isTalk ? saveRun : null} shell={shell?.value ?? null} chatProps={chat ? chatProps?.(chat) : null}
           onBack={backInBots} onReturn={() => open(key)}
           canStartFresh={exists && isTalk} onStartFresh={startFresh}

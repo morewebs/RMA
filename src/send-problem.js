@@ -35,7 +35,8 @@ const unanswered = (err) => status(err) === 0 || err?.code === 'timeout' || (sta
 /// Whether sending the same message again can end differently. What RMA itself
 /// will not send (a picture the App cannot read, a command it has not got)
 /// needs a changed message, not another try.
-export const canTryAgain = (err) => status(err) != null || err?.code === STILL_WORKING || unanswered(err)
+/// `again` marks a stop that has passed by the next try.
+export const canTryAgain = (err) => err?.again === true || status(err) != null || err?.code === STILL_WORKING || unanswered(err)
 
 /// The line over the message after a send failed.
 export function sendProblem(err) {

@@ -5,41 +5,41 @@
 import { useEffect, useRef, useState } from 'react'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
-import { ProblemNotice } from './ComposerNotices.jsx'
+import { HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
 import { ComposerStart } from './SlashMenu.jsx'
-import { moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
+import { setFocusedComposer } from './attachments.js'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { START_WORDS, startMessage } from './bot-start-words.js'
 import { PERMISSION_MODES, permissionModeLabel } from './bots.js'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
-import { composerDrafts } from './composer-drafts.js'
 import { advanceComposerDraft } from './composer-insert.js'
-import { recoverDraft } from './composer-recovery.js'
+import { HeldPictures } from './chat-images.jsx'
 import { ownModelRows } from './model-display.js'
 import { modelChoices, modelSections } from './models/model-sections.js'
+import { moveComposer, outbox } from './outbox.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
-import { noteUnanswered, sendOnce } from './send-again.js'
-import { canTryAgain, sendProblem } from './send-problem.js'
+import { sendProblem } from './send-problem.js'
 import { refusalFor } from './slash-actions.js'
 import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
-import { useComposerDraft } from './useComposerDraft.js'
+import { useComposerDraft, useOutbox } from './useComposerDraft.js'
 import { useComposerCursor } from './useComposerCursor.js'
 import { useComposerGrow } from './use-composer-grow.js'
 
 export default function BotStart({
   composerKey, name, line, face, config, machine = null, starters, disabled = null, cards = null,
-  create, onCreated, onRun, focused = true,
+  create, follow, onCreated, onRun, focused = true,
 }) {
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
   const compact = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true) || phone
   const run = useBotRun(config, machine)
-  const [text, setText, captureDraft] = useComposerDraft(composerKey)
+  const [text, setText] = useComposerDraft(composerKey)
   const attached = useAttachments(composerKey)
-  const [sending, setSending] = useState(null)
-  // { text, again }: `again` sends the same thing once more.
+  const held = useOutbox(composerKey)
+  const onItsWay = held.filter((message) => message.state === 'sending')
+  const sending = onItsWay.length > 0
   const [error, setError] = useState(null)
   const openPicker = useRef(null)
   const inputRef = useRef(null)
@@ -48,9 +48,9 @@ export default function BotStart({
   const takesImages = takesPictures(run.app, run.appId)
   const missing = !config.backend && run.trouble?.blocks ? run.trouble.text : null
   const blocked = missing ?? outgoing(text, attached, { images: takesImages, app: appName, remote }).error
-  const canSend = Boolean(text.trim() || attached.length) && !sending && !disabled && !blocked
+  const canSend = Boolean(text.trim() || attached.length) && !disabled && !blocked
   const attachInput = useAttachInput(composerKey, {
-    enabled: takesImages, disabled: Boolean(disabled || sending), onError: (words) => setError(words ? { text: words } : null),
+    enabled: takesImages, disabled: Boolean(disabled), onError: setError,
     refuse: takesImages ? null : takesNoPictures(appName), inputRef, setText,
   })
 
@@ -65,7 +65,7 @@ export default function BotStart({
   const menus = useComposerMenus({
     text, setText, inputRef,
     harness: run.appId, deviceId: remote ? machine : null, inChat: false,
-    enabled: Boolean(run.appId) && !disabled && !sending,
+    enabled: Boolean(run.appId) && !disabled,
     runs: picks ? START_WORDS : [],
     choicesFor: (arg) => {
       if (arg === 'model') return modelChoices(modelItems)
@@ -86,51 +86,64 @@ export default function BotStart({
   }, [composerKey, focused, phone, disabled])
   useComposerCursor(inputRef, viewRef, { id: composerKey, focused, phone, held: Boolean(disabled) })
 
+  // What the words are, without the ones for the pickers.
+  const readMessage = (words, items, { starter = false } = {}) => {
+    const said = words.trim()
+    const refused = !starter && refusalFor(said, menus.commands, { app: appName, listed: menus.listed })
+    if (refused) throw new Error(refused)
+    const message = !starter && picks ? startMessage(said, { config, run, items: modelItems, appCommands: menus.appCommands }) : { text: said, change: null }
+    return { ...message, payload: outgoingOrThrow(message.text, items, { images: takesImages, app: appName, remote }) }
+  }
+
+  const work = async ({ id, text: words, items, way }, { after: chat }) => {
+    const { text: message, change, payload } = readMessage(words, items, { starter: way === 'starter' })
+    // The message before it made the chat.
+    if (chat) {
+      await follow(chat, payload.text, [], payload.attachments, { requestId: outbox.asking(id, 'queue').requestId })
+      return chat
+    }
+    const { requestId } = outbox.asking(id, 'create', [payload.text, change])
+    const created = await create(payload.text, { attachments: payload.attachments, returnDelivery: true, requestId, run: change })
+    // The message goes with its chat, and so do words typed meanwhile.
+    outbox.note(id, { text: message, said: payload.text, going: 'prompt' })
+    moveComposer(composerKey, created.id, { place: { after: null } })
+    onCreated(created.id)
+    await created.delivery
+    return created.id
+  }
+
+  const goOut = async (sent) => {
+    setError(null)
+    const { why } = await sent
+    if (why) setError(why)
+  }
+
   const send = async (starter = null) => {
     if (starter == null ? !canSend : sending || disabled || missing) return
-    const said = (starter ?? text).trim()
-    let message = { text: said, change: null }
-    try {
-      const refused = starter == null && refusalFor(said, menus.commands, { app: appName, listed: menus.listed })
-      if (refused) throw new Error(refused)
-      if (starter == null && picks) message = startMessage(said, { config, run, items: modelItems, appCommands: menus.appCommands })
-    } catch (err) {
-      setError({ text: sendProblem(err) })
-      return
+    if (starter == null) {
+      let message
+      try {
+        message = readMessage(text, attached)
+        // The chat being made has its settings: words for the pickers wait.
+        if (sending && message.change) return
+      } catch (err) {
+        setError(sendProblem(err))
+        return
+      }
+      if (message.change) {
+        if (message.change.permission_mode) rememberPermission(BOT_PERMISSIONS.id, message.change.permission_mode, BOT_PERMISSIONS.permission_modes)
+        onRun(message.change)
+      }
+      // Only words for the pickers: they are set, and there is nothing to send.
+      if (!message.text.trim() && !attached.length) {
+        setText('')
+        setError(null)
+        return
+      }
+      advanceComposerDraft(composerKey)
     }
-    if (message.change) {
-      if (message.change.permission_mode) rememberPermission(BOT_PERMISSIONS.id, message.change.permission_mode, BOT_PERMISSIONS.permission_modes)
-      onRun(message.change)
-    }
-    // Only words for the pickers: they are set, and there is nothing to send.
-    if (!message.text.trim() && !attached.length) {
-      setText('')
-      setError(null)
-      return
-    }
-    const clearDraft = starter == null ? captureDraft() : null
-    const sent = starter == null ? [...attached] : []
-    if (starter == null) advanceComposerDraft(composerKey)
-    setSending(message.text || 'Picture')
-    setError(null)
-    try {
-      const payload = outgoingOrThrow(message.text, sent, { images: takesImages, app: appName, remote })
-      const created = await sendOnce(composerKey, [payload.text, payload.attachments], 'create',
-        (_way, requestId) => create(payload.text, { attachments: payload.attachments, returnDelivery: true, requestId, run: message.change }))
-      created.delivery?.catch((err) => {
-        noteUnanswered(created.id, [payload.text.trim(), [], payload.attachments], 'prompt', err)
-        recoverDraft(created.id, message.text, sent)
-      })
-      for (const item of sent) removeAttachment(composerKey, item.id)
-      moveAttachments(composerKey, created.id)
-      clearDraft?.()
-      // Words typed while the App was starting go on in the chat's composer.
-      if (starter == null) composerDrafts.move(composerKey, created.id)
-      onCreated(created.id, payload.text)
-    } catch (err) {
-      setError({ text: sendProblem(err), again: canTryAgain(err) ? { starter } : null })
-      setSending(null)
-    }
+    const { id } = outbox.take(composerKey, starter == null ? {} : { text: starter, way: 'starter' })
+    await goOut(outbox.send(id, work))
   }
 
   return (
@@ -140,7 +153,12 @@ export default function BotStart({
           <div className="cv-scroll">
             {sending ? (
               <div className="cv-thread">
-                <div className="cv-user"><div className="pv" dir="auto">{sending}</div></div>
+                {onItsWay.map((message) => (
+                  <div key={message.id} className="cv-user">
+                    {message.text && <div className="pv" dir="auto">{message.text}</div>}
+                    {message.pictures > 0 && <HeldPictures items={message.items} />}
+                  </div>
+                ))}
                 <p className="cv-node cv-note" role="status">Starting {appName}…</p>
               </div>
             ) : (
@@ -162,12 +180,15 @@ export default function BotStart({
             {!config.backend && <BotRunNotice run={run} className="bp-trouble--composer" />}
             <div className="cv-box" onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
               {menus.element}
-              <ProblemNotice text={error?.text ?? null} canRetry={!sending && !disabled && !missing}
-                onRetry={error?.again ? () => send(error.again.starter) : null} />
+              <ProblemNotice text={error} />
+              <HeldMessages messages={held} canRetry={!disabled && !missing} canEdit={!text.trim() && !attached.length}
+                onRetry={({ id }) => goOut(outbox.retry(composerKey, id, work))}
+                onEdit={({ id }) => { if (outbox.edit(composerKey, id)) inputRef.current?.focus() }}
+                onRemove={({ id }) => outbox.drop(composerKey, id)} />
               <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={appName} />
               <div className={`cv-foot${compact ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tall ? ' is-tall' : ''}`}>
-                <ComposerStart menus={menus} disabled={Boolean(disabled || sending)}>{attachInput.button}</ComposerStart>
-                <textarea {...menus.fieldProps} ref={inputRef} aria-label="Message" dir="auto" rows={1} value={sending && text.trim() === sending ? '' : text}
+                <ComposerStart menus={menus} disabled={Boolean(disabled)}>{attachInput.button}</ComposerStart>
+                <textarea {...menus.fieldProps} ref={inputRef} aria-label="Message" dir="auto" rows={1} value={text}
                   placeholder={disabled ?? `Message ${name}`} disabled={Boolean(disabled)} spellCheck={false}
                   onFocus={() => setFocusedComposer(composerKey)} onPaste={attachInput.onPaste}
                   onChange={(event) => {
@@ -181,7 +202,7 @@ export default function BotStart({
                     event.preventDefault()
                     send()
                   }} />
-                {!config.backend && <BotRunPickers run={run} value={config} onChange={onRun} look="composer" named={!compact} openRef={openPicker} disabled={Boolean(sending)} />}
+                {!config.backend && <BotRunPickers run={run} value={config} onChange={onRun} look="composer" named={!compact} openRef={openPicker} disabled={sending} />}
                 <div className="nc-send-group">
                   <ChatSendActions runAction={null} showSend canSend={canSend} sendLabel="Send message" sendHint={blocked || 'Send'} onSend={() => send()} />
                 </div>

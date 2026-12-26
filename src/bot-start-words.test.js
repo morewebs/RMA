@@ -37,7 +37,7 @@ test('the box has the menu, the notice strip and the pickers of any other messag
   assert.match(box, /<ComposerStart menus=\{menus\}/)
   assert.match(box, /if \(menus\.onKeyDown\(event\)\) return/)
   assert.match(box, /runs: picks \? START_WORDS : \[\]/)
-  assert.match(box, /<ProblemNotice text=\{error\?\.text \?\? null\}/)
+  assert.match(box, /<ProblemNotice text=\{error\}/)
   assert.doesNotMatch(box, /cv-error-line/)
   assert.match(read('./BotsView.jsx'), /const runs = said \? \{ \.\.\.runCfg, \.\.\.said \} : runCfg/)
   assert.match(read('./useComposerMenus.jsx'), /own: ownCommands\(\{ inChat, cloud: cloudReady \}\)\.filter\(canRun\)/)

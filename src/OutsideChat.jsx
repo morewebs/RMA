@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ChatView from './ChatView.jsx'
-import { moveAttachments } from './attachments.js'
-import { composerDrafts } from './composer-drafts.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { errorCopy } from './error-copy.js'
+import { moveComposer } from './outbox.js'
 import { loadStoredPresets } from './settings.js'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import {
@@ -198,15 +197,23 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
       }
       return session
     }
+    let gone = null
+    // The box goes with this view, so all it holds is taken along.
+    const goOn = (session) => {
+      gone = session
+      moveComposer(...[chatId, session.id].map((id) => scopedComposerKey(id, latest.current.composerScope)), { all: true })
+      latest.current.onContinued(session)
+    }
     // Everything that changes the chat itself makes it RMA's first.
     const onRmaChat = (action) => async (_id, ...rest) => {
       const session = await adopt()
       const answer = await latest.current.shell[action](session.id, ...rest)
-      latest.current.onContinued(session)
+      goOn(session)
       return answer
     }
     const send = (action) => async (_id, ...rest) => {
-      const written = composerDrafts.snapshot(scopedComposerKey(chatId, latest.current.composerScope))
+      // A message that waited for the one that took the chat over follows it.
+      if (gone) return latest.current.shell.queueMessage(gone.id, ...rest)
       const session = await adopt()
       try {
         await latest.current.shell.resumeChat(session.id)
@@ -214,18 +221,14 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
         if (!alreadyRunning(err)) throw err
       }
       const answer = await latest.current.shell[action](session.id, ...rest)
-      // The box goes with this view, so what was typed since is taken along.
-      const drafts = [chatId, session.id].map((id) => scopedComposerKey(id, latest.current.composerScope))
-      composerDrafts.acknowledge(drafts[0], written)
-      composerDrafts.move(...drafts)
-      latest.current.onContinued(session)
+      goOn(session)
       return answer
     }
     const own = outsideApi(api.device(null), chatId, {
       native: row.id,
       adopt: async () => {
         const session = await adopt()
-        latest.current.onContinued(session)
+        goOn(session)
         return session
       },
     })
@@ -251,9 +254,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
     setCopyError(null)
     try {
       const session = await value.adopt({ copy: true })
-      const [from, to] = [chatId, session.id].map((id) => scopedComposerKey(id, composerScope))
-      composerDrafts.move(from, to)
-      moveAttachments(from, to)
+      moveComposer(scopedComposerKey(chatId, composerScope), scopedComposerKey(session.id, composerScope), { all: true })
       onContinued(session)
     } catch (err) {
       setCopyError(errorCopy(err))

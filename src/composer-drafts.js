@@ -3,12 +3,11 @@ import { isIOS } from './platform.js'
 const PREFIX = 'openremote-draft:'
 const PHONE_PREFIX = 'openremote-ios-draft:'
 
-// Plain text only. Attachments retain their separate ownership and lifecycle.
+// What is written and not sent, as plain text. Attachments have their own store
+// (attachments.js), and a message that was sent is no draft: outbox.js holds it.
 export function createDraftStore(storage, { accountScoped = false } = {}) {
   let prefix = accountScoped ? null : PREFIX
-  let accountSession = 0
   const values = new Map()
-  const revisions = new Map()
   const listeners = new Set()
   // iOS can discard the whole web view while the phone is in another app.
   // Restore only this account's text and erase it on sign-out or account switch.
@@ -23,9 +22,7 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
     } catch { /* Storage may be denied entirely. */ }
     if (next === prefix) return
     prefix = next
-    accountSession++
     values.clear()
-    revisions.clear()
     for (const listener of listeners) listener()
   }
   const read = key => {
@@ -40,7 +37,6 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
     const text = typeof value === 'function' ? value(read(key)) : value
     if (typeof text !== 'string' || text === read(key)) return
     values.set(key, text)
-    revisions.set(key, (revisions.get(key) ?? 0) + 1)
     try {
       if (prefix && text) storage?.setItem(prefix + key, text)
       else if (prefix) storage?.removeItem(prefix + key)
@@ -49,15 +45,6 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
   }
   return {
     read, write, setAccount,
-    snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0, accountSession }),
-    acknowledge: (key, sent) => {
-      if (accountSession !== sent.accountSession) return
-      const now = read(key)
-      if (now === sent.text && (revisions.get(key) ?? 0) === sent.revision) return write(key, '')
-      // Typed on while it was being sent: what went out must not go again.
-      const more = sent.text && now.startsWith(sent.text) ? now.slice(sent.text.length) : ''
-      if (/^\s/.test(more) && more.trim()) write(key, more.trimStart())
-    },
     // Words typed while a message was making its chat go on in that chat.
     move: (from, to) => {
       const rest = read(from)

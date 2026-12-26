@@ -943,6 +943,8 @@ export function ConsoleProvider({ children }) {
       // Return a live chat ID before waiting on prompt delivery. The error
       // callback leaves a retryable failure in that chat if sending fails.
       const delivery = firstMessageDelivery(api, session.id, text, mentionedChats, attachments, (err) => {
+        // The caller holds the message, and says it in its own box.
+        if (returnDelivery) return
         queueEvent(session.id, {
           type: 'daemon.error',
           id: `send-failed-${Date.now()}`,

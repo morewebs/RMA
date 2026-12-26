@@ -60,8 +60,8 @@ test('the forms and New chat wait for a choice instead of going on without the a
   assert.match(read('BotRun.jsx'), /run\.accounts\.problem/, 'a bot says when its account is gone')
   const newchat = read('NewChat.jsx')
   assert.match(newchat, /const accountsBlocked = Boolean\(accountLost\)/)
-  assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)
-  const canSend = newchat.slice(newchat.indexOf('const canSend ='), newchat.indexOf('const sendWhy ='))
+  assert.match(newchat, /const canStart = canPlace && \(settling \|\| \(!accountsBlocked && !planModelsBlocked\)\)/)
+  const canSend = newchat.slice(newchat.indexOf('const canPlace ='), newchat.indexOf('const sendWhy ='))
   assert.doesNotMatch(canSend, /needsSignIn|looksSignedOut/, 'an App with a key of its own reads as signed out, and still works')
   // A choice that is due stays in sight; only the App's own sign-in waits under More.
   assert.match(newchat, /const showsAccount = picksAccount && Boolean\(accountNote \|\| !chosenAccount\.selected \|\| pickedAccountId/)

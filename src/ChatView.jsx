@@ -51,8 +51,8 @@ import QuestionCard from './QuestionCard.jsx'
 import { activeQuestions, chatQuestion, submitQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import { acceptsText, answerWith } from './composer-answer.js'
-import { BoxNotice, ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
-import { canTryAgain, plainWords, sendProblem } from './send-problem.js'
+import { BoxNotice, HeldMessages, ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
+import { plainWords, sendProblem } from './send-problem.js'
 import { questionDrafts } from './question-drafts.js'
 import { splitReferences } from './document-reference.js'
 import LatestButton from './LatestButton.jsx'
@@ -93,18 +93,18 @@ import ChangesModal, { openChanges } from './ChangesModal.jsx'
 import ChangesButton from './ChangesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
-import { sendOnce } from './send-again.js'
+import { hasArrived, outbox, placeIn } from './outbox.js'
 import { useEarlyWake } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useIslandFiles } from './features/island/chat-files.js'
-import { useComposerDraft } from './useComposerDraft.js'
+import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
 import { toolTitle } from './decision-text.js'
-import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
+import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
-import { ChatImages, chatImageDataUrl } from './chat-images.jsx'
+import { ChatImages, HeldPictures, chatImageDataUrl } from './chat-images.jsx'
 import { consoleError, errorCopy } from './error-copy.js'
 import { isTeamTool, teamTool, workersOf } from './team.js'
 import { requestBeside } from './team-placement.js'
@@ -707,8 +707,12 @@ export default function ChatView({
     gone: `${blockedDevice} left your Cloud - this copy is read-only`,
   }[access]
   const composerKey = scopedComposerKey(chat.id, composerScope)
-  const [text, setText, captureDraft] = useComposerDraft(composerKey)
-  const [busy, setBusy] = useState(false)
+  const [text, setText] = useComposerDraft(composerKey)
+  // Sent and not settled: what is written next is another message.
+  const held = useOutbox(composerKey)
+  const sending = held.some((message) => message.state === 'sending')
+  const [working, setBusy] = useState(false)
+  const busy = working || sending
   const [savingPermission, setSavingPermission] = useState(false)
   const [error, setError] = useState(null)
   const [runError, setRunError] = useState(null)
@@ -1062,7 +1066,11 @@ export default function ChatView({
   const cloudReady = signedIn(cloud)
   const bound = outgoing(text, attached, { images: takesImages, app: harnessText ?? 'This App', remote: Boolean(elsewhere) }).error
   const hasDraft = text.trim().length > 0 || attached.length > 0
-  const canDeliver = hasDraft && canCompose && !busy && !savingPermission && reachable && !bound
+  // A message on its way does not hold back the next: they go in order. Nor
+  // does a setting being saved: the message waits for it, out of the box.
+  const canDispatch = canCompose && reachable
+  const settled = useSettled({ settling: working || savingPermission })
+  const canDeliver = hasDraft && canDispatch && !bound
   // An answer is words. RMA's own commands run whatever the App waits for.
   const canSend = canDeliver && (delivery.send === 'answer' ? !attached.length
     : delivery.send != null || onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady })))
@@ -1222,7 +1230,7 @@ export default function ChatView({
   }, [focused, composerKey])
   const attachInput = useAttachInput(composerKey, {
     enabled: takesImages,
-    disabled: !canCompose || !reachable || busy,
+    disabled: !canCompose || !reachable || working,
     onError: setError,
     refuse: takesImages ? null : takesNoPictures(harnessText ?? 'This app'),
     inputRef, setText, workspace: chat.workspace ?? null,
@@ -1305,33 +1313,25 @@ export default function ChatView({
     }
   }
 
-  // The message as it goes: RMA's commands run and leave it; what
-  // remains goes to the harness with the chats it points at, its pictures,
-  // and the picked elements' words. A message that can't carry what is
-  // attached is refused before any command runs.
-  const prepare = async () => {
-    // A command this App can only run in its terminal is refused here, with
-    // the reason, and the draft stays.
-    const refused = refusalFor(text.trim(), menus.commands, { app: harnessText, listed: menus.listed })
+  // The message as it goes: RMA's commands leave it, and what remains goes to
+  // the harness with the chats it points at, its pictures, and the picked
+  // elements' words. One that can't carry what is attached is refused here,
+  // before any command runs.
+  const readMessage = (words, items) => {
+    // A command this App can only run in its terminal is refused with the
+    // reason.
+    const refused = refusalFor(words.trim(), menus.commands, { app: harnessText, listed: menus.listed })
     if (refused) throw new Error(refused)
-    const { run, text: message } = takeCommands(text.trim(), [
+    const { run, text: message } = takeCommands(words.trim(), [
       ...ownCommands({ inChat: true, cloud: cloudReady }),
       ...menus.appCommands,
     ])
-    const sent = attached
-    const payload = outgoingOrThrow(message, sent, {
+    const payload = outgoingOrThrow(message, items, {
       images: takesImages,
       app: harnessText ?? 'This app',
       remote: Boolean(elsewhere),
     })
-    for (const command of run) await runCommand(command)
-    return { message: payload.text, pointed: mentionedChats(message, chats), attachments: payload.attachments, sent }
-  }
-
-  // What was sent leaves the composer; anything the browser added meanwhile
-  // stays.
-  const clearSent = (sent) => {
-    for (const item of sent) removeAttachment(composerKey, item.id)
+    return { run, message: payload.text, pointed: mentionedChats(message, chats), attachments: payload.attachments }
   }
 
   useEffect(() => {
@@ -1722,12 +1722,12 @@ export default function ChatView({
 
   // `way` is 'prompt', 'queue', 'steer' or 'dismiss' (a steer that drops the
   // open question).
-  const deliver = (way, { message, pointed, attachments }) =>
-    sendOnce(composerKey, [message.trim(), pointed, attachments], way, (by, requestId) => {
-      if (by === 'queue') return queueMessage(chat.id, message, pointed, attachments, { requestId })
-      if (by === 'prompt') return sendPrompt(chat.id, message, pointed, attachments, { requestId })
-      return steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: by === 'dismiss', requestId })
-    })
+  const deliver = (id, way, { message, pointed, attachments }) => {
+    const { way: by, requestId } = outbox.asking(id, way)
+    if (by === 'queue') return queueMessage(chat.id, message, pointed, attachments, { requestId })
+    if (by === 'prompt') return sendPrompt(chat.id, message, pointed, attachments, { requestId })
+    return steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: by === 'dismiss', requestId })
+  }
 
   // The message as the answer: to the App, or to the question on the card when
   // the App takes its questions together.
@@ -1744,33 +1744,65 @@ export default function ChatView({
     questionDrafts.clear(item.id)
   }
 
-  const send = async (chosen = null) => {
-    if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
-    const clearSentDraft = captureDraft()
-    advanceComposerDraft(composerKey)
-    setBusy(true)
+  // Sends one held message. Read through the ref, so one that waited for the
+  // message before it meets the chat as it is by then.
+  const dispatch = useRef(null)
+  dispatch.current = async ({ id, text: words, items, way: chosen }, { behind }) => {
+    outbox.note(id, { place: chat.foldedSeq == null ? null : placeIn({ timeline: chat.timeline, queue }) })
+    const { run, ...message } = readMessage(words, items)
+    for (const command of run) await runCommand(command)
+    if (!message.message && !message.attachments.length) return
+    let way = chosen === 'dismiss' && pendingQuestion ? 'dismiss' : chosen === 'steer' ? delivery.steer : delivery.send
+    if (!way) throw consoleError('This question takes only the answers it lists.')
+    // The message before this one started a reply the chat may not show yet.
+    if (behind && way === 'prompt') way = 'queue'
+    outbox.note(id, { said: message.message, going: way })
+    if (way === 'answer') return answerQuestion(message.message)
+    await resumeForSend()
+    await deliver(id, way, message)
+  }
+  const goOut = async (sent) => {
+    followLatest.current = true
     setError(null)
     setSlashNote(null)
-    try {
-      const { message, pointed, attachments, sent } = await prepare()
-      if (message || attachments.length) {
-        const way = chosen === 'dismiss' && pendingQuestion ? 'dismiss' : delivery.send
-        if (!way) throw consoleError('This question takes only the answers it lists.')
-        followLatest.current = true
-        if (way === 'answer') await answerQuestion(message)
-        else {
-          await resumeForSend()
-          await deliver(way, { message, pointed, attachments })
-        }
-      }
-      clearSent(sent)
-      clearSentDraft()
-    } catch (err) {
-      setError({ text: sendProblem(err), again: canTryAgain(err) ? chosen ?? 'send' : null })
-    } finally {
-      setBusy(false)
-    }
+    const { why } = await sent
+    if (why) setError({ text: why })
   }
+  const work = async (message, order) => {
+    await settled()
+    return dispatch.current(message, order)
+  }
+
+  // The words leave the box with the key press, and are the outbox's from then
+  // on: whatever becomes of them, the box is for the next message.
+  const send = async (chosen = null) => {
+    if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
+    try {
+      readMessage(text, attached)
+    } catch (err) {
+      setError({ text: sendProblem(err) })
+      return
+    }
+    advanceComposerDraft(composerKey)
+    const { id } = outbox.take(composerKey, { way: chosen })
+    await goOut(outbox.send(id, work))
+  }
+  const sendAgain = ({ id }) => goOut(outbox.retry(composerKey, id, work))
+  const editHeld = ({ id }) => {
+    advanceComposerDraft(composerKey)
+    if (outbox.edit(composerKey, id)) inputRef.current?.focus()
+  }
+
+  // The chat shows it now, whether or not an answer came for it.
+  const arrived = held.find((message) => (message.state === 'sent' || (message.state === 'failed' && message.unsure))
+    && hasArrived(message, { timeline: chat.timeline, queue }))?.id
+  useEffect(() => { if (arrived) outbox.drop(composerKey, arrived) }, [composerKey, arrived])
+  // On its way: shown where it will stand, until the chat itself shows it.
+  const onItsWay = held.filter((message) => message.state !== 'failed' && message.going !== 'answer'
+    && message.said !== '' && !(message.said != null && hasArrived(message, { timeline: chat.timeline, queue })))
+  const queues = (message) => message.going === 'queue' || (!message.going && message.id !== onItsWay[0].id)
+  const toQueue = onItsWay.filter(queues)
+  const toChat = onItsWay.filter((message) => !queues(message))
 
   // The context card's Compact: the App's own /compact, sent beside the
   // draft, which stays as it is. Only for an App that runs it here.
@@ -1933,20 +1965,7 @@ export default function ChatView({
   const steerNow = async () => {
     if (!canSend) return false
     if (delivery.steer !== 'steer') return send()
-    advanceComposerDraft(composerKey)
-    setBusy(true)
-    setError(null)
-    const clearSentDraft = captureDraft()
-    try {
-      const { message, pointed, attachments, sent } = await prepare()
-      if (message || attachments.length) await deliver('steer', { message, pointed, attachments })
-      clearSent(sent)
-      clearSentDraft()
-    } catch (err) {
-      setError({ text: sendProblem(err), again: canTryAgain(err) ? 'steer' : null })
-    } finally {
-      setBusy(false)
-    }
+    return send('steer')
   }
   useShortcut('steer', steerNow, focused)
   // Keep the draft and queue unchanged if a picture can't be recovered
@@ -2143,7 +2162,6 @@ export default function ChatView({
   const problem = error ? error.text ?? plainWords(error)
     : runError ? plainWords(runError)
       : bound ?? (connection.state === 'error' && connection.error ? plainWords(connection.error) : null)
-  const again = error?.again ?? null
 
   return (
     <div ref={viewRef} className={`chatview${teamBeside ? ' has-workers' : ''}`}>
@@ -2306,10 +2324,16 @@ export default function ChatView({
             else if (jumpingTo.current != null && el.scrollTop >= jumpingTo.current - 2) settleAtLatest(el)
           }}>
             <div className="cv-thread" ref={threadRef}>
-              {rail.length === 0 && bot ? bot.waiting ?? null : rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
+              {rail.length === 0 && !bot && !toChat.length && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
                 {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
               </p>}
               {quiet.map(renderRailItem)}
+              {toChat.map((message) => (
+                <div key={message.id} className="cv-user" role="status" aria-label="Sending">
+                  {(message.said ?? message.text) && <div className="pv" dir="auto">{message.said ?? message.text}</div>}
+                  {message.pictures > 0 && <HeldPictures items={message.items} />}
+                </div>
+              ))}
               {activity?.label && <ComponentBoundary key={activity.waitKey} label="Activity indicator" fallback={null}>
                 {activity.later ? <LaterWait label={activity.label} /> : <ChatWait label={activity.label} />}
               </ComponentBoundary>}
@@ -2367,8 +2391,9 @@ export default function ChatView({
             actions={<button type="button" className="cv-notice-act" onClick={() => setChatArchived(chat.id, false)}>Unarchive</button>}>
             This chat is archived.
           </BoxNotice>
-          <ProblemNotice text={problem} canRetry={canDeliver}
-            onRetry={again ? () => (again === 'steer' ? steerNow() : send(again === 'dismiss' ? again : null)) : null} />
+          <ProblemNotice text={problem} />
+          <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
+            onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
           {/* What stops the next message, in the box it stops. It sits above the
               field, so the field stays level with the panes beside it. */}
           {accountNotice && !error && (
@@ -2406,7 +2431,7 @@ export default function ChatView({
               </span>
             </div>
           )}
-          {queue.length > 0 && (
+          {queue.length + toQueue.length > 0 && (
             <div className="cv-queue">
               <div className="cv-queue-head">
                 {chat.queuePaused ? (
@@ -2422,7 +2447,7 @@ export default function ChatView({
                     </button>
                   </>
                 ) : (
-                  <span>{queue.length} queued</span>
+                  <span>{queue.length + toQueue.length} queued</span>
                 )}
               </div>
               {queue.map((message) => (
@@ -2469,6 +2494,11 @@ export default function ChatView({
                       {steerButton}
                     </button>
                   </span>
+                </div>
+              ))}
+              {toQueue.map((message) => (
+                <div key={message.id} className="cv-queue-row">
+                  <span className="cv-queue-text pv" dir="auto">{(message.said ?? message.text) || 'Attachment'}</span>
                 </div>
               ))}
             </div>

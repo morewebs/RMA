@@ -118,6 +118,19 @@ export function ChatImages({ images, chat, label = 'Picture' }) {
   )
 }
 
+/** The pictures of a message that is still on its way, from the box it left. */
+export function HeldPictures({ items }) {
+  const pictures = items.filter((item) => item.kind === 'image' && item.dataUrl)
+  if (!pictures.length) return null
+  return (
+    <div className="ci-strip">
+      {pictures.map((item) => (
+        <span key={item.id} className="ci-thumb"><img className="pv" src={item.dataUrl} alt={item.name || 'Attached picture'} /></span>
+      ))}
+    </div>
+  )
+}
+
 /** A kept picture as a data URL, for putting it back in a composer. */
 export async function chatImageDataUrl(api, image, session = null) {
   const bytes = await api.blob(image.blob, { session, mime: image.mime })

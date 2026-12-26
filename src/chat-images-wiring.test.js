@@ -81,17 +81,17 @@ test('both claims end when their composer goes, so nothing lands in a closed cha
 
 test('sending refuses what the app cannot carry before anything runs, and says so in the message box', () => {
   const chat = read('ChatView.jsx')
-  const prepare = chat.slice(chat.indexOf('const prepare = async'), chat.indexOf('const clearSent'))
-  assert.ok(prepare.indexOf('outgoingOrThrow(') < prepare.indexOf('runCommand('), 'refused before any command runs')
+  const send = chat.slice(chat.indexOf('const send = async'), chat.indexOf('const canSummarize'))
+  assert.ok(send.indexOf('readMessage(text, attached)') < send.indexOf('outbox.take('), 'refused before it leaves the box')
+  const goes = chat.slice(chat.indexOf('dispatch.current = async'), chat.indexOf('const goOut'))
+  assert.ok(goes.indexOf('readMessage(') > 0 && goes.indexOf('readMessage(') < goes.indexOf('runCommand('), 'and before any command runs')
   assert.match(chat, /queueMessage\(chat\.id, message, pointed, attachments, \{ requestId \}\)/)
   assert.match(chat, /sendPrompt\(chat\.id, message, pointed, attachments, \{ requestId \}\)/)
   assert.match(chat, /steerMessage\(chat\.id, message, pointed, attachments, \{/)
-  for (const [start, next] of [['const send = async', 'const canSummarize'], ['const steerNow = async', "useShortcut('steer'"]]) {
-    assert.match(chat.slice(chat.indexOf(start), chat.indexOf(next)), /setError\(\{ text: sendProblem\(err\)/)
-  }
+  assert.match(send, /setError\(\{ text: sendProblem\(err\) \}\)/)
   const fresh = read('NewChat.jsx')
   assert.match(fresh, /attachments: payload\.attachments/)
-  assert.match(fresh, /moveAttachments\(composerKey, scopedComposerKey\(id, composerScope\)\)/)
+  assert.match(fresh, /moveComposer\(composerKey, box, /)
 })
 
 test('a queued message shows its pictures, and Edit brings them back', () => {

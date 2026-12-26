@@ -14,7 +14,6 @@ import { usePluginComposerActions } from './PluginComposerButtons.jsx'
 import ComposerAddMenu from './ComposerAddMenu.jsx'
 import DocumentPreview from './DocumentPreview.jsx'
 import { composerTarget } from './composer-insert.js'
-import { consumeRecoveredDraft, onRecoveredDraft } from './composer-recovery.js'
 
 const NONE = []
 
@@ -125,15 +124,6 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
   const pluginActions = usePluginComposerActions({ inputRef, setText, composer: composerKey, workspace, projectId, deviceId, disabled })
   const take = (files) => takeFiles(composerKey, files, { images: enabled, onError })
   useEffect(() => () => cancelImports(composerKey), [composerKey])
-  useEffect(() => {
-    const restore = (key) => {
-      if (key !== composerKey) return
-      const recovered = consumeRecoveredDraft(key)
-      if (recovered) setText(current => current.trim() ? `${recovered}\n\n${current}` : recovered)
-    }
-    restore(composerKey)
-    return onRecoveredDraft(restore)
-  }, [composerKey, setText])
   // Words pasted with a picture go in as typed; only the picture is taken,
   // or refused, on its own.
   const onPaste = (e) => {

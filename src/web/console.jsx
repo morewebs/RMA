@@ -839,6 +839,8 @@ export function WebConsoleProvider({
       madeChats.current.add(session.id)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
       const delivery = firstMessageDelivery(client, session.id, text, mentionedChats, attachments, () => {
+        // The caller holds the message, and says it in its own box.
+        if (returnDelivery) return
         setChats((current) => {
           const chat = current[session.id]
           if (!chat) return current

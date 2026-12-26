@@ -27,7 +27,7 @@ import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { BoxNotice, ProblemNotice } from './ComposerNotices.jsx'
+import { BoxNotice, HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -70,12 +70,13 @@ import { HelpModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
-import { noteUnanswered, sendOnce } from './send-again.js'
+import { hasUnsent, moveComposer, outbox } from './outbox.js'
+import { sendProblem } from './send-problem.js'
+import { boardDrafts } from './board-draft.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
-import { useComposerDraft } from './useComposerDraft.js'
+import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
 import { beginSwitch } from './composer-cursor.js'
-import { composerDrafts } from './composer-drafts.js'
 import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
@@ -83,13 +84,12 @@ import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-ch
 import { lastProject } from './last-project.js'
 import { startupShown } from './startup-workspace.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
-import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
 import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
 import { useCompactComposer, usePhoneLayout, useShortView } from './phone-layout.js'
 import { useComposerGrow } from './use-composer-grow.js'
 import { useRowGlide } from './use-row-glide.js'
-import { attachments, moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
+import { setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
@@ -133,15 +133,13 @@ function ComputerMark({ status }) {
 
 const EMPTY_PROJECTS = []
 
-const hasDraft = (key) => composerDrafts.read(key) !== '' || attachments(key).length > 0
-
 /** The page, opened again when Settings changes what new chats start with over an empty one. */
 export default function NewChat(props) {
   const composerKey = scopedComposerKey('new', props.composerScope)
   const [opened, setOpened] = useState({ count: 0, place: null })
   const place = useRef(null)
   useEffect(() => onStartChanged((_, { reopen }) => {
-    if (reopen && !hasDraft(composerKey)) setOpened(({ count }) => ({ count: count + 1, place: place.current }))
+    if (reopen && !hasUnsent(composerKey)) setOpened(({ count }) => ({ count: count + 1, place: place.current }))
   }), [composerKey])
   return <NewChatPage key={opened.count} {...props} placeRef={place} reopenedAt={opened.place} />
 }
@@ -178,7 +176,7 @@ function NewChatPage({
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
-    connection, capabilities, capabilitiesByDevice, chats, sessions, createChat, modelsFor, connectionsFor, refreshConnections,
+    connection, capabilities, capabilitiesByDevice, chats, sessions, createChat, queueMessage, modelsFor, connectionsFor, refreshConnections,
     connectionsState, refreshModels, devices, thisDevice, machines, updateHarness,
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
@@ -187,7 +185,7 @@ function NewChatPage({
   // What new chats start with, as it was when this page opened.
   const [newChats] = useState(() => ({ start: loadStart(), setups: loadPresets(), permissions: loadPermission() }))
   const [opening] = useState(() => {
-    const drafted = hasDraft(composerKey)
+    const drafted = hasUnsent(composerKey)
     const seed = openRequest(offeredSeed, { drafted })
     const shortcut = openRequest(offeredProject, { once: true })
     const cloudHere = mode === 'cloud'
@@ -290,7 +288,14 @@ function NewChatPage({
   const [presetEditing, setPresetEditing] = useState(null)
   // The chip whose action menu is open: { id, anchor }.
   const [presetMenu, setPresetMenu] = useState(null)
-  const [text, setText, captureDraft] = useComposerDraft(composerKey)
+  const [text, setText] = useComposerDraft(composerKey)
+  const held = useOutbox(composerKey)
+  // Whether this page is still the one on screen when its chat is made.
+  const here = useRef(false)
+  useEffect(() => {
+    here.current = true
+    return () => { here.current = false }
+  }, [])
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef(null)
   const greetingRef = useRef(null)
@@ -386,7 +391,7 @@ function NewChatPage({
   const harnessLeaving = exiting === 'harness'
   const modelClosing = exiting === 'model'
   const permissionLeaving = exiting === 'permission'
-  const [busy, setBusy] = useState(false)
+  const busy = held.some((message) => message.state === 'sending')
   const [error, setError] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
   const [harness, setHarness] = useState(opening.harness)
@@ -1086,12 +1091,16 @@ function NewChatPage({
   const attached = useAttachments(composerKey)
   const takesImages = takesPictures(currentHarness, currentHarness?.id)
   const bound = outgoing(text, attached, { images: takesImages, app: harnessLabel(currentHarness) ?? 'This App', remote: Boolean(target) && target !== thisDevice }).error
-  const canSend =
-    (text.trim().length > 0 || attached.length > 0) && !busy && currentHarness && connection.state === 'connected'
-    && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
+  const canPlace = Boolean(currentHarness) && connection.state === 'connected'
+    && !targetOffline && !missingMachine && !(unresolvedProject && projectUnavailable)
+  // Only on their way still: a message sent now goes as soon as they are here.
+  const settling = canPlace && !accountLost
+    && (unresolvedProject || waitingForAccount || (!accountsBlocked && planModelsBlocked && modelsPending))
+  const canStart = canPlace && (settling || (!accountsBlocked && !planModelsBlocked))
+  const canSend = (text.trim().length > 0 || attached.length > 0) && canStart && !bound
   // A disabled send says why, the way the rule composer's does; the enabled one
   // names the key.
-  const sendWhy = !currentHarness
+  const stopped = canStart ? null : !currentHarness
     ? 'Pick an App first.'
     : connection.state !== 'connected'
       ? 'Not connected.'
@@ -1099,18 +1108,15 @@ function NewChatPage({
         ? accountLost || (chosenAccount.blocked && !accountState.loading && !accountState.error)
           ? 'Choose an App account first.' : 'Check the App account first.'
       : planModelsBlocked
-        ? modelsPending ? 'Wait for models available to this ChatGPT plan.' : 'No models are available with this ChatGPT plan.'
+        ? 'No models are available with this ChatGPT plan.'
         : targetOffline
           ? 'That machine is offline.'
           : missingMachine
             ? 'Choose a computer to run this chat.'
-            : unresolvedProject
-              ? projectBlocked
-              : bound
-                ? bound
-                : text.trim().length === 0 && attached.length === 0
-                  ? 'Describe the task first.'
-                  : null
+            : projectBlocked
+  const sendWhy = stopped ?? bound
+    ?? (text.trim().length === 0 && attached.length === 0 ? 'Describe the task first.' : null)
+  const settled = useSettled({ settling, why: stopped, closed: 'New chat was closed before this was sent.' })
   // The harness's own pre-send facts, each in its own words: what its
   // config says a fresh chat runs (grok's config.toml, agy's settings,
   // claude's priority chain), then its catalog's default marker (codex's
@@ -1177,7 +1183,7 @@ function NewChatPage({
       permission: permission ?? waiting?.permission ?? null,
     }
     const chosen = !waiting && Boolean(picked.model || picked.effort || picked.permission)
-    draftChoices.write(composerKey, text === '' && !attached.length ? null : {
+    draftChoices.write(composerKey, text === '' && !attached.length && !held.length ? null : {
       target, projectId, ...picked,
       harness: draftApp({ wanted: harness, shown: currentHarness?.id ?? null, chosen }),
       source: source ?? waiting?.source ?? null,
@@ -1186,7 +1192,7 @@ function NewChatPage({
       accountPick: accountSelection,
       bot: botTarget,
     })
-  }, [composerKey, placeRef, text === '', attached.length, target, projectId, harness, currentHarness?.id, model, source,
+  }, [composerKey, placeRef, text === '', attached.length, held.length, target, projectId, harness, currentHarness?.id, model, source,
     effort, permission, fast, askedAccount, accountSelection, botTarget])
   useEffect(() => {
     keptPlaces.keep(composerKey, placeRef.current)
@@ -1632,7 +1638,7 @@ function NewChatPage({
     enabled: takesImages,
     onError: setError,
     refuse: currentHarness && !takesImages ? takesNoPictures(harnessLabel(currentHarness)) : null,
-    disabled: busy || !currentHarness || connection.state !== 'connected' || targetOffline,
+    disabled: !currentHarness || connection.state !== 'connected' || targetOffline,
     inputRef, setText, workspace,
     projectId: chosenProject?.id ?? null, deviceId: target || thisDevice,
     onReference: () => menus.begin('@'),
@@ -1738,201 +1744,234 @@ function NewChatPage({
   const hintHarness = useHint('pick-harness')
   const hintPermission = useHint('pick-permission')
 
-  const start = async () => {
-    if (!canSend) return
-    const clearSentDraft = captureDraft()
-    advanceComposerDraft(composerKey)
-    setBusy(true)
-    setError(null)
-    try {
-      // RMA's commands set this chat's start (model, effort, fast,
-      // permissions), its name, and whether it goes on Cloud; the rest is
-      // the first message.
-      // A command the App can only run in its terminal is refused, with the
-      // reason, before a chat is made for it.
-      const refused = refusalFor(text.trim(), menus.commands, { app: harnessLabel(currentHarness), listed: menus.listed })
-      if (refused) throw new Error(refused)
-      // The App's own words for what this screen sets (/models, /thinking)
-      // count as RMA's; the ones that need a chat wait for one.
-      const before = ['model', 'effort', 'fast', 'permissions', 'rename', 'help', ...Object.keys(ACTION_TARGETS)]
-      const { run, text: message } = takeCommands(text.trim(), [
-        ...ownCommands({ inChat: false, cloud: cloudReady }),
-        ...menus.appCommands.filter((c) => before.includes(c.action)),
-      ])
-      const picked = Object.fromEntries(run.map((c) => [c.action ?? c.name, c.arg]))
-      // `/model My server/qwen` names a source with its model. A word nobody
-      // knows stays with the source on screen.
-      const typed = picked.model ? typedModel({
-        items: modelItems, connections, source, word: picked.model,
-        app: currentHarness.id, appName: harnessLabel(currentHarness), sharing,
-      }) : null
-      if (typed?.problem) throw consoleError(typed.problem)
-      if (typed) picked.model = typed.model
-      if ('effort' in picked) {
-        const row = connectionOf(typed ? typed.source : source) ? null : models.find((each) => each.model === (typed?.model ?? model))
-        picked.effort = typedEffort(picked.effort, row?.reasoning_efforts, row ? row.display_name ?? row.model : typed?.model ?? shownModelName ?? 'The default model')
-      }
-      if (planSelected && connectionOf(typed?.source)) {
-        // The plan's rules shaped this screen (no folder, no pictures), so the
-        // source moves first and the message waits for a second look.
+  // What the words say: RMA's commands for this chat's start, and the message.
+  const readMessage = (words, items) => {
+    // A command the App can only run in its terminal is refused, with the
+    // reason, before a chat is made for it.
+    const refused = refusalFor(words.trim(), menus.commands, { app: harnessLabel(currentHarness), listed: menus.listed })
+    if (refused) throw new Error(refused)
+    // The App's own words for what this screen sets (/models, /thinking)
+    // count as RMA's; the ones that need a chat wait for one.
+    const before = ['model', 'effort', 'fast', 'permissions', 'rename', 'help', ...Object.keys(ACTION_TARGETS)]
+    const { run, text: message } = takeCommands(words.trim(), [
+      ...ownCommands({ inChat: false, cloud: cloudReady }),
+      ...menus.appCommands.filter((c) => before.includes(c.action)),
+    ])
+    // The first message's pictures and picked elements, refused here when
+    // the app can't take them - before a chat is made.
+    const payload = outgoingOrThrow(message, items, {
+      images: takesImages,
+      app: harnessLabel(currentHarness),
+      remote: Boolean(target) && target !== thisDevice,
+    })
+    return { run, message, payload }
+  }
+
+  // Read through the ref: what the page shows once it is ready is what counts.
+  const dispatch = useRef(null)
+  dispatch.current = async ({ id: heldId, text: words, items }, { after: chat }) => {
+    // RMA's commands set this chat's start (model, effort, fast,
+    // permissions), its name, and whether it goes on Cloud; the rest is
+    // the first message.
+    const { run, message, payload } = readMessage(words, items)
+    // The message before this one made the chat.
+    if (chat) {
+      await queueMessage(chat, payload.text, mentionedChats(message, chats), payload.attachments,
+        { requestId: outbox.asking(heldId, 'queue').requestId })
+      return chat
+    }
+    const picked = Object.fromEntries(run.map((c) => [c.action ?? c.name, c.arg]))
+    // `/model My server/qwen` names a source with its model. A word nobody
+    // knows stays with the source on screen.
+    const typed = picked.model ? typedModel({
+      items: modelItems, connections, source, word: picked.model,
+      app: currentHarness.id, appName: harnessLabel(currentHarness), sharing,
+    }) : null
+    if (typed?.problem) throw consoleError(typed.problem)
+    if (typed) picked.model = typed.model
+    if ('effort' in picked) {
+      const row = connectionOf(typed ? typed.source : source) ? null : models.find((each) => each.model === (typed?.model ?? model))
+      picked.effort = typedEffort(picked.effort, row?.reasoning_efforts, row ? row.display_name ?? row.model : typed?.model ?? shownModelName ?? 'The default model')
+    }
+    if (planSelected && connectionOf(typed?.source)) {
+      // The plan's rules shaped this screen (no folder, no pictures), so the
+      // source moves first and the message waits for a second look.
+      setModel(typed.model)
+      setSource(typed.source)
+      throw consoleError('This chat now uses your own model instead of your ChatGPT plan. Remove the /model command and send again.')
+    }
+    const startSource = typed ? typed.source : source
+    if ('help' in picked) setShowHelp(true)
+    for (const action of Object.keys(ACTION_TARGETS)) {
+      if (!(action in picked)) continue
+      const target = ACTION_TARGETS[action]
+      if (target.view) requestApp('view', { id: target.view })
+      else openPopup('settings', { section: target.settings })
+    }
+    if (picked.permissions) rememberPermission(currentHarness.id, picked.permissions, permissionWords)
+    const fastPicked = !planSelected && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
+    if (!payload.text && !payload.attachments.length) {
+      // Only commands: they set this screen's pickers.
+      if (typed) {
         setModel(typed.model)
         setSource(typed.source)
-        throw consoleError('This chat now uses your own model instead of your ChatGPT plan. Remove the /model command and send again.')
       }
-      const startSource = typed ? typed.source : source
-      if ('help' in picked) setShowHelp(true)
-      for (const action of Object.keys(ACTION_TARGETS)) {
-        if (!(action in picked)) continue
-        const target = ACTION_TARGETS[action]
-        if (target.view) requestApp('view', { id: target.view })
-        else openPopup('settings', { section: target.settings })
-      }
-      if (picked.permissions) rememberPermission(currentHarness.id, picked.permissions, permissionWords)
-      const fastPicked = !planSelected && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
-      // The first message's pictures and picked elements, refused here when
-      // the app can't take them - before a chat is made.
-      const sent = attached
-      const payload = outgoingOrThrow(message, sent, {
-        images: takesImages,
-        app: harnessLabel(currentHarness),
-        remote: Boolean(target) && target !== thisDevice,
-      })
-      if (!payload.text && !payload.attachments.length) {
-        // Only commands: they set this screen's pickers.
-        if (typed) {
-          setModel(typed.model)
-          setSource(typed.source)
-        }
-        if (picked.effort) setEffort(picked.effort)
-        if ('fast' in picked) setFast(fastPicked)
-        if (picked.permissions) setPermission(picked.permissions)
-        clearSentDraft()
-        return
-      }
-      // Optional Home @Bot routing: when sending without an explicit Bot target
-      // on a prompt mentioning `@handle` or untargeted Bot intent, resolve
-      // gracefully via POST /sessions/route while preserving the App-direct flow.
-      let resolvedBotId = !paired && !planSelected ? botTarget?.id ?? null : null
-      let resolvedParticipants = !paired && !planSelected && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
-        ? botTarget.participantBotIds
-        : null
-      if (!paired && !planSelected && !resolvedBotId && payload.text) {
-        const hasBotMention = /(?:^|\s)@[a-z0-9][a-z0-9_-]{0,47}\b/i.test(payload.text)
-        const hasBotIntent = /\b(?:ask|tell|have)\s+(?:my\s+)?bot\b/i.test(payload.text)
-        if (hasBotMention || hasBotIntent) {
-          try {
-            const targetApi = apiFor(target)
-            if (targetApi?.ready && typeof targetApi.call === 'function') {
-              const routed = await targetApi.call(
-                'POST',
-                '/sessions/route',
-                { prompt: payload.text },
-                { timeoutMs: 2500 },
-              )
-              if (routed?.bot_id) {
-                resolvedBotId = routed.bot_id
-                if (Array.isArray(routed.participant_bot_ids) && routed.participant_bot_ids.length) {
-                  resolvedParticipants = routed.participant_bot_ids
-                }
+      if (picked.effort) setEffort(picked.effort)
+      if ('fast' in picked) setFast(fastPicked)
+      if (picked.permissions) setPermission(picked.permissions)
+      return
+    }
+    // Optional Home @Bot routing: when sending without an explicit Bot target
+    // on a prompt mentioning `@handle` or untargeted Bot intent, resolve
+    // gracefully via POST /sessions/route while preserving the App-direct flow.
+    let resolvedBotId = !paired && !planSelected ? botTarget?.id ?? null : null
+    let resolvedParticipants = !paired && !planSelected && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
+      ? botTarget.participantBotIds
+      : null
+    if (!paired && !planSelected && !resolvedBotId && payload.text) {
+      const hasBotMention = /(?:^|\s)@[a-z0-9][a-z0-9_-]{0,47}\b/i.test(payload.text)
+      const hasBotIntent = /\b(?:ask|tell|have)\s+(?:my\s+)?bot\b/i.test(payload.text)
+      if (hasBotMention || hasBotIntent) {
+        try {
+          const targetApi = apiFor(target)
+          if (targetApi?.ready && typeof targetApi.call === 'function') {
+            const routed = await targetApi.call(
+              'POST',
+              '/sessions/route',
+              { prompt: payload.text },
+              { timeoutMs: 2500 },
+            )
+            if (routed?.bot_id) {
+              resolvedBotId = routed.bot_id
+              if (Array.isArray(routed.participant_bot_ids) && routed.participant_bot_ids.length) {
+                resolvedParticipants = routed.participant_bot_ids
               }
             }
-          } catch {
-            /* graceful fallback to App-direct chat when route is unavailable */
           }
+        } catch {
+          /* graceful fallback to App-direct chat when route is unavailable */
         }
       }
-      // Where the chat starts is said in as many words. The machine's list may
-      // still be on its way, and without it the machine would decide alone.
-      let start = { source: connectionOf(startSource) ?? undefined }
-      if (!paired && !managedAccountId) {
-        let known = machineModels?.connections ?? null
-        let older = machineModels?.error?.code === NEEDS_NEWER_RMA
-        if (!known && !older) {
-          try {
-            known = await connectionsFor(target)
-          } catch (err) {
-            older = err?.code === NEEDS_NEWER_RMA
-          }
+    }
+    // Where the chat starts is said in as many words. The machine's list may
+    // still be on its way, and without it the machine would decide alone.
+    let start = { source: connectionOf(startSource) ?? undefined }
+    if (!paired && !managedAccountId) {
+      let known = machineModels?.connections ?? null
+      let older = machineModels?.error?.code === NEEDS_NEWER_RMA
+      if (!known && !older) {
+        try {
+          known = await connectionsFor(target)
+        } catch (err) {
+          older = err?.code === NEEDS_NEWER_RMA
         }
-        start = chatStart({
-          app: currentHarness.id, source: startSource, older,
-          connections: takesConnections(currentHarness.id, known) ? known : null,
-        })
       }
-      const startEndpoint = start.source
-      const requestedModel = picked.model ?? (start.model !== undefined ? start.model : managedAccountId ? model : startModel)
-      if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
-        throw new Error('That model isn’t available with this ChatGPT plan.')
-      }
-      const selectedModel = planSelected
-        ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
-        : requestedModel
-      const pointed = mentionedChats(message, chats)
-      // A Bot has its own setup, so a chat with one says nothing about the next.
-      const used = resolvedBotId ? null : {
-        harness: currentHarness.id,
-        // A model nobody picked stays the App's to choose.
-        model: connectionOf(startEndpoint) || picked.model || model !== pinnedModel.current ? selectedModel : null,
-        source: connectionOf(startEndpoint),
-        effort: picked.effort ?? chosenEffort,
-      }
-      const setup = [
-        planSelected ? null : workspace,
-        currentHarness.id,
-        selectedModel ?? undefined,
-        fastPicked || undefined,
-        picked.effort ?? chosenEffort ?? undefined,
-        planSelected ? undefined : picked.permissions ?? chosenPermission ?? undefined,
-      ]
-      const place = {
-        deviceId: planSelected ? null : target,
-        synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
-        // Said in as many words, so an App whose default is a connection does
-        // not take over a chat the person put on the App's own models. An
-        // App account already says it.
-        endpointId: startEndpoint,
-        appAccountId: connectionOf(startEndpoint) ? null : managedAccountId,
-        botId: resolvedBotId,
-        ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
-        ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
-      }
-      const created = await sendOnce(composerKey, [setup, place], 'create', (_way, requestId) =>
-        createChat(payload.text, ...setup, {
-          ...place,
-          mentionedChats: pointed,
-          attachments: payload.attachments,
-          returnDelivery: true,
-          requestId,
-        }))
-      const id = typeof created === 'string' ? created : created.id
-      if (used) rememberLast(used)
-      if (providerAccounts && chosenAccount.selected) {
-        rememberAppAccount(accountKey, chosenAccount.selected.id)
-      }
-      created.delivery?.catch((err) => {
-        const chatKey = scopedComposerKey(id, composerScope)
-        noteUnanswered(chatKey, [payload.text.trim(), pointed, payload.attachments], 'prompt', err)
-        recoverDraft(chatKey, message, sent)
+      start = chatStart({
+        app: currentHarness.id, source: startSource, older,
+        connections: takesConnections(currentHarness.id, known) ? known : null,
       })
-      // A page or element shared from the browser before the chat existed.
-      chatMade(id, tellDaemon, composerKey)
-      // What was sent leaves; anything added meanwhile follows the message
-      // into its chat's composer.
-      for (const item of sent) removeAttachment(composerKey, item.id)
-      moveAttachments(composerKey, scopedComposerKey(id, composerScope))
-      // The chat is there: a name that failed must not send the message again.
-      if (picked.rename) await renameChat(id, picked.rename).catch(() => {})
+    }
+    const startEndpoint = start.source
+    const requestedModel = picked.model ?? (start.model !== undefined ? start.model : managedAccountId ? model : startModel)
+    if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
+      throw new Error('That model isn’t available with this ChatGPT plan.')
+    }
+    const selectedModel = planSelected
+      ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
+      : requestedModel
+    const pointed = mentionedChats(message, chats)
+    // A Bot has its own setup, so a chat with one says nothing about the next.
+    const used = resolvedBotId ? null : {
+      harness: currentHarness.id,
+      // A model nobody picked stays the App's to choose.
+      model: connectionOf(startEndpoint) || picked.model || model !== pinnedModel.current ? selectedModel : null,
+      source: connectionOf(startEndpoint),
+      effort: picked.effort ?? chosenEffort,
+    }
+    const setup = [
+      planSelected ? null : workspace,
+      currentHarness.id,
+      selectedModel ?? undefined,
+      fastPicked || undefined,
+      picked.effort ?? chosenEffort ?? undefined,
+      planSelected ? undefined : picked.permissions ?? chosenPermission ?? undefined,
+    ]
+    const place = {
+      deviceId: planSelected ? null : target,
+      synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
+      // Said in as many words, so an App whose default is a connection does
+      // not take over a chat the person put on the App's own models. An
+      // App account already says it.
+      endpointId: startEndpoint,
+      appAccountId: connectionOf(startEndpoint) ? null : managedAccountId,
+      botId: resolvedBotId,
+      ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
+      ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
+    }
+    const { requestId } = outbox.asking(heldId, 'create', [setup, place])
+    const created = await createChat(payload.text, ...setup, {
+      ...place,
+      mentionedChats: pointed,
+      attachments: payload.attachments,
+      returnDelivery: true,
+      requestId,
+    })
+    const id = typeof created === 'string' ? created : created.id
+    if (used) rememberLast(used)
+    if (providerAccounts && chosenAccount.selected) {
+      rememberAppAccount(accountKey, chosenAccount.selected.id)
+    }
+    // A page or element shared from the browser before the chat existed.
+    chatMade(id, tellDaemon, composerKey)
+    // The chat is there: a name that failed must not send the message again.
+    if (picked.rename) await renameChat(id, picked.rename).catch(() => {})
+    const box = scopedComposerKey(id, composerScope)
+    outbox.note(heldId, { text: message, said: payload.text, going: 'prompt' })
+    if (here.current) {
       rememberComposer(boxRef.current, id)
       if (!phone) beginSwitch()
-      clearSentDraft()
-      composerDrafts.move(composerKey, scopedComposerKey(id, composerScope))
+      // The message goes with its chat, and so does what was added meanwhile.
+      moveComposer(composerKey, box, { place: { after: null } })
       draftChoices.sent(composerKey)
       onOpen(id)
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(false)
+    } else {
+      // The person went elsewhere: the chat is made, and nothing pulls them
+      // back or takes what this box holds by now.
+      boardDrafts.opened(composerKey, id)
+      outbox.move(composerKey, box, { place: { after: null } })
+      draftChoices.sent(composerKey)
     }
+    await created.delivery
+    return id
+  }
+
+  const work = async (message, order) => {
+    if (!order.after) await settled()
+    return dispatch.current(message, order)
+  }
+
+  const goOut = async (sent) => {
+    setError(null)
+    const { why } = await sent
+    if (why) setError(why)
+  }
+  const start = async () => {
+    if (!canSend) return
+    try {
+      const { run } = readMessage(text, attached)
+      // The chat being made has its settings: words that set one wait.
+      if (busy && run.length) return
+    } catch (err) {
+      setError(sendProblem(err))
+      return
+    }
+    advanceComposerDraft(composerKey)
+    const { id } = outbox.take(composerKey)
+    await goOut(outbox.send(id, work))
+  }
+  const editHeld = ({ id }) => {
+    advanceComposerDraft(composerKey)
+    if (outbox.edit(composerKey, id)) inputRef.current?.focus()
   }
 
   // The one way a folder becomes a project: pick it on the machine that
@@ -2348,6 +2387,8 @@ function NewChatPage({
       <BoxNotice open={Boolean(goneNote)} kind="note">{goneNote}</BoxNotice>
       <BoxNotice open={Boolean(addProjectError)} kind="problem">{addProjectError}</BoxNotice>
       <ProblemNotice text={error ?? bound} />
+      <HeldMessages messages={held} sendingWords="Starting the chat…" canRetry={canStart} canEdit={!text.trim() && !attached.length}
+        onRetry={({ id }) => goOut(outbox.retry(composerKey, id, work))} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
     </>
   )
 
@@ -2678,12 +2719,11 @@ function NewChatPage({
                     composer={composerKey}
                     workspace={workspace}
                     actions={attachInput.pluginActions}
-                    disabled={busy}
                   />
                 </ComponentBoundary>
               )}
               <ChatSendActions runAction={null} showSend canSend={Boolean(canSend)} sendLabel="Start chat"
-                sendHint={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')} onSend={start} />
+                sendHint={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')} onSend={() => start()} />
             </div>
           </div>
         </div>

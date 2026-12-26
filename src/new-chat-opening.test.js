@@ -127,6 +127,6 @@ test('New chat opens by these rules and keeps the choices beside the text', () =
     ['model, setModel', 'model'], ['effort, setEffort', 'effort'], ['permission, setPermission', 'permission'],
     ['fast, setFast', 'fast'], ['askedAccount, setAskedAccount', 'account'], ['accountSelection, setAccountSelection', 'accountPick'],
   ]) assert.ok(view.includes(`const [${state}] = useState(opening.${field})`), field)
-  assert.match(view, /draftChoices\.write\(composerKey, text === '' && !attached\.length \? null : \{/)
-  assert.match(view, /clearSentDraft\(\)\r?\n\s*composerDrafts\.move\(composerKey, [^\n]*\r?\n\s*draftChoices\.sent\(composerKey\)/, 'the text goes first')
+  assert.match(view, /draftChoices\.write\(composerKey, text === '' && !attached\.length && !held\.length \? null : \{/)
+  assert.match(view, /moveComposer\(composerKey, [^\n]*\r?\n\s*draftChoices\.sent\(composerKey\)/, 'the text goes first')
 })

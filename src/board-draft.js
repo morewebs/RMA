@@ -5,6 +5,7 @@
 import { linkBacklogChat, loadBoardState, saveBoardState } from './board.js'
 import { composerDrafts } from './composer-drafts.js'
 import { carryAppDraft } from './app-selection.js'
+import { heldSlot } from './outbox.js'
 
 const KEY = 'openremote-board-draft:'
 
@@ -46,11 +47,13 @@ export function createBoardDrafts({ drafts, storage, link }) {
     latest.set(key, drafts.read(key))
     const stop = drafts.subscribe(() => {
       if (!latest.has(key)) return stop()
+      // The card's text is on its way, and what is typed now is another message.
+      if (drafts.read(heldSlot(key))) return
       const text = drafts.read(key)
       if (text.trim()) return latest.set(key, text)
       // A send empties the draft and opens its chat in one go. Emptied and
       // nothing opened: the person dropped it.
-      setTimeout(() => { if (latest.has(key) && !drafts.read(key).trim()) forget(key) })
+      setTimeout(() => { if (latest.has(key) && !drafts.read(key).trim() && !drafts.read(heldSlot(key))) forget(key) })
     })
   }
   // After a reload the drafts are back, so their cards are followed again.

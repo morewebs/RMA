@@ -19,6 +19,7 @@ test('another try is offered only where it can end differently', () => {
   assert.equal(canTryAgain(new TypeError('Failed to fetch')), true)
   assert.equal(canTryAgain(failed('busy', { status: 409 })), true)
   assert.equal(canTryAgain(failed('', { code: STILL_WORKING })), true)
+  assert.equal(canTryAgain(Object.assign(new Error('Choose an App account first.'), { again: true })), true)
   assert.equal(canTryAgain(consoleError('A picture is over 5 MB')), false)
   assert.equal(canTryAgain(new Error('There is no answer to copy yet.')), false)
 })
