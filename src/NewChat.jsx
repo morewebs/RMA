@@ -2006,15 +2006,17 @@ export default function NewChat({
   // An App without accounts keeps the place once a choice was asked for there.
   const asksWithoutAccounts = !accountsUsable && Boolean(accountLost || (chosenHere && !sourceId))
   const holdsAccountSlot = providerAccounts || asksWithoutAccounts
+  const accountTriggerLabel = accountNote
+    ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
+    : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`
   const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
     && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
       <div className="nc-app-account">
         <button
           type="button"
           className="nc-account-trigger"
-          aria-label={accountNote
-            ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
-            : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`}
+          aria-label={accountTriggerLabel}
+          title={accountTriggerLabel}
           aria-haspopup="listbox"
           aria-expanded={accountPickerOpen}
           onClick={(event) => setPicker(accountPickerOpen ? null : {
@@ -2023,12 +2025,22 @@ export default function NewChat({
             opener: event.currentTarget,
           })}
         >
-          <UserCircle size={18} aria-hidden="true" />
+          <UserCircle size={16} aria-hidden="true" />
           <span className="nc-account-name">
-            <span>{accountNote
-              ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
-              : planSelected ? 'Using ChatGPT plan' : `${harnessLabel(currentHarness)} account`}</span>
-            <strong className={chosenAccount.selected ? 'pv' : undefined}>{chosenAccount.selected?.label ?? 'Choose account'}</strong>
+            {accountNote ? (
+              <span className="nc-account-app">
+                {accountNote.name && <span className="pv">{accountNote.name}</span>}
+                {accountNote.text}
+              </span>
+            ) : planSelected ? (
+              <span className="nc-account-app">Using ChatGPT plan</span>
+            ) : (
+              <span className="nc-account-app">{harnessLabel(currentHarness)} account</span>
+            )}
+            <span className="nc-account-sep" aria-hidden="true">·</span>
+            <strong className={chosenAccount.selected ? 'pv' : undefined}>
+              {chosenAccount.selected?.label ?? 'Choose account'}
+            </strong>
           </span>
           <CaretDown size={13} aria-hidden="true" />
         </button>
@@ -2060,6 +2072,13 @@ export default function NewChat({
       </div>
     )
 
+  const accountSlot = holdsAccountSlot ? (
+    <div className="nc-account-slot">
+      {appAccountPicker}
+      <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
+    </div>
+  ) : null
+
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
       {topRight}
@@ -2067,13 +2086,8 @@ export default function NewChat({
         <h1 className="nc-greeting">
           {mobileStatus?.title ?? 'New chat'}
         </h1>
-        {/* Held open for an App that can have accounts, so the list arriving moves nothing. */}
-        {holdsAccountSlot ? (
-          <div className="nc-account-slot">
-            {appAccountPicker}
-            <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
-          </div>
-        ) : null}
+        {/* On a phone the account keeps its own spot under the greeting. */}
+        {phone && accountSlot}
         {mobileStatus && (
           <div className="nc-mobile-guidance" role="status">
             <p>{mobileStatus.detail}</p>
@@ -2243,6 +2257,7 @@ export default function NewChat({
               <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
             </button>
           )}
+          {!phone && accountSlot}
         </div>
       </div>
       <div

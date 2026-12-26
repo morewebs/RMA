@@ -63,7 +63,7 @@ test('the forms and New chat wait for a choice instead of going on without the a
   assert.match(newchat, /&& !accountsBlocked && !planModelsBlocked/)
   const canSend = newchat.slice(newchat.indexOf('const canSend ='), newchat.indexOf('const sendWhy ='))
   assert.doesNotMatch(canSend, /needsSignIn|looksSignedOut/, 'an App with a key of its own reads as signed out, and still works')
-  assert.match(newchat, /holdsAccountSlot \? \(\s*<div className="nc-account-slot">\s*\{appAccountPicker\}/)
+  assert.match(newchat, /const accountSlot = holdsAccountSlot \? \(\s*<div className="nc-account-slot">\s*\{appAccountPicker\}/)
 })
 
 test('App usage goes by the machine that runs the chat, not by this one', () => {
