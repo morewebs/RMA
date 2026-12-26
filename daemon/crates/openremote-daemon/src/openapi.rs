@@ -121,7 +121,7 @@ fn core_schemas() -> Value {
                 },
                 "integration_level": {
                     "type": "string",
-                    "enum": ["direct", "standard", "ultra"]
+                    "enum": ["direct", "standard"]
                 }
             }
         },

@@ -1602,21 +1602,16 @@ pub enum IntegrationLevel {
     /// switching. Users still choose their App when starting a chat.
     Direct,
     /// Default RMA: cross-App agents, in-chat App switching, browser tools,
-    /// MCP servers, and scoped plugins.
+    /// MCP servers, and scoped plugins. "ultra" was a third level that added
+    /// only a label: a saved one, or one an older console sends, means this.
     #[default]
+    #[serde(alias = "ultra")]
     Standard,
-    /// Power-user mode: expanded agent control, full plugin tool access, and
-    /// autonomous cross-App orchestration.
-    Ultra,
 }
 
 impl IntegrationLevel {
     pub const fn is_direct(self) -> bool {
         matches!(self, Self::Direct)
-    }
-
-    pub const fn is_ultra(self) -> bool {
-        matches!(self, Self::Ultra)
     }
 
     pub const fn allows_integrations(self) -> bool {
@@ -1631,15 +1626,13 @@ impl IntegrationLevel {
         match self {
             Self::Direct => "direct",
             Self::Standard => "standard",
-            Self::Ultra => "ultra",
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "direct" => Some(Self::Direct),
-            "standard" => Some(Self::Standard),
-            "ultra" => Some(Self::Ultra),
+            "standard" | "ultra" => Some(Self::Standard),
             _ => None,
         }
     }
@@ -1834,14 +1827,11 @@ mod plugin_tests {
         assert!(!IntegrationLevel::Direct.allows_app_switch());
         assert!(IntegrationLevel::Standard.allows_integrations());
         assert!(IntegrationLevel::Standard.allows_app_switch());
-        assert!(IntegrationLevel::Ultra.is_ultra());
-        assert!(IntegrationLevel::Ultra.allows_integrations());
 
         for (raw, expected) in [
             ("direct", IntegrationLevel::Direct),
             ("standard", IntegrationLevel::Standard),
-            ("ultra", IntegrationLevel::Ultra),
-            ("  ULTRA ", IntegrationLevel::Ultra),
+            ("  STANDARD ", IntegrationLevel::Standard),
         ] {
             assert_eq!(IntegrationLevel::parse(raw), Some(expected));
             let json = serde_json::to_string(&expected).unwrap();
@@ -1850,5 +1840,16 @@ mod plugin_tests {
             assert_eq!(decoded, expected);
         }
         assert_eq!(IntegrationLevel::parse("unknown"), None);
+    }
+
+    #[test]
+    fn the_retired_ultra_level_reads_as_standard_and_is_never_written() {
+        let saved: IntegrationLevel = serde_json::from_str("\"ultra\"").unwrap();
+        assert_eq!(saved, IntegrationLevel::Standard);
+        assert_eq!(serde_json::to_string(&saved).unwrap(), "\"standard\"");
+        assert_eq!(
+            IntegrationLevel::parse("  ULTRA "),
+            Some(IntegrationLevel::Standard)
+        );
     }
 }

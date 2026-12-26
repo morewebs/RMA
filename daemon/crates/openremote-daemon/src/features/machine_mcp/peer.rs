@@ -209,7 +209,7 @@ fn no_start_folder(folder: &Path) -> String {
     format!(
         "Nothing was done, because the folder work starts in is not there right now: {}. It may \
          have been moved, or be on a drive that is not connected. Ask the user to bring it back, \
-         or to choose another start folder in RMA on that computer, under Settings, Machine MCP, \
+         or to choose another start folder in RMA on that computer, under Settings, Other assistants, \
          then try again.",
         folder.display()
     )

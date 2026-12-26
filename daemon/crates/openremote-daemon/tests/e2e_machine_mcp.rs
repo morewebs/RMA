@@ -524,7 +524,7 @@ async fn a_start_folder_that_is_gone_stops_new_calls_and_no_repeats() {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(
         text(&refused).starts_with("Nothing was done")
-            && text(&refused).contains("in RMA on that computer, under Settings, Machine MCP"),
+            && text(&refused).contains("on that computer, under Settings, Other assistants"),
         "{refused}"
     );
 

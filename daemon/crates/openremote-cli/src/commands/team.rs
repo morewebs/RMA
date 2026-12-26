@@ -359,7 +359,7 @@ async fn worker_apps_without_a_chat(
     let settings = ctx.client.team_settings_get().await?;
     if settings.get("tools").and_then(Value::as_bool) == Some(false) {
         return Err(ExecError::Usage(
-            "Team tools are turned off in Settings > Agents.".into(),
+            "Team tools are turned off in Settings > Worker chats.".into(),
         ));
     }
     let allowed: Vec<&str> = settings
@@ -387,7 +387,7 @@ async fn worker_apps_without_a_chat(
         .collect();
     if usable.is_empty() {
         return Err(ExecError::Usage(
-            "No App is available for workers: none is installed and signed in, or the team settings allow none (Settings > Agents)."
+            "No App is available for workers: none is installed and signed in, or the team settings allow none (Settings > Worker chats)."
                 .into(),
         ));
     }
@@ -463,7 +463,7 @@ async fn worker_apps_without_a_chat(
                 entry["permission"] = json!(word);
                 entry["permission_source"] = json!("settings");
                 lines.push(format!(
-                    "  permission: workers run with \"{word}\", as set in Settings > Agents"
+                    "  permission: workers run with \"{word}\", as set in Settings > Worker chats"
                 ));
             }
             (None, Some(word)) => {

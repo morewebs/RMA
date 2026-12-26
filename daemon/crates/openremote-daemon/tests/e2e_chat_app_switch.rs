@@ -301,7 +301,8 @@ async fn direct_integration_mode_blocks_app_switch_and_allows_choosing_on_start(
     .await;
     assert_eq!(blocked.status, 409, "{}", blocked.raw);
 
-    // Switching to Ultra re-enables in-chat App switching.
+    // An older console can still ask for "ultra". It means Standard, which
+    // allows in-chat App switching again.
     let set_ultra = call(
         &daemon,
         "PUT",
@@ -310,7 +311,7 @@ async fn direct_integration_mode_blocks_app_switch_and_allows_choosing_on_start(
     )
     .await;
     assert_eq!(set_ultra.status, 200, "{}", set_ultra.raw);
-    assert_eq!(set_ultra.body["integration_level"], "ultra");
+    assert_eq!(set_ultra.body["integration_level"], "standard");
     assert_eq!(set_ultra.body["chat_app_switch"], true);
 
     let allowed = switch(

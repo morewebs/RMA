@@ -660,7 +660,7 @@ fn refusal(tool: &str, needs: Access, access: Access) -> String {
     };
     format!(
         "{tool} is not allowed: the user lets agents {may} on this computer. If you need it, ask \
-         the user to allow {want} in RMA on that computer, under Settings, Machine MCP, \
+         the user to allow {want} in RMA on that computer, under Settings, Other assistants, \
          and then try again. The settings of this chat or its connectors cannot change it."
     )
 }

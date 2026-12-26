@@ -40,7 +40,7 @@ impl Supervisor {
             if next.harness != session.harness {
                 if !self.integration_level().allows_app_switch() {
                     return Err(SupervisorError::Conflict(
-                        "Switching Apps is disabled in Direct mode. Change Integration mode in Settings to switch Apps."
+                        "Switching Apps is off while Apps run without RMA's tools. Turn RMA's tools back on in Settings > Apps to switch."
                             .into(),
                     ));
                 }

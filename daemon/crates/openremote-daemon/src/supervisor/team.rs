@@ -1076,7 +1076,7 @@ impl Supervisor {
         }
         if lines.is_empty() {
             return Err(
-                "No harness is available for workers: none is installed and signed in, or the user has allowed none in Settings > Agents."
+                "No harness is available for workers: none is installed and signed in, or the user has allowed none in Settings > Worker chats."
                     .into(),
             );
         }
@@ -1524,7 +1524,7 @@ impl Supervisor {
         // lowered while it waited its turn holds for it.
         let settings = self.team_settings();
         if !settings.tools {
-            return Err("Team tools are turned off in Settings > Agents.".into());
+            return Err("Team tools are turned off in Settings > Worker chats.".into());
         }
         let lead = self.live_caller(caller)?;
         refuse_read_only(&lead, "start workers")?;
@@ -1568,7 +1568,7 @@ impl Supervisor {
         let depth = tree.depth(caller);
         if depth >= settings.max_depth {
             return Err(format!(
-                "You cannot start workers: you are {} here, and the user's limit is {} deep (Settings > Agents). Do the work yourself, or say in your report what you need.",
+                "You cannot start workers: you are {} here, and the user's limit is {} deep (Settings > Worker chats). Do the work yourself, or say in your report what you need.",
                 if depth == 0 {
                     "at the top of a team".to_string()
                 } else {
@@ -2428,7 +2428,7 @@ impl Supervisor {
         let depth = tree.depth(&target.id);
         if depth > settings.max_depth {
             return Err(format!(
-                "\"{name}\" is {depth} steps below the user's own chat, deeper than the user's limit of {} (Settings > Agents), so it cannot resume.",
+                "\"{name}\" is {depth} steps below the user's own chat, deeper than the user's limit of {} (Settings > Worker chats), so it cannot resume.",
                 settings.max_depth
             ));
         }

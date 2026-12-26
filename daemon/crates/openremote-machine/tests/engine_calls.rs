@@ -264,7 +264,7 @@ async fn access_decides_what_is_listed_and_what_runs() {
         assert!(failed(&result));
         assert!(
             text(&result).contains("ask the user to allow")
-                && text(&result).contains("in RMA on that computer, under Settings, Machine MCP"),
+                && text(&result).contains("on that computer, under Settings, Other assistants"),
             "{}",
             text(&result)
         );

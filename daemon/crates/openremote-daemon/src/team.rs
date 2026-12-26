@@ -553,7 +553,7 @@ pub async fn call(
     holds_s: Option<u64>,
 ) -> Value {
     if !supervisor.team_settings().tools {
-        return error_result("Team tools are turned off in Settings > Agents.");
+        return error_result("Team tools are turned off in Settings > Worker chats.");
     }
     let need = |key: &str| {
         text_arg(args, key)
