@@ -5,6 +5,7 @@ import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots } from './bots.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
+import { createMockRules, rulesScenario } from './rules.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -84,7 +85,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -100,7 +101,7 @@ async function dictationPlugin(enabled) {
 
 /** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
-  let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
+  let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
   let recap, apps, dictation
   let cloudSigningIn
   let usageOut = false
@@ -118,6 +119,22 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   }
   const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
   const mockBots = createMockBots({ startRun })
+  // A rule run by hand stops at its first command, unless its permission lets it pass.
+  const mockRules = createMockRules({
+    chatOf: (id) => sessions.find((chat) => chat.id === id),
+    startRun(rule, title) {
+      const chat = { ...session(randomUUID(), title, rule.harness, rule.workspace), model: rule.model ?? null,
+        permission_mode: rule.permission_mode ?? 'default', started_by: 'automation', rule_id: rule.id }
+      sessions.unshift(chat)
+      say(chat, 'user', rule.task)
+      if (rule.permission_mode !== 'bypass_permissions') askApproval(chat)
+      else {
+        say(chat, 'assistant', 'Finished. Nothing needs your attention.')
+        status(chat, 'idle')
+      }
+      return chat
+    },
+  })
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   let revision = 1
@@ -276,9 +293,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       projects = bots.projects
       sessions = bots.chats.map(({ lines: _lines, ago: _ago, ...chat }) => chat)
     }
+    const saved = next === 'automations' ? rulesScenario({ session, now }) : null
+    if (saved) sessions = saved.chats.map(({ asks: _asks, ...chat }) => chat)
+    mockRules.reset(saved?.rules)
     // Listed newest first, an hour apart, so every sort has something to sort.
     sessions.forEach((chat, i) => { chat.created_at = now - i * 3_600_000 })
-    automations = []
     acpApps = []
     cloudSigningIn = false
     appSettings = {
@@ -308,6 +327,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual RMA UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
+    for (const { id, asks } of saved?.chats ?? []) if (asks) askApproval(sessions.find((chat) => chat.id === id), asks)
     // Two Apps at work, for the island's faces and step line.
     if (next === 'island') {
       for (const [chat, command] of [[sessions[1], 'npm test'], [sessions[2], 'npm run build']]) {
@@ -891,12 +911,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }] : [], found: [], global_pending: [] })
       if (['/marketplaces', '/mcp-servers'].includes(path)) return reply(res, [])
       if (path === '/marketplaces/catalog') return reply(res, { entries: [], errors: [] })
-      if (path === '/automations' && method === 'GET') return reply(res, automations)
-      if (path === '/automations' && method === 'POST') {
-        const rule = { ...body, id: body.id ?? randomUUID(), enabled: body.enabled ?? true }
-        automations = [...automations.filter(r => r.id !== rule.id), rule]
-        return reply(res, rule)
-      }
+      const rules = mockRules.handle(method, path, body)
+      if (rules) return reply(res, rules.body, rules.status)
       if (/^\/harnesses\/[^/]+\/models$/.test(path)) {
         const id = path.split('/')[2]
         if (scenario === 'models' && sampleModels[id]) return reply(res, sampleModels[id].map(([model, display_name, more], i) => ({
@@ -955,7 +971,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots', 'automations'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })

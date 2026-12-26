@@ -524,3 +524,33 @@ test('Machine MCP answers every route its page uses, through the page’s own cl
   await reset('gateway_too_old')
   await assert.rejects(client.turnOn(false), error => error.code === 'gateway_too_old')
 })
+
+test('the automations scenario has a run that waits, and answering it frees its rule', async t => {
+  const { api } = await fixture(t, { scenario: 'automations' })
+  const rule = async (id) => (await api.automations()).find((row) => row.id === id)
+  const chatOf = async (id) => (await api.sessions()).find((row) => row.id === id)
+
+  const tests = await rule('rule-tests')
+  const [run] = tests.runs
+  assert.equal(run.status, 'running')
+  const chat = await chatOf(run.chat)
+  assert.equal(chat.status, 'waiting')
+  assert.equal(chat.started_by, 'automation')
+  assert.equal(chat.rule_id, tests.id)
+  assert.ok(chat.title.startsWith(`${tests.name} - `))
+  await assert.rejects(api.runRule(tests.id), (error) => error.status === 409)
+
+  const [decision] = await api.decisions(run.chat)
+  await api.answer(decision.id, 'allow')
+  assert.equal((await rule('rule-tests')).runs[0].status, 'completed')
+
+  const started = await api.runRule(tests.id)
+  assert.equal(started.rule_id, tests.id)
+  const saved = await api.saveRule({ ...tests, name: 'Tests', trigger: { kind: 'schedule', cron: '0 9 * * 1' } })
+  assert.equal(saved.trigger.cron, '0 9 * * 1')
+  assert.equal(saved.runs[0].chat, started.id, 'an edit keeps the runs')
+  await api.setRuleEnabled(tests.id, false)
+  assert.equal((await rule('rule-tests')).enabled, false)
+  await api.removeRule(tests.id)
+  assert.equal(await rule('rule-tests'), undefined)
+})
