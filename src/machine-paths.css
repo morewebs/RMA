@@ -1,0 +1,34 @@
+.machine-paths { display: grid; margin: 1.3rem 0 0; padding: 0; list-style: none; }
+.machine-paths li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .85rem;
+  border-top: 1px solid var(--line-control);
+  padding-block: .95rem;
+}
+.machine-paths li > svg { margin-block-start: .1rem; color: var(--text-accent); }
+.machine-paths h3 { margin: 0; font-size: 1rem; }
+.machine-paths p { margin: .35rem 0 .45rem; font-size: .9rem; }
+.machine-paths strong { color: var(--text-1); }
+.machine-paths a, .machine-paths button {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--text-accent);
+  font-size: .9rem;
+  font-weight: 550;
+  text-align: start;
+}
+.machine-paths button {
+  padding: 6px 10px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  cursor: pointer;
+}
+.machine-paths a { text-decoration: underline; text-underline-offset: .22em; }
+.machine-paths a svg { flex: none; }
+.machine-paths button:hover { background: var(--surface-hover); }
+.machine-paths :is(a, button):focus-visible { outline: 2px solid var(--text-accent); outline-offset: 3px; }

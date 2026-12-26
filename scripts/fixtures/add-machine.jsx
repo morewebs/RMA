@@ -51,7 +51,7 @@ function Fixture() {
   }
   return (
     <ConsoleContext.Provider value={{ ...context, cloud }}>
-      <AddMachineModal onClose={() => {}} />
+      <AddMachineModal linux onClose={() => {}} />
     </ConsoleContext.Provider>
   )
 }

@@ -5,7 +5,7 @@
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowSquareOut, Copy, Desktop, Terminal, X } from '@phosphor-icons/react'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
@@ -35,6 +35,7 @@ import ShortcutSheet from '../ShortcutSheet.jsx'
 import ChangesModal from '../ChangesModal.jsx'
 import RaceModal from '../RaceModal.jsx'
 import AddMachineModal from '../AddMachineModal.jsx'
+import MachinePaths from '../MachinePaths.jsx'
 import SaveLayoutModal from '../SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from '../RestoreLayoutConfirm.jsx'
 import { restoreConfirm } from '../layouts.js'
@@ -133,24 +134,7 @@ function FirstMachine({ onSetupLinux }) {
     <div className="rma-workspace-state rma-first-machine">
       <h2>Connect your first machine</h2>
       <p>RMA needs a computer to run your coding Apps. This browser is where you start chats and follow their progress.</p>
-      <ul className="rma-machine-paths">
-        <li>
-          <Desktop size={22} aria-hidden="true" />
-          <div>
-            <h3>Use this or another computer</h3>
-            <p>Install RMA, sign in with this moreweb account, then choose <strong>Machines → Start hosting</strong>.</p>
-            <a href="https://rma.sh/#download" target="_blank" rel="noreferrer">Download RMA <ArrowSquareOut size={15} aria-hidden="true" /></a>
-          </div>
-        </li>
-        <li>
-          <Terminal size={22} aria-hidden="true" />
-          <div>
-            <h3>Use a Linux server</h3>
-            <p>Get a one-time command to link an always-on computer or VPS to this account.</p>
-            <button type="button" aria-haspopup="dialog" onClick={onSetupLinux}>Get Linux setup command</button>
-          </div>
-        </li>
-      </ul>
+      <MachinePaths onSetupLinux={onSetupLinux} />
     </div>
   )
 }
@@ -1421,7 +1405,7 @@ function Shell({
               onStarted={startRace}
             />
           )}
-          {addingLinuxMachine && !paired && <AddMachineModal onClose={() => setAddingLinuxMachine(false)} />}
+          {addingLinuxMachine && !paired && <AddMachineModal linux onClose={() => setAddingLinuxMachine(false)} />}
           {savingLayout && !singlePane && (
             <SaveLayoutModal
               layout={layout}

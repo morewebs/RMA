@@ -1,15 +1,19 @@
-// The one-time command installs RMA on a Linux computer and joins it to Cloud.
+// How a computer joins Cloud. Windows and Mac install the app; the one-time
+// command installs RMA on a Linux computer and joins it.
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import { ArrowSquareOut, CaretDown, Check, Copy, SignIn, Terminal, X } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowSquareOut, CaretDown, Check, Copy, SignIn, Terminal, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { consoleError, errorCopy } from './error-copy.js'
 import { copySignInLink } from './cloud-sign-in.js'
 import { openExternal, webLink } from './platform.js'
+import MachinePaths from './MachinePaths.jsx'
 import './add-machine.css'
 
-export default function AddMachineModal({ onClose }) {
+// `linux` opens on the command, for a person who chose it already.
+export default function AddMachineModal({ onClose, linux: startsOnLinux = false }) {
+  const [linux, setLinux] = useState(startsOnLinux)
   useBack(true, onClose)
   const panelRef = useRef(null)
   const titleId = useId()
@@ -68,10 +72,15 @@ export default function AddMachineModal({ onClose }) {
 
   const mintFromEffect = useEffectEvent(mint)
   useEffect(() => {
-    if (minted.current) return
+    if (!linux || minted.current) return
     minted.current = true
     mintFromEffect()
-  }, [])
+  }, [linux])
+  // The button that was pressed leaves with its step.
+  const showStep = (next) => {
+    setLinux(next)
+    panelRef.current?.focus({ preventScroll: true })
+  }
 
   // The relay can stay online while the account credential needs renewal.
   // Only a completed browser callback advances this revision.
@@ -171,7 +180,12 @@ export default function AddMachineModal({ onClose }) {
         aria-labelledby={titleId}
       >
         <header className="enroll-machine-head">
-          <h2 className="dv-modal-title" id={titleId}>{joined ? 'Machine added' : 'Add a machine'}</h2>
+          {linux && !startsOnLinux && !joined && (
+            <button type="button" className="dv-modal-close" onClick={() => showStep(false)} aria-label="Back">
+              <ArrowLeft size={16} aria-hidden="true" />
+            </button>
+          )}
+          <h2 className="dv-modal-title" id={titleId}>{joined ? 'Machine added' : linux ? 'Add a Linux machine' : 'Add a machine'}</h2>
           <button type="button" className="dv-modal-close" onClick={onClose} aria-label="Close">
             <X size={16} aria-hidden="true" />
           </button>
@@ -185,6 +199,8 @@ export default function AddMachineModal({ onClose }) {
               <button type="button" className="enroll-machine-action" onClick={onClose}>Done</button>
             </footer>
           </>
+        ) : !linux ? (
+          <MachinePaths onSetupLinux={() => showStep(true)} />
         ) : (
           <>
             {needsAccount ? (

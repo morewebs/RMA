@@ -17,6 +17,10 @@
   letter-spacing: -0.02em;
 }
 
+.enroll-machine-head .dv-modal-title {
+  margin-inline-end: auto;
+}
+
 .enroll-machine .dv-modal-close {
   color: var(--text-2);
   cursor: pointer;
