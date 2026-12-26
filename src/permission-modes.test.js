@@ -211,7 +211,7 @@ test('every permission menu carries the same icons as its trigger', () => {
   for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChat.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     assert.match(src, /import[^\n]*permissionPickerIcon[^\n]*PermissionIcon\.jsx/, `${file} imports the menu icon`)
-    assert.match(src, /renderIcon[=:]\s*permissionPickerIcon/, `${file} renders it in its permission menu`)
+    assert.match(src, /renderIcon[=:]?\s*\{?\s*permissionPickerIcon/, `${file} renders it in its permission menu`)
   }
   const css = readFileSync(new URL('./pickermenu.css', import.meta.url), 'utf8')
   assert.match(css, /\.nc-permission-icon ~ \.nc-item-detail \{[^}]*margin-left: 22px/)
