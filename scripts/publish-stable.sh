@@ -117,6 +117,13 @@ if [ "${MAC_SKIPPED:-}" = 1 ]; then
   notes="$work/notes.md"
 fi
 
+# One MCP bundle of the three rma-mcp binaries, which the MCP Registry points
+# at (.github/workflows/mcp-registry.yml). It is packed here because the
+# published release takes no new file; a missing binary stops the run.
+if compgen -G 'assets/rma-mcp-*' > /dev/null; then
+  node scripts/mcp-bundle.mjs pack "$TAG" assets
+fi
+
 # The RMA- names are the public download links: the same bytes as the
 # OpenRemote- name each one sits beside, which installed apps and feeds use.
 for name in OpenRemote-Setup-x64.exe OpenRemote-Setup-x64.msi \
@@ -165,7 +172,7 @@ done < <(find assets -maxdepth 1 -type f \
   \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
      -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
      -o -name 'openremote-daemon-macos-universal' \
-     -o -name 'rma-cli-*' -o -name 'rma-mcp-*' \
+     -o -name 'rma-cli-*' -o -name 'rma-mcp-*' -o -name 'rma-mcp.mcpb' \
      -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
      -o -name 'SHA256SUMS-portable-windows-x64' -o -name 'SHA256SUMS-cli-*' \
      -o -name '*.app.tar.gz' -o -name '*.sig' -o -name '*.update.zst' -o -name '*.patch.zst' \) | sort)

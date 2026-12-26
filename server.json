@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.morewebs/rma",
+  "title": "RMA",
+  "description": "Start, steer and approve Claude Code, Codex and other coding agent chats running in RMA.",
+  "version": "0.0.0",
+  "websiteUrl": "https://rma.sh",
+  "repository": {
+    "url": "https://github.com/morewebs/RMA",
+    "source": "github"
+  },
+  "packages": []
+}
