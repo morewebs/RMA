@@ -8,6 +8,9 @@ import { settingTarget } from './settings-search.js'
 
 export const POPUP_VIEWS = ['settings', 'metrics', 'mobile', ...FEATURES.popupIds]
 
+/** Whether a view of this name opens over the app instead of taking a pane. */
+export const opensPopup = (name) => POPUP_VIEWS.includes(name) || name === 'account'
+
 /**
  * What a request to open `name` opens now. Account is a page of Settings, and
  * a setting that lives on another screen opens that screen at the setting.

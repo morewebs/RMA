@@ -521,10 +521,17 @@ function Shell({
     [sessions, chats, deviceScope, ensureChat, paired, setMachineId, go, sessionIndex, openBots],
   )
   useEffect(() => {
-    if (!linked || !shellReady || !sessionsAnswered) return
+    if (!linked || !shellReady) return
+    if (WEB_POPUPS.has(linked) || linked === 'account') {
+      setLinked('')
+      replaceViewHash(location.pathname + location.search)
+      showPopup(linked)
+      return
+    }
+    if (!sessionsAnswered) return
     if (sessionIndex.has(linked)) openSession(linked)
     setLinked('')
-  }, [linked, shellReady, sessionsAnswered, sessionIndex, openSession])
+  }, [linked, shellReady, sessionsAnswered, sessionIndex, openSession, showPopup])
 
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))

@@ -78,7 +78,7 @@ import { addAttachment } from './attachments.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
-import { POPUP_VIEWS, onPopup, popupFor } from './popups.js'
+import { POPUP_VIEWS, onPopup, opensPopup, popupFor } from './popups.js'
 import { onAppRequest } from './app-requests.js'
 import { KeyboardProvider, useKeyboard, useShortcut } from './keyboard.jsx'
 import { PluginProvider, usePlugins } from './plugins-host.jsx'
@@ -158,7 +158,8 @@ function loadViewState() {
   // answered yet, and its pane says so if the view is gone. A chat waits for
   // the session list (bootSeed).
   const hashView = currentView(location.hash.replace(/^#/, ''))
-  const known = STATIC_VIEWS.includes(hashView) || isPluginView(hashView) || isNativeChatId(hashView) || isBotsView(hashView)
+  // Settings and the other windows over the app are opened by the shell.
+  const known = (STATIC_VIEWS.includes(hashView) && !opensPopup(hashView)) || isPluginView(hashView) || isNativeChatId(hashView) || isBotsView(hashView)
   return known ? openStep(nav, hashView) : nav
 }
 
@@ -1049,6 +1050,9 @@ function Shell() {
     setPopup(name)
   }, [])
   useEffect(() => onPopup(showPopup), [showPopup])
+  // An address from when Settings was a page: `#settings` opens it still.
+  const [askedPopup] = useState(() => location.hash.slice(1))
+  useEffect(() => { if (opensPopup(askedPopup)) showPopup(askedPopup) }, [askedPopup, showPopup])
   const [sheet, setSheet] = useState(false)
   const [presetProject, setPresetProject] = useState(null)
   // A New chat opened from "New chat with this setup": the fields chat-setup.js
@@ -1057,7 +1061,7 @@ function Shell() {
   const [setupSeed, setSetupSeed] = useState(null)
   const [openDevice, setOpenDevice] = useState(null)
   const goView = (id) => {
-    if (POPUP_VIEWS.includes(id) || id === 'account') {
+    if (opensPopup(id)) {
       showPopup(id)
       return
     }
@@ -1864,7 +1868,7 @@ function Shell() {
       cloudNoticeSlot={sidebarOpen && !isMobile ? setCloudNoticeTarget : undefined}
       onMode={switchMode}
       onOpenBotChat={openBotChat}
-      onSelect={(id) => (POPUP_VIEWS.includes(id) || id === 'account' ? showPopup(id) : openInFocus(id))}
+      onSelect={(id) => (opensPopup(id) ? showPopup(id) : openInFocus(id))}
       onSplit={openBeside}
       canSplitChat={canSplitChat}
       onAddProject={addProject}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { popupFor } from './popups.js'
+import { opensPopup, popupFor } from './popups.js'
 import {
   SECTIONS,
   SETTING_GROUPS,
@@ -445,4 +445,9 @@ test('project folders and move confirmations resolve to the same section', () =>
   assert.equal(searchSettings('remove project')[0].section, 'confirmations')
   assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
   assert.equal(settingLocation('confirmations'), 'Chats & projects / Projects')
+})
+
+test('an old address of Settings or Account names a window over the app', () => {
+  for (const name of ['settings', 'account', 'metrics', 'mobile']) assert.equal(opensPopup(name), true, name)
+  for (const name of ['new', 'board', 'bots', '', 'some-chat-id']) assert.equal(opensPopup(name), false, name)
 })
