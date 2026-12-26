@@ -5202,7 +5202,7 @@ async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
         Ok(None) => {
             return match crate::sync::delete_private(&app, id).await {
                 Ok(()) => StatusCode::NO_CONTENT.into_response(),
-                Err(reason) => error(StatusCode::CONFLICT, reason),
+                Err(reason) => error(StatusCode::CONFLICT, &reason),
             };
         }
         Ok(Some(runner)) => runner,
