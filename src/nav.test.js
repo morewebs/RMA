@@ -1,55 +1,37 @@
-import assert from 'node:assert/strict'
 import test from 'node:test'
-import { keepNav, pruneNav, sameNav } from './nav.js'
+import assert from 'node:assert/strict'
+import { openStep, pruneNav, reconcileNav } from './nav.js'
 
 const nav = (...history) => ({ history, hIndex: history.length - 1 })
 
-test('a rebuilt navigation with the same views is the same navigation', () => {
-  const a = nav('new')
-  const b = nav('new')
-  assert.notEqual(a, b, 'the two objects are different, which is what a beat makes')
-  assert.equal(sameNav(a, b), true, 'and their value is the same, which is what the shell cares about')
-  assert.equal(sameNav(a, a), true)
-  assert.equal(keepNav(a, b), a, 'so the shell keeps the object it already had')
+// ---- a session list never undoes a navigation ----
+
+test('a chat opened together with the list that carries it stays open', () => {
+  // The first message adds the chat to the list and opens it in one commit.
+  // The list's rule runs on the view as it is by then.
+  const sent = openStep(nav('new'), 'chat-1')
+  assert.equal(reconcileNav(sent, { gone: new Set() }), sent)
+  assert.equal(sent.history[sent.hIndex], 'chat-1')
 })
 
-test('a different place in the same history is a change', () => {
-  const a = { history: ['new', 'chat-1'], hIndex: 1 }
-  const b = { history: ['new', 'chat-1'], hIndex: 0 }
-  assert.equal(sameNav(a, b), false)
-  const next = keepNav(a, b)
-  assert.equal(next, b, 'the new place is stored')
+test('a step back or forward made together with a list stands too', () => {
+  const back = { history: ['new', 'chat-1', 'chat-2'], hIndex: 1 }
+  assert.equal(reconcileNav(back, { gone: new Set() }), back)
+  assert.deepEqual(reconcileNav(back, { gone: new Set(['chat-2']) }), { history: ['new', 'chat-1'], hIndex: 1 })
 })
 
-test('a different view, a different history, and a missing view are changes', () => {
-  assert.equal(sameNav(nav('new', 'chat-1'), nav('new', 'chat-2')), false, 'one id differs')
-  assert.equal(sameNav(nav('new'), nav('new', 'chat-1')), false, 'a longer history')
-  assert.equal(sameNav(nav('new', 'chat-1'), nav('new')), false, 'a shorter history')
-  assert.equal(
-    sameNav({ history: ['new', 'chat-1'], hIndex: 0 }, { history: ['new', 'chat-1'], hIndex: 0 }),
-    true,
-    'the same place in a two-step history',
-  )
+test('the first list opens the chat the address named, once', () => {
+  assert.deepEqual(reconcileNav(nav('new'), { seed: 'chat-1' }), nav('new', 'chat-1'))
+  const there = nav('new', 'chat-1')
+  assert.equal(reconcileNav(there, { seed: 'chat-1' }), there, 'a reload already stands on it')
 })
 
-test('an empty or missing history never throws and never claims a change it cannot see', () => {
-  assert.equal(sameNav({ history: [], hIndex: 0 }, { history: [], hIndex: 0 }), true)
-  assert.equal(sameNav({ hIndex: 0 }, { hIndex: 0 }), true, 'no history on either side')
-  assert.equal(sameNav({ history: ['new'], hIndex: 0 }, { hIndex: 0 }), false, 'one side has none')
-  assert.equal(sameNav(null, nav('new')), false)
-  assert.equal(sameNav(nav('new'), null), false)
-  assert.equal(sameNav(null, null), true)
+test('a list that takes the last step away leaves New chat', () => {
+  assert.deepEqual(reconcileNav(nav('chat-1'), { gone: new Set(['chat-1']) }), nav('new'))
 })
 
-test('keepNav is identity-preserving exactly when the state is unchanged', () => {
-  const a = nav('new', 'chat-1')
-  const same = { history: ['new', 'chat-1'], hIndex: 1 }
-  const moved = { history: ['new', 'chat-1'], hIndex: 0 }
-  assert.equal(keepNav(a, same), a)
-  assert.equal(keepNav(a, moved), moved)
-  // The shell calls it as a state updater: an unchanged beat must hand back
-  // the very object React already has.
-  assert.equal(keepNav(keepNav(a, same), same), a)
+test('opening a view drops the steps ahead of it', () => {
+  assert.deepEqual(openStep({ history: ['new', 'chat-1', 'chat-2'], hIndex: 0 }, 'board'), nav('new', 'board'))
 })
 
 // ---- pruning the steps whose chat is gone ----

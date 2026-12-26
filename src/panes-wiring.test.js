@@ -34,7 +34,7 @@ test('the cap and the phone are one decision, and the pane draws from it', () =>
 })
 
 test('a beat repairs a pane whose chat is gone', () => {
-  const effect = between('const seen = seenIdsRef.current', 'const view = state.history[state.hIndex]')
+  const effect = between('const seen = seenIdsRef.current', '// A step back or forward')
   assert.match(effect, /setLayout\(\(current\) => reconcilePanes\(current, gone\)\)/)
 })
 
@@ -42,4 +42,11 @@ test('a phone never restores a stored multi-pane layout', () => {
   const load = between('function loadLayout()', 'const isChatView')
   assert.match(load, /if \(isMobile\) return newLayout\(\)/, 'a phone starts on one pane')
   assert.match(load, /reconcilePanes\(/, 'and a restored pane holding a static page is repaired before it is drawn')
+})
+
+test('a session list corrects the view the shell holds, and reads no other', () => {
+  const effect = between('const seen = seenIdsRef.current', '// A step back or forward')
+  assert.match(effect, /setNav\(\(nav\) => reconcileNav\(nav, \{ gone, seed \}\)\)/)
+  assert.doesNotMatch(effect, /sessionStorage|location\.hash|loadViewState/)
+  assert.equal(source.match(/loadViewState/g).length, 2, 'storage is read once, when the window opens')
 })

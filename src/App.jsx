@@ -44,7 +44,7 @@ import { hasTauri, isIOS, isMobile } from './platform.js'
 import { PHONE_WEB_QUERY, PhoneLayoutContext } from './phone-layout.js'
 import MobileMachineScope, { MobileMachineBar, MobilePluginSettings } from './MobileMachineScope.jsx'
 import { connectionNotice } from './connection-notice.js'
-import { keepNav, pruneNav } from './nav.js'
+import { openStep, reconcileNav } from './nav.js'
 import { paneChatId } from './pane-header.js'
 import { hashWriteReady, loadPrefs } from './settings.js'
 import { archivedSessions } from './archive.js'
@@ -136,46 +136,27 @@ function loadMode() {
   }
 }
 
-const EMPTY_GONE = new Set()
-
-function loadViewState(sessions, gone = EMPTY_GONE) {
+// Where this window was, read once when it opens. From then on the shell's own
+// state is the only owner of the view: storage and the address only follow it.
+function loadViewState() {
   let saved = null
   try {
     saved = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? 'null')
   } catch {
     saved = null
   }
-  const ids = new Set([...STATIC_VIEWS, ...(sessions ?? []).map((s) => s.id)])
-  // A plugin's view is known by its shape: the plugin list may not have
-  // answered yet, and its pane says so if the view is gone.
-  const known = { has: (v) => ids.has(v) || isPluginView(v) || isNativeChatId(v) || isBotsView(v) }
-  const hashView = currentView(location.hash.replace(/^#/, ''))
-  const fromHash = known.has(hashView) ? hashView : null
-  // The stored history is kept as it stands, minus the chats this console
-  // knows are gone (`gone` comes from the same rule the chat records use).
-  // It used to be filtered by the current beat, so any beat that happened
-  // to come back short - the first one after a reconnect is empty - took
-  // the user's back stack with it.
   const stored = Array.isArray(saved?.history)
     ? saved.history.filter((view) => typeof view === 'string' && view.length > 0).map(currentView)
     : []
-  const pruned = stored.length
-    ? pruneNav(
-        { history: stored, hIndex: Math.min(saved.hIndex ?? 0, stored.length - 1) },
-        gone,
-      )
-    : { history: [], hIndex: 0 }
-  let history = pruned.history
-  let hIndex = pruned.hIndex
-  if (history.length === 0) {
-    history = ['new']
-    hIndex = 0
-  }
-  if (fromHash && history[hIndex] !== fromHash) {
-    history = [...history.slice(0, hIndex + 1), fromHash]
-    hIndex = history.length - 1
-  }
-  return { history, hIndex }
+  const nav = stored.length
+    ? { history: stored, hIndex: Math.max(0, Math.min(saved.hIndex ?? 0, stored.length - 1)) }
+    : { history: ['new'], hIndex: 0 }
+  // A plugin's view is known by its shape: the plugin list may not have
+  // answered yet, and its pane says so if the view is gone. A chat waits for
+  // the session list (bootSeed).
+  const hashView = currentView(location.hash.replace(/^#/, ''))
+  const known = STATIC_VIEWS.includes(hashView) || isPluginView(hashView) || isNativeChatId(hashView) || isBotsView(hashView)
+  return known ? openStep(nav, hashView) : nav
 }
 
 function loadLayout() {
@@ -334,7 +315,7 @@ function Shell() {
   // who runs the daemon themselves: the first-run wizard opens straight on
   // its manual form.
   const [manualConnect, setManualConnect] = useState(false)
-  const [{ history, hIndex }, setNav] = useState(() => loadViewState([]))
+  const [{ history, hIndex }, setNav] = useState(loadViewState)
   // Split panes: more chats beside the primary view, Local and Cloud alike.
   // The primary pane follows the history above; the others hold their own.
   const [layout, setLayout] = useState(loadLayout)
@@ -507,15 +488,15 @@ function Shell() {
   }, [watchKey, watchChats])
 
   // Reconcile navigation with the live session list (a chat in the history
-  // that no longer exists falls back to New chat). A chat reached by hash
-  // still needs its record - ensure it, the same as a sidebar open.
+  // that no longer exists falls back to New chat).
   useEffect(() => {
     // The first beat's answer (a new sessions identity - the mount-time
     // list is the console's initial empty one, not an answer) marks the
     // session list as loaded. This run reads the still-seeded hash
     // against the real list, which is the seed's consumption; from here
     // the hash-write effect may run again (hashWriteReady).
-    if (sessions !== mountSessionsRef.current) setSessionsAnswered(true)
+    const answered = sessions !== mountSessionsRef.current
+    if (answered) setSessionsAnswered(true)
     // The chats a beat has listed at least once, and the ones whose record
     // the console dropped: a history step goes only when its chat was
     // listed before, is listed no longer, and has no record left - the same
@@ -529,29 +510,22 @@ function Shell() {
     for (const id of seen) {
       if (!live.has(id) && !chats[id]) gone.add(id)
     }
-    const state = loadViewState(sessions, gone)
-    // A beat rebuilds the view state from storage whether or not anything
-    // about it changed. Storing it only when it actually differs keeps the
-    // shell from re-rendering on the clock, mid-stream.
-    setNav((previous) => keepNav(previous, state))
+    // The list only corrects the view the shell holds now. It never brings
+    // one back from storage or the address: those are written after this
+    // effect, so a chat opened together with a new list was undone here.
+    const seed = answered && !sessionsAnswered && live.has(bootSeed) ? bootSeed : null
+    setNav((nav) => reconcileNav(nav, { gone, seed }))
     // The same gone set repairs the panes: a pane whose chat was deleted in
     // this window or another one becomes a New chat instead of pointing at
     // nothing for the rest of the session. reconcilePanes keeps the object
     // when there is nothing to repair, so an ordinary beat does not re-render.
     setLayout((current) => reconcilePanes(current, gone))
-    const view = state.history[state.hIndex]
-    const session = (sessions ?? []).find((s) => s.id === view)
-    if (session) ensureChat(session)
-    // Panes restored from the last visit need their records too.
-    for (const id of secondaryChatIds(layout, isChatView)) {
-      const s = (sessions ?? []).find((x) => x.id === id)
-      if (s) ensureChat(s)
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions])
 
-  // A step back or forward, or a daemon that came back on another port, can
-  // put a chat on screen whose record is not there. It is only not loaded.
+  // A step back or forward, the address or panes of the last visit, or a
+  // daemon that came back on another port, can put a chat on screen whose
+  // record is not there. It is only not loaded.
   useEffect(() => {
     for (const id of [view, ...secondaryChatIds(layout, isChatView)]) {
       if (!isChatView(id) || chats[id]) continue

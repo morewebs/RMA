@@ -1,31 +1,24 @@
 // The shell's view state - where the user is in the back stack, and where in
-// it. A daemon beat rewrites navigation every 2.5 s (the sessions list is the
-// route list), and a fresh object handed to React re-renders the whole shell
-// mid-stream even when nothing about the view changed. This comparison is the
-// gate that keeps an unchanged navigation keeping its identity. Pure, so the
-// rule is tested without a render.
+// it. Every rule takes the state the shell holds now and returns the next one,
+// and the very object it was given when nothing changed, so a beat cannot
+// re-render the shell mid-stream. Pure, so the rules are tested without a
+// render.
 
-/// Two view states are the same when they hold the same history and stand at
-/// the same place in it. History is compared by value, because it is rebuilt
-/// from storage on every beat and a new array of the same ids is not a change.
-export function sameNav(a, b) {
-  if (a === b) return true
-  if (!a || !b) return false
-  if (a.hIndex !== b.hIndex) return false
-  const left = a.history ?? []
-  const right = b.history ?? []
-  if (left.length !== right.length) return false
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false
-  }
-  return true
+/// Open a view as the next step. The steps ahead of it go, as in a browser.
+export function openStep(nav, view) {
+  if (nav.history[nav.hIndex] === view) return nav
+  const history = [...nav.history.slice(0, nav.hIndex + 1), view]
+  return { history, hIndex: history.length - 1 }
 }
 
-/// What a `setNav` call should store: the object it already has when the
-/// state is unchanged, so React can bail out of the re-render, and the new
-/// one when it is not.
-export function keepNav(previous, next) {
-  return sameNav(previous, next) ? previous : next
+/// What a new session list may do to the view: take out the steps whose chat is
+/// gone and, once, open the chat the address named at start (`seed`). It works
+/// on the state the shell holds now, so whatever the person opened in the same
+/// moment stands.
+export function reconcileNav(nav, { gone = null, seed = null } = {}) {
+  const pruned = pruneNav(nav, gone)
+  const next = pruned.history.length ? pruned : { history: ['new'], hIndex: 0 }
+  return seed ? openStep(next, seed) : next
 }
 
 /// Take the steps whose chat is known gone out of the history. A chat the
