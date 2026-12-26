@@ -2,7 +2,7 @@
 // own, what it knows, what it may touch, where it works. One list, and each
 // row opens in the same panel.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowCounterClockwise, Brain, CaretDown, CaretLeft, CaretRight, ClockCounterClockwise, Copy, Cpu, Eye, EyeSlash, FileText,
   Files, FolderSimple, Globe, PencilSimple, Plugs, Plus, Repeat, ShieldCheck, Trash, X,
