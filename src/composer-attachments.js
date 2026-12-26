@@ -217,20 +217,63 @@ function encode(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality))
 }
 
+/** The best MIME type to read from a ClipboardItem: a directly supported
+ *  image type first, then any other image type, then plain text. */
+export function preferredClipboardType(types) {
+  const list = [...(types ?? [])]
+  return IMAGE_TYPES.find((t) => list.includes(t))
+    || list.find((t) => t.startsWith('image/'))
+    || list.find((t) => t === 'text/plain')
+    || null
+}
+
+async function decodeViaImage(blob) {
+  const url = URL.createObjectURL(blob)
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('Image decode failed'))
+      el.src = url
+    })
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      close() {},
+    }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+async function decodeImage(blob) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob)
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close?.() }
+    } catch {
+      // Fall back to <img> decoding for formats createImageBitmap rejects (e.g. SVG).
+    }
+  }
+  return decodeViaImage(blob)
+}
+
 /**
  * A picture fit to send: as it is when the apps read its kind and it is
  * under the limit, else drawn again smaller - PNG kept as PNG where it
  * fits, JPEG otherwise.
  */
 async function fitted(blob) {
+  if (!blob?.size) throw consoleError(`${blob?.name || 'That picture'} is empty and couldn't be read`)
   if (IMAGE_TYPES.includes(blob.type) && blob.size <= MAX_IMAGE_BYTES) return blob
-  const bitmap = await createImageBitmap(blob)
-  const scale = Math.min(1, LONG_SIDE / Math.max(bitmap.width, bitmap.height))
+  const decoded = await decodeImage(blob)
+  const scale = Math.min(1, LONG_SIDE / Math.max(decoded.width, decoded.height))
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close?.()
+  canvas.width = Math.max(1, Math.round(decoded.width * scale))
+  canvas.height = Math.max(1, Math.round(decoded.height * scale))
+  canvas.getContext('2d').drawImage(decoded.source, 0, 0, canvas.width, canvas.height)
+  decoded.close?.()
   let out = blob.type === 'image/png' ? await encode(canvas, 'image/png') : null
   if (!out || out.size > MAX_IMAGE_BYTES) out = await encode(canvas, 'image/jpeg', 0.9)
   if (!out || out.size > MAX_IMAGE_BYTES) throw consoleError('This picture is over 5 MB even made smaller')
@@ -246,5 +289,10 @@ export async function imageAttachment(file) {
     if (err?.voice === 'console') throw err
     throw consoleError(`${file.name || 'That file'} isn't a picture that can be sent`)
   }
-  return { kind: 'image', name: file.name || 'Pasted picture', mime: blob.type, dataUrl: await readAsDataUrl(blob) }
+  const dataUrl = await readAsDataUrl(blob)
+  const parts = dataUrlParts(dataUrl)
+  if (!parts?.data || !IMAGE_TYPES.includes(parts.mime)) {
+    throw consoleError(`${file.name || 'That file'} isn't a picture that can be sent`)
+  }
+  return { kind: 'image', name: file.name || 'Pasted picture', mime: blob.type, dataUrl }
 }

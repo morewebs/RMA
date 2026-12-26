@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { CursorClick, ImageSquare, FileText, Hourglass, WarningCircle, X } from '@phosphor-icons/react'
 import { attachments, removeAttachment, subscribe } from './attachments.js'
-import { dragsFiles, pastePlan } from './composer-attachments.js'
+import { dragsFiles, pastePlan, preferredClipboardType } from './composer-attachments.js'
 import { consoleError, errorCopy } from './error-copy.js'
 import { takeFiles, cancelImports, retryImport, FILE_ACCEPT } from './document-input.js'
 import { usePluginComposerActions } from './PluginComposerButtons.jsx'
@@ -164,8 +164,11 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
       if (navigator.clipboard?.read) {
         const items = await navigator.clipboard.read()
         for (const item of items) {
-          const type = item.types.find(t => t.startsWith('image/')) || item.types.find(t => t === 'text/plain')
-          if (type) files.push(new File([await item.getType(type)], type.startsWith('image/') ? 'Clipboard photo.png' : 'Clipboard.txt', { type }))
+          const type = preferredClipboardType(item.types)
+          if (!type) continue
+          const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'png'
+          const name = type.startsWith('image/') ? `Clipboard photo.${ext}` : 'Clipboard.txt'
+          files.push(new File([await item.getType(type)], name, { type }))
         }
       } else {
         const text = await navigator.clipboard.readText()
