@@ -1586,6 +1586,8 @@ function NewChatPage({
     workspace,
     deviceId: target,
     inChat: false,
+    // A bot named here takes the message into Bots.
+    bots: !paired && !planSelected && !botTarget,
     cloudReady,
     choicesFor: (arg) => {
       if (arg === 'model') return modelChoices(modelItems)
