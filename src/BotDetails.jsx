@@ -13,7 +13,7 @@ import BotGuard from './BotGuard.jsx'
 import BotSchedule from './BotSchedule.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
-import { HarnessMark } from './brand-marks.jsx'
+import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { runTitle, runWord } from './bot-chats.js'
 import { parseBotSchedule, summarizeBotSchedule } from './bot-schedule.js'
 import {
@@ -272,7 +272,7 @@ function Armed({ id, armed, setArmed, icon, label, confirm, onConfirm }) {
 }
 
 export default function BotDetails({
-  bot, status, chat = null, earlier = [], runs = [], activeId = null, allBots = [], harnesses = [], projects = [], api = null,
+  bot, status, chat = null, earlier = [], runs = [], activeId = null, allBots = [], harnesses = [], projects = [], api = null, machine = null,
   section, onSection, onClose, onSave, onEdit, onOpenChat, onChanges, onCanvas = null, onAutomations = null,
   onDuplicate, onToggleHide, onResetMemory, onDelete, onUndoMemory,
   onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, ...guard
@@ -286,6 +286,7 @@ export default function BotDetails({
   const hidden = Boolean(bot.preferences?.hidden)
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const runtime = backendDisplayLabel(config, appName)
+  const run = useBotRun(config, machine)
   const byId = new Map(allBots.map((each) => [each.config.id, each]))
   const handles = config.delegation_bot_ids.map((id) => `@${byId.get(id)?.config.handle ?? id}`)
   const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
@@ -308,6 +309,7 @@ export default function BotDetails({
   }
 
   const rows = [
+    { id: 'app', icon: Cpu, label: 'App and model', value: config.backend ? runtime : `${appName}, ${run.modelName}` },
     { id: 'routines', icon: Repeat, label: 'Routines', value: working ? `${working} on` : summarizeBotSchedule(parseBotSchedule(config.look_around_cron)) },
     { id: 'files', icon: Files, label: 'Files', value: '' },
     { id: 'instructions', icon: FileText, label: 'Instructions', value: bot.soul_md.trim() ? '' : 'None yet' },
@@ -315,7 +317,6 @@ export default function BotDetails({
     { id: 'connections', icon: Plugs, label: 'Connections', value: connected.map((entry) => connectorLabel(entry.kind)).join(', ') || 'None' },
     { id: 'guard', icon: ShieldCheck, label: 'Safety Guard', value: rules ? words(rules, 'rule') : 'Standard' },
     { id: 'works-in', icon: FolderSimple, label: 'Works in', value: (project ? projectName(project) : null) ?? (config.works_in ? base(config.works_in) : 'Its own folder') },
-    { id: 'app', icon: Cpu, label: 'App and model', value: runtime },
     { id: 'earlier', icon: ClockCounterClockwise, label: 'Earlier conversations', value: earlier.length + runs.length || '' },
   ]
   const open = rows.find((row) => row.id === section)
@@ -386,14 +387,17 @@ export default function BotDetails({
           )}
         </div>}
         {section === 'app' && <div className="bp-section">
-          <dl className="bp-facts">
-            <div><dt>App</dt><dd>{config.harness_id && !config.backend && <HarnessMark harness={config.harness_id} size={14} />}{runtime}</dd></div>
-            <div><dt>Model</dt><dd>{config.model ?? 'App default'}</dd></div>
-            {config.effort && <div><dt>Effort</dt><dd>{config.effort}</dd></div>}
-            <div><dt>Permissions</dt><dd>{permissionModeLabel(config.permission_mode)}</dd></div>
+          {config.backend
+            ? <p className="bp-hint">Runs on {runtime}, which chooses its own model.</p>
+            : <>
+              <BotRunPickers run={run} value={config} onChange={(patch) => save({ config: patch })} />
+              <BotRunNotice run={run} />
+              <p className="bp-hint">New conversations and routines use this. An open conversation keeps its own until you change it there.</p>
+            </>}
+          {(config.isolated_computer || config.backend) && <dl className="bp-facts">
+            {config.backend && <div><dt>Permission</dt><dd>{permissionModeLabel(config.permission_mode)}</dd></div>}
             {config.isolated_computer && <div><dt>Computer</dt><dd>Isolated</dd></div>}
-          </dl>
-          <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('soul')}>Change</button>
+          </dl>}
         </div>}
         {section === 'earlier' && <Earlier earlier={earlier} runs={runs} activeId={activeId} onOpenChat={onOpenChat} />}
       </div>

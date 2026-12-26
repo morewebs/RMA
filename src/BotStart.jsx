@@ -6,32 +6,36 @@ import { useEffect, useRef, useState } from 'react'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import { moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
-import { HarnessMark } from './brand-marks.jsx'
+import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
+import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
 import { composerDrafts } from './composer-drafts.js'
 import { advanceComposerDraft } from './composer-insert.js'
 import { recoverDraft } from './composer-recovery.js'
 import { errorCopy } from './error-copy.js'
-import { harnessLabel } from './harness-names.js'
-import { usePhoneLayout } from './phone-layout.js'
+import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
 import { noteUnanswered, sendOnce } from './send-again.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import { useComposerGrow } from './use-composer-grow.js'
 
 export default function BotStart({
-  composerKey, name, line, face, appId, app, modelLabel, starters, remote = false, disabled = null, cards = null,
-  create, onCreated, onModel, focused = true,
+  composerKey, name, line, face, config, machine = null, starters, disabled = null, cards = null,
+  create, onCreated, onRun, focused = true,
 }) {
   const phone = usePhoneLayout()
+  const viewRef = useRef(null)
+  const compact = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true) || phone
+  const run = useBotRun(config, machine)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const attached = useAttachments(composerKey)
   const [sending, setSending] = useState(null)
   const [error, setError] = useState(null)
   const inputRef = useRef(null)
   const tall = useComposerGrow(inputRef, text, true)
-  const takesImages = takesPictures(app, appId)
-  const appName = harnessLabel(app ?? appId) ?? 'This App'
-  const blocked = outgoing(text, attached, { images: takesImages, app: appName, remote }).error
+  const { appName, remote } = run
+  const takesImages = takesPictures(run.app, run.appId)
+  const missing = !config.backend && run.trouble?.blocks ? run.trouble.text : null
+  const blocked = missing ?? outgoing(text, attached, { images: takesImages, app: appName, remote }).error
   const canSend = Boolean(text.trim() || attached.length) && !sending && !disabled && !blocked
   const attachInput = useAttachInput(composerKey, {
     enabled: takesImages, disabled: Boolean(disabled || sending), onError: setError,
@@ -45,7 +49,7 @@ export default function BotStart({
   }, [composerKey, focused, phone, disabled])
 
   const send = async (starter = null) => {
-    if (starter == null ? !canSend : sending || disabled) return
+    if (starter == null ? !canSend : sending || disabled || missing) return
     const said = (starter ?? text).trim()
     const clearDraft = starter == null ? captureDraft() : null
     const sent = starter == null ? [...attached] : []
@@ -77,7 +81,7 @@ export default function BotStart({
   }
 
   return (
-    <div className="chatview bp-start">
+    <div className="chatview bp-start" ref={viewRef}>
       <div className="cv-body">
         <div className="cv-main">
           <div className="cv-scroll">
@@ -90,7 +94,7 @@ export default function BotStart({
               <div className="bp-hello">
                 {face}
                 <p>{line}</p>
-                {starters.length > 0 && !disabled && (
+                {starters.length > 0 && !disabled && !missing && (
                   <div className="bp-starters">
                     {starters.map((starter) => (
                       <button key={starter} type="button" onClick={() => send(starter)}>{starter}</button>
@@ -102,9 +106,10 @@ export default function BotStart({
           </div>
           <div className="cv-composer">
             {cards}
+            {!config.backend && <BotRunNotice run={run} className="bp-trouble--composer" />}
             <div className="cv-box" onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
               <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={appName} />
-              <div className={`cv-foot is-compact-composer${phone ? ' is-stacked' : tall ? ' is-tall' : ''}`}>
+              <div className={`cv-foot${compact ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tall ? ' is-tall' : ''}`}>
                 {attachInput.button}
                 <textarea ref={inputRef} aria-label="Message" rows={1} value={sending && text.trim() === sending ? '' : text}
                   placeholder={disabled ?? `Message ${name}`} disabled={Boolean(disabled)} spellCheck={false}
@@ -115,14 +120,7 @@ export default function BotStart({
                     event.preventDefault()
                     send()
                   }} />
-                <div className="nc-pickers">
-                  <button type="button" className="nc-meta nc-run-app" onClick={onModel} aria-label={`App: ${appName}`} title={appName}>
-                    <HarnessMark harness={appId} size={16} />
-                  </button>
-                  <button type="button" className="nc-meta nc-meta--picker" onClick={onModel} title="App and model">
-                    <span className="nc-picker-value"><span className="nc-control-label">{modelLabel}</span></span>
-                  </button>
-                </div>
+                {!config.backend && <BotRunPickers run={run} value={config} onChange={onRun} look="composer" named={!compact} disabled={Boolean(sending)} />}
                 <div className="nc-send-group">
                   <ChatSendActions runAction={null} showSend canSend={canSend} sendLabel="Send message" sendHint={blocked || 'Send'} onSend={() => send()} />
                 </div>

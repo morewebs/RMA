@@ -28,7 +28,7 @@ import { groupsAtWork, railActivity, reasoningLabel, workRail, workStep } from '
 import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { appTag, harnessLabel } from './harness-names.js'
-import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
+import { findModel, modelDisplayName, ownModelRows, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { pickable } from './harness-manager.js'
@@ -59,6 +59,8 @@ import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
+import { botPermission, chatRun } from './bot-run.js'
+import { rememberPermission } from './last-permission.js'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
   APP_SOURCE, connectedModelName, connectionOf, modelChoices, modelSections,
@@ -604,17 +606,6 @@ function TextIo({ label, raw }) {
   )
 }
 
-// An App's own models as picker rows.
-const ownModelRows = (models, app) => models.map((m) => ({
-  id: m.model,
-  name: prettyModelName(m.display_name ?? m.model, app),
-  resolved_model: m.resolved_model,
-  // The harness's own two extra facts, where its catalog carries them:
-  // the second line and the hover sentence, as sent.
-  detail: m.detail ?? null,
-  note: m.note ?? null,
-}))
-
 const NO_CATALOG = { models: [], borrowed: false }
 
 // Claude, Codex, Pi, and OpenCode apply a model on the running thread
@@ -643,7 +634,7 @@ export default function ChatView({
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
   const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
-  const compactControls = phone || narrowComposer || Boolean(bot)
+  const compactControls = phone || narrowComposer
   const {
     capabilities,
     capabilitiesFor,
@@ -1240,6 +1231,8 @@ export default function ChatView({
       if (typed) arg = typed.model
       const key = { model: 'model', effort: 'effort', permissions: 'permissionMode' }[name]
       await updateChatSettings(chat.id, { [key]: arg })
+      if (name === 'permissions') keepPermission(arg)
+      else keepForBot({ [key]: arg })
     } else if (name === 'fast') {
       await updateChatSettings(chat.id, { fast: arg ? arg.toLowerCase() === 'on' : !chat.fast })
     } else if (name === 'stop') {
@@ -1422,6 +1415,21 @@ export default function ChatView({
     if (elsewhere) setAppAttempt((attempt) => attempt + 1)
   }
 
+  // In a bot's conversation the App, the model and the effort are the bot's:
+  // what is picked here is what its later conversations and routines run on.
+  function keepForBot(change) {
+    if (!bot?.onRun) return
+    const now = { app: runApp, account: changesApp ? nextAccountId : chat.appAccountId, model: runPick.model, source: runPick.endpointId, effort: chat.effort }
+    bot.onRun(chatRun({ ...now, ...change }, runModels))
+  }
+
+  // The next new chat, bot or automation starts with it. A bot keeps it too.
+  function keepPermission(word) {
+    rememberPermission(chat.harness, word, permissionWords)
+    const mode = botPermission({ id: chat.harness, permission_modes: permissionWords }, word)
+    if (mode) bot?.onRun?.({ permission_mode: mode })
+  }
+
   async function saveChatOptions(settings, { finish = false } = {}) {
     if (finish) {
       cancelExit()
@@ -1431,6 +1439,7 @@ export default function ChatView({
     setError(null)
     try {
       await updateChatSettings(chat.id, settings)
+      if ('model' in settings || 'effort' in settings) keepForBot(settings)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -1467,6 +1476,7 @@ export default function ChatView({
         harness: runApp, endpointId: connectionOf(source), model, appAccountId: connectionOf(source) ? null : nextApp?.appAccountId ?? null,
       })
       else throw consoleError('Update RMA on the computer running this chat to change this during a reply.')
+      keepForBot({ model, source })
     } catch (err) {
       setError(errorCopy(err))
     } finally {
@@ -1505,6 +1515,11 @@ export default function ChatView({
       if (id === chat.harness) return setNextApp(chat.id, null)
       if (replying || nextApp) return setNextApp(chat.id, { harness: id, appAccountId })
       return switchChatApp(chat.id, chat.harness, id, appAccountId)
+    }).then((switched) => {
+      if (!switched || !bot?.onRun) return
+      bot.onRun(id === chat.harness
+        ? chatRun({ app: id, account: chat.appAccountId, model: chat.model, source: chat.endpointId, effort: chat.effort }, models)
+        : chatRun({ app: id, account: appAccountId }))
     })
   }
   // An App with accounts of its own asks which one takes over. The App menu
@@ -1773,6 +1788,7 @@ export default function ChatView({
     setError(null)
     try {
       await updateChatSettings(chat.id, { permissionMode: id })
+      keepPermission(id)
     } catch (err) {
       setError(err?.message ?? String(err))
     } finally {

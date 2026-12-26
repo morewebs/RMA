@@ -1049,7 +1049,7 @@ export default function BotEditorModal({
                 <div className="bt-alert" role="alert">
                   <Warning size={14} aria-hidden="true" />
                   <span>
-                    Full access exposes broad tool rights. Keep external connectors restricted under
+                    Bypass permissions exposes broad tool rights. Keep external connectors restricted under
                     Access.
                   </span>
                 </div>
@@ -1850,7 +1850,7 @@ export default function BotEditorModal({
             <div className="bt-form-stack">
               <p className="bt-section-hint">
                 Import Orca, PandaCode, OpenClaw, or Markdown bot folders. Strips secret files and
-                tokens, forces Ask for approval, and pauses imported automations.
+                tokens, forces Manual permission, and pauses imported automations.
               </p>
 
               <div className="bt-import-pickers">
@@ -1946,7 +1946,7 @@ export default function BotEditorModal({
                     </div>
                     <span className="bt-guard-badge bt-guard-badge--ok">
                       <ShieldCheck size={11} aria-hidden="true" />
-                      Ask for approval
+                      Manual
                     </span>
                   </header>
 

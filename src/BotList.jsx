@@ -8,6 +8,7 @@ import {
   CaretLeft, DotsThree, Eye, EyeSlash, MagnifyingGlass, Pause, Play, Plus, PushPin, PushPinSlash, SquaresFour, UploadSimple, Users, X,
 } from '@phosphor-icons/react'
 import BotFace from './BotFace.jsx'
+import { HarnessMark } from './brand-marks.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import { STATUS_WORDS } from './bot-chats.js'
 
@@ -36,7 +37,7 @@ export function GroupFace({ bots = [], className = '' }) {
 }
 
 function Row({ row, active, onOpen, onMenu, drag }) {
-  const { key, name, line, status, dim, pinned, face } = row
+  const { key, name, line, status, dim, pinned, face, app, appName } = row
   return (
     <button type="button" className={`bp-row${dim ? ' is-dim' : ''}${drag?.over === key ? ' is-drop' : ''}`}
       aria-current={active ? 'page' : undefined} data-bot={key} {...drag?.handlers(key)}
@@ -47,7 +48,10 @@ function Row({ row, active, onOpen, onMenu, drag }) {
         event.stopPropagation()
         onMenu({ x: event.clientX, y: event.clientY, key })
       }}>
-      {face}
+      <span className="bp-row-face">
+        {face}
+        {app && <span className="bp-row-app" title={appName}><HarnessMark harness={app} size={12} /></span>}
+      </span>
       <span className="bp-row-text">
         <span className="bp-row-name">
           <span className="pv">{name}</span>

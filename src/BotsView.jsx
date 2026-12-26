@@ -21,8 +21,8 @@ import {
   OWN_MACHINE, botScreen, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey, isBackgroundRun,
   isGroupKey, landingBot, movedOrder, neighbourBot, onMachine, orderBots, parseBotsView, placesOf, runTitle, runWord, screenView, sessionsById,
 } from './bot-chats.js'
-import { botFace, faceAvatar } from './bot-faces.js'
 import { botsOn, rememberBots } from './bot-names.js'
+import { changesRun, chatPermission } from './bot-run.js'
 import { startersFor } from './bot-starters.js'
 import {
   MAX_HANDOFF_HOPS, closeBotThread, countNeedsYou, createBotFromTemplate, createBotsClient, dismissBotSuggestion, loadLocalBotsState,
@@ -31,8 +31,8 @@ import {
 import { openChanges } from './ChangesModal.jsx'
 import { errorCopy } from './error-copy.js'
 import { pickable } from './harness-manager.js'
+import { harnessLabel } from './harness-names.js'
 import { useShortcut } from './keyboard.jsx'
-import { modelDisplayName } from './model-display.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { isMobile } from './platform.js'
 import { useConsole } from './state/console.jsx'
@@ -281,6 +281,7 @@ export default function BotsView({
       line: (talk && lineOf(talk.id)) || config.title || 'No messages yet',
       status: statusOf(config.id, { questions: countNeedsYou(each), paused: config.paused || !config.enabled }),
       face: <BotFace botId={config.id} avatar={config.avatar} dim={config.paused || !config.enabled} />,
+      app: config.backend ? null : config.harness_id, appName: harnessLabel(config.harness_id, allHarnesses),
       words: `${config.name} ${config.handle} ${config.title ?? ''}`,
     }
   })
@@ -319,11 +320,13 @@ export default function BotsView({
   const openImport = () => setModal({
     bot: createBotFromTemplate(null, { name: 'Imported Bot', harnessId: defaultAppId ?? 'claude', existingIds }), tab: 'import', isNew: true,
   })
-  const openFromTemplate = (template) => {
-    const draft = createBotFromTemplate(template, { harnessId: defaultAppId ?? 'claude', existingIds })
-    draft.config.avatar = faceAvatar(botFace(template.id).id)
-    setModal({ bot: draft, tab: 'soul', isNew: true, templateName: template.name })
+  // A template opens the same create screen with its name and face filled in.
+  const [template, setTemplate] = useState(null)
+  const openFromTemplate = (chosen) => {
+    setTemplate(chosen)
+    onNavigate(screenView('new'))
   }
+  useEffect(() => { if (!creating && screen !== 'templates') setTemplate(null) }, [creating, screen])
   const deleteBot = async (id) => {
     if (await change((now) => client.deleteBot(id, now))) toBots()
   }
@@ -358,12 +361,17 @@ export default function BotsView({
 
   const lead = bot ?? crew?.members[0] ?? null
   const cfg = lead?.config ?? null
+  // What a bot runs on is the bot's, wherever it is picked. A group has none
+  // of its own: a pick there is for the conversation it starts.
+  const [crewRun, setCrewRun] = useState(null)
+  const runCfg = crew && crewRun?.key === key ? { ...cfg, ...crewRun } : cfg
+  const saveRun = (patch) => bot && mutateBot(bot.config.id, (bundle) => (
+    bundle.config.backend || !changesRun(bundle.config, patch) ? bundle : { ...bundle, config: { ...bundle.config, ...patch } }))
   const lost = deleted ? botsOn(machine).bots?.[key] : null
   const name = bot?.config.name ?? crew?.group.name ?? lost?.name ?? key ?? ''
   const face = crew ? <GroupFace bots={crew.members} /> : <BotFace botId={key ?? ''} avatar={bot?.config.avatar ?? lost?.avatar} dim={deleted || bot?.config.paused} />
   const status = exists ? statusOf(key, bot ? { questions: countNeedsYou(bot), paused: bot.config.paused || !bot.config.enabled } : {}) : null
   const online = machines.find((each) => each.id === machine)?.online !== false
-  const app = availableApps.find((each) => each.id === cfg?.harness_id) ?? null
   const cards = bot && (
     <BotQuestions bot={bot}
       onRespondQuestion={(id, question, reply) => change((now) => client.respondQuestion(id, question, reply, now))}
@@ -381,18 +389,17 @@ export default function BotsView({
     name,
     line: `What should ${name} help you with?`,
     face,
-    appId: cfg.harness_id,
-    app,
-    modelLabel: cfg.model ? modelDisplayName(app?.models ?? [], cfg.model, cfg.harness_id) : 'Default model',
+    config: runCfg,
+    machine,
     starters: crew ? NO_ROWS : startersFor(key),
-    remote: Boolean(machine) && machine !== thisDevice,
     disabled: online ? null : 'This machine is offline',
-    onModel: () => setModal({ bot: lead, tab: 'soul', isNew: false, advanced: true }),
-    create: (text, options) => createChat(text, null, cfg.harness_id, cfg.model ?? null, null, cfg.effort ?? null, cfg.permission_mode ?? null, {
+    onRun: crew ? (patch) => setCrewRun({ ...crewRun, ...patch, key }) : saveRun,
+    create: (text, options) => createChat(text, null, runCfg.harness_id, runCfg.model ?? null, null, runCfg.effort ?? null, chatPermission(runCfg.permission_mode, allHarnesses.find((app) => app.id === runCfg.harness_id)), {
       ...options,
       deviceId: machine,
       synced: Boolean(shell?.synced) || Boolean(machine),
-      endpointId: cfg.default_model_connection_id ?? null,
+      endpointId: runCfg.default_model_connection_id ?? null,
+      appAccountId: runCfg.app_account_id ?? null,
       botId: cfg.id,
       ...(crew ? { participantBotIds: crew.members.map((each) => each.config.id) } : {}),
     }),
@@ -414,7 +421,7 @@ export default function BotsView({
       onClose={closePanel} onOpenBot={open} onOpenChat={openChat} onDeleteGroup={deleteGroup} />
   ) : bot && (
     <BotDetails bot={bot} status={status} chat={chat} earlier={earlier} runs={talks.runs} activeId={shownId} allBots={bots}
-      harnesses={allHarnesses} projects={consoleState.projects ?? NO_ROWS} api={api} section={panel?.section ?? null}
+      harnesses={allHarnesses} machine={machine} projects={consoleState.projects ?? NO_ROWS} api={api} section={panel?.section ?? null}
       onSection={(section) => setPanel({ section })} onClose={closePanel} onEdit={openEditor} onOpenChat={openChat}
       onSave={(patch) => saveBundle({ ...bot, ...patch, config: { ...bot.config, ...patch.config } })}
       onChanges={() => openChanges(shownId)} onCanvas={onCanvas} onAutomations={onOpenView ? () => onOpenView('automations') : null}
@@ -456,7 +463,7 @@ export default function BotsView({
     <div className="bots-view bp-view">
       {(!phone || !inTalk) && (phone || sidebarTarget) && list}
       {creating ? page('New bot', (
-        <BotCreate key={place} existingIds={existingIds} apps={availableApps} defaultAppId={defaultAppId} modelsFor={modelsFor} machine={machine} phone={phone}
+        <BotCreate key={`${place}:${template?.id ?? ''}`} existingIds={existingIds} apps={allHarnesses} machine={machine} template={template} phone={phone}
           onCreate={saveBundle} onTemplates={() => onNavigate(screenView('templates'))} onImport={openImport} />
       )) : screen === 'templates' ? page('Templates', (
         <div className="bp-screen bp-templates"><h2>Templates</h2><BotTemplateGallery onUseTemplate={openFromTemplate} /></div>
@@ -467,7 +474,7 @@ export default function BotsView({
         <BotConversation key={key} name={name} face={face} status={status} deleted={deleted} aside={aside} phone={phone}
           chat={chat && (chatReady?.(shownId) ?? true) ? chat : null} loading={Boolean(shownId)}
           waiting={justSent?.id === shownId ? <div className="cv-user pv">{justSent.text}</div> : null}
-          cards={cards} start={start} shell={shell?.value ?? null} chatProps={chat ? chatProps?.(chat) : null}
+          cards={cards} start={start} onRun={bot && isTalk ? saveRun : null} shell={shell?.value ?? null} chatProps={chat ? chatProps?.(chat) : null}
           onBack={backInBots} onReturn={() => open(key)}
           canStartFresh={exists && isTalk} onStartFresh={startFresh}
           pinned={bot ? isPinned(bot) : false} paused={Boolean(bot?.config.paused)}

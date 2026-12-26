@@ -21,11 +21,12 @@ export const MAX_LOCAL_SNAPSHOTS = 50
 
 export const BOTS_STORAGE_KEY = 'openremote-bots-workspace'
 
+// The modes a chat has, under the same names (permission-modes.js).
 export const PERMISSION_MODES = [
-  { id: 'ask_for_approval', label: 'Ask for approval', note: 'Every gated action waits for your approval (safe default).' },
-  { id: 'read_only', label: 'Read only', note: 'Only read-only inspection tools may run.' },
-  { id: 'workspace_write', label: 'Workspace write', note: 'Edits inside the bot workspace run outside Safety Guard checks.' },
-  { id: 'full_access', label: 'Full access', note: 'Broad access. Review carefully before enabling external connectors.' },
+  { id: 'ask_for_approval', label: 'Manual', note: 'Always ask before making changes.' },
+  { id: 'workspace_write', label: 'Accept edits', note: 'Edits files on its own. Safety Guard still checks.' },
+  { id: 'read_only', label: 'Plan', note: 'Reads only and changes nothing.' },
+  { id: 'full_access', label: 'Bypass permissions', note: 'Accepts everything. Safety Guard rules still apply.' },
 ]
 
 export const MEMORY_MODES = [
@@ -351,7 +352,7 @@ export function connectorLabel(kind) {
 }
 
 export function permissionModeLabel(mode) {
-  return PERMISSION_MODES.find((entry) => entry.id === mode)?.label ?? 'Ask for approval'
+  return PERMISSION_MODES.find((entry) => entry.id === mode)?.label ?? 'Manual'
 }
 
 export function requiresExternalExposureWarning(mode) {
@@ -2390,6 +2391,7 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
               backend: cfg.backend ?? null,
               model: cfg.model ?? null,
               effort: cfg.effort ?? null,
+              default_model_connection_id: cfg.backend ? null : cfg.default_model_connection_id ?? null,
               visibility: cfg.visibility ?? 'private',
               isolated_computer: Boolean(cfg.isolated_computer),
               permission_mode: cfg.permission_mode,
@@ -2437,6 +2439,7 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
               backend: cfg.backend ?? null,
               model: cfg.model ?? null,
               effort: cfg.effort ?? null,
+              default_model_connection_id: cfg.backend ? null : cfg.default_model_connection_id ?? null,
               visibility: cfg.visibility ?? 'private',
               isolated_computer: Boolean(cfg.isolated_computer),
               permission_mode: cfg.permission_mode,

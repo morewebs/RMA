@@ -55,3 +55,14 @@ export function prettyModelName(name, harness = null) {
 export function modelDisplayName(models, id, harness = null) {
   return prettyModelName(findModel(models, id)?.display_name ?? id, harness)
 }
+
+// An App's own models as picker rows.
+export const ownModelRows = (models, app) => models.map((m) => ({
+  id: m.model,
+  name: prettyModelName(m.display_name ?? m.model, app),
+  resolved_model: m.resolved_model,
+  // The harness's own two extra facts, where its catalog carries them:
+  // the second line and the hover sentence, as sent.
+  detail: m.detail ?? null,
+  note: m.note ?? null,
+}))

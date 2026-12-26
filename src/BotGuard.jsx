@@ -251,8 +251,8 @@ export default function BotGuard({
     <div className="bp-guard">
       {showExposureWarning && (
         <p className="bt-alert" role="alert">
-          Full access is on with {enabledConnectors.map((entry) => connectorLabel(entry.kind)).join(', ')} connected. Review who may
-          use it under Connections, or switch to Ask for approval.
+          Bypass permissions is on with {enabledConnectors.map((entry) => connectorLabel(entry.kind)).join(', ')} connected. Review who may
+          use it under Connections, or switch to Manual.
         </p>
       )}
       <div className="bt-seg bt-guard-tabs" role="group" aria-label="Safety Guard tools">

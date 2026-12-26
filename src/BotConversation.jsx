@@ -21,7 +21,7 @@ function InShell({ shell, children }) {
 
 export default function BotConversation({
   name, face, status = null, chat = null, loading = false, aside = null, deleted = false, waiting = null, cards = null,
-  start = null, shell = null, chatProps = null, phone = false, onBack, onReturn,
+  start = null, onRun = null, shell = null, chatProps = null, phone = false, onBack, onReturn,
   canStartFresh = false, onStartFresh, pinned, paused, onPin = null, onPause = null, onChanges,
   panel, panelOpen, onPanel, banner = null, onDismissBanner,
 }) {
@@ -113,7 +113,7 @@ export default function BotConversation({
           {chat ? (
             <InShell shell={shell}>
               <ChatView key={chat.id} chat={chat} {...chatProps} teamSlot={teamSlot} popoutActionsRef={bridge}
-                bot={{ name, deleted, waiting, cards, onStartFresh: () => setAsking(true) }} />
+                bot={{ name, deleted, waiting, cards, onRun, onStartFresh: () => setAsking(true) }} />
             </InShell>
           ) : loading ? <ChatSkeleton /> : start && <BotStart {...start} cards={cards} />}
         </div>

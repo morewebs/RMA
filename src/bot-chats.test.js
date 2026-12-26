@@ -151,6 +151,7 @@ test('a row shows the last thing said, in one line', () => {
     { kind: 'tool' }, { kind: 'message', role: 'note', text: 'Stopped' },
   ]), 'Done See the notes and a.js.')
   assert.equal(lastLine([{ type: 'message.added', message: { role: 'user', text: 'Go' } }]), 'You: Go')
+  assert.equal(lastLine([{ kind: 'message', role: 'user', text: 'Go' }, { kind: 'message', role: 'agent', text: 'Gone' }]), 'Gone')
   assert.equal(lastLine([]), '')
 })
 

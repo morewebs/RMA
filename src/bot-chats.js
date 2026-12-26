@@ -230,8 +230,9 @@ export function lastLine(items) {
   for (let at = (items?.length ?? 0) - 1; at >= 0; at -= 1) {
     const item = items[at]
     const message = item.type === 'message.added' ? item.message : item.kind === 'message' || item.kind === 'stream' ? item : null
-    const role = message?.role ?? (item.kind === 'stream' ? 'assistant' : null)
-    if (role !== 'user' && role !== 'assistant') continue
+    // The log says `assistant`, a transcript on screen `agent`.
+    const role = message?.role ?? (item.kind === 'stream' ? 'agent' : null)
+    if (!['user', 'agent', 'assistant'].includes(role)) continue
     const line = oneLine(message.text)
     if (line) return role === 'user' ? `You: ${line}` : line
   }
