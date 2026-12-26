@@ -1,0 +1,15 @@
+export default {
+  id: 'sample',
+  label: 'Sample',
+  icon: 'Cube',
+  terms: ['fixture'],
+  group: 'Work',
+  tile: true,
+  shortcut: { keys: 'Mod+Alt+Shift+Y' },
+  mobileScoped: true,
+  web: true,
+  paired: false,
+  directHidden: false,
+  popup: false,
+  smoke: { palette: true },
+}

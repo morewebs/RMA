@@ -18,6 +18,12 @@ reduced-motion switches, and late content never moves what is already shown.
 - View props: `web`, `paired`, `popup`, `searchTarget`, `onOpenView`,
   `onOpenChat`, `onStartChat`, `onClose`. Data comes from `useConsole()`.
 
+## Built-in plugin ([plugins/built-in.md](plugins/built-in.md))
+
+- `plugin.js` makes the feature a plugin the person turns on and off under
+  Installed. `Plugin.jsx` holds what runs while it is on (`Background`), what
+  off would end (`ending`) and how to end it (`off`).
+
 ## Settings ([feature-settings.md](feature-settings.md))
 
 - `settings.js` exports `sections`, `rows`, `blurbs`, and optionally `groups`
