@@ -32,6 +32,7 @@ import {
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
   githubNotice,
+  githubSaid,
   safeExternalUrl,
   summarizeChecks,
 } from './issues.js'
@@ -252,7 +253,7 @@ export default function IssuesView({
   const notice = kind === 'offline' || (project && !['ready', 'loading'].includes(kind))
     ? githubNotice(kind, {
         project: project?.name, folder: project?.folder, machine: machineName,
-        detail: list.error ? errorCopy(list.error) : '',
+        detail: list.error ? githubSaid(list.error) ?? errorCopy(list.error) : '',
       })
     : null
   const openProjectMenu = () => setProjectMenu(true)
@@ -603,7 +604,7 @@ export default function IssuesView({
                       </span>
                     </button>
 
-                    <div className="op-row-trailing">
+                    {pr.state === 'open' && <div className="op-row-trailing">
                       <button
                         type="button"
                         className={`op-btn op-btn--sm${failingCount > 0 ? ' op-btn--danger' : ''}`}
@@ -626,7 +627,7 @@ export default function IssuesView({
                         <ChatCircleText size={13} aria-hidden="true" />
                         Address comments
                       </button>
-                    </div>
+                    </div>}
                   </div>
 
                   <MotionFold open={expanded}>{expanded && (

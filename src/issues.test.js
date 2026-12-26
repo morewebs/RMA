@@ -10,6 +10,7 @@ import {
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
   githubNotice,
+  githubSaid,
   normalizeCheck,
   normalizeIssue,
   normalizePr,
@@ -169,6 +170,8 @@ test('each reason for having no list is told apart', async () => {
   }
   assert.equal((await createGithubClient({ api: null }).listPrs({ cwd })).status, 'offline')
   assert.equal(classifyGithubError(null), 'error')
+  assert.equal(githubSaid(new Error('GitHub CLI command failed: error connecting to api.github.com')), 'GitHub CLI said: \u201cerror connecting to api.github.com\u201d.')
+  assert.equal(githubSaid(new Error('timed out')), null)
 })
 
 test('a pull request without checks has none, and a missing log does not stop the chat', async () => {

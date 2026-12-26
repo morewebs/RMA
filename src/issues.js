@@ -318,6 +318,12 @@ export function classifyGithubError(err) {
   return 'error'
 }
 
+/** gh's own sentence, when it is gh that failed and not the way to it. */
+export function githubSaid(error) {
+  const said = String(error?.message ?? '').match(/^GitHub CLI command failed: ([\s\S]+)$/)?.[1].trim()
+  return said ? `GitHub CLI said: \u201c${said.replace(/[.\s]+$/, '')}\u201d.` : null
+}
+
 /**
  * What the page says when it has no list, and the next step. `steps` are the
  * buttons: check again, another project, or the pull requests.
