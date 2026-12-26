@@ -183,6 +183,7 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  width: 100%;
   margin-top: 28px;
 }
 
@@ -238,13 +239,13 @@
   transform: initial;
 }
 
-.cm-actions .cm-back:not(.primary) {
+.cm-actions .cm-back:not(.primary):not(.secondary) {
   height: 36px;
   border-color: transparent;
   background: transparent;
 }
 
-.cm-actions .cm-back:not(.primary):hover {
+.cm-actions .cm-back:not(.primary):not(.secondary):hover {
   background: transparent;
   color: var(--text-1);
 }
@@ -259,6 +260,130 @@
   opacity: 1;
   background: rgba(232, 235, 239, 0.14);
   color: var(--text-2);
+}
+
+/* Signing in: the two ways forward sit as a matched pair, then a quiet way
+   out underneath. One white slab and two bare text lines gave all three the
+   same weight and no sense of order. */
+.cm-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 340px);
+}
+
+.cm-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.cm-action-row .cm-back {
+  width: 100%;
+  height: 44px;
+  margin-top: 0;
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.cm-action-row .cm-back.primary {
+  gap: 7px;
+  letter-spacing: -0.005em;
+}
+
+.cm-back.primary svg {
+  flex: none;
+  color: currentColor;
+}
+
+.cm-back.secondary {
+  gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--text-1) 13%, transparent);
+  background: color-mix(in srgb, var(--text-1) 4%, transparent);
+  color: var(--text-1);
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  transition:
+    background 0.12s cubic-bezier(0.2, 0, 0, 1),
+    border-color 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.cm-back.secondary svg {
+  flex: none;
+  color: var(--text-2);
+}
+
+.cm-back.secondary:hover {
+  border-color: color-mix(in srgb, var(--text-1) 22%, transparent);
+  background: color-mix(in srgb, var(--text-1) 9%, transparent);
+  color: var(--text-1);
+}
+
+.cm-back.secondary:hover svg {
+  color: var(--text-1);
+}
+
+.cm-back.secondary:active {
+  background: color-mix(in srgb, var(--text-1) 12%, transparent);
+}
+
+.cm-back.secondary:focus-visible {
+  outline: 2px solid #8cb4eb;
+  outline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .cm-back.secondary:focus-visible {
+    outline: none;
+  }
+}
+
+.cm-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background 0.12s ease;
+}
+
+.cm-cancel:hover {
+  background: color-mix(in srgb, var(--text-1) 6%, transparent);
+  color: var(--text-1);
+}
+
+.cm-cancel:focus-visible {
+  outline: 2px solid #8cb4eb;
+  outline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .cm-cancel {
+    height: 40px;
+    padding: 0 16px;
+  }
+
+  .cm-cancel:focus-visible {
+    outline: none;
+  }
+}
+
+.cm-back.secondary:disabled {
+  opacity: 0.5;
 }
 
 .cm-error {
@@ -305,6 +430,12 @@
   .cm-link {
     opacity: 1;
   }
+
+  .cm-back.primary,
+  .cm-back.secondary,
+  .cm-cancel {
+    transition: none;
+  }
 }
 
 html[data-reduce-motion] .cm-cloud,
@@ -319,7 +450,9 @@ html[data-reduce-motion] .cm-cloud {
   stroke-dashoffset: 0;
 }
 
-html[data-reduce-motion] .cm-back.primary {
+html[data-reduce-motion] .cm-back.primary,
+html[data-reduce-motion] .cm-back.secondary,
+html[data-reduce-motion] .cm-cancel {
   transition: none;
 }
 
@@ -333,5 +466,13 @@ html[data-reduce-motion] .cm-link {
 @media (max-width: 639px) {
   .cm-panel {
     padding: 0 16px 32px;
+  }
+}
+
+/* On the narrowest phones the paired buttons stack rather than squeeze. */
+@media (max-width: 379px) {
+  .cm-action-row {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100%, 260px);
   }
 }

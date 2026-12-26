@@ -4,7 +4,7 @@
 // in once - then the words and one action. Signing in happens in the
 // system browser, opened or copied from here; the poll notices when it's done.
 
-import { House } from '@phosphor-icons/react'
+import { ArrowSquareOut, Check, Copy, House } from '@phosphor-icons/react'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
 import { daemonReason } from './cloud.js'
@@ -131,17 +131,21 @@ export default function CloudMode({ onBackToLocal }) {
 
         <div className="cm-actions">
           {signingIn ? (
-            <>
-              <button type="button" className="cm-back primary" onClick={signIn.open} disabled={busy}>
-                Open browser
-              </button>
-              <button type="button" className="cm-back" onClick={signIn.copy} disabled={busy}>
-                {signIn.copied ? 'Link copied' : 'Copy link'}
-              </button>
-              <button type="button" className="cm-back" onClick={signIn.cancel}>
+            <div className="cm-signin">
+              <div className="cm-action-row">
+                <button type="button" className="cm-back primary" onClick={signIn.open} disabled={busy}>
+                  <ArrowSquareOut size={16} aria-hidden="true" />
+                  Open browser
+                </button>
+                <button type="button" className="cm-back secondary" onClick={signIn.copy} disabled={busy}>
+                  {signIn.copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                  {signIn.copied ? 'Link copied' : 'Copy link'}
+                </button>
+              </div>
+              <button type="button" className="cm-cancel" onClick={signIn.cancel}>
                 Cancel
               </button>
-            </>
+            </div>
           ) : (
             <>
               <div className="cm-door">
