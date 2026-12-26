@@ -366,7 +366,9 @@ async fn workers_sync_with_their_lead_and_leave_no_worktree_behind() {
     let repo = workspace(None);
     git(repo.path(), &["init", "-q"]);
     std::fs::write(repo.path().join("README.md"), "base\n").unwrap();
-    git(repo.path(), &["add", "README.md"]);
+    // The fixture agent's notes on its start are no work to keep.
+    std::fs::write(repo.path().join(".gitignore"), "fixture-*\n").unwrap();
+    git(repo.path(), &["add", "README.md", ".gitignore"]);
     git(repo.path(), &["commit", "-q", "-m", "initial"]);
     let created = call(
         &desk,

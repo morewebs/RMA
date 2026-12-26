@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowSquareOut, ArrowUp, ArrowsClockwise, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowSquareOut, ArrowUp, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
-import { ManagerUsage, UsagePlan } from './UsageDetails.jsx'
+import { ManagerUsage, UsagePlan, UsageRefresh } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
 import PickerMenu from './PickerMenu.jsx'
 import { useDialog } from './dialog-focus.js'
@@ -165,8 +165,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
     <section className="dv-apps-accounts" aria-label={`${row.name} accounts`}>
       <div className="dv-apps-account-head">
         <h4>Accounts</h4>
-        {usage && <button type="button" className="dv-apps-icon-button" aria-label="Refresh usage" title="Refresh usage"
-          disabled={usage.busy} onClick={usage.refresh}><ArrowsClockwise size={16} /></button>}
+        {usage && <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />}
         <button
           type="button"
           ref={addRef}
@@ -177,7 +176,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <Plus size={15} weight="bold" />Add account
         </button>
       </div>
-      {helpFirst && <p className="dv-apps-account-help">These sign-ins are for {row.name} on the selected computer. They’re separate from your RMA login.</p>}
+      {helpFirst && <p className="dv-apps-account-help">Sign-ins for {row.name}, separate from your RMA login.</p>}
       {!canConnect && <p className="dv-apps-account-help">
         {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
       </p>}

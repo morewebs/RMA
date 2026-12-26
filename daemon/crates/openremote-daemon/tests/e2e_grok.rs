@@ -732,8 +732,15 @@ async fn what_stopped_grok_is_told_in_the_chat() {
             Some(json!({"request_id": "g-stopped", "text": "fix it"})),
         )
         .await;
-        until_count(&daemon, &path, "daemon.error", 1).await;
-        let events = until_count(&daemon, &path, "turn.completed", 1).await;
+        // Either can be the later one: stderr is read beside the answer, and
+        // a failed turn gives its reason after its end.
+        let told = until_count(&daemon, &path, "daemon.error", 1).await;
+        let ended = until_count(&daemon, &path, "turn.completed", 1).await;
+        let events = if told.len() > ended.len() {
+            told
+        } else {
+            ended
+        };
         let find = |name: &str| events.iter().find(|(_, p)| kind(p) == name).map(|(_, p)| p);
         let told = find("daemon.error").expect("told")["message"].to_string();
         assert!(told.contains(why), "{scenario}: {told}");

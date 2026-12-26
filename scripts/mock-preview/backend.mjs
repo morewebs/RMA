@@ -101,6 +101,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
   let recap, bots, apps, dictation
   let cloudSigningIn
+  let usageOut = false
+  let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
@@ -515,6 +517,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           })
         }
       }
+      if (path === '/__preview/outage' && method === 'POST') {
+        usageOut = body.out === true
+        return reply(res, { ok: true })
+      }
+      // An outage keeps what was read before it, as the daemon does.
       if (path === '/app-usage') return reply(res, { accounts: [
         { app: 'codex', plan: 'Plus', credits: 0, windows: [
           { label: '5-hour limit', left: 92, reset: Date.now() + 7200000 },
@@ -528,8 +535,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           { label: '5-hour limit', left: 18, reset: Date.now() + 1800000 },
           { label: 'Weekly', left: 61, reset: Date.now() + 345600000 },
         ] },
+        ...(scenario === 'models' ? [{ app: 'claude', id: 'claude-team', label: 'Team', plan: 'Team', status: 'stale', windows: [
+          { label: '5-hour limit', left: 74, reset: Date.now() + 5400000 },
+          { label: 'Weekly', left: 33, reset: Date.now() + 260000000 },
+        ] }] : []),
         { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
-      ] })
+      ].map((row) => ({ ...row, ...(usageOut ? { status: 'offline', checked_at: usageAt } : { checked_at: (usageAt = Date.now()) }) })) })
       // The workspace's revision stream: opened and left open; nothing changes on its own.
       if (path === '/stream') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })

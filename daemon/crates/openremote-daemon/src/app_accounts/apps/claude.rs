@@ -417,6 +417,11 @@ impl AccountApp for Claude {
         }))
     }
 
+    /// Claude Code says them itself, so its login stays closed.
+    fn reports_usage(&self) -> bool {
+        true
+    }
+
     fn sign_out<'a>(&'a self, home: &'a Path, program: &'a Program) -> Option<Asked<'a, ()>> {
         Some(Box::pin(async move {
             let launch = self.sign_in_launch(home)?;

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { CaretDown, CaretRight, Plus, Trash } from '@phosphor-icons/react'
 import AppSelectField from './AppSelectField.jsx'
+import PickerMenu from './PickerMenu.jsx'
+import { useAnchoredPicker } from './use-anchored-picker.js'
 import {
   OPENCODE_PACKAGES,
   PI_APIS,
@@ -8,6 +10,7 @@ import {
   REDACTED_SECRET,
   apiKeyStatus,
   getIn,
+  olderProviders,
   presetProviderConfig,
   providersMap,
   setIn,
@@ -22,7 +25,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
   const entries = providersMap(appId, settings, modelsConfig)
   const existingIds = new Set(Object.keys(entries))
   const [expanded, setExpanded] = useState(() => new Set())
-  const [newId, setNewId] = useState('')
+  const picker = useAnchoredPicker('app-provider')
 
   const updateMap = (nextMap) => {
     onChange(setProvidersMap(appId, settings, modelsConfig, nextMap))
@@ -43,10 +46,8 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
     setExpanded((prev) => new Set(prev).add(preset.id))
   }
 
-  const addBlank = (event) => {
-    event.preventDefault()
-    const id = uniqueId(existingIds, newId || (appId === 'freehand' ? 'connection' : 'custom'))
-    setNewId('')
+  const addBlank = () => {
+    const id = uniqueId(existingIds, appId === 'freehand' ? 'connection' : 'custom')
     let config
     if (appId === 'pi') {
       config = {
@@ -120,54 +121,18 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
   const ids = Object.keys(entries)
   const noun = appId === 'freehand' ? 'connection' : 'provider'
 
+  // An older OpenCode file keeps them in another place and another shape.
+  const older = appId === 'opencode' ? Object.keys(olderProviders(settings)) : []
+
   return (
-    <div className="dv-as-section">
-      <div className="dv-as-subhead">
-        <div>
-          <h4>{appId === 'freehand' ? 'Saved connections' : 'Custom providers & models'}</h4>
-          <p>
-            {appId === 'pi'
-              ? 'Stored in models.json. Add local runtimes (Ollama, LM Studio) or custom endpoints and define each model.'
-              : appId === 'opencode'
-                ? 'Stored in opencode.json under providers. Define custom base URLs, API keys, and model limits.'
-                : 'Stored in config.json under connections. Switch quickly between local servers, API providers, or ChatGPT.'}
-          </p>
-        </div>
-      </div>
-
-      <div className="dv-as-presets" role="group" aria-label={`Quick-add ${noun} presets`}>
-        {PROVIDER_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            className="dv-as-chip"
-            onClick={() => addPreset(preset.id)}
-          >
-            <Plus size={12} aria-hidden="true" />
-            {preset.label}
-          </button>
+    <section className="as-group as-providers" aria-label={appId === 'freehand' ? 'Connections' : 'Providers'}>
+      <div className="as-card">
+        {older.map((id) => (
+          <div className="as-row" key={`older:${id}`}>
+            <span className="as-label"><span className="pv">{id}</span><small>Set up in an older format. Change it in the config file.</small></span>
+          </div>
         ))}
-      </div>
-
-      <form className="dv-as-add-row" onSubmit={addBlank}>
-        <input
-          type="text"
-          className="dv-as-input"
-          value={newId}
-          onChange={(e) => setNewId(e.target.value)}
-          placeholder={appId === 'freehand' ? 'New connection id (e.g. azure-west)' : 'New provider id (e.g. together)'}
-          aria-label={`New ${noun} id`}
-        />
-        <button type="submit" className="dv-act">
-          <Plus size={14} aria-hidden="true" />Add {noun}
-        </button>
-      </form>
-
-      {ids.length === 0 ? (
-        <div className="dv-as-empty">
-          No custom {noun}s configured yet. Use a preset above or add one by id.
-        </div>
-      ) : (
+        {ids.length > 0 && (
         <div className="dv-as-cards">
           {ids.map((id) => {
             const entry = entries[id] ?? {}
@@ -311,8 +276,22 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
             )
           })}
         </div>
+        )}
+        <button type="button" className="as-row as-add" {...picker.trigger('add')}>
+          <Plus size={15} aria-hidden="true" />Add a {noun}
+        </button>
+      </div>
+      {picker.isOpen('add') && (
+        <PickerMenu label={`Add a ${noun}`} hideSearch groups={null}
+          items={[...PROVIDER_PRESETS.map((preset) => ({ id: preset.id, name: preset.label })), { id: 'blank', name: 'Something else' }]}
+          onChoose={(id) => {
+            picker.close()
+            if (id === 'blank') addBlank()
+            else addPreset(id)
+          }}
+          {...picker.menu} align="left" />
       )}
-    </div>
+    </section>
   )
 }
 
@@ -326,7 +305,7 @@ function SecretKeyInput({ appId, value, placeholder, onChange }) {
         className="dv-as-input"
         value={display}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={status.kind === 'saved' ? 'Saved secret (enter new key to replace)' : placeholder}
+        placeholder={status.kind === 'saved' ? 'Saved. Type a new one to replace it' : placeholder}
         autoComplete="off"
         spellCheck={false}
       />
@@ -383,9 +362,9 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
           />
         </label>
         <label className="dv-as-field">
-          <span>Wire API</span>
+          <span>API format</span>
           <AppSelectField
-            label="Wire API"
+            label="API format"
             value={entry.api ?? 'openai-completions'}
             options={PI_APIS}
             onChange={(val) => updateField('api', val)}
@@ -402,11 +381,11 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
           />
         </label>
         <label className="dv-as-field dv-as-span-2">
-          <span>API key or environment variable name (e.g. OPENAI_API_KEY)</span>
+          <span>API key, or the variable that holds it</span>
           <SecretKeyInput
             appId="pi"
             value={entry.apiKey ?? ''}
-            placeholder="ENV_VAR_NAME or literal API key"
+            placeholder="OPENAI_API_KEY"
             onChange={(val) => updateField('apiKey', val)}
           />
         </label>
@@ -416,7 +395,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
             checked={Boolean(entry.authHeader)}
             onChange={(e) => updateField('authHeader', e.target.checked ? true : undefined)}
           />
-          <span>Send Bearer Authorization header automatically</span>
+          <span>Send the key as a bearer token</span>
         </label>
       </div>
 
@@ -484,7 +463,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
                   checked={Array.isArray(m.input) && m.input.includes('image')}
                   onChange={(e) => updateModel(idx, { ...m, input: e.target.checked ? ['text', 'image'] : ['text'] })}
                 />
-                <span>Vision (images)</span>
+                <span>Images</span>
               </label>
               <button
                 type="button"
@@ -590,11 +569,11 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
           />
         </label>
         <label className="dv-as-field dv-as-span-2">
-          <span>API key or {'{env:VAR_NAME}'}</span>
+          <span>API key, or the variable that holds it</span>
           <SecretKeyInput
             appId="opencode"
             value={getIn(entry, ['settings', 'apiKey'], '')}
-            placeholder="{env:OPENAI_API_KEY} or literal API key"
+            placeholder="{env:OPENAI_API_KEY}"
             onChange={(val) => setSetting('apiKey', val)}
           />
         </label>
@@ -633,7 +612,7 @@ function OpenCodeModelRow({ modelId, model, onRename, onChange, onRemove }) {
     <div className="dv-as-model-row">
       <div className="dv-as-grid">
         <label className="dv-as-field">
-          <span>Model key</span>
+          <span>Model ID</span>
           <input
             type="text"
             className="dv-as-input pv"
@@ -652,7 +631,7 @@ function OpenCodeModelRow({ modelId, model, onRename, onChange, onRemove }) {
           />
         </label>
         <label className="dv-as-field">
-          <span>Upstream modelID override</span>
+          <span>ID at the provider</span>
           <input
             type="text"
             className="dv-as-input pv"
@@ -781,7 +760,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
         />
       </label>
       <label className="dv-as-field">
-        <span>Base URL override</span>
+        <span>Base URL</span>
         <input
           type="url"
           className="dv-as-input pv"
@@ -791,7 +770,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
         />
       </label>
       <label className="dv-as-field">
-        <span>API key env var</span>
+        <span>Key variable</span>
         <input
           type="text"
           className="dv-as-input pv"
@@ -824,9 +803,9 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           label="Auth mode"
           value={cfg.auth ?? 'auto'}
           options={[
-            { id: 'auto', label: 'Auto (ChatGPT first if signed in)' },
-            { id: 'chatgpt', label: 'ChatGPT subscription' },
-            { id: 'api_key', label: 'API key env var' },
+            { id: 'auto', label: 'Automatic' },
+            { id: 'chatgpt', label: 'ChatGPT plan' },
+            { id: 'api_key', label: 'API key' },
           ]}
           onChange={(val) => setCfg('auth', val === 'auto' ? '' : val)}
         />

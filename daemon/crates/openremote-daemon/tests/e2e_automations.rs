@@ -606,7 +606,7 @@ async fn rules_wait_for_a_machine_that_hasnt_checked_in() {
 #[tokio::test]
 async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
     // A real daemon process with a fast clock tick and a fixture-backed
-    // claude - the rule fires within the minute it was armed for.
+    // claude - the rule fires when the minute it was armed for begins.
     let env: Vec<(&str, String)> = vec![
         (
             "OPENREMOTE_CLAUDE_PATH",
@@ -618,15 +618,17 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
     let machine = this_machine_id(&daemon).await;
     let ws = workspace(Some("plain"));
 
-    // Arm away from the minute boundary: arming for a minute that is
-    // about to turn over can lose the race to it and never fire.
+    // A rule made after its time waits for the next day, so arm the coming
+    // minute, with enough of this one left to save the rule in.
     use chrono::Timelike;
     while chrono::Local::now().second() >= 45 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
     // The machine's own HH:MM - the same clock the engine reads.
-    let mut time = chrono::Local::now().format("%H:%M").to_string();
+    let time = (chrono::Local::now() + chrono::Duration::minutes(1))
+        .format("%H:%M")
+        .to_string();
 
     let saved = call(
         &daemon,
@@ -642,31 +644,9 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
     assert_eq!(saved.status, 201, "raw: {}", saved.raw);
     let rule_id = saved.body["id"].as_str().expect("rule id").to_string();
 
-    // If the minute rolled over while saving, re-arm for the new
-    // current minute instead of waiting on a minute that has passed.
-    loop {
-        let current = chrono::Local::now().format("%H:%M").to_string();
-        if current == time {
-            break;
-        }
-        time = current;
-        let edited = call(
-            &daemon,
-            "POST",
-            "/automations",
-            Some(rule_body(
-                &machine,
-                &ws,
-                json!({"id": rule_id, "trigger": {"kind": "schedule", "time": time}}),
-            )),
-        )
-        .await;
-        assert_eq!(edited.status, 201, "raw: {}", edited.raw);
-    }
-
-    // The clock fires within a few fast ticks.
+    // The minute turns, and the clock fires within a few fast ticks.
     let mut chat = None;
-    for _ in 0..60 {
+    for _ in 0..180 {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let rules = call(&daemon, "GET", "/automations", None).await;
         let rule = rules

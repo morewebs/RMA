@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::Path as AxumPath;
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -1059,8 +1059,19 @@ async fn auth(State(app): State<Arc<App>>, request: Request, next: Next) -> Resp
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
 }
 
-async fn app_usage(State(app): State<Arc<App>>, peer: Option<Extension<PeerRequest>>) -> Response {
-    Json(app.supervisor.app_usage(peer.is_none()).await).into_response()
+#[derive(Deserialize)]
+struct AppUsageQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+async fn app_usage(
+    State(app): State<Arc<App>>,
+    peer: Option<Extension<PeerRequest>>,
+    Query(query): Query<AppUsageQuery>,
+) -> Response {
+    let usage = app.supervisor.app_usage(peer.is_none(), query.refresh);
+    Json(usage.await).into_response()
 }
 
 async fn capabilities(

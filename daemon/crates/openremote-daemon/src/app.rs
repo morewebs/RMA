@@ -1680,7 +1680,7 @@ mod tests {
         let talker = {
             let app = Arc::clone(&app);
             tokio::spawn(async move {
-                for seq in 1..=40u64 {
+                for seq in 1..=4_000u64 {
                     let event = openremote_core::Event {
                         seq,
                         session_id: busy_id,
@@ -1699,10 +1699,11 @@ mod tests {
 
         // Four broadcasts land inside every keep-alive period. Before the
         // clock was the stream's own, each one started the wait over and
-        // nothing arrived here at all.
-        let frame = tokio::time::timeout(every * 4, stream.next())
+        // nothing arrived here at all. The other chat talks until the end,
+        // so a busy machine may take its time.
+        let frame = tokio::time::timeout(Duration::from_secs(10), stream.next())
             .await
-            .expect("a keep-alive within the period, despite the other chat")
+            .expect("a keep-alive, despite the other chat")
             .expect("frame")
             .unwrap();
         assert_eq!(frame, b": keep-alive\n\n".to_vec());

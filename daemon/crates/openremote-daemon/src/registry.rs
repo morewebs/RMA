@@ -1986,7 +1986,7 @@ mod tests {
         );
         assert!(row("no-accounts", "2.0.0").0.app_accounts.is_none());
         let claude = row("claude", "2.1.326").0.app_accounts.unwrap();
-        assert!(claude.supported && claude.identity_checked && !claude.usage);
+        assert!(claude.supported && claude.identity_checked && claude.usage);
         assert_eq!(claude.sign_in, AccountSignIn::Paste);
         let old = row("claude", "2.1.325").0.app_accounts.unwrap();
         assert!(old.reason.unwrap().contains("Update Claude Code"));

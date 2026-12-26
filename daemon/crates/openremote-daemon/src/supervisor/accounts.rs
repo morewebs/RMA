@@ -460,6 +460,16 @@ impl Supervisor {
             .collect()
     }
 
+    /// How Claude Code is started on the account at `home`, to ask it
+    /// something outside a chat.
+    pub(super) fn claude_account_launch(
+        &self,
+        home: &std::path::Path,
+    ) -> Option<openremote_harness::AccountLaunch> {
+        let accounts = self.accounts_of("claude").ok()?;
+        accounts.app().sign_in_launch(home).ok()
+    }
+
     pub(crate) fn is_plan_account(&self, id: &str) -> bool {
         self.codex_accounts().is_plan(id)
     }

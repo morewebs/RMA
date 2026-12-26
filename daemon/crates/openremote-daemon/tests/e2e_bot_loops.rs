@@ -602,7 +602,7 @@ async fn what_a_check_finds_reaches_the_owner() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].check_in_id.as_deref(), Some("chk-1"));
     assert!(!items[0].title.is_empty());
-    let attention = call(&daemon, "GET", "/attention", None).await;
+    let attention = call(&daemon, "GET", "/bots/attention", None).await;
     assert!(attention.raw.contains(&items[0].id), "{}", attention.raw);
 }
 

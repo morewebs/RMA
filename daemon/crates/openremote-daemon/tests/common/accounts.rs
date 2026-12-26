@@ -41,6 +41,13 @@ fn login(app: &str) -> (Vec<(&'static str, Value)>, &'static str) {
             ],
             "issuer|someone",
         ),
+        "claude" => (
+            vec![(
+                ".claude.json",
+                json!({"oauthAccount": {"accountUuid": "someone", "organizationUuid": "team"}}),
+            )],
+            "someone:team",
+        ),
         // The fixture answers with this file when it is asked who is signed in.
         "opencode" => (
             vec![(

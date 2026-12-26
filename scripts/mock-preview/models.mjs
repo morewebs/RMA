@@ -16,7 +16,7 @@ const appAccounts = (sign_in, more = {}) => ({
   supported: true, caution: null, reason: null, sign_in, key: null, identity_checked: true, models: false, usage: false, ...more,
 })
 export const APP_ACCOUNTS = {
-  claude: appAccounts('paste'),
+  claude: appAccounts('paste', { usage: true }),
   codex: appAccounts('codex', { models: true, usage: true }),
   grok: appAccounts('own_page', { models: true, usage: true }),
   pi: appAccounts('paste', { models: true }),

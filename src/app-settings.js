@@ -47,10 +47,10 @@ export function isEnvVarRef(appId, value) {
 }
 
 export function apiKeyStatus(appId, value) {
-  if (value === REDACTED_SECRET) return { kind: 'saved', label: 'Saved (hidden)' }
-  if (typeof value !== 'string' || !value.trim()) return { kind: 'none', label: 'Not set' }
-  if (isEnvVarRef(appId, value)) return { kind: 'env', label: `Env: ${value.trim()}` }
-  return { kind: 'unsaved', label: 'New key pending save' }
+  if (value === REDACTED_SECRET) return { kind: 'saved', label: 'Key saved' }
+  if (typeof value !== 'string' || !value.trim()) return { kind: 'none', label: 'No key' }
+  if (isEnvVarRef(appId, value)) return { kind: 'env', label: 'Key from a variable' }
+  return { kind: 'unsaved', label: 'New key' }
 }
 
 export function getIn(obj, path, fallback = undefined) {
@@ -339,6 +339,12 @@ export function providersMap(appId, settings, modelsConfig) {
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   }
   return {}
+}
+
+/** OpenCode's older `provider` section, which has a shape of its own. */
+export function olderProviders(settings) {
+  const raw = settings?.provider
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
 }
 
 export function setProvidersMap(appId, settings, modelsConfig, nextMap) {

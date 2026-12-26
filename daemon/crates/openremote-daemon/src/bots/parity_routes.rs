@@ -2575,14 +2575,16 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::{Method, Request, StatusCode, header};
     use futures_util::future::BoxFuture;
-    use openremote_bots::{AuditEvent, CredentialKind, InitiatorKind, MAX_CSV_EXPORT_ROWS, now_ms};
+    use openremote_bots::{
+        AuditEvent, CredentialKind, InitiatorKind, MAX_CSV_EXPORT_ROWS, RunOutcome, now_ms,
+    };
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use tower::ServiceExt;
 
     use crate::bots::{
         BotQuestion, BotRuntimeBridge, BotsState, HandoffDispatchRequest, HandoffDispatchResult,
-        ScheduledTurnRequest, WebhookTurnRequest, router,
+        RoutineEnd, ScheduledTurnRequest, WebhookTurnRequest, router,
     };
 
     struct TestBridge {
@@ -3096,6 +3098,19 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(run_res["dispatched"], true);
 
+        // A run is recorded when its work ends, which the app hears of.
+        state
+            .finish_routine_run(
+                &rt_id,
+                RoutineEnd {
+                    outcome: RunOutcome::Succeeded,
+                    steps: 1,
+                    session_id: Some("sess-ops".to_string()),
+                    error: None,
+                    started_at: now_ms(),
+                },
+            )
+            .unwrap();
         let (st, runs) =
             req_json(&app, Method::GET, &format!("/routines/{rt_id}/runs"), None).await;
         assert_eq!(st, StatusCode::OK);

@@ -3664,8 +3664,8 @@ async fn a_rules_run_is_not_over_while_a_worker_is_at_it() {
     let answered = call(
         &daemon,
         "POST",
-        &format!("/decisions/{decision}"),
-        Some(json!({"request_id": "t-allow", "option_id": "allow"})),
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "t-allow", "choice": "allow"})),
     )
     .await;
     assert_eq!(answered.status, 200, "raw: {}", answered.raw);

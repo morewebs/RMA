@@ -1090,6 +1090,25 @@ impl FixtureAgent {
                     serde_json::json!({"still_queued": [], "cancelled": []}),
                 );
             }
+            // What is left of the plan signed in to this folder: the used
+            // percentage that a test wrote there.
+            Some("get_usage") => {
+                let used = std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .map(|dir| std::path::PathBuf::from(dir).join("fixture-usage"))
+                    .and_then(|file| std::fs::read_to_string(file).ok())
+                    .and_then(|used| used.trim().parse::<f64>().ok());
+                let limits = used.map(|used| {
+                    serde_json::json!({"five_hour": {"utilization": used, "resets_at": null}})
+                });
+                self.control_response_ok(
+                    &request_id,
+                    serde_json::json!({
+                        "subscription_type": "team",
+                        "rate_limits_available": limits.is_some(),
+                        "rate_limits": limits,
+                    }),
+                );
+            }
             // The initialize handshake's answer: the same `models` array
             // the real CLI serves (pick words, resolved ids, display
             // names, and the description whose opening versions the row),
