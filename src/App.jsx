@@ -19,6 +19,8 @@ import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
 import { loadBoardState } from './board.js'
 import BotsView from './BotsView.jsx'
+import { BOTS_VIEW, botRoute, botsView, isBotsView, parseBotsView, routeHistory, sessionsById } from './bot-chats.js'
+import { useBotNames } from './use-bot-desk.js'
 import MemoryView from './MemoryView.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import SkillsView from './SkillsView.jsx'
@@ -145,7 +147,7 @@ function loadViewState(sessions, gone = EMPTY_GONE) {
   const ids = new Set([...STATIC_VIEWS, ...(sessions ?? []).map((s) => s.id)])
   // A plugin's view is known by its shape: the plugin list may not have
   // answered yet, and its pane says so if the view is gone.
-  const known = { has: (v) => ids.has(v) || isPluginView(v) || isNativeChatId(v) }
+  const known = { has: (v) => ids.has(v) || isPluginView(v) || isNativeChatId(v) || isBotsView(v) }
   const hashView = location.hash.replace(/^#/, '')
   const fromHash = known.has(hashView) ? hashView : null
   // The stored history is kept as it stands, minus the chats this console
@@ -191,9 +193,10 @@ function loadLayout() {
   }
 }
 
-const isChatView = (v) => !STATIC_VIEWS.includes(v) && !isPluginView(v)
+const isChatView = (v) => !STATIC_VIEWS.includes(v) && !isPluginView(v) && !isBotsView(v)
 
 function Shell() {
+  const shellConsole = useConsole()
   const {
     api,
     apiFor,
@@ -218,7 +221,8 @@ function Shell() {
     refreshConnections,
     reconnecting,
     refreshChat,
-  } = useConsole()
+  } = shellConsole
+  useBotNames({ sessions, apiFor, thisDevice, ready: Boolean(api?.ready) })
   const nativeCatalog = useNativeCatalog(isMobile ? null : api)
   const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
   const nativeArchived = nativeIndex.sessions.filter((row) => row.nativeArchived || archived?.has(row.id))
@@ -314,7 +318,7 @@ function Shell() {
   // hash is empty or static: nothing needs holding.
   const [bootSeed, setBootSeed] = useState(() => {
     const bootHash = location.hash.replace(/^#/, '')
-    return bootHash && !STATIC_VIEWS.includes(bootHash) && !isPluginView(bootHash) ? bootHash : null
+    return bootHash && !STATIC_VIEWS.includes(bootHash) && !isPluginView(bootHash) && !isBotsView(bootHash) ? bootHash : null
   })
   // The sessions list the shell mounted with (the console's initial
   // empty one): any later identity is a beat's answer, and that answer
@@ -437,7 +441,11 @@ function Shell() {
   // the other mode opens New chat instead. In Cloud mode, both Desktop and
   // Mobile can access all workspace views (targeting the active machine on Mobile).
   const OTHER_MODE = { local: ['machines'], cloud: [] }
-  const stored = history[hIndex]
+  // A bot's chat is never a page of its own: a step that names one, from an
+  // old link or a stored history, is that chat's place in Bots.
+  const sessionIndex = useMemo(() => sessionsById(sessions), [sessions])
+  const stored = botRoute(history[hIndex], sessionIndex) ?? history[hIndex]
+  useEffect(() => setNav((nav) => routeHistory(nav, sessionIndex)), [sessionIndex, history])
   // Settings, Metrics and Mobile open over the app (popups.js), never in
   // a pane; one left in the history from before opens New chat. The
   // browser used to be a whole-window view; one left in the history opens
@@ -492,8 +500,10 @@ function Shell() {
   // loses its record on the poll beat that drops it, so it leaves the
   // watched set here (its pane shows the fallback) and no stream keeps
   // asking the daemon for a session it no longer has.
+  const [shownBotChat, setShownBotChat] = useState(null)
   const watchKey = [
     ...(isChatView(view) && chats[view] ? [view] : []),
+    ...(shownBotChat && chats[shownBotChat] ? [shownBotChat] : []),
     ...secondaryChatIds(layout, isChatView).filter((id) => chats[id]),
   ].join(',')
   useEffect(() => {
@@ -586,12 +596,17 @@ function Shell() {
     }
   }, [view, onboarded, sessionsAnswered, bootSeed])
 
-  const navigate = (id) => {
+  const navigate = (target, { replace = false } = {}) => {
+    const id = botRoute(target, sessionIndex) ?? target
     // The user's click supersedes the boot seed - release the hash hold
     // so the write effect reflects where they chose to go. Even a click
     // landing on the current view is their intent.
     setBootSeed(null)
     if (id === view) return
+    if (replace) {
+      setNav((nav) => ({ ...nav, history: nav.history.map((step, index) => (index === nav.hIndex ? id : step)) }))
+      return
+    }
     setNav((nav) => ({
       history: [...nav.history.slice(0, nav.hIndex + 1), id],
       hIndex: nav.hIndex + 1,
@@ -641,6 +656,8 @@ function Shell() {
   // Opening a chat from the sidebar: make sure its record exists even
   // before the next session poll.
   const openSession = (id) => {
+    const address = botRoute(id, sessionIndex)
+    if (address) return openBots(address)
     // Opening a chat leaves New chat, so a setup seed from an earlier press is
     // spent: a later New chat must open on its own pickers, not on that seed.
     setSetupSeed(null)
@@ -660,7 +677,41 @@ function Shell() {
   // split can have its focus elsewhere, and the primary pane's view is null by
   // design, so the rule for "which chat is this pane about" lives in one place.
   const focusedChatId = paneChatId(focused?.view, isChatView(view) ? view : null)
+  // Bots, at one bot or one of its chats. It is the primary pane's view, like
+  // every other page, whichever pane was in front.
+  const [botMachine, setBotMachine] = useState(null)
+  const chooseBotMachine = (id) => {
+    if (isMobile) chooseMobileMachine(id)
+    else setBotMachine(id && id !== thisDevice ? id : null)
+  }
+  const openBots = (target, message = null) => {
+    const chatId = parseBotsView(target)?.chat
+    const session = chatId ? sessionIndex.get(chatId) : null
+    if (session) {
+      ensureChat(session)
+      const machine = session.executor && session.executor !== thisDevice ? session.executor : null
+      if (machine || !isMobile) chooseBotMachine(machine)
+      if (machine && mode === 'local') keepMode('cloud')
+    }
+    setSearchMessage(message ? { chat: chatId, message } : null)
+    setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
+    navigate(target)
+    closeSidebarOverlay()
+  }
+  const openBotChat = (bot, chatId = null, message = null) => openBots(botsView(bot, chatId), message)
+  const leaveBots = () => {
+    let at = hIndex
+    while (at > 0 && isBotsView(botRoute(history[at], sessionIndex) ?? history[at])) at -= 1
+    if (isBotsView(botRoute(history[at], sessionIndex) ?? history[at])) navigate('new')
+    else if (isMobile) navigate(history[at])
+    else {
+      setBootSeed(null)
+      setNav((nav) => ({ ...nav, hIndex: at }))
+    }
+  }
   const openInFocus = (id) => {
+    const address = isBotsView(id) ? id : botRoute(id, sessionIndex)
+    if (address) return openBots(address)
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout(l => focusLeaf(l, holder.id))
@@ -691,6 +742,8 @@ function Shell() {
     }
     const session = sessions.find((row) => row.id === id)
     if (!session) return
+    const address = botRoute(id, sessionIndex)
+    if (address) return openBots(address, message)
     setSearchMessage(message ? { chat: id, message } : null)
     if (sessionsForMode([session], mode, thisDevice).length) return openInFocus(id)
     if (isMobile) return
@@ -769,12 +822,13 @@ function Shell() {
     const box = document.querySelector('.split-area')?.getBoundingClientRect()
     return Boolean(box && layoutFits(candidate, box.width, box.height))
   }
-  const canSplitChat = (id, dir, before) => Boolean(paneForView(layout, view, id)) || fitsWorkspace(splitLeaf(layout, layout.focus, dir, id, before)) && paneCount(layout) < MAX_PANES
+  const canSplitChat = (id, dir, before) => !botRoute(id, sessionIndex) && (Boolean(paneForView(layout, view, id)) || fitsWorkspace(splitLeaf(layout, layout.focus, dir, id, before)) && paneCount(layout) < MAX_PANES)
   const splitWorkspace = (id, dir, before = false) => setLayout(current => {
     const candidate = splitLeaf(current, id, dir, 'new', before)
     return fitsWorkspace(candidate) ? candidate : current
   })
   const openBeside = (id, dir = 'row', before = false) => {
+    if (botRoute(id, sessionIndex)) return openInFocus(id)
     const holder = isChatView(id) || isPluginView(id) ? paneForView(layout, view, id) : null
     if (holder) { setLayout(l => focusLeaf(l, holder.id)); return }
     const session = (sessions ?? []).find((s) => s.id === id)
@@ -805,6 +859,7 @@ function Shell() {
   const dropInPane = (leafId, id, place) => {
     const leaf = leafById(layout, leafId)
     if (!leaf) return
+    if (botRoute(id, sessionIndex)) return openInFocus(id)
     const session = (sessions ?? []).find((s) => s.id === id)
     if (session) ensureChat(session)
     const source = paneForView(layout, view, id)
@@ -837,6 +892,8 @@ function Shell() {
   besideRequest.current = ({ from, chat, decision }) => {
     const session = (sessions ?? []).find((s) => s.id === chat)
     if (!session) return
+    const address = botRoute(chat, sessionIndex)
+    if (address) return openBots(address, decision)
     ensureChat(session)
     // A worker waiting for the user opens at the decision it waits on: the
     // same jump a search result makes to the message it found.
@@ -855,6 +912,16 @@ function Shell() {
     if (next === layout || !fitsWorkspace(next)) openInFocus(chat)
     else setLayout(next)
   }
+  // A pane can end up holding a bot's chat: one restored from before, or New
+  // chat's own pane after a message to `@bot`. The pane goes back to New chat,
+  // and the one that was in front leads into Bots.
+  useEffect(() => {
+    const strays = leaves(layout.root).filter((leaf) => leaf.view && botRoute(leaf.view, sessionIndex))
+    if (!strays.length) return
+    setLayout((l) => strays.reduce((next, leaf) => setLeafView(next, leaf.id, 'new'), l))
+    const front = strays.find((leaf) => leaf.id === layout.focus)
+    if (front) openInFocus(front.view)
+  })
   useEffect(() => onBesideRequest((request) => besideRequest.current?.(request)), [])
 
   // Right-click in the main area: split from the pane under the cursor,
@@ -995,7 +1062,7 @@ function Shell() {
   const [sidebarTools, setSidebarTools] = useState(() => loadPrefs().sidebar_tools)
   const [searchTarget, setSearchTarget] = useState(null)
   useEffect(() => {
-    if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
+    if (searchTarget && searchTarget.view !== (isBotsView(view) ? BOTS_VIEW : view)) setSearchTarget(null)
   }, [searchTarget, view])
   const openSearch = (catalog = null, fromRail = false) => setPalette({ catalog, fromRail })
   const mobileSearchApi = useMemo(
@@ -1051,7 +1118,7 @@ function Shell() {
   // What the sidebar shows as current: a popup over the focused pane's view.
   const activePane = focused?.view ?? view
   const linkedActive = nativeIndex.byId.get(activePane)?.rma_session_id
-  const sidebarActive = popup ?? (activePane === 'new' ? null : nativeIndex.links.has(linkedActive) ? linkedActive : activePane)
+  const sidebarActive = popup ?? (activePane === 'new' ? null : isBotsView(activePane) ? BOTS_VIEW : nativeIndex.links.has(linkedActive) ? linkedActive : activePane)
   useEffect(() => {
     setPluginNavigation?.({
       openView: (key) => openInFocus(key),
@@ -1141,10 +1208,10 @@ function Shell() {
     navigate('new')
     closeSidebarOverlay()
   }
-  // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
+  // Seed a new chat draft from IssuesView or a feature without losing unsaved text.
   const launchPromptInNewChat = (
     prompt,
-    { harnessId = null, model = null, botId = null, botName = null, participantBotIds = null, groupName = null } = {},
+    { harnessId = null, model = null } = {},
   ) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
@@ -1158,7 +1225,7 @@ function Shell() {
         ? harnessId
         : (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
       : null
-    if (allowedApp || botId || (isMobile && activeMobileMachine)) {
+    if (allowedApp || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
         nonce: Date.now(),
@@ -1166,9 +1233,6 @@ function Shell() {
         ...(isMobile && activeMobileMachine ? { target: activeMobileMachine } : {}),
         ...(allowedApp ? { harness: allowedApp } : {}),
         ...(model ? { model } : {}),
-        ...(botId ? { botId, botName: botName ?? botId } : {}),
-        ...(Array.isArray(participantBotIds) && participantBotIds.length ? { participantBotIds } : {}),
-        ...(groupName ? { groupName } : {}),
       })
     } else {
       setSetupSeed(null)
@@ -1352,6 +1416,8 @@ function Shell() {
   const popOutChat = useCallback((id) => {
     if (!desktopPopout || !id) return
     const current = workspaceRef.current
+    // A bot is talked to inside Bots, never in a window of its own.
+    if (botRoute(id, sessionsById(current.sessions))) return
     const record = current.chats?.[id]
     const session = (current.sessions ?? []).find((s) => s.id === id)
     const renamedEntry = renamed[id]
@@ -1581,52 +1647,38 @@ function Shell() {
           }
         }}
       />
-    ) : view === 'bots' ? (
+    ) : isBotsView(view) ? (
       (() => {
+        const machine = isMobile ? activeMobileMachine : botMachine
+        const machines = isMobile ? mobileMachines : mode === 'cloud' || botMachine ? machinePickerItems(devices, thisDevice) : []
         const botsView = (
           <BotsView
-            sidebarTarget={botSidebar}
-            closeDrawer={closeSidebarOverlay}
-            onBack={() => {
-              if (hIndex > 0 && history[hIndex - 1] !== 'bots') goBack()
-              else navigate('new')
-            }}
-            searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
-            onStartChat={(bundle) =>
-              launchPromptInNewChat(
-                '',
-                {
-                  harnessId: bundle?.config?.harness_id ?? null,
-                  model: bundle?.config?.model ?? null,
-                  botId: bundle?.config?.id ?? null,
-                  botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
-                },
-              )
-            }
-            onStartGroupChat={(group, groupBots) => {
-              const primary = Array.isArray(groupBots) ? groupBots[0] : null
-              const participantBotIds = Array.isArray(group?.bot_ids) && group.bot_ids.length
-                ? group.bot_ids
-                : (Array.isArray(groupBots) ? groupBots.map((b) => b?.config?.id).filter(Boolean) : [])
-              launchPromptInNewChat(
-                '',
-                {
-                  harnessId: primary?.config?.harness_id ?? null,
-                  model: primary?.config?.model ?? null,
-                  botId: primary?.config?.id ?? null,
-                  botName: primary?.config?.name ?? primary?.config?.handle ?? null,
-                  participantBotIds,
-                  groupName: group?.name ?? null,
-                },
-              )
-            }}
+            key={machine ?? 'here'}
+            view={view}
+            sidebarTarget={isMobile || narrow ? null : botSidebar}
+            onNavigate={navigate}
+            onLeave={leaveBots}
+            onBackInBots={() => (hIndex > 0 && history[hIndex - 1] === BOTS_VIEW ? goBack() : navigate(BOTS_VIEW, { replace: true }))}
+            machine={machine}
+            machines={machines}
+            onMachine={(id) => { chooseBotMachine(id); navigate(BOTS_VIEW, { replace: true }) }}
+            shell={{ value: shellConsole, synced: mode === 'cloud' }}
+            searchTarget={searchTarget?.view === BOTS_VIEW ? searchTarget : null}
+            onShown={setShownBotChat}
+            onOpenView={goView}
+            chatProps={(record) => ({
+              focused: primaryFocused,
+              onOpenPlugins: () => goView('plugins'),
+              searchMessage: searchMessage?.chat === record.id ? searchMessage : null,
+              onSearchMessageRevealed: clearSearchMessage,
+            })}
           />
         )
-        return isMobile ? (
-          <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+        return machine ? (
+          <MobileMachineScope machineId={machine} onSelectMachine={chooseBotMachine} hideBar>
             {botsView}
           </MobileMachineScope>
-        ) : botsView
+        ) : isMobile ? <MobileMachineScope machineId={null} onSelectMachine={chooseMobileMachine} /> : botsView
       })()
     ) : view === 'memory' ? (
       isMobile ? (
@@ -1715,6 +1767,7 @@ function Shell() {
   const paneLabel = (leaf) => {
     const v = leaf.view ?? view
     if (v === 'new') return 'New chat'
+    if (isBotsView(v)) return 'Bots'
     if (isFeatureView(v)) return featureById(v).label
     if (STATIC_VIEWS.includes(v)) return v[0].toUpperCase() + v.slice(1)
     if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
@@ -1746,7 +1799,7 @@ function Shell() {
         : 'This chat is not available on this device.'}</div>
     }
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
-    if (primary && (STATIC_VIEWS.includes(paneView) && paneView !== 'new'
+    if (primary && ((STATIC_VIEWS.includes(paneView) || isBotsView(paneView)) && paneView !== 'new'
       || mode === 'cloud' && needsSignIn(cloud) && paneView === 'new'
       || paneView === 'new' && bootSeed && !sessionsAnswered && connection.state !== 'error')) return primaryContent
     if (paneView === 'new') {
@@ -1767,6 +1820,7 @@ function Shell() {
         />
       )
     }
+    if (botRoute(paneView, sessionIndex)) return null
     const paneChat = chats[paneView]
     return paneChat ? (<>
       {staleNotice(paneChat.id)}
@@ -1789,7 +1843,8 @@ function Shell() {
   // that, a panel would outlive the view it was about.
   const renderPane = (leaf) => (
     <WorkspacePane
-      key={leaf.view ?? view}
+      // Bots stays one view while it moves from bot to bot.
+      key={leaf.view ?? (isBotsView(view) ? BOTS_VIEW : view)}
       onNewChat={() => {
         if (leaf.view === null) {
           navigate('new')
@@ -1811,10 +1866,9 @@ function Shell() {
   )
   const workspaceReady = onboarded && !showDaemonScreen && !manualConnect
   const drawerSwipe = useMobileDrawer(isMobile && workspaceReady && !popup && !browserOpen, sidebarOpen, setSidebarOpen)
-  // MobileMachineScope does not mount BotsView without an online computer.
-  const showBotSidebar = view === 'bots' && (
-    !isMobile || mobileMachines.some((m) => m.id === activeMobileMachine && m.online)
-  )
+  // On a phone the list of bots is the first screen of Bots, not a drawer.
+  const botsOnPhone = isMobile && workspaceReady && isBotsView(view) && Boolean(activeMobileMachine)
+  const showBotSidebar = isBotsView(view) && !isMobile && !narrow
   const sidebar = workspaceReady ? (
     <ComponentBoundary label="Sidebar">
     <Sidebar
@@ -1858,6 +1912,7 @@ function Shell() {
       recentChatIds={recentChatIds}
       onClose={() => setPalette(null)}
       onOpenChat={openSearchChat}
+      onOpenBotChat={openBotChat}
       nativeSessions={nativeIndex.sessions}
       onOpenProject={newChatIn}
       projectCatalog={isMobile ? palette.catalog ?? [] : null}
@@ -1922,7 +1977,7 @@ function Shell() {
       {/* The frameless window has no OS chrome - the titlebar (drag,
           minimize, maximize, close) renders on every screen, onboarding
           included. */}
-      <TitleBar
+      {!botsOnPhone && <TitleBar
         onBrowser={workspaceReady && canBrowse ? toggleBrowser : undefined}
         browserOn={browserOpen}
         sidebarOpen={sidebarOpen}
@@ -1933,7 +1988,7 @@ function Shell() {
         canForward={workspaceReady && hIndex < history.length - 1}
         onSplit={workspaceReady && !isMobile ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
-      />
+      />}
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
@@ -2131,7 +2186,7 @@ function Shell() {
               review mount used to carry pane one's record while focus sat on pane
               two, and the palette's "Changes in this chat" then reviewed a
               transcript the person was not looking at. */}
-          {(chats[focusedChatId] ?? chat) && <ChangesModal chat={chats[focusedChatId] ?? chat} />}
+          {(chats[focusedChatId ?? shownBotChat] ?? chat) && <ChangesModal chat={chats[focusedChatId ?? shownBotChat] ?? chat} />}
           {accountManager && (
             <HarnessManagerModal
               {...voiceWindow(accountManager, { api, refreshConnections })}

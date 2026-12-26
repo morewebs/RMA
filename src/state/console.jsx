@@ -922,6 +922,9 @@ export function ConsoleProvider({ children }) {
         harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId,
       })
       ensureChat(session)
+      // Its row too: where a chat belongs is read from the list, and the next
+      // beat is seconds away.
+      setSessions((current) => (current.some((row) => row.id === session.id) ? current : [session, ...current]))
       // Return a live chat ID before waiting on prompt delivery. The error
       // callback leaves a retryable failure in that chat if sending fails.
       const delivery = firstMessageDelivery(api, session.id, text, mentionedChats, attachments, (err) => {

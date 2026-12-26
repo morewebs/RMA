@@ -42,6 +42,12 @@ export function parseBotsView(view) {
   return { bot: decode(bot) || null, chat: bot && chat ? decode(chat) : null }
 }
 
+/// The pages of Bots that are not a bot. A bot id never starts with a plus, so
+/// a bot called "new" keeps its own address.
+const SCREENS = ['new', 'groups', 'templates']
+export const screenView = (screen) => `${BOTS_VIEW}/+${screen}`
+export const botScreen = (view) => SCREENS.find((screen) => screenView(screen) === view) ?? null
+
 // ---- which bot a chat belongs to ----
 
 const participants = (session) => (Array.isArray(session?.participant_bot_ids) ? session.participant_bot_ids : [])
@@ -119,6 +125,21 @@ export function onMachine(session, machine, thisDevice) {
   if (!session.executor) return !machine || machine === thisDevice
   // Its own id not known yet: nothing says this chat is elsewhere.
   return machine ? session.executor === machine : !thisDevice || session.executor === thisDevice
+}
+
+/// Every step of a history that names a bot's chat, as its address in Bots.
+/// Two steps that end up on the same page become one, so Back never stands
+/// still. The same object when there was nothing to change.
+export function routeHistory(nav, byId) {
+  const mapped = nav.history.map((view) => botRoute(view, byId) ?? view)
+  if (mapped.every((view, index) => view === nav.history[index])) return nav
+  const history = []
+  let hIndex = 0
+  mapped.forEach((view, index) => {
+    if (history.at(-1) !== view) history.push(view)
+    if (index <= nav.hIndex) hIndex = history.length - 1
+  })
+  return { ...nav, history, hIndex }
 }
 
 /// Every unarchived chat of one bot or group, split into the conversations a

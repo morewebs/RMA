@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  botRoute, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey,
+  botRoute, botScreen, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey,
   isBackgroundRun, isBotsView, landingBot, lastLine, movedOrder, neighbourBot, normalizePlaces, onMachine,
-  orderBots, ownerBot, parseBotsView, placesOf, runTitle, runWord, sessionsById, withPlace,
+  orderBots, ownerBot, parseBotsView, placesOf, routeHistory, runTitle, runWord, screenView, sessionsById, withPlace,
 } from './bot-chats.js'
 
 const chat = (id, extra = {}) => ({ id, bot_id: 'scout', status: 'idle', updated_at: 1, ...extra })
@@ -21,6 +21,23 @@ test('a bot, its chat and a group each have an address that reads back', () => {
   assert.equal(parseBotsView('botsy'), null)
   assert.equal(isBotsView('new'), false)
   assert.deepEqual(parseBotsView('bots/%'), { bot: '%', chat: null })
+})
+
+test('the pages of Bots never take the address of a bot', () => {
+  assert.equal(botScreen(screenView('new')), 'new')
+  assert.equal(botScreen(botsView('new')), null)
+  assert.equal(botScreen('bots'), null)
+  assert.equal(parseBotsView(screenView('groups')).chat, null)
+})
+
+test('a history that holds a bot chat is rewritten in place, without a Back step that stands still', () => {
+  const byId = sessionsById([chat('talk'), { id: 'plain' }])
+  const plain = { history: ['new', 'plain'], hIndex: 1 }
+  assert.equal(routeHistory(plain, byId), plain)
+  assert.deepEqual(routeHistory({ history: ['new', 'talk', 'plain'], hIndex: 1 }, byId),
+    { history: ['new', 'bots/scout/talk', 'plain'], hIndex: 1 })
+  assert.deepEqual(routeHistory({ history: ['new', 'bots/scout/talk', 'talk', 'plain'], hIndex: 3 }, byId),
+    { history: ['new', 'bots/scout/talk', 'plain'], hIndex: 2 })
 })
 
 test('an old link to a bot chat, or to a worker it started, leads into Bots', () => {

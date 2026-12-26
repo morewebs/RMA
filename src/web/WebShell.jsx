@@ -4,7 +4,7 @@
 // changes, command palette, shortcuts) backed by the encrypted peer link to the
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowSquareOut, Copy, Desktop, Terminal, X } from '@phosphor-icons/react'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
@@ -76,12 +76,14 @@ import { searchSettingRows, searchViewRows, searchWorkspaceRows } from '../app-s
 import { useSearchWorkspace } from '../use-search-workspace.js'
 import { loadPrefs } from '../settings.js'
 import { PhoneLayoutContext, useNarrowWeb } from '../phone-layout.js'
-import { useBack, usePhoneHistory } from '../use-back.js'
+import { replaceViewHash, useBack, usePhoneHistory } from '../use-back.js'
 import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
 import StaleNotice from '../StaleNotice.jsx'
+import { BOTS_VIEW, botRoute, botsView, isBotsView, parseBotsView, routeHistory, sessionsById } from '../bot-chats.js'
+import { useBotNames } from '../use-bot-desk.js'
 import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
 import { readStartupDraft } from './startup-draft.js'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
@@ -126,7 +128,7 @@ const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams'
 const WEB_POPUPS = new Set(['settings', 'metrics', ...FEATURES.popupIds.filter((id) => STATIC.has(id))])
 const SPLIT_KEY = 'openremote-web-split-layout'
 
-const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
+const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v) && !isBotsView(v)
 
 function FirstMachine({ onSetupLinux }) {
   return (
@@ -183,6 +185,7 @@ function Shell({
   const paired = Boolean(pairedMachine)
   const layoutKey = composerScope ? SPLIT_KEY + ':' + composerScope : SPLIT_KEY
   const newComposerKey = scopedComposerKey('new', composerScope)
+  const shellConsole = useConsole()
   const {
     api,
     connection,
@@ -212,7 +215,10 @@ function Shell({
     refreshChat,
     cloud,
     refreshConnections,
-  } = useConsole()
+    apiFor,
+    sessionsAnswered,
+  } = shellConsole
+  useBotNames({ sessions, apiFor, thisDevice, ready: !paired && sessionsAnswered })
 
   usePluginUpdateChecks()
   const scopedDevice = workspaceMachine(devices, deviceScope)
@@ -294,10 +300,18 @@ function Shell({
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
 
-  const startView = initialView === 'teams' ? 'teams' : 'new'
-  const [view, setView] = useState(startView)
-  const [history, setHistory] = useState([startView])
-  const [index, setIndex] = useState(0)
+  // The address names what is open in Bots (`#bots/<bot>/<chat>`), so a reload
+  // and a link come back to it. Any other hash is kept until the list can say
+  // whether it is a chat.
+  const [linked, setLinked] = useState(() => (paired ? '' : location.hash.slice(1)))
+  const startView = initialView === 'teams' ? 'teams' : isBotsView(linked) ? linked : 'new'
+  const [{ history, hIndex: index }, setNav] = useState({ history: [startView], hIndex: 0 })
+  const sessionIndex = useMemo(() => sessionsById(sessions), [sessions])
+  // A bot's chat is never a page of its own: a step that names one is that
+  // chat's place in Bots.
+  const view = botRoute(history[index], sessionIndex) ?? history[index]
+  useEffect(() => setNav((nav) => routeHistory(nav, sessionIndex)), [sessionIndex, history])
+  const [shownBotChat, setShownBotChat] = useState(null)
   const [layout, setLayout] = useState(() => loadWebLayout(singlePane, layoutKey))
   const [layoutControl, setLayoutControl] = useState(null)
   const [draftUsage, setDraftUsage] = useState(null)
@@ -379,7 +393,7 @@ function Shell({
   }, [layout, singlePane, layoutKey])
 
   useEffect(() => {
-    if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
+    if (searchTarget && searchTarget.view !== (isBotsView(view) ? BOTS_VIEW : view)) setSearchTarget(null)
   }, [searchTarget, view])
 
   useEffect(() => {
@@ -395,7 +409,7 @@ function Shell({
   }, [])
 
   // Watch the primary chat and every open split pane's chat.
-  const watchKey = [...(isChatView(view) ? [view] : []), ...secondaryChatIds(layout, isChatView)].join(',')
+  const watchKey = [...(isChatView(view) ? [view] : []), ...(shownBotChat ? [shownBotChat] : []), ...secondaryChatIds(layout, isChatView)].join(',')
   useEffect(() => {
     watchChats(watchKey ? watchKey.split(',') : [])
   }, [watchKey, watchChats])
@@ -441,7 +455,7 @@ function Shell({
       if (paired) {
         if (name === 'settings') {
           setSettingsTarget(options?.section || options?.key ? { ...options } : null)
-          setView('settings')
+          setNav((nav) => ({ ...nav, history: nav.history.map((step, at) => (at === nav.hIndex ? 'settings' : step)) }))
         }
         return
       }
@@ -461,23 +475,50 @@ function Shell({
   }, [shellReady, paired, showPopup])
 
   const go = useCallback(
-    (next) => {
-      if (!next) return
+    (target, { replace = false } = {}) => {
+      if (!target) return
+      const next = botRoute(target, sessionIndex) ?? target
       if (paired && !PAIRED_STATIC.has(next) && !isChatView(next)) return
       if (phone && sidebarOpen) closeDrawer()
       if (next === view) return
-      setHistory((current) => [...current.slice(0, index + 1), next])
-      setIndex((current) => current + 1)
-      setView(next)
+      setNav((nav) => replace
+        ? { ...nav, history: nav.history.map((step, at) => (at === nav.hIndex ? next : step)) }
+        : { history: [...nav.history.slice(0, nav.hIndex + 1), next], hIndex: nav.hIndex + 1 })
     },
-    [paired, phone, sidebarOpen, closeDrawer, view, index],
+    [paired, phone, sidebarOpen, closeDrawer, view, sessionIndex],
   )
+  useEffect(() => {
+    if (isBotsView(view)) replaceViewHash(`#${view}`)
+    else if (isBotsView(location.hash.slice(1))) replaceViewHash(location.pathname + location.search)
+  }, [view])
+
+  // Bots, at one bot or one of its chats, in the primary pane.
+  const openBots = useCallback((target, message = null) => {
+    const chatId = parseBotsView(target)?.chat
+    const session = chatId ? sessionIndex.get(chatId) : null
+    if (session) {
+      ensureChat(session)
+      if (session.executor) setMachineId(session.executor)
+    }
+    setSearchMessage(message ? { chat: chatId, message } : null)
+    setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
+    go(target)
+  }, [sessionIndex, ensureChat, setMachineId, go])
+  const openBotChat = (bot, chatId = null, message = null) => openBots(botsView(bot, chatId), message)
+  const leaveBots = () => {
+    let at = index
+    while (at > 0 && isBotsView(botRoute(history[at], sessionIndex) ?? history[at])) at -= 1
+    if (isBotsView(botRoute(history[at], sessionIndex) ?? history[at])) go('new')
+    else setNav((nav) => ({ ...nav, hIndex: at }))
+  }
 
   const openSession = useCallback(
     // `opened` is a chat just made here, before any list carries it (a fork).
     (id, opened = null) => {
       setSetupSeed(null)
       setPresetProject(null)
+      const address = botRoute(id, sessionIndex)
+      if (address) return openBots(address)
       const session = sessions.find((row) => row.id === id) ?? opened
       if (deviceScope && !session && chats[id]?.executor !== deviceScope) return
       if (session) {
@@ -488,13 +529,20 @@ function Shell({
       }
       go(id)
     },
-    [sessions, chats, deviceScope, ensureChat, paired, setMachineId, go],
+    [sessions, chats, deviceScope, ensureChat, paired, setMachineId, go, sessionIndex, openBots],
   )
+  useEffect(() => {
+    if (!linked || !shellReady || !sessionsAnswered) return
+    if (sessionIndex.has(linked)) openSession(linked)
+    setLinked('')
+  }, [linked, shellReady, sessionsAnswered, sessionIndex, openSession])
 
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
 
   const openInFocus = (id, opened = null) => {
+    const address = isBotsView(id) ? id : botRoute(id, sessionIndex)
+    if (address) return openBots(address)
     if (deviceScope && isChatView(id) && !sessions.some((row) => row.id === id) && (opened ?? chats[id])?.executor !== deviceScope) return
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
@@ -547,14 +595,10 @@ function Shell({
   }
 
   const back = () => {
-    if (index <= 0) return
-    setIndex(index - 1)
-    setView(history[index - 1])
+    setNav((nav) => ({ ...nav, hIndex: Math.max(0, nav.hIndex - 1) }))
   }
   const forward = () => {
-    if (index >= history.length - 1) return
-    setIndex(index + 1)
-    setView(history[index + 1])
+    setNav((nav) => ({ ...nav, hIndex: Math.min(nav.history.length - 1, nav.hIndex + 1) }))
   }
 
   const openProject = (id, targetId = null) => {
@@ -627,6 +671,7 @@ function Shell({
   const panesCanSplit = !singlePane && paneCount(layout) < MAX_PANES
   const canSplitChat = (id, dir, before) =>
     !singlePane &&
+    !botRoute(id, sessionIndex) &&
     (Boolean(paneForView(layout, view, id)) ||
       (fitsWorkspace(splitLeaf(layout, layout.focus, dir, id, before)) && paneCount(layout) < MAX_PANES))
   const splitWorkspace = (id, dir, before = false) =>
@@ -636,7 +681,7 @@ function Shell({
       return fitsWorkspace(candidate) ? candidate : current
     })
   const openBeside = (id, dir = 'row', before = false) => {
-    if (singlePane) {
+    if (singlePane || botRoute(id, sessionIndex)) {
       openInFocus(id)
       return
     }
@@ -660,6 +705,7 @@ function Shell({
   const dropInPane = (leafId, id, place) => {
     const leaf = leafById(layout, leafId)
     if (!leaf) return
+    if (botRoute(id, sessionIndex)) return openInFocus(id)
     const session = (sessions ?? []).find((s) => s.id === id)
     if (session) ensureChat(session)
     const source = paneForView(layout, view, id)
@@ -689,6 +735,8 @@ function Shell({
   besideRequest.current = ({ from, chat: targetChat, decision }) => {
     const session = (sessions ?? []).find((s) => s.id === targetChat)
     if (!session) return
+    const address = botRoute(targetChat, sessionIndex)
+    if (address) return openBots(address, decision)
     ensureChat(session)
     if (decision) setSearchMessage({ chat: targetChat, message: decision })
     const holder = leaves(layout.root).find((l) => (l.view ?? view) === targetChat)
@@ -705,6 +753,14 @@ function Shell({
     if (next === layout || !fitsWorkspace(next)) openInFocus(targetChat)
     else setLayout(next)
   }
+  // A pane that ends up holding a bot's chat gives it to Bots.
+  useEffect(() => {
+    const strays = leaves(layout.root).filter((leaf) => leaf.view && botRoute(leaf.view, sessionIndex))
+    if (!strays.length) return
+    setLayout((l) => strays.reduce((next, leaf) => setLeafView(next, leaf.id, 'new'), l))
+    const front = strays.find((leaf) => leaf.id === layout.focus)
+    if (front) openInFocus(front.view)
+  })
   useEffect(() => onBesideRequest((request) => besideRequest.current?.(request)), [])
 
   const closePane = (id) => {
@@ -801,7 +857,7 @@ function Shell({
     go('new')
   }
 
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, botId = null, botName = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
@@ -814,14 +870,13 @@ function Shell({
       : null
     setPresetProject(null)
     setSetupSeed(
-      allowedApp || botId
+      allowedApp
         ? {
             nonce: Date.now(),
             leafId,
             target: machineId,
             ...(allowedApp ? { harness: allowedApp } : {}),
             ...(model ? { model } : {}),
-            ...(botId ? { botId, botName: botName ?? botId } : {}),
           }
         : null,
     )
@@ -862,7 +917,8 @@ function Shell({
   const pluginHost = usePlugins()
   const setPluginNavigation = pluginHost?.setNavigation
   const pluginViewInfo = pluginHost?.viewInfo
-  const sidebarActive = popup ?? ((focused?.view ?? view) === 'new' ? null : (focused?.view ?? view))
+  const activePane = focused?.view ?? view
+  const sidebarActive = popup ?? (activePane === 'new' ? null : isBotsView(activePane) ? BOTS_VIEW : activePane)
   useEffect(() => {
     setPluginNavigation?.({
       openView: (key) => openInFocus(key),
@@ -969,6 +1025,7 @@ function Shell({
   const paneLabel = (leaf) => {
     const v = leaf.view ?? view
     if (v === 'new') return 'New chat'
+    if (isBotsView(v)) return 'Bots'
     if (STATIC.has(v)) return featureById(v)?.label ?? v[0].toUpperCase() + v.slice(1)
     if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
     return chats[v]?.title ?? 'Chat'
@@ -1025,21 +1082,31 @@ function Shell({
         />
       )
     }
-    if (view === 'bots') {
+    if (isBotsView(view)) {
+      const machines = deviceScope ? [] : (devices ?? []).filter((device) => device.kind === 'machine')
+        .map(({ id, name, online }) => ({ id, name, online: Boolean(online) }))
       return (
         <BotsView
-          sidebarTarget={botSidebar}
-          closeDrawer={phone ? closeDrawer : undefined}
-          onBack={() => index > 0 && history[index - 1] !== 'bots' ? back() : go('new')}
-          searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
-          onStartChat={(bundle) =>
-            launchPromptInNewChat('', {
-              harnessId: bundle?.config?.harness_id ?? null,
-              model: bundle?.config?.model ?? null,
-              botId: bundle?.config?.id ?? null,
-              botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
-            })
-          }
+          key={machineId ?? 'none'}
+          view={view}
+          sidebarTarget={phone ? null : botSidebar}
+          onNavigate={go}
+          onLeave={leaveBots}
+          onBackInBots={() => (index > 0 && history[index - 1] === BOTS_VIEW ? back() : go(BOTS_VIEW, { replace: true }))}
+          machine={machineId}
+          machines={machines}
+          onMachine={(id) => { setMachineId(id); go(BOTS_VIEW, { replace: true }) }}
+          shell={{ value: null, synced: true }}
+          searchTarget={searchTarget?.view === BOTS_VIEW ? searchTarget : null}
+          onShown={setShownBotChat}
+          onOpenView={goView}
+          chatReady={(id) => chatLoads[id] === 'ready'}
+          chatProps={(record) => ({
+            web: true,
+            onOpenPlugins: () => goView('plugins'),
+            searchMessage: searchMessage?.chat === record.id ? searchMessage : null,
+            onSearchMessageRevealed: clearSearchMessage,
+          })}
         />
       )
     }
@@ -1118,7 +1185,8 @@ function Shell({
       </div>
     }
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
-    if (primary && STATIC.has(paneView) && paneView !== 'new') return primaryStaticView()
+    if (primary && (STATIC.has(paneView) || isBotsView(paneView)) && paneView !== 'new') return primaryStaticView()
+    if (botRoute(paneView, sessionIndex)) return null
     if (paneView === 'new') {
       if (primary && (machineLoading || !draftReady)) {
         return (
@@ -1199,7 +1267,7 @@ function Shell({
 
   const renderPane = (leaf) => (
     <WorkspacePane
-      key={leaf.view ?? view}
+      key={leaf.view ?? (isBotsView(view) ? BOTS_VIEW : view)}
       onNewChat={() => {
         if (leaf.view === null) {
           go('new')
@@ -1216,7 +1284,7 @@ function Shell({
     <ComponentBoundary label="Sidebar">
       <Sidebar
         open={sidebarOpen}
-        botSlot={view === 'bots' ? setBotSidebar : null}
+        botSlot={isBotsView(view) && !phone ? setBotSidebar : null}
         active={sidebarActive}
         mode="cloud"
         web
@@ -1289,7 +1357,7 @@ function Shell({
                 onClick={closeDrawer}
               />
             )}
-            <WebTitleBar
+            {!(phone && isBotsView(view)) && <WebTitleBar
               phone={phone}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((current) => !current)}
@@ -1300,7 +1368,7 @@ function Shell({
               onNewChat={() => select('new')}
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
-            />
+            />}
             <FeatureShortcuts onOpen={goView} enabled={full} web />
             <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openSession(id) }} />
             <div className="app-body" inert={phone && sidebarOpen}>
@@ -1402,8 +1470,8 @@ function Shell({
               onRename={(next) => renameTo(renaming.id, next)}
             />
           )}
-          {!paired && (chats[focusedChatId] ?? chat) && (
-            <ChangesModal chat={chats[focusedChatId] ?? chat} />
+          {!paired && (chats[focusedChatId ?? shownBotChat] ?? chat) && (
+            <ChangesModal chat={chats[focusedChatId ?? shownBotChat] ?? chat} />
           )}
           {accountManager && !paired && (
             <HarnessManagerModal
@@ -1455,6 +1523,7 @@ function Shell({
               fromRail={palette.fromRail}
               recentChatIds={recentChatIds}
               onClose={() => setPalette(false)}
+              onOpenBotChat={openBotChat}
               onOpenChat={(id, message) => {
                 setSearchMessage(message ? { chat: id, message } : null)
                 openInFocus(id)
