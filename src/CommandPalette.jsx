@@ -97,6 +97,7 @@ import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from '
 import { SAVED_LAYOUTS_NONE, capacityLine, loadLayouts, restoreShape, saveLayouts, withoutLayout } from './layouts.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { projectName } from './projects.js'
+import { ownerBot, sessionsById } from './bot-chats.js'
 import { useBack } from './use-back.js'
 import {
   RULES_SECTION,
@@ -170,7 +171,7 @@ function StopFailures({ missed }) {
 }
 
 export default function CommandPalette({
-  recentChatIds, onClose, onOpenChat, onOpenProject, onOpenMachine, onRace, raceFree,
+  recentChatIds, onClose, onOpenChat, onOpenBotChat = null, onOpenProject, onOpenMachine, onRace, raceFree,
   panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null,
   onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null,
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
@@ -1196,6 +1197,9 @@ export default function CommandPalette({
       return
     }
     onClose()
+    // A bot's chat opens in Bots, where its conversation is.
+    const byId = sessionsById(sessions)
+    const bot = r.chat && onOpenBotChat ? ownerBot(byId.get(r.chat), byId) : null
     // After the palette is gone, so focus and anchors land on the app. The
     // rule editor lives in the Automations view, so the draft is staged for
     // it first and the shell is asked for that view second: the view picks
@@ -1208,7 +1212,8 @@ export default function CommandPalette({
       else if (r.job) {
         requestJob(r.job)
         kb.run('view-automations')
-      } else if (r.chat) onOpenChat(r.chat, r.message)
+      } else if (bot) onOpenBotChat(bot, r.chat, r.message)
+      else if (r.chat) onOpenChat(r.chat, r.message)
       else if (r.project) onOpenProject(r.project, r.projectMachine)
       else if (r.machine) onOpenMachine(r.machine)
       // The rename dialog belongs to the shell (it hosts it above every

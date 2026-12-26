@@ -587,17 +587,18 @@ try {
         await evalPage(`document.documentElement.dataset.density = '${height < 400 ? 'compact' : 'comfortable'}'`)
         await moveMouse(width - 10, 100)
         await evalPage(`${header}.scrollIntoView({ block: 'nearest' })`)
-        await wait(`${opacity(organize, 0)} && ${opacity(add, 0)} && ${opacity(rowAction, 0)}`)
+        await wait(`${opacity(organize, 1)} && ${opacity(add, 1)} && ${opacity(rowAction, 0)}`,
+          'the section keeps its buttons with the pointer away, and a project shows none')
         const before = await evalPage(anchor)
         const { x, y, height: barHeight } = JSON.parse(before)
         await moveMouse(x + 10, y + barHeight / 2)
         assert.equal(await evalPage(anchor), before, 'header stays anchored as hover begins')
         await wait(`${opacity(organize, 1)} && ${opacity(add, 1)}`)
-        assert.equal(await evalPage(anchor), before, 'header stays anchored after the reveal')
+        assert.equal(await evalPage(anchor), before, 'header stays anchored under the pointer')
         assert.equal(await evalPage(opacity(rowAction, 0)), true, 'hovering the section does not reveal other rows')
         const row = await evalPage(`${query('.project-head')}.getBoundingClientRect().toJSON()`)
         await moveMouse(row.x + 10, row.y + row.height / 2)
-        await wait(`${opacity(rowAction, 1)} && ${opacity(organize, 0)}`)
+        await wait(`${opacity(rowAction, 1)} && ${opacity(organize, 1)}`)
       }
 
       await moveMouse(790, 100)
@@ -662,7 +663,11 @@ try {
     }
     await navigate('/', '#new')
     await wait(`${visible('.sb-search-launch')} && Boolean(document.querySelector('[data-chat-row="navigation"]'))`)
-    assert.deepEqual(await evalPage("Array.from(document.querySelectorAll('.sb-search-launch kbd'), key => key.textContent)"), ['Ctrl', 'K'])
+    assert.equal(await evalPage("document.querySelector('.sb-search-launch').title"), 'Search everything (Ctrl+K)')
+    assert.equal(await evalPage(`(() => {
+      const [start, search] = ['.sb-start .side-tile', '.sb-search-launch'].map(s => document.querySelector(s).getBoundingClientRect())
+      return start.top === search.top && start.right < search.left
+    })()`), true, 'Search shares the row of New chat')
     await openSearch()
     await shot('desktop')
     await key('Escape', 'Escape', 27)
@@ -986,15 +991,22 @@ try {
       await evalPage("localStorage.setItem('openremote-prefs', JSON.stringify({ sidebar_search: 'inline' }))")
       decisionReads = 0
       await navigate('/', '#new')
-      await wait("document.querySelectorAll('.sb-needs [data-chat-row]').length === 2")
-      assert.deepEqual(await evalPage("[...document.querySelectorAll('.sb-needs [data-chat-row]')].map(el => el.dataset.chatRow)"),
+      await wait("document.querySelector('.sb-needs-head')?.getAttribute('aria-expanded') === 'false'", 'Needs you starts folded')
+      assert.equal(await evalPage("document.querySelector('.sb-needs').getBoundingClientRect().height"), 34)
+      assert.equal(await evalPage("document.querySelector('.sb-needs-count').textContent"), '2')
+      const tops = "JSON.stringify([...document.querySelectorAll('.sb-list [data-chat-row]')].map(el => el.getBoundingClientRect().top))"
+      const placed = await evalPage(tops)
+      await evalPage("document.querySelector('.sb-needs-head').click()")
+      await wait("document.querySelectorAll('.sb-needs [data-attention-row]').length === 2")
+      assert.equal(await evalPage(tops), placed, 'it opens without moving the rows above it')
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('.sb-needs [data-attention-row]')].map(el => el.dataset.attentionRow)"),
         ['design-review', 'navigation'])
       assert.deepEqual(await evalPage("[...document.querySelectorAll('.attention-prompt')].map(el => el.textContent)"),
         ['Which storage should the first version use?', 'Review the requested action'])
       assert.equal(await evalPage("document.querySelector('.attention-more-count [aria-hidden]').textContent"), '+1')
       assert.equal(await evalPage("document.querySelectorAll('[data-chat-row=design-review]').length"), 1)
-      assert.equal(await evalPage("document.querySelector('[data-project-id=rma] .sb-project-empty').textContent"),
-        'Waiting chats are shown in Needs you.')
+      assert.equal(await evalPage("document.querySelector('[data-project-id=rma] [data-chat-row=design-review] .sb-mark').dataset.mark"),
+        'waiting', 'a chat that waits keeps its place, with an amber mark')
       assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .attention-title')].every(el =>
         el.scrollHeight <= el.clientHeight + 1)`), true, 'the question and title fit in the compact sidebar')
       assert.equal(decisionReads, 0, 'the sidebar needed only the sessions response')
@@ -1006,16 +1018,16 @@ try {
       await evalPage("document.querySelector('.sidebar [aria-label=\"Clear search\"]').click()")
       await wait("document.activeElement.matches('[aria-label=\"Search projects and chats\"]') && document.activeElement.value === ''",
         'clearing sidebar search restores the empty field and its focus')
-      await evalPage("document.querySelector('.attention-item [data-chat-row]').focus()")
+      await evalPage("document.querySelector('[data-attention-row]').focus()")
       const key = async (key, vk, text) => {
         const params = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
         await send('Input.dispatchKeyEvent', { ...params, type: 'keyDown', text })
         await send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })
       }
       await key('ArrowDown', 40)
-      assert.equal(await evalPage("document.activeElement.dataset.chatRow"), 'navigation')
+      assert.equal(await evalPage("document.activeElement.dataset.attentionRow"), 'navigation')
       await key('ArrowUp', 38)
-      assert.equal(await evalPage("document.activeElement.dataset.chatRow"), 'design-review')
+      assert.equal(await evalPage("document.activeElement.dataset.attentionRow"), 'design-review')
       await key('Enter', 13, '\r')
       await wait("location.hash === '#design-review'", 'Enter opens the waiting chat')
       await wait(visible('.cv-question-form'), 'the full question is visible in the open chat')
@@ -1029,7 +1041,7 @@ try {
         el.scrollWidth <= el.clientWidth)`), true, 'the narrow sidebar keeps the content inside the row')
       await shot('narrow')
     } finally {
-      await evalPage("localStorage.removeItem('openremote-prefs')")
+      await evalPage("localStorage.removeItem('openremote-prefs'); localStorage.removeItem('openremote-needs-you-open')")
       await send('Emulation.clearDeviceMetricsOverride')
       // The narrow sidebar was open as an overlay with its own history entry.
       // Leaving the narrow layout traverses it back; let that finish so it
@@ -1134,7 +1146,7 @@ try {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
       await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Answered')")
       assert.equal(questionAnswerPosts, 2, 'one final request and one retry')
-      await wait("!document.querySelector('.attention-item [data-chat-row=design-review]')")
+      await wait("!document.querySelector('.sb-needs') && document.querySelector('[data-chat-row=design-review]')?.querySelector('.sb-mark').dataset.mark !== 'waiting'")
       assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value.trim()"), 'This is a draft')
       assert.equal(questionDraftPosts, 0)
       await openQuestionChat()

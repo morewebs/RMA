@@ -120,13 +120,10 @@ test('unread counts are collected in one pass', () => {
 // ---- what a project's head says ----
 
 test('a project head states its own chats, and how many are waiting', () => {
-  // A head with nothing to say says nothing: expanding the list is the answer
-  // to "what is in here", and the waiting count is the only fact the list does
-  // not show without reading every row's status.
+  // Open, the rows are on screen, each with its own mark: the head repeats
+  // none of it.
   assert.equal(projectLine({ chats: 3, waiting: 0 }, { collapsed: false }), null)
-  assert.deepEqual(projectLine({ chats: 3, waiting: 2 }, { collapsed: false }), [
-    { kind: 'waiting', text: '2 waiting' },
-  ])
+  assert.equal(projectLine({ chats: 3, waiting: 2 }, { collapsed: false }), null)
   // Collapsed, nobody can see the chats: the tally answers the question the
   // collapsed row raises.
   assert.deepEqual(projectLine({ chats: 3, waiting: 0 }, { collapsed: true }), [
@@ -137,7 +134,8 @@ test('a project head states its own chats, and how many are waiting', () => {
     { kind: 'waiting', text: '1 waiting' },
   ])
   assert.deepEqual(projectLine({ chats: 1 }, { collapsed: true }), [{ kind: 'chats', text: '1 chat' }])
-  assert.deepEqual(projectLine({ chats: 0 }, { collapsed: true }), [{ kind: 'chats', text: '0 chats' }])
+  // An empty project looks like any other, so a zero is never said.
+  assert.equal(projectLine({ chats: 0 }, { collapsed: true }), null)
   assert.equal(projectLine({}, { collapsed: false }), null)
   assert.equal(projectLine(), null)
 })
@@ -148,8 +146,7 @@ test('the head counts waiting with the row rule, not a second one', () => {
     { id: 'p2', name: 'Beta', folders: ['/work/beta'] },
   ]
   const index = projectIndex(projects)
-  // The waiting chats the sidebar draws in the "Needs you" group, which is why
-  // they are not in the grouped items at all.
+  // The waiting chats Needs you lists. Each also keeps its place in its project.
   const waiting = [
     // Waiting by its live status, whatever the poll says: the row's amber.
     { id: 'a', workspace: '/work/alpha', liveStatus: 'waiting', polledStatus: 'idle' },
@@ -168,8 +165,7 @@ test('the head counts waiting with the row rule, not a second one', () => {
   assert.equal(counts.get('p1'), 2, 'only a and b are waiting by the rule')
   assert.equal(counts.get('p2'), 1, 'e is beta\'s, and the count lives per project')
   assert.equal(counts.size, 2, 'the project-less waiting chat belongs to no head')
-  // The grouping is untouched by the tally: a waiting chat is not in `items`,
-  // because the group above already draws it.
+  // The grouping is untouched by the tally.
   const out = sections(projects, [{ id: 'g', workspace: '/work/alpha' }], index)
   assert.equal(out.projects[0].items.length, 1)
   assert.equal(out.projects[0].waiting, undefined, 'sections does not count waiting; the head does')
@@ -206,7 +202,7 @@ test('the rollup counts failed and running chats in either vocabulary, and never
     { status: 'starting' },
     { status: 'idle' },
     { status: 'stopped' },
-    // Waiting chats sit in the group above and are counted there.
+    // Waiting chats are counted by waitingProjects.
     { status: 'waiting' },
     // A copy whose device is away has no trustworthy status.
     { status: 'failed', offline: true },

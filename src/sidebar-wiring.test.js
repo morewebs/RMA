@@ -5,18 +5,19 @@
 // once through the shared row-confirm rules, which the plugins, MCP and
 // endpoint panes already use, so there is one "armed row" rule in the app and
 // not a second one here. And registering a folder must not end in a sidebar
-// that dropped it: a registered project keeps its row, its count reads zero,
-// and it says it has no chats yet. The view is JSX, so this reads it rather
+// that dropped it: a registered project keeps its row and says, once open, that
+// it has no chats yet. The view is JSX, so this reads it rather
 // than rendering it, the way the other wiring tests do.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 
-const source = readFileSync(new URL('./Sidebar.jsx', import.meta.url), 'utf8')
+const source = readFileSync(new URL('./Sidebar.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const css = readFileSync(new URL('./sidebar.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('an empty Pinned section only appears as a drop target for a pinnable chat', () => {
-  assert.match(source, /const canDropOnPins = !searching && draggedRow && !waitingIds\.has\(draggedRow\.id\)/)
+  assert.match(source, /const canDropOnPins = !searching && draggedRow\n/)
   assert.match(source, /\{\(pinned\.length > 0 \|\| canDropOnPins\) && \(\s*<section className="sb-pinned"/)
   assert.match(source, /\{canDropOnPins && \(\s*<span className="sb-pin-drop-label">/)
 })
@@ -64,29 +65,23 @@ test('the confirm is the same spot, and Escape keeps the project', () => {
 })
 
 test('a registered project with no chats keeps its row and says so', () => {
-  // The count is a sentence now, not a numeral: a collapsed head says what it
-  // holds ("0 chats" included, which is what tells a person the project is
-  // empty without expanding it), and the expanded head says nothing unless
-  // something is waiting. projects.js owns the copy; the view renders parts.
-  // The count holds the workers nested under a lead, so it matches the rows.
+  // A folded head says how many chats it holds and wears the most pressing
+  // state among them; an open one leaves both to its rows. projects.js owns the
+  // words. The count holds the workers nested under a lead, so it matches the
+  // rows, and waiting chats are among the project's own.
   assert.ok(
-    source.includes("chats: pinnedCount + waitingCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)"),
-    'the head counts waiting chats, pinned chats, and workers too',
-  )
-  assert.ok(
-    source.includes("part.kind === 'failed' ? ' is-failed' : ''"),
-    'a failure inside a folded project wears the failed colour',
+    source.includes('const chatCount = pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)'),
+    'the head counts pinned chats and workers too',
   )
   assert.ok(source.includes('{held && ('), 'and draws it only when there is something to say')
-  assert.ok(
-    source.includes("part.kind === 'waiting' ? ' is-waiting' : ''"),
-    'the waiting part wears the status colour',
-  )
+  assert.match(source, /className="project-count" aria-hidden="true">\{chatCount > 0 \? chatCount : null\}/, 'a zero is never drawn')
+  assert.match(source, /<span className="attention-a11y">\{heldWords\}<\/span>/, 'the words are there for a screen reader')
+  assert.match(source, /held\?\.find\(\(part\) => part\.kind !== 'chats'\)\?\.kind/, 'waiting, then failed, then running')
   const empty = source.indexOf('items.length === 0')
   assert.ok(empty >= 0, 'an empty project has its own state')
   const emptyLine = source.slice(empty, source.indexOf('</p>', empty))
   assert.ok(
-    emptyLine.includes('No chats yet.'),
+    emptyLine.includes("'No chats yet'"),
     'and says it in one line rather than reading as an absence',
   )
   // A project whose folder is gone is its own sentence rather than reading as empty:
@@ -95,16 +90,16 @@ test('a registered project with no chats keeps its row and says so', () => {
     emptyLine.includes("This project's folder is gone"),
     'and a folder-less project says what happened to it',
   )
-  assert.match(emptyLine, /relocatedChatsLine\(waitingCount, pinnedCount\)/)
+  assert.match(emptyLine, /relocatedChatsLine\(pinnedCount\)/)
 })
 
 test('the generic empty lines yield to a registered project', () => {
   assert.ok(
-    source.includes('rows.length === 0 && grouped.projects.length === 0'),
+    source.includes('listRows.length === 0 && grouped.projects.length === 0'),
     'with a project on screen, its own line is the one that speaks',
   )
   assert.ok(
-    source.includes('grouped.flat.length === 0 && rows.length > 0'),
+    source.includes('grouped.flat.length === 0 && listRows.length > 0'),
     'and no line talks about chats outside projects when there are no chats at all',
   )
 })
@@ -242,13 +237,40 @@ test('a row whose stream is between attempts says reconnecting in its tooltip', 
   // transcript must not read as an agent still thinking.
   assert.match(source, /import \{ RECONNECTING \} from '\.\/pane-header\.js'/)
   assert.match(source, /reconnecting \} = useConsole\(\)/)
-  assert.match(source, /title=\{reconnecting\?\.\[row\.id\] \? `\$\{row\.title\} - \$\{RECONNECTING\}` : undefined\}/)
+  assert.match(source, /title=\{reconnecting\?\.\[row\.id\] \? `\$\{row\.title\} - \$\{RECONNECTING\}` : rowTitle\(row, group\)\}/)
 })
 test('the attention section uses the chat list without reading per-chat decisions', () => {
   assert.match(source, /attention: attentionForSession\(session, live\)/)
-  assert.match(source, /needs\.chats\.map\(\(row\) => chatItem\(row, 0, false, null, true\)\)/)
+  assert.match(source, /<NeedsYouDock count=\{needs\.count\}>\{needs\.chats\.map\(attentionItem\)\}<\/NeedsYouDock>/)
   assert.doesNotMatch(source, /api.decisions\(|missingLines|rememberLine/)
 })
+test('nothing that happens in the background takes room from the rows', () => {
+  // Needs you is a sibling of the list, after it, so it takes its height from
+  // the end. The list keeps that height at its end while the dock is away, or
+  // one read to the bottom would drop when the last request is answered.
+  assert.ok(source.indexOf('<NeedsYouDock') > source.indexOf('</nav>'))
+  assert.match(css, /\.sidebar:not\(:has\(> \.sb-needs\)\) > \.sb-list \{\s*padding-bottom: calc\(var\(--space-2\) \+ var\(--sb-dock-height\)\)/)
+  assert.match(css, /--sb-dock-height: 34px/)
+  // The archive's and the copy's lines lie over the list's end.
+  assert.match(css, /\.sb-notes \{[^}]*height: 0;/)
+  // The slot is drawn with nothing in it too, so a mark never shortens a name.
+  assert.match(source, /if \(!mark\) return <span className="sb-mark" \/>/)
+})
+
+test('section buttons are always there, and those of one project wait for the pointer', () => {
+  assert.doesNotMatch(css, /\.sb-projects-head:not\(:hover/)
+  assert.doesNotMatch(css, /:is\(\.sb-section-add, \.sb-project-organize\) \{\s*opacity: 0/)
+  assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
+})
+
+test('the menu sorts projects and chats in two labelled groups, and a drag makes one list Manual', () => {
+  const menu = source.slice(source.indexOf('const organizationItems = () => ['), source.indexOf("label: 'Collapse all projects'"))
+  assert.ok(menu.indexOf("{ header: 'Sort projects' }") < menu.indexOf("{ header: 'Sort chats' }"))
+  assert.match(menu, /\.\.\.CHAT_SORTS\.map\(/)
+  assert.match(source, /setChatSort\(\(current\) => arrangeByHand\(current, key\)\)/)
+  assert.match(source, /useEffect\(\(\) => \{ storeChatSort\(chatSort\) \}, \[chatSort\]\)/, 'and the choice survives a reload')
+})
+
 test('a chat row menu offers Move to project, and a refusal keeps the daemon words', () => {
   // The row the menu carries, and the picker the app already has behind it:
   // "No project" first, the current project marked, and the route as the only

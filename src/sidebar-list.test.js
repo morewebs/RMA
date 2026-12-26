@@ -15,20 +15,33 @@ globalThis.localStorage = {
 
 const {
   CHATS_PAGE,
+  CHAT_SORTS,
   PROJECT_PAGE,
+  arrangeByHand,
   arrangeChatRows,
   chatDropIntent,
+  chatMark,
+  followSort,
   loadChatOrders,
+  loadChatSort,
   loadPins,
+  markLabel,
   moreHint,
+  nestTeams,
+  ordersForManual,
   pinnedRows,
   planList,
   placePin,
+  promptedAt,
   reorderChatRows,
+  sortChatRows,
+  sortOfList,
   splitPinnedRows,
   storeChatOrders,
+  storeChatSort,
   storePins,
   togglePin,
+  withoutBotChats,
 } = await import('./sidebar-list.js')
 
 const row = (id, over = {}) => ({ id, title: id, ...over })
@@ -41,15 +54,135 @@ test('pins leave their project once, in saved order, without pulling unpinned te
   assert.deepEqual(splitPinnedRows([a, b, c], ['b', 'waiting', 'a']), { pinned: [b, a], regular: [c] })
 })
 
+// ---- the order of a list ----
+
+const ids = (list) => list.map((r) => r.id)
+const DATED = [
+  row('b', { title: 'Plan 10', createdAt: 20, lastPromptAt: 90, updatedAt: 500 }),
+  row('c', { title: 'plan 2', createdAt: 30, updatedAt: 40 }),
+  row('a', { title: 'Zebra', createdAt: 10, lastPromptAt: 95, updatedAt: 96 }),
+]
+
+test('each sort reads one fact, and none of them reads what a chat does by itself', () => {
+  assert.deepEqual(CHAT_SORTS.map(({ label }) => label), ['Newest first', 'Recent activity', 'Name', 'Manual'])
+  assert.deepEqual(ids(sortChatRows(DATED, 'newest')), ['c', 'b', 'a'])
+  assert.deepEqual(ids(sortChatRows(DATED, 'recent')), ['a', 'b', 'c'])
+  assert.deepEqual(ids(sortChatRows(DATED, 'name')), ['c', 'b', 'a'], 'numbers in a name count as numbers')
+  assert.deepEqual(ids(sortChatRows(DATED, 'manual', ['b', 'a', 'c'])), ['b', 'a', 'c'])
+  // A turn moves updatedAt, status and unread at every step. No row moves.
+  const busy = DATED.map((r, i) => ({ ...r, updatedAt: 9000 - i, status: 'running' }))
+  for (const { id } of CHAT_SORTS) {
+    const order = id === 'manual' ? ['b', 'a', 'c'] : undefined
+    assert.deepEqual(ids(sortChatRows(busy, id, order)), ids(sortChatRows(DATED, id, order)), id)
+  }
+  assert.deepEqual(ids(DATED), ['b', 'c', 'a'], 'the rows given are left as they were')
+})
+
+test('ties break on the id, whatever order the rows arrive in', () => {
+  const same = [row('b', { title: 'One' }), row('c', { title: 'One' }), row('a', { title: 'One' })]
+  for (const { id } of CHAT_SORTS) {
+    assert.deepEqual(ids(sortChatRows(same, id)), ['a', 'b', 'c'], id)
+    assert.deepEqual(ids(sortChatRows([...same].reverse(), id)), ['a', 'b', 'c'], id)
+  }
+})
+
+test('recent activity is the last message the user sent, then the creation time, then the last change', () => {
+  assert.equal(promptedAt({ lastPromptAt: 3, createdAt: 2, updatedAt: 9 }), 3)
+  assert.equal(promptedAt({ lastPromptAt: null, createdAt: 2, updatedAt: 9 }), 2)
+  assert.equal(promptedAt({ updatedAt: 9 }), 9)
+  assert.equal(promptedAt(null), 0)
+})
+
+test('a new chat goes first in a Manual list, where Show N more cannot hide it', () => {
+  const list = [...DATED, row('old', { createdAt: 5 }), row('new', { createdAt: 60 })]
+  assert.deepEqual(ids(sortChatRows(list, 'manual', ['b', 'c', 'a'])), ['new', 'old', 'b', 'c', 'a'])
+})
+
+test('the lists dragged before there was a sort stay as they were dragged', () => {
+  store.clear()
+  const orders = { 'local:flat': ['a'], 'local:project:one': ['b'] }
+  const first = loadChatSort(orders)
+  assert.deepEqual(first, { sort: 'newest', manual: ['local:flat', 'local:project:one'] })
+  assert.equal(sortOfList(first, 'local:flat'), 'manual')
+  assert.equal(sortOfList(first, 'local:project:two'), 'newest')
+  // Once a choice is stored it is the answer, whatever orders are kept.
+  storeChatSort({ sort: 'name', manual: [] })
+  assert.deepEqual(loadChatSort(orders), { sort: 'name', manual: [] })
+  store.set('openremote-chat-sort', '{"sort":"updated","manual":[]}')
+  assert.equal(loadChatSort({}).sort, 'newest')
+  store.set('openremote-chat-sort', '{"sort":"recent","manual":["local:flat","local:flat",4,"nowhere"]}')
+  assert.deepEqual(loadChatSort({}), { sort: 'recent', manual: ['local:flat'] })
+  store.clear()
+})
+
+test('a drag makes one list Manual and leaves the others on the shared sort', () => {
+  const shared = { sort: 'newest', manual: [] }
+  const dragged = arrangeByHand(shared, 'local:flat')
+  assert.deepEqual(dragged, { sort: 'newest', manual: ['local:flat'] })
+  assert.equal(arrangeByHand(dragged, 'local:flat'), dragged)
+  assert.deepEqual(followSort(dragged, 'local:flat'), shared)
+  assert.equal(followSort(shared, 'local:flat'), shared)
+  const all = { sort: 'manual', manual: [] }
+  assert.equal(arrangeByHand(all, 'local:flat'), all)
+})
+
+test('choosing Manual keeps every list in the order it is seen in', () => {
+  const kept = { 'local:flat': ['x', 'y'] }
+  const next = ordersForManual(kept, { 'local:flat': ['y', 'x'], 'local:project:one': ['b', 'a'], 'local:project:two': [] })
+  assert.deepEqual(next, { 'local:flat': ['x', 'y'], 'local:project:one': ['b', 'a'] })
+  assert.deepEqual(kept, { 'local:flat': ['x', 'y'] })
+})
+
+test('workers stay oldest first, and two started together keep one order', () => {
+  const team = [row('lead'), row('w3', { parent: 'lead', spawnedAt: 2 }), row('w2', { parent: 'lead', spawnedAt: 1 }), row('w1', { parent: 'lead', spawnedAt: 1 })]
+  assert.deepEqual(ids(nestTeams(team).kids.get('lead')), ['w1', 'w2', 'w3'])
+})
+
+// ---- a bot's chats ----
+
+test('a bot chat leaves the lists, and only once the shell can open it in Bots', () => {
+  const list = [row('mine', { botId: null }), row('bot', { botId: 'b1' }), row('helper', { parent: 'mine' })]
+  assert.deepEqual(ids(withoutBotChats(list)), ['mine', 'helper'])
+  assert.deepEqual(withoutBotChats(null), [])
+  const sidebar = readFileSync(new URL('./Sidebar.jsx', import.meta.url), 'utf8')
+  assert.match(sidebar, /onOpenBotChat \? withoutBotChats\(rows\) : rows/)
+  assert.match(sidebar, /botId: ownerBot\(session, byId\)/, 'a worker belongs to the bot of its lead')
+  assert.match(sidebar, /needsYou\(rows\)/, 'Needs you still finds them')
+  assert.match(sidebar, /searching \? everywhere : \{ \.\.\.everywhere, rows: listRows \}/, 'and so does search')
+  assert.match(sidebar, /row\.botId && onOpenBotChat \? onOpenBotChat\(row\.botId, row\.id\) : onSelect\(row\.id\)/)
+})
+
+// ---- the status slot ----
+
+test('a row wears one mark, the most pressing fact about it', () => {
+  const asks = row('asks', { status: 'running', attention: { kind: 'approval' } })
+  const failed = row('failed', { status: 'failed', attention: null })
+  const runs = row('runs', { status: 'working', attention: null })
+  const rests = row('rests', { status: 'idle', attention: null })
+  assert.equal(chatMark([rests]), null)
+  assert.equal(chatMark([rests], true), 'unread')
+  assert.equal(chatMark([runs], true), 'running')
+  assert.equal(chatMark([failed], true), 'failed')
+  assert.equal(chatMark([asks], true), 'waiting')
+  // A lead speaks for its workers too.
+  assert.equal(chatMark([rests, runs, failed]), 'failed')
+  assert.equal(chatMark([rests, failed, asks]), 'waiting')
+  // An away copy's last status is stale, and an answered question is a turn.
+  assert.equal(chatMark([{ ...failed, offline: true }]), null)
+  assert.equal(chatMark([row('answered', { status: 'waiting', attention: null })]), 'running')
+  assert.equal(markLabel('waiting'), 'Needs you')
+  assert.equal(markLabel(null), null)
+})
+
 test('manual order survives new activity, new chats and rows temporarily missing from the list', () => {
   const natural = ['a', 'b', 'c'].map(id => row(id))
   const order = reorderChatRows([], natural, 'c', 'a', 'before')
   assert.deepEqual(order, ['c', 'a', 'b'])
   const now = [row('new'), row('b'), row('a')]
   const updated = reorderChatRows(order, now, 'b', 'a', 'before')
-  assert.deepEqual(updated, ['c', 'b', 'a', 'new'])
+  assert.deepEqual(updated, ['new', 'c', 'b', 'a'])
   assert.deepEqual(arrangeChatRows([row('a'), row('b'), row('newer'), row('c'), row('new')], updated).map(r => r.id),
-    ['c', 'b', 'a', 'new', 'newer'])
+    ['newer', 'new', 'c', 'b', 'a'])
   assert.equal(reorderChatRows(order, natural, 'a', 'b', 'before'), order)
   assert.equal(reorderChatRows(order, natural, 'b', 'not-here', 'after'), order)
   assert.equal(reorderChatRows(order, natural, 'not-here', 'b', 'after'), order)
@@ -78,7 +211,6 @@ test('row drops only arrange a single list or place a pin, never reassign a proj
   assert.equal(chatDropIntent(project, after, true), null)
   assert.equal(chatDropIntent(project, shelf), 'pin')
   assert.equal(chatDropIntent({ id: 'worker', group: null }, shelf), 'pin')
-  assert.equal(chatDropIntent({ id: 'waiting', waiting: true }, shelf), null)
   assert.equal(chatDropIntent({ id: 'pin', group: 'pinned' }, after), null)
   assert.equal(chatDropIntent({ id: 'pin', group: 'pinned' }, shelf), 'pin')
 })
@@ -164,19 +296,18 @@ test('the sidebar draws pins, the Show more line and the menu items from these r
   const css = readFileSync(new URL('./sidebar.css', import.meta.url), 'utf8')
   assert.match(sidebar, /from '\.\/sidebar-list\.js'/)
   assert.match(sidebar, /const \[pins, setPins\] = useState\(loadPins\)|useState\(\(\) => loadPins\(\)\)/)
-  assert.match(sidebar, /planList\(arrangeChatRows\(items, chatOrders\[/)
+  assert.match(sidebar, /planList\(sortChatRows\(items, sortOfList\(chatSort, key\), chatOrders\[key\]\)/)
   assert.match(sidebar, /planFor\('flat', 'flat', grouped\.flat/)
-  assert.match(sidebar, /splitPinnedRows\(standing, pins\)/)
+  assert.match(sidebar, /splitPinnedRows\(listed, pins\)/)
   assert.match(sidebar, /aria-label="Pinned chats"/)
   assert.match(sidebar, /pinned\.map\(\(row\) => chatRow\(row, PINNED\)\)/)
   // The line is drawn only while something is left out, and names it.
   assert.match(sidebar, /Show \{plan\.next\} more/)
   assert.match(sidebar, /moreLine\(project\.id, plan\)/)
   assert.match(sidebar, /moreLine\('flat', flatPlan\)/)
-  // The pin is in the row's own menu, and the row wears a mark.
+  // The pin is in the row's own menu. A pinned row is only ever drawn under the
+  // Pinned heading, which says it.
   assert.match(sidebar, /label: pinned \? 'Unpin' : 'Pin'/)
-  assert.match(sidebar, /className="chat-pin"/)
-  assert.match(css, /\.chat-pin \{/)
 })
 
 // ---- what "Show N more" leaves out ----
@@ -198,6 +329,11 @@ test('"Show N more" hints at a failure or a running turn among what it leaves ou
     { kind: 'running', text: '2 running' },
   ])
   assert.deepEqual(moreHint([{ status: 'starting' }]), [{ kind: 'running', text: '1 running' }])
+  // A waiting chat keeps its place, so the page can leave one out too.
+  assert.deepEqual(moreHint([{ status: 'idle', attention: { kind: 'question' } }, { status: 'failed', attention: null }]), [
+    { kind: 'waiting', text: '1 waiting' },
+    { kind: 'failed', text: '1 failed' },
+  ])
   // Nothing to say, or an away copy's stale status: no hint at all.
   assert.equal(moreHint([{ status: 'idle' }, { status: 'stopped' }]), null)
   assert.equal(moreHint([{ status: 'failed', offline: true }]), null)

@@ -1,4 +1,5 @@
 import { projectIndex, projectName, projectWorkspace } from './projects.js'
+import { promptedAt } from './sidebar-list.js'
 
 const KEY = 'openremote-project-arrangement'
 const ids = value => [...new Set((Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && id))]
@@ -40,7 +41,7 @@ export function orderProjects(projects, rows, preferences = {}) {
   const folders = projectIndex(projects)
   for (const row of rows ?? []) {
     const id = folders.get(projectWorkspace(row))?.id
-    if (id) activity.set(id, Math.max(activity.get(id) ?? 0, row.updatedAt ?? 0))
+    if (id) activity.set(id, Math.max(activity.get(id) ?? 0, promptedAt(row)))
   }
   return [...(projects ?? [])].sort((a, b) => {
     const pin = Number(pinned.has(b.id)) - Number(pinned.has(a.id))

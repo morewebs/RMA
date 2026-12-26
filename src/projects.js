@@ -158,11 +158,8 @@ export function sections(projects, rows, index = null) {
 /**
  * How many of a project's chats are waiting, in one pass over the waiting rows.
  *
- * The sidebar draws those chats in the "Needs you" group above the projects,
- * not under their project, so the grouping never sees them. Counting here,
- * against the same project index, keeps the two surfaces about the same chats:
- * the tally a head shows comes from the very rows the group is drawn from, and
- * a chat cannot be counted twice (it is in `rows` once, and in one project).
+ * The rows are the ones Needs you is drawn from, against the same project
+ * index, so what a folded head says and what the dock lists are the same chats.
  *
  * The predicate is the row's own attention rule, including reachability.
  */
@@ -178,35 +175,21 @@ export function waitingProjects(rows, index) {
 }
 
 /**
- * What a project's head says beside its name, or null when there is nothing to
- * say: a list of `{ kind, text }` parts, in the order a person reads them.
+ * What a folded project says of the chats it hides, or null when there is
+ * nothing to say: a list of `{ kind, text }` parts, the most pressing state
+ * first after the count. The head draws the count as a number and the first
+ * state as its mark, and says the whole line in its tooltip.
  *
- * Two facts are worth the space, and each has its own reason. How many chats
- * the project holds answers the question a *collapsed* head raises - is there
- * anything in here - so it appears only while the project is collapsed; the
- * expanded list is its own answer, which is why a project with chats and
- * nothing waiting shows just its name. How many are waiting is not visible
- * from the list without reading every row's status, so it is said in both
- * states, and it is the same rule the Needs you section uses,
- * never a count of a second kind.
- *
- * The parts are kept apart rather than glued into one string so the head can
- * colour the waiting part with the status colour and leave the rest quiet:
- * a count in the same amber as a waiting row reads as a warning, not a tally.
+ * An open project says nothing: its rows are on screen, each with its own mark.
+ * An empty one says nothing either, so it looks like any other project.
  */
 export function projectLine({ chats = 0, waiting = 0, failed = 0, running = 0 } = {}, { collapsed = false } = {}) {
+  if (!collapsed) return null
   const parts = []
-  if (collapsed) {
-    parts.push({ kind: 'chats', text: `${chats} ${chats === 1 ? 'chat' : 'chats'}` })
-  }
-  if (waiting > 0) {
-    parts.push({ kind: 'waiting', text: `${waiting} waiting` })
-  }
-  // Folded, the rows that would show a failure or a running turn are out of
-  // sight, so the head rolls them up (ported from br-sidebar 2a3a990, in
-  // main's words rather than the branch's row dots). Open, the rows say it.
-  if (collapsed && failed > 0) parts.push({ kind: 'failed', text: `${failed} failed` })
-  if (collapsed && running > 0) parts.push({ kind: 'running', text: `${running} running` })
+  if (chats > 0) parts.push({ kind: 'chats', text: `${chats} ${chats === 1 ? 'chat' : 'chats'}` })
+  if (waiting > 0) parts.push({ kind: 'waiting', text: `${waiting} waiting` })
+  if (failed > 0) parts.push({ kind: 'failed', text: `${failed} failed` })
+  if (running > 0) parts.push({ kind: 'running', text: `${running} running` })
   return parts.length ? parts : null
 }
 
@@ -214,8 +197,7 @@ export function projectLine({ chats = 0, waiting = 0, failed = 0, running = 0 } 
  * How many of `rows` failed and how many are running (starting or working),
  * for a folded project's head. Either status vocabulary counts the same. A
  * copy whose device is away is skipped: its last status is stale. Waiting
- * chats are not counted here - they sit in the group above, and the head
- * counts them from there (`waitingProjects`).
+ * chats are not counted here: the head counts them with `waitingProjects`.
  */
 export function heldStates(rows) {
   let failed = 0

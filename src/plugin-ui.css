@@ -123,11 +123,7 @@
 /* ---- the sidebar's Plugins group ---- */
 
 .sb-plugins {
-  margin-bottom: 4px;
-}
-
-.sb-plugins-title {
-  padding-left: 8px;
+  margin-bottom: 0;
 }
 
 .sb-plugin-row {
@@ -135,8 +131,8 @@
   gap: 8px;
   align-items: center;
   width: 100%;
-  min-height: var(--sb-row-height);
-  padding: 3px 8px;
+  min-height: var(--sb-list-row-height, var(--sb-row-height));
+  padding: 0 8px;
   border: 0;
   border-radius: var(--sb-row-radius);
   background: transparent;

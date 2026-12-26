@@ -18,6 +18,9 @@ const ids = list => list.map(p => p.id)
 test('project pins precede manual, name and recent ordering without mutating input', () => {
   assert.deepEqual(ids(orderProjects(projects, rows, { sort: 'name', pins: ['c'] })), ['c', 'a', 'b'])
   assert.deepEqual(ids(orderProjects(projects, rows, { sort: 'recent' })), ['a', 'b', 'c'])
+  // Recent is when the user last wrote, not when a chat last did something.
+  const prompted = rows.map(row => ({ ...row, lastPromptAt: row.id === 'two' ? 7 : 1 }))
+  assert.deepEqual(ids(orderProjects(projects, prompted, { sort: 'recent' })), ['b', 'a', 'c'])
   assert.deepEqual(ids(orderProjects(projects, rows, { order: ['c', 'a', 'missing'] })), ['c', 'a', 'b'])
   assert.deepEqual(ids(projects), ['b', 'a', 'c'])
 })

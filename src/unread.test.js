@@ -243,18 +243,21 @@ test('the mark is on the row, and the list heads carry their own', () => {
 })
 
 test('ordering never consults the mark', () => {
-  // The one sort that orders the list stays keyed on activity.
-  assert.match(sidebar, /\.sort\(\(a, b\) => b\.updatedAt - a\.updatedAt\)/)
+  // The lists are ordered by the sort the user chose (sidebar-list.test.js),
+  // and never by updatedAt, which every event of a turn moves.
+  assert.match(sidebar, /sortChatRows\(items, sortOfList\(chatSort, key\), chatOrders\[key\]\)/)
+  assert.doesNotMatch(sidebar, /\.sort\([^\n]*updatedAt/)
   assert.doesNotMatch(sidebar, /\.sort\([\s\S]{0,160}unread/)
   assert.doesNotMatch(sidebar, /unread[^)]*\.sort\(/)
 })
 
-test('the mark is one tint step below hover, and waiting keeps the amber dot', () => {
-  const hover = css.indexOf('.chat-item:hover > .chat-row')
-  const unreadRule = css.slice(css.indexOf(".chat-row[data-unread='true']"), hover)
-  assert.match(unreadRule, /background: rgb\(var\(--ink-rgb\) \/ 3%\)/)
-  // The tint rule comes before hover, so hover and active still win.
-  assert.ok(css.indexOf(".chat-row[data-unread='true']") < hover)
+test('an unread row has a brighter name and a dot, never a fill, and waiting keeps the amber dot', () => {
+  // With a fill on every unread row, several rows looked selected at once.
+  assert.match(css, /\.chat-row\[data-unread='true'\] \.chat-title \{\s*color: var\(--text-1\);\s*\}/)
+  assert.doesNotMatch(css, /\.chat-row\[data-unread='true'\] \{/)
+  assert.match(css, /\.sb-mark > i \{\s*width: 6px;\s*height: 6px;/)
+  assert.match(css, /\.sb-mark\[data-mark='waiting'\] > i \{[^}]*background: var\(--attention\)/)
+  assert.match(sidebar, /<StatusMark mark=\{chatMark\([^\n]*unread\.has\(row\.id\)\)\} \/>/)
   // Waiting uses the same attention color as a pending decision in chat.
   assert.match(css, /\.dot--waiting \{\s*\r?\n\s*background: var\(--attention\)/)
   // And the list mark is a text tier, not a colour.

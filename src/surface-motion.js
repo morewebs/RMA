@@ -3,7 +3,8 @@ import { animateMotion, motionAllowed } from './workspace-motion.js'
 
 const openCurve = 'cubic-bezier(.22,.72,.18,1)'
 const travelCurve = 'cubic-bezier(.25,.45,.15,1)'
-const timing = { search: 315, dialog: 225, track: 235, reflow: 280 }
+const timing = { search: 315, dialog: 225, track: 235, reflow: 280, list: 180 }
+const listCurve = 'cubic-bezier(0.2, 0.65, 0.3, 1)'
 
 // A picker may have been flipped or clamped to the viewport. Keep the
 // opening edge next to the actual trigger, without scaling the measured box.
@@ -100,7 +101,10 @@ export function followSelection(event) {
 const rows = {
   board: ['[data-board-card]', node => node.dataset.boardCard],
   project: ['[data-project-id]', node => node.dataset.projectId],
-  chat: ['.chat-item', node => node.querySelector('[data-chat-row]')?.dataset.chatRow],
+  // The headings between the rows go with them, or the rows would slide over one.
+  chat: ['.chat-item, .project-head, .section-title, .sb-more', node =>
+    node.querySelector('[data-chat-row]')?.dataset.chatRow
+      ?? `${node.classList[node.matches('.section-title') ? 1 : 0]}:${node.closest('[data-project-id]')?.dataset.projectId ?? ''}`],
 }
 
 export function rowPositions(root, kind) {
@@ -132,6 +136,6 @@ export function settleRows(root, snapshot) {
       { translate: `${x}px ${y}px`, zIndex: x ? 2 : 1 },
       { translate: `${x / 2}px ${y / 2 - arc}px` },
       { translate: '0 0', zIndex: x ? 2 : 1 },
-    ], { id, duration: timing.reflow, easing: travelCurve })
+    ], kind === 'board' ? { id, duration: timing.reflow, easing: travelCurve } : { id, duration: timing.list, easing: listCurve })
   })
 }
