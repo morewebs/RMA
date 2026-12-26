@@ -161,7 +161,7 @@ test('the startup message box stands where New chat and a chat have theirs', () 
 
 test('the slow-start words are measured from the same foot as the headline, never from the message box', () => {
   const css = read('src/workspace-boot.css')
-  const [, notice] = css.match(/\n\.startup-notice \{([^}]*)\}/)
+  const [, notice] = css.match(/\n\.startup-notice \{\s*(position: absolute;[^}]*)\}/)
   assert.match(notice, /inset: calc\(50% \+ \(var\(--startup-bar\) - var\(--startup-foot\)\) \/ 2 \+ 32px\) 20px auto/)
   assert.match(notice, /height: 56px;/)
   // The strip, the message box and its margin are that foot.
@@ -183,7 +183,7 @@ test('a start in Bots draws the list and the conversation it had, and names no b
   assert.equal(start('bots/+groups', many(3)).bootBots, 'page')
   assert.equal(start('board', many(3)).bootBots, undefined)
   // The list has its search from six bots, not counting deleted ones.
-  assert.match(read('src/BotList.jsx'), /const SEARCH_FROM = 6\n/)
+  assert.match(read('src/BotList.jsx'), /const SEARCH_FROM = 6\r?\n/)
   assert.equal(start('bots', many(6)).bootBotSearch, '')
   assert.equal(start('bots', { ...many(5), gone: { name: 'Gone', deleted: true } }).bootBotSearch, undefined)
   assert.doesNotMatch(JSON.stringify(start('bots/b1', many(6))), /Secret/)
