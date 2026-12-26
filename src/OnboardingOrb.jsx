@@ -4,7 +4,20 @@ import { HarnessMark } from './brand-marks.jsx'
 
 // The Apps placed on the welcome sphere. The marks are the real ones each App
 // ships, so the sphere names the product catalog without a word of list copy.
-export const ORB_APPS = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'freehand']
+const ORB_APPS = ['kilo', 'codex', 'opencode', 'pi', 'grok', 'agy', 'claude', 'freehand']
+
+// Each tile's own light: the mark's brand color at very low strength, so the
+// sphere reads as a room lit by its Apps rather than rainbow glass.
+const HALOS = {
+  claude: '217 119 87',
+  codex: '122 152 255',
+  grok: '196 206 226',
+  pi: '240 144 130',
+  opencode: '120 180 255',
+  agy: '49 134 255',
+  kilo: '240 196 102',
+  freehand: '152 216 174',
+}
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
 const SPEEDS = { welcome: 0.17, setup: 0.075, agents: 0.1, ready: 0.2 }
@@ -36,10 +49,8 @@ function makeParticles(count) {
       key: `p-${i}`,
       left: 50 + Math.cos(angle) * radius * 100,
       top: 50 + Math.sin(angle) * radius * 100,
-      size: 1.4 + seeded(i, 2) * 2.5,
+      size: 1.2 + seeded(i, 2) * 1.4,
       opacity: 0.18 + seeded(i, 3) * 0.5,
-      duration: 4 + seeded(i, 4) * 5,
-      delay: -seeded(i, 5) * 8,
     }
   })
 }
@@ -97,7 +108,7 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
     lastY: 0,
   })
   const points = useMemo(() => spherePoints(ORB_APPS.length), [])
-  const particles = useMemo(() => makeParticles(14), [])
+  const particles = useMemo(() => makeParticles(10), [])
 
   const paint = useCallback(() => {
     const root = rootRef.current
@@ -106,8 +117,8 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
     const width = v.width || root.clientWidth || 560
     const height = v.height || root.clientHeight || 560
     const min = Math.min(width, height)
-    const radius = min * 0.335
-    const tile = Math.max(40, Math.min(74, min * 0.17))
+    const radius = min * 0.33
+    const tile = Math.max(26, Math.min(76, min * 0.175))
     root.style.setProperty('--ob-tile-size', `${tile.toFixed(1)}px`)
 
     const yaw = v.yaw + v.parallaxX
@@ -126,10 +137,10 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
       const depth = Math.max(0, Math.min(1, (z2 + 1) / 2))
       const element = tileRefs.current[i]
       if (!element) continue
-      const scale = 0.55 + 0.55 * depth
+      const scale = 0.5 + 0.6 * depth
       element.style.transform = `translate3d(${(x1 * radius).toFixed(2)}px, ${(y1 * radius).toFixed(2)}px, 0) scale(${scale.toFixed(3)})`
-      element.style.opacity = (0.28 + 0.72 * depth ** 0.8).toFixed(3)
-      element.style.filter = `brightness(${(0.68 + 0.42 * depth).toFixed(3)}) blur(${((1 - depth) * 0.9).toFixed(2)}px)`
+      element.style.opacity = (0.2 + 0.8 * depth ** 0.85).toFixed(3)
+      element.style.filter = `brightness(${(0.62 + 0.5 * depth).toFixed(3)}) blur(${((1 - depth) * 1.1).toFixed(2)}px)`
       element.style.zIndex = String(10 + Math.round(depth * 990))
       element.style.setProperty('--depth', depth.toFixed(3))
     }
@@ -301,9 +312,12 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onPointerLeave={onPointerLeave}
     >
+      <div className="ob-orb-floor" aria-hidden="true" />
       <div className="ob-orb-aura" aria-hidden="true" />
+      <div className="ob-orb-ring ob-orb-ring--c" aria-hidden="true" />
       <div className="ob-orb-ring ob-orb-ring--a" aria-hidden="true" />
       <div className="ob-orb-ring ob-orb-ring--b" aria-hidden="true" />
       <div className="ob-orb-field" aria-hidden="true">
@@ -317,13 +331,11 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
               width: `${particle.size.toFixed(1)}px`,
               height: `${particle.size.toFixed(1)}px`,
               opacity: particle.opacity.toFixed(2),
-              '--twinkle': `${particle.duration.toFixed(1)}s`,
-              '--twinkle-delay': `${particle.delay.toFixed(1)}s`,
             }}
           />
         ))}
       </div>
-      <div className="ob-orb-core" aria-hidden="true" />
+      <div className="ob-orb-core" aria-hidden="true">RMA</div>
       <div className="ob-orb-tiles" aria-hidden="true">
         {ORB_APPS.map((id, index) => (
           <div
@@ -334,9 +346,9 @@ export default function OnboardingOrb({ step = 'welcome', installed = [], paused
             className="ob-orb-tile"
             data-app={id}
             data-ready={step === 'ready' && installed.includes(id) ? '' : undefined}
-            style={{ '--depth': 0.5, opacity: 0 }}
+            style={{ '--depth': 0.5, '--halo': HALOS[id] ?? '150 170 220', opacity: 0 }}
           >
-            <HarnessMark harness={id} size={32} />
+            <HarnessMark harness={id} size="49%" />
           </div>
         ))}
       </div>

@@ -32,19 +32,10 @@ const savedAddress = () => {
 const ADDRESS_SHAPE = 'http://127.0.0.1:<the port the service printed>'
 const CONNECT_HINT = 'The background service prints its address when it starts.'
 
-// The happy path is the welcome and straight into the app, with the user never
-// seeing connection plumbing: the daemon comes up with the app and Get started
-// opens RMA in one click. A quiet setup beat shows only while it boots (a
-// moment), and the manual connect form is a fallback for when auto-connection
-// genuinely fails (browser mode, a daemon that never answered). A few seconds
-// into the beat it offers the way to that form in a slot that was there all
-// along, for someone who has nothing to wait for. A machine with no harness
-// installed gets one more step before the ready screen: the offer to install
-// an agent, which opens the harness manager on top of the wizard and comes
-// straight back. It is an offer, not a gate - Skip for now lands on the ready
-// screen, which says how to add one later. `startManual` opens straight on the
-// connect form, for the waiting screen's "connect by address" link, and
-// `onDismiss` closes it again for someone who opened it to look.
+// Open RMA lets the service finish starting without another click. If it
+// cannot connect, the address form is a fallback. A machine with no Apps
+// installed gets the optional install offer. The waiting screen can also
+// open the address form directly and dismiss it again.
 export default function Onboarding({ onDone, onDismiss = null, startManual = false }) {
   const { connection, capabilities, connect } = useConsole()
   const [step, setStep] = useState(startManual ? 'setup' : 'welcome') // welcome | setup | agents | ready
@@ -64,9 +55,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
 
   const offer = installOffer(capabilities)
   const installed = installedHarnesses(capabilities)
-  // The step after the connection: the install offer when the machine has no
-  // harness at all, otherwise the ready screen. One function, so the button
-  // and the quiet beat that follows the daemon's answer cannot disagree.
+  // After manual connection, confirm what is available before entering RMA.
   const afterSetup = () => (offer.offer ? 'agents' : 'ready')
 
   const begin = () => {
@@ -85,6 +74,10 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   useEffect(() => {
     if (step !== 'setup') return
     if (connection.state === 'connected') {
+      if (!manual && !offer.offer) {
+        onDone()
+        return
+      }
       setStep(afterSetup())
       return
     }
@@ -99,7 +92,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
       clearTimeout(slowBoot)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, connection.state, offer.offer])
+  }, [step, connection.state, offer.offer, manual])
 
   // The offer stands down by itself once something is installed - the
   // manager installs, the poll reports it, and the step that offered it has
@@ -139,20 +132,21 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   const readyIds = installed.filter((h) => harnessState(h) === 'Ready').map((h) => h.id)
 
   return (
-    <div className="ob" data-step={step}>
+    <div className="ob" data-step={step} data-manual={(step === 'setup' && manual) || undefined}>
       <div className="ob-shell">
+        <div className="ob-visual">
+          <OnboardingOrb step={step} installed={readyIds} paused={managing} />
+        </div>
         <div className="ob-copy">
           <div className="ob-stage" data-step={step} key={step}>
             {step === 'welcome' && (
               <>
-                <h1 className="ob-title">One window for all your coding agents</h1>
-                <p className="ob-sub">
-                  Claude Code, Codex, Grok Build, and more. Start a chat and go.
-                </p>
-                <div className="ob-actions ob-actions--hero">
+                <h1 className="ob-title">A home for your coding Apps.</h1>
+                <p className="ob-sub">Claude Code, Codex, and the rest of your toolkit in one workspace.</p>
+                <div className="ob-actions">
                   <button className="ob-cta ob-cta--outline" onClick={begin}>
-                    Get started
-                    <ArrowRight size={16} weight="bold" aria-hidden="true" />
+                    Open RMA
+                    <ArrowRight size={15} weight="bold" aria-hidden="true" />
                   </button>
                 </div>
               </>
@@ -243,7 +237,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               <>
                 <h1 className="ob-title">Add an App</h1>
                 <p className="ob-sub">{offer.line}</p>
-                <div className="ob-actions ob-actions--hero">
+                <div className="ob-actions">
                   <button
                     type="button"
                     className="ob-cta ob-cta--primary"
@@ -269,7 +263,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                 )}
                 <h1 className="ob-title">You&apos;re all set</h1>
                 <p className="ob-sub">{readyLine(installed, { known: capabilities != null })}</p>
-                <div className="ob-actions ob-actions--hero">
+                <div className="ob-actions">
                   <button className="ob-cta ob-cta--primary" onClick={onDone}>
                     Open RMA
                     <ArrowRight size={16} weight="bold" aria-hidden="true" />
@@ -279,14 +273,15 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
             )}
           </div>
 
-          {steps.length > 2 && (
+          {step !== 'welcome' && steps.length > 2 && (
             <div className="ob-footer">
               <div
                 className="ob-progress"
                 role="progressbar"
                 aria-label="Setup progress"
                 aria-valuemin={1}
-                aria-valuemax={steps.length} aria-valuenow={dotOn + 1}
+                aria-valuemax={steps.length}
+                aria-valuenow={dotOn + 1}
               >
                 {steps.map((id, index) => (
                   <span key={id} aria-hidden="true" data-reached={index <= dotOn || undefined} />
@@ -294,10 +289,6 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               </div>
             </div>
           )}
-        </div>
-
-        <div className="ob-visual">
-          <OnboardingOrb step={step} installed={readyIds} paused={managing} />
         </div>
       </div>
       {managing && <HarnessManagerModal onClose={() => setManaging(false)} />}

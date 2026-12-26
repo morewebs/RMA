@@ -1,16 +1,20 @@
-/* First run: a quiet launchpad. One line of copy, one action, and a living
-   sphere of the Apps RMA runs. The copy column keeps one anchored stage so a
-   step change never moves what the person is already looking at. */
+/* A single centered composition. The sphere holds its place as setup changes
+   below it, including when the address form needs more room. */
 
 .ob {
-  --ob-aurora-1: rgb(64 125 255 / 0.20);
-  --ob-aurora-2: rgb(139 92 246 / 0.10);
+  --ob-canvas: #171614;
+  --ob-light: 221 179 119;
+  --ob-copy: #f6f0e7;
+  --ob-muted: #c2b9ab;
+  --ob-tile-bg: linear-gradient(155deg, #3b3731, #22201e 55%, #1c1b19);
+  --ob-tile-edge: rgb(255 233 195 / 0.23);
+  --ob-tile-highlight: rgb(255 243 220 / 0.20);
+  --ob-tile-shadow: rgb(0 0 0 / 0.4);
+  --ob-core-ink: #312517;
   --ob-panel: rgb(var(--ink-rgb) / 0.045);
   --ob-panel-strong: rgb(var(--ink-rgb) / 0.08);
   --ob-line: rgb(var(--ink-rgb) / 0.12);
   --ob-field: rgb(var(--ink-rgb) / 0.045);
-  --ob-tile-bg: linear-gradient(150deg, rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.045));
-  --ob-tile-edge: rgb(255 255 255 / 0.22);
   position: relative;
   isolation: isolate;
   display: flex;
@@ -18,30 +22,31 @@
   min-inline-size: 0;
   min-block-size: 0;
   overflow: auto;
-  background-color: var(--surface-canvas);
+  background-color: var(--ob-canvas);
   color: var(--text-primary);
 }
 
 :root[data-theme='light'] .ob {
-  --ob-aurora-1: rgb(72 132 255 / 0.13);
-  --ob-aurora-2: rgb(140 92 246 / 0.08);
+  --ob-canvas: #f6f3ed;
+  --ob-light: 156 107 51;
+  --ob-copy: #26201a;
+  --ob-muted: #62574a;
+  --ob-tile-bg: linear-gradient(155deg, #fffdf8, #f5eee3 65%, #eae0d1);
+  --ob-tile-edge: rgb(110 74 38 / 0.22);
+  --ob-tile-highlight: rgb(255 255 255 / 0.9);
+  --ob-tile-shadow: rgb(83 58 30 / 0.19);
   --ob-panel: rgb(var(--ink-rgb) / 0.04);
   --ob-panel-strong: rgb(var(--ink-rgb) / 0.07);
   --ob-line: rgb(var(--ink-rgb) / 0.13);
   --ob-field: rgb(255 255 255 / 0.78);
-  --ob-tile-bg: linear-gradient(150deg, rgb(255 255 255 / 0.96), rgb(238 243 252 / 0.8));
-  --ob-tile-edge: rgb(33 53 82 / 0.14);
 }
 
-/* One soft glow behind the sphere. Nothing else competes with the copy. */
 .ob::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 0;
-  background:
-    radial-gradient(40% 52% at 74% 46%, var(--ob-aurora-1), transparent 70%),
-    radial-gradient(30% 38% at 88% 76%, var(--ob-aurora-2), transparent 72%);
+  background: radial-gradient(ellipse min(45rem, 90%) 68% at 50% 24%, rgb(var(--ob-light) / 0.10), transparent 75%);
   pointer-events: none;
 }
 
@@ -51,65 +56,67 @@
   display: grid;
   flex: 1;
   inline-size: 100%;
-  max-inline-size: 1400px;
   min-block-size: 100%;
-  margin-inline: auto;
-  padding: clamp(24px, 4.4vw, 72px) clamp(22px, 5.2vw, 84px);
-  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
-  grid-template-areas: 'copy visual';
-  column-gap: clamp(16px, 3vw, 56px);
+  padding: clamp(8px, calc(28dvh - 138px), 118px) clamp(18px, 4vw, 48px) 24px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
+  justify-items: center;
+  row-gap: clamp(8px, 2dvh, 20px);
+}
+
+.ob[data-manual] .ob-shell {
+  padding-block-start: clamp(8px, calc(14dvh - 52px), 75px);
 }
 
 .ob-copy {
-  grid-area: copy;
   display: flex;
   flex-direction: column;
+  inline-size: min(100%, 740px);
   min-inline-size: 0;
   min-block-size: 0;
 }
 
 .ob-stage {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: clamp(14px, 2vh, 20px);
-  max-inline-size: 620px;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
 }
 
 .ob-title {
   margin: 0;
-  color: var(--text-strong);
-  font-size: clamp(2.75rem, 5.2vw, 4.85rem);
-  font-weight: 680;
-  line-height: 0.96;
-  letter-spacing: -0.05em;
+  color: var(--ob-copy);
+  font-size: clamp(2rem, 5.5vw, 3.5rem);
+  font-weight: 580;
+  line-height: 1.06;
+  letter-spacing: -0.055em;
   text-wrap: balance;
-  max-inline-size: 12ch;
 }
 
 .ob-stage:not([data-step='welcome']) .ob-title {
   font-size: clamp(1.9rem, 3.1vw, 2.9rem);
   line-height: 1.04;
   letter-spacing: -0.04em;
-  max-inline-size: 15ch;
 }
 
 .ob-sub {
   margin: 0;
-  max-inline-size: 44ch;
-  color: var(--text-secondary);
-  font-size: clamp(14px, 1.05vw, 15.5px);
-  line-height: 1.65;
+  max-inline-size: 55ch;
+  color: var(--ob-muted);
+  font-size: clamp(14px, 1.2vw, 16px);
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 
 .ob-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 10px 12px;
-  margin-block-start: 4px;
+  margin-block-start: 10px;
 }
 
 .ob-cta {
@@ -173,45 +180,43 @@
   filter: brightness(1.04);
 }
 
-/* The welcome's one action is the same CTA shape as every other, but a filled
-   face and a soft outline make it read as the launch button it is. */
 .ob-cta--outline {
-  min-block-size: 52px;
-  padding-inline: 28px;
-  border: 1px solid rgb(255 255 255 / 0.2);
-  background: var(--text-strong);
-  color: var(--surface-canvas);
-  font-size: 14.5px;
+  min-block-size: 48px;
+  padding-inline: 22px 18px;
+  gap: 14px;
+  border: 1px solid #d9bd96;
+  border-radius: 10px;
+  background: linear-gradient(#fff3df, #ead7ba);
+  color: #2a2118;
+  font-size: 14px;
   font-weight: 600;
   box-shadow:
-    0 18px 40px -18px rgb(0 0 0 / 0.7),
-    inset 0 1px 0 rgb(255 255 255 / 0.35);
+    0 8px 24px -10px var(--ob-tile-shadow),
+    inset 0 1px 0 rgb(255 255 255 / 0.75);
 }
 
 .ob-cta--outline:hover {
-  border-color: rgb(255 255 255 / 0.36);
-  background: var(--text-strong);
-  color: var(--surface-canvas);
-  filter: brightness(1.05);
+  border-color: #e6cca9;
+  background: linear-gradient(#fff8ed, #f0ddc1);
+  color: #2a2118;
 }
 
 :root[data-theme='light'] .ob-cta--outline {
-  border-color: rgb(13 24 39 / 0.2);
+  border-color: #4b3a28;
+  background: linear-gradient(#403226, #2a2118);
+  color: #fff4e4;
+  box-shadow: 0 8px 24px -10px var(--ob-tile-shadow), inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 
 :root[data-theme='light'] .ob-cta--outline:hover {
-  border-color: rgb(13 24 39 / 0.36);
+  background: linear-gradient(#534031, #36281e);
+  color: #fff4e4;
 }
 
-/* The footer keeps one progress rail at the bottom of the copy column, so a
-   step change never moves it. It only appears when there is more than one
-   step to show. */
 .ob-footer {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
-  padding-block-start: 14px;
+  grid-template-columns: 1fr auto 1fr;
+  padding-block-start: 24px;
 }
 
 .ob-progress {
@@ -240,7 +245,7 @@
   align-items: center;
   gap: 4px;
   min-block-size: 30px;
-  margin: -8px 0 0 -8px;
+  margin: 0 0 -8px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
@@ -278,7 +283,6 @@
 }
 
 .ob-link {
-  margin-inline-start: -8px;
   padding: 6px 8px;
   border: 0;
   border-radius: 8px;
@@ -310,6 +314,7 @@
   gap: 12px;
   inline-size: min(100%, 440px);
   margin-block-start: 4px;
+  text-align: start;
 }
 
 .ob-field {
@@ -372,12 +377,10 @@
   inline-size: 100%;
 }
 
-/* The visual column and its orb. The sphere is sized from the available box;
-   the component drives the projection with --ob-tile-size. */
 .ob-visual {
-  grid-area: visual;
   display: grid;
-  place-items: center;
+  justify-items: center;
+  inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 0;
 }
@@ -385,7 +388,7 @@
 .ob-orb {
   position: relative;
   display: block;
-  inline-size: min(100%, 600px, 68vh);
+  inline-size: min(100%, clamp(144px, 46dvh, 430px));
   aspect-ratio: 1;
   max-inline-size: 100%;
   cursor: grab;
@@ -394,34 +397,32 @@
   -webkit-user-select: none;
 }
 
+.ob[data-manual] .ob-orb {
+  inline-size: min(100%, clamp(88px, 24dvh, 216px));
+}
+
 .ob-orb[data-dragging='true'] {
   cursor: grabbing;
 }
 
 .ob-orb[data-reduced] {
   cursor: default;
+  touch-action: auto;
 }
 
-.ob-orb::before {
-  content: '';
+.ob-orb-floor {
   position: absolute;
-  inset: 12%;
-  z-index: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 30%, rgb(130 170 255 / 0.14), rgb(34 52 128 / 0.08) 46%, transparent 72%);
-  box-shadow: inset 0 0 80px rgb(84 132 255 / 0.09);
+  inset: auto 18% 3%;
+  block-size: 11%;
+  background: radial-gradient(ellipse, rgb(var(--ob-light) / 0.15), transparent 69%);
   pointer-events: none;
 }
 
 .ob-orb-aura {
   position: absolute;
-  inset: 8%;
-  z-index: 0;
+  inset: 3%;
   border-radius: 50%;
-  background:
-    radial-gradient(circle at 50% 48%, rgb(84 142 255 / 0.26), rgb(91 79 255 / 0.1) 42%, transparent 68%),
-    radial-gradient(circle at 68% 30%, rgb(255 150 100 / 0.08), transparent 42%);
-  filter: blur(28px);
+  background: radial-gradient(circle, rgb(var(--ob-light) / 0.16), transparent 66%);
   pointer-events: none;
 }
 
@@ -432,24 +433,29 @@
   z-index: 1;
   inline-size: 84%;
   aspect-ratio: 1;
-  border: 1px solid rgb(140 180 255 / 0.18);
+  border: 1px solid rgb(var(--ob-light) / 0.33);
   border-radius: 50%;
   pointer-events: none;
-  opacity: 0.8;
   transform: translate(-50%, -50%) rotate(var(--tilt)) scaleY(var(--flat));
 }
 
 .ob-orb-ring--a {
-  --tilt: -18deg;
-  --flat: 0.3;
-  inline-size: 84%;
+  --tilt: -21deg;
+  --flat: 0.43;
 }
 
 .ob-orb-ring--b {
   --tilt: 54deg;
-  --flat: 0.42;
-  inline-size: 72%;
-  border-color: rgb(170 150 255 / 0.15);
+  --flat: 0.50;
+  inline-size: 77%;
+  border-color: rgb(var(--ob-light) / 0.21);
+}
+
+.ob-orb-ring--c {
+  --tilt: 0deg;
+  --flat: 1;
+  inline-size: 74%;
+  border-color: rgb(var(--ob-light) / 0.13);
 }
 
 .ob-orb-field {
@@ -463,8 +469,7 @@
   position: absolute;
   display: block;
   border-radius: 50%;
-  background: rgb(196 218 255 / 0.85);
-  box-shadow: 0 0 6px rgb(130 170 255 / 0.55);
+  background: rgb(var(--ob-light) / 0.85);
   transform: translate(-50%, -50%);
 }
 
@@ -473,14 +478,23 @@
   left: 50%;
   top: 50%;
   z-index: 500;
-  inline-size: clamp(46px, 9.5%, 64px);
+  display: grid;
+  place-items: center;
+  inline-size: clamp(34px, 16%, 68px);
   aspect-ratio: 1;
+  border: 1px solid #f0d8b1;
   border-radius: 50%;
-  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #c4dcff 26%, #6491ff 58%, #2a49b8 100%);
+  background: radial-gradient(circle at 32% 22%, #fff7e5, #e5c79b 57%, #b88f5b);
   box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.26) inset,
-    0 0 34px 6px rgb(78 132 255 / 0.46),
-    0 0 100px 26px rgb(64 110 255 / 0.18);
+    0 0 0 3px rgb(255 247 231 / 0.24) inset,
+    0 2px 0 #94734c,
+    0 0 28px rgb(var(--ob-light) / 0.30);
+  color: var(--ob-core-ink);
+  font-family: var(--font-mono);
+  font-size: clamp(8px, 1.5dvh, 13px);
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  padding-inline-start: 0.13em;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
@@ -488,9 +502,9 @@
 .ob-orb-core::after {
   content: '';
   position: absolute;
-  inset: 26%;
+  inset: 9%;
+  border: 1px solid rgb(92 57 23 / 0.23);
   border-radius: 50%;
-  background: radial-gradient(circle at 40% 36%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 70%);
 }
 
 .ob-orb-tiles {
@@ -510,11 +524,11 @@
   margin-inline-start: calc(var(--ob-tile-size, 68px) / -2);
   margin-block-start: calc(var(--ob-tile-size, 68px) / -2);
   border: 1px solid var(--ob-tile-edge);
-  border-radius: 27%;
+  border-radius: 24%;
   background: var(--ob-tile-bg);
   box-shadow:
-    0 18px 40px -18px rgb(0 0 0 / 0.65),
-    inset 0 1px 0 rgb(255 255 255 / 0.28);
+    0 12px 24px -9px var(--ob-tile-shadow),
+    inset 0 1px 0 var(--ob-tile-highlight);
   transform-origin: center center;
   will-change: transform, opacity, filter;
   pointer-events: none;
@@ -525,73 +539,21 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background:
-    radial-gradient(120% 100% at 28% 0%, rgb(255 255 255 / calc(0.2 + var(--depth, 0.5) * 0.18)), transparent 46%),
-    linear-gradient(160deg, transparent 52%, rgb(118 160 255 / calc(var(--depth, 0.5) * 0.22)));
+  background: radial-gradient(100% 100% at 70% 100%, rgb(var(--halo) / calc(var(--depth) * 0.18)), transparent 84%);
   pointer-events: none;
 }
 
 .ob-orb-tile .brand-mark-box {
   position: relative;
   z-index: 1;
-  inline-size: 46% !important;
-  block-size: 46% !important;
-}
-
-.ob-orb-tile .brand-mark {
-  inline-size: 100%;
-  block-size: 100%;
 }
 
 .ob-orb[data-step='ready'] .ob-orb-tile[data-ready] {
-  border-color: rgb(101 207 156 / 0.72);
+  border-color: var(--green);
   box-shadow:
-    0 0 0 1px rgb(101 207 156 / 0.34),
-    0 0 28px 2px rgb(101 207 156 / 0.34),
-    0 18px 40px -18px rgb(0 0 0 / 0.65),
-    inset 0 1px 0 rgb(255 255 255 / 0.32);
-}
-
-.ob-orb[data-step='ready'] .ob-orb-ring {
-  border-color: rgb(101 207 156 / 0.28);
-  opacity: 1;
-}
-
-.ob-orb[data-step='ready'] .ob-orb-core {
-  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #d8ffe9 24%, #65cf9c 58%, #1f7a52 100%);
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.26) inset,
-    0 0 34px 6px rgb(101 207 156 / 0.44),
-    0 0 100px 26px rgb(101 207 156 / 0.16);
-}
-
-.ob-orb[data-step='setup'] .ob-orb-ring,
-.ob-orb[data-step='agents'] .ob-orb-ring {
-  opacity: 1;
-}
-
-:root[data-theme='light'] .ob-orb-tile {
-  box-shadow:
-    0 18px 40px -18px rgb(33 53 82 / 0.3),
-    inset 0 1px 0 rgb(255 255 255 / 0.95);
-}
-
-:root[data-theme='light'] .ob-orb-tile::before {
-  background:
-    radial-gradient(120% 100% at 28% 0%, rgb(255 255 255 / 0.85), transparent 48%),
-    linear-gradient(160deg, transparent 55%, rgb(96 140 255 / 0.12));
-}
-
-:root[data-theme='light'] .ob-orb-particle {
-  background: rgb(70 120 220 / 0.5);
-  box-shadow: 0 0 6px rgb(70 120 220 / 0.3);
-}
-
-:root[data-theme='light'] .ob-orb-core {
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.4) inset,
-    0 0 30px 4px rgb(78 132 255 / 0.3),
-    0 0 80px 20px rgb(64 110 255 / 0.12);
+    0 0 16px rgb(101 207 156 / 0.24),
+    0 12px 24px -9px var(--ob-tile-shadow),
+    inset 0 1px 0 var(--ob-tile-highlight);
 }
 
 /* Motion is opt-in on both switches. */
@@ -630,30 +592,17 @@
   }
 }
 
-@keyframes ob-ring-spin {
-  from {
-    transform: translate(-50%, -50%) rotate(var(--tilt)) scaleY(var(--flat));
-  }
-  to {
-    transform: translate(-50%, -50%) rotate(calc(var(--tilt) + 360deg)) scaleY(var(--flat));
-  }
-}
-
-@keyframes ob-twinkle {
-  0%,
-  100% {
-    opacity: 0.18;
-    transform: translate(-50%, -50%) scale(0.8);
-  }
-  50% {
-    opacity: 0.85;
-    transform: translate(-50%, -50%) scale(1.15);
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .ob-stage {
     animation: ob-stage-in var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-shell {
+    transition: padding-block-start var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-orb {
+    transition: inline-size var(--motion-dialog) var(--motion-out);
   }
 
   html:not([data-reduce-motion]) .ob-cta > svg {
@@ -664,102 +613,26 @@
     transform: translateX(2px);
   }
 
-  html:not([data-reduce-motion]) .ob-orb-ring {
-    animation: ob-ring-spin var(--ring-speed, 52s) linear infinite;
-  }
-
-  html:not([data-reduce-motion]) .ob-orb-ring--b {
-    --ring-speed: 74s;
-    animation-direction: reverse;
-  }
-
-  html:not([data-reduce-motion]) .ob-orb[data-step='setup'] .ob-orb-ring--a {
-    --ring-speed: 14s;
-  }
-
-  html:not([data-reduce-motion]) .ob-orb[data-step='ready'] .ob-orb-ring--a {
-    --ring-speed: 34s;
-  }
-
-  html:not([data-reduce-motion]) .ob-orb-particle {
-    animation: ob-twinkle var(--twinkle, 5s) ease-in-out infinite;
-    animation-delay: var(--twinkle-delay, 0s);
-  }
-
-  html:not([data-reduce-motion]) .ob-orb[data-step='setup'] .ob-orb-core {
+  html:not([data-reduce-motion]) .ob[data-step='setup']:not([data-manual]) .ob-orb-core {
     animation: ob-core-pulse 1.8s ease-in-out infinite;
   }
 }
 
-/* Single column: the sphere sits above the copy, smaller, and the page may
-   scroll on very short viewports instead of clipping the action. */
-@media (max-width: 920px) {
+@media (max-width: 520px) {
   .ob-shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas:
-      'visual'
-      'copy';
-    row-gap: 4px;
-    padding: 16px clamp(18px, 4.6vw, 32px) 22px;
-  }
-
-  .ob-visual {
-    padding-block: 2px 6px;
+    padding-block-start: clamp(8px, calc(30dvh - 166px), 90px);
   }
 
   .ob-orb {
-    inline-size: min(100%, clamp(190px, 36vh, 320px));
+    inline-size: min(100%, clamp(144px, 39dvh, 330px));
   }
 
-  .ob-stage {
-    flex: 0 0 auto;
-    gap: 12px;
-    max-inline-size: 620px;
-    padding-block: 6px 14px;
-  }
-
-  .ob-stage[data-step='welcome'] .ob-title {
-    font-size: clamp(2.15rem, 9.4vw, 3rem);
-    max-inline-size: 12ch;
+  .ob-title {
+    font-size: clamp(2rem, 8.7vw, 2.65rem);
+    max-inline-size: 14ch;
   }
 
   .ob-stage:not([data-step='welcome']) .ob-title {
-    font-size: clamp(1.75rem, 7.6vw, 2.35rem);
-  }
-
-  .ob-stage[data-step='welcome'] .ob-sub {
-    font-size: 14px;
-  }
-
-  .ob-footer {
-    margin-block-start: auto;
-    padding-block-start: 10px;
-  }
-
-  .ob-form {
-    inline-size: 100%;
-  }
-}
-
-@media (max-width: 379px) {
-  .ob-shell {
-    padding-inline: 14px;
-  }
-
-  .ob-stage {
-    gap: 10px;
-  }
-
-  .ob-actions {
-    gap: 8px;
-  }
-
-  .ob-cta {
-    padding-inline: 16px;
-  }
-
-  .ob-cta--outline {
-    padding-inline: 22px;
+    font-size: clamp(1.75rem, 7.6vw, 2.25rem);
   }
 }
