@@ -742,6 +742,7 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/interrupt",
     "/sessions/{id}/stop",
     "/sessions/{id}/resume",
+    "/sessions/{id}/wake",
     "/sessions/{id}/title",
     "/sessions/{id}/workspace",
     "/sessions/{id}/app",

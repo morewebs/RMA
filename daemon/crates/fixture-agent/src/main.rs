@@ -245,6 +245,14 @@ fn main() {
         return;
     }
     record_account(&argv);
+    // A workspace that holds this file counts the Apps started in it.
+    if let Ok(mut starts) = std::fs::OpenOptions::new()
+        .append(true)
+        .open("fixture-starts")
+    {
+        use std::io::Write as _;
+        let _ = writeln!(starts, "{}", std::process::id());
+    }
     // OpenCode's word on who is signed in, which it has in its database. Here
     // that file is the answer itself.
     if argv.starts_with(&["auth".into(), "export".into()]) {

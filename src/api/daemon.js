@@ -349,6 +349,30 @@ function navigationList(rows, label) {
   return rows
 }
 
+// A new chat as the daemon is asked for it.
+function newChatBody(requestId, {
+  harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced,
+  botId, participantBotIds, worktree,
+}) {
+  return {
+    request_id: requestId,
+    harness,
+    workspace,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(permissionMode ? { permission_mode: permissionMode } : {}),
+    ...(fast ? { fast: true } : {}),
+    ...(endpointId ? { endpoint_id: endpointId } : {}),
+    ...(appAccountId ? { app_account_id: appAccountId } : {}),
+    ...(deviceId ? { device_id: deviceId } : {}),
+    ...(synced ? { synced: true } : {}),
+    ...(botId ? { bot_id: botId } : {}),
+    ...(participantBotIds?.length ? { participant_bot_ids: participantBotIds } : {}),
+    // A new git worktree of the folder, on a branch of its own.
+    ...(worktree && workspace ? { worktree: true } : {}),
+  }
+}
+
 export class DaemonApi {
   // `prefix` points every call at another of the user's devices, through
   // this daemon (`/devices/<id>`): the same API, answered over there.
@@ -526,28 +550,13 @@ export class DaemonApi {
   // back (`requestId`), so the daemon answers from its receipt instead of
   // starting a second chat. A create on another device (`deviceId`) keeps
   // its receipt on that device, so this daemon is not asked for it.
-  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId = null }) {
+  createSession({ requestId = null, ...chat }) {
+    const { deviceId, appAccountId } = chat
     const id = requestId ?? newRequestId()
     const asked = this.call(
       'POST',
       appAccountId ? '/sessions/with-app-account' : '/sessions',
-      {
-        request_id: id,
-        harness,
-        workspace,
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-        ...(permissionMode ? { permission_mode: permissionMode } : {}),
-        ...(fast ? { fast: true } : {}),
-        ...(endpointId ? { endpoint_id: endpointId } : {}),
-        ...(appAccountId ? { app_account_id: appAccountId } : {}),
-        ...(deviceId ? { device_id: deviceId } : {}),
-        ...(synced ? { synced: true } : {}),
-        ...(botId ? { bot_id: botId } : {}),
-        ...(participantBotIds?.length ? { participant_bot_ids: participantBotIds } : {}),
-        // A new git worktree of the folder, on a branch of its own.
-        ...(worktree && workspace ? { worktree: true } : {}),
-      },
+      newChatBody(id, chat),
       { timeoutMs: BOOT_TIMEOUT_MS },
     )
     return this.settled(
@@ -991,6 +1000,17 @@ export class DaemonApi {
       (receipt) => (receipt.status === 'completed' ? receipt : null),
       { ask: !elsewhere },
     )
+  }
+
+  // Start the App of a chat the user is about to begin, asked for as
+  // `createSession` will ask for the chat. It answers at once.
+  startEarly(chat) {
+    return this.call('POST', '/sessions/early', newChatBody(newRequestId(), chat))
+  }
+
+  // Start a stopped chat's App before its next message.
+  wake(id) {
+    return this.call('POST', `/sessions/${seg(id)}/wake`, {}, { timeoutMs: BOOT_TIMEOUT_MS })
   }
 
   // Resuming boots the harness again (the same cold-start window as

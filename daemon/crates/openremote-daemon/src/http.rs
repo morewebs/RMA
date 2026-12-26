@@ -116,6 +116,9 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::snapshots::routes())
         // Idle-sleep wake and recovery preflight (also on `peer_router` under `PEER_ROUTES`).
         .route("/sessions/{id}/wake", post(post_wake))
+        // The App of a chat the user is about to begin: this device's console
+        // only.
+        .route("/sessions/early", post(start_early))
         .route("/sessions/{id}/recovery", get(get_recovery))
         .route("/sessions/{id}/history", get(get_session_history))
         // Local workspace revision SSE stream so consoles react to changes
@@ -3258,6 +3261,48 @@ async fn create_account_session(
     create_session(state, peer, body).await
 }
 
+/// Start the App of a chat the user is about to begin, asked for in the words
+/// `create_session` will get. It answers at once, and nothing depends on it:
+/// a chat with no App ready starts its own.
+async fn start_early(State(app): State<Arc<App>>, Json(body): Json<CreateSessionBody>) -> Response {
+    let me = app.cloud.device_id();
+    let target = match device_target(body.device_id.as_deref()) {
+        DeviceTarget::Invalid => {
+            return error(StatusCode::BAD_REQUEST, "device_id must be a device id");
+        }
+        DeviceTarget::Here => None,
+        DeviceTarget::There(device) => Some(device),
+    };
+    let workspace = body
+        .workspace
+        .as_deref()
+        .filter(|w| !w.trim().is_empty())
+        .map(std::path::PathBuf::from);
+    let synced = body.synced || target.is_some();
+    let ready = target.is_none_or(|device| Some(device) == me)
+        && (!synced || me.is_some())
+        && !openremote_cloud::config::is_phone(&app.cloud.config().platform)
+        && !body.worktree
+        && body.bot_id.is_none()
+        && body.participant_bot_ids.is_empty()
+        && workspace
+            .as_ref()
+            .is_none_or(|w| w.is_absolute() && w.is_dir());
+    let started = ready
+        && app.supervisor.start_early(crate::supervisor::Wanted {
+            harness: body.harness,
+            workspace,
+            model: body.model,
+            effort: body.effort,
+            permission_mode: body.permission_mode,
+            fast: body.fast,
+            executor: me.filter(|_| synced),
+            endpoint_id: body.endpoint_id,
+            app_account_id: body.app_account_id,
+        });
+    Json(json!({ "started": started })).into_response()
+}
+
 async fn create_session(
     State(app): State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
@@ -5770,6 +5815,8 @@ async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
             }
             tracker.set_busy(session_id, busy, now);
         }
+        // Someone is still writing: an App woken for that stays up.
+        let _ = app.supervisor.wake(&session_id).await;
         return Json(json!({
             "session_id": session_id.to_string(),
             "state": if busy { "busy" } else { "running" },
@@ -5809,7 +5856,7 @@ async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
         }))
         .into_response(),
         crate::lifecycle::WakeOutcome::ShouldSpawn { resume_id } => {
-            match app.supervisor.resume(&session_id).await {
+            match app.supervisor.wake(&session_id).await {
                 Ok(resumed) => {
                     let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
                     tracker.register_running(

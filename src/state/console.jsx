@@ -1818,6 +1818,7 @@ export function ConsoleProvider({ children }) {
     },
     [api],
   )
+  const wakeChat = useCallback((chatId) => api.wake(chatId), [api])
 
   const value = useMemo(
     () => ({
@@ -1908,6 +1909,7 @@ export function ConsoleProvider({ children }) {
       steerMessage,
       resumeQueue,
       resumeChat,
+      wakeChat,
       refreshChat,
       createMachine,
       removeMachine,
@@ -2017,6 +2019,7 @@ export function ConsoleProvider({ children }) {
       steerMessage,
       resumeQueue,
       resumeChat,
+      wakeChat,
       refreshChat,
       createMachine,
       removeMachine,

@@ -40,6 +40,7 @@ mod checks;
 mod composer;
 mod connections;
 mod context;
+mod early;
 mod guards;
 mod next_app;
 mod permissions;
@@ -49,6 +50,7 @@ mod undelivered;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 pub(crate) use composer::{TranscriptPart, transcript_parts};
+pub(crate) use early::Wanted;
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 pub use reading::ReadPage;
@@ -250,6 +252,26 @@ pub(crate) struct NewChat {
     mark: StartMark,
 }
 
+/// A new chat before it is recorded.
+struct Draft {
+    session: Session,
+    backend: Backend,
+    binding: Option<crate::models::binding::Bound>,
+    account: Option<openremote_harness::AccountLaunch>,
+}
+
+/// An App that is up, on its way to its chat.
+struct Up {
+    driver: SessionDriver,
+    rx: mpsc::Receiver<DriverEvent>,
+    /// What it said before the chat had it.
+    held: VecDeque<DriverEvent>,
+    /// What its start has to say in the chat.
+    notes: Vec<String>,
+    opts: openremote_harness::SpawnOptions,
+    grant: Option<openremote_gateway::server::Grant>,
+}
+
 /// The resolved CLI behind a backend - every variant holds one, and the
 /// sign-in relay drives it with the same resolution the sessions do. A
 /// plugin's harness has no CLI the daemon resolved; it signs in through its
@@ -330,6 +352,8 @@ pub struct Supervisor {
     /// meanwhile. A stop cannot reach such a chat's process; it leaves this
     /// mark, and the start stops the App as soon as it is up.
     starting: StdMutex<HashMap<SessionId, bool>>,
+    /// Apps that are up before the first message (early.rs).
+    early: early::EarlyStarts,
     /// The daemon's own machine - sessions run here, plugins ride from here.
     this_machine: MachineId,
     /// Each harness's command list per workspace, as the composer's /
@@ -374,6 +398,13 @@ pub struct Supervisor {
     /// snapshots and reverts so background post-turn captures never race with
     /// the next turn or a revert on the same repo.
     repo_snapshot_locks: StdMutex<HashMap<std::path::PathBuf, Arc<AsyncMutex<()>>>>,
+    /// The shadow indexes kept between those snapshots, one per repository.
+    snapshot_indexes: std::path::PathBuf,
+    /// The last turn each chat's agent has said or done something in: a
+    /// pre-turn snapshot that ends after that may hold the turn's own edits.
+    acted: StdMutex<HashMap<SessionId, u64>>,
+    /// Pre-turn snapshots still being read, for a stop to end.
+    pre_turn_reads: StdMutex<HashMap<SessionId, Vec<tokio::task::AbortHandle>>>,
     /// Shared idle-sleep / resident-process lifecycle tracker attached by `App`.
     lifecycle: std::sync::OnceLock<Arc<StdMutex<crate::lifecycle::LifecycleTracker>>>,
     /// Monotonic workspace revision bumped on structural state changes so the
@@ -654,6 +685,7 @@ impl Supervisor {
             stderr_ring: StdMutex::new(HashMap::new()),
             steer_next: StdMutex::new(HashMap::new()),
             starting: StdMutex::new(HashMap::new()),
+            early: early::EarlyStarts::default(),
             this_machine,
             command_cache: Arc::new(StdMutex::new(HashMap::new())),
             commands_rev: Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -674,6 +706,9 @@ impl Supervisor {
             team: team::Team::open(&data_dir),
             receipts: StdMutex::new(receipts),
             repo_snapshot_locks: StdMutex::new(HashMap::new()),
+            snapshot_indexes: data_dir.join("snapshot-index"),
+            acted: StdMutex::default(),
+            pre_turn_reads: StdMutex::default(),
             lifecycle: std::sync::OnceLock::new(),
             workspace_rev: std::sync::atomic::AtomicU64::new(1),
             workspace_events: broadcast::channel(256).0,
@@ -698,6 +733,16 @@ impl Supervisor {
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
+                let kept = supervisor.snapshot_indexes.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let days = crate::snapshots::DEFAULT_MAX_AGE_DAYS;
+                    crate::snapshots::prune_indexes(
+                        &kept,
+                        &std::env::temp_dir(),
+                        Duration::from_secs(days * 24 * 60 * 60),
+                    );
+                })
+                .await;
                 let roots: Vec<std::path::PathBuf> = {
                     let mut seen = HashSet::new();
                     let mut out = Vec::new();
@@ -2776,6 +2821,31 @@ impl Supervisor {
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
     ) -> Result<Session, SupervisorError> {
+        let plain = parent.is_none()
+            && title.is_none()
+            && bot_id.is_none()
+            && participant_bot_ids.is_empty()
+            && brief_mode.is_none();
+        if plain {
+            let wanted = Wanted {
+                harness: harness.to_string(),
+                workspace: workspace.clone(),
+                model: model.clone(),
+                effort: effort.clone(),
+                permission_mode: permission_mode.clone(),
+                fast,
+                executor,
+                endpoint_id: endpoint_id.clone(),
+                app_account_id: app_account_id.clone(),
+            };
+            if let Some((session, up)) = self.take_early(&wanted).await {
+                let id = session.id;
+                let mark = StartMark::new(self, id);
+                self.emit_all(&id, vec![EventPayload::SessionCreated { session }])?;
+                self.hand_over(&id, mark, Ok(up), None).await?;
+                return self.session(&id);
+            }
+        }
         if executor.is_some()
             && app_account_id
                 .as_deref()
@@ -2887,6 +2957,65 @@ impl Supervisor {
         brief_mode: Option<String>,
         plan: Option<crate::app_accounts::PlanLease>,
     ) -> Result<NewChat, SupervisorError> {
+        let Draft {
+            session,
+            backend,
+            binding,
+            account,
+        } = self.draft_new_chat(
+            SessionId::new(),
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            executor,
+            endpoint_id,
+            app_account_id,
+            parent,
+            title,
+            bot_id,
+            participant_bot_ids,
+            brief_mode,
+            plan.is_some(),
+        )?;
+        let id = session.id;
+        // Marked before it is recorded: a stop that finds the chat in the
+        // list has somewhere to leave its word.
+        let mark = StartMark::new(self, id);
+        self.emit_all(&id, vec![EventPayload::SessionCreated { session }])?;
+        Ok(NewChat {
+            id,
+            backend,
+            binding,
+            account,
+            plan,
+            mark,
+        })
+    }
+
+    /// The new chat as it would be recorded now, and what its start needs.
+    #[allow(clippy::too_many_arguments)]
+    fn draft_new_chat(
+        &self,
+        id: SessionId,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+        participant_bot_ids: Vec<String>,
+        brief_mode: Option<String>,
+        on_plan: bool,
+    ) -> Result<Draft, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
         // unpicked, never a model named "".
@@ -2902,12 +3031,12 @@ impl Supervisor {
             .as_deref()
             .filter(|id| *id != openremote_core::APP_SOURCE);
         let account = self.account_launch(harness, app_account_id.as_deref(), connection_id)?;
-        let permission_mode = if plan.is_some() {
+        let permission_mode = if on_plan {
             Some("plan".into())
         } else {
             permission_mode
         };
-        let fast = fast && plan.is_none();
+        let fast = fast && !on_plan;
         let Some(backend) = self.backend(harness) else {
             return Err(SupervisorError::Harness(format!(
                 "harness '{harness}' is not available"
@@ -2946,7 +3075,6 @@ impl Supervisor {
             }
             (None, user_effort) => (None, user_effort),
         };
-        let id = SessionId::new();
         let binding = connection
             .as_ref()
             .map(|connection| self.bind(&id, harness, connection, model.as_deref()))
@@ -2982,17 +3110,11 @@ impl Supervisor {
             pinned: false,
             parent,
         };
-        // Marked before it is recorded: a stop that finds the chat in the
-        // list has somewhere to leave its word.
-        let mark = StartMark::new(self, id);
-        self.emit_all(&id, vec![EventPayload::SessionCreated { session }])?;
-        Ok(NewChat {
-            id,
+        Ok(Draft {
+            session,
             backend,
             binding,
             account,
-            plan,
-            mark,
         })
     }
 
@@ -3011,47 +3133,105 @@ impl Supervisor {
             mark,
         } = new;
         let current = self.session(&id)?;
-        let harness = current.harness.as_str();
-        let notes = self.rerun_plugin_commands(harness).await;
-        if !notes.is_empty() {
-            self.emit_all(
-                &id,
-                notes
-                    .into_iter()
-                    .map(|text| EventPayload::NoteAdded { text })
-                    .collect(),
-            )?;
-        }
+        let up = self.bring_up(&current, backend, binding, account, plan.as_ref());
+        let up = up.await;
+        self.hand_over(&id, mark, up, plan.as_ref()).await?;
+        self.session(&id)
+    }
 
-        let (endpoint, grant) = binding.map_or((None, None), |b| (Some(b.endpoint), b.grant));
-        let depth = current.parent.as_ref().map_or(0, |p| p.depth);
-        let opts = openremote_harness::SpawnOptions {
-            cwd: current.workspace.clone().unwrap_or_else(Self::home_dir),
-            model: current.model.clone(),
+    fn start_options(
+        &self,
+        session: &Session,
+        endpoint: Option<openremote_harness::EndpointBinding>,
+        account: Option<openremote_harness::AccountLaunch>,
+        plan: Option<&crate::app_accounts::PlanLease>,
+    ) -> openremote_harness::SpawnOptions {
+        let (id, harness) = (&session.id, session.harness.as_str());
+        let depth = session.parent.as_ref().map_or(0, |p| p.depth);
+        openremote_harness::SpawnOptions {
+            cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
+            model: session.model.clone(),
             endpoint,
-            effort: current.effort.clone(),
-            permission_mode: current.permission_mode.clone(),
+            effort: session.effort.clone(),
+            permission_mode: session.permission_mode.clone(),
             resume: None,
             include_deltas: true,
-            fast: current.fast,
-            mcp_servers: self.mcp_servers_for(&id, &current.harness, current.workspace.as_deref()),
-            plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
-            allowed_tools: self.allowed_tools(&id, &current.harness),
-            state_dir: Some(self.harness_state_dir(&current.harness)),
+            fast: session.fast,
+            mcp_servers: self.mcp_servers_for(id, harness, session.workspace.as_deref()),
+            plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
+            allowed_tools: self.allowed_tools(id, harness),
+            state_dir: Some(self.harness_state_dir(harness)),
             account,
-            codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
-            extra_env: self.session_env_for(&id, depth),
-            tool_hook: self.tool_hook_for(&id, &current.harness, plan.is_some()),
+            codex_plan_token: plan.map(|lease| lease.token.clone()),
+            extra_env: self.session_env_for(id, depth),
+            tool_hook: self.tool_hook_for(id, harness, plan.is_some()),
+        }
+    }
+
+    /// Bring up the App of a new chat, which the chat takes with `hand_over`.
+    async fn bring_up(
+        &self,
+        session: &Session,
+        backend: Backend,
+        binding: Option<crate::models::binding::Bound>,
+        account: Option<openremote_harness::AccountLaunch>,
+        plan: Option<&crate::app_accounts::PlanLease>,
+    ) -> Result<Up, (Vec<String>, SupervisorError)> {
+        let harness = session.harness.as_str();
+        // Neither needs the other, and both can take a while.
+        let (notes, confirmed) = tokio::join!(
+            self.rerun_plugin_commands(harness),
+            self.confirm_account(harness, session.app_account_id.as_deref()),
+        );
+        if let Err(lost) = confirmed {
+            return Err((notes, lost));
+        }
+        let (endpoint, grant) = binding.map_or((None, None), |b| (Some(b.endpoint), b.grant));
+        let opts = self.start_options(session, endpoint, account, plan);
+        match backend.spawn(opts.clone()).await {
+            Ok((driver, rx)) => Ok(Up {
+                driver,
+                rx,
+                held: VecDeque::new(),
+                notes,
+                opts,
+                grant,
+            }),
+            Err(e) => Err((notes, e.into())),
+        }
+    }
+
+    /// Give a recorded chat the App brought up for it.
+    async fn hand_over(
+        self: &Arc<Self>,
+        id: &SessionId,
+        mark: StartMark,
+        up: Result<Up, (Vec<String>, SupervisorError)>,
+        plan: Option<&crate::app_accounts::PlanLease>,
+    ) -> Result<(), SupervisorError> {
+        let id = *id;
+        let notes = match &up {
+            Ok(up) => &up.notes,
+            Err((notes, _)) => notes,
         };
-        let tool_hook = opts.tool_hook.is_some();
-        let started = opts.account.clone();
-        let account = current.app_account_id.as_deref();
-        let spawned = match self.confirm_account(harness, account).await {
-            Ok(()) => backend.spawn(opts).await.map_err(SupervisorError::from),
-            Err(lost) => Err(lost),
-        };
-        match spawned {
-            Ok((mut driver, rx)) => {
+        if !notes.is_empty() {
+            let notes = notes.iter().cloned();
+            self.emit_all(
+                &id,
+                notes.map(|text| EventPayload::NoteAdded { text }).collect(),
+            )?;
+        }
+        let current = self.session(&id)?;
+        match up {
+            Ok(up) => {
+                let Up {
+                    mut driver,
+                    rx,
+                    held,
+                    opts,
+                    grant,
+                    ..
+                } = up;
                 let mut sessions = self.sessions.lock().await;
                 // Under the map's lock: a stop that finds no entry and then
                 // no mark knows the entry is in place.
@@ -3065,22 +3245,22 @@ impl Supervisor {
                     let entry = SessionEntry::new(driver, current.permission_mode.clone());
                     let generation = {
                         let mut process = lock_recovering(&entry.process);
-                        process.plan_generation = plan.as_ref().map(|lease| lease.generation);
-                        process.tool_hook = tool_hook;
+                        process.plan_generation = plan.map(|lease| lease.generation);
+                        process.tool_hook = opts.tool_hook.is_some();
                         process.grant = grant;
                         process.generation
                     };
                     sessions.insert(id, entry);
                     drop(sessions);
-                    self.spawn_pump(id, generation, rx);
+                    self.spawn_pump_after(id, generation, held, rx);
                     // What was queued while it started.
                     self.drain_soon(&id);
                     // The account can have gone, or have another key, before
                     // the chat was in the list. It says so itself, stopped.
-                    let _ = self.leave_lost_account(&id, started.as_ref()).await;
+                    let _ = self.leave_lost_account(&id, opts.account.as_ref()).await;
                 }
             }
-            Err(e) => {
+            Err((_, e)) => {
                 let stopped = mark.finish();
                 let reason = e.to_string();
                 // Lazy eviction: a spawn that failed
@@ -3088,7 +3268,7 @@ impl Supervisor {
                 // uninstalled since the probe - stop offering it until a
                 // re-probe instead of failing every create with a raw OS
                 // error while the console keeps listing it.
-                self.evict_harness_if_gone(harness);
+                self.evict_harness_if_gone(&current.harness);
                 // A chat stopped while it started stays stopped.
                 if !stopped {
                     let mut payloads = vec![EventPayload::SessionStatusChanged {
@@ -3100,7 +3280,7 @@ impl Supervisor {
                 }
             }
         }
-        self.session(&id)
+        Ok(())
     }
 
     /// Send a prompt: turn + user message events, then the envelope.
@@ -3366,8 +3546,9 @@ impl Supervisor {
                 reason: None,
             });
         }
-        self.capture_post_turn_for_payloads(id, &payloads).await;
+        let ended = self.current_turn(id);
         self.emit_all(id, payloads)?;
+        self.spawn_post_turn_snapshot(*id, ended);
         drop(order);
         self.drain_queue(id).await
     }
@@ -3514,10 +3695,9 @@ impl Supervisor {
             ]
         };
         self.emit_all(id, payloads)?;
-        // The user sees the message before Git reads the project, and the App
-        // gets it after.
+        // Git reads the project beside the message, never ahead of it.
         if let Some(seq) = turn_start_seq {
-            self.capture_pre_turn_snapshot(id, turn, seq).await;
+            self.spawn_pre_turn_snapshot(id, turn, seq);
         }
         // Native steering sends straight into the current run. Keep the
         // user's follow-ups together until that run answers or is stopped.
@@ -3553,6 +3733,8 @@ impl Supervisor {
     /// The next turn's number, and where in the chat's log it starts.
     fn begin_prompt_turn(&self, id: &SessionId) -> Result<(u64, u64), SupervisorError> {
         self.ledger.set_stopped(id, false);
+        // A rewound chat counts its turns from an earlier number again.
+        lock_recovering(&self.acted).remove(id);
         let turn_start_seq = self.with_store(|s| s.next_seq(id));
         let turn = self.with_store(|s| s.bump_turn(id))?;
         Ok((turn, turn_start_seq))
@@ -3646,8 +3828,8 @@ impl Supervisor {
             status: self.resting_status(id),
             reason: None,
         });
-        self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
+        self.spawn_post_turn_snapshot(*id, ended);
         Ok(Some(ended))
     }
 
@@ -4341,6 +4523,7 @@ impl Supervisor {
             // call) - its events are the record, ours would duplicate.
             return false;
         }
+        self.end_pre_turn_reads(id);
         let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
         if let Ok(session) = self.session(id) {
             if session.status.is_alive() {
@@ -4586,6 +4769,7 @@ impl Supervisor {
     pub async fn shutdown_all(self: &Arc<Self>) {
         self.leaving.store(true, AtomicOrdering::SeqCst);
         self.stop_app_checks().await;
+        self.end_early_start().await;
         let ids: Vec<SessionId> = self.sessions.lock().await.keys().copied().collect();
         let mut chats = tokio::task::JoinSet::new();
         for id in ids {
@@ -4634,6 +4818,14 @@ impl Supervisor {
     /// (claude `--resume=<id>`, codex `thread/resume`, pi `--session`, …).
     pub async fn resume(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        // The user's writing started it already (early.rs): this goes on
+        // with that App once it is up.
+        let woken = self.woken(id).await;
+        self.keeps_awake(id);
+        if woken {
+            self.ledger.set_stopped(id, false);
+            return self.session(id);
+        }
         if self.session(id)?.next_app.is_some() {
             self.settle_next_app(id).await?;
             // The move may have started the App already.
@@ -4697,11 +4889,16 @@ impl Supervisor {
                 )
             })?),
         };
-        let notes = self.rerun_plugin_commands(&session.harness).await;
-        let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
-        self.app_needed(&session.harness).await?;
-        self.confirm_account(&session.harness, session.app_account_id.as_deref())
-            .await?;
+        // The plugins and the account need nothing from each other.
+        let account = session.app_account_id.as_deref();
+        let ready = async {
+            let plan = self.plan_lease(account).await?;
+            self.app_needed(&session.harness).await?;
+            self.confirm_account(&session.harness, account).await?;
+            Ok::<_, SupervisorError>(plan)
+        };
+        let (notes, plan) = tokio::join!(self.rerun_plugin_commands(&session.harness), ready);
+        let plan = plan?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let started = opts.account.clone();
@@ -5861,8 +6058,7 @@ impl Supervisor {
                 EventPayload::TurnStarted { turn },
             ],
         )?;
-        self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
-            .await;
+        self.spawn_pre_turn_snapshot(id, turn, turn_start_seq);
         // This turn adds no message of its own; the hooks are told the
         // words it carries on with.
         if self.turn_hooks.get().is_some() {
@@ -5891,12 +6087,26 @@ impl Supervisor {
         self: &Arc<Self>,
         id: SessionId,
         generation: Uuid,
+        rx: mpsc::Receiver<DriverEvent>,
+    ) {
+        self.spawn_pump_after(id, generation, VecDeque::new(), rx);
+    }
+
+    /// `spawn_pump`, for an App that has said `held` already.
+    fn spawn_pump_after(
+        self: &Arc<Self>,
+        id: SessionId,
+        generation: Uuid,
+        mut held: VecDeque<DriverEvent>,
         mut rx: mpsc::Receiver<DriverEvent>,
     ) {
         let supervisor = Arc::clone(self);
         tokio::spawn(async move {
             let mut saw_close = false;
-            while let Some(event) = rx.recv().await {
+            while let Some(event) = match held.pop_front() {
+                Some(event) => Some(event),
+                None => rx.recv().await,
+            } {
                 let (order, stopping) = {
                     let sessions = supervisor.sessions.lock().await;
                     match sessions.get(&id) {
@@ -5970,6 +6180,19 @@ impl Supervisor {
         id: &SessionId,
         event: DriverEvent,
     ) -> Result<(), SupervisorError> {
+        if matches!(
+            &event,
+            DriverEvent::OfSubagent(_)
+                | DriverEvent::ToolStarted { .. }
+                | DriverEvent::ToolResult { .. }
+                | DriverEvent::ApprovalRequested { .. }
+                | DriverEvent::WentOn
+                | DriverEvent::TurnCompleted { .. }
+        ) || event.is_words()
+        {
+            let turn = self.current_turn(id);
+            lock_recovering(&self.acted).insert(*id, turn);
+        }
         // A subagent's words show in the chat like its own agent's, and say
         // nothing about what that agent has read.
         let event = match event {
@@ -6341,6 +6564,7 @@ impl Supervisor {
         // RMA is closing and takes the App with it. As after a crash, only a
         // chat it cut off in its work has failed.
         let stopping = stopping || (self.is_leaving() && !self.turn_running(id).unwrap_or(false));
+        self.end_pre_turn_reads(id);
         let mut payloads: Vec<EventPayload> = if stopping {
             self.open_turn_boundary_with(id, TurnOutcome::Interrupted)
         } else {
@@ -6507,10 +6731,52 @@ impl Supervisor {
         )
     }
 
+    /// Whether the chat's agent has said or done nothing in `turn` yet, and
+    /// the turn is still open: the project is as the message found it.
+    fn turn_untouched(&self, id: &SessionId, turn: u64) -> bool {
+        let acted = lock_recovering(&self.acted).get(id).copied();
+        acted.is_none_or(|acted| acted < turn)
+            && self.current_turn(id) == turn
+            && self.turn_running(id).unwrap_or(false)
+    }
+
+    /// Read the project as a turn found it, beside the message that opened
+    /// the turn: a large project takes Git longer than the user waits.
+    fn spawn_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        let chat = *id;
+        let task = tokio::spawn(async move {
+            supervisor
+                .capture_pre_turn_snapshot(&chat, turn, turn_start_seq)
+                .await;
+        });
+        let mut reads = lock_recovering(&self.pre_turn_reads);
+        let reads = reads.entry(*id).or_default();
+        reads.retain(|read| !read.is_finished());
+        reads.push(task.abort_handle());
+    }
+
+    /// A chat being stopped lets go of its folder, which may be deleted next.
+    fn end_pre_turn_reads(&self, id: &SessionId) {
+        for read in lock_recovering(&self.pre_turn_reads)
+            .remove(id)
+            .unwrap_or_default()
+        {
+            read.abort();
+        }
+    }
+
     /// Best-effort pre-turn shadow tree capture for chats bound to an explicit
     /// git workspace. Project-less chats (home directory) are skipped so we
     /// never snapshot an entire user profile. Non-git workspaces short-circuit
     /// without spawning `git`. Failures are logged and never fail the turn.
+    ///
+    /// The agent is at work meanwhile, so the snapshot counts only when it
+    /// ended before the agent said or did anything: a later one could hold
+    /// the turn's own edits, and reverting to it would keep them. It is read
+    /// to its end all the same, since the index it leaves makes the next quick.
     async fn capture_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
         let workspace =
             self.with_store(|s| s.session(id).ok().and_then(|sess| sess.workspace.clone()));
@@ -6521,15 +6787,26 @@ impl Supervisor {
             return;
         };
         let repo_lock = self.repo_snapshot_lock(&place.root);
-        let chat_key = id.to_string();
         let turn_key = format!("{turn}-pre");
-        // The wait for other chats' snapshots of this project counts too: the
-        // message waits for all of it.
         let capture = async {
             let _repo_guard = repo_lock.lock().await;
-            crate::snapshots::capture_snapshot(&workspace, &chat_key, &turn_key).await
+            let Some(root) = crate::snapshots::resolve_repo_root(&workspace).await? else {
+                return Ok(None);
+            };
+            let index = crate::snapshots::kept_index(&self.snapshot_indexes, &root);
+            if index.exists() && !self.turn_untouched(id, turn) {
+                return Ok(None);
+            }
+            let tree = crate::snapshots::capture_working_tree(&root, Some(&index)).await?;
+            if !self.turn_untouched(id, turn) {
+                return Ok(None);
+            }
+            crate::snapshots::pin_snapshot(&root, tree, &id.to_string(), &turn_key)
+                .await
+                .map(Some)
         };
-        match tokio::time::timeout(crate::snapshots::CAPTURE_TIMEOUT, capture).await {
+        let limit = crate::snapshots::BACKGROUND_CAPTURE_TIMEOUT;
+        match tokio::time::timeout(limit, capture).await {
             Ok(Ok(Some(captured))) => {
                 let record = openremote_core::model::TurnSnapshot {
                     session_id: *id,
@@ -6547,6 +6824,10 @@ impl Supervisor {
                     eprintln!(
                         "session {id}: failed to save pre-turn snapshot for turn {turn}: {err}"
                     );
+                }
+                // The turn ended while the tree was being pinned.
+                if !self.turn_running(id).unwrap_or(false) || self.current_turn(id) != turn {
+                    self.spawn_post_turn_snapshot(*id, turn);
                 }
             }
             Ok(Ok(None)) => {}
@@ -6575,13 +6856,16 @@ impl Supervisor {
             return;
         }
         tokio::spawn(async move {
-            supervisor.capture_post_turn_snapshot(&id, turn).await;
+            let limit = crate::snapshots::BACKGROUND_CAPTURE_TIMEOUT;
+            supervisor
+                .capture_post_turn_snapshot(&id, turn, limit)
+                .await;
         });
     }
 
     /// Best-effort post-turn shadow tree capture when a pre-turn snapshot was
     /// recorded for `(id, turn)` and has not been finalized yet.
-    async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64) {
+    async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64, limit: Duration) {
         let repo_root = self.with_store(|s| {
             s.turn_snapshot(id, turn)
                 .ok()
@@ -6592,15 +6876,30 @@ impl Supervisor {
             return;
         };
         let repo_lock = self.repo_snapshot_lock(&repo_root);
-        let _repo_guard = repo_lock.lock().await;
         let chat_key = id.to_string();
         let turn_key = format!("{turn}-post");
-        match tokio::time::timeout(
-            crate::snapshots::CAPTURE_TIMEOUT,
-            crate::snapshots::capture_snapshot_in_repo(&repo_root, &chat_key, &turn_key),
-        )
-        .await
-        {
+        let index = crate::snapshots::kept_index(&self.snapshot_indexes, &repo_root);
+        // The wait for other snapshots of this project counts too.
+        let capture = async {
+            let _repo_guard = repo_lock.lock().await;
+            crate::snapshots::capture_snapshot_in_repo(
+                &repo_root,
+                Some(&index),
+                &chat_key,
+                &turn_key,
+            )
+            .await
+        };
+        match tokio::time::timeout(limit, capture).await {
+            // The next message did not wait for this: what its turn has
+            // already changed is not this turn's.
+            Ok(Ok(_))
+                if lock_recovering(&self.acted)
+                    .get(id)
+                    .is_some_and(|acted| *acted > turn) =>
+            {
+                eprintln!("session {id}: post-turn snapshot came too late for turn {turn}");
+            }
             Ok(Ok(captured)) => {
                 if let Err(err) = self.with_store(|s| {
                     s.record_post_turn_snapshot(
@@ -6628,7 +6927,8 @@ impl Supervisor {
     async fn capture_post_turn_for_payloads(&self, id: &SessionId, payloads: &[EventPayload]) {
         for payload in payloads {
             if let EventPayload::TurnCompleted { turn, .. } = payload {
-                self.capture_post_turn_snapshot(id, *turn).await;
+                let limit = crate::snapshots::CAPTURE_TIMEOUT;
+                self.capture_post_turn_snapshot(id, *turn, limit).await;
             }
         }
     }
@@ -6741,6 +7041,10 @@ impl Supervisor {
         }
         let outcome = match crate::snapshots::restore_snapshot(
             &snapshot.repo_root,
+            Some(&crate::snapshots::kept_index(
+                &self.snapshot_indexes,
+                &snapshot.repo_root,
+            )),
             &snapshot.pre_turn_tree_sha,
             snapshot.post_turn_tree_sha.as_deref(),
             force,
