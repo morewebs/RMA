@@ -517,7 +517,6 @@ const ROUTED = [
   { name: 'issues', match: `(x.textContent || '').trim() === 'Issues'`, hash: '#issues' },
   { name: 'plugins', match: `(x.textContent || '').trim() === 'Plugins'`, hash: '#plugins' },
   { name: 'automations', match: `(x.textContent || '').trim() === 'Automations'`, hash: '#automations' },
-  { name: 'account', match: `(x.getAttribute('aria-label') || '').trim() === 'Account'`, hash: '#account' },
 ]
 for (const view of ROUTED) {
   if (!(await clickSidebar(view.match))) {
@@ -538,8 +537,13 @@ for (const view of ROUTED) {
   )
 }
 
+// Account is a page of Settings, which opens over the app, and leads to Teams.
+const accountOpened = (await clickSidebar(`(x.getAttribute('aria-label') || '').trim() === 'Account'`)) &&
+  (await waitFor(`!!document.querySelector('.vp-window [data-stg="cloud"]:not([hidden])')`, { timeout: 5000 }))
+const accountState = await paneState('.vp-body')
+record('view "account" draws with no boundary panel', accountOpened && drewOk(accountState), accountState?.heading || 'the Account page did not open')
 const teamsOpened = await evaluate(`(() => {
-  const button = [...document.querySelectorAll('.account-content button')].find((item) => item.textContent.trim() === 'Open Teams')
+  const button = [...document.querySelectorAll('.vp-window [data-stg="cloud"] button')].find((item) => item.textContent.trim() === 'Open Teams')
   if (!button) return false
   button.click()
   return true

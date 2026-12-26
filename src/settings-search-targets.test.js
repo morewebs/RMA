@@ -30,7 +30,7 @@ const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8
 // The files that can carry a marking attribute: a key produced for one of these
 // views has to be marked somewhere among them.
 const PAGES = readdirSync(new URL('./settings-pages/', import.meta.url)).map((name) => `settings-pages/${name}`)
-const VIEWS = [...PAGES, 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx', 'HarnessManagerModal.jsx', 'models/ModelsManager.jsx']
+const VIEWS = [...PAGES, 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx', 'IntegrationModeSection.jsx', 'WeekReview.jsx', 'HarnessManagerModal.jsx', 'models/ModelsManager.jsx']
 
 const shape = (key) => key.replace(/\$\{[^}]+\}/g, '*')
 const MARK = /data-stg=(?:"([^"]+)"|\{(?:app \? )?`([^`]+)`(?: : undefined)?\}|'([^']+)')/g
@@ -90,7 +90,7 @@ test('the key the view highlights is the key the search answered with', () => {
 test('contextual sections and plugin links target the settings popup people actually see', () => {
   const app = read('App.jsx')
   const popup = app.slice(app.indexOf("{popup === 'settings' ? ("))
-  assert.match(app, /showPopup = useCallback\(\(name, options\)/)
+  assert.match(app, /showPopup = useCallback\(\(asked, said\) => \{\s*const \{ name, options \} = popupFor\(asked, said\)/)
   assert.match(app, /showPopup\('settings', \{ section: 'plugins', key: settingsKey\(pluginId\) \}\)/)
   assert.match(popup, /<SettingsView[\s\S]*?target=\{settingsTarget\}/)
 })

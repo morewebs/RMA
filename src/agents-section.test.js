@@ -1,4 +1,4 @@
-// Settings > Agents, read from its source like the repo's other wiring checks.
+// Settings > Worker chats, read from its source like the repo's other wiring checks.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

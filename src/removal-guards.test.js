@@ -73,13 +73,12 @@ test('Settings: forgetting the daemon says what is forgotten and puts Cancel fir
 })
 
 test('Settings: signing out puts Cancel first and says what stays', () => {
-  assert.ok(
-    settings.indexOf('setConfirmSignOut(false)}>Cancel</button>') <
-      settings.indexOf('await signOutCloud()'),
-    'Cancel comes before Sign out',
-  )
-  assert.match(settings, /signOutNote\(/)
-  assert.match(source('CloudStateRow.jsx'), /signOutNote\(/)
+  // Settings > Account signs out through the shared row, so there is one confirm.
+  const row = source('CloudStateRow.jsx')
+  assert.match(settings, /<CloudStateRow /)
+  assert.doesNotMatch(settings, /signOutCloud/)
+  assert.match(row, /onClick=\{\(\) => setConfirmSignOut\(false\)\}>\s*Cancel\s*<\/button>\s*<button[^>]*onClick=\{signOut\}[^>]*>\s*Sign out\s*</, 'Cancel comes before Sign out')
+  assert.match(row, /signOutNote\(/)
   assert.match(signOutNote('computer'), /Synced chats stay on this computer/)
   assert.match(signOutNote('phone', true), /Synced chats stay on this phone.*drafts.*deleted/)
   assert.doesNotMatch(signOutNote('phone'), /deleted/)

@@ -31,7 +31,7 @@ test('menus, dialogs and sidebar feedback opt into motion only if both settings 
 })
 
 test('closing a Settings picker does not delay the next interaction', () => {
-  const pages = ['NewChat', 'Browser'].map((name) => read(`./settings-pages/${name}.jsx`))
+  const pages = ['Startup', 'Browser'].map((name) => read(`./settings-pages/${name}.jsx`))
   for (const page of pages) assert.match(page, /useAnchoredPicker\('settings'\)/)
   assert.match(read('./use-anchored-picker.js'), /const close = useCallback\(\(\) => setRequest\(null\), \[\]\)/)
   for (const page of pages) assert.doesNotMatch(page, /pickerLeaving|leaving=\{/)
@@ -43,7 +43,7 @@ test('the compact Settings back shortcut defers to an open anchored picker', () 
   assert.match(settings, /if \(pageBusy\) return/)
   // Every page with a menu, a dialog of its own or a key capture says so.
   for (const [name, busy] of [
-    ['NewChat', /busy: menus\.anyOpen/],
+    ['Startup', /busy: menus\.anyOpen/],
     ['Browser', /busy: menus\.anyOpen/],
     ['Keyboard', /busy: Boolean\(capturing\)/],
     ['Archived', /busy: Boolean\(deleting\)/],

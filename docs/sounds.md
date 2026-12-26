@@ -1,9 +1,10 @@
 # Sound cues
 
 One player for every sound the console makes. The cues are synthesised in
-`src/features/sounds/synth.js`; no recording ships. Settings > Sounds holds the
-master switch, the volume and, for each cue, a switch and a file of the
-person's own.
+`src/features/sounds/synth.js`; no recording ships. Settings > Notifications
+holds the master switch and a switch for each kind it lists, then the volume
+and, under Each sound, a file of the person's own for each cue and the switches
+of the cues that have no kind, such as the island's.
 
 ## Playing a cue
 

@@ -8,8 +8,8 @@ It is not Cloud MCP. [Cloud MCP](../README.md#e2ee-by-default-opt-in-cloud-mcp) 
 
 ## Set it up
 
-1. In RMA on the computer, open **Settings > Machine MCP**. Sign in if it asks.
-2. Turn on **Let assistants work on this computer**. If your account only allows end-to-end encrypted connections, RMA first tells you what changes and asks.
+1. In RMA on the computer, open **Settings > Other assistants**. Sign in if it asks.
+2. Turn on **Let other assistants use this computer**. If your account only allows end-to-end encrypted connections, RMA first tells you what changes and asks.
 3. Copy the link.
 4. Add it to your assistant, sign in to your moreweb account when asked, and allow access.
 
@@ -46,7 +46,7 @@ The start folder is where assistants begin. It is a starting point, not a fence:
 
 ## See, stop and undo
 
-The Machine MCP page shows, while it is open:
+The Other assistants page shows, while it is open:
 
 - **Connected assistants.** Disconnect one, and the commands it started stop. It has to sign in again to come back.
 - **Running commands.** Stop one, or all of them. A server that a finished command left running is listed too.

@@ -89,6 +89,7 @@ test('a section says what the rail needs, in the console voice', () => {
   says(section({ phone: 'yes' }), /`phone` must be true or false/)
   says(section({ web: 1 }), /`web` must be true or false/)
   says(section({ machine: null }), /`machine` must be true or false/)
+  says(section({ last: 'yes' }), /`last` must be true or false/)
   says(section({ group: '' }), /`group` must name a settings group/)
 })
 
@@ -257,7 +258,7 @@ test('a feature may put its tab in a group another feature adds', () => {
 
 test('what joins is normalised and frozen: web defaults on, machine off', () => {
   const built = buildSettingsRegistry([entry('pulse', { terms: { pulse: ['chime'] } })], BUILT_IN)
-  assert.deepEqual(built.sections, [{ id: 'pulse', label: 'Pulse', group: 'preferences', phone: true, web: true, machine: false }])
+  assert.deepEqual(built.sections, [{ id: 'pulse', label: 'Pulse', group: 'preferences', phone: true, web: true, machine: false, last: false }])
   assert.deepEqual(built.blurbs, { pulse: 'What plays when a chat needs you.' })
   assert.deepEqual(built.terms, { pulse: ['chime'] })
   const marked = buildSettingsRegistry([entry('pulse', { rows: [row('pulse-volume', 'pulse', 'Cue volume', 'How loud.', [], 'desktop')] })], BUILT_IN)
@@ -280,6 +281,11 @@ test('ordering: new groups go before the last ones, new tabs after the group\'s 
     [{ id: 'b', group: 'b' }, { id: 'pulse', group: 'preferences' }, { id: 'a', group: 'a' }, { id: 'zed', group: 'chats' }],
   )
   assert.deepEqual(sections.map((s) => s.id), ['new-tasks', 'zed', 'appearance', 'startup', 'pulse', 'a', 'b', 'diagnostics'])
+  // A tab that says so closes its group, after the folders that come later.
+  assert.deepEqual(
+    placeSections([{ id: 'g' }], [{ id: 'own', group: 'g' }], [{ id: 'end', group: 'g', last: true }, { id: 'later', group: 'g' }]).map((s) => s.id),
+    ['own', 'later', 'end'],
+  )
 })
 
 test('features join in folder order, and tabs keep the order a feature lists them in', () => {

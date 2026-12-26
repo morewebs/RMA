@@ -12,9 +12,17 @@ test('both consoles unlock audio on the first gesture', () => {
   }
 })
 
-test('Settings has a Sounds tab with a master switch', () => {
+test('Settings > Notifications holds the master switch and a switch for each thing it lists', () => {
   assert.equal(FEATURE_SETTINGS.owners.get('sounds'), 'sounds')
-  assert.match(read('./Settings.jsx'), /onChange=\{async[\s\S]{0,80}toggleSounds\(\)/)
+  assert.match(read('./Switches.jsx'), /onChange=\{async[\s\S]{0,80}toggleSounds\(\)/)
+  const grid = read('../notify/Settings.jsx')
+  assert.match(grid, /<SoundsSwitch onKept=\{kept\} \/>/)
+  assert.match(grid, /kind\.cue && <CueSwitch cue=\{kind\.cue\}/)
+  // The list of sounds switches only the ones the grid does not, so none has two.
+  const page = read('./Settings.jsx')
+  assert.doesNotMatch(page, /toggleSounds|SoundsSwitch/)
+  assert.match(page, /const inGrid = new Set\(KINDS\.filter\(\(kind\) => kind\.listed\)\.map\(\(kind\) => kind\.cue\)\)/)
+  assert.match(page, /\{!inGrid\.has\(cue\.name\) && <CueSwitch cue=\{cue\.name\}/)
 })
 
 test('every sound in Settings can be replaced, and put back', () => {

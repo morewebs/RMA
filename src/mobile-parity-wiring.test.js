@@ -11,9 +11,10 @@ test('App.jsx unlocks Cloud workspace views, App accounts, PhoneLayoutContext, a
   const app = read('./App.jsx')
   // No view belongs to one mode: opening Machines never moves the person to Cloud.
   assert.doesNotMatch(app, /OTHER_MODE|keepMode\(needs\)/)
-  assert.match(app, /<AccountView onOpenMachines=\{\(\) => goView\('machines'\)\}/)
+  // Account is a page of Settings, with its ways on to Teams, Machines and Apps.
+  assert.match(app, /view === 'settings' \|\| view === 'account' \? \(\s*wrapMobileSettings\(\s*<SettingsView[\s\S]{0,200}?onOpenTeams=\{\(\) => openInFocus\('teams'\)\}\s*onOpenMachines=\{\(\) => goView\('machines'\)\}/)
   assert.match(app, /<PhoneLayoutContext\.Provider value=\{isMobile \|\| narrow\}>/)
-  assert.match(app, /<AccountView[^\n]*onOpenAppAccounts=\{\(\) => setAccountManager\(true\)\}/)
+  assert.match(read('./settings-pages/Account.jsx'), /onClick=\{\(\) => open\('harnesses'\)\}>Open Apps</)
   assert.match(app, /<MobileMachineScope[\s\S]*?<PluginsView \/>/)
   assert.match(app, /<MobileMachineScope[\s\S]*?<AutomationsView/)
   assert.match(app, /<MobileMachineScope[\s\S]*?<SkillsView/)

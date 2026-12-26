@@ -70,14 +70,14 @@ test("Settings and both searches pick up a feature's groups, tabs and rows", () 
   assert.deepEqual(s.viewProblems, [])
   assert.deepEqual(s.views, ['sample-group'])
   // The new group sits before Browser, with its own words and no glyph.
-  assert.deepEqual(s.groups, ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'chats', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'sample-group', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
+  assert.deepEqual(s.groups, ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'sample-group', 'browser', 'machine-mcp', 'support'])
   assert.deepEqual(s.group, { id: 'sample-group', label: 'Sample group', detail: 'A group a feature adds' })
   assert.deepEqual(s.icons, { 'sample-group': 'Bell' })
   // A tab in an existing group follows that group's own tabs.
   assert.deepEqual(s.desktop.find(([id]) => id === 'preferences')[1], ['appearance', 'sample'])
   assert.deepEqual(s.desktop.find(([id]) => id === 'sample-group')[1], ['sample-group', 'sample-group-more'])
   assert.deepEqual(s.sections, s.desktop.flatMap(([, ids]) => ids), 'SECTIONS is in rail order')
-  assert.deepEqual(s.sample, { id: 'sample', label: 'Sample cues', group: 'preferences', phone: true, web: true, machine: true })
+  assert.deepEqual(s.sample, { id: 'sample', label: 'Sample cues', group: 'preferences', phone: true, web: true, machine: true, last: false })
   // A phone drops the phone:false tabs, the web console the web:false one.
   assert.ok(s.phone.includes('sample') && !s.phone.includes('sample-group') && !s.phone.includes('sample-group-more'))
   assert.ok(s.web.includes('sample') && s.web.includes('sample-group-more') && !s.web.includes('sample-group'))
@@ -145,10 +145,11 @@ test('SettingsView draws each feature tab in the shared wrapper', () => {
   ].join('\n')
   assert.match(view, /import \{ FeatureSettingsSection \} from '\.\/features\/settings-sections\.jsx'/)
   assert.match(read('src/settings-icons.js'), /const CATEGORY_ICONS = \{[^}]*\.\.\.FEATURE_CATEGORY_ICONS,\s*\}/)
-  const block = view.slice(view.indexOf('FEATURE_SETTINGS.sections.filter((s) => sectionIds.has(s.id)).map((s) => ('))
+  const block = view.slice(view.indexOf('sections.filter((s) => FEATURE_SETTINGS.owners.has(s.id)).map((s) => ('))
   assert.ok(block.length < view.length, 'the feature tabs are mapped, and only the ones this console shows')
+  assert.match(view, /const sections = useMemo\(\(\) => categories\.flatMap\(\(category\) => category\.sections\), \[categories\]\)/)
   const feature = block.slice(0, block.indexOf('</Page>'))
-  assert.match(feature, /<Page key=\{s\.id\} id=\{s\.id\} title=\{s\.label\} lead=\{FEATURE_SETTINGS\.blurbs\[s\.id\]\} machine=\{s\.machine\}>/)
+  assert.match(feature, /<Page key=\{s\.id\} id=\{s\.id\} title=\{s\.label\} lead=\{FEATURE_SETTINGS\.blurbs\[s\.id\]\}>/)
   assert.match(feature, /<FeatureSettingsSection id=\{s\.id\} label=\{s\.label\} web=\{web\} \/>/)
   const wrapper = read('src/settings-pages/Page.jsx')
   assert.match(wrapper, /className="stg-section"/)
@@ -157,7 +158,10 @@ test('SettingsView draws each feature tab in the shared wrapper', () => {
   assert.match(wrapper, /data-stg=\{id\}/)
   assert.match(wrapper, /hidden=\{hidden \|\| off\(id\)\}/)
   assert.match(wrapper, /<h2 className="stg-title" id=\{`stg-title-\$\{id\}`\}>\{title\}<\/h2>/)
-  assert.match(wrapper, /\{machine && machineControl\}/)
+  // A page with two parts a Machine keeps draws its picker once.
+  assert.match(wrapper, /\{machineSection === id && machineControl\}/)
+  assert.match(view, /const machineSection = sections\.find\(\(section\) => section\.group === page && section\.machine\)\?\.id/)
+  assert.doesNotMatch(pages, /<Page\b[^>]*\smachine[\s=>]/)
   // The console's own pages are drawn in the same wrapper.
   for (const { id, label } of OWN_SETTINGS.sections) {
     assert.match(pages, new RegExp(`<Page\\s+id="${id}"\\s+title="${label}"`), `${id} has a page`)

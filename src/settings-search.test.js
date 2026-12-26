@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { popupFor } from './popups.js'
 import {
   SECTIONS,
   SETTING_GROUPS,
   SETTINGS_ENTRIES,
+  VIEW_ROWS,
   dynamicEntries,
   hostOf,
   resultToOpen,
@@ -18,8 +20,10 @@ test('section ids are unique and every entry points at one', () => {
   const ids = new Set(SECTIONS.map((s) => s.id))
   assert.equal(ids.size, SECTIONS.length)
   for (const entry of SETTINGS_ENTRIES) {
-    assert.ok(ids.has(entry.section), `${entry.key} points at ${entry.section}`)
+    assert.ok(ids.has(entry.section) || entry.view, `${entry.key} points at ${entry.section}`)
   }
+  assert.deepEqual(SETTINGS_ENTRIES.filter((entry) => entry.view), VIEW_ROWS)
+  assert.ok(VIEW_ROWS.every((entry) => entry.view === 'metrics' && !ids.has(entry.section)))
   const keys = new Set(SETTINGS_ENTRIES.map((e) => e.key))
   assert.equal(keys.size, SETTINGS_ENTRIES.length, 'entry keys are unique')
 })
@@ -39,6 +43,34 @@ test('a link to the old New chat defaults page lands on the setting', () => {
   assert.equal(settingTarget(null), null)
 })
 
+test('a link to a page or a row that is gone lands on what answers for it now', () => {
+  for (const [link, now] of [
+    [{ section: 'voice' }, { section: 'models', key: 'voice-servers' }],
+    [{ section: 'voice', key: 'voice-servers' }, { section: 'models', key: 'voice-servers' }],
+    [{ section: 'integration-mode' }, { section: 'harnesses', key: 'integration-mode-selector' }],
+    [{ section: 'integration-mode', key: 'integration-mode-selector' }, { section: 'harnesses', key: 'integration-mode-selector' }],
+    [{ section: 'startup', key: 'startup-reopen' }, { section: 'startup', key: null }],
+    [{ section: 'startup', key: 'startup-tray' }, { section: 'window', key: 'startup-tray' }],
+    [{ section: 'island', key: 'island-outside' }, { section: 'native-history', key: null }],
+    [{ section: 'recap' }, { view: 'metrics', key: 'recap-history' }],
+    [{ section: 'recap', key: 'recap-clear' }, { view: 'metrics', key: 'recap-clear' }],
+  ]) assert.deepEqual(settingTarget(link), now, JSON.stringify(link))
+  // A page that joined another keeps its id, so its links need no rule.
+  for (const id of ['window', 'sounds', 'notify-quiet', 'archived', 'native-history', 'browser-data', 'diagnostics', 'machine-mcp', 'agents']) {
+    assert.ok(SECTIONS.some((section) => section.id === id), id)
+    assert.deepEqual(settingTarget({ section: id }), { section: id })
+  }
+})
+
+test('asking for a view opens the popup that holds it now', () => {
+  assert.deepEqual(popupFor('account'), { name: 'settings', options: { section: 'cloud' } })
+  assert.deepEqual(popupFor('settings', { section: 'recap' }), { name: 'metrics', options: { key: 'recap-history' } })
+  assert.deepEqual(popupFor('settings', { section: 'metrics', key: 'recap-clear' }), { name: 'metrics', options: { key: 'recap-clear' } })
+  assert.deepEqual(popupFor('settings', { section: 'voice' }), { name: 'settings', options: { section: 'voice' } }, 'Settings resolves its own')
+  assert.deepEqual(popupFor('settings'), { name: 'settings', options: {} })
+  assert.deepEqual(popupFor('mobile'), { name: 'mobile', options: {} })
+})
+
 test('every section sits in a declared group and no group is empty', () => {
   const groupIds = new Set(SETTING_GROUPS.map((g) => g.id))
   for (const section of SECTIONS) {
@@ -52,7 +84,7 @@ test('every section sits in a declared group and no group is empty', () => {
   }
 })
 
-test('service controls live in Diagnostics, apart from version and updates', () => {
+test('service controls live in Diagnostics, under version and updates', () => {
   assert.equal(
     SECTIONS.some((section) => section.id === 'daemon'),
     false,
@@ -69,7 +101,7 @@ test('service controls live in Diagnostics, apart from version and updates', () 
     assert.ok(entry, `${key} is indexed`)
     assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
-  assert.equal(settingLocation('diagnostics'), 'Diagnostics')
+  assert.equal(settingLocation('diagnostics'), 'About / Diagnostics')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
@@ -121,38 +153,58 @@ test('desktop-only settings are not listed on phone or web', () => {
     const ids = remote.map((s) => s.id)
     assert.ok(ids.includes('appearance'), 'shared preferences remain reachable')
     assert.ok(!ids.includes('browser'), 'a remote console does not manage desktop tabs')
-    assert.ok(!ids.includes('recap'), 'weekly history is local to the desktop console')
   }
-  assert.ok(desktop.some((s) => s.id === 'recap'))
+  assert.ok(VIEW_ROWS.every((entry) => entry.only === 'desktop'), 'weekly history is local to the desktop console')
 })
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'window', 'notifications', 'sounds', 'quiet-hours', 'island', 'focus', 'keyboard', 'projects', 'archived', 'native-history', 'recap', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'browser', 'browser-data', 'machine-mcp', 'diagnostics', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup', 'Window', 'Notifications', 'Sounds', 'Quiet hours', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Projects', 'Archived chats', 'Chats outside RMA', 'Week in review', 'Apps', 'Integration mode', 'Agent delegation', 'Models', 'Voice', 'MCP servers', 'Plugins', 'Browsing & privacy', 'Data & downloads', 'Machine MCP', 'Diagnostics', 'About'])
-  assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats', 'Coding', 'Extensions', 'Browser', 'RMA'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'browser', 'machine-mcp', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup & window', 'Notifications', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Chats & projects', 'Apps', 'Worker chats', 'Models', 'MCP servers', 'Plugins', 'Browser', 'Other assistants', 'About'])
+  assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats and Apps', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'sounds', 'quiet-hours', 'keyboard', 'projects', 'archived', 'integrations', 'integration-mode', 'agents', 'models', 'voice', 'mcp-servers', 'plugins', 'diagnostics', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'support'])
+  // Window is the desktop's, so elsewhere the page is only about starting.
+  for (const groups of [phone, web]) {
+    assert.equal(groups.find(({ id }) => id === 'startup').label, 'Startup')
+    assert.equal(settingLocation('startup', groups), 'Startup')
+  }
+  assert.equal(settingLocation('startup'), 'Startup & window / Startup')
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Models')
   assert.equal(settingLocation('sidebar'), 'Sidebar')
   assert.equal(settingLocation('mcp-servers'), 'MCP servers')
   assert.equal(settingLocation('plugins'), 'Plugins')
   assert.equal(settingLocation('cloud'), 'Account')
-  assert.equal(settingLocation('browser'), 'Browsing & privacy')
-  assert.equal(settingLocation('browser-data'), 'Data & downloads')
+  assert.equal(settingLocation('browser'), 'Browser / Browsing & privacy')
+  assert.equal(settingLocation('browser-data'), 'Browser / Data & downloads')
+  assert.equal(settingLocation('metrics'), 'Metrics / Week in review')
 })
 
-test('every page is about one thing, under a heading', () => {
+test('only parts a person looks for together share a page, and every page is under a heading', () => {
+  // MCP servers, Plugins and Other assistants stay apart: tools a chat calls,
+  // additions to RMA, and a door into this computer are three subjects.
+  const together = {
+    startup: ['startup', 'window'],
+    notifications: ['notify', 'sounds', 'notify-quiet'],
+    projects: ['confirmations', 'native-history', 'archived'],
+    browser: ['browser', 'browser-data'],
+    support: ['this-install', 'diagnostics'],
+  }
   for (const group of SETTING_GROUPS) {
     const own = SECTIONS.filter((section) => section.group === group.id)
-    assert.equal(own.length, 1, `${group.label} holds ${own.map(({ label }) => label).join(' and ')}`)
-    assert.equal(own[0].label, group.label, 'the tab and its page share a name')
     assert.ok(group.rail, `${group.label} has a heading`)
+    if (together[group.id]) {
+      assert.deepEqual(own.map(({ id }) => id), together[group.id], group.label)
+      assert.equal(new Set(own.map(({ label }) => label)).size, own.length, 'each part has a title of its own')
+    } else {
+      assert.equal(own.length, 1, `${group.label} holds ${own.map(({ label }) => label).join(' and ')}`)
+      assert.equal(own[0].label, group.label, 'the tab and its page share a name')
+    }
   }
 })
 
@@ -162,10 +214,11 @@ test('misplaced settings now live in their dedicated tabs', () => {
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'appearance-sidebar-tools')?.section, 'sidebar')
   assert.equal(SECTIONS.find((s) => s.id === 'machine-mcp')?.group, 'machine-mcp')
   assert.equal(SECTIONS.find((s) => s.id === 'focus')?.group, 'focus')
-  assert.equal(SECTIONS.find((s) => s.id === 'recap')?.group, 'recap')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-tray')?.section, 'window')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'startup-above')?.section, 'window')
-  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'voice-servers')?.section, 'voice')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'voice-servers')?.section, 'models')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'recap-history')?.view, 'metrics')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'integration-mode-selector')?.section, 'harnesses')
   assert.equal(SECTIONS.find((s) => s.id === 'island')?.group, 'island')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'sign-in-pages')?.section, 'harnesses')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-first-run')?.section, 'this-install')
@@ -185,6 +238,22 @@ test('previous category names still find their settings', () => {
     ['Window & startup', 'startup'],
     ['Focus & recap', 'focus'],
     ['Focus', 'focus'],
+    ['Projects', 'confirmations'],
+    ['Archived chats', 'archived'],
+    ['Chats outside RMA', 'native-history'],
+    ['Week in review', 'metrics'],
+    ['Integration mode', 'harnesses'],
+    ['Ultra', 'harnesses'],
+    ['Agent delegation', 'agents'],
+    ['Voice', 'models'],
+    ['Browsing & privacy', 'browser'],
+    ['Data & downloads', 'browser-data'],
+    ['Machine MCP', 'machine-mcp'],
+    ['Diagnostics', 'diagnostics'],
+    ['Sounds', 'sounds'],
+    ['Quiet hours', 'notify-quiet'],
+    ['Start with', 'startup'],
+    ['Custom ACP', 'harnesses'],
   ]) {
     assert.equal(searchSettings(query)[0]?.section, section, query)
   }
@@ -249,7 +318,7 @@ test('the words a person types find the control, in the right order', () => {
   // A key belongs to a source, and Models is where one is replaced.
   assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
   assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
-  // Voice models are for plugins, and have a page of their own.
+  // Voice models are for plugins, and sit under the Apps' own.
   assert.equal(searchSettings('speech to text', index)[0].key, 'voice-servers')
 })
 
@@ -274,7 +343,7 @@ test('no row is indexed twice, with or without data', () => {
   }
   const sections = new Set(SECTIONS.map((s) => s.id))
   for (const entry of withData()) {
-    assert.ok(sections.has(entry.section), `${entry.key} points at ${entry.section}`)
+    assert.ok(sections.has(entry.section) || entry.view, `${entry.key} points at ${entry.section}`)
   }
 })
 // ---- model sources by the name their person gave them ----
@@ -303,7 +372,7 @@ test('a renamed source is findable by the new name and not the old', () => {
 test('with no sources only the section and its own rows are indexed', () => {
   for (const connections of [undefined, null, []]) {
     const rows = withData({ connections }).filter((e) => e.section === 'models')
-    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
+    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage', 'voice-servers'])
   }
 })
 
@@ -365,5 +434,5 @@ test('project folders and move confirmations resolve to the same section', () =>
   assert.ok(together('confirmations'), 'the Projects rows are one run')
   assert.equal(searchSettings('remove project')[0].section, 'confirmations')
   assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
-  assert.equal(settingLocation('confirmations'), 'Projects')
+  assert.equal(settingLocation('confirmations'), 'Chats & projects / Projects')
 })

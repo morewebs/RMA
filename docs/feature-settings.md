@@ -1,8 +1,10 @@
 # Feature settings
 
 Settings fills the app. Each group is one tab in the rail and one page.
-The console's own pages each hold one section, about one thing, so give a new
-subject a group of its own rather than a second section on someone else's page.
+A page may hold several sections when a person looks for them together, such as
+Startup and Window; each keeps its own title and its own id, so a link to it
+still works. A subject of its own gets a group of its own. The pages that hold
+several are listed in `src/settings-search.test.js`.
 A feature folder adds its tabs without editing the shared files (`src/settings-search.js`,
 `src/SettingsView.jsx`, `src/settings-search-targets.test.js`). The console's
 own tabs, one file each in `src/settings-pages/`, stay where they are; the
@@ -67,16 +69,22 @@ export const terms = {
 | group `icon` | a Phosphor icon name, as `@phosphor-icons/react` exports it; joins `CATEGORY_ICONS` |
 | section `id` | the folder's name, or starts with `<folder>-`; never one of Settings' own ids, never starting like a row Settings builds from data (`harness`, `mcp`, `archived`, `plugin`, `models`, `endpoint`, `keyboard`) |
 | section `label` | 1 to 32 characters |
-| section `group` | a Settings group (`account`, `preferences`, `sidebar`, `startup`, `window`, `notifications`, `sounds`, `quiet-hours`, `island`, `focus`, `keyboard`, `chats`, `projects`, `archived`, `native-history`, `recap`, `integrations`, `integration-mode`, `agents`, `models`, `voice`, `mcp-servers`, `plugins`, `browser`, `browser-data`, `machine-mcp`, `diagnostics`, `support`) or one a feature adds |
+| section `group` | a Settings group (`account`, `preferences`, `sidebar`, `startup`, `notifications`, `island`, `focus`, `keyboard`, `projects`, `integrations`, `agents`, `models`, `mcp-servers`, `plugins`, `browser`, `machine-mcp`, `support`) or one a feature adds |
 | section `phone` | `true` to show it on a phone |
 | section `web` | optional, default `true`; `false` keeps it off the web console |
-| section `machine` | optional, default `false`; `true` draws the Machine picker under the tab's header (the web console's `machineControl`), for settings a Machine keeps |
+| section `machine` | optional, default `false`; `true` for settings a Machine keeps: the Machine picker (the web console's `machineControl`) is drawn once a page, under the header of its first such tab |
+| section `last` | optional, default `false`; `true` puts the tab at the end of its group, after the tabs of later folders |
 | row | `row(key, section, label, detail, terms, only)`: `section` is one of this feature's tabs, `key` starts with `<section>-`, label 1 to 80 characters, detail 1 to 300, terms 1 to 40 characters each; `only` is optional, and `'desktop'` keeps a row its tab draws only in the desktop app out of every other search |
 
 A group must hold at least one tab. No label, detail or blurb has an em dash,
 and on screen it is an App, never a harness. An id taken twice is refused:
 between two features, the first folder in name order keeps it and the second
 is left out whole.
+
+When a page or a row goes, say where its old links lead in `RETIRED_SECTIONS`
+or `RETIRED_KEYS` (`src/settings-search.js`), and keep its old name among the
+search terms. A setting that lives on another screen, such as the weekly
+history in Metrics, is listed in `VIEW_ROWS` there.
 
 A row only exists where it is drawn. Put a row that only some consoles can
 show in a tab that only those consoles list (`phone`, `web`), or mark it
@@ -110,7 +118,7 @@ export default {
   moves focus to its first control.
 - `Page` (`src/settings-pages/Page.jsx`) draws the wrapper: `<section className="stg-section"
   data-stg="<id>">`, the `stg-head` header with the tab's label, and the
-  Machine picker when the tab says `machine`. The component draws only the
+  Machine picker on the page's first tab that says `machine`. The component draws only the
   body, below the header. `web` says the web console draws it.
 - Each tab sits inside a `ComponentBoundary`, so a failing tab never takes
   Settings down.

@@ -22,8 +22,8 @@ Treat "built" as built and tested in code, not as seen working on your desktop.
 5. To use keys (Esc, Ctrl+P, Ctrl+arrows), set **Shortcut to open the island**.
    The island does not take the keyboard just because you click it.
 6. To see Claude Code and Codex from a terminal or an editor, switch on
-   **Chats running outside RMA**. It is the same choice as **Show history** in
-   **Settings > Apps**, so their past chats also show in the sidebar.
+   them in **Settings > Chats & projects**, under **Chats outside RMA**. Their
+   past chats then also show in the sidebar.
 7. Switching **Show the island** off removes the window.
 
 To look at it without the desktop app, run `npm run dev:mock` and open

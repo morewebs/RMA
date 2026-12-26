@@ -166,10 +166,10 @@ test('an unanswered Cloud view is not a signed-out one', () => {
 
 test('Account delegates sign-in status and actions to the shared row', () => {
   const row = readFileSync(new URL('./CloudStateRow.jsx', import.meta.url), 'utf8')
-  const account = readFileSync(new URL('./AccountView.jsx', import.meta.url), 'utf8')
+  const account = readFileSync(new URL('./settings-pages/Account.jsx', import.meta.url), 'utf8')
   assert.match(row, /cloudAnswered\(cloud\)/, 'the account row asks whether Cloud has answered')
   assert.match(row, /Checking the Cloud sign-in/, 'and says it is checking, not signed out')
-  assert.match(account, /<CloudStateRow one=\{one\} \/>/)
+  assert.match(account, /<CloudStateRow key=\{visit\} one=\{one\} identity \/>/)
   assert.doesNotMatch(account, /cloud\??\.account|Not signed in|Signed in/)
 })
 

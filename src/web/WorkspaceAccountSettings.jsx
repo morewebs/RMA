@@ -68,7 +68,7 @@ export function useAccountSettings(gateway, section, visible) {
 /** Security and Cloud MCP belong to the account, so they live on its dashboard. */
 const dashboardPages = {
   'workspace-security': ['Connection mode', 'Choose end-to-end encryption or Cloud features, and check your device keys.'],
-  'workspace-integrations': ['Endpoints and links', 'Create, edit, pause or delete Cloud MCP endpoints and Machine MCP links.'],
+  'workspace-integrations': ['Endpoints and links', 'Create, edit, pause or delete Cloud MCP endpoints and the links to your computers.'],
 }
 
 export function DashboardPage({ section }) {

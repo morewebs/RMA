@@ -3,9 +3,9 @@
 One path for everything the console tells a person: `notify(kind, payload)`.
 It decides quiet hours, pause and "already looking" once, then fans out to the
 cards in the corner, the sound cue and whichever channels are registered.
-Settings > Notifications holds where each kind shows, Settings > Sounds which
-ones ring, and Settings > Quiet hours the
-hours (not on a phone, which plays no console cues).
+Settings > Notifications is a grid: what happened against card, desktop and
+sound, then the volume, each sound and the quiet hours (no sounds and no hours
+on a phone, which plays no console cues).
 
 ## Sending
 

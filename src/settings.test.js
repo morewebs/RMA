@@ -20,6 +20,7 @@ const {
   applyDensity,
   applyPrivacyMode,
   restoreBootPrefs,
+  reopenedView,
   hashWriteReady,
   loadRecentWorkspaces,
   pushRecentWorkspace,
@@ -41,11 +42,10 @@ const stubDoc = () => {
 
 test('prefs round-trip through the single key', () => {
   localStorage.clear()
-  savePrefs({ reduce_motion: true, density: 'compact', startup_view: 'last' })
+  savePrefs({ reduce_motion: true, density: 'compact' })
   const p = loadPrefs()
   assert.equal(p.reduce_motion, true)
   assert.equal(p.density, 'compact')
-  assert.equal(p.startup_view, 'last')
 })
 
 test('the island stays dark in every appearance, and other overlays follow it', () => {
@@ -136,7 +136,6 @@ test('defaults fall back when storage holds garbage', () => {
   const p = loadPrefs()
   assert.equal(p.reduce_motion, false)
   assert.equal(p.density, 'comfortable')
-  assert.equal(p.startup_view, 'new')
   // An unknown density value is dropped rather than trusted.
   localStorage.setItem('openremote-prefs', JSON.stringify({ density: 'cozy' }))
   assert.equal(loadPrefs().density, 'comfortable')
@@ -157,10 +156,10 @@ test('restoreBootPrefs applies the persisted look before first paint', () => {
   savePrefs({ reduce_motion: true, density: 'compact' })
   const doc = stubDoc()
   const loc = { hash: '' }
-  restoreBootPrefs(doc, loc)
+  restoreBootPrefs(doc, loc, { reopen: true })
   assert.ok(doc.attrs.has('data-reduce-motion'))
   assert.equal(doc.attrs.get('data-density'), 'compact')
-  // startup_view defaults to 'new' - the hash stays untouched.
+  // With no view kept, the hash stays untouched.
   assert.equal(loc.hash, '')
 })
 
@@ -204,31 +203,33 @@ test('applyPrivacyMode sets and clears its html attribute', () => {
   assert.ok(!doc.attrs.has('data-privacy'))
 })
 
-test('restoreBootPrefs seeds the hash only when asked and only when empty', () => {
+test('the main window reopens where it was left, and only when nothing else was asked for', () => {
   localStorage.clear()
-  savePrefs({ startup_view: 'last' })
+  // The old "Start with" choice no longer decides anything.
+  localStorage.setItem('openremote-prefs', JSON.stringify({ startup_view: 'new' }))
   localStorage.setItem('openremote-last-view', 'plugins')
   const doc = stubDoc()
   const loc = { hash: '' }
-  restoreBootPrefs(doc, loc)
+  restoreBootPrefs(doc, loc, { reopen: true })
   assert.equal(loc.hash, '#plugins')
+  assert.equal(reopenedView(), 'plugins')
 
-  // A hash the user deep-linked to wins over the pref.
+  // A hash the user deep-linked to wins over the last view.
   const loc2 = { hash: '#automations' }
-  restoreBootPrefs(doc, loc2)
+  restoreBootPrefs(doc, loc2, { reopen: true })
   assert.equal(loc2.hash, '#automations')
+  assert.equal(reopenedView(), null, 'a link is not a reopened view, so it is never given up')
 
-  // Pref 'new' never seeds.
-  savePrefs({ startup_view: 'new' })
+  // An overlay or a pop-out does not ask.
   const loc3 = { hash: '' }
   restoreBootPrefs(doc, loc3)
   assert.equal(loc3.hash, '')
+  assert.equal(reopenedView(), null)
 
   // A garbage last-view is left for the router's known-set, not a crash.
-  savePrefs({ startup_view: 'last' })
   localStorage.setItem('openremote-last-view', 'nonsense-view')
   const loc4 = { hash: '' }
-  restoreBootPrefs(doc, loc4)
+  restoreBootPrefs(doc, loc4, { reopen: true })
   assert.equal(loc4.hash, '#nonsense-view')
 })
 
@@ -313,7 +314,6 @@ test('a storage that refuses to answer leaves the defaults, before first paint',
     const p = loadPrefs()
     assert.equal(p.reduce_motion, false)
     assert.equal(p.density, 'comfortable')
-    assert.equal(p.startup_view, 'new')
     assert.equal(p.privacy_mode, false)
     // Saving under the same storage is already a no-op, never a throw.
     savePrefs({ density: 'compact' })

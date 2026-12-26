@@ -30,7 +30,11 @@ test('the stack floats over the page and honours both reduced-motion switches', 
 
 test('Settings has a Notifications tab with only the kinds that are sent', () => {
   assert.equal(FEATURE_SETTINGS.owners.get('notify'), 'notify')
-  assert.match(read('./Settings.jsx'), /KINDS\.filter\(\(kind\) => kind\.listed\)/)
+  const page = read('./Settings.jsx')
+  assert.match(page, /KINDS\.filter\(\(kind\) => kind\.listed\)/)
+  // A column where there is a way to tell: no desktop notes in a browser, no sound on a phone.
+  assert.match(page, /systemAvailable && \{\s*id: 'os'/)
+  assert.match(page, /!isMobile && \{ id: 'sound'/)
 })
 
 test('a focused window keeps its record fresh', () => {
@@ -44,4 +48,5 @@ test('a second plugin host, as a phone nests one, draws no second stack', () => 
 test('quiet hours are offered only where there is a sound to quiet', () => {
   const rows = FEATURE_SETTINGS.sections.filter((section) => section.id.startsWith('notify'))
   assert.deepEqual(rows.map((section) => [section.id, section.phone]), [['notify', true], ['notify-quiet', false]])
+  assert.ok(rows.every((section) => section.group === 'notifications'))
 })
