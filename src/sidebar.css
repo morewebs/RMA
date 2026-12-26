@@ -740,6 +740,25 @@
   border-radius: var(--sb-row-radius);
 }
 
+/* With nothing pinned it is only a place to drop, laid over the next heading
+   while a chat is dragged, so no row moves under the pointer. */
+.sb-pinned[data-over] {
+  position: relative;
+  z-index: 1;
+  height: 0;
+}
+
+.sb-pinned[data-over] > .sb-pinned-head {
+  position: absolute;
+  inset: 0 0 auto;
+  margin: 0;
+  background: var(--surface-rail);
+}
+
+.sb-pinned[data-over] > .sb-pinned-head[data-pin-drop='true'] {
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--surface-rail);
+}
+
 .sb-pin-drop-label {
   margin-inline-start: auto;
   color: var(--text-2);

@@ -555,13 +555,17 @@
 
 .dv-act.primary {
   border-color: transparent;
-  background: var(--surface-selected);
-  color: var(--text-accent);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .dv-act.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--surface-selected), var(--focus-ring) 8%);
-  color: var(--text-accent);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
+}
+
+.dv-act.primary svg {
+  color: inherit;
 }
 
 /* phone width: the grid collapses to a single column and the modal fills

@@ -97,6 +97,22 @@ export function takeCursor(field, view) {
   return null
 }
 
+/// The message box a picker belongs to, from the button that opened it, or
+/// null: one in a dialog or a form has none.
+export function boxOf(opener) {
+  const view = opener?.closest?.('[role="dialog"], .newchat, .chatview')
+  return view?.matches('.newchat, .chatview') ? view.querySelector('.cv-box textarea') : null
+}
+
+/// Something was picked for the next message, so the cursor goes on in its
+/// box. Says whether it did.
+export function cursorAfterPick(opener) {
+  const field = boxOf(opener)
+  if (!field || field.disabled || !onScreen(field)) return false
+  field.focus({ preventScroll: true })
+  return true
+}
+
 const boxes = new Map()
 
 export function hostCursor(chatId, take) {

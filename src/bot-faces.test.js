@@ -44,3 +44,10 @@ test('a face can wear another colour, and its own colour keeps the short form', 
   assert.equal(botFace('other-bot', stored), face, 'the same object each time')
   assert.equal(isFaceAvatar('@01:99'), false)
 })
+
+test('no two faces share an outline', () => {
+  assert.equal(new Set(BOT_FACES.map(({ shape }) => shape)).size, BOT_FACES.length)
+  // Two outlines of straight lines alone, with as many corners, look the same at 24px.
+  const plain = BOT_FACES.filter(({ shape }) => !/[ACQST]/i.test(shape)).map(({ shape }) => shape.match(/-?[\d.]+/g).length)
+  assert.equal(new Set(plain).size, plain.length)
+})

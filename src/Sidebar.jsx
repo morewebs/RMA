@@ -1909,7 +1909,7 @@ export default function Sidebar({
           </div>
         )}
         {(pinned.length > 0 || canDropOnPins) && (
-          <section className="sb-pinned" aria-label="Pinned chats">
+          <section className="sb-pinned" data-over={pinned.length ? undefined : 'true'} aria-label="Pinned chats">
             <div
               className="section-title sb-pinned-head"
               title={isMobile ? 'Choose Pin from a chat’s actions.' : 'Drag a chat here or choose Pin from its actions.'}

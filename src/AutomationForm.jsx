@@ -14,6 +14,7 @@ import { newChatStart, startRule } from './defaults.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { modelMaker } from './model-maker.js'
+import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
 import { formDiffers } from './form-dirty.js'
@@ -634,6 +635,7 @@ export default function AutomationForm({ rule, onClose }) {
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'harness'}
                 >
+                  {appName && <HarnessMark harness={harness} size={14} />}
                   <span>{appName ?? 'Choose App'}</span>
                   <CaretDown size={12} aria-hidden="true" />
                 </button>
@@ -642,6 +644,7 @@ export default function AutomationForm({ rule, onClose }) {
                     label="App"
                     searchPlaceholder="Search apps"
                     items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
+                    renderIcon={(h) => <HarnessMark harness={h.id} size={16} />}
                     groups={null}
                     selectedId={harness ?? ''}
                     onChoose={(id) => {

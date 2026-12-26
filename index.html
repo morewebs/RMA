@@ -18,7 +18,8 @@
       <!-- workspace-first-paint -->
     </main>
     <script>
-      setTimeout(() => { document.querySelector("#ui-recovery [data-startup-reload]").hidden = false }, 6000)
+      // The notice is gone once the app has drawn, and the island never has it.
+      setTimeout(() => { document.querySelector("#ui-recovery [data-startup-reload]")?.removeAttribute("hidden") }, 6000)
     </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>

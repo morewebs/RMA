@@ -121,3 +121,12 @@ test('loading indicators stay announced and respect both motion settings', () =>
   assert.match(source('LoadingIndicator.jsx'), /role="status"[\s\S]*?aria-hidden="true"[\s\S]*?\{label\}/)
   assert.match(source('loading-indicator.css'), /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*html:not\(\[data-reduce-motion\]\) \.ui-loading-ring/)
 })
+
+test('the late reload button is only shown where there is one', () => {
+  // The island takes the startup notice away, and so does an app that has drawn.
+  for (const page of ['../index.html', '../web.html']) {
+    const html = source(page)
+    assert.match(html, /\[data-startup-reload\]/)
+    assert.doesNotMatch(html, /\[data-startup-reload\]["']\)\.hidden/, page)
+  }
+})

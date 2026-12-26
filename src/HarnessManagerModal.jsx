@@ -15,7 +15,7 @@ import SignInModal from './SignInModal.jsx'
 import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
 import { ManagerUsage, UsagePlan, UsageRefresh, useAppUsage } from './UsageDetails.jsx'
-import { accountUsage } from './app-usage.js'
+import { accountUsage, USAGE_APPS } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
 import { LinkRow, RowGroup } from './AppSettingRows.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
@@ -651,7 +651,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
   // The page of the App's own settings that is open, with the rest put away.
   const [page, setPage] = useState(null)
   const managesAccounts = row.action === 'accounts'
-  const showUsage = ['codex', 'claude', 'grok'].includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
+  const showUsage = USAGE_APPS.includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
   const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
   const installable = row.action === 'install' || row.action === 'install-runtime'
   const signIn = !managesAccounts && (row.canSignIn || (row.chatGptSignIn && row.installed && row.usingApiKey))

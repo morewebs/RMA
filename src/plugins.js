@@ -467,13 +467,6 @@ export function activeInstalledSection(starts, top, maxScroll) {
 export const INSTALLED_EMPTY_NONE =
   'Nothing installed yet. Find plugins under Discover, or install one from a folder, a git repo or an archive.'
 
-// The count at which the field carries its hint. An installed row prints a
-// description, an action row, a chips row and a source line, so it is about
-// twice the height of a rule row in Automations (whose hint appears at six):
-// four of these fit above the fold on a laptop, and five is one before the
-// list stops fitting in a glance.
-export const INSTALLED_SEARCH_HINT_FROM = 5
-
 /** The words one installed row prints, one lowercased string per field. */
 export function installedFields(plugin) {
   const runtime = RUNTIME_LABEL[plugin?.runtime] ?? plugin?.runtime ?? ''
@@ -508,12 +501,4 @@ export function installedCountLine(shown, total) {
 export function installedEmptyLine(query) {
   const words = String(query ?? '').trim()
   return words ? `No plugins match “${words}”.` : INSTALLED_EMPTY_NONE
-}
-
-/**
- * The field's hint, or '' when the list is short enough that it needs none.
- * `total` is how many plugins are installed, not how many a search shows.
- */
-export function installedSearchHint(total) {
-  return (total ?? 0) >= INSTALLED_SEARCH_HINT_FROM ? 'Search installed plugins' : ''
 }

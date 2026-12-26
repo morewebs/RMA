@@ -22,6 +22,12 @@ test('an empty Pinned section only appears as a drop target for a pinnable chat'
   assert.match(source, /\{canDropOnPins && \(\s*<span className="sb-pin-drop-label">/)
 })
 
+test('with nothing pinned, the place to drop takes no room, so no row moves', () => {
+  assert.match(source, /className="sb-pinned" data-over=\{pinned\.length \? undefined : 'true'\}/)
+  assert.match(css, /\.sb-pinned\[data-over\] \{[^}]*height: 0;/)
+  assert.match(css, /\.sb-pinned\[data-over\] > \.sb-pinned-head \{[^}]*position: absolute;/)
+})
+
 test('project actions ask before unregistering', () => {
   assert.ok(
     source.includes("from './row-confirm.js'"),

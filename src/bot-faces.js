@@ -1,6 +1,6 @@
 const FACES = [
   { id: '01', name: 'Scout', color: '#ff9d00', shape: 'M16 1 29 9 29 23 16 31 3 23 3 9Z' },
-  { id: '02', name: 'Relay', color: '#00ae99', shape: 'M16 1 30 9 30 24 16 31 2 24 2 9Z' },
+  { id: '02', name: 'Relay', color: '#00ae99', shape: 'M16 5A8 8 0 0 1 27 16A8 8 0 0 1 16 27A8 8 0 0 1 5 16A8 8 0 0 1 16 5Z' },
   { id: '03', name: 'Beacon', color: '#ff384d', shape: 'M9 6Q17 1 25 6Q32 12 30 21Q24 30 7 27Q0 22 2 14Z' },
   { id: '04', name: 'Tinker', color: '#f02b85', shape: 'M4 10 12 3 24 4 31 16 28 26 12 30 1 24Z' },
   { id: '05', name: 'Orbit', color: '#3685f5', shape: 'M16 1Q29 13 29 20A13 11 0 0 1 3 20Q3 14 16 1Z' },

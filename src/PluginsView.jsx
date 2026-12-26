@@ -28,7 +28,6 @@ import {
   clashes,
   installedCountLine,
   installedEmptyLine,
-  installedSearchHint,
   marketplaceName,
   notSandboxed,
   pluginTitle,
@@ -384,8 +383,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
       <section data-installed-section="plugins" aria-label="Installed plugins" tabIndex={-1}>
       {/* The list's one way in. A field over an empty list would be a control
           with nothing to act on, so it appears with the first installed
-          plugin; its hint appears only once the list is long enough that a
-          person scans it. Escape clears the query, then leaves the field, the
+          plugin. Escape clears the query, then leaves the field, the
           way the Discover search and the sidebar search do. */}
       {installed.length > 0 && (
         <div className="pg-installed-toolbar">
@@ -402,7 +400,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                 if (query) setQuery('')
                 else e.currentTarget.blur()
               }}
-              placeholder={installedSearchHint(installed.length)}
+              placeholder="Search installed plugins"
               spellCheck={false}
               autoComplete="off"
               aria-label="Search installed plugins"

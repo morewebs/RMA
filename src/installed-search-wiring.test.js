@@ -15,7 +15,6 @@ const view = source('PluginsView.jsx')
 const css = source('plugins.css')
 
 test('one search field over the installed list, and only when there is a list', () => {
-  assert.match(view, /import \{[\s\S]{0,260}installedSearchHint,/)
   assert.match(view, /const shown = searchInstalled\(installed, query\)/)
   assert.match(view, /const filtering = query\.trim\(\)\.length > 0/)
   assert.match(view, /\{installed\.length > 0 && \(\s*<div className="pg-installed-toolbar">/)
@@ -27,9 +26,8 @@ test('one search field over the installed list, and only when there is a list', 
   assert.match(view, /aria-label="Search installed plugins"/)
 })
 
-test('the hint comes from the rule, and Escape clears then leaves', () => {
-  assert.match(view, /placeholder=\{installedSearchHint\(installed\.length\)\}/)
-  assert.doesNotMatch(view, /placeholder="Search installed plugins"/)
+test('the field always says what it searches, and Escape clears then leaves', () => {
+  assert.match(view, /placeholder="Search installed plugins"/)
   assert.match(view, /if \(e\.key !== 'Escape'\) return/)
   assert.match(view, /if \(query\) setQuery\(''\)/)
   assert.match(view, /else e\.currentTarget\.blur\(\)/)

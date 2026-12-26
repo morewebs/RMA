@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { cursorStays, heldKeys, isAdrift } from './composer-cursor.js'
+import { boxOf, cursorAfterPick, cursorStays, heldKeys, isAdrift } from './composer-cursor.js'
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 const body = { isConnected: true, closest: () => null }
@@ -59,4 +59,33 @@ test('every message box of a chat follows the one rule', () => {
   const hook = read('./useComposerCursor.js')
   assert.match(hook, /const off = !focused \|\| phone \|\| held/, 'no keyboard opens by itself on a phone')
   assert.match(hook, /useLayoutEffect\(\(\) => \{\s*if \(offNow\.current/, 'the cursor is there before the next key')
+})
+
+// A picker's button, in the view that `closest` finds first.
+const opener = (view) => ({ closest: () => view })
+const chat = (field) => ({ matches: () => true, querySelector: () => field })
+const box = (more = {}) => ({ focused: 0, focus() { this.focused += 1 }, getClientRects: () => [{}], ...more })
+
+test('after a pick for a message, the cursor goes on in its box', () => {
+  const field = box()
+  assert.equal(boxOf(opener(chat(field))), field)
+  assert.equal(cursorAfterPick(opener(chat(field))), true)
+  assert.equal(field.focused, 1)
+})
+
+test('a picker in a dialog or a form gives the cursor back to its button', () => {
+  const dialog = { matches: () => false, querySelector: () => assert.fail('no box behind a dialog') }
+  for (const each of [opener(dialog), opener(null), null]) assert.equal(cursorAfterPick(each), false)
+  const off = box({ disabled: true })
+  assert.equal(cursorAfterPick(opener(chat(off))), false, 'and so does a box that is off')
+  assert.equal(off.focused, 0)
+})
+
+test('only a pick moves the cursor on: not Escape, not a phone, not a menu of actions', () => {
+  const menu = read('./PickerMenu.jsx')
+  assert.match(menu, /pickedRef\.current && !phone && !actions && cursorAfterPick\(/)
+  assert.equal(menu.match(/pickedRef\.current = true/g).length, 1)
+  assert.match(menu, /onClick=\{\(\) => choose\(item\.id\)\}/)
+  assert.match(menu, /!item\.disabled\) choose\(item\.id\)/)
+  assert.match(menu, /if \(leaving && pickedRef\.current\) handOnRef\.current\(\)/, 'before the menu has faded')
 })

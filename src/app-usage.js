@@ -1,3 +1,6 @@
+/** The Apps whose limits the machine can read. */
+export const USAGE_APPS = ['codex', 'claude', 'grok', 'agy']
+
 export function accountUsage(accounts, app, id = null) {
   return accounts.find(row => row.app === app && (row.id ?? null) === id)
 }

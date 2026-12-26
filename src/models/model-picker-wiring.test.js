@@ -58,7 +58,7 @@ test('what was added is picked, in a new chat and in one that runs', () => {
 
 test('a menu takes the focus once, so a chat that is replying cannot pull it off a row', () => {
   assert.match(picker, /closeRef\.current\(\)/)
-  assert.match(picker, /returnTo\.focus\?\.\(\{ preventScroll: true \}\)\s+\}\s+\/\/[^\n]*\s+\}, \[\]\)/)
+  assert.match(picker, /handOnRef\.current\(\)\s+\}\s+\/\/[^\n]*\s+\}, \[\]\)/)
 })
 
 test('a refused move never stops the chat', () => {

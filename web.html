@@ -57,7 +57,7 @@
       } catch { /* Storage is optional; the shell can still be drawn. */ }
       setTimeout(() => {
         const reload = document.querySelector('#ui-recovery [data-startup-reload]')
-        reload.hidden = false
+        if (reload) reload.hidden = false
       }, 6000)
     </script>
     <script type="module" src="/src/web-main.jsx"></script>

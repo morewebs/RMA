@@ -26,9 +26,12 @@ test('the menu remembers the control that had focus and gives it back on close',
   assert.ok(cleanup > 0, 'that effect has a cleanup')
   assert.match(
     rest.slice(cleanup),
-    /returnTo\?\.isConnected\) returnTo\.focus\?\.\(\{ preventScroll: true \}\)/,
+    /^return \(\) => \{\s+window\.removeEventListener\('mousedown', close, true\)\s+handOnRef\.current\(\)\s+\}/,
     'the focus comes back from the cleanup, not from the effect body',
   )
+  assert.doesNotMatch(rest.slice(0, cleanup), /handOnRef/)
+  assert.match(source, /const from = triggerRef\.current \?\? openerRef\.current/)
+  assert.match(source, /if \(from\?\.isConnected\) from\.focus\?\.\(\{ preventScroll: true \}\)/)
 })
 
 test('the outside click is taken in the capture phase and stopped there', () => {

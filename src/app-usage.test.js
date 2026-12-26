@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as usage from './app-usage.js'
 
 test('manager matches the App and account id, never falling back to another sign-in', () => {
@@ -158,4 +159,10 @@ test('the age of the limits is said in plain words, and never as the future', ()
   assert.deepEqual([ago(-5000), ago(59_000), ago(60_000), ago(3 * 3_600_000), ago(72 * 3_600_000)],
     ['just now', 'just now', '1 min ago', '3 h ago', '3 days ago'])
   assert.equal(usage.checkedWords(undefined, now), null)
+})
+
+test('every App whose limits the machine reads shows them in Settings > Apps', () => {
+  assert.deepEqual(usage.USAGE_APPS, ['codex', 'claude', 'grok', 'agy'])
+  const manager = readFileSync(new URL('./HarnessManagerModal.jsx', import.meta.url), 'utf8')
+  assert.match(manager, /const showUsage = USAGE_APPS\.includes\(row\.id\)/)
 })

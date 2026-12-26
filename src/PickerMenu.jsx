@@ -9,6 +9,7 @@ import MotionFold from './MotionFold.jsx'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
 import './beta-tag.css'
+import { cursorAfterPick } from './composer-cursor.js'
 import { useDialog } from './dialog-focus.js'
 
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
@@ -108,6 +109,9 @@ export default function PickerMenu({
   // is why the ref is filled from the state initialiser rather than an effect.
   const triggerRef = useRef(null)
   const openerRef = useRef(null)
+  // Set once a row was picked, and once the keyboard has been handed on.
+  const pickedRef = useRef(false)
+  const handedOn = useRef(false)
   // Capture the opener before focus moves into the menu, but measure it live
   // so resizing and scrolling do not separate the menu from its button.
   const [spot] = useState(() => {
@@ -126,12 +130,32 @@ export default function PickerMenu({
   useBack(true, onClose)
   useDialog(panelRef, onClose, { open: actions && phone, esc: false })
 
+  // A pick for a message goes on in its box, where the next words belong.
+  // Closing without one gives the keyboard back to the button. A phone's
+  // keyboard never opens by itself.
+  const handOn = () => {
+    if (handedOn.current) return
+    handedOn.current = true
+    const from = triggerRef.current ?? openerRef.current
+    if (pickedRef.current && !phone && !actions && cursorAfterPick(openerRef.current ?? from)) return
+    if (from?.isConnected) from.focus?.({ preventScroll: true })
+  }
+  const handOnRef = useRef(handOn)
+  handOnRef.current = handOn
+  const choose = (id) => {
+    pickedRef.current = true
+    onChoose(id)
+  }
+  // It fades for a moment after a pick, and keys are typed in that moment.
+  useLayoutEffect(() => { if (leaving && pickedRef.current) handOnRef.current() }, [leaving])
+
   // The newest onClose, without starting the effect below again: a chat that is
   // replying renders all the time, and each run would pull the focus back to
   // the search field.
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose })
   useEffect(() => {
+    handedOn.current = false
     // On a phone the keyboard would cover the list it's searching; the
     // search field is a tap away.
     const focusTarget = phone ? panelRef.current : searchRef.current ?? panelRef.current
@@ -139,7 +163,6 @@ export default function PickerMenu({
     // The trigger is what held focus when this menu opened (see the comment above):
     // without this, closing the menu left focus on the document body, so a person who
     // chose with Enter had lost their place in the page.
-    const returnTo = triggerRef.current ?? openerRef.current
     const close = (e) => {
       if (ref.current && ref.current.contains(e.target)) return
       // A press on a picker trigger belongs to that trigger's toggle handler.
@@ -154,7 +177,7 @@ export default function PickerMenu({
     window.addEventListener('mousedown', close, true)
     return () => {
       window.removeEventListener('mousedown', close, true)
-      if (returnTo?.isConnected) returnTo.focus?.({ preventScroll: true })
+      handOnRef.current()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -292,7 +315,7 @@ export default function PickerMenu({
       e.preventDefault()
       const item = rows[cursor]
       if (item?.section) toggleSection(sections.find((entry) => entry.id === item.section))
-      else if (item && !item.disabled) onChoose(item.id)
+      else if (item && !item.disabled) choose(item.id)
     }
   }
 
@@ -348,7 +371,7 @@ export default function PickerMenu({
         aria-selected={actions ? undefined : item.id === selectedId}
         disabled={item.disabled || undefined}
         title={item.note || undefined}
-        onClick={() => onChoose(item.id)}
+        onClick={() => choose(item.id)}
         // On movement, not on entry: when the arrow keys scroll the
         // list under a resting pointer, the row arriving under it
         // must not take the cursor back.

@@ -22,12 +22,10 @@ import {
   sourceLabel,
   sourceRequest,
   INSTALLED_EMPTY_NONE,
-  INSTALLED_SEARCH_HINT_FROM,
   activeInstalledSection,
   installedCountLine,
   installedEmptyLine,
   installedFields,
-  installedSearchHint,
   matchesInstalled,
   searchInstalled,
 } from './plugins.js'
@@ -518,15 +516,6 @@ test('the count line and the two empty answers stay apart', () => {
   assert.equal(installedEmptyLine('  podman '), 'No plugins match “podman”.')
   assert.notEqual(installedEmptyLine('podman'), INSTALLED_EMPTY_NONE)
 })
-
-test('the hint appears when the list is long enough to need one', () => {
-  for (const total of [0, 1, 4]) assert.equal(installedSearchHint(total), '')
-  assert.equal(INSTALLED_SEARCH_HINT_FROM, 5)
-  for (const total of [5, 9, 30]) assert.equal(installedSearchHint(total), 'Search installed plugins')
-  assert.equal(installedSearchHint(undefined), '')
-})
-
-
 
 test('the official marketplace is shown as RMA, others by their own name', () => {
   assert.equal(marketplaceName('openremote'), 'RMA official')

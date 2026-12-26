@@ -48,3 +48,9 @@ for (const [mode, palette] of Object.entries({ dark: base, light })) {
     for (const ink of ['text-primary', 'text-accent']) assert.ok(contrast(ink, 'surface-bubble', palette) >= 4.5, ink + ' in it')
   })
 }
+
+test('the main button of a page is the primary button, not a tint', () => {
+  const devices = read('./devices.css')
+  assert.match(devices, /\.dv-act\.primary \{[^}]*background: var\(--primary-button\);\s*color: var\(--on-primary-button\);/)
+  assert.match(devices, /\.dv-act\.primary:hover:not\(:disabled\) \{[^}]*var\(--primary-button-hover\)/)
+})
