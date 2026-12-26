@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 import { notify } from '../notify/notify.js'
 import { focusCommands, watchFocus } from './focus-ipc.js'
 import { phaseNews } from './focus.js'
+import Indicator from './Indicator.jsx'
 
 function Background() {
   useEffect(() => {
@@ -36,4 +37,4 @@ async function off() {
   if (state?.enabled) await focusCommands.set({ ...state, enabled: false })
 }
 
-export default { Background, ending, off }
+export default { Background, Indicator, ending, off }

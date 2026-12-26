@@ -3,6 +3,8 @@
 // needs code, each part optional:
 //
 //   Background   a component mounted once per window for as long as it is on
+//   Indicator    a small button in the desktop title bar while something of the
+//                plugin runs; it gets onOpen and draws nothing otherwise
 //   ending()     what turning it off now would end, or null: { title, body,
 //                action }, which the person confirms first
 //   off()        end it: it settles once nothing of the plugin runs any more
@@ -15,6 +17,7 @@ import { PuzzlePiece } from '@phosphor-icons/react'
 import * as GLYPHS from 'virtual:feature-icons'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import { hasTauri, isMobile } from '../platform.js'
+import { openPopup } from '../popups.js'
 import { FEATURE_SETTINGS } from '../settings-search.js'
 import { toastStore } from '../toasts.js'
 import { BUILT_IN, builtInStore } from './built-in.js'
@@ -75,5 +78,14 @@ export function BuiltInBackgrounds() {
   return HERE.filter(({ id }) => switches[id] && partsOf(id).Background).map(({ id, name }) => {
     const { Background } = partsOf(id)
     return <ComponentBoundary key={id} label={name} fallback={null}><Background /></ComponentBoundary>
+  })
+}
+
+/** What runs now, for the title bar. Each opens its plugin's Settings tab. */
+export function BuiltInIndicators() {
+  const switches = useSwitches()
+  return builtInPlugins(switches).filter(({ id, enabled }) => enabled && partsOf(id).Indicator).map(({ id, name, section }) => {
+    const { Indicator } = partsOf(id)
+    return <ComponentBoundary key={id} label={name} fallback={null}><Indicator onOpen={() => openPopup('settings', { section })} /></ComponentBoundary>
   })
 }

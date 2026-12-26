@@ -81,6 +81,13 @@ test('Settings, Notifications and Sounds follow the switch', () => {
   assert.match(read('src/features/sounds/Settings.jsx'), /cueShown\(cue\.name\)/)
 })
 
+test('a running Focus timer shows in the title bar, and only while it runs and is on', () => {
+  assert.match(read('src/features/built-in-host.jsx'), /enabled && partsOf\(id\)\.Indicator/)
+  assert.match(read('src/TitleBar.jsx'), /<div className="tb-right">\s*<BuiltInIndicators \/>/)
+  assert.match(read('src/features/focus/Indicator.jsx'), /if \(!state\?\.phase\) return null/)
+  assert.match(read('src/features/focus/Plugin.jsx'), /export default \{ Background, Indicator, ending, off \}/)
+})
+
 test('the Focus timer says what off ends, and asks the shell to end it', () => {
   const focus = read('src/features/focus/Plugin.jsx')
   assert.match(focus, /if \(!state\?\.phase\) return null/)

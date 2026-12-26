@@ -69,3 +69,30 @@
 .focus-feedback .pn-btn {
   margin-block-start: var(--space-2);
 }
+
+/* In the title bar, left of its other tools, so none of them moves. */
+.focus-indicator {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-2);
+  font: 500 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.focus-indicator:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.focus-indicator:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

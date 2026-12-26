@@ -34,6 +34,7 @@ Optional, for what needs code. A default export of any of:
 | Part | |
 |---|---|
 | `Background` | A component mounted in each console window for as long as the plugin is on. |
+| `Indicator` | A small button in the desktop title bar, given `onOpen`, which opens the plugin's Settings tab. It draws nothing unless something of the plugin runs, as the Focus timer's time left does. |
 | `ending()` | What turning it off now would end, or null: `{ title, body, action }`. The person confirms it first. |
 | `off()` | Ends it. Off is kept only after this settles; if it throws, the plugin stays on and the row says why. |
 
@@ -43,8 +44,8 @@ Anything the feature runs outside its own pages belongs in `Background`, and
 ## What the switch takes with it
 
 Its view, sidebar tile, More row, palette row and key; its Settings tabs and
-their search rows; its rows in Notifications and Sounds, and its cards on
-screen. Its stored settings stay. A plain module asks `featureOn(id)`
+their search rows; its rows in Notifications and Sounds, its indicator in
+the title bar, and its cards on screen. Its stored settings stay. A plain module asks `featureOn(id)`
 (`src/features/built-in.js`); a component reads `builtIns` from `usePlugins()`.
 
 Not covered: the island has no slot for a feature, so there is nothing to turn

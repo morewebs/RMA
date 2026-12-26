@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Globe, Info, Layout, SidebarSimple } from '@phos
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AboutModal from './AboutModal.jsx'
 import InfoBadge from './InfoBadge.jsx'
+import { BuiltInIndicators } from './features/built-in-host.jsx'
 import NeedsYouMark from './features/notify/NeedsYouMark.jsx'
 import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
@@ -164,6 +165,7 @@ export default function TitleBar({
           edge on macOS (which draws no caption buttons). Another pane beside
           this one is one click away (Ctrl+\; Ctrl+Shift+\ splits downward). */}
       <div className="tb-right">
+        <BuiltInIndicators />
         {onSplit && (
           <button className="tb-toggle" data-picker="workspace-layout" onClick={onSplit} title="Workspace layout" aria-label="Workspace layout" aria-haspopup="menu" aria-expanded={workspaceLayoutOpen}>
             <Layout size={18} aria-hidden="true" />
