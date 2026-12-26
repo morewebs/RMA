@@ -6,9 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretDown } from '@phosphor-icons/react'
 import AddModels from './models/AddModels.jsx'
-import ComposerOptions from './ComposerOptions.jsx'
 import { EffortLabel, EffortSlider, effortLabel } from './EffortPicker.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
+import ModelButton from './models/ModelButton.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import PickerMenu from './PickerMenu.jsx'
@@ -27,6 +27,7 @@ import { openingModel, voiceOnly } from './models/connections.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useConsole } from './state/console.jsx'
 import { useSavedAccountChoice } from './use-app-accounts.js'
+import { useRowGlide } from './use-row-glide.js'
 
 const NO_ROWS = []
 const NO_CATALOG = { key: null, models: NO_ROWS, borrowed: false }
@@ -104,10 +105,10 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
   const [managing, setManaging] = useState(false)
   const web = isWeb()
   const composer = look === 'composer'
-  const optionsRef = useRef(null)
   const rowRef = useRef(null)
   const permission = value.permission_mode ?? BOT_PERMISSIONS.default_permission
   const permissionName = permissionModeLabel(permission)
+  useRowGlide(rowRef, [run.appName, run.modelName, run.effort, permissionName].join('\n'))
   // The bot keeps it, and the next new chat, bot or automation starts with it.
   const pickPermission = (id) => {
     rememberPermission(BOT_PERMISSIONS.id, id, BOT_PERMISSIONS.permission_modes)
@@ -131,21 +132,27 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
       {caret}
     </button>
   )
-  const modelButton = (
-    <button type="button" className={button} data-picker={composer ? 'model' : 'bot-model'} disabled={disabled || !run.app?.available}
-      aria-haspopup="listbox" aria-expanded={opened('model')} aria-label={`Model: ${run.modelName}`} title={composer ? 'Model' : undefined} onClick={toggle('model')}>
-      {composer ? <span className="nc-picker-value"><span className="nc-control-label">{run.modelName}</span></span> : <span className="bp-pick-label">{run.modelName}</span>}
+  // In the message box the model and its effort are one control.
+  const effortChoice = composer && run.efforts.length > 0
+    ? { tiers: run.efforts, value: run.effort, set: (effort) => onChange({ effort }) } : null
+  const modelButton = composer ? (
+    <ModelButton model={run.modelName} tiers={run.efforts} effort={run.effort} open={opened('model')}
+      disabled={disabled || !run.app?.available} title="Model" onClick={toggle('model')} />
+  ) : (
+    <button type="button" className={button} data-picker="bot-model" disabled={disabled || !run.app?.available}
+      aria-haspopup="listbox" aria-expanded={opened('model')} aria-label={`Model: ${run.modelName}`} onClick={toggle('model')}>
+      <span className="bp-pick-label">{run.modelName}</span>
       {caret}
     </button>
   )
-  const effortButton = run.efforts.length > 0 && (named || !composer) && (
-    <button type="button" className={`${button}${composer ? '' : ' bp-pick--effort'}`} data-picker={composer ? 'effort' : 'bot-effort'} disabled={disabled}
-      aria-haspopup="dialog" aria-expanded={opened('effort')} aria-label={`Effort: ${effortLabel(run.effort)}`} title={composer ? 'Effort' : undefined} onClick={toggle('effort')}>
-      {composer ? <span className="nc-picker-value"><EffortLabel text={effortLabel(run.effort)} /></span> : <EffortLabel text={effortLabel(run.effort)} />}
+  const effortButton = run.efforts.length > 0 && !composer && (
+    <button type="button" className={`${button} bp-pick--effort`} data-picker="bot-effort" disabled={disabled}
+      aria-haspopup="dialog" aria-expanded={opened('effort')} aria-label={`Effort: ${effortLabel(run.effort)}`} onClick={toggle('effort')}>
+      <EffortLabel text={effortLabel(run.effort)} />
       {caret}
     </button>
   )
-  const permissionButton = (named || !composer) && (
+  const permissionButton = (
     <button type="button" className={button} data-picker={composer ? 'permission' : 'bot-permission'} disabled={disabled} data-permission={permission}
       aria-haspopup="listbox" aria-expanded={opened('permission')} aria-label={`Permission: ${permissionName}`} title={composer ? 'Permission' : undefined} onClick={toggle('permission')}>
       {composer ? <span className="nc-picker-value"><PermissionIcon mode={permission} /><span className="nc-control-label">{permissionName}</span></span>
@@ -153,27 +160,18 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
       {caret}
     </button>
   )
-  // A narrow composer keeps these behind Chat options, as a chat's does.
-  const fromOptions = (kind) => () => setPicker({ kind, opener: optionsRef.current?.querySelector('.nc-compact-options') })
   if (openRef) {
     openRef.current = (kind) => {
       const opener = rowRef.current?.querySelector(`[data-picker='${kind}']`)
       if (opener) setPicker({ kind, opener })
-      else fromOptions(kind)()
     }
   }
-  const folded = composer && !named && [
-    ...(run.efforts.length > 0 ? [{ label: 'Effort', hint: effortLabel(run.effort), onSelect: fromOptions('effort') }] : []),
-    { label: 'Permission', hint: permissionName, onSelect: fromOptions('permission') },
-  ]
 
   return (
     <>
-      {composer ? <>
-        <div className="nc-pickers" ref={rowRef}>{appButton}{modelButton}{effortButton}{permissionButton}</div>
-        {folded && <span className="bp-options" ref={optionsRef}><ComposerOptions items={folded}
-          label={`Chat options: ${folded.map((item) => `${item.label} ${item.hint}`).join(', ')}`} title={folded.map((item) => item.label).join(' and ')} /></span>}
-      </> : (
+      {composer ? (
+        <div className="nc-pickers" ref={rowRef}>{appButton}{modelButton}{permissionButton}</div>
+      ) : (
         <div className="bp-run">
           <div className="bp-run-field"><span>App</span>{appButton}</div>
           <div className="bp-run-field"><span>Model</span><div className="bp-run-model">{modelButton}{effortButton}</div></div>
@@ -207,7 +205,7 @@ export function BotRunPickers({ run, value, onChange, look = 'fields', named = t
         <ModelPicker app={run.appId} appName={run.appName} appModels={ownModelRows(run.models, run.appId)} connections={run.connections} sharing={run.sharing}
           selected={{ model: value.model ?? run.word, source: value.default_model_connection_id ?? run.source }} canConnect={!web && !run.remote}
           emptyLine={`Add models on ${run.where}`} note={run.borrowed ? BORROWED_MODELS : null}
-          onPick={chooseModel} onConnect={() => { close(); setAdding(true) }} onClose={close} place={place} opener={picker.opener} />
+          onPick={chooseModel} onConnect={() => { close(); setAdding(true) }} onClose={close} place={place} opener={picker.opener} effort={effortChoice} />
       )}
       {opened('effort') && (
         <EffortSlider tiers={run.efforts} value={run.effort} modelLabel={run.modelName} opener={picker.opener} fast={false} fastSupported={false}

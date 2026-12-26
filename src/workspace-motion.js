@@ -139,8 +139,8 @@ export function liftPrompt(thread, source) {
 }
 
 const paneNodes = area => area.querySelectorAll(':scope > .split-pane:not([inert])')
-const composerIn = pane => pane.querySelector('.newchat .nc-box, .chatview:not([data-docking]) .cv-box')
-const controlsIn = box => box.querySelectorAll('.cv-foot > *, .nc-foot > *, textarea')
+const composerIn = pane => pane.querySelector(':is(.newchat, .chatview:not([data-docking])) .cv-box')
+const controlsIn = box => box.querySelectorAll('.cv-foot > *, textarea')
 const changed = (from, to) => from.width && from.height && to.width && to.height &&
   ['left', 'top', 'width', 'height'].some(key => Math.abs(from[key] - to[key]) >= 0.5)
 
@@ -161,7 +161,7 @@ export function movePanes(area, { snapshot: previous, maximized }) {
   // the frame is now. Never cancel an animation inside the actual chat.
   for (const pane of panes) {
     const box = composerIn(pane)
-    const nodes = [pane, ...pane.querySelectorAll('.nc-above, .nc-under, .nc-welcome')]
+    const nodes = [pane, ...pane.querySelectorAll('.nc-above, .nc-headline')]
     if (box) nodes.push(box, ...controlsIn(box))
     for (const node of nodes) {
       for (const animation of node.getAnimations()) {
@@ -210,24 +210,18 @@ export function movePanes(area, { snapshot: previous, maximized }) {
     const to = bounds[i]
     if (!changed(from, to)) return
     reshape(box, controlsIn(box), from, to, unfold)
-    // Carry the destination row above the field and the auth and preset
-    // rows below it with the field, instead of letting them cross its path.
+    // Carry the line on top of the field with it, and the headline over both,
+    // instead of letting them cross its path.
     const home = box.closest('.newchat')
     if (!home) return
-    const split = area.classList.contains('is-split')
     const topDelta = from.top - to.top
-    const bottomDelta = from.bottom - to.bottom
     const above = home.querySelector('.nc-above')
-    const under = home.querySelector('.nc-under')
-    const welcome = home.querySelector('.nc-welcome')
+    const headline = home.querySelector('.nc-headline')
     if (above) move(above, [
       { translate: `0 ${topDelta}px`, opacity: 0 }, { translate: '0 0', opacity: 1 },
     ], unfold)
-    if (under) move(under, [
-      { translate: `0 ${bottomDelta}px`, opacity: 0 }, { translate: '0 0', opacity: 1 },
-    ], unfold)
-    if (welcome && split && topDelta < 0) move(welcome, [
-      { translate: '0 -76px' }, { translate: '0 0' },
+    if (headline) move(headline, [
+      { translate: `0 ${topDelta / 2}px` }, { translate: '0 0' },
     ], unfold)
   })
   for (const divider of area.querySelectorAll(':scope > .split-divider')) {

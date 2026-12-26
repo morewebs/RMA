@@ -50,3 +50,22 @@ export function useCompactComposer(viewRef, limit, foldInSplit = false) {
   }, [viewRef, limit, foldInSplit])
   return narrowWindow || narrowView
 }
+
+// Lower than this a New chat page has no room over its message box for the
+// headline, so the project moves to the line on top of the box.
+const SHORT_VIEW_HEIGHT = 290
+
+/** Whether the view (`viewRef`) is that low. */
+export function useShortView(viewRef) {
+  const [short, setShort] = useState(false)
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view || typeof ResizeObserver === 'undefined') return undefined
+    const measure = () => setShort(view.clientHeight > 0 && view.clientHeight < SHORT_VIEW_HEIGHT)
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(view)
+    return () => watch.disconnect()
+  }, [viewRef])
+  return short
+}

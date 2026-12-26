@@ -3,9 +3,10 @@
 // together, and it applies as it is made: a reply that is running goes on, and
 // the next message uses the pick.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus } from '@phosphor-icons/react'
 import PickerMenu from '../PickerMenu.jsx'
+import ModelControls from './ModelControls.jsx'
 import {
   APP_SOURCE, CONNECT_ROW, YOUR_SECTION, loadCollapsed, modelSections, openingSections, pickedModel,
   saveCollapsed,
@@ -14,11 +15,17 @@ import './model-picker.css'
 
 /// `connections` is the machine's list, or null while it has none to give (an
 /// older RMA, a paired phone), which leaves the App's own list as it was.
-/// `inChat`: the pick is for a chat that has started.
+/// `inChat`: the pick is for a chat that has started. `effort` and `fast` are
+/// ModelControls' own, and `startAt="effort"` opens the menu on the slider.
 export default function ModelPicker({
   app, appName, appModels, connections, sharing = null, selected, inChat = false, revealYours = false,
-  canConnect, emptyLine, onPick, onConnect, onClose, ...menu
+  canConnect, emptyLine, onPick, onConnect, onClose, effort = null, fast = null, startAt = null, ...menu
 }) {
+  const rangeRef = useRef(null)
+  // After the menu's own focus, which goes to its search field.
+  useEffect(() => {
+    if (startAt === 'effort') rangeRef.current?.focus({ preventScroll: true })
+  }, [startAt])
   const [collapsed, setCollapsed] = useState(() => {
     const open = openingSections(loadCollapsed(app), selected.source)
     return revealYours ? { ...open, [YOUR_SECTION]: false } : open
@@ -58,6 +65,7 @@ export default function ModelPicker({
         },
       } : null}
       selectedId={selectedId}
+      controls={effort || fast ? <ModelControls effort={effort} fast={fast} rangeRef={rangeRef} /> : null}
       onChoose={choose}
       onClose={onClose}
       renderIcon={(item) => (item.action ? <Plus size={14} aria-hidden="true" /> : null)}

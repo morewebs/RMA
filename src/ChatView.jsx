@@ -17,7 +17,6 @@ import {
   X,
   ArrowBendUpLeft,
   ImageSquare,
-  Lightning,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
@@ -60,13 +59,12 @@ import LatestButton from './LatestButton.jsx'
 import { CopyReply, Reply, copyCode } from './ReplyTools.jsx'
 import { jumpStart, newestWords, stillFollows } from './latest.js'
 import PickerMenu from './PickerMenu.jsx'
-import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
-import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
 import { botPermission, chatRun } from './bot-run.js'
 import { rememberPermission } from './last-permission.js'
+import ModelButton from './models/ModelButton.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
   APP_SOURCE, connectedModelName, connectionOf, modelChoices, modelSections,
@@ -114,6 +112,7 @@ import TaskStrip from './TaskStrip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
 import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
+import { useRowGlide } from './use-row-glide.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
@@ -711,8 +710,7 @@ export default function ChatView({
   const [runError, setRunError] = useState(null)
   const [picker, setPicker] = useState(null)
   const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
-  const pickerLeaving = exiting != null && exiting !== 'effort'
-  const effortLeaving = exiting === 'effort'
+  const pickerLeaving = exiting != null
   // `borrowed`: the list is the existing sign-in's, not the chat's account's.
   const [{ models, borrowed: borrowedModels }, setCatalog] = useState(NO_CATALOG)
   const [nextCatalog, setNextCatalog] = useState(NO_CATALOG)
@@ -1145,6 +1143,14 @@ export default function ChatView({
     : Boolean(permissionValue))
   const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
+  // The effort and Fast of the model on screen, or null where they cannot be
+  // changed here.
+  const effortChoice = !changesApp && canChange.effort && efforts.length
+    ? { tiers: efforts, value: chat.effort, set: (effort) => saveChatOptions({ effort }) } : null
+  const fastChoice = !changesApp && canChange.fast && harness?.fast_supported === true
+    ? { on: Boolean(chat.fast), set: (fast) => saveChatOptions({ fast }) } : null
+  const pickersRef = useRef(null)
+  useRowGlide(pickersRef, [runApp, nextAccountName, runModel, effortChoice && chat.effort, permissionLabel].join('\n'))
   // The / and @ menus, asking the machine that runs this chat.
   const menus = useComposerMenus({
     text,
@@ -1171,8 +1177,8 @@ export default function ChatView({
       export: canCopyChat(chat) ? () => void control(() => runCommand({ name: 'export' }), { lockComposer: false }) : null,
       newChat: () => void runCommand({ name: 'new' }),
       model: canChange.model && (appModelItems.length || connections) ? { value: runModel ?? 'Default model', open: () => openModelPicker()() } : null,
-      effort: !changesApp && canChange.effort && efforts.length ? { tiers: efforts, value: chat.effort, set: (effort) => saveChatOptions({ effort }) } : null,
-      fast: !changesApp && canChange.fast && harness?.fast_supported === true ? { on: Boolean(chat.fast), set: (fast) => saveChatOptions({ fast }) } : null,
+      effort: effortChoice,
+      fast: fastChoice,
       permission: !changesApp && canPickPermission ? { value: permissionLabel, open: () => togglePicker('permission')() } : null,
     },
   })
@@ -1399,18 +1405,18 @@ export default function ChatView({
   }, [changesApp, runApp, connection.state, chatExecutor, nextAccountId, nextAccounts.loading, nextPlan, nextListsAccounts])
 
   const hidePicker = () => dismiss(picker?.kind)
-  const leaveEffort = () => dismiss('effort')
   const composerMenu = {
     onClose: hidePicker,
     opener: picker?.opener,
     place: 'above',
     leaving: pickerLeaving,
   }
-  const openModelPicker = ({ reveal = false } = {}) => (event) => {
+  // `part` is where the keyboard starts in that menu: the effort, or else the models.
+  const openModelPicker = ({ reveal = false, part = null } = {}) => (event) => {
     // A server can have gone since the last look; the list on hand shows
     // meanwhile.
     if (connections && picker?.kind !== 'model') refreshConnections(chatExecutor).catch(() => {})
-    if (!reveal) return togglePicker('model')(event)
+    if (!reveal) return togglePicker('model', { part })(event)
     const opener = composerOpener(composerBoxRef.current, 'model')
     if (!opener) return false
     cancelExit()
@@ -1441,7 +1447,7 @@ export default function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arriving, connections])
   const modelName = (id) => sourceId ? connectedModelName(connections, sourceId, id) : modelDisplayName(models, id, chat.harness)
-  const togglePicker = (kind) => (event) => {
+  const togglePicker = (kind, more = null) => (event) => {
     const isSame = picker != null && picker.kind === kind
     if (isSame) {
       dismiss(kind)
@@ -1450,10 +1456,9 @@ export default function ChatView({
     const anchor = composerOpener(composerBoxRef.current, kind, event?.currentTarget)
     if (!anchor) return false
     cancelExit()
-    setPicker({ kind, opener: anchor })
+    setPicker({ ...more, kind, opener: anchor })
     return true
   }
-  const toggleEffort = togglePicker('effort')
   const closeApps = () => {
     setManagingHarnesses(null)
     accountState.refresh()
@@ -1817,10 +1822,6 @@ export default function ChatView({
   // The keyboard acts on the focused pane's chat (keyboard.jsx). A key
   // whose action can't happen here - no running turn to interrupt, no
   // model list - falls through untouched.
-  // What a folded box keeps behind Chat options.
-  const foldedOptions = [
-    ...(!changesApp && canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
-  ]
   const changePermission = async (id) => {
     if (!canPickPermission) return
     setPicker(null)
@@ -1863,7 +1864,7 @@ export default function ChatView({
   useShortcut('pick-model', () => canChange.model && (appModelItems.length || connections) ? openModelPicker()() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
   useShortcut('pick-effort', () =>
-    canChange.effort && efforts.length > 0 ? toggleEffort() : false, focused)
+    effortChoice ? openModelPicker({ part: 'effort' })() : false, focused)
   useShortcut('pick-permission', () => canPickPermission ? togglePicker('permission')() : false, focused)
   useShortcut(
     'toggle-fast',
@@ -1963,7 +1964,6 @@ export default function ChatView({
   const steerButton = turnOpen ? (INTERRUPT_STEER.has(chat.harness) ? 'Interrupt + send' : 'Steer') : 'Send now'
   const hintSteer = useHint('steer')
   const hintModel = useHint('pick-model')
-  const hintEffort = useHint('pick-effort')
   const hintPermission = useHint('pick-permission')
 
   const renderRailItem = (item) => (
@@ -2514,10 +2514,10 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {/* The App, the model and the permission are always in sight. A
-                folded box shows the App and the permission as their marks and
-                keeps the effort behind Chat options. */}
-            <div className="nc-pickers">
+            {/* The App, the model with its effort and the permission are always
+                in sight. A folded box shows the App and the permission as
+                their marks. */}
+            <div className="nc-pickers" ref={pickersRef}>
               <button
                 type="button"
                 className="nc-meta nc-run-app"
@@ -2553,20 +2553,16 @@ export default function ChatView({
                 note={`Choose which ${harnessLabel(picker.app, availableApps)} sign-in this chat goes on with.`}
                 onChoose={id => { if (!pickerLeaving) chooseAppAccount(id) }}
               />}
-              <button
-                type="button"
-                className="nc-meta nc-meta--picker"
-                onClick={openModelPicker()}
-                aria-haspopup="listbox"
-                aria-expanded={picker?.kind === 'model'}
-                data-picker="model"
-                data-unset={!runPick.model || undefined}
+              <ModelButton
+                model={runModel ?? 'Default model'}
+                unset={!runPick.model}
+                tiers={effortChoice?.tiers}
+                effort={chat.effort}
+                fast={!changesApp && Boolean(chat.fast) && harness?.fast_supported === true}
+                open={picker?.kind === 'model'}
                 title={hintModel(runSource ? `Model from ${runSource.name}` : 'Model - applies to the next turn')}
-              >
-                <span className="nc-picker-value">
-                  <span className="nc-control-label">{runModel ?? 'Default model'}</span>
-                </span>
-              </button>
+                onClick={openModelPicker()}
+              />
               {picker?.kind === 'model' && (
                 <ModelPicker
                   app={runApp}
@@ -2582,40 +2578,10 @@ export default function ChatView({
                   note={runBorrowed ? BORROWED_MODELS : null}
                   onPick={pickModel}
                   onConnect={() => openModels()}
+                  effort={effortChoice}
+                  fast={fastChoice}
+                  startAt={picker.part}
                   {...composerMenu}
-                />
-              )}
-              {!compactControls && !changesApp && canChange.effort && efforts.length > 0 && (
-                <button
-                  type="button"
-                  className="nc-meta nc-meta--picker"
-                  onClick={toggleEffort}
-                  aria-haspopup="dialog"
-                  aria-expanded={picker?.kind === 'effort'}
-                  data-picker="effort"
-                  title={hintEffort("The app's own effort")}
-                >
-                  <span className="nc-picker-value">
-                    {chat.fast && harness?.fast_supported === true && (
-                      <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
-                    )}
-                    <EffortLabel text={effortLabel(chat.effort)} />
-                  </span>
-                </button>
-              )}
-              {canChange.effort && efforts.length > 0 && (picker?.kind === 'effort' || effortLeaving) && (
-                <EffortSlider
-                  tiers={efforts}
-                  value={chat.effort}
-                  modelLabel={chat.model ? modelName(chat.model) : null}
-                  leaving={effortLeaving}
-                  opener={picker?.opener}
-                  fast={Boolean(chat.fast)}
-                  fastSupported={canChange.fast && harness?.fast_supported === true}
-                  onEffort={(tier) => saveChatOptions({ effort: tier })}
-                  onFast={() => saveChatOptions({ fast: !chat.fast })}
-                  onPickModel={canChange.model ? () => openModelPicker()() : null}
-                  onClose={leaveEffort}
                 />
               )}
               {!changesApp && showsPermission && (
@@ -2638,10 +2604,6 @@ export default function ChatView({
                 </button>
               )}
             </div>
-            {compactControls && foldedOptions.length > 0 && <ComposerOptions
-              label={`Chat options: ${foldedOptions.map((item) => `${item.label} ${item.hint}`).join(', ')}`}
-              title={foldedOptions.map((item) => item.label).join(' and ')}
-              items={foldedOptions} />}
             <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A

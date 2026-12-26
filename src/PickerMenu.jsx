@@ -85,6 +85,7 @@ export default function PickerMenu({
   wide, // room for sublines without cramped trailing text
   compact = false, // tighter row density and width (e.g. model selector)
   className, // surface-specific styling without a separate dropdown engine
+  controls, // settings of the chosen row, pinned under the list; the menu is then a dialog that holds a list
   footer, // a pinned action row under the list; renders in the empty state too
   note, // one line under the search field, for a list the caller knows is stale
   hideSearch,
@@ -178,7 +179,8 @@ export default function PickerMenu({
         offsetTop: visual?.offsetTop ?? 0,
         offsetLeft: visual?.offsetLeft ?? 0,
       }
-      const heightLimit = Math.max(0, Math.min(actions ? 620 : compact ? 280 : 380, viewport.height - 16))
+      const extra = el.querySelector(':scope > .nc-controls')?.offsetHeight ?? 0
+      const heightLimit = Math.max(0, Math.min((actions ? 620 : compact ? 280 : 380) + extra, viewport.height - 16))
       el.style.maxHeight = `${heightLimit}px`
       markScrolling(el)
       if (actions && phone) {
@@ -240,6 +242,7 @@ export default function PickerMenu({
       else onClose()
       return
     }
+    if (e.target.closest?.('.nc-controls')) return
     const typingInQuery = searchRef.current === e.target
     // Left and Right fold and unfold the section the cursor is in. In a
     // search they belong to the text caret, and nothing is folded.
@@ -375,7 +378,7 @@ export default function PickerMenu({
     <div
       ref={panelRef}
       className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${compact ? ' nc-menu--compact' : ''}${leaving ? ' is-out' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
-      role={actions ? (phone ? 'dialog' : 'menu') : 'listbox'}
+      role={actions ? (phone ? 'dialog' : 'menu') : controls ? 'dialog' : 'listbox'}
       aria-modal={actions && phone ? true : undefined}
       tabIndex={-1}
       aria-label={label}
@@ -399,7 +402,8 @@ export default function PickerMenu({
         />
       )}
       {note && <p className="nc-note">{note}</p>}
-      <div className="nc-items" role={actions && phone ? 'menu' : undefined} aria-label={actions && phone ? label : undefined}>
+      <div className="nc-items" role={actions ? (phone ? 'menu' : undefined) : controls ? 'listbox' : undefined}
+        aria-label={controls || (actions && phone) ? label : undefined}>
         {sections ? sections.map((section) => {
           if (!searching) flatIndex++
           const at = flatIndex
@@ -449,6 +453,7 @@ export default function PickerMenu({
         ))}
         {filtered.length === 0 && <div className="nc-empty">{emptyLine}</div>}
       </div>
+      {controls && <div className="nc-controls">{controls}</div>}
       {footer && <div className="nc-footer">{footer}</div>}
     </div>
   )

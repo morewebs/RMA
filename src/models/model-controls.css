@@ -1,0 +1,45 @@
+/* The effort beside the model's name: the same control, a quieter word. A long
+   model name gives way first. */
+.nc-model-effort {
+  flex: none;
+  max-inline-size: 12ch;
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nc-meta--picker:is(:hover, [aria-expanded='true']) .nc-model-effort { color: var(--text-2); }
+.nc-meta .nc-model-fast { flex: none; color: var(--text-accent); }
+
+/* Under the models, ruled off from them edge to edge. */
+.nc-controls {
+  flex: none;
+  margin: var(--menu-pad) calc(-1 * var(--menu-pad)) 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--menu-rule);
+}
+.nc-controls + .nc-footer { margin-top: 0; }
+.mc-head { display: flex; align-items: center; gap: 6px; min-height: 24px; font: 400 var(--type-ui) var(--font-sans); }
+.mc-head > span { color: var(--text-3); }
+.mc-head > strong { color: var(--text-1); font-weight: 500; }
+.mc-fast {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin: 0 -6px 0 auto;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-3);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+}
+.mc-fast:first-child { margin-inline: -6px auto; }
+.mc-fast:hover { background: var(--surface-hover); color: var(--text-1); }
+.mc-fast[aria-pressed='true'] { color: var(--text-accent); }
+.mc-fast:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.mc .effort-panel-slider { margin: 4px 0 0; }
+.nc-menu.is-phone .mc-fast { height: var(--control-touch); padding: 0 12px; }
+.nc-menu.is-phone .effort-panel-slider { block-size: var(--control-touch); margin: 0; }
