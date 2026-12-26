@@ -78,7 +78,7 @@ test('a permission is never guessed while the log has not said, and never grows'
   assert.equal(outsideSettings(row, {}, app, last).permissionMode, 'bypass_permissions', 'the log says none: the last choice')
   assert.equal(permissionNote('ready', { permissionMode: null }), null)
   assert.equal(outsideSettings(row, { permission_mode: 'plan' }, app, last).permissionMode, 'manual', 'the strictest it has')
-  assert.equal(outsideSettings(row, { permission_mode: 'auto' }, app, last).permissionMode, 'manual')
+  assert.equal(outsideSettings(row, { permission_mode: 'auto' }, app, last).permissionMode, 'accept_edits', 'the closest that allows no more')
   assert.equal(outsideSettings(row, { permission_mode: 'plan' }, null, last).permissionMode, 'plan', 'before the App is known')
   const unsure = outsideNotice(row, { open: 'no', folder: true }, { unsure: true })
   assert.match(unsure.words, /which permission/)
