@@ -381,6 +381,15 @@ test('a cached row takes the status a summary carries, and keeps its own when it
   assert.equal(older.updated_at, 10, 'and time never runs backwards')
 })
 
+test('a row says which bot its chat belongs to before its log is read', () => {
+  const [row] = mergeSyncedSummaries([{ payload: { sessions: [{ id: 'b1', executor: 'm1', head: 4, updated_at: 40, bot_id: 'scout' }] } }])
+  assert.equal(syncedSession(row).bot_id, 'scout')
+  // An older computer does not say; the log still does.
+  const [older] = mergeSyncedSummaries([{ payload: { sessions: [{ id: 'b1', executor: 'm1', head: 4, updated_at: 40 }] } }])
+  assert.equal('bot_id' in syncedSession(older), false)
+  assert.equal(syncedSession(older, [logged(0, 'session.created', { session: { id: 'b1', bot_id: 'scout' } })]).bot_id, 'scout')
+})
+
 test('a row carries when it was created and when the user last wrote, and neither runs backwards', () => {
   const sent = { id: 'w1', executor: 'm1', head: 4, updated_at: 40, created_at: 3, last_prompt_at: 12 }
   const [row] = mergeSyncedSummaries([{ payload: { sessions: [sent] } }])

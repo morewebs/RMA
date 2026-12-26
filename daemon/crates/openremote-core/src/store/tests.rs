@@ -1303,6 +1303,7 @@ fn deletion_is_remembered_and_removal_purges_synced_chats_only() {
     let private = session();
     let mut synced = session();
     synced.executor = Some(me);
+    synced.bot_id = Some("scout".into());
     let mut other = session();
     other.executor = Some(me);
     for s in [&private, &synced, &other] {
@@ -1316,6 +1317,7 @@ fn deletion_is_remembered_and_removal_purges_synced_chats_only() {
     let row = summaries.iter().find(|row| row.id == synced.id).unwrap();
     assert_eq!(row.created_at, synced.created_at);
     assert_eq!(row.last_prompt_at, None);
+    assert_eq!(row.bot_id.as_deref(), Some("scout"));
 
     let stone = Tombstone { at: 1, by: me };
     store.tombstone(other.id, stone).unwrap();

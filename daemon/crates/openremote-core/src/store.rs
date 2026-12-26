@@ -103,6 +103,10 @@ pub struct SessionSummary {
     /// When the user last sent it a message (`Session::last_prompt_at`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_prompt_at: Option<i64>,
+    /// The bot it belongs to, so a list can keep it with that bot before the
+    /// chat's log is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
 }
 
 /// What a replicated append did.
@@ -2262,6 +2266,7 @@ impl Store {
                     created_at: s.created_at,
                     updated_at: s.updated_at,
                     last_prompt_at: s.last_prompt_at,
+                    bot_id: s.bot_id.clone(),
                 })
             })
             .collect();

@@ -24,6 +24,7 @@ export function liveFields(session) {
   if (session?.parent && typeof session.parent === 'object') out.parent = session.parent
   if (session?.created_at > 0) out.created_at = session.created_at
   if (session?.last_prompt_at > 0) out.last_prompt_at = session.last_prompt_at
+  if (typeof session?.bot_id === 'string' && session.bot_id) out.bot_id = session.bot_id
   return out
 }
 
