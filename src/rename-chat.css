@@ -39,12 +39,12 @@
 /* The one positive button in the family: the panel's other modals are
    destructive, so there is no shared modifier for this yet. */
 .rn-primary {
-  background: var(--accent);
-  color: #fff;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .rn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--primary-button-hover);
 }
 
 /* Keep the actions under the editor, not in its scrolling field and note. */

@@ -109,12 +109,12 @@
 }
 
 .fb-foot .dv-act.primary:not(:disabled) {
-  background: var(--text-primary);
-  color: var(--surface-canvas);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .fb-foot .dv-act.primary:not(:disabled):hover {
-  background: white;
+  background: var(--primary-button-hover);
 }
 
 @media (max-width: 639px) {

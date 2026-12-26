@@ -259,8 +259,8 @@
 
 .si-button--primary {
   border-color: transparent;
-  background: var(--si-action);
-  color: #221e2b;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .si-close:hover, .si-text-button:hover, .si-button:hover:not(:disabled) {
@@ -269,8 +269,8 @@
 }
 
 .si-button--primary:hover:not(:disabled) {
-  background: #e0d7ef;
-  color: #221e2b;
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .si-button:disabled, .si-text-button:disabled {

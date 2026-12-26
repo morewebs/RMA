@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowRight, FileText, Plus, TextAa, X } from '@phosphor-icons/react'
+import { ArrowRight, CaretDown, ChatCircle, FileText, Plus, TextAa, X } from '@phosphor-icons/react'
 import { automationPresets, presetDraft, suggestPresets } from './automation-presets.js'
 import { newChatStart, startRule } from './defaults.js'
 import { useDialog } from './dialog-focus.js'
@@ -91,7 +91,9 @@ export default function AutomationStarter({ onClose, onDraft }) {
           </section>
 
           <details className="am-suggestions" onToggle={(event) => setScan(event.currentTarget.open)}>
-            <summary tabIndex={0}>Suggestions from local chats</summary>
+            <summary tabIndex={0}>
+              <ChatCircle size={17} aria-hidden="true" /> Suggestions from local chats <CaretDown size={12} aria-hidden="true" />
+            </summary>
             <p>Checks recent chat titles on this computer. Nothing is sent or started.</p>
             {scan && (suggestions.length ? (
               <div className="am-template-list">

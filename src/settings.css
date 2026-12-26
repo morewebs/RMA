@@ -987,13 +987,13 @@ html[data-density='compact'] .am-rule {
 :where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary),
 :where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary):hover:not(:disabled) {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
   font-weight: 600;
 }
 
 :where(.stg-panel, .mdl-connect, .dv-apps-editor) :is(.pn-btn--primary, .dv-act.dv-apps-primary):hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--primary-button-hover);
 }
 
 /* Keys as they sit on a keyboard, one cap each. */

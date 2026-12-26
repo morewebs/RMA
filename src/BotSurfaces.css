@@ -1,5 +1,5 @@
 /* Flat Windows-first dark styling for RMA Bot Surfaces:
-   RoutineBox, MemoryView, ArtifactPanel, ApprovalCard, ConversationAllowancesBar,
+   MemoryView, ArtifactPanel, ApprovalCard, ConversationAllowancesBar,
    and compact ChatView Bot controls.
    Uses RMA dark design tokens, zero elevation blurs, layout-stable anchored slots,
    and dual reduced-motion gating (media query + html[data-reduce-motion]). */
@@ -88,9 +88,7 @@
 
 /* ---- Shared surfaces, cards, lists, rows ---- */
 
-.bs-routine-box,
-.bs-section,
-.bs-bands {
+.bs-section {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -207,12 +205,6 @@
   overflow-wrap: anywhere;
 }
 
-.bs-row-error {
-  margin: 2px 0 0;
-  font: 500 12px/1.4 var(--font-sans);
-  color: var(--red);
-}
-
 .bs-meta-line {
   display: flex;
   align-items: center;
@@ -266,13 +258,13 @@
 
 .bs-btn--primary {
   border-color: transparent;
-  background: var(--fg, var(--text-1));
-  color: var(--bg-app);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .bs-btn--primary:hover:not(:disabled) {
-  background: var(--text-accent);
-  color: var(--bg-app);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .bs-btn--danger {
@@ -310,11 +302,6 @@
   border-color: var(--border, var(--line));
   background: var(--surface-hover);
   color: var(--fg, var(--text-1));
-}
-
-.bs-icon-btn--danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.14);
-  color: var(--red);
 }
 
 .bs-text-btn {
@@ -523,9 +510,8 @@
   color: var(--fg, var(--text-1));
 }
 
-/* ---- RoutineBox NL composer, bands, Chief of Staff ---- */
+/* ---- inline forms, notices and empty states ---- */
 
-.bs-nl-form,
 .bs-inline-form {
   display: flex;
   align-items: center;
@@ -535,12 +521,6 @@
 
 .bs-nl-input {
   flex: 1 1 240px;
-}
-
-.bs-starters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
 }
 
 /* Anchored layout-stable feedback slot below composer/tabs */
@@ -576,43 +556,6 @@
   flex: none;
 }
 
-.bs-toast-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.bs-finish-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-control);
-  background: var(--surface-field);
-}
-
-.bs-finish-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-
-.bs-finish-head strong {
-  color: var(--fg, var(--text-1));
-}
-
-.bs-finish-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .bs-inline-banner {
   display: flex;
   align-items: center;
@@ -623,17 +566,6 @@
   border-radius: var(--radius-control);
   background: var(--surface-field);
   font-size: 12.5px;
-}
-
-.bs-inline-banner--danger {
-  border-color: rgba(248, 113, 113, 0.45);
-  background: rgba(248, 113, 113, 0.08);
-  color: var(--fg, var(--text-1));
-}
-
-.bs-inline-banner--danger svg {
-  color: var(--red);
-  flex: none;
 }
 
 .bs-inline-banner-copy {
@@ -667,33 +599,6 @@
   line-height: 1.45;
 }
 
-.bs-band {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.bs-band-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bs-band-title {
-  font: 600 12px/1.3 var(--font-sans);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted, var(--text-3));
-}
-
-.bs-band--running .bs-band-title {
-  color: var(--green);
-}
-
-.bs-band--warning .bs-band-title {
-  color: var(--red);
-}
-
 .bs-empty-box {
   display: flex;
   align-items: center;
@@ -713,54 +618,6 @@
   font-size: 13px;
 }
 
-/* Chief of Staff drawer */
-.bs-collapse-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg, var(--text-1));
-  text-align: left;
-  cursor: pointer;
-}
-
-.bs-collapse-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font: 600 var(--type-label) var(--font-sans);
-}
-
-.bs-chief-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border, var(--line));
-}
-
-.bs-chief-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.bs-field-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bs-chief-coverage,
-.bs-chief-instructions,
-.bs-chief-ledger,
 .bs-import-step {
   display: flex;
   flex-direction: column;

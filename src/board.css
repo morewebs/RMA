@@ -242,13 +242,13 @@
   min-height: 34px;
   padding-inline: 13px;
   border-color: transparent;
-  background: var(--text-1);
-  color: var(--bg-app);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .bd-btn--primary:hover:not(:disabled) {
-  background: var(--text-2);
-  color: var(--bg-app);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .bd-picker-btn {

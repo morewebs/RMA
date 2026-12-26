@@ -74,13 +74,13 @@
 }
 
 .machines-add {
-  background: #d5cced;
+  background: var(--primary-button);
   border-color: transparent;
-  color: #211b2d;
+  color: var(--on-primary-button);
 }
 
 .machines-add:hover:not(:disabled) {
-  background: #e5ddf9;
+  background: var(--primary-button-hover);
 }
 
 .machines-host {

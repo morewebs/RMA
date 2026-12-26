@@ -56,13 +56,13 @@
 
 .bt-btn--primary {
   border-color: transparent;
-  background: #ddd1ff;
-  color: #222033;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .bt-btn--primary:hover:not(:disabled) {
-  background: #ede5ff;
-  color: #222033;
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .bt-btn--danger {

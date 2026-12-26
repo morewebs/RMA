@@ -57,6 +57,10 @@
   --warn: var(--attention);
   --danger: var(--red);
   --focus-edge: rgb(255 255 255 / 28%);
+  /* The one main action of a page: ink on paper, in every view. */
+  --primary-button: var(--text-primary);
+  --primary-button-hover: var(--text-strong);
+  --on-primary-button: var(--surface-canvas);
   --attention-button: #f2ba65;
   --attention-button-hover: #efc594;
   --on-attention-button: #1f170d;

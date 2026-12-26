@@ -34,13 +34,12 @@
 
 .mm-primary {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 .mm-primary:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--on-accent);
-  filter: brightness(1.08);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 .mm-page .pn-btn[aria-disabled='true'] { opacity: 0.6; }
 

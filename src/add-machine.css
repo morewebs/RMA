@@ -66,12 +66,12 @@
 }
 
 .enroll-machine-action {
-  background: #d5cced;
-  color: #211b2d;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .enroll-machine-action:hover {
-  background: #e5ddf9;
+  background: var(--primary-button-hover);
 }
 
 .enroll-machine-action:disabled {

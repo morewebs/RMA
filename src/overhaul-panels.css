@@ -322,13 +322,13 @@
 
 .op-btn--primary {
   border-color: transparent;
-  background: var(--text-1);
-  color: var(--bg-app);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .op-btn--primary:hover:not(:disabled) {
-  background: var(--text-2);
-  color: var(--bg-app);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .op-btn--danger {

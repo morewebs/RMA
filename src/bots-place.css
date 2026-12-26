@@ -380,8 +380,8 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-create-name input { box-sizing: border-box; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--line-control); border-radius: 10px; background: var(--surface-field); color: var(--text-1); font: 500 16px/22px var(--font-sans); text-align: center; }
 .bp-create .bt-face-picker { justify-items: center; }
 .bp-create .bt-face-row { justify-content: center; }
-.bp-primary { width: 100%; min-height: 42px; padding: 0 16px; overflow: hidden; border: 0; border-radius: 10px; background: #ddd1ff; color: #222033; font: 600 var(--type-label) var(--font-sans); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
-.bp-primary:hover:not(:disabled) { background: #ede5ff; }
+.bp-primary { width: 100%; min-height: 42px; padding: 0 16px; overflow: hidden; border: 0; border-radius: 10px; background: var(--primary-button); color: var(--on-primary-button); font: 600 var(--type-label) var(--font-sans); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.bp-primary:hover:not(:disabled) { background: var(--primary-button-hover); }
 .bp-primary:disabled { opacity: .5; cursor: default; }
 .bp-form-note { min-height: 18px; margin: -8px 0 -10px; color: var(--red); text-align: center; }
 /* What a bot runs on, on the create screen and in the panel. */

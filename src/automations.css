@@ -91,13 +91,13 @@
   min-height: 36px;
   padding-inline: 13px;
   border-color: transparent;
-  background: var(--text-1);
-  color: var(--bg-app);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
 }
 
 .am-button--primary:hover:not(:disabled) {
-  background: white;
-  color: var(--bg-app);
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .am-tabs {
@@ -913,7 +913,36 @@
   margin: 0;
 }
 
-.am-suggestions summary,
+.am-suggestions summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  border-radius: 4px;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+
+.am-suggestions summary::-webkit-details-marker {
+  display: none;
+}
+
+.am-suggestions summary > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.am-suggestions summary > svg:last-child {
+  color: var(--text-2);
+}
+
+.am-suggestions[open] summary > svg:last-child {
+  rotate: 180deg;
+}
+
 .af-advanced summary {
   width: fit-content;
   min-height: 24px;

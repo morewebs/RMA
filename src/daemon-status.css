@@ -58,10 +58,7 @@
   line-height: 1.6;
 }
 
-/* The one action on the screen, in the console's primary language: amber
-   with a white label, and the press pulse every primary action shares - a
-   small scale dip and an amber bloom, on the house curve. Nothing here
-   invents a colour; amber marks the interaction and the greys do the rest.
+/* The one action on the screen, in the console's one primary style.
    Its height is the console's text-button height, the same 30px a panel's
    buttons stand at: the primary differs by colour, not by size. */
 .ds-cta {
@@ -70,19 +67,18 @@
   padding: 0 16px;
   border: 0;
   border-radius: var(--radius);
-  background: var(--accent);
-  color: #fff;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
   font-size: 13px;
   font-weight: 500;
   cursor: default;
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent);
   transition:
     transform 0.12s cubic-bezier(0.2, 0, 0, 1),
     box-shadow 0.12s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .ds-cta:hover {
-  filter: brightness(1.08);
+  background: var(--primary-button-hover);
 }
 
 .ds-cta:active {
