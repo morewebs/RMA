@@ -104,8 +104,8 @@ async fn search(State(app): State<Arc<App>>, Query(query): Query<SearchQuery>) -
         let now = Instant::now();
         let mut unread = app.outside_search.wait(&places, now);
         if unread.waiting > 0 {
-            let (app, places) = (Arc::clone(&app), Arc::clone(&places));
-            std::thread::spawn(move || app.outside_search.read_behind(&places, now + READS_FOR));
+            let (reader, behind) = (Arc::clone(&app), Arc::clone(&places));
+            std::thread::spawn(move || reader.outside_search.read_behind(&behind, now + READS_FOR));
             unread = app
                 .outside_search
                 .wait(&places, now + super::SEARCH_READS_FOR);
