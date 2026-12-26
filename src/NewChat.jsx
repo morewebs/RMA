@@ -241,6 +241,64 @@ export default function NewChat({
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const optionsAnchors = useRef([])
+  const presetsListRef = useRef(null)
+  // A wheel over the saved-setup chips scrolls the row sideways, not the page:
+  // the row is one line with its own horizontal scroll, and a mouse wheel only
+  // has a vertical delta. Trackpad sideways scrolls pass through unchanged.
+  useEffect(() => {
+    const list = presetsListRef.current
+    if (!list) return
+    let target = null
+    let frame = 0
+    let last = 0
+    const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      || document.documentElement.hasAttribute('data-reduce-motion')
+    const clamp = (value, max) => Math.min(max, Math.max(0, value))
+    const tick = (now) => {
+      const max = list.scrollWidth - list.clientWidth
+      const goal = clamp(target ?? list.scrollLeft, max)
+      const gap = goal - list.scrollLeft
+      if (still() || Math.abs(gap) < 0.5) {
+        list.scrollLeft = goal
+        frame = 0
+        target = null
+        return
+      }
+      const dt = last ? Math.min(64, now - last) : 16
+      last = now
+      list.scrollLeft += gap * (1 - Math.exp(-dt / 85))
+      frame = requestAnimationFrame(tick)
+    }
+    const onWheel = (event) => {
+      if (event.ctrlKey) return
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1
+      const raw = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+      const delta = raw * scale
+      const max = list.scrollWidth - list.clientWidth
+      if (!delta || max <= 0) return
+      const base = still() ? list.scrollLeft : target ?? list.scrollLeft
+      const next = clamp(base + delta, max)
+      if (next === list.scrollLeft && next === base) return
+      event.preventDefault()
+      if (still()) {
+        if (frame) cancelAnimationFrame(frame)
+        frame = 0
+        target = null
+        list.scrollLeft = next
+        return
+      }
+      target = next
+      if (!frame) {
+        last = 0
+        frame = requestAnimationFrame(tick)
+      }
+    }
+    list.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      list.removeEventListener('wheel', onWheel)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [phone, optionsOpen])
   const showPhoneOptions = (open) => {
     const view = boxRef.current?.closest('.newchat')
     if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -1737,11 +1795,12 @@ export default function NewChat({
     setPicker(null)
   }
 
-  // The saved setups, as the page's own row: ghost text, no fill and no border,
-  // the hover wash the only affordance, so the row reads as text until it is
-  // reached for. Every control is a real button (or an input while naming), so the
-  // row is Tab-reachable. It lives at the top of the page rather than above the
-  // composer, where it crowded the pickers.
+  // The saved setups, directly under the chatbox and above the destination
+  // row: the chips and the Save chip belong with the App/model/effort pickers
+  // they set, but stay outside the box so they do not crowd them. The chips
+  // keep to one line and scroll sideways; Save setup stays fixed at the end.
+  // Every control is a real button (or an input while naming), so the row is
+  // Tab-reachable.
   const savePreset = (
     <>
       {presetEditing?.id === 'new' ? (
@@ -1754,14 +1813,16 @@ export default function NewChat({
           disabled={!currentHarness}
           title={currentHarness ? 'Save the current App, model, effort and permission as a setup' : 'Pick an App first.'}
         >
-          Save setup
+          <Plus size={12} weight="bold" aria-hidden="true" />
+          Save this setup
         </button>
       )}
     </>
   )
 
   const presetsRow = (
-    <div className="nc-presets" role="group" aria-label="Saved setups">
+    <div className="nc-presets-bar" role="group" aria-label="Saved setups">
+      <div className="nc-presets" ref={presetsListRef}>
         {presets.map((preset) => {
           const armed = rowIsArmed(armedPreset, preset.id)
           return (
@@ -1813,8 +1874,9 @@ export default function NewChat({
             </span>
           )
         })}
-
       </div>
+      {savePreset}
+    </div>
   )
 
   const permissionPicker = (
@@ -2000,13 +2062,7 @@ export default function NewChat({
 
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
-      {/* The top of the page, not the composer: the saved setups sit on the left
-          and the floating bar on the right, so the row above the greeting has room
-          instead of squeezing into the box with the pickers. */}
-      {!phone && <div className="nc-page-head">
-        {presetsRow}
-        {topRight}
-      </div>}
+      {topRight}
       <div className="nc-welcome">
         <h1 className="nc-greeting">
           {mobileStatus?.title ?? 'New chat'}
@@ -2330,6 +2386,7 @@ export default function NewChat({
             )}
           </div>
         )}
+        {!phone && presetsRow}
         <div className="nc-below" role="group" aria-label="Chat destination">
           {/* The project is picked, never typed: the registered projects
               on the machine the chat runs on, "No project" for a chat
@@ -2437,7 +2494,6 @@ export default function NewChat({
               </span>
             </button>
           )}
-          {savePreset}
           {!planSelected && inGit && workspace && !botTarget && (
             <button
               type="button"

@@ -285,7 +285,6 @@
      same slot as its placeholders, including in short keyboard viewports. */
   .web-shell .newchat.is-phone .nc-below:not(:has(input)) { flex-wrap: nowrap; }
   .web-shell .newchat.is-phone .nc-below > .nc-device { flex-shrink: 1; }
-  .web-shell .newchat.is-phone .nc-below > .nc-preset-save { flex: none; }
 }
 
 @media (max-width: 639px) and (max-height: 440px) {

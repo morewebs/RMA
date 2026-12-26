@@ -65,6 +65,6 @@
 }
 @media (hover: none) { .split-actions { opacity: 1; pointer-events: auto; } }
 @container workspace-pane (max-height: 230px) {
-  .split-area.is-split .nc-welcome, .split-area.is-split .nc-page-head { display: none; }
+  .split-area.is-split .nc-welcome { display: none; }
   .split-area.is-split .nc-box > textarea { min-height: 32px; max-height: 64px; }
 }
