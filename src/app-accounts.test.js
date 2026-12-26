@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
-  accountFieldError,
+  accountFieldError, asksForAccountChoice,
   CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
@@ -395,4 +395,15 @@ test('a name another account has is refused in plain words at the field', () => 
   assert.equal(accountFieldError(taken), 'Another Codex account has this name. Choose a different one.')
   const other = Object.assign(new Error('account registry is locked'), { status: 409 })
   assert.equal(accountFieldError(other), 'The daemon refused this: “account registry is locked”.')
+})
+
+test('New chat asks for an account only when there is a choice or a problem', () => {
+  const work = { id: 'work', label: 'Work', status: 'ready' }
+  const asks = (...args) => asksForAccountChoice(accountChoice(...args))
+  assert.equal(asks([], null, true), false, 'the existing sign-in alone is no choice')
+  assert.equal(asks([work], null, true), true)
+  assert.equal(asks([work], null, false), false, 'one account, and no sign-in beside it')
+  assert.equal(asks([], 'work', true), true, 'the account chosen last is gone')
+  assert.equal(asks([{ ...work, status: 'disconnected' }], 'work', true), true)
+  assert.equal(asks([], null, true, { lost: true }), true)
 })

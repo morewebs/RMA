@@ -314,6 +314,9 @@ export function accountChoice(accounts, preferred, existingReady, { lost = false
   }
 }
 
+/** Whether New chat asks for an account: only where there is a choice, or a problem to say. */
+export const asksForAccountChoice = ({ choices, blocked }) => blocked || choices.length > 1
+
 // One modal owns one run. Cancelling during the start waits for that run's
 // ID, so it cannot stop a login opened by another controller.
 export function relayAppAccountSignIn(api, appId, accountId, onBeat = () => {}, { method } = {}) {
