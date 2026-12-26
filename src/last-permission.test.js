@@ -6,7 +6,7 @@ const store = new Map()
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }
 
 const {
-  BOT_PERMISSIONS, carryPermission, loadPermission, migratePermission, movedPermission, permissionAfter, rememberPermission, startingPermission,
+  BOT_PERMISSIONS, carryPermission, loadPermission, migratePermission, movedPermission, permissionAfter, readStored, rememberPermission, startingPermission,
 } = await import('./last-permission.js')
 const { PERMISSION_MODES } = await import('./bots.js')
 
@@ -86,15 +86,28 @@ test('a bot starts from the same value, in its own words, and gives it back', ()
   assert.equal(carryPermission(pick(BOT_PERMISSIONS, 'workspace_write'), CLAUDE), 'accept_edits')
 })
 
-test('an earlier default permission becomes the remembered one', () => {
-  const memory = migratePermission({ harness: 'codex', permissions: { claude: 'plan', codex: 'bypassPermissions' } })
-  assert.equal(carryPermission(memory, CLAUDE), 'bypass_permissions')
-  assert.equal(memory.byApp.claude, 'plan')
-  assert.equal(migratePermission({ permissions: { claude: 'plan' } }).chosen.app, 'claude')
+test('an earlier default permission stays with its App until one is picked', () => {
+  const old = { harness: 'codex', permissions: { codex: 'bypass_permissions' } }
+  const memory = migratePermission(old)
+  assert.equal(carryPermission(memory, CODEX), 'bypass_permissions')
+  assert.equal(carryPermission(memory, CLAUDE), null, 'nobody chose full access for Claude')
+  assert.equal(carryPermission(memory, BOT_PERMISSIONS), null, 'nor for a bot')
+  assert.equal(movedPermission('bypass_permissions', CODEX, CLAUDE, memory), null, 'nor by going from one App to the other')
+  assert.equal(movedPermission('manual', CLAUDE, CODEX, memory), 'bypass_permissions', 'and back to its own')
+  assert.equal(carryPermission(pick(CODEX, 'bypass_permissions', memory), CLAUDE), 'bypass_permissions', 'a pick goes everywhere')
   assert.equal(migratePermission(null).chosen, null)
+
+  // The build that took the old default for a choice, and stored it.
+  const chosen = { app: 'codex', word: 'bypass_permissions', means: 'bypass_permissions' }
+  assert.equal(carryPermission(readStored({ chosen, byApp: memory.byApp }, old), CLAUDE), null)
+  assert.equal(carryPermission(readStored({ chosen, byApp: memory.byApp, picked: true }, old), CLAUDE), 'bypass_permissions')
+  const plan = { app: 'claude', word: 'plan', means: 'plan' }
+  assert.equal(carryPermission(readStored({ chosen: plan, byApp: { claude: 'plan', codex: 'bypass_permissions' } }, { permissions: { claude: 'plan' } }), CODEX), 'manual', 'a careful one is kept')
   assert.deepEqual(migratePermission({ permissions: { codex: 3, claude: 'plan' } }).byApp, { claude: 'plan' }, 'a value that is not a word is dropped')
   store.set('openremote-defaults', JSON.stringify({ harness: 'claude', permissions: { claude: 'plan' } }))
   assert.equal(startingPermission(CLAUDE), 'plan')
+  rememberPermission('claude', 'nonsense', CLAUDE.permission_modes)
+  assert.equal(store.has('openremote-last-permission'), false, 'no pick, nothing stored')
   rememberPermission('claude', 'auto', CLAUDE.permission_modes)
   assert.equal(startingPermission(CLAUDE), 'auto', 'and the next pick takes its place')
   assert.equal(loadPermission().chosen.word, 'auto')

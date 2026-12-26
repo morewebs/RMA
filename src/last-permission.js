@@ -62,13 +62,15 @@ export function permissionAfter(memory, { app, word, modes }) {
  * default_permission }`), or null for the App's own default. Another App's mode
  * with the same meaning comes first, then the last one picked for that App,
  * then its default. None of them may allow more than what was chosen: where all
- * would, the closest one below is taken, or the strictest the App has.
+ * would, the closest one below is taken, or the strictest the App has. With
+ * nothing chosen yet, an App has only what was set for it alone.
  */
 export function carryPermission(memory, app) {
   const { chosen, byApp } = readMemory(memory)
   const modes = offers(app?.permission_modes)
-  if (!chosen || !modes.length) return null
+  if (!modes.length) return null
   const named = (word) => modes.find(({ words }) => words.includes(word))
+  if (!chosen) return named(byApp[app.id])?.word ?? null
   if (chosen.app === app.id && named(chosen.word)) return named(chosen.word).word
   const same = chosen.means && modes.find(({ means }) => means === chosen.means)
   if (same) return same.word
@@ -83,29 +85,34 @@ export function carryPermission(memory, app) {
   return (known.filter(fits).at(-1) ?? known[0])?.word ?? null
 }
 
-/** An earlier RMA's default permissions, as if each had been picked, the default App's last. */
-export function migratePermission(defaults) {
-  const words = Object.entries(defaults?.permissions ?? {}).filter(([, word]) => text(word))
-  const [app, word] = words.find(([id]) => id === defaults.harness) ?? words[0] ?? []
-  return readMemory({
-    chosen: app ? { app, word, means: OWN_WORDS.test(word) ? null : canonicalPermissionId(word) } : null,
-    byApp: Object.fromEntries(words),
-  })
+/** An earlier RMA's default permissions. Each was set for its own App, so none is the one for all. */
+export const migratePermission = (defaults) => readMemory({ byApp: defaults?.permissions })
+
+/**
+ * What is stored, read. A short-lived build took an old default for the choice
+ * for every App, and could store that. A choice not marked as `picked` that is
+ * one of those defaults and allows more than asking is not trusted.
+ */
+export function readStored(raw, defaults) {
+  if (!raw) return migratePermission(defaults)
+  const memory = readMemory(raw)
+  const { chosen } = memory
+  const old = chosen && migratePermission(defaults).byApp[chosen.app] === chosen.word
+  const asks = ALLOWS.indexOf(chosen?.means ?? 'manual') <= ALLOWS.indexOf('manual')
+  return raw.picked || !old || asks ? memory : { ...memory, chosen: null }
 }
 
 const stored = (key) => {
   try { return JSON.parse(localStorage.getItem(key)) } catch { return null }
 }
 
-export function loadPermission() {
-  const raw = stored(KEY)
-  return raw ? readMemory(raw) : migratePermission(stored(OLD_KEY))
-}
+export const loadPermission = () => readStored(stored(KEY), stored(OLD_KEY))
 
 /** The person picked this permission. See the rule at the top for who may call it. */
 export function rememberPermission(app, word, modes) {
+  if (!text(app) || !offers(modes).some(({ words }) => words.includes(word))) return
   try {
-    localStorage.setItem(KEY, JSON.stringify(permissionAfter(loadPermission(), { app, word, modes })))
+    localStorage.setItem(KEY, JSON.stringify({ ...permissionAfter(loadPermission(), { app, word, modes }), picked: true }))
   } catch { /* storage unavailable */ }
 }
 
@@ -114,5 +121,7 @@ export const startingPermission = (app) => carryPermission(loadPermission(), app
 
 /** The word shown for `from`, as `to` has it, when the person goes to another App. Remembers nothing. */
 export function movedPermission(word, from, to, memory = loadPermission()) {
-  return carryPermission(word ? permissionAfter(memory, { app: from?.id, word, modes: from?.permission_modes }) : memory, to)
+  // Before anything is chosen, what an App starts with is its own alone.
+  const unasked = !memory?.chosen && [memory?.byApp?.[from?.id], from?.default_permission].includes(word)
+  return carryPermission(word && !unasked ? permissionAfter(memory, { app: from?.id, word, modes: from?.permission_modes }) : memory, to)
 }
