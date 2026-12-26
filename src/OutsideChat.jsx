@@ -140,8 +140,8 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
   )
   const writable = canContinue(row, state)
   const chat = useMemo(
-    () => outsideChat(row, history.events ?? (failed || row.conflict ? [] : null), settings, { writable }),
-    [row, history.events, failed, settings, writable],
+    () => outsideChat(row, history.events, settings),
+    [row, history.events, settings],
   )
 
   const latest = useRef(null)
@@ -218,16 +218,28 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
   const shown = useRef(notice)
   if (notice) shown.current = notice
   const said = notice ?? shown.current
+  const action = said?.action === 'copy' ? (
+    <button type="button" onClick={copy} disabled={copying}>{copying ? 'Copying…' : 'Continue in a copy'}</button>
+  ) : said?.action === 'again' ? <button type="button" onClick={again}>Try again</button> : null
+  // Nothing of it can be shown, so there is no view to put a line over.
+  if (notice && !history.events && (row.conflict || failed)) {
+    return (
+      <div className="oc" ref={box}>
+        <div className="oc-none" role="status">
+          <h2 className="pv">{row.title}</h2>
+          <p>{notice.words}</p>
+          {action}
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className="oc" ref={box}>
+    <div className="oc" ref={box} data-closed={writable ? undefined : 'true'}>
       <div className="oc-bar" data-open={notice ? 'true' : undefined} data-quiet={said?.quiet ? 'true' : undefined} role="status" inert={!notice}>
         <div className="oc-bar-fold">
           {said && <div className="oc-bar-line">
             <span>{copyError ?? said.words}</span>
-            {said.action === 'copy' && <button type="button" onClick={copy} disabled={copying}>
-              {copying ? 'Copying…' : 'Continue in a copy'}
-            </button>}
-            {said.action === 'again' && <button type="button" onClick={again}>Try again</button>}
+            {action}
           </div>}
         </div>
       </div>

@@ -135,7 +135,7 @@ try {
     const result = 'Array.from(document.querySelectorAll(".kb-group[aria-label=Chats] button")).find(el=>el.textContent.includes(' + JSON.stringify(title) + '))'
     await wait('Boolean(' + result + ')')
     await evaluate(result + '.click()')
-    await wait('document.querySelector(".native-reader h2")?.textContent === ' + JSON.stringify(title))
+    await wait('document.querySelector(".oc .chatview")?.textContent.includes(' + JSON.stringify(title) + ')')
   }
   await device(1240, 820)
   await cdp('Page.navigate', { url: 'http://127.0.0.1:' + server.httpServer.address().port + '/#new' })
@@ -150,31 +150,30 @@ try {
   await clickWords('Show past chats')
   await wait('Boolean(document.querySelector(".sidebar .chat-row[data-chat-row^=native-]"))', 'Existing Chats list did not include native history')
   await findChat('Tides: fix the chart legend')
-  await wait('document.querySelector(".native-message-user")?.textContent.includes("Tides: fix")')
+  await wait('document.querySelector(".oc [data-search-message]")?.textContent.includes("Tides: fix")')
   await findChat('Atlas: chart export')
-  await wait('document.querySelectorAll(".native-message").length === 39')
+  await wait('document.querySelectorAll(".oc [data-search-message]").length === 39')
   const appendAndWait = async (i) => {
     const marker = 'New saved reply ' + i
     await appendFile(claudeFile(0), claudeRecord(0, 'assistant', marker))
     const start = performance.now()
-    await wait('Array.from(document.querySelectorAll(".native-message")).some(el=>el.textContent.includes(' + JSON.stringify(marker) + '))')
+    await wait('Array.from(document.querySelectorAll(".oc [data-search-message]")).some(el=>el.textContent.includes(' + JSON.stringify(marker) + '))')
     return performance.now() - start
   }
   const times = []
-  await evaluate('document.querySelector(".native-transcript").scrollTop = 150')
+  await evaluate('document.querySelector(".oc .cv-scroll").scrollTop = 150')
   await sleep(50)
   times.push(await appendAndWait(0))
-  assert.equal(await evaluate('document.querySelector(".native-transcript").scrollTop'), 150, 'Live message displaced the reader')
-  await wait('Boolean(document.querySelector(".native-jump"))')
+  assert.equal(await evaluate('document.querySelector(".oc .cv-scroll").scrollTop'), 150, 'Live message displaced the reader')
   await capture('unified-history-reading')
-  await clickWords('Jump to latest')
+  await evaluate('(() => { const el = document.querySelector(".oc .cv-scroll"); el.scrollTop = el.scrollHeight })()')
   for (let i = 1; i <= 20; i += 1) times.push(await appendAndWait(i))
   times.sort((a, b) => a - b)
   const p95 = Math.round(times[Math.ceil(times.length * .95) - 1])
   console.log('Saved-record-to-console p95:', p95 + 'ms', '(' + times.length + ' updates, 1,001 session files)')
   assert.ok(p95 < 1000, 'Warm update after persistence exceeded 1s p95')
   await device(510, 360)
-  await wait('innerWidth === 510 && document.querySelector(".native-transcript")?.clientHeight > 100', 'Compact transcript was clipped')
+  await wait('innerWidth === 510 && document.querySelector(".oc .cv-scroll")?.clientHeight > 100', 'Compact transcript was clipped')
   await capture('unified-history-compact')
   await device(1240, 820)
   await wait('Boolean(document.querySelector(".sidebar .chat-row[data-chat-row^=native-]")?.getClientRects().length)')

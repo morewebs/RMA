@@ -5,7 +5,32 @@ in RMA. Start a Codex or Claude Code chat outside RMA, see it appear without
 refreshing, and see new messages as the App saves them. It's the same chat
 when switching surfaces, not a copy with a new conversation ID.
 
-## What exists today
+## Continuing a chat
+
+A Codex or Claude Code chat opens in the ordinary chat view and has a message
+box. Opening it writes nothing. The first message makes it an RMA chat on the
+App's own session: the same ID, in the App's own storage and folder. Its past is
+copied into RMA's log, and turns added in the App later are read in before the
+next message goes out.
+
+RMA says a chat is open elsewhere only on evidence, and checks again when a
+message is sent:
+
+- **Claude Code** keeps a list of its live sessions, with the process of each.
+  The process has to be running, and has to be the one that was listed.
+- **Codex** holds the chat's log open while it works in it. A lock file that was
+  left behind proves nothing.
+- **Either App**: an unfinished turn in a log written in the last 20 seconds.
+
+A chat that is open elsewhere takes no message in RMA. "Continue in a copy" forks
+it instead. A Codex chat that is open but idle in its App holds nothing RMA can
+see. When there is an unfinished turn and no evidence of a program, RMA says that
+it can't tell and lets the person continue.
+
+Archived chats, chats with two different copies and chats whose folder is gone
+can't be continued until that is put right in the App or on disk.
+
+## What existed before
 
 - `GET /sessions` calls `Supervisor::session_index`, which loads RMA's own
   store. The console already has a workspace revision stream and a polling

@@ -63,6 +63,10 @@ one, a slow one, and one for each reason GitHub cannot be read (no GitHub
 remote, signed out, no GitHub CLI, no connection). PR #144 has a failing check
 and a review comment, #143 has neither. The `rma` project answers in every
 scenario.
+Use `outside` for chats that began in another App: one ready to continue, one open
+and working in VS Code, one RMA cannot tell about, one archived, one with two
+different copies, one with 220 questions and one with 45 tool steps.
+`POST {"open": false}` to `/__mock/__preview/outside` closes the busy one there.
 Use `search` for Search everything: the chats of `bots`, plus four with words worth
 looking for, two of them in Persian. To make the old kiosk chat an archived one, set
 `openremote-archived-chats` to `["search-archived"]` in the browser's local storage.

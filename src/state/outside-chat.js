@@ -55,9 +55,9 @@ export function outsideSettings(row, logged, app, { start = loadStart(), setups 
 }
 
 /** The row and what was read of it as one chat. `events` is null until the first page is in. */
-export function outsideChat(row, events, settings, { writable = true } = {}) {
+export function outsideChat(row, events, settings) {
   const chat = chatFromSession({
-    id: 'native-' + row.id, harness: row.app, title: row.title, workspace: row.cwd, status: writable ? 'idle' : 'stopped',
+    id: 'native-' + row.id, harness: row.app, title: row.title, workspace: row.cwd, status: 'idle',
     model: settings.model, effort: settings.effort, fast: settings.fast, permission_mode: settings.permissionMode,
     updated_at: row.updated_at,
   })

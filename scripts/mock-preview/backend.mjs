@@ -9,6 +9,7 @@ import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
 import { createMockTasks } from './tasks.mjs'
+import { createMockOutside } from './outside.mjs'
 import { createMockSearch, searchChats } from './search.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
@@ -90,7 +91,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'search']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'outside', 'search']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -125,6 +126,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
   const mockBots = createMockBots({ startRun })
   const mockTasks = createMockTasks()
+  const mockOutside = createMockOutside({ session, addEvent, add: (chat) => sessions.unshift(chat) })
   const mockSearch = createMockSearch({ chats: () => sessions })
   // A rule run by hand stops at its first command, unless its permission lets it pass.
   const mockRules = createMockRules({
@@ -154,6 +156,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
     mockTasks.reset()
+    mockOutside.reset(next === 'outside')
     mockSearch.reset()
     scenario = next
     apps = next === 'models' ? modelApps : harnesses
@@ -558,6 +561,16 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         // As the daemon does: the retired level is Standard.
         if (method === 'PUT') integrationLevel = body.integration_level === 'direct' ? 'direct' : 'standard'
         return reply(res, { integration_level: integrationLevel, chat_app_switch: integrationLevel !== 'direct' })
+      }
+      if (scenario === 'outside') {
+        if (path === '/__preview/outside' && method === 'POST') {
+          mockOutside.set(body.open !== false)
+          return reply(res, { ok: true })
+        }
+        const answer = mockOutside.handle(method, path, url.searchParams, body, res)
+        if (answer?.picture) return res.writeHead(200, { 'Content-Type': 'image/png' }).end(answer.picture)
+        if (answer?.body) return reply(res, answer.body, answer.status)
+        if (answer) return undefined
       }
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {

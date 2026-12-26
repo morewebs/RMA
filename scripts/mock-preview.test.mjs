@@ -615,6 +615,25 @@ test('the first-bot scenario starts with no bots', async t => {
   assert.deepEqual(bots, [])
 })
 
+test('the outside scenario continues a chat once, refuses one that is open elsewhere and copies it', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'outside' })
+  const { rows } = await api.nativeChats()
+  const named = (part) => rows.find(({ title }) => title.includes(part)).id
+  const go = (id, body = {}) => api.call('POST', `/native-chats/${id}/continue`, body)
+  const idle = named('legend')
+  const first = await go(idle)
+  assert.equal((await go(idle)).id, first.id)
+  assert.equal((await api.nativeChats()).rows.find(({ id }) => id === idle).managed, true)
+  const busy = named('release script')
+  await assert.rejects(go(busy), /open in VS Code/)
+  assert.notEqual((await go(busy, { copy: true })).id, first.id)
+  await fetch(`${origin}/__preview/outside`, { method: 'POST', body: '{"open":false}' })
+  assert.ok((await go(busy)).id)
+  const newest = await api.nativeChatHistory(named('importer'))
+  const older = await api.nativeChatHistory(named('importer'), { before: newest.before })
+  assert.equal(older.events.at(-1).seq + 1, newest.events[0].seq)
+})
+
 test('the search scenario answers a typed search over chats never opened, in parts and with a failure', async t => {
   const { api, origin } = await fixture(t, { scenario: 'search' })
   const set = (how) => fetch(`${origin}/__preview/search`, { method: 'POST', body: JSON.stringify(how) })

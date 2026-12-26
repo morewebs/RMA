@@ -11,6 +11,25 @@
 .oc > :last-child { flex: 1 1 auto; min-height: 0; }
 /* RMA keeps the reader's place itself when older messages come in. */
 .oc .cv-scroll { overflow-anchor: none; }
+/* The line above says what has to happen before a message can go in. */
+.oc[data-closed] .cv-composer { display: none; }
+
+.oc-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 24px;
+  color: var(--text-2);
+  font: 14px/21px var(--font-sans);
+  text-align: center;
+}
+.oc-none h2 { margin: 0; color: var(--text-1); font: 600 16px/24px var(--font-sans); overflow-wrap: anywhere; }
+.oc-none p { max-width: 46ch; margin: 0; text-wrap: balance; }
 
 .oc-bar {
   display: grid;
@@ -34,7 +53,7 @@
 }
 .oc-bar-line span { min-width: 0; padding: 5px 0; overflow-wrap: anywhere; }
 .oc-bar[data-quiet='true'] .oc-bar-line { min-height: 30px; padding-block: 0; color: var(--text-3); font-size: 12px; }
-.oc-bar-line button {
+.oc-bar-line button, .oc-none button {
   flex: none;
   min-height: 32px;
   padding: 0 10px;
@@ -46,10 +65,10 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.oc-bar-line button:hover:not(:disabled) { background: var(--bg-hover); }
-.oc-bar-line button:active:not(:disabled) { background: var(--surface-pressed); }
-.oc-bar-line button:disabled { opacity: .6; cursor: default; }
-.oc-bar-line button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+:is(.oc-bar-line, .oc-none) button:hover:not(:disabled) { background: var(--bg-hover); }
+:is(.oc-bar-line, .oc-none) button:active:not(:disabled) { background: var(--surface-pressed); }
+:is(.oc-bar-line, .oc-none) button:disabled { opacity: .6; cursor: default; }
+:is(.oc-bar-line, .oc-none) button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .oc-bar { transition: grid-template-rows 220ms cubic-bezier(.2, 0, 0, 1); }
