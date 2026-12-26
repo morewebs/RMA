@@ -27,6 +27,20 @@ test('a missing weekly figure stays explicitly unavailable without changing the 
   assert.deepEqual(view.ring, { fiveHour: 83, weekly: null })
 })
 
+test('antigravity five-hour and weekly limits light up the ring and flag missing weekly', () => {
+  const full = usage.usageView([{ app: 'agy', windows: [
+    { label: '5-hour limit', left: 95 }, { label: 'Weekly', left: 98 },
+  ] }], { harness: 'agy' }, 1000)
+  assert.equal(full.accounts[0].weeklyMissing, false)
+  assert.deepEqual(full.ring, { fiveHour: 95, weekly: 98 })
+
+  const missingWeekly = usage.usageView([{ app: 'agy', windows: [
+    { label: '5-hour limit', left: 95 },
+  ] }], { harness: 'agy' }, 1000)
+  assert.equal(missingWeekly.accounts[0].weeklyMissing, true)
+  assert.deepEqual(missingWeekly.ring, { fiveHour: 95, weekly: null })
+})
+
 test('the upper and lower arcs show only the active account’s five-hour and weekly limits', () => {
   const rows = [
     { app: 'codex', windows: [{ label: 'Weekly', left: 2 }] },

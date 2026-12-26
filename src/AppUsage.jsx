@@ -95,7 +95,7 @@ function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
       <div className="usage-list" aria-busy={busy} key={`${opening}:${chat?.id}:${chat?.harness}:${chat?.appAccountId}`}>
         {unreported && <p className="usage-status"><small>{NO_ACCOUNT_LIMITS}</small></p>}
         {loading ? 'Checking limits…' : failed ? 'Couldn’t reach this computer. RMA will try again.' :
-          !accounts.length ? 'Connect Codex, Claude Code or Grok to see usage.' :
+          !accounts.length ? 'Connect Codex, Claude Code, Grok or Antigravity to see usage.' :
           accounts.map(account => <UsageAccount key={`${account.app}:${account.id}`} account={account} now={now} />)}
       </div>
       <footer>

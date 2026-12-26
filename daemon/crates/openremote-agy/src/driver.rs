@@ -548,6 +548,70 @@ pub async fn models(
     Ok(models)
 }
 
+/// Account quota usage (`agy usage --json`), matching `agy -p "/usage"`
+/// without starting a conversation or spending quota.
+///
+/// When `account` is set, the probe runs on that added account's isolated
+/// home and stripped env so it never falls back to the machine's default login.
+pub async fn usage(
+    resolution: &Resolution,
+    account: Option<&openremote_harness::AccountLaunch>,
+) -> Option<Value> {
+    let program = match resolution {
+        Resolution::Executable(path) => path.clone(),
+        _ => return None,
+    };
+    let mut command = usage_command(&program, account);
+    #[cfg(windows)]
+    command.creation_flags(openremote_harness::creation_flags());
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let read = tokio::time::timeout(Duration::from_secs(12), async {
+        let mut out = String::new();
+        let mut reader = BufReader::new(stdout);
+        tokio::io::AsyncReadExt::read_to_string(&mut reader, &mut out).await?;
+        Ok::<_, std::io::Error>(out)
+    });
+    let output = match read.await {
+        Ok(Ok(out)) => out,
+        _ => {
+            kill_tree(&mut child).await;
+            return None;
+        }
+    };
+    let status = match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(status)) => status,
+        _ => {
+            kill_tree(&mut child).await;
+            return None;
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    serde_json::from_str::<Value>(&output).ok()
+}
+
+fn usage_command(
+    program: &std::path::Path,
+    account: Option<&openremote_harness::AccountLaunch>,
+) -> Command {
+    let mut command = Command::new(program);
+    if let Some(account) = account {
+        command.args(&account.args);
+    }
+    command
+        .args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(account) = account {
+        account.apply(&mut command);
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -722,5 +786,33 @@ mod tests {
         let bypass = words_for("bypass_permissions");
         assert!(bypass.iter().any(|w| w == "--dangerously-skip-permissions"));
         assert!(!bypass.iter().any(|w| w == "--mode"));
+    }
+
+    #[test]
+    fn usage_command_runs_on_the_added_account_with_json_flag() {
+        let program = std::path::Path::new("agy");
+        let default_cmd = usage_command(program, None);
+        let default_args: Vec<_> = default_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(default_args, ["usage", "--json"]);
+
+        let account = openremote_harness::AccountLaunch {
+            args: vec!["--gemini_dir=/accounts/one".into(), "--no-server".into()],
+            remove_env: vec!["GEMINI_API_KEY".into()],
+            ..Default::default()
+        };
+        let scoped_cmd = usage_command(program, Some(&account));
+        let scoped_args: Vec<_> = scoped_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            scoped_args,
+            ["--gemini_dir=/accounts/one", "--no-server", "usage", "--json"]
+        );
     }
 }

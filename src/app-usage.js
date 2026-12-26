@@ -8,7 +8,7 @@ export function usageView(rows, chat, now = Date.now()) {
     const windows = row.windows
       .filter(w => Number.isFinite(w.left) && (w.reset == null || w.reset > now))
       .map(w => w.label === 'Weekly' ? { ...w, label: 'Weekly limit' } : w)
-    const weeklyMissing = ['codex', 'claude'].includes(row.app) &&
+    const weeklyMissing = ['codex', 'claude', 'agy'].includes(row.app) &&
       !windows.some(w => w.label === 'Weekly limit')
     return { ...row, active: row === active, windows, weeklyMissing }
   }).sort((a, b) => Number(b.active) - Number(a.active))

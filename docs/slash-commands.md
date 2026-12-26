@@ -420,7 +420,7 @@ turn, refuses its interactive ones, and expands skills and custom commands.
 | /hooks |  |  | Hook configuration | Sent to the App |  |
 | /permissions |  |  | Tool permissions | OpenRemote | permission picker (sent as text from a phone or automation) |
 | /plugin | /plugins | [list\|install\|uninstall] | Plugin manager | OpenRemote | Plugins view (sent as text from a phone or automation) |
-| /compact |  |  | Summarize the history | Refused | is not run by Antigravity's print mode, which OpenRemote drives |
+| /compact |  | [instructions] | Summarize the conversation to free context | Sent to the App |  |
 | /clear |  |  | Start a new chat | OpenRemote | new chat, same App and folder |
 | /rewind |  |  | Rewind to an earlier message | Refused | has no turn history in Antigravity's print mode |
 | /btw |  |  | Side question | Refused | has no turn in flight to join in Antigravity's print mode |
@@ -473,9 +473,10 @@ its commands are not in the `/` menu yet; OpenRemote's own commands are.
 - grok and Antigravity list nothing before a chat starts. grok's headless
   `init` frame carries `slash_commands` and `skills`, and `grok inspect
   --json` lists skills with no model; neither is read yet.
-- Antigravity: whether print mode's local answers apply to messages sent on
-  `--input-format stream-json` (how OpenRemote sends) rather than only to an
-  argv prompt, and whether `/compact` is refused there, is unverified; the
-  table refuses `/compact`.
+- Antigravity: `/compact` runs natively via `--input-format stream-json`
+  (verified live against agy 1.6.4: emits a `checkpoint` step and `SUCCESS`
+  result). Whether print mode's local read-only answers apply to messages sent
+  on `--input-format stream-json` rather than only to an argv prompt is still
+  unverified.
 - Freebuff: a command that starts no model turn (`/help`, `/new`,
   `/history`) probably leaves its driver waiting until the stall timeout.
