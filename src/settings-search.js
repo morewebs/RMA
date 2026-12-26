@@ -18,6 +18,7 @@ import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
 import { pluginSlug } from './plugin-runtime.js'
 import { FEATURE_ENTRIES } from '#feature-manifests'
+import { featureOn } from './features/built-in.js'
 import { buildSettingsRegistry, placeGroups, placeSections, row } from './features/settings-registry.js'
 
 // Category order and section order are shared by the rail, the compact
@@ -435,11 +436,13 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
 }
 
 // A phone sees the tabs marked `phone`; the web console every tab not marked
-// `web: false`.
+// `web: false`. A built-in plugin's tabs go while it is off
+// (docs/plugins/built-in.md).
 export function visibleSections(mobile, { web = false } = {}) {
-  if (mobile) return SECTIONS.filter((s) => s.phone)
-  if (web) return SECTIONS.filter((s) => s.web !== false)
-  return SECTIONS
+  const on = SECTIONS.filter((s) => featureOn(FEATURE_SETTINGS.owners.get(s.id)))
+  if (mobile) return on.filter((s) => s.phone)
+  if (web) return on.filter((s) => s.web !== false)
+  return on
 }
 
 export function visibleSettingGroups(mobile, opts = {}) {

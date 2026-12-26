@@ -74,7 +74,9 @@ export default function SettingsView({
 }) {
   const target = useMemo(() => settingTarget(link), [link])
   const embedded = embeddedSection !== null
-  const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web])
+  // Moves when a built-in plugin is turned on or off: its tabs follow.
+  const builtIns = usePlugins()?.builtIns
+  const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web, builtIns])
   const sections = useMemo(() => categories.flatMap((category) => category.sections), [categories])
   const sectionIds = useMemo(() => new Set(sections.map(({ id }) => id)), [sections])
   const {
