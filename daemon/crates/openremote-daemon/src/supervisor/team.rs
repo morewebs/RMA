@@ -6154,7 +6154,14 @@ Do the thing."
     async fn a_wait_ends_once_for_a_worker_that_needs_the_user() {
         let supervisor = a_supervisor();
         let lead = a_chat(&supervisor, "Lead", "working", None);
-        a_chat(&supervisor, "Worker", "waiting", Some(lead));
+        let worker = a_chat(&supervisor, "Worker", "idle", Some(lead));
+        let turn = supervisor
+            .with_store(|s| s.bump_turn(&worker))
+            .expect("a turn");
+        supervisor
+            .emit_all(&worker, vec![EventPayload::TurnStarted { turn }])
+            .expect("a turn at work");
+        set_status(&supervisor, &worker, SessionStatus::Waiting);
         let began = Instant::now();
         let said = supervisor
             .team_wait(&lead, Some(20), None, None, false)

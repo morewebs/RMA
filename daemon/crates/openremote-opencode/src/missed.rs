@@ -135,7 +135,9 @@ impl EventReader {
         };
         let path = format!("/session/{own}/message?limit=100&order=desc");
         let Some(answer) = self.asked(&path).await else {
-            return Vec::new();
+            // A turn that only waits for subagents can still be over, and
+            // nothing else would look again.
+            return self.check_background().await.into_iter().collect();
         };
         // The turn's own, oldest first. The clock is this machine's.
         let messages: Vec<&Value> = list(&answer)
