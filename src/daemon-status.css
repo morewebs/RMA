@@ -1,4 +1,5 @@
-/* Startup is just the indicator. The diagnostic panel belongs to failures. */
+/* The panel for a start that failed. Waiting is the startup screen's:
+   workspace-boot.css. */
 
 .ds {
   flex: 1;
@@ -19,18 +20,6 @@
   display: flex;
   flex-direction: column;
   gap: 13px;
-}
-
-.ds-panel[data-pending] {
-  align-items: center;
-  gap: 16px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.ds-panel[data-pending] .ds-link {
-  align-self: center;
 }
 
 .ds-diagnostic {

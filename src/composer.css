@@ -215,42 +215,11 @@ button.nc-meta:not(:disabled) {
   transform: scale(var(--mark-scale, 1));
 }
 
-/* The model slot while its catalog is still on the wire - a slow sweep
-   standing in for the chip that fills it. */
+/* The model slot while its catalog is still on the wire. Its look and its
+   light are the shared placeholder's: skeleton.css. */
 .nc-skeleton {
   width: 58px;
   height: 13px;
-  border-radius: 5px;
-  background: linear-gradient(
-    100deg,
-    rgb(var(--ink-rgb) / 5%) 40%,
-    rgb(var(--ink-rgb) / 12%) 50%,
-    rgb(var(--ink-rgb) / 5%) 60%
-  );
-  background-size: 200% 100%;
-  animation: nc-shimmer 2.4s ease-in-out infinite;
-}
-
-@keyframes nc-shimmer {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
-  }
-}
-
-/* The sweep on a waiting placeholder is the one animation in this file that
-   no switch reached: it stops for either of them, holding the gradient
-   still, and for nobody else. */
-@media (prefers-reduced-motion: reduce) {
-  .nc-skeleton {
-    animation: none;
-  }
-}
-
-html[data-reduce-motion] .nc-skeleton {
-  animation: none;
 }
 
 .nc-fast {

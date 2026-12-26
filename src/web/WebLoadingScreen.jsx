@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { holdStartup, startupSlot } from '../startup-workspace.js'
 import { SplashMark } from '../Splash.jsx'
 import './loading.css'
 
@@ -12,14 +13,9 @@ export default function WebLoadingScreen({
   onSignOut = null,
 }) {
   const [retrying, setRetrying] = useState(false)
-  const recovery = document.getElementById('ui-recovery')
-  const slot = recovery?.querySelector('[data-startup-status]')
+  const slot = startupSlot()
   const keepWorkspaceVisible = Boolean(slot && state?.screen && state.tone !== 'error')
-  useLayoutEffect(() => {
-    if (!keepWorkspaceVisible) return undefined
-    recovery.dataset.workspacePending = ''
-    return () => { delete recovery.dataset.workspacePending }
-  }, [keepWorkspaceVisible, recovery])
+  useLayoutEffect(() => (keepWorkspaceVisible ? holdStartup() : undefined), [keepWorkspaceVisible])
   if (!state?.screen) return null
 
   const handleRetry = async () => {

@@ -194,9 +194,9 @@ function SetupGuide({ teamId, detail, onStep }) {
 function RosterSkeleton() {
   return (
     <div className="teams-skeleton" role="status" aria-label="Loading team">
-      <span className="teams-skeleton-bar" />
+      <span className="skeleton-shape teams-skeleton-bar" />
       {Array.from({ length: 8 }, (_, index) => (
-        <span key={index} className="teams-skeleton-row"><i /><i /><i /></span>
+        <span key={index} className="teams-skeleton-row"><i className="skeleton-shape" /><i className="skeleton-shape" /><i className="skeleton-shape" /></span>
       ))}
     </div>
   )

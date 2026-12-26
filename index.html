@@ -10,18 +10,12 @@
   </head>
   <body>
     <div id="root"></div>
-    <main id="ui-recovery" data-desktop-boot data-skeleton-delay="750">
+    <main id="ui-recovery" data-desktop-boot>
       <div class="boot-drag-region" data-tauri-drag-region></div>
-      <div class="boot-wait">
-        <div class="boot-ring" role="status" aria-label="Starting RMA"></div>
-        <a href="">Reload RMA</a>
-      </div>
       <!-- workspace-first-paint -->
     </main>
     <script>
-      const recovery = document.getElementById("ui-recovery")
-      setTimeout(() => { recovery.dataset.expanded = "" }, Math.max(0, Number(recovery.dataset.skeletonDelay) - performance.now()))
-      setTimeout(() => { recovery.querySelector("[data-startup-reload]").hidden = false }, 6000)
+      setTimeout(() => { document.querySelector("#ui-recovery [data-startup-reload]").hidden = false }, 6000)
     </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>

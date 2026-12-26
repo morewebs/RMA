@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
-import LoadingIndicator from './LoadingIndicator.jsx'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useConsole } from './state/console.jsx'
 import { daemonStatus } from './daemon-status.js'
 import { hasTauri, isMobile } from './platform.js'
-import workspaceMarkup from './workspace-boot.html?raw'
 import { DESKTOP_SLOW_START_MS, startupDelayRemaining } from './startup-timing.js'
+import { holdStartup, startupSlot } from './startup-workspace.js'
 import './daemon-status.css'
 
 // How long the button says "Restarting..." after a press. A restart closes
@@ -30,19 +30,16 @@ export default function DaemonStatus({ onManualConnect = null }) {
   const booting = connection?.grace === true && !daemon?.error
   const failed = status.tone === 'failed' || connection?.state === 'error'
   const [retrying, setRetrying] = useState(false)
-  const [showSkeleton, setShowSkeleton] = useState(() => startupDelayRemaining() === 0)
-  useEffect(() => {
-    if (showSkeleton || failed) return undefined
-    const timer = setTimeout(() => setShowSkeleton(true), startupDelayRemaining())
-    return () => clearTimeout(timer)
-  }, [failed, showSkeleton])
+  // The page's own startup screen stays up while this waits, so its light
+  // never starts over, and fades off whatever takes its place.
+  useLayoutEffect(() => (failed ? undefined : holdStartup()), [failed])
 
   // Reload and manual connect wait until the start is slow: offered at once,
   // they read as if something had already gone wrong.
-  const [slow, setSlow] = useState(() => startupDelayRemaining(undefined, DESKTOP_SLOW_START_MS) === 0)
+  const [slow, setSlow] = useState(() => startupDelayRemaining(DESKTOP_SLOW_START_MS) === 0)
   useEffect(() => {
     if (slow) return undefined
-    const timer = setTimeout(() => setSlow(true), startupDelayRemaining(undefined, DESKTOP_SLOW_START_MS))
+    const timer = setTimeout(() => setSlow(true), startupDelayRemaining(DESKTOP_SLOW_START_MS))
     return () => clearTimeout(timer)
   }, [slow])
 
@@ -66,37 +63,35 @@ export default function DaemonStatus({ onManualConnect = null }) {
     retryDaemon()
   }
 
-  if (showSkeleton && !failed) {
-    return (
-      <div className="startup-native">
-        <div className="startup-native-layout" aria-hidden="true" dangerouslySetInnerHTML={{ __html: workspaceMarkup }} />
-        <div className="startup-native-status">
-          <p className="startup-note" role="status">
-            <span className="startup-live-dot" aria-hidden="true" />
-            {status.title}
-          </p>
-          {/* Always laid out, so showing it moves nothing above. */}
-          <div className="startup-native-actions" data-visible={slow || undefined}>
-            <button type="button" onClick={() => window.location.reload()}>Reload RMA</button>
-            {onManualConnect && !isMobile && <button type="button" onClick={onManualConnect}>Connect by address instead</button>}
-          </div>
+  if (!failed) {
+    const slot = startupSlot()
+    const words = (
+      <>
+        <p className="startup-note" role="status">
+          <span className="startup-live-dot" aria-hidden="true" />
+          {status.title}
+        </p>
+        {/* Always laid out, so showing it moves nothing above. */}
+        <div className="startup-native-actions" data-visible={slow || undefined}>
+          <button type="button" onClick={() => window.location.reload()}>Reload RMA</button>
+          {onManualConnect && !isMobile && <button type="button" onClick={onManualConnect}>Connect by address instead</button>}
         </div>
-      </div>
+      </>
     )
+    return slot ? createPortal(words, slot)
+      : <div className="startup-native"><div className="startup-notice">{words}</div></div>
   }
 
   return (
     <div className="ds">
-      <div className="ds-panel" data-pending={!failed || undefined}>
-        {failed ? (
-          <div className="ds-diagnostic" role="status">
-            <h1 className="ds-title">{status.tone === 'failed' ? status.title : 'Could not connect to the background service'}</h1>
-            {(status.detail || connection?.error) && (
-              <p className="ds-detail pv">{status.detail || connection.error}</p>
-            )}
-            {status.tone === 'failed' && <p className="ds-note">{status.note}</p>}
-          </div>
-        ) : <LoadingIndicator label={status.title} size="large" />}
+      <div className="ds-panel">
+        <div className="ds-diagnostic" role="status">
+          <h1 className="ds-title">{status.tone === 'failed' ? status.title : 'Could not connect to the background service'}</h1>
+          {(status.detail || connection?.error) && (
+            <p className="ds-detail pv">{status.detail || connection.error}</p>
+          )}
+          {status.tone === 'failed' && <p className="ds-note">{status.note}</p>}
+        </div>
         {canRetry && (
           <button className="ds-cta" onClick={retryNow} disabled={retrying}>
             {retrying ? 'Restarting...' : 'Try now'}
@@ -104,7 +99,7 @@ export default function DaemonStatus({ onManualConnect = null }) {
         )}
         {/* With no restart to offer, a reload is the failure's one recovery,
             so it takes the button's place instead of a link's. */}
-        <button type="button" className={failed && !canRetry ? 'ds-cta ds-reload' : 'ds-link ds-reload'}
+        <button type="button" className={!canRetry ? 'ds-cta ds-reload' : 'ds-link ds-reload'}
           onClick={() => window.location.reload()}>
           Reload RMA
         </button>

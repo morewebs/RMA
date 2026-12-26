@@ -94,7 +94,8 @@ test('a grace with no verdict does not offer the restart, and does not promise i
   assert.match(status, /connection\?\.grace === true && !daemon\?\.error/)
   assert.match(status, /status\.action === 'try-now' && !booting/)
   assert.match(status, /!booting && failed && hasTauri/)
-  assert.match(status, /: <LoadingIndicator label=\{status\.title\}/)
+  // Waiting keeps the page's own startup screen, so its light never restarts.
+  assert.match(status, /failed \? undefined : holdStartup\(\)/)
 })
 
 test('first boot holds the whole workspace until a configured connection is ready', () => {

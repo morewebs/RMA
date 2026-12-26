@@ -1,0 +1,48 @@
+/* The one loading placeholder: grey shapes, and one soft band of light that
+   passes over all of them together, left to right.
+
+   Every shape carries its own strip of the band, laid out against the nearest
+   positioned ancestor (the field) and not against the shape, so the strips
+   line up as one light. clip-path keeps each strip inside its shape, because
+   it clips children it does not position. Only `transform` moves, so the
+   compositor keeps the light going while the app is busy starting. All strips
+   run on one clock from page start: see public/appearance-boot.js. */
+:root {
+  --skeleton-fill: rgb(var(--ink-rgb, 255 255 255) / 8%);
+  --skeleton-light: rgb(255 255 255 / 9%);
+  --skeleton-pass: 1.8s;
+}
+:root[data-theme='light'] {
+  --skeleton-light: rgb(255 255 255 / 62%);
+}
+
+/* No weight of its own: each placeholder sizes its shapes. */
+:where(.skeleton-shape, .nc-skeleton) {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: 9px;
+  border-radius: var(--skeleton-radius, 6px);
+  clip-path: inset(0 round var(--skeleton-radius, 6px));
+  background: var(--skeleton-fill);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) :is(.skeleton-shape, .nc-skeleton)::after {
+    content: '';
+    position: absolute;
+    /* No top: the strip starts where its shape does. */
+    left: 0;
+    width: 100%;
+    height: 64px;
+    background: linear-gradient(90deg, transparent 30%, var(--skeleton-light) 50%, transparent 70%);
+    pointer-events: none;
+    transform: translateX(-75%);
+    animation: skeleton-light var(--skeleton-pass) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  }
+}
+
+@keyframes skeleton-light {
+  from { transform: translateX(-75%); }
+  to { transform: translateX(75%); }
+}

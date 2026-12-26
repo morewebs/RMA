@@ -1,7 +1,7 @@
 import './console-skeleton.css'
 
 function Line({ width, className = '' }) {
-  return <span className={`console-skeleton-line ${className}`} style={{ inlineSize: width }} />
+  return <span className={`skeleton-shape console-skeleton-line ${className}`} style={{ inlineSize: width }} />
 }
 
 function Status({ children }) {

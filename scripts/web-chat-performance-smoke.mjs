@@ -83,27 +83,15 @@ try {
 
   // Hold the desktop JS entry so this checks the first HTML paint, not a
   // React timer that could start after the real launch has already finished.
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    if (location.search === '?desktop-startup') {
-      new MutationObserver(records => {
-        for (const record of records) {
-          if (record.attributeName === 'data-expanded' && record.target.id === 'ui-recovery') {
-            window.expandedAt = performance.now()
-          }
-        }
-      }).observe(document, { subtree: true, attributes: true })
-    }` })
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
   await send('Network.setBlockedURLs', { urls: [`${ui}/src/main.jsx*`] })
   await send('Page.navigate', { url: `${ui}/?desktop-startup` })
-  await waitFor('location.search === "?desktop-startup" && document.querySelector("#ui-recovery .boot-ring")?.getBoundingClientRect().width > 0', 'desktop starts with the current loader')
-  await waitFor('window.expandedAt && document.querySelector("#ui-recovery .startup-workspace").getBoundingClientRect().width > 0', 'desktop reveals the workspace if still starting')
-  const expandedAt = await evaluate('window.expandedAt')
-  assert.ok(expandedAt >= 745 && expandedAt < 1100, `desktop skeleton appeared at ${expandedAt}ms`)
-  assert.equal(await evaluate('document.querySelector("#ui-recovery .boot-ring").getBoundingClientRect().width'), 0)
-  await capture('desktop-after-750ms')
+  await waitFor('location.search === "?desktop-startup" && document.querySelector("#ui-recovery .startup-workspace")?.getBoundingClientRect().width > 0', 'desktop starts with the workspace')
+  await waitFor('performance.now() > 400 && getComputedStyle(document.querySelector("#ui-recovery .startup-list")).opacity === "1"', 'the skeleton is shown when the start takes longer')
+  assert.deepEqual(await evaluate(`[...new Set(document.getAnimations().filter(({ animationName }) => animationName === 'skeleton-light').map(({ startTime }) => startTime))]`), [0], 'one light, timed from page start')
+  await capture('desktop-startup')
   await send('Network.setBlockedURLs', { urls: [] })
-  console.log(`PASS desktop startup: existing loader then full workspace at ${Math.round(expandedAt)}ms`)
+  console.log('PASS desktop startup: one skeleton from the first frame')
 
   if (preview) {
     const url = new URL('/app/', preview)

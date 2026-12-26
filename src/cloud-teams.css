@@ -430,8 +430,8 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-setup li .teams-btn { min-height: 32px; }
 
 /* Loading: the roster's own shape. */
-.teams-skeleton { display: grid; gap: 0; }
-.teams-skeleton-bar { width: min(280px, 100%); height: 36px; margin: 8px 0 40px; border-radius: var(--tm-field-radius); background: var(--tm-control); }
+.teams-skeleton { position: relative; display: grid; gap: 0; }
+.teams-skeleton-bar { width: min(280px, 100%); height: 36px; margin: 8px 0 40px; --skeleton-radius: var(--tm-field-radius); }
 .teams-skeleton-row {
   display: grid;
   grid-template-columns: 28px minmax(0, 220px) 1fr;
@@ -441,11 +441,9 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   padding: 0 14px;
   border-bottom: 1px solid var(--tm-line);
 }
-.teams-skeleton-row > i { height: 10px; border-radius: 999px; background: var(--tm-control); }
-.teams-skeleton-row > i:first-child { width: 28px; height: 28px; border-radius: 50%; }
+.teams-skeleton-row > i { height: 10px; --skeleton-radius: 5px; }
+.teams-skeleton-row > i:first-child { width: 28px; height: 28px; --skeleton-radius: 14px; }
 .teams-skeleton-row > i:last-child { width: 72px; justify-self: end; }
-.teams-skeleton { animation: teams-breathe 1.4s ease-in-out infinite alternate; }
-@keyframes teams-breathe { from { opacity: 1; } to { opacity: 0.55; } }
 
 /* People */
 .teams-search {
@@ -1002,7 +1000,5 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
   .teams-content * { transition-duration: 0s !important; animation-duration: 0s !important; }
-  .teams-skeleton { animation: none; }
 }
 html[data-reduce-motion] .teams-content * { transition-duration: 0s !important; animation-duration: 0s !important; }
-html[data-reduce-motion] .teams-skeleton { animation: none; }

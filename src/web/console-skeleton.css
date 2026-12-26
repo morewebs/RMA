@@ -7,14 +7,11 @@
   white-space: nowrap;
 }
 
-.console-skeleton-line {
-  display: block;
-  max-width: 100%;
-  min-width: 0;
-  height: 9px;
-  border-radius: var(--radius-compact, 6px);
-  background: var(--surface-hover, rgb(255 255 255 / 8%));
-}
+/* The shapes' look and light are skeleton.css's. The whole placeholder is
+   their field, so nothing inside it may be one. */
+.console-skeleton { position: relative; }
+.console-skeleton :is(.nc-box, .cv-box, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
+.console-skeleton-line { flex: 0 1 auto; }
 
 .console-skeleton,
 .console-skeleton-row {
@@ -97,7 +94,7 @@
 }
 .console-panel-skeleton-row .console-panel-skeleton-mark {
   height: 27px;
-  border-radius: var(--radius-control, 8px);
+  --skeleton-radius: var(--radius-control, 8px);
 }
 .console-panel-skeleton-label { display: grid; gap: 6px; flex: 1; min-width: 0; }
 .console-panel-skeleton-label > :last-child { height: 6px; opacity: .7; }
