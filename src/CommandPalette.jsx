@@ -119,7 +119,6 @@ const viewGlyph = {
   'mobile': DeviceMobile,
   'metrics': ChartLineUp,
   'board': Kanban,
-  'feed': ClockCounterClockwise,
   'issues': GitPullRequest,
   'skills': BookOpen,
   'bots': Robot,

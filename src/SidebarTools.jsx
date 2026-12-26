@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import {
-  CalendarDots, ClockCounterClockwise, Desktop, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
+  CalendarDots, Desktop, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
 } from '@phosphor-icons/react'
 import BotsBadge from './BotsBadge.jsx'
 import { isMobile } from './platform.js'
@@ -11,7 +11,6 @@ import { UpdateBadge } from './PluginUpdates.jsx'
 const ICONS = {
   bots: Robot,
   board: Kanban,
-  feed: ClockCounterClockwise,
   issues: GitPullRequest,
   automations: CalendarDots,
   skills: PuzzlePiece,
