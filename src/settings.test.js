@@ -94,14 +94,30 @@ test('sidebar search defaults to the palette and preserves an explicit inline ch
 
 test('sidebar keeps an explicit order, including no shortcuts, across unrelated saves', () => {
   localStorage.clear()
-  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'bots', 'skills', 'machines'])
+  assert.deepEqual(loadPrefs().sidebar_tools, ['bots', 'board', 'automations', 'skills', 'machines'])
   savePrefs({ sidebar_tools: ['issues', 'unknown', 'board', 'issues'] })
   savePrefs({ density: 'compact' })
   assert.deepEqual(loadPrefs().sidebar_tools, ['issues', 'board'])
   savePrefs({ sidebar_tools: [] })
   assert.deepEqual(loadPrefs().sidebar_tools, [])
   savePrefs({ sidebar_tools: 'invalid' })
-  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'bots', 'skills', 'machines'])
+  assert.deepEqual(loadPrefs().sidebar_tools, ['bots', 'board', 'automations', 'skills', 'machines'])
+})
+
+test('Automations joins a sidebar saved before it was a default, and stays out once removed', () => {
+  const saved = (value) => {
+    localStorage.setItem('openremote-prefs', JSON.stringify(value))
+    return loadPrefs().sidebar_tools
+  }
+  assert.deepEqual(saved({ sidebar_tools: ['board', 'bots', 'skills', 'machines'] }), ['board', 'automations', 'bots', 'skills', 'machines'], 'the old default')
+  assert.deepEqual(saved({ sidebar_tools: ['issues', 'machines'] }), ['issues', 'machines', 'automations'], 'a chosen list')
+  assert.deepEqual(saved({ sidebar_tools: ['automations', 'board'] }), ['automations', 'board'], 'where it was put')
+  assert.deepEqual(saved({ sidebar_tools: [] }), [], 'an emptied sidebar')
+  saved({ sidebar_tools: ['board', 'machines'] })
+  savePrefs({ density: 'compact' })
+  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'automations', 'machines'], 'an unrelated save decides nothing')
+  savePrefs({ sidebar_tools: ['board', 'machines'] })
+  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'machines'], 'removed on purpose')
 })
 
 test('the old reduce-motion key migrates when the new key is absent', () => {

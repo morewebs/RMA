@@ -72,7 +72,7 @@ test("the console's plain modules pick up a feature folder", () => {
   // stored list, hidden on the web only when the manifest says so.
   assert.equal(seen.shortcuts.sample, 'Sample')
   assert.equal(Object.hasOwn(seen.shortcuts, 'sample-popup'), false)
-  assert.deepEqual(seen.defaults, ['board', 'bots', 'skills', 'machines'])
+  assert.deepEqual(seen.defaults, ['bots', 'board', 'automations', 'skills', 'machines'])
   assert.deepEqual(seen.kept, ['board', 'sample'])
   assert.deepEqual(seen.shownOnWeb, ['sample', 'board'])
   assert.deepEqual(seen.groups, [['Work', ['board', 'issues', 'sample']], ['Setup', ['automations', 'skills', 'plugins']]])

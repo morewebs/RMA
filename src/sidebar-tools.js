@@ -39,11 +39,19 @@ export const SHORTCUTS = {
   // Feature views whose manifest says `tile`: offered, never on by default.
   ...FEATURES.tiles,
 }
-export const DEFAULT_SHORTCUTS = ['board', 'bots', 'skills', 'machines']
+export const DEFAULT_SHORTCUTS = ['bots', 'board', 'automations', 'skills', 'machines']
+// Stored beside a chosen list. A list without it was chosen while Automations
+// was off by default, so its absence there says nothing about Automations.
+export const SHORTCUTS_VERSION = 2
 
-export function sidebarShortcuts(value) {
+export function sidebarShortcuts(value, version = SHORTCUTS_VERSION) {
   if (!Array.isArray(value)) return DEFAULT_SHORTCUTS
-  return [...new Set(value.map(currentView).filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
+  const list = [...new Set(value.map(currentView).filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
+  // An empty sidebar was asked for, and stays empty.
+  if (version >= SHORTCUTS_VERSION || !list.length || list.includes('automations')) return list
+  const board = list.indexOf('board')
+  list.splice(board < 0 ? list.length : board + 1, 0, 'automations')
+  return list
 }
 
 // Bots stays beside New chat while the other tools scroll away with the list.
@@ -55,29 +63,25 @@ export function splitShortcuts(tools) {
 }
 
 // Where the shortcuts that belong to no search group stand in More.
-const MORE = {
-  Work: { before: ['bots'], after: ['browser'] },
-  Setup: { before: [], after: ['machines'] },
-}
+const MORE = { Work: { before: ['bots'], after: ['browser'] } }
+// These have a row or none: Settings is where a hidden one comes back.
+// Plugins shares the row of Skills.
+const NEVER_IN_MORE = new Set(['automations', 'machines', 'plugins'])
 
 /**
- * What More offers: every destination without a row of its own (`shown`), in
- * the groups search uses. `pins` marks one the sidebar can keep, which is one
- * not chosen already (`tools`): Machines is chosen in Local too, and has a row
- * only in Cloud. Plugins shares the row of Skills. `offered` says whether this
- * console can open one at all.
+ * What More offers: the other destinations without a row of their own
+ * (`shown`), in the groups search uses. `offered` says whether this console
+ * can open one at all.
  */
-export function moreTools({ shown = [], tools = [], offered = () => true } = {}) {
+export function moreTools({ shown = [], offered = () => true } = {}) {
   return SIDEBAR_TOOL_GROUPS.map(({ label, items }) => {
     const place = MORE[label] ?? { before: [], after: [] }
     const names = Object.fromEntries(items.map(item => [item.id, item.label]))
     return {
       label,
       items: [...new Set([...place.before, ...items.map(({ id }) => id), ...place.after])]
-        .filter(id => id !== 'plugins' && !shown.includes(id) && offered(id))
-        .map(id => ({
-          id, label: SHORTCUTS[id] ?? names[id], pins: Object.hasOwn(SHORTCUTS, id) && !tools.includes(id),
-        })),
+        .filter(id => !NEVER_IN_MORE.has(id) && !shown.includes(id) && offered(id))
+        .map(id => ({ id, label: SHORTCUTS[id] ?? names[id] })),
     }
   }).filter(({ items }) => items.length > 0)
 }

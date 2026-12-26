@@ -4,7 +4,7 @@
 // field here plus an apply line in restoreBootPrefs.
 
 import { isLanguage } from './i18n/languages.js'
-import { sidebarShortcuts } from './sidebar-tools.js'
+import { SHORTCUTS_VERSION, sidebarShortcuts } from './sidebar-tools.js'
 
 const PREFS_KEY = 'openremote-prefs'
 const RECENTS_KEY = 'openremote-recent-workspaces'
@@ -71,7 +71,7 @@ export function loadPrefs() {
     startup_view: raw.startup_view === 'last' ? 'last' : 'new',
     privacy_mode: raw.privacy_mode === true,
     sidebar_search: raw.sidebar_search === 'inline' ? 'inline' : 'palette',
-    sidebar_tools: sidebarShortcuts(raw.sidebar_tools),
+    sidebar_tools: sidebarShortcuts(raw.sidebar_tools, raw.sidebar_tools_version ?? 1),
     // Moving a chat to another project is asked first until the dialog's
     // "Don't show this again" turns it off; Settings turns it back on.
     ask_move_chat: raw.ask_move_chat !== false,
@@ -112,7 +112,8 @@ export function savePrefs(partial) {
       stored = JSON.parse(raw)
       if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false
     }
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...stored, ...partial }))
+    const chosen = Object.hasOwn(partial, 'sidebar_tools') ? { sidebar_tools_version: SHORTCUTS_VERSION } : {}
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...stored, ...partial, ...chosen }))
     return true
   } catch {
     return false

@@ -1764,8 +1764,7 @@ export default function Sidebar({
   const usable = visibleToolsForMode(tools, capabilities)
   const { fixed, scrolling } = splitShortcuts(usable)
   const more = moreTools({
-    shown: usable.filter((id) => id !== 'machines' || mode === 'cloud'),
-    tools: tools ?? [],
+    shown: usable,
     offered: (id) => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0,
   })
   const keepTool = (id) => {
@@ -1775,19 +1774,17 @@ export default function Sidebar({
   }
   const openTool = (id) => {
     if (id === 'browser') return onBrowser()
-    // Machines is a page of Cloud.
-    if (id === 'machines' && mode !== 'cloud') onMode?.('cloud')
     return onSelect(id)
   }
   const openMore = (e) => {
     if (menu?.more) return setMenu(null)
-    const pinnable = more.flatMap(({ items }) => items.filter((item) => item.pins))
+    const pinnable = more.flatMap(({ items }) => items)
     return setMenu({ more: true, anchor: e.currentTarget, label: 'More tools', items: [
       ...more.flatMap(({ label, items }) => [
         { header: label },
         ...items.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => openTool(item.id) })),
       ]),
-      ...(onToolsChange && pinnable.length > 0 ? [{ divider: true }, {
+      ...(onToolsChange ? [{ divider: true }, {
         label: 'Pin to sidebar',
         icon: <PushPin size={14} />,
         submenu: pinnable.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => keepTool(item.id) })),

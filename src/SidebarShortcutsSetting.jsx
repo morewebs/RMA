@@ -56,7 +56,7 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
         }}>Reset to defaults</button>
       </div>
       <p className="pn-detail">
-        Shown above Projects on this device. Bots stays in place, the others scroll with your chats, and More opens the rest. <span id={instructions}>Drag to reorder, or focus a handle and use the arrow keys.</span> Machines appears only in Cloud mode.
+        Shown above Projects on this device. Bots stays in place, the others scroll with your chats, and More opens most of the rest. <span id={instructions}>Drag to reorder, or focus a handle and use the arrow keys.</span> Automations and Machines are never in More, so turn them on here. Machines shows in Cloud.
       </p>
       <div className="pn-list pn-list--tight stg-shortcut-list" {...drag.events}>
         {rows.map(id => {

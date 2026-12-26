@@ -35,13 +35,13 @@ test('a saved shortcut to the Activity feed is the Board now, and only once', ()
 })
 
 test('Bots stays above the list and the other tools scroll, each in the order chosen', () => {
-  assert.deepEqual(splitShortcuts(DEFAULT_SHORTCUTS), { fixed: ['bots'], scrolling: ['board', 'skills', 'machines'] })
+  assert.deepEqual(splitShortcuts(DEFAULT_SHORTCUTS), { fixed: ['bots'], scrolling: ['board', 'automations', 'skills', 'machines'] })
   assert.deepEqual(splitShortcuts(['machines', 'board']), { fixed: [], scrolling: ['machines', 'board'] }, 'Bots taken out stays out')
 })
 
-test('More holds every destination without a row, once, in the groups search uses', () => {
+test('More holds the other destinations without a row, once, in the groups search uses', () => {
   const ids = (options) => moreTools(options).map(({ label, items }) => [label, items.map(({ id }) => id)])
-  const places = Object.keys(SHORTCUTS)
+  const places = Object.keys(SHORTCUTS).filter((id) => id !== 'automations' && id !== 'machines')
   const all = ids({})
   assert.deepEqual(all.map(([label]) => label), ['Work', 'Setup'])
   const listed = all.flatMap(([, items]) => items)
@@ -51,9 +51,7 @@ test('More holds every destination without a row, once, in the groups search use
   for (const id of places) assert.ok(!ids({ shown: [id] }).flatMap(([, items]) => items).includes(id), `${id} is not listed twice`)
   assert.deepEqual(moreTools({ shown: listed }), [], 'with nothing left there is no menu')
   assert.ok(!ids({ offered: (id) => id !== 'browser' }).flatMap(([, items]) => items).includes('browser'))
-  const setup = moreTools({ shown: ['skills'], tools: DEFAULT_SHORTCUTS }).find(({ label }) => label === 'Setup').items
-  assert.equal(setup.find(({ id }) => id === 'machines').pins, false, 'chosen already, and shown in Cloud')
-  assert.equal(setup.find(({ id }) => id === 'automations').pins, true)
+  for (const id of ['automations', 'machines']) assert.ok(!listed.includes(id), `${id} has a row or none`)
 })
 
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {
@@ -64,7 +62,8 @@ test('sidebar combines skills and plugins and respects customized shortcuts', as
   const { default: Tools } = await vite.ssrLoadModule('/src/SidebarTools.jsx')
   const work = renderToStaticMarkup(createElement(Tools, { active: 'plugins' }))
   assert.match(work, /aria-current="page"[^>]*>.*Skills &amp; Plugins/)
-  assert.doesNotMatch(work, /Issues|Automations|Activity|Browser/)
+  assert.match(work, /Bots.*Board.*Automations.*Skills/)
+  assert.doesNotMatch(work, /Issues|Activity|Browser/)
   const custom = renderToStaticMarkup(createElement(Tools, {
     tools: ['issues', 'automations', 'browser'], onBrowser() {}, browserOpen: true,
   }))
@@ -74,7 +73,7 @@ test('sidebar combines skills and plugins and respects customized shortcuts', as
   assert.equal(renderToStaticMarkup(createElement(Tools, { tools: [] })), '')
   const more = (props) => renderToStaticMarkup(createElement(Tools, { tools: ['board'], more: moreTools({ shown: ['board'] }), onMore() {}, ...props }))
   assert.match(more({}), /class="side-tile sb-tool-tile" aria-haspopup="menu" aria-expanded="false">.*More/)
-  assert.match(more({ active: 'automations' }), /class="side-tile sb-tool-tile on" aria-haspopup="menu"/, 'an open place without a row is in More')
+  assert.match(more({ active: 'issues' }), /class="side-tile sb-tool-tile on" aria-haspopup="menu"/, 'an open place without a row is in More')
   assert.doesNotMatch(more({ more: [] }), /More/)
   assert.doesNotMatch(renderToStaticMarkup(createElement(Tools, { paired: true })), /Board|Plugins/)
 })
