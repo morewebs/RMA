@@ -98,6 +98,7 @@ pub const SCENARIOS: &[&str] = &[
     "fail",
     "upkeep",
     "background-claude",
+    "tasks",
     "stream",
     "think",
     "compact",
