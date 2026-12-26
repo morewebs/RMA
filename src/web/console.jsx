@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConsoleContext, useConsole } from '../state/console.jsx'
+import { createMadeChats, withLate } from '../state/made-chats.js'
 import {
   chatFromSession,
   firstPromptText,
@@ -125,6 +126,8 @@ export function WebConsoleProvider({
   const chatPolls = useRef(new Map())
   const staleChats = useRef(new Set())
   const summaryInFlight = useRef(false)
+  const madeChats = useRef(null)
+  madeChats.current ??= createMadeChats()
   const warmInFlight = useRef(false)
   const chatsRef = useRef(chats)
   chatsRef.current = chats
@@ -281,9 +284,10 @@ export function WebConsoleProvider({
     summaryInFlight.current = true
     try {
       if (pairedMachine) {
+        const asked = madeChats.current.now()
         const list = await apiFor(pairedMachine.id).sessions()
         if (alive.current) {
-          setSessions(list)
+          setSessions((current) => withLate(list, current, (row) => madeChats.current.after(row.id, asked)))
           setSessionsAnswered(true)
           setSummariesError(null)
           setConnection({ state: 'connected' })
@@ -292,8 +296,11 @@ export function WebConsoleProvider({
       }
       const sources = machineList(devices).filter((device) => !deviceScope || device.id === deviceScope)
       const onlineMachines = sources.filter((device) => device.online !== false)
-      const answers = await readSummaries(onlineMachines.map((machine) => machine.id), (id) =>
-        apiFor(id).call('GET', '/sync/summary', null, { timeoutMs: 15000 }))
+      const answers = await readSummaries(onlineMachines.map((machine) => machine.id), async (id) => {
+        // A slow machine's answer can serve several lists: it is as old as its question.
+        const asked = madeChats.current.now()
+        return { ...await apiFor(id).call('GET', '/sync/summary', null, { timeoutMs: 15000 }), asked }
+      })
       if (!alive.current) return
       const failed = answers.filter((answer) => answer.failed).length
       setMissingSources(sources.length - onlineMachines.length + failed)
@@ -307,10 +314,14 @@ export function WebConsoleProvider({
       }
       // A row read before takes what the summary says now: its head and
       // time, and its status, attention and team when the daemon sends them.
-      setSessions(rows.map((row) => {
+      const list = rows.map((row) => {
         const cached = cachedSession(row)
         return cached ? refreshedSession(cached, row) : syncedSession(row)
-      }))
+      })
+      const askedAt = new Map(onlineMachines.map(({ id }) => [id, -1]))
+      for (const { machine, payload } of answers) if (payload) askedAt.set(machine, payload.asked)
+      setSessions((current) => withLate(list, current, ({ id, executor }) =>
+        askedAt.has(executor) && madeChats.current.after(id, askedAt.get(executor))))
       setSessionsAnswered(true)
       setSummariesError(null)
       if (warmInFlight.current) return
@@ -751,6 +762,7 @@ export function WebConsoleProvider({
       })
       const session = pairedMachine ? created : { ...created, executor: created.executor ?? machine }
       ensureChat(session)
+      madeChats.current.add(session.id)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
       const delivery = firstMessageDelivery(client, session.id, text, mentionedChats, attachments, () => {
         setChats((current) => {

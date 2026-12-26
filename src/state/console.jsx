@@ -9,6 +9,7 @@ import { attachWorkspaceStream, createBeatLoop } from './beat.js'
 import { scheduleFold } from './fold-clock.js'
 import { createChatStreams } from '../api/chat-streams.js'
 import { samePayload } from './same.js'
+import { createMadeChats, withLate } from './made-chats.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
 import { finishSignInHandoff } from '../cloud-sign-in.js'
@@ -175,6 +176,8 @@ export function ConsoleProvider({ children }) {
   // this beat (deleted elsewhere) from one not yet in any beat (created
   // between polls, fresher than the list).
   const polledIdsRef = useRef(new Set())
+  const madeChats = useRef(null)
+  madeChats.current ??= createMadeChats()
 
   // Everything one connection's daemon answered, back to the empty state.
   // Pointing the console at another daemon must not leave that daemon's
@@ -558,9 +561,13 @@ export function ConsoleProvider({ children }) {
         // probe must not hold up a session list that already arrived.
         // An unchanged list keeps its identity, like capabilities below: a
         // new array re-renders every consumer and rebuilds every chat record.
+        const asked = madeChats.current.now()
         const sessionRead = api.sessions().then(list => {
           if (stillCurrent(api)) {
-            setSessions((current) => (samePayload(current, list) ? current : list ?? []))
+            setSessions((current) => {
+              const next = withLate(list ?? [], current, (row) => madeChats.current.after(row.id, asked))
+              return samePayload(current, next) ? current : next
+            })
             setSessionsAnswered(true)
           }
           return list
@@ -924,6 +931,7 @@ export function ConsoleProvider({ children }) {
       ensureChat(session)
       // Its row too: where a chat belongs is read from the list, and the next
       // beat is seconds away.
+      madeChats.current.add(session.id)
       setSessions((current) => (current.some((row) => row.id === session.id) ? current : [session, ...current]))
       // Return a live chat ID before waiting on prompt delivery. The error
       // callback leaves a retryable failure in that chat if sending fails.
