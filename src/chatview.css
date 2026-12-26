@@ -1552,7 +1552,7 @@ html[data-reduce-motion] .ci-thumb {
   margin: 0 12px 8px 12px;
 }
 
-/* Main chat column paired with the collapsible /btw side-chat drawer. */
+/* The chat's column, and what stands beside it: its changes or the canvas. */
 .cv-body {
   flex: 1;
   display: flex;

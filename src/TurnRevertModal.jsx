@@ -27,7 +27,7 @@ import {
 } from './turn-revert.js'
 import { useBack } from './use-back.js'
 import './devices.css'
-import './rewind-sidechat.css'
+import './turn-revert.css'
 
 const ARM_FORCE_KEY = 'force-revert'
 

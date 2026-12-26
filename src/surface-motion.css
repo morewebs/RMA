@@ -155,7 +155,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
         .teams-confirm, .mobile-row-confirm, .kb-stop, .bw-strip) {
       animation: drawer-unfold var(--motion-unfold) var(--motion-land);
     }
-    :is(.sc-drawer, .bs-art-drawer, .bw-pane, .bt-guard-panel) {
+    :is(.bs-art-drawer, .bw-pane, .bt-guard-panel) {
       animation: drawer-side var(--motion-travel) var(--motion-land);
     }
     :is(.bp-sheet, .nc-menu.ca-add-menu.is-phone:not(.is-out)) {

@@ -30,7 +30,7 @@ import {
   saveSideChats,
   setSideAnchor,
 } from './side-chat.js'
-import './rewind-sidechat.css'
+import './side-chat.css'
 
 const ARM_CLEAR_KEY = 'clear-side-chat'
 

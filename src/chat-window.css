@@ -285,24 +285,6 @@
   }
 }
 
-/* In compact pop-out windows, float the /btw side drawer over the transcript
-   so opening it never crushes the chat column to an unreadable sliver. */
-@media (max-width: 720px) {
-  .cw-frame .cv-body {
-    position: relative;
-    flex-direction: row;
-  }
-
-  .cw-frame .sc-drawer {
-    position: absolute;
-    inset: 0 0 0 auto;
-    width: min(340px, 100%);
-    z-index: 20;
-    border-top: 0;
-    border-left: 1px solid var(--line);
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .cw-tool,
   html:not([data-reduce-motion]) .cw-more {

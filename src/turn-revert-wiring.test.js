@@ -1,7 +1,8 @@
-// Wiring and convention checks for TurnRevertModal and SideChatDrawer:
-// dv-modal + useDialog + PickerMenu (no native <select>), errorCopy usage,
-// row-confirm armed conflict override, StrictMode-safe side-chat storage,
-// App naming rule, dual reduced-motion gating, zero shadows, zero em dashes.
+// Wiring and convention checks for TurnRevertModal, and for the other way
+// back, editing a sent message in a new chat: dv-modal + useDialog +
+// PickerMenu (no native <select>), errorCopy usage, row-confirm armed conflict
+// override, App naming rule, dual reduced-motion gating, zero shadows, zero em
+// dashes.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -9,22 +10,19 @@ import { readFileSync } from 'node:fs'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
-const JSX_FILES = ['TurnRevertModal.jsx', 'SideChatDrawer.jsx']
+const JSX_FILES = ['TurnRevertModal.jsx']
 const ALL_FILES = [
   'turn-revert.js',
   'turn-revert.test.js',
   'TurnRevertModal.jsx',
-  'side-chat.js',
-  'side-chat.test.js',
-  'SideChatDrawer.jsx',
-  'rewind-sidechat.css',
-  'rewind-sidechat-wiring.test.js',
+  'turn-revert.css',
+  'turn-revert-wiring.test.js',
 ]
 
 test('TurnRevertModal uses dv-modal family, useDialog, PickerMenu, errorCopy, and armed dirty override', () => {
   const modal = source('TurnRevertModal.jsx')
   assert.match(modal, /import '\.\/devices\.css'/)
-  assert.match(modal, /import '\.\/rewind-sidechat\.css'/)
+  assert.match(modal, /import '\.\/turn-revert\.css'/)
   assert.match(modal, /className="dv-modal-backdrop"/)
   assert.match(modal, /className="dv-modal rw-modal"/)
   assert.match(modal, /role="dialog"/)
@@ -40,22 +38,7 @@ test('TurnRevertModal uses dv-modal family, useDialog, PickerMenu, errorCopy, an
   assert.match(modal, /Confirm overwrite and revert/)
 })
 
-test('SideChatDrawer wires /btw parsing, anchor card, takeaway callback, and StrictMode-safe storage', () => {
-  const drawer = source('SideChatDrawer.jsx')
-  assert.match(drawer, /import '\.\/rewind-sidechat\.css'/)
-  assert.match(drawer, /from '\.\/side-chat\.js'/)
-  assert.match(drawer, /parseBtwCommand\(/)
-  assert.match(drawer, /buildSideChatBrief\(/)
-  assert.match(drawer, /formatTakeawayForMain\(/)
-  assert.match(drawer, /Send takeaway to main/)
-  assert.match(drawer, /import \{ errorCopy \} from '\.\/error-copy\.js'/)
-  assert.match(drawer, /from '\.\/row-confirm\.js'/)
-  // Persistence runs outside React setState updater callbacks.
-  assert.match(drawer, /sessionsRef\.current = next\s+setSessions\(next\)\s+saveSideChats\(next\)/)
-  assert.doesNotMatch(drawer, /setSessions\(\([^)]*\)\s*=>[\s\S]{0,120}saveSideChats/)
-})
-
-test('neither JSX component renders native select or says harness in user-facing copy', () => {
+test('the dialog renders no native select and never says harness in user-facing copy', () => {
   for (const file of JSX_FILES) {
     const text = source(file)
     assert.doesNotMatch(text, /<select\b/, `${file} must not render <select>`)
@@ -70,8 +53,8 @@ test('neither JSX component renders native select or says harness in user-facing
   }
 })
 
-test('rewind-sidechat.css uses dark tokens, avoids shadows, and respects reduced motion twice', () => {
-  const css = source('rewind-sidechat.css')
+test('turn-revert.css uses dark tokens, avoids shadows, and respects reduced motion twice', () => {
+  const css = source('turn-revert.css')
   assert.match(css, /var\(--bg-app\)/)
   assert.match(css, /var\(--bg-side\)/)
   assert.match(css, /var\(--accent\)/)
@@ -84,7 +67,7 @@ test('rewind-sidechat.css uses dark tokens, avoids shadows, and respects reduced
   assert.match(css, /html\[data-reduce-motion\]/)
 })
 
-test('zero em dashes (U+2014) appear in any rewind/side-chat file', () => {
+test('zero em dashes (U+2014) appear in any of its files', () => {
   for (const file of ALL_FILES) {
     assert.equal(source(file).includes('\u2014'), false, `${file} contains an em dash`)
   }

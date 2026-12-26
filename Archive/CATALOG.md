@@ -22,3 +22,17 @@ the animation.
 Resurrect only with a compositor-side approach; JS takeover cannot
 beat it. Measure with `node scripts/measure-latency.mjs` (pass
 `native` to disable any active takeover via `window.__snappyOff`).
+
+## side-chat/ - a drawer for a side question with /btw (2026-12-26)
+
+A panel beside the chat for a read-only question about a quoted message or
+diff, kept in the browser's storage, with a button that put the answer in the
+main message box. It shipped on 2026-12-06 and went out of use on 2026-12-26:
+/btw is a command of the Apps themselves, which answer it with the chat's own
+context, and a drawer that caught the word stood in front of that. Changes
+took its place in the chat's header.
+
+The files are as they were in `src/`, with the drawer's part of the shared
+stylesheet in `side-chat.css`. Nothing imports them, and their tests do not
+run from here. To bring it back, copy them into `src/` and open the drawer
+under another word than /btw.
