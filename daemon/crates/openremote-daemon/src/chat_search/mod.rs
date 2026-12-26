@@ -716,7 +716,8 @@ mod tests {
         chats.say(large, 1, "user", &"Another word ".repeat(400));
         let until = Instant::now() + Duration::from_secs(20);
         chats.search.read(&chats.places[..1], until);
-        chats.search.room = chats.search.kept().bytes + 100;
+        let kept = chats.search.kept().bytes;
+        chats.search.room = kept + 100;
         assert_eq!(chats.search.read(&chats.places, until).left_out, 1);
         // It grows. Reading it now would fail, for its log is out of reach.
         let log = chats.log(large).to_path_buf();
