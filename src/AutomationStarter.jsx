@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { ArrowRight, FileText, Plus, TextAa, X } from '@phosphor-icons/react'
 import { automationPresets, presetDraft, suggestPresets } from './automation-presets.js'
+import { newChatStart, startRule } from './defaults.js'
 import { useDialog } from './dialog-focus.js'
 import { pickable } from './harness-manager.js'
 import { projectName } from './projects.js'
@@ -28,12 +29,13 @@ export default function AutomationStarter({ onClose, onDraft }) {
     if (!description.trim() || bound) return
     const projectRows = (projects ?? []).filter((project) => project.folders?.[0])
     const list = (machines ?? []).map((row) => row.machine).filter(Boolean)
-    const apps = capabilities?.harnesses?.filter(pickable).map(({ id }) => id) ?? null
+    const rows = capabilities?.harnesses?.filter(pickable) ?? null
+    const apps = rows?.map(({ id }) => id) ?? null
     const draft = readRule(description, {
       machines: list,
       projects: projectRows.map(projectName),
       apps,
-      defaults: { harness: apps?.[0], machineId: list.find((machine) => machine.this_machine)?.id },
+      defaults: { harness: rows ? startRule(null, newChatStart(), rows).harness : undefined, machineId: list.find((machine) => machine.this_machine)?.id },
     })
     const project = projectRows.find((item) => projectName(item) === draft.project) ?? projectRows[0]
     onDraft({

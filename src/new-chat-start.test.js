@@ -16,7 +16,7 @@ const {
 } = await import('./new-chat-start.js')
 const { permissionAfter } = await import('./last-permission.js')
 const { loadPresets, removePreset, storePresets } = await import('./presets.js')
-const { loadDefaults } = await import('./defaults.js')
+const { loadDefaults, startRule } = await import('./defaults.js')
 
 const MODES = ['plan', 'manual', 'accept_edits', 'auto', 'bypass_permissions'].map((w) => ({ w, l: w }))
 const APPS = [
@@ -185,6 +185,19 @@ test('a new bot reads the same rule, without the permission', () => {
   assert.deepEqual(loadDefaults(), { harness: 'codex', model: 'gpt', efforts: { codex: 'high' } })
   startWithLast()
   assert.deepEqual(loadDefaults(), { harness: null, model: null, efforts: {} })
+})
+
+test('a new automation starts on what New chat would', () => {
+  const memory = permissionAfter(null, { app: 'codex', word: 'plan', modes: MODES })
+  const starred = { start: same({ setupId: 'p-1' }), setups: [SETUP], permissions: memory }
+  const pick = ({ harness, model, effort, permission }) => [harness, model, effort, permission]
+  assert.deepEqual(pick(startRule(null, starred, APPS)), ['codex', 'gpt', 'high', 'bypass_permissions'], 'not the first App')
+  assert.deepEqual(pick(startRule({}, { ...starred, start: last() }, APPS)), ['claude', 'opus', 'low', 'plan'])
+  assert.deepEqual(pick(startRule({ harness: 'claude' }, starred, APPS)), ['claude', null, null, 'plan'], 'a draft keeps its App')
+  assert.deepEqual(pick(startRule({ harness: 'codex', fromChat: true }, starred, APPS)), ['codex', null, null, 'plan'], 'and a chat its model')
+  assert.equal(startRule(null, { ...starred, start: last({ harness: 'gone' }) }, APPS).harness, 'claude')
+  assert.equal(startRule(null, { ...starred, start: last({ source: 'server' }) }, APPS).model, null)
+  assert.equal(startRule(null, { ...starred, start: last() }, APPS, models('claude', 'sonnet')).model, null, 'its App no longer has it')
 })
 
 test('every place that starts a chat asks the one rule and reports what was used', () => {

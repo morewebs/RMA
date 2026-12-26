@@ -9,7 +9,8 @@ import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
-import { movedPermission, rememberPermission, startingPermission } from './last-permission.js'
+import { movedPermission, rememberPermission } from './last-permission.js'
+import { newChatStart, startRule } from './defaults.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { modelMaker } from './model-maker.js'
@@ -107,18 +108,21 @@ export default function AutomationForm({ rule, onClose }) {
   const [once, setOnce] = useState(() => localDateTime(opening.onceAt))
   const [priority, setPriority] = useState(rule?.priority ?? null)
   const [pauseOnFailures, setPauseOnFailures] = useState(rule?.pause_on_failures ?? false)
-  const [harness, setHarness] = useState(rule?.harness ?? available[0]?.id ?? null)
+  // A new rule starts on what New chat would. A saved one keeps its own.
+  const [newChats] = useState(() => (editing ? null : newChatStart()))
+  const [starts] = useState(() => (newChats ? startRule(rule, newChats, available) : null))
+  const [harness, setHarness] = useState(rule?.harness ?? starts?.harness ?? null)
   // The App account the rule's chats use. None is the App's existing sign-in.
-  const [accountId, setAccountId] = useState(rule?.app_account_id ?? null)
-  const [model, setModel] = useState(rule?.model ?? null)
+  // An account belongs to its machine, and a saved setup's is on this one.
+  const [accountId, setAccountId] = useState(rule?.app_account_id
+    ?? (online[0]?.machine.this_machine && !rule?.machine ? starts?.accountId : null) ?? null)
+  const [model, setModel] = useState(rule?.model ?? starts?.model ?? null)
   // The rule's effort tier - the picked model's own word, carried to the
   // chat the rule fires. Unset means the model's own default holds.
-  const [effort, setEffort] = useState(rule?.effort ?? null)
+  const [effort, setEffort] = useState(rule?.effort ?? starts?.effort ?? null)
   // The rule's permission word - the harness's own vocabulary, carried to
-  // the chat the rule fires. Unset means the harness's default holds. A new
-  // rule starts with the permission the person chose last.
-  const [permission, setPermission] = useState(() => rule?.permission_mode
-    ?? (rule?.id ? null : startingPermission(available.find((h) => h.id === harness))))
+  // the chat the rule fires. Unset means the harness's default holds.
+  const [permission, setPermission] = useState(rule?.permission_mode ?? starts?.permission ?? null)
   // A saved rule keeps the machine it names, online or not: preselecting the
   // first online one here used to move the rule as a side effect of any edit.
   // A new rule or a draft still starts on the first machine that can run it.
@@ -170,6 +174,8 @@ export default function AutomationForm({ rule, onClose }) {
   // A model the switch dropped, held until the new catalog answers: a person
   // who picked Opus should not lose it because the list was still in flight.
   const pendingCarry = useRef(null)
+  // What the form filled in by itself, until its App's list has confirmed it.
+  const unchecked = useRef(starts?.model && !rule?.model ? starts : null)
   useEffect(() => {
     let cancelled = false
     setModelsUnavailable(false)
@@ -214,6 +220,18 @@ export default function AutomationForm({ rule, onClose }) {
         setModelsPending(false)
         // The catalog arrived: a model the setup change had to drop comes
         // back if this harness carries the same row.
+        const filled = unchecked.current
+        unchecked.current = null
+        if (filled && !borrowed && filled.harness === harness) {
+          // A model the App no longer has is left out, as in New chat.
+          const now = startRule(rule, newChats, available, { app: harness, rows: list })
+          if (now.harness !== harness || now.model !== filled.model) {
+            const right = now.harness === harness ? now : { model: null, effort: null }
+            setModel((current) => (current === filled.model ? right.model : current))
+            setEffort((current) => (current === filled.effort ? right.effort : current))
+            opened.current = { ...opened.current, model: right.model, effort: right.effort }
+          }
+        }
         const back = borrowed ? null : restoreFromCatalog(pendingCarry.current, list)
         if (back) {
           pendingCarry.current = null
