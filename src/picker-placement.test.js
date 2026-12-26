@@ -74,3 +74,15 @@ test('scrolling a trigger out of view keeps its picker inside the viewport', () 
   assert.equal(result.place, 'above')
   assert.equal(result.visualTop, 212)
 })
+
+test('a right-click menu keeps a corner at the pointer, on the side with room', () => {
+  const size = { width: 240, height: 300 }
+  const view = { width: 1000, height: 800 }
+  const at = (left, top) => placement.fitPointerMenu({ left, top }, size, view)
+  assert.deepEqual(at(200, 100), { left: 200, top: 100 })
+  assert.deepEqual(at(900, 100), { left: 660, top: 100 }, 'the right edge is near')
+  assert.deepEqual(at(200, 700), { left: 200, top: 400 }, 'the bottom edge is near')
+  assert.deepEqual(at(900, 700), { left: 660, top: 400 })
+  assert.deepEqual(placement.fitPointerMenu({ left: 200, top: 100 }, size, { width: 390, height: 844 }), { left: 142, top: 100 }, 'room on neither side: moved, inside the window')
+  assert.deepEqual(placement.fitPointerMenu({ left: 20, top: 95 }, size, { ...view, height: 340, offsetTop: 60 }), { left: 20, top: 92 }, 'above a phone keyboard')
+})

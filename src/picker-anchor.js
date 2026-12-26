@@ -39,6 +39,23 @@ export function fitPicker(spot, size, viewport, place = 'below') {
   }
 }
 
+// A right-click menu has its corner at the pointer. Near an edge it opens to
+// the other side of the pointer, and only a menu too big for either side moves
+// off it to stay in the window.
+export function fitPointerMenu(point, size, viewport) {
+  const left = viewport.offsetLeft ?? 0
+  const top = viewport.offsetTop ?? 0
+  const fit = (at, length, from, to) => {
+    if (at >= from && at + length <= to) return at
+    if (at - length >= from && at <= to) return at - length
+    return Math.max(from, Math.min(at, to - length))
+  }
+  return {
+    left: fit(point.left, size.width, left + 8, left + viewport.width - 8),
+    top: fit(point.top, size.height, top + 8, top + viewport.height - 8),
+  }
+}
+
 // Keep the gap even when neither side can fit the whole menu; the list
 // scrolls in the available space rather than sliding over its own trigger.
 export function fitTriggerPicker(trigger, size, viewport, { prefer = 'below', align = 'left' } = {}) {

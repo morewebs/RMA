@@ -52,6 +52,7 @@ import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, isAttentionRow, needsYou } from './needs-you.js'
 import { ownerBot, sessionsById } from './bot-chats.js'
+import { chatLabel } from './bot-names.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -70,14 +71,13 @@ import { harnessLabel } from './harness-names.js'
 import ContextMenu from './ContextMenu.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
 import { shownTitle } from './rename-chat.js'
-import { chatTitle } from './shape.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
 import {
   CHATS_PAGE, CHAT_GROUPS, CHAT_SORTS, PROJECT_PAGE, STATUS_FILTERS, appSections, arrangeByHand, chatDropIntent, chatMark, filterIn, filterLine, followSort, holdFiltered,
   isFiltering, loadChatFilter, loadChatGroup, loadChatOrders, loadChatSort, loadPins, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
-  placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, sortChatRows, sortOfList, splitPinnedRows, storeChatFilter, storeChatGroup, storeChatOrders,
+  placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, runTitleParts, sortChatRows, sortOfList, splitPinnedRows, storeChatFilter, storeChatGroup, storeChatOrders,
   storeChatSort, storePins, toggleFilter, togglePin, withoutBotChats,
 } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
@@ -124,6 +124,12 @@ function StatusMark({ mark }) {
         : <i />}
     </span>
   )
+}
+
+// A rule's runs differ only at the end of their names, so the middle gives way.
+function RowTitle({ row }) {
+  const parts = row.ruleId ? runTitleParts(row.title) : null
+  return parts ? <><span className="chat-title-head">{parts.head}</span><span className="chat-title-end">{parts.end}</span></> : row.title
 }
 
 // Which projects the person has folded away. The sidebar's own view state,
@@ -409,7 +415,8 @@ export default function Sidebar({
           renamedTitles[session.id],
           // The live stream's title when it has one, else the poll's, and the
           // console's one word for "nothing yet" (shape.js) when neither does.
-          chatTitle({ title: live?.title ?? session.title }),
+          // A bot's chat shows only where it needs you, under the bot's name.
+          chatLabel(session, live),
         ),
         // A chat nobody has opened here still shows what the poll knows, so a
         // chat running in the background brightens like an open one. A copy
@@ -425,6 +432,7 @@ export default function Sidebar({
         lastPromptAt: session.last_prompt_at ?? null,
         // The bot this chat belongs to, through its lead for a worker.
         botId: ownerBot(session, byId),
+        ruleId: session.rule_id ?? null,
         device: elsewhere ? deviceName(devices, session.executor) : null,
         // A copy's last status is stale while its device is away.
         offline: elsewhere && !device?.online,
@@ -1648,7 +1656,7 @@ export default function Sidebar({
         <div className="chat-titles">
           <div className="chat-title-line">
             {/* A name reads in its own direction from beside the App mark. */}
-            <span className="chat-title pv" dir="auto" onDoubleClick={renameOnDoubleClick(row.id)}>{row.title}</span>
+            <span className="chat-title pv" dir="auto" onDoubleClick={renameOnDoubleClick(row.id)}><RowTitle row={row} /></span>
             {mode === 'local' && row.synced && (
               // The mark describes the sync setting, not a confirmed delivery.
               <Cloud size={11} className="chat-synced" aria-label="Syncs to your devices" />
@@ -1774,7 +1782,7 @@ export default function Sidebar({
   const openMore = (e) => {
     if (menu?.more) return setMenu(null)
     const pinnable = more.flatMap(({ items }) => items.filter((item) => item.pins))
-    return setMenu({ more: true, anchor: e.currentTarget, align: 'left', label: 'More tools', items: [
+    return setMenu({ more: true, anchor: e.currentTarget, label: 'More tools', items: [
       ...more.flatMap(({ label, items }) => [
         { header: label },
         ...items.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => openTool(item.id) })),
@@ -2292,7 +2300,9 @@ export default function Sidebar({
       {menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
-        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign={menu.align} items={menu.organizing ? organizationItems(menu.organizing) : menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? (menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined)} onClose={() => setMenu(null)} />
+        // A button's menu starts at the button and opens over the page beside
+        // the list, so it does not cover what it acts on.
+        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign="left" items={menu.organizing ? organizationItems(menu.organizing) : menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? (menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined)} onClose={() => setMenu(null)} />
       )}
       {moving && (
         // The project picker the app already has, opened where the row's menu

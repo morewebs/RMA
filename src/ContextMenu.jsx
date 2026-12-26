@@ -5,7 +5,7 @@ import { captureOpener, focusOpener } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { isMobile } from './platform.js'
 import { dismissesOnResize, pressedByTouch } from './touch.js'
-import { fitPicker, fitTriggerPicker } from './picker-anchor.js'
+import { fitPointerMenu, fitTriggerPicker } from './picker-anchor.js'
 import { SUBMENU_LINGER_MS, firstChoice, menuActions, menuPage, stepCursor, submenuPlace } from './context-menu.js'
 import './pickermenu.css'
 import { menuEdge } from './surface-motion.js'
@@ -96,6 +96,8 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       ...(!isMobile ? [['resize', resized]] : []),
       ['blur', shut],
       ['wheel', wheel, { passive: true }],
+      // Scrolled by any other means, the button leaves its menu behind.
+      ['scroll', (e) => { if (anchor && e.target.contains?.(anchor)) shut() }, true],
     ]
     const arm = setTimeout(() => {
       for (const [type, fn, opts] of listeners) window.addEventListener(type, fn, opts)
@@ -103,7 +105,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     return () => {
       clearTimeout(arm)
       clearTimeout(linger.current)
-      for (const [type, fn] of listeners) window.removeEventListener(type, fn)
+      for (const [type, fn, opts] of listeners) window.removeEventListener(type, fn, opts)
     }
   }, [anchor])
 
@@ -124,7 +126,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       const trigger = anchor?.getBoundingClientRect()
       const view = { width, height, offsetTop, offsetLeft }
       const attached = fitTriggerPicker(trigger, size, view, { prefer: anchorSide, align: anchorAlign })
-      const at = attached ?? fitPicker({ left: x ?? 8, top: y ?? 8 }, size, view)
+      const at = attached ?? fitPointerMenu({ left: x ?? 8, top: y ?? 8 }, size, view)
       if (attached) el.style.maxHeight = `${attached.maxHeight}px`
       el.style.left = `${at.left}px`
       el.style.top = `${attached?.visualTop ?? at.top}px`

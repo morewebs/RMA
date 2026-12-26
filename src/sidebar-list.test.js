@@ -45,6 +45,7 @@ const {
   placePin,
   promptedAt,
   reorderChatRows,
+  runTitleParts,
   sortChatRows,
   sortOfList,
   splitPinnedRows,
@@ -207,6 +208,13 @@ test('a filtered list lets no row go and takes none in while the person is in it
   assert.deepEqual(shown(held), ['c'])
   // Another filter, or Local for Cloud, starts again.
   assert.deepEqual(shown(at(held, ['d'], { view: 'codex' })), ['d'])
+})
+
+test('the name of a run splits before when it ran, and other names stay whole', () => {
+  assert.deepEqual(runTitleParts('Failing tests - Dec 24, 6:00 PM'), { head: 'Failing tests', end: ' - Dec 24, 6:00 PM' })
+  assert.deepEqual(runTitleParts('Build - nightly - Dec 24, 6:00 PM'), { head: 'Build - nightly', end: ' - Dec 24, 6:00 PM' })
+  assert.equal(runTitleParts('Renamed by hand'), null)
+  assert.equal(runTitleParts(null), null)
 })
 
 test('recent activity is the last message the user sent, then the creation time, then the last change', () => {

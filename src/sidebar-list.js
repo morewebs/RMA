@@ -372,6 +372,15 @@ export function relocatedChatsLine(pinned) {
   return pinned ? 'Pinned chats are shown above.' : null
 }
 
+/**
+ * A rule's run is named after the rule and when it ran ("Failing tests - Dec 24,
+ * 6:00 PM"). The two parts of that name, or null for one without them.
+ */
+export function runTitleParts(title) {
+  const at = String(title ?? '').lastIndexOf(' - ')
+  return at > 0 ? { head: title.slice(0, at), end: title.slice(at) } : null
+}
+
 const MARK_WORDS = { waiting: 'Needs you', failed: 'Failed', running: 'Working', unread: 'Unread' }
 
 /** A mark in words, for the people who do not see it. */

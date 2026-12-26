@@ -53,7 +53,7 @@ export function stepCursor(list, at, key) {
  */
 export function submenuPlace({ menu, row, list, vw, vh, offsetTop = 0 }) {
   let left = menu.right + 4
-  let top = row.top - 7
+  let top = row.top - 5
   if (left + list.width > vw - 8) left = menu.left - 4 - list.width
   if (left < 8) {
     left = Math.max(8, Math.min(row.left + 16, vw - list.width - 8))

@@ -46,7 +46,10 @@ export function useCutTitle() {
     const actions = row.parentElement.querySelector(':scope > :is(.chat-quick-pin, .sb-project-more)')?.getBoundingClientRect()
     const box = name.getBoundingClientRect()
     const end = actions?.width ? Math.min(box.right, actions.left) : box.right
-    const at = box.left + name.scrollWidth > end + 1 ? place(row) : null
+    // A run's name is shortened in its middle, so its parts say how long it is.
+    const parts = [...name.querySelectorAll(':scope > span')]
+    const width = parts.length > 0 ? parts.reduce((sum, part) => sum + part.scrollWidth, 0) : name.scrollWidth
+    const at = box.left + width > end + 1 ? place(row) : null
     return setShown(at && {
       ...at,
       row,

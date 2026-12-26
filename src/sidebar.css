@@ -1011,6 +1011,25 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   text-overflow: ellipsis;
 }
 
+/* A run's name keeps its end, which says when it ran. */
+.chat-title:has(> .chat-title-end) {
+  display: flex;
+}
+
+.chat-title-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-title-end {
+  flex: none;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
 /* Keep the chat title and its context on the same width budget. */
 .chat-titles {
   display: flex;

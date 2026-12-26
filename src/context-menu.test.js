@@ -69,12 +69,12 @@ test('a submenu opens beside its row: right where there is room, else left, else
   const menu = rect(100, 150, 180, 300)
   const list = { width: 200, height: 120 }
   // Room on the right.
-  assert.deepEqual(submenuPlace({ menu, row, list, vw: 1200, vh: 900 }), { left: 284, top: 193 })
+  assert.deepEqual(submenuPlace({ menu, row, list, vw: 1200, vh: 900 }), { left: 284, top: 195 })
   // The right edge is near: the left side.
   const nearRight = rect(900, 150, 180, 300)
   assert.deepEqual(
     submenuPlace({ menu: nearRight, row: rect(900, 200, 180, 28), list, vw: 1200, vh: 900 }),
-    { left: 696, top: 193 },
+    { left: 696, top: 195 },
   )
   // A phone: room on neither side, so it opens over the menu, under its row.
   const phone = submenuPlace({ menu: rect(8, 150, 340, 300), row: rect(8, 200, 340, 28), list, vw: 375, vh: 800 })

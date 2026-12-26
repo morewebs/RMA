@@ -263,6 +263,13 @@ test('section buttons are always there, and those of one project wait for the po
   assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
 })
 
+test('a menu of a sidebar button starts at the button and closes when the list scrolls', () => {
+  assert.match(source, /<ContextMenu [^>]*anchorAlign="left"/)
+  const menu = readFileSync(new URL('./ContextMenu.jsx', import.meta.url), 'utf8')
+  assert.match(menu, /\['scroll', \(e\) => \{ if \(anchor && e\.target\.contains\?\.\(anchor\)\) shut\(\) \}, true\]/)
+  assert.match(menu, /attached \?\? fitPointerMenu\(/, 'a right-click menu sits at the pointer')
+})
+
 test('grouped by App, the projects keep their own folds and a row says which project it is in', () => {
   assert.match(source, /storeCollapsed\(next, APPS_COLLAPSED_KEY\)/)
   assert.match(source, /\{byApp && group && [^\n]*<span className="chat-place pv">/)
