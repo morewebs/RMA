@@ -7,7 +7,7 @@ import { errorCopy } from './error-copy.js'
 import { loadStoredPresets } from './settings.js'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import {
-  canContinue, continueChat, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, readState,
+  alreadyRunning, canContinue, continueChat, mergeEvents, outsideApi, outsideChat, outsideNotice, outsideSettings, readState,
 } from './state/outside-chat.js'
 import './outside-chat.css'
 
@@ -165,8 +165,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
       try {
         await latest.current.shell.resumeChat(session.id)
       } catch (err) {
-        // Sent once before, and only the message failed.
-        if (!/already running/i.test(err?.message ?? '')) throw err
+        if (!alreadyRunning(err)) throw err
       }
       const answer = await latest.current.shell[action](session.id, ...rest)
       latest.current.onContinued(session)

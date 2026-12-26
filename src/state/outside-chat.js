@@ -123,6 +123,9 @@ async function nativePicture(api, native, offset, number) {
   return response.blob()
 }
 
+/** The chat was sent to once before, and only its message failed. */
+export const alreadyRunning = (err) => /already running/i.test(err?.message ?? '')
+
 export const readState = (api, id, options) => api.call('GET', `/native-chats/${encodeURIComponent(id)}/state`, undefined, options)
 
 /** Makes the chat one of RMA's, stopped, or a copy of it. */
