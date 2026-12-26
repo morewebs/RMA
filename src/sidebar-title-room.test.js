@@ -18,7 +18,7 @@ test('at rest a chat title runs to the row\'s end, and the row never changes wid
 })
 
 test('on hover the title fades out beneath the actions instead of reflowing', () => {
-  const fade = block(".app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles")
+  const fade = block(".app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles")
   assert.match(fade, /mask-image: linear-gradient\(to left, transparent calc\(2 \* var\(--sb-action-size\)/)
 })
 

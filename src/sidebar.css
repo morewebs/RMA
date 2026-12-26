@@ -1417,8 +1417,9 @@ html[data-reduce-motion] .app-frame .sidebar {
   }
 }
 
-/* Hidden until the row is hovered or focused. The auto margins centre it, so
-   the shared button:active transform cannot shift it. */
+/* Hidden until the row is hovered or focused from the keyboard: a click also
+   focuses the row, and the open chat would then lose its mark. The auto
+   margins centre it, so the shared button:active transform cannot shift it. */
 button.chat-more {
   position: absolute;
   inset-block: 0;
@@ -1428,7 +1429,7 @@ button.chat-more {
   pointer-events: none;
 }
 
-.chat-item:is(:hover, :focus-within, [data-menu-open='true']) {
+.chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) {
   > .chat-row {
     padding-right: calc(var(--sb-action-size) + 6px);
   }
@@ -1470,13 +1471,13 @@ button.chat-more {
   padding-inline-end: 8px;
 }
 
-.app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+.app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
   mask-image: linear-gradient(to left, transparent calc(2 * var(--sb-action-size) - 26px), #000 calc(2 * var(--sb-action-size) - 10px));
 }
 
 /* The actions stand where the mark is, so it gives them the place. */
 @media (hover: hover) {
-  .app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row > .sb-mark {
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row > .sb-mark {
     opacity: 0;
   }
 }
@@ -1491,7 +1492,7 @@ button.chat-more {
   right: 8px;
 }
 
-.app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-quick-pin {
+.app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-quick-pin {
   visibility: visible;
 }
 
@@ -1540,7 +1541,7 @@ button.chat-more {
     display: none;
   }
 
-  .app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :has(:focus-visible), [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
     mask-image: none;
   }
 }
@@ -1791,9 +1792,10 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
 
 /* A list holding something unread lifts one text tier - the quietest way to
    say "there is something in here" without a count, which would be the badge
-   this design does not use. */
+   this design does not use. Chats does it only while folded: open, its own
+   rows say it, and the heading keeps the weight of Projects beside it. */
 .project-head[data-unread='true'],
-.sb-chats-title[data-unread='true'],
+.sb-chats-title[data-unread='true']:has(.closed),
 .sb-more[data-unread='true'] {
   color: var(--text-1);
 }
