@@ -1,0 +1,101 @@
+// The strip above the message box while a chat's App has tasks running, and
+// the list it opens upward. The strip takes its room from the messages above
+// it, so the message box never moves.
+
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { CaretUp, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
+import MotionFold from './MotionFold.jsx'
+import { errorCopy } from './error-copy.js'
+import { useEscLayer } from './esc-layer.js'
+import { ranFor, stripWords } from './running-tasks.js'
+import { roomAbove } from './room-above.js'
+import { elapsedLabel } from './step-words.js'
+import { useBack } from './use-back.js'
+import { useRunningTasks } from './use-running-tasks.js'
+import './task-strip.css'
+
+function TaskRow({ task, readAt, now, canAct, onStop }) {
+  const [stopping, setStopping] = useState(false)
+  const [problem, setProblem] = useState(null)
+  const stop = async () => {
+    setStopping(true)
+    setProblem(null)
+    try {
+      await onStop(task.id)
+    } catch (err) {
+      setProblem(errorCopy(err))
+      setStopping(false)
+    }
+  }
+  const time = elapsedLabel(ranFor(task, readAt, now))
+  return (
+    <li className="ts-row" data-failed={task.failed || undefined}>
+      <div className="ts-row-top">
+        <span className="ts-name pv" title={task.title}>{task.title}</span>
+        <span className="ts-time">{task.failed ? `Failed after ${time}` : time}</span>
+        {task.canStop && (
+          <button type="button" className="ts-stop" disabled={stopping || !canAct} onClick={stop} aria-label="Stop this task">
+            {stopping ? 'Stopping' : 'Stop'}
+          </button>
+        )}
+      </div>
+      {task.command && <code className="ts-line pv" title={task.command}>{task.command}</code>}
+      {task.output && <code className="ts-line ts-output pv" title={task.output}>{task.output}</code>}
+      {problem && <p className="ts-problem" role="alert">{problem}</p>}
+    </li>
+  )
+}
+
+function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
+  const ref = useRef(null)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [])
+  useLayoutEffect(() => roomAbove(ref.current), [])
+  useBack(true, onClose)
+  useEscLayer(true, () => {
+    onClose()
+    stripRef.current?.focus({ preventScroll: true })
+  })
+  useEffect(() => {
+    const outside = ({ target }) => {
+      if (!ref.current?.contains(target) && !stripRef.current?.contains(target)) onClose()
+    }
+    window.addEventListener('pointerdown', outside)
+    return () => window.removeEventListener('pointerdown', outside)
+  }, [onClose, stripRef])
+  return (
+    <div className="ts-list" id={id} ref={ref} role="dialog" aria-label="Running tasks">
+      <ul>
+        {tasks.map((task) => <TaskRow key={task.id} task={task} readAt={readAt} now={Math.max(now, readAt)} canAct={canAct} onStop={onStop} />)}
+      </ul>
+    </div>
+  )
+}
+
+export default function TaskStrip({ api, chatId, status, working, canAct = true }) {
+  const { tasks, readAt, open, setOpen, stop } = useRunningTasks(api, chatId, { status, working })
+  const stripRef = useRef(null)
+  const listId = useId()
+  const words = stripWords(tasks)
+  const failed = tasks.some((task) => task.failed)
+  const close = useCallback(() => setOpen(false), [setOpen])
+  return (
+    <div className="ts">
+      {open && words && <TaskList id={listId} tasks={tasks} readAt={readAt} canAct={canAct} onStop={stop} onClose={close} stripRef={stripRef} />}
+      <MotionFold key={chatId} open={Boolean(words)}>
+        <div className="ts-pad">
+          <button type="button" className="ts-strip" ref={stripRef} data-failed={failed || undefined}
+            aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? listId : undefined}
+            onClick={() => setOpen(!open)}>
+            {failed ? <WarningCircle size={14} aria-hidden="true" /> : <TerminalWindow size={14} aria-hidden="true" />}
+            <span role="status">{words}</span>
+            <CaretUp className="ts-caret" size={11} aria-hidden="true" />
+          </button>
+        </div>
+      </MotionFold>
+    </div>
+  )
+}

@@ -103,6 +103,7 @@ import { isTeamTool, teamTool, workersOf } from './team.js'
 import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
 import TeamChip from './TeamChip.jsx'
+import TaskStrip from './TaskStrip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
 import { COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
@@ -2335,6 +2336,9 @@ export default function ChatView({
           />
         )}
         {bot?.deleted && <p className="bp-deleted" role="note">This bot was deleted. You can still read what it wrote.</p>}
+        <ComponentBoundary label="Running tasks" fallback={null}>
+          <TaskStrip api={chatApi} chatId={chat.id} status={chat.status} working={turnOpen} canAct={reachable} />
+        </ComponentBoundary>
         <div className="cv-box" hidden={bot?.deleted || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           {blockingQuestion?.model.canReplyWithText && (

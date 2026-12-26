@@ -1,0 +1,136 @@
+/* The running tasks above the message box. The strip is part of the composer
+   and pushes only the messages; its list floats over them. */
+
+.ts {
+  position: relative;
+  max-width: var(--cv-measure);
+  margin: 0 auto;
+}
+
+.ts-pad {
+  display: flex;
+  padding: 0 6px 6px;
+}
+
+.ts-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-2);
+  font: 500 12.5px/18px var(--font-sans);
+  cursor: pointer;
+}
+
+.ts-strip:is(:hover, [aria-expanded='true']) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.ts-strip:focus-visible,
+.ts-stop:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.ts-strip[data-failed] > svg:first-child,
+.ts-row[data-failed] .ts-time,
+.ts-problem {
+  color: var(--red);
+}
+
+.ts-caret { color: var(--text-3); }
+.ts-strip[aria-expanded='true'] .ts-caret { rotate: 180deg; }
+
+.ts-list {
+  position: absolute;
+  right: 6px;
+  bottom: 100%;
+  left: 6px;
+  z-index: 23;
+  box-sizing: border-box;
+  max-width: 560px;
+  max-height: min(340px, var(--room-above, 340px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--menu-radius);
+  background: var(--surface-menu);
+}
+
+.ts-list > ul {
+  margin: 0;
+  padding: var(--menu-pad);
+  list-style: none;
+}
+
+.ts-row { padding: 7px 8px; }
+.ts-row + .ts-row { border-top: 1px solid var(--menu-rule); }
+
+.ts-row-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+}
+
+.ts-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-1);
+  font: 500 13px/18px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-time {
+  flex: none;
+  color: var(--text-3);
+  font: 400 12px/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.ts-stop {
+  flex: none;
+  min-width: 68px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-1);
+  font: 500 12px/16px var(--font-sans);
+  cursor: pointer;
+}
+
+.ts-stop:hover:not(:disabled) { background: var(--surface-hover); }
+.ts-stop:disabled { color: var(--text-3); cursor: default; }
+
+.ts-line {
+  display: block;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 400 11.5px/17px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-output { color: var(--text-2); }
+.ts-problem { margin: 2px 0 0; font-size: 12px; line-height: 16px; }
+
+.is-mobile .ts-strip { height: var(--control-touch); padding: 0 12px; }
+.is-mobile .ts-stop { min-width: 76px; height: var(--control-touch); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ts-list {
+    --menu-crop: 45% 0 0 0;
+    animation: menu-unroll var(--motion-menu-in) var(--motion-land);
+  }
+  html:not([data-reduce-motion]) .ts-caret { transition: rotate var(--motion-feedback) var(--motion-out); }
+}
