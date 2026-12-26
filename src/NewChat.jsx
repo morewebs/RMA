@@ -72,7 +72,7 @@ import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import ComposerOptions from './ComposerOptions.jsx'
-import PermissionIcon from './PermissionIcon.jsx'
+import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
@@ -1857,6 +1857,7 @@ export default function NewChat({
           }}
           onClose={leavePermission}
           opener={picker?.opener}
+          renderIcon={permissionPickerIcon}
           renderSubline={(item) =>
             item.id === defaultPermission ? (
               <span className="nc-item-sub">

@@ -10,6 +10,7 @@ import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
+import { permissionPickerIcon } from './PermissionIcon.jsx'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
@@ -821,6 +822,7 @@ export default function AutomationForm({ rule, onClose }) {
                           }}
                           onClose={() => setPicker(null)}
                           anchor={{ left: picker.x, top: picker.y }}
+                          renderIcon={permissionPickerIcon}
                           renderSubline={(item) =>
                             item.id === defaultPermission ? (
                               <span className="nc-item-sub">

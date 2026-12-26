@@ -55,7 +55,7 @@ import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
-import PermissionIcon from './PermissionIcon.jsx'
+import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
@@ -2624,6 +2624,7 @@ export default function ChatView({
                   onChoose={changePermission}
                   note="Applies to the next prompt. A reply already in progress keeps its permission, but Bypass permissions stops it from asking."
                   {...composerMenu}
+                  renderIcon={permissionPickerIcon}
                   renderSubline={(item) =>
                     item.id === defaultPermission ? (
                       <span className="nc-item-sub">

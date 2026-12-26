@@ -8,6 +8,7 @@ import { modelDisplayName, prettyModelName } from '../model-display.js'
 import { modelMaker } from '../model-maker.js'
 import { ModelMark } from '../model-marks.jsx'
 import { permissionModeItems, resolvePermissionWord } from '../permission-modes.js'
+import { permissionPickerIcon } from '../PermissionIcon.jsx'
 import PickerMenu from '../PickerMenu.jsx'
 import { useConsole } from '../state/console.jsx'
 import { useAnchoredPicker } from '../use-anchored-picker.js'
@@ -246,6 +247,7 @@ export default function NewChat() {
                   set({ permissions: { ...defaults.permissions, [defaultHarness.id]: id } })
                 }
                 {...menus.menu}
+                renderIcon={permissionPickerIcon}
                 renderSubline={(item) =>
                   item.id === defaultPermission ? (
                     <span className="nc-item-sub">

@@ -13,6 +13,7 @@ import { errorCopy } from './error-copy.js'
 import { harnessName } from './harness-names.js'
 import { pickable } from './harness-manager.js'
 import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
+import { permissionPickerIcon } from './PermissionIcon.jsx'
 import './devices.css'
 import './panels.css'
 import './team.css'
@@ -87,7 +88,7 @@ export default function AgentsSection() {
     change({ harnesses: next.length === installed.length ? [] : next })
   }
 
-  const pickerRow = ({ kind, label, detail, value, items, selectedId, onChoose, wide, renderSubline }) => (
+  const pickerRow = ({ kind, label, detail, value, items, selectedId, onChoose, wide, renderIcon, renderSubline }) => (
     <div className="pn-row stg-agents-choice" key={kind}>
       <div>
         <div className="pn-name" id={`${id}-${kind}`}>{label}</div>
@@ -118,6 +119,7 @@ export default function AgentsSection() {
           opener={picker.opener}
           align="right"
           wide={wide}
+          renderIcon={renderIcon}
           renderSubline={renderSubline}
         />
       )}
@@ -273,6 +275,7 @@ export default function AgentsSection() {
                       change({ permissions: next })
                     },
                     wide: true,
+                    renderIcon: permissionPickerIcon,
                     renderSubline: (item) => item.id === defaultWord ? (
                       <span className="nc-item-sub">{name} runs this by default</span>
                     ) : null,

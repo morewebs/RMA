@@ -237,6 +237,13 @@
   font: 400 11.5px/15px var(--font-sans);
 }
 
+/* With a mark before its name, a permission row's sentence stays in the
+   name's column rather than starting under the mark. */
+.nc-item-main > .nc-permission-icon ~ .nc-item-detail {
+  flex-basis: calc(100% - 22px);
+  margin-left: 22px;
+}
+
 .nc-item-path {
   margin-left: auto;
   color: var(--text-3);
