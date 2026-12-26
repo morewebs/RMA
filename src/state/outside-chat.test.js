@@ -70,7 +70,7 @@ test('it goes on with its own settings, then with what was used last on that App
 
 test('a permission is never guessed while the log has not said, and never grows', () => {
   const app = { id: 'codex', permission_modes: ['manual', 'accept_edits', 'bypass_permissions'].map((w) => ({ w, means: w })) }
-  const last = { start: null, permission: () => 'bypass_permissions' }
+  const last = { start: { mode: 'last', last: null }, permission: () => 'bypass_permissions' }
   const reading = outsideSettings(row, null, app, last)
   assert.equal(reading.permissionMode, null)
   assert.equal(permissionNote('reading', reading), 'Reading…')
