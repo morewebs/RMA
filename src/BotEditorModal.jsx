@@ -107,7 +107,6 @@ export default function BotEditorModal({
   initialTab = 'soul',
   isNew = false,
   templateName = null,
-  startAdvanced = false,
   onBrowseTemplates = null,
   existingIds = [],
   allBots = [],
@@ -178,7 +177,6 @@ export default function BotEditorModal({
     setDraft(cloneBundle(initialBot))
     setOriginalMemory(initialBot.memory_md ?? '')
     setCustomIdentity(false)
-    setOptionsOpen(startAdvanced)
     setFacePickerOpen(false)
     setTab(initialTab || 'soul')
     setPicker(null)
@@ -195,7 +193,7 @@ export default function BotEditorModal({
     setVaultInput('')
     setVaultBusy(false)
     setVaultFeedback({})
-  }, [open, initialBot, initialTab, startAdvanced])
+  }, [open, initialBot, initialTab])
 
   useEffect(() => {
     if (!open || !onListSecretRefs) return
@@ -531,7 +529,6 @@ export default function BotEditorModal({
 
     if (accountChoice?.lost) {
       setTab('soul')
-      setOptionsOpen(true)
       setError('Choose an App account for this bot.')
       return
     }

@@ -427,7 +427,7 @@ export default function BotsView({
     if (phone) setPanel(null)
     onNavigate(botsView(key, id))
   }
-  const openEditor = (tab) => setModal({ bot, tab, isNew: false, advanced: tab === 'soul' })
+  const openEditor = (tab) => setModal({ bot, tab, isNew: false })
   const earlier = talks.talks.filter((session) => session.id !== (isTalk ? shownId : current?.id))
 
   const renderPanel = (closePanel, { onCanvas }) => (crew ? (
@@ -501,7 +501,7 @@ export default function BotsView({
       )) : phone && banner && !inTalk ? <p className="bp-banner" role="alert"><span>{banner}</span></p> : null}
 
       {modal && (
-        <BotEditorModal open initialBot={modal.bot} initialTab={modal.tab} startAdvanced={modal.advanced} templateName={modal.templateName}
+        <BotEditorModal open initialBot={modal.bot} initialTab={modal.tab} templateName={modal.templateName}
           onBrowseTemplates={() => { setModal(null); onNavigate(screenView('templates')) }}
           isNew={modal.isNew} existingIds={existingIds} allBots={bots} harnesses={allHarnesses} availableApps={availableApps}
           modelsFor={modelsFor} apiFor={consoleState?.apiFor} capabilities={consoleState?.capabilities}
