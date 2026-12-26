@@ -1,36 +1,115 @@
+/* First run: a quiet launchpad. One line of copy, one action, and a living
+   sphere of the Apps RMA runs. The copy column keeps one anchored stage so a
+   step change never moves what the person is already looking at. */
+
 .ob {
-  display: grid;
+  --ob-aurora-1: rgb(64 125 255 / 0.20);
+  --ob-aurora-2: rgb(139 92 246 / 0.10);
+  --ob-panel: rgb(var(--ink-rgb) / 0.045);
+  --ob-panel-strong: rgb(var(--ink-rgb) / 0.08);
+  --ob-line: rgb(var(--ink-rgb) / 0.12);
+  --ob-field: rgb(var(--ink-rgb) / 0.045);
+  --ob-tile-bg: linear-gradient(150deg, rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.045));
+  --ob-tile-edge: rgb(255 255 255 / 0.22);
+  position: relative;
+  isolation: isolate;
+  display: flex;
   flex: 1;
-  place-items: center;
-  padding: var(--space-3);
-  background: radial-gradient(ellipse at 50% 0, var(--surface-rail), var(--surface-canvas) 68%);
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
 }
 
-.ob-panel {
-  width: 100%;
-  max-width: 480px;
-  padding: 40px 44px 32px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.03);
+:root[data-theme='light'] .ob {
+  --ob-aurora-1: rgb(72 132 255 / 0.13);
+  --ob-aurora-2: rgb(140 92 246 / 0.08);
+  --ob-panel: rgb(var(--ink-rgb) / 0.04);
+  --ob-panel-strong: rgb(var(--ink-rgb) / 0.07);
+  --ob-line: rgb(var(--ink-rgb) / 0.13);
+  --ob-field: rgb(255 255 255 / 0.78);
+  --ob-tile-bg: linear-gradient(150deg, rgb(255 255 255 / 0.96), rgb(238 243 252 / 0.8));
+  --ob-tile-edge: rgb(33 53 82 / 0.14);
+}
+
+/* One soft glow behind the sphere. Nothing else competes with the copy. */
+.ob::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(40% 52% at 74% 46%, var(--ob-aurora-1), transparent 70%),
+    radial-gradient(30% 38% at 88% 76%, var(--ob-aurora-2), transparent 72%);
+  pointer-events: none;
+}
+
+.ob-shell {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 1;
+  inline-size: 100%;
+  max-inline-size: 1400px;
+  min-block-size: 100%;
+  margin-inline: auto;
+  padding: clamp(24px, 4.4vw, 72px) clamp(22px, 5.2vw, 84px);
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  grid-template-areas: 'copy visual';
+  column-gap: clamp(16px, 3vw, 56px);
+}
+
+.ob-copy {
+  grid-area: copy;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.ob-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(14px, 2vh, 20px);
+  max-inline-size: 620px;
 }
 
 .ob-title {
-  margin-block: 0 var(--space-1);
-  color: var(--text-primary);
-  font-size: 1.375rem;
-  font-weight: 650;
-  line-height: 1.25;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: clamp(2.75rem, 5.2vw, 4.85rem);
+  font-weight: 680;
+  line-height: 0.96;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+  max-inline-size: 12ch;
+}
+
+.ob-stage:not([data-step='welcome']) .ob-title {
+  font-size: clamp(1.9rem, 3.1vw, 2.9rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  max-inline-size: 15ch;
 }
 
 .ob-sub {
-  margin-block: 0 var(--space-2);
+  margin: 0;
+  max-inline-size: 44ch;
   color: var(--text-secondary);
-  line-height: 1.55;
-  font-size: var(--type-ui);
+  font-size: clamp(14px, 1.05vw, 15.5px);
+  line-height: 1.65;
+}
+
+.ob-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-block-start: 4px;
 }
 
 .ob-cta {
@@ -38,151 +117,101 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 9px;
+  min-block-size: 44px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: default;
+  font-size: 13.5px;
+  font-weight: 560;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback) ease,
+    color var(--motion-feedback) ease,
+    border-color var(--motion-feedback) ease,
+    box-shadow var(--motion-feedback) ease;
 }
 
 .ob-cta:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-cta:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ob-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ob-cta > svg {
+  flex: none;
 }
 
 .ob-cta--primary {
-  align-self: stretch;
-  inline-size: 100%;
-  background: var(--text-1);
-  color: #10131a;
+  border-color: transparent;
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  box-shadow:
+    0 14px 34px -18px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
 }
 
 .ob-cta--primary:hover {
-  background: #fff;
-  color: #000;
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  box-shadow:
+    0 18px 40px -18px rgb(0 0 0 / 0.75),
+    inset 0 1px 0 rgb(255 255 255 / 0.4);
+  filter: brightness(1.04);
 }
 
-/* The welcome's one action is the same quiet CTA shape as every other,
-   but an outline makes it read as the button it is instead of a line of
-   text sitting in the panel. */
+/* The welcome's one action is the same CTA shape as every other, but a filled
+   face and a soft outline make it read as the launch button it is. */
 .ob-cta--outline {
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-block-size: 52px;
+  padding-inline: 28px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow:
+    0 18px 40px -18px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
 }
 
 .ob-cta--outline:hover {
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: rgb(255 255 255 / 0.36);
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  filter: brightness(1.05);
 }
 
-.ob-code {
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--text-1);
-  font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
-  font-size: 12.5px;
+:root[data-theme='light'] .ob-cta--outline {
+  border-color: rgb(13 24 39 / 0.2);
 }
 
-.ob-actions {
-  display: flex;
-  gap: 8px;
+:root[data-theme='light'] .ob-cta--outline:hover {
+  border-color: rgb(13 24 39 / 0.36);
 }
 
-.ob-harnesses {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 4px 0 8px;
-}
-
-.ob-harness {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: default;
-  text-align: left;
-}
-
-.ob-harness:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
-}
-
-.ob-harness.installed,
-.ob-harness.signed {
-  color: var(--text-1);
-}
-
-.ob-harness-mark {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  color: var(--text-2);
-}
-
-.ob-harness-state {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.ob-harness.installed .ob-harness-state,
-.ob-harness.signed .ob-harness-state {
-  color: var(--green);
-}
-
-/* Installed, but not able to start a task yet (not signed in) or standing on
-   an API key: the name stays readable and the state stays a quiet fact,
-   never the green that means ready. */
-.ob-harness--quiet {
-  color: var(--text-1);
-}
-
-.ob-harness--quiet .ob-harness-state {
-  color: var(--text-3);
-}
-
-/* The wizard's footer keeps the dots alone, centered in the panel rather
-   than in whatever space the Back control leaves. */
+/* The footer keeps one progress rail at the bottom of the copy column, so a
+   step change never moves it. It only appears when there is more than one
+   step to show. */
 .ob-footer {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  margin-top: 18px;
-}
-
-.ob-back {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  margin: -20px 0 -6px -8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: default;
-}
-
-.ob-back:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+  gap: 14px;
+  padding-block-start: 14px;
 }
 
 .ob-progress {
@@ -190,28 +219,46 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
 }
 
 .ob-progress > span {
   display: block;
-  inline-size: 10px;
-  block-size: 5px;
-  border-radius: var(--radius-compact);
-  background: var(--surface-control);
+  inline-size: clamp(18px, 3.2vw, 34px);
+  block-size: 3px;
+  border-radius: 99px;
+  background: rgb(var(--ink-rgb) / 0.12);
 }
 
 .ob-progress > [data-reached] {
-  background: var(--text-muted);
+  background: var(--text-primary);
 }
 
-.ob-stage[data-step='welcome'] {
-  text-align: center;
+.ob-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 30px;
+  margin: -8px 0 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .ob-progress > span {
-    transition: background-color var(--motion-view) var(--motion-out);
-  }
+.ob-back:hover {
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-back:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* The setup beat's way to the connect form. The slot is laid out from the
@@ -239,16 +286,480 @@
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 500;
+  cursor: pointer;
+}
+
+.ob-link:hover:not(:disabled) {
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ob-link:disabled {
   cursor: default;
 }
 
-.ob-link:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+/* The manual connect form. */
+.ob-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  inline-size: min(100%, 440px);
+  margin-block-start: 4px;
+}
+
+.ob-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ob-field-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.ob-input {
+  inline-size: 100%;
+  block-size: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ob-line);
+  border-radius: 11px;
+  background: var(--ob-field);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  outline: none;
+  transition:
+    border-color var(--motion-feedback) ease,
+    background-color var(--motion-feedback) ease,
+    box-shadow var(--motion-feedback) ease;
+}
+
+.ob-input::placeholder {
+  color: var(--text-3);
+  opacity: 0.8;
+}
+
+.ob-input:focus {
+  border-color: var(--focus-edge);
+  background: var(--ob-panel-strong);
+  box-shadow: 0 0 0 3px rgb(var(--ink-rgb) / 0.06);
+}
+
+.ob-form-error {
+  min-block-size: 18px;
+  color: var(--red);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ob-form-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ob-form-actions .ob-cta {
+  inline-size: 100%;
+}
+
+/* The visual column and its orb. The sphere is sized from the available box;
+   the component drives the projection with --ob-tile-size. */
+.ob-visual {
+  grid-area: visual;
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.ob-orb {
+  position: relative;
+  display: block;
+  inline-size: min(100%, 600px, 68vh);
+  aspect-ratio: 1;
+  max-inline-size: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ob-orb[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.ob-orb[data-reduced] {
+  cursor: default;
+}
+
+.ob-orb::before {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, rgb(130 170 255 / 0.14), rgb(34 52 128 / 0.08) 46%, transparent 72%);
+  box-shadow: inset 0 0 80px rgb(84 132 255 / 0.09);
+  pointer-events: none;
+}
+
+.ob-orb-aura {
+  position: absolute;
+  inset: 8%;
+  z-index: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 48%, rgb(84 142 255 / 0.26), rgb(91 79 255 / 0.1) 42%, transparent 68%),
+    radial-gradient(circle at 68% 30%, rgb(255 150 100 / 0.08), transparent 42%);
+  filter: blur(28px);
+  pointer-events: none;
+}
+
+.ob-orb-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  inline-size: 84%;
+  aspect-ratio: 1;
+  border: 1px solid rgb(140 180 255 / 0.18);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.8;
+  transform: translate(-50%, -50%) rotate(var(--tilt)) scaleY(var(--flat));
+}
+
+.ob-orb-ring--a {
+  --tilt: -18deg;
+  --flat: 0.3;
+  inline-size: 84%;
+}
+
+.ob-orb-ring--b {
+  --tilt: 54deg;
+  --flat: 0.42;
+  inline-size: 72%;
+  border-color: rgb(170 150 255 / 0.15);
+}
+
+.ob-orb-field {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.ob-orb-particle {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: rgb(196 218 255 / 0.85);
+  box-shadow: 0 0 6px rgb(130 170 255 / 0.55);
+  transform: translate(-50%, -50%);
+}
+
+.ob-orb-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 500;
+  inline-size: clamp(46px, 9.5%, 64px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #c4dcff 26%, #6491ff 58%, #2a49b8 100%);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.26) inset,
+    0 0 34px 6px rgb(78 132 255 / 0.46),
+    0 0 100px 26px rgb(64 110 255 / 0.18);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.ob-orb-core::after {
+  content: '';
+  position: absolute;
+  inset: 26%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 36%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0) 70%);
+}
+
+.ob-orb-tiles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ob-orb-tile {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: var(--ob-tile-size, 68px);
+  block-size: var(--ob-tile-size, 68px);
+  margin-inline-start: calc(var(--ob-tile-size, 68px) / -2);
+  margin-block-start: calc(var(--ob-tile-size, 68px) / -2);
+  border: 1px solid var(--ob-tile-edge);
+  border-radius: 27%;
+  background: var(--ob-tile-bg);
+  box-shadow:
+    0 18px 40px -18px rgb(0 0 0 / 0.65),
+    inset 0 1px 0 rgb(255 255 255 / 0.28);
+  transform-origin: center center;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+
+.ob-orb-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 100% at 28% 0%, rgb(255 255 255 / calc(0.2 + var(--depth, 0.5) * 0.18)), transparent 46%),
+    linear-gradient(160deg, transparent 52%, rgb(118 160 255 / calc(var(--depth, 0.5) * 0.22)));
+  pointer-events: none;
+}
+
+.ob-orb-tile .brand-mark-box {
+  position: relative;
+  z-index: 1;
+  inline-size: 46% !important;
+  block-size: 46% !important;
+}
+
+.ob-orb-tile .brand-mark {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.ob-orb[data-step='ready'] .ob-orb-tile[data-ready] {
+  border-color: rgb(101 207 156 / 0.72);
+  box-shadow:
+    0 0 0 1px rgb(101 207 156 / 0.34),
+    0 0 28px 2px rgb(101 207 156 / 0.34),
+    0 18px 40px -18px rgb(0 0 0 / 0.65),
+    inset 0 1px 0 rgb(255 255 255 / 0.32);
+}
+
+.ob-orb[data-step='ready'] .ob-orb-ring {
+  border-color: rgb(101 207 156 / 0.28);
+  opacity: 1;
+}
+
+.ob-orb[data-step='ready'] .ob-orb-core {
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #d8ffe9 24%, #65cf9c 58%, #1f7a52 100%);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.26) inset,
+    0 0 34px 6px rgb(101 207 156 / 0.44),
+    0 0 100px 26px rgb(101 207 156 / 0.16);
+}
+
+.ob-orb[data-step='setup'] .ob-orb-ring,
+.ob-orb[data-step='agents'] .ob-orb-ring {
+  opacity: 1;
+}
+
+:root[data-theme='light'] .ob-orb-tile {
+  box-shadow:
+    0 18px 40px -18px rgb(33 53 82 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+
+:root[data-theme='light'] .ob-orb-tile::before {
+  background:
+    radial-gradient(120% 100% at 28% 0%, rgb(255 255 255 / 0.85), transparent 48%),
+    linear-gradient(160deg, transparent 55%, rgb(96 140 255 / 0.12));
+}
+
+:root[data-theme='light'] .ob-orb-particle {
+  background: rgb(70 120 220 / 0.5);
+  box-shadow: 0 0 6px rgb(70 120 220 / 0.3);
+}
+
+:root[data-theme='light'] .ob-orb-core {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.4) inset,
+    0 0 30px 4px rgb(78 132 255 / 0.3),
+    0 0 80px 20px rgb(64 110 255 / 0.12);
+}
+
+/* Motion is opt-in on both switches. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-progress > span {
+    transition: background-color var(--motion-view) var(--motion-out);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .ob-offer {
     transition: opacity var(--motion-dialog) var(--motion-out);
+  }
+}
+
+@keyframes ob-stage-in {
+  from {
+    opacity: 0.55;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ob-core-pulse {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.08);
+    filter: brightness(1.16);
+  }
+}
+
+@keyframes ob-ring-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(var(--tilt)) scaleY(var(--flat));
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(calc(var(--tilt) + 360deg)) scaleY(var(--flat));
+  }
+}
+
+@keyframes ob-twinkle {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-stage {
+    animation: ob-stage-in var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-cta > svg {
+    transition: transform var(--motion-feedback) ease;
+  }
+
+  html:not([data-reduce-motion]) .ob-cta:hover > svg {
+    transform: translateX(2px);
+  }
+
+  html:not([data-reduce-motion]) .ob-orb-ring {
+    animation: ob-ring-spin var(--ring-speed, 52s) linear infinite;
+  }
+
+  html:not([data-reduce-motion]) .ob-orb-ring--b {
+    --ring-speed: 74s;
+    animation-direction: reverse;
+  }
+
+  html:not([data-reduce-motion]) .ob-orb[data-step='setup'] .ob-orb-ring--a {
+    --ring-speed: 14s;
+  }
+
+  html:not([data-reduce-motion]) .ob-orb[data-step='ready'] .ob-orb-ring--a {
+    --ring-speed: 34s;
+  }
+
+  html:not([data-reduce-motion]) .ob-orb-particle {
+    animation: ob-twinkle var(--twinkle, 5s) ease-in-out infinite;
+    animation-delay: var(--twinkle-delay, 0s);
+  }
+
+  html:not([data-reduce-motion]) .ob-orb[data-step='setup'] .ob-orb-core {
+    animation: ob-core-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+/* Single column: the sphere sits above the copy, smaller, and the page may
+   scroll on very short viewports instead of clipping the action. */
+@media (max-width: 920px) {
+  .ob-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      'visual'
+      'copy';
+    row-gap: 4px;
+    padding: 16px clamp(18px, 4.6vw, 32px) 22px;
+  }
+
+  .ob-visual {
+    padding-block: 2px 6px;
+  }
+
+  .ob-orb {
+    inline-size: min(100%, clamp(190px, 36vh, 320px));
+  }
+
+  .ob-stage {
+    flex: 0 0 auto;
+    gap: 12px;
+    max-inline-size: 620px;
+    padding-block: 6px 14px;
+  }
+
+  .ob-stage[data-step='welcome'] .ob-title {
+    font-size: clamp(2.15rem, 9.4vw, 3rem);
+    max-inline-size: 12ch;
+  }
+
+  .ob-stage:not([data-step='welcome']) .ob-title {
+    font-size: clamp(1.75rem, 7.6vw, 2.35rem);
+  }
+
+  .ob-stage[data-step='welcome'] .ob-sub {
+    font-size: 14px;
+  }
+
+  .ob-footer {
+    margin-block-start: auto;
+    padding-block-start: 10px;
+  }
+
+  .ob-form {
+    inline-size: 100%;
+  }
+}
+
+@media (max-width: 379px) {
+  .ob-shell {
+    padding-inline: 14px;
+  }
+
+  .ob-stage {
+    gap: 10px;
+  }
+
+  .ob-actions {
+    gap: 8px;
+  }
+
+  .ob-cta {
+    padding-inline: 16px;
+  }
+
+  .ob-cta--outline {
+    padding-inline: 22px;
   }
 }

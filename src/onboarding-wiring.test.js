@@ -53,8 +53,10 @@ test('the ready screen speaks from the rules, and the old screens still work', (
   // answered: an unanswered poll used to read as "no agent is installed".
   assert.match(view, /<p className="ob-sub">\{readyLine\(installed, \{ known: capabilities != null \}\)\}<\/p>/)
   assert.match(view, /harnessState\(h\)/)
-  // An agent installed but not signed in does not wear the ready green.
-  assert.match(view, /ob-harness--quiet/)
+  // An agent installed but not signed in does not wear the ready green: only
+  // Apps whose state is Ready reach the sphere's ready rings.
+  assert.match(view, /harnessState\(h\) === 'Ready'/)
+  assert.match(view, /<OnboardingOrb step=\{step\} installed=\{readyIds\}/)
   // The welcome, the quiet beat and the manual form are untouched.
   assert.match(view, /One window for all your coding agents/)
   assert.match(view, /Getting RMA ready/)
@@ -62,10 +64,11 @@ test('the ready screen speaks from the rules, and the old screens still work', (
   assert.match(view, /onClick=\{onDismiss\}/)
 })
 
-test('the quiet row style exists for the states that are not ready', () => {
+test('the sphere wears its ready rings only on the ready screen', () => {
+  const orb = source('OnboardingOrb.jsx')
   const css = source('onboarding.css')
-  assert.match(css, /\.ob-harness--quiet \{/)
-  assert.match(css, /\.ob-harness--quiet \.ob-harness-state \{/)
+  assert.match(orb, /data-ready=\{step === 'ready' && installed\.includes\(id\)/)
+  assert.match(css, /\.ob-orb\[data-step='ready'\]/)
 })
 
 test('the welcome action is outlined so it reads as a button', () => {

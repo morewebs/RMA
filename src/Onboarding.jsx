@@ -1,31 +1,21 @@
 import { useEffect, useState } from 'react'
-import { CaretLeft } from '@phosphor-icons/react'
-import BetaTag from './BetaTag.jsx'
+import { ArrowRight, CaretLeft } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { loadConnection } from './api/daemon.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
-import { harnessName } from './harness-names.js'
-import { HarnessMark } from './brand-marks.jsx'
+import { harnessState, installOffer, installedHarnesses } from './onboarding-steps.js'
 import { isMobile } from './platform.js'
 import { hasTauri } from './platform.js'
+import OnboardingOrb from './OnboardingOrb.jsx'
 import {
   CONNECT_OFFER_MS,
   SLOW_BOOT_MS,
   connectFormLine,
-  harnessState,
-  installOffer,
-  installedHarnesses,
   onboardingSteps,
   readyLine,
   stepIndex,
 } from './onboarding-steps.js'
 import './onboarding.css'
-
-// Every harness the daemon can drive, in their own spellings - the
-// welcome names them all rather than one.
-const ALL_HARNESSES = new Intl.ListFormat('en', { type: 'conjunction' }).format(
-  ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo'].map(harnessName),
-)
 
 // The connect form's starting address. A saved one is the right answer (this console has
 // talked to that daemon before); otherwise the placeholder describes the shape, never a
@@ -42,19 +32,19 @@ const savedAddress = () => {
 const ADDRESS_SHAPE = 'http://127.0.0.1:<the port the service printed>'
 const CONNECT_HINT = 'The background service prints its address when it starts.'
 
-// The happy path is the welcome, then the ready screen, and the user never
-// sees connection plumbing: the daemon comes up with the app. A quiet setup
-// beat shows only while it boots (a moment), and the manual connect form is
-// a fallback for when auto-connection genuinely fails (browser mode, a
-// daemon that never answered). A few seconds into the beat it offers the way
-// to that form in a slot that was there all along, for someone who has
-// nothing to wait for. A machine with no harness installed gets one
-// more step between them: the offer to install an agent, which opens the
-// harness manager on top of the wizard and comes straight back. It is an
-// offer, not a gate - Skip for now lands on the ready screen, which says how
-// to add one later. `startManual` opens straight on the connect form, for the
-// waiting screen's "connect by address" link, and `onDismiss` closes it again
-// for someone who opened it to look.
+// The happy path is the welcome and straight into the app, with the user never
+// seeing connection plumbing: the daemon comes up with the app and Get started
+// opens RMA in one click. A quiet setup beat shows only while it boots (a
+// moment), and the manual connect form is a fallback for when auto-connection
+// genuinely fails (browser mode, a daemon that never answered). A few seconds
+// into the beat it offers the way to that form in a slot that was there all
+// along, for someone who has nothing to wait for. A machine with no harness
+// installed gets one more step before the ready screen: the offer to install
+// an agent, which opens the harness manager on top of the wizard and comes
+// straight back. It is an offer, not a gate - Skip for now lands on the ready
+// screen, which says how to add one later. `startManual` opens straight on the
+// connect form, for the waiting screen's "connect by address" link, and
+// `onDismiss` closes it again for someone who opened it to look.
 export default function Onboarding({ onDone, onDismiss = null, startManual = false }) {
   const { connection, capabilities, connect } = useConsole()
   const [step, setStep] = useState(startManual ? 'setup' : 'welcome') // welcome | setup | agents | ready
@@ -80,8 +70,12 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   const afterSetup = () => (offer.offer ? 'agents' : 'ready')
 
   const begin = () => {
-    if (connection.state === 'connected') setStep(afterSetup())
-    else setStep('setup')
+    if (connection.state !== 'connected') {
+      setStep('setup')
+      return
+    }
+    if (offer.offer) setStep('agents')
+    else onDone()
   }
 
   // The quiet setup beat: advance the moment the daemon answers; offer
@@ -140,150 +134,170 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
     return null
   })()
 
+  // Only Apps that can actually start a task wear the ready ring on the
+  // sphere; installed but unsigned-in Apps stay quiet until picked.
+  const readyIds = installed.filter((h) => harnessState(h) === 'Ready').map((h) => h.id)
+
   return (
-    <div className="ob">
-      <div className="ob-panel">
-        <div className="ob-stage" data-step={step} key={step}>
-        {step === 'welcome' && (
-          <>
-            <h1 className="ob-title">One window for all your coding agents</h1>
-            <p className="ob-sub">
-              Run {ALL_HARNESSES} side by side. Start tasks, follow every session as it
-              runs, approve what the agents do, and put routine work on a schedule.
-            </p>
-            <button className="ob-cta ob-cta--outline" onClick={begin}>
-              Get started
-            </button>
-          </>
-        )}
-
-        {step === 'setup' && !manual && (
-          <>
-            <h1 className="ob-title">Getting RMA ready</h1>
-            <p className="ob-sub">{slow ? 'Still starting. The first time can take a minute or two.' : 'This only takes a moment.'}</p>
-            {/* A phone has no service of its own to point at, so the offer
-                is for a computer only, as on the waiting screen. */}
-            {!isMobile && (
-              <div className="ob-offer" data-offered={offered || undefined}>
-                <button type="button" className="ob-link" onClick={openForm} disabled={!offered}>
-                  Connect by address instead
-                </button>
-              </div>
+    <div className="ob" data-step={step}>
+      <div className="ob-shell">
+        <div className="ob-copy">
+          <div className="ob-stage" data-step={step} key={step}>
+            {step === 'welcome' && (
+              <>
+                <h1 className="ob-title">One window for all your coding agents</h1>
+                <p className="ob-sub">
+                  Claude Code, Codex, Grok Build, and more. Start a chat and go.
+                </p>
+                <div className="ob-actions ob-actions--hero">
+                  <button className="ob-cta ob-cta--outline" onClick={begin}>
+                    Get started
+                    <ArrowRight size={16} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
             )}
-          </>
-        )}
 
-        {step === 'setup' && manual && (
-          <>
-            <h1 className="ob-title">Connect by address</h1>
-            <p className="ob-sub">{connectFormLine({ chosen })}</p>
-            <div className="ob-harnesses">
-              <input
-                className="ob-input"
-                name="daemon-address"
-                aria-label="Service address"
-                placeholder={ADDRESS_SHAPE}
-                title={CONNECT_HINT}
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-              {/* The key is a secret: masked as it is typed or pasted, with
-                  autofill off like the console's other secret fields. */}
-              <input
-                className="ob-input"
-                type="password"
-                name="daemon-key"
-                aria-label="Access key"
-                placeholder="Key (from ~/.openremote/token)"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <button
-                className="ob-harness ob-cta ob-cta--primary"
-                onClick={() => connect(url.trim(), token.trim())}
-                disabled={!url.trim() || !token.trim()}
-              >
-                Connect
-              </button>
-              {connection.state === 'error' && (
-                <p className="ob-sub">Could not reach it: {connection.error}</p>
-              )}
-              {onDismiss && (
-                <button type="button" className="ob-cta" onClick={onDismiss}>
-                  Back
-                </button>
-              )}
-              {chosen && !onDismiss && (
-                <button type="button" className="ob-cta" onClick={leaveForm}>
-                  Back
-                </button>
-              )}
-            </div>
-          </>
-        )}
-
-        {step === 'agents' && (
-          <>
-            <h1 className="ob-title">Add an App</h1>
-            <p className="ob-sub">{offer.line}</p>
-            <div className="ob-harnesses">
-              <button
-                type="button"
-                className="ob-cta ob-cta--primary"
-                onClick={() => setManaging(true)}
-              >
-                Install an App
-              </button>
-              <button type="button" className="ob-cta" onClick={() => setStep('ready')}>
-                Skip for now
-              </button>
-            </div>
-          </>
-        )}
-
-        {step === 'ready' && (
-          <>
-            {backStep && (
-              <button type="button" className="ob-back" onClick={() => setStep(backStep)}>
-                <CaretLeft size={14} weight="bold" />
-                Back
-              </button>
-            )}
-            <h1 className="ob-title">You&apos;re all set</h1>
-            <p className="ob-sub">{readyLine(installed, { known: capabilities != null })}</p>
-            <div className="ob-harnesses">
-              {installed.map((h) => {
-                const state = harnessState(h)
-                return (
-                  <div
-                    className={`ob-harness${state === 'Ready' ? ' signed' : ' ob-harness--quiet'}`}
-                    key={h.id}
-                  >
-                    <HarnessMark harness={h.id} size={16} />
-                    <span className="ob-harness-name">{harnessName(h.id)}<BetaTag app={h.id} /></span>
-                    <span className="ob-harness-state">{state}</span>
+            {step === 'setup' && !manual && (
+              <>
+                <h1 className="ob-title">Getting RMA ready</h1>
+                <p className="ob-sub">{slow ? 'Still starting. The first time can take a minute or two.' : 'This only takes a moment.'}</p>
+                {/* A phone has no service of its own to point at, so the offer
+                    is for a computer only, as on the waiting screen. */}
+                {!isMobile && (
+                  <div className="ob-offer" data-offered={offered || undefined}>
+                    <button type="button" className="ob-link" onClick={openForm} disabled={!offered}>
+                      Connect by address instead
+                    </button>
                   </div>
-                )
-              })}
+                )}
+              </>
+            )}
+
+            {step === 'setup' && manual && (
+              <>
+                <h1 className="ob-title">Connect by address</h1>
+                <p className="ob-sub">{connectFormLine({ chosen })}</p>
+                <div className="ob-form">
+                  <label className="ob-field">
+                    <span className="ob-field-label">Service address</span>
+                    <input
+                      className="ob-input"
+                      name="daemon-address"
+                      aria-label="Service address"
+                      placeholder={ADDRESS_SHAPE}
+                      title={CONNECT_HINT}
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  {/* The key is a secret: masked as it is typed or pasted, with
+                      autofill off like the console's other secret fields. */}
+                  <label className="ob-field">
+                    <span className="ob-field-label">Access key</span>
+                    <input
+                      className="ob-input"
+                      type="password"
+                      name="daemon-key"
+                      aria-label="Access key"
+                      placeholder="Key (from ~/.openremote/token)"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <div
+                    className="ob-form-error"
+                    role={connection.state === 'error' ? 'alert' : undefined}
+                  >
+                    {connection.state === 'error' && <>Could not reach it: {connection.error}</>}
+                  </div>
+                  <div className="ob-form-actions">
+                    <button
+                      className="ob-cta ob-cta--primary"
+                      onClick={() => connect(url.trim(), token.trim())}
+                      disabled={!url.trim() || !token.trim()}
+                    >
+                      Connect
+                      <ArrowRight size={16} weight="bold" aria-hidden="true" />
+                    </button>
+                    {onDismiss && (
+                      <button type="button" className="ob-cta" onClick={onDismiss}>
+                        Back
+                      </button>
+                    )}
+                    {chosen && !onDismiss && (
+                      <button type="button" className="ob-cta" onClick={leaveForm}>
+                        Back
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {step === 'agents' && (
+              <>
+                <h1 className="ob-title">Add an App</h1>
+                <p className="ob-sub">{offer.line}</p>
+                <div className="ob-actions ob-actions--hero">
+                  <button
+                    type="button"
+                    className="ob-cta ob-cta--primary"
+                    onClick={() => setManaging(true)}
+                  >
+                    Install an App
+                    <ArrowRight size={16} weight="bold" aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ob-cta" onClick={() => setStep('ready')}>
+                    Skip for now
+                  </button>
+                </div>
+              </>
+            )}
+
+            {step === 'ready' && (
+              <>
+                {backStep && (
+                  <button type="button" className="ob-back" onClick={() => setStep(backStep)}>
+                    <CaretLeft size={14} weight="bold" />
+                    Back
+                  </button>
+                )}
+                <h1 className="ob-title">You&apos;re all set</h1>
+                <p className="ob-sub">{readyLine(installed, { known: capabilities != null })}</p>
+                <div className="ob-actions ob-actions--hero">
+                  <button className="ob-cta ob-cta--primary" onClick={onDone}>
+                    Open RMA
+                    <ArrowRight size={16} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {steps.length > 2 && (
+            <div className="ob-footer">
+              <div
+                className="ob-progress"
+                role="progressbar"
+                aria-label="Setup progress"
+                aria-valuemin={1}
+                aria-valuemax={steps.length} aria-valuenow={dotOn + 1}
+              >
+                {steps.map((id, index) => (
+                  <span key={id} aria-hidden="true" data-reached={index <= dotOn || undefined} />
+                ))}
+              </div>
             </div>
-            <button className="ob-cta ob-cta--primary" onClick={onDone}>
-              Open RMA
-            </button>
-          </>
-        )}
+          )}
         </div>
 
-        <div className="ob-footer">
-          <div className="ob-progress" role="progressbar" aria-label="Setup progress"
-            aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={dotOn + 1}>
-            {steps.map((id, index) => (
-              <span key={id} aria-hidden="true" data-reached={index <= dotOn || undefined} />
-            ))}
-          </div>
+        <div className="ob-visual">
+          <OnboardingOrb step={step} installed={readyIds} paused={managing} />
         </div>
       </div>
       {managing && <HarnessManagerModal onClose={() => setManaging(false)} />}
