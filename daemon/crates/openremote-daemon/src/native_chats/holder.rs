@@ -16,6 +16,10 @@ pub(super) struct Process {
 
 pub(super) type Processes = BTreeMap<u32, Process>;
 
+/// How much later than its own entry a process may seem to have begun, in
+/// milliseconds. Outside Windows its age is known in whole seconds.
+const LATE: u64 = if cfg!(windows) { 2_000 } else { 10_000 };
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Holder {
     /// Where it is open, as it reads after "Open in".
@@ -108,7 +112,7 @@ pub(super) fn claude(
         }
         // Another program got the number of one that is gone.
         let reused = match (started(pid), row["startedAt"].as_u64()) {
-            (Some(began), Some(listed)) => began > listed + 2_000,
+            (Some(began), Some(listed)) => began > listed + LATE,
             _ => false,
         };
         if reused {
@@ -183,9 +187,28 @@ pub(super) fn processes() -> io::Result<Processes> {
         .collect())
 }
 
+/// When a process began, in milliseconds since 1970.
 #[cfg(unix)]
-pub(super) fn started(_: u32) -> Option<u64> {
-    None
+pub(super) fn started(pid: u32) -> Option<u64> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let now = u64::try_from(openremote_core::now_ms()).ok()?;
+    now.checked_sub(age(&String::from_utf8_lossy(&out.stdout))? * 1_000)
+}
+
+/// The seconds in the `[[days-]hours:]minutes:seconds` that `ps` writes.
+#[cfg(any(unix, test))]
+fn age(etime: &str) -> Option<u64> {
+    let (days, clock) = match etime.trim().split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, etime.trim()),
+    };
+    let clock = clock.split(':').try_fold(0, |total, part| {
+        Some(total * 60 + part.parse::<u64>().ok()?)
+    })?;
+    Some(days * 86_400 + clock)
 }
 
 #[cfg(target_os = "linux")]
@@ -434,6 +457,17 @@ mod tests {
         );
         assert_eq!(look("gone", 9_000).unwrap(), None, "its process ended");
         assert_eq!(look("a", 60_000).unwrap(), None, "the number was reused");
+    }
+
+    #[test]
+    fn the_age_of_a_process_is_read_and_this_one_is_young() {
+        assert_eq!(age("   00:07\n"), Some(7));
+        assert_eq!(age("01:02:03"), Some(3_723));
+        assert_eq!(age("2-00:00:01"), Some(172_801));
+        assert_eq!(age(""), None);
+        let now = u64::try_from(openremote_core::now_ms()).unwrap();
+        let began = started(std::process::id()).expect("every system RMA runs on tells");
+        assert!(began <= now + LATE && now - began.min(now) < 3_600_000);
     }
 
     #[test]
