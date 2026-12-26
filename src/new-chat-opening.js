@@ -50,7 +50,7 @@ const NO_SETUP = { model: null, source: null, effort: null, permission: null, fa
  */
 export function openingChoices({
   cloud = false, home = null, seed = null, shortcut = null, draft = null, origin = null, start = null,
-}) {
+} = {}) {
   // A draft for another computer cannot run in Local, and its project is there.
   const stranded = Boolean(draft?.target && !cloud)
   const dropped = stranded ? ['machine', ...(draft.projectId ? ['project'] : [])] : []
