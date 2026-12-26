@@ -107,6 +107,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
+  let revision = 1
+  // What the list shows of a chat changes with these; the words of a reply do not.
+  const LISTED = ['session.', 'queue.', 'decision.', 'message.added']
   // The windows that read all their chats on one connection.
   const watchers = new Set()
   const frame = (event) => `id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`
@@ -389,6 +392,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     chat.updated_at = event.at
     for (const res of streams.get(chat.id) ?? []) res.write(frame(event))
     for (const res of watchers) if (res.watched.has(chat.id)) res.write(`event: ${chat.id}\n${frame(event)}`)
+    if (!LISTED.some((kind) => data.type.startsWith(kind))) return
+    revision += 1
+    for (const res of streams.get('workspace') ?? []) res.write(`data: {"rev":${revision}}\n\n`)
   }
   function status(chat, value) {
     chat.status = value
@@ -589,10 +595,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         ] }] : []),
         { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
       ].map((row) => ({ ...row, ...(usageOut ? { status: 'offline', checked_at: usageAt } : { checked_at: (usageAt = Date.now()) }) })) })
-      // The workspace's revision stream: opened and left open; nothing changes on its own.
+      // The workspace's revision stream: a tick for each change to the chat list,
+      // so the console asks again at once, as it does with the daemon.
       if (path === '/stream') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-        res.write(': preview\n\n')
+        res.write(`data: {"rev":${revision}}\n\n`)
         streams.set('workspace', (streams.get('workspace') ?? new Set()).add(res))
         res.on('close', () => streams.get('workspace')?.delete(res))
         return
