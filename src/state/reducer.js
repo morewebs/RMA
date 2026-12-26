@@ -711,7 +711,7 @@ export function foldEvent(chat, event) {
         if (item.kind === 'decision' && item.id === payload.decision_id) {
           chat.timeline[i] = payload.type === 'decision.responded'
             ? { ...item, pending: false, state: 'answered', answeredChoice: payload.choice, questionReply: payload.reply }
-            : item.pending ? { ...item, pending: false, state: 'retired', closedByApp: true } : item
+            : item.pending ? { ...item, pending: false, state: 'retired', closedBy: payload.by === 'person' ? 'person' : 'app' } : item
           break
         }
       }

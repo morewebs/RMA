@@ -1166,44 +1166,43 @@ try {
       await resetQuestions('questions')
       await openQuestionChat()
       await wait(visible('.cv-question-form'))
-      const button = "document.querySelector('.cv-question-reply')"
       await evalPage(`(() => {
         const input = document.querySelector('.cv-composer textarea')
         input.focus()
         input.select()
       })()`)
       await send('Input.insertText', { text: 'Use the database already running on this machine.' })
-      await wait(`Boolean((${button}) && !(${button}).disabled)`)
-      await evalPage(`(${button}).click()`)
+      await wait("Boolean(document.querySelector('[aria-label=\"Send answer\"]:enabled'))")
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
       await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Replied')")
       await wait("document.querySelector('.cv-composer textarea').value === ''")
       assert.equal(questionDraftPosts, 0, 'a reply is not a prompt, a steer, or a queued message')
 
-      for (const [index, modifiers] of [null, 0, 2].entries()) {
-        await resetQuestions('questions')
-        await openQuestionChat()
-        await wait(visible('.cv-question-form'))
-        const message = `Send now ${index + 1} while the App waits`
-        await evalPage("document.querySelector('.cv-composer textarea').focus()")
-        await send('Input.insertText', { text: message })
-        await wait("Boolean(document.querySelector('[aria-label=\"Send message\"]:enabled'))")
-        if (modifiers === null) {
-          refuseDismissOnce = true
-          await evalPage("document.querySelector('[aria-label=\"Send message\"]').click()")
-          await wait("document.querySelector('.cv-composer')?.textContent.includes('Fixture could not dismiss the question')")
-          assert.equal(await evalPage(visible('.cv-question-form')), true)
-          assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), message)
-          await evalPage("document.querySelector('[aria-label=\"Send message\"]').click()")
-        } else {
-          await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers })
-          await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers })
-        }
-        await wait(`!document.querySelector('.cv-question-form') && document.querySelector('.cv-thread').textContent.includes(${JSON.stringify(message)})`)
-        await wait("document.querySelector('.cv-composer textarea').value === ''")
-        assert.equal(await evalPage("document.querySelectorAll('.cv-queue-row').length"), 1, 'only the pre-existing message is queued')
-        assert.equal(questionAnswerPosts, 3, 'only the earlier answer, retry, and explicit draft reply reach the question endpoint')
-      }
-      assert.equal(questionDraftPosts, 4, 'each Send and its deliberate retry reach the message endpoint once')
+      // Closing the question instead is a choice of its own.
+      await resetQuestions('questions')
+      await openQuestionChat()
+      await wait(visible('.cv-question-form'))
+      const message = 'Send this while the App waits'
+      const dismiss = "[...document.querySelectorAll('.cv-strip[data-kind=question] button')].find(el => el.textContent === 'Dismiss and send')"
+      await evalPage("document.querySelector('.cv-composer textarea').focus()")
+      await send('Input.insertText', { text: message })
+      await wait(`Boolean((${dismiss}) && !(${dismiss}).disabled)`)
+      refuseDismissOnce = true
+      const field = "Math.round(document.querySelector('.cv-composer textarea').getBoundingClientRect().top)"
+      const before = await evalPage(field)
+      await evalPage(`(${dismiss}).click()`)
+      await wait("document.querySelector('.cv-strip[data-kind=problem]')?.textContent.includes('Fixture could not dismiss the question')")
+      assert.equal(await evalPage(visible('.cv-question-form')), true)
+      assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), message)
+      assert.equal(await evalPage(field), before, 'the field stays where it was')
+      await evalPage("[...document.querySelectorAll('.cv-strip[data-kind=problem] button')].find(el => el.textContent === 'Try again').click()")
+      await wait(`!document.querySelector('.cv-question-form') && document.querySelector('.cv-thread').textContent.includes(${JSON.stringify(message)})`)
+      await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Dismissed by you')")
+      await wait("document.querySelector('.cv-composer textarea').value === ''")
+      assert.equal(await evalPage("document.querySelectorAll('.cv-queue-row').length"), 1, 'only the pre-existing message is queued')
+      assert.equal(questionAnswerPosts, 3, 'only the earlier answer, its retry and the typed answer reach the question endpoint')
+      assert.equal(questionDraftPosts, 2, 'the send and its deliberate retry reach the message endpoint once each')
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
       await resetQuestions('default')

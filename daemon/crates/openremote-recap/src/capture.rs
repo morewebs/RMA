@@ -168,7 +168,7 @@ impl Capture {
                 }
                 Signal::Answer(*decision_id, choice.clone())
             }
-            EventPayload::DecisionRetired { decision_id } => Signal::Retire(*decision_id),
+            EventPayload::DecisionRetired { decision_id, .. } => Signal::Retire(*decision_id),
             _ => return None,
         };
         Some(Self { at, signal, weight })

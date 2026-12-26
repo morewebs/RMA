@@ -100,19 +100,22 @@ test('typed replies replay as replies, not messages or tool choice strings', () 
   assert.deepEqual(submitQuestion(typed, [['Paris, France']]), { kind: 'answers', answers: [['Paris, France']] })
 })
 
-test('normal send dismisses blocking and optional questions, then returns to ordinary delivery', () => {
+test('a message answers the open question, or waits; only an explicit choice closes it', () => {
   const optional = { ...decision, id: 'optional', harness_request: {
     ...decision.harness_request, openremote_nonblocking_question: true,
   } }
   const state = chat([{ type: 'decision.requested', decision: optional }])
-  const delivery = () => composerDelivery(state.status, activeQuestions(state.timeline).length > 0)
-  assert.deepEqual(delivery(), { send: 'dismiss', steer: 'dismiss' })
+  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: true }), { send: 'answer', steer: 'answer' })
+  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: false }), { send: null, steer: null },
+    'a question that takes no text is never closed by Enter')
+  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: false }), { send: 'queue', steer: 'steer' })
+  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: true }), { send: 'answer', steer: 'answer' })
   foldEvents(state, [{ type: 'decision.retired', decision_id: 'choice' }, { type: 'session.status_changed', status: 'working' }])
-  assert.deepEqual(delivery(), { send: 'dismiss', steer: 'dismiss' })
   assert.equal(state.pendingDecisionId, 'optional')
   assert.equal(questionOutcome(state.timeline[0], chatQuestion(state.timeline[0])).label, 'Closed by the App')
-  foldEvents(state, [{ type: 'decision.retired', decision_id: 'optional' }])
-  assert.deepEqual(delivery(), { send: 'queue', steer: 'steer' })
+  foldEvents(state, [{ type: 'decision.retired', decision_id: 'optional', by: 'person' }])
+  assert.equal(questionOutcome(state.timeline[1], chatQuestion(state.timeline[1])).label, 'Dismissed by you')
+  assert.deepEqual(composerDelivery(state.status, null), { send: 'queue', steer: 'steer' })
 })
 
 test('answer draft lives outside the mounted card and clears per decision', () => {

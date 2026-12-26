@@ -2652,7 +2652,7 @@ impl Store {
                     }
                 }
             }
-            EventPayload::DecisionRetired { decision_id } => {
+            EventPayload::DecisionRetired { decision_id, .. } => {
                 if let Some(decision) = self.state.decisions.get_mut(decision_id) {
                     if decision.session_id == event.session_id
                         && decision.state == DecisionState::Pending

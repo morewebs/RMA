@@ -16,6 +16,7 @@ import {
   menuAt,
   menuKeyOf,
   stepPickableIndex,
+  onlyCommands,
   takeCommands,
 } from './composer-menus.js'
 
@@ -309,4 +310,10 @@ test('ComposerMenu uses two-line layout, match highlights, App wording, and an u
   assert.match(src, /cm-unavail-toggle/)
   assert.match(src, /friendlyWhy/)
   assert.match(src, /cm-foot/)
+})
+
+test('a message of RMA commands alone has nothing for the App', () => {
+  assert.equal(onlyCommands('/status', OPENREMOTE_COMMANDS), true)
+  assert.equal(onlyCommands('/status and more', OPENREMOTE_COMMANDS), false)
+  assert.equal(onlyCommands('use files', OPENREMOTE_COMMANDS), false)
 })

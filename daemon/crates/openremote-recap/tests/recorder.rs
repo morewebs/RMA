@@ -273,6 +273,7 @@ fn decisions_only_count_known_answered_approvals_and_retire_at_end() {
         T0 + 3,
         EventPayload::DecisionRetired {
             decision_id: retired,
+            by: None,
         },
     );
     observe(&mut rec, s, T0 + 4, answer(retired, "opt-2"));

@@ -382,6 +382,12 @@ async fn sending_now_dismisses_the_opencode_form_and_bypasses_the_queue() {
         1
     );
     assert!(!events.iter().any(|(_, p)| kind(p) == "decision.responded"));
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|(_, p)| kind(p) == "decision.retired" && p["decision_id"] == decision_id)
+        .collect();
+    assert_eq!(closed.len(), 1, "the question closes once");
+    assert_eq!(closed[0].1["by"], "person", "and the record says who did it");
     assert!(
         events
             .iter()

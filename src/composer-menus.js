@@ -423,3 +423,9 @@ export function takeCommands(text, own = OPENREMOTE_COMMANDS) {
   for (const [start, stop] of cut.reverse()) rest = rest.slice(0, start) + rest.slice(stop)
   return { run, text: normalizeAuthoredText(rest) }
 }
+
+/// Whether the message is RMA's own commands and nothing for the App.
+export function onlyCommands(text, own) {
+  const { run, text: rest } = takeCommands(text, own)
+  return run.length > 0 && !rest.trim()
+}

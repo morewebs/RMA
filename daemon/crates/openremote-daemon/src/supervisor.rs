@@ -40,6 +40,7 @@ mod checks;
 mod composer;
 mod connections;
 mod context;
+mod dismissed;
 mod early;
 mod guards;
 mod next_app;
@@ -4767,6 +4768,7 @@ impl Supervisor {
         };
         let mut events = vec![EventPayload::DecisionRetired {
             decision_id: closed.id,
+            by: self.dismissed_by(id, closed),
         }];
         if closed.blocks_turn()
             && !decisions
@@ -5238,7 +5240,10 @@ impl Supervisor {
             .decisions(id)
             .iter()
             .filter(|d| d.state == DecisionState::Pending)
-            .map(|d| EventPayload::DecisionRetired { decision_id: d.id })
+            .map(|d| EventPayload::DecisionRetired {
+                decision_id: d.id,
+                by: None,
+            })
             .collect();
         let had_grants = !self.session(id)?.approved_tools.is_empty();
         self.with_store(|s| s.retire_pending(id))?;
@@ -6523,7 +6528,7 @@ impl Supervisor {
                     next.contains_key(id)
                 };
                 // Ahead of the status below, which the chat in it still lacks.
-                let mut payloads = Vec::new();
+                let mut payloads = self.close_dismissed(id);
                 if coarse != TurnOutcome::Completed {
                     payloads.extend(self.conversation_never_began(id));
                 }

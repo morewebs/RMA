@@ -1,5 +1,5 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MotionFold from './MotionFold.jsx'
 import { dockComposer, liftPrompt } from './workspace-motion.js'
 import { createPortal } from 'react-dom'
@@ -50,8 +50,12 @@ import ChatHeader from './ChatHeader.jsx'
 import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
 import QuestionCard from './QuestionCard.jsx'
-import { activeQuestions, chatQuestion } from './chat-question.js'
+import { activeQuestions, chatQuestion, submitQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
+import { acceptsText, answerWith } from './composer-answer.js'
+import { ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
+import { canTryAgain, plainWords, sendProblem } from './send-problem.js'
+import { questionDrafts } from './question-drafts.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
@@ -77,7 +81,7 @@ import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { ComposerStart } from './SlashMenu.jsx'
-import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
+import { mentionedChats, onlyCommands, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-actions.js'
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
@@ -932,8 +936,15 @@ export default function ChatView({
   const pendingDecision = rail.find((item) => item.kind === 'decision' && item.pending)
   const questions = activeQuestions(rail)
   const blockingQuestion = questions.find(({ model }) => model.blocking)
-  const pendingQuestion = (blockingQuestion ?? questions[0])?.item
-  const delivery = composerDelivery(chat.status, pendingQuestion)
+  const openQuestion = blockingQuestion ?? questions[0] ?? null
+  const pendingQuestion = openQuestion?.item
+  // Which of its questions the card shows decides whether it takes text.
+  const questionStep = useSyncExternalStore(questionDrafts.subscribe,
+    () => (pendingQuestion ? questionDrafts.read(pendingQuestion.id)?.step ?? 0 : 0))
+  const delivery = composerDelivery(chat.status, openQuestion && {
+    blocking: openQuestion.model.blocking,
+    takesText: acceptsText(openQuestion.model, { step: questionStep }),
+  })
   // Every tool call riding the rail, keyed the way the duplicate checks
   // pair a decision with its run: (name, input). A settled approval
   // whose run is here hides - the run's step in the work row is the one
@@ -1023,9 +1034,13 @@ export default function ChatView({
   // else the id the chat carries.
   const harnessText = harnessLabel(harness ?? chat.harness)
   const accountNotice = chatAccountNotice(chatAccount, harnessText)
+  const cloudReady = signedIn(cloud)
   const bound = outgoing(text, attached, { images: takesImages, app: harnessText ?? 'This App', remote: Boolean(elsewhere) }).error
   const hasDraft = text.trim().length > 0 || attached.length > 0
-  const canSend = hasDraft && canCompose && !busy && !savingPermission && reachable && !bound
+  const canDeliver = hasDraft && canCompose && !busy && !savingPermission && reachable && !bound
+  // An answer is words. RMA's own commands run whatever the App waits for.
+  const canSend = canDeliver && (delivery.send === 'answer' ? !attached.length
+    : delivery.send != null || onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady })))
   const { runAction, showSend } = chatSendActions(chat, { reachable, hasDraft })
   // A harness that takes a setting while a turn works: the built-ins whose
   // drivers do, and any installed plugin whose own row says its settings are
@@ -1108,7 +1123,6 @@ export default function ChatView({
   const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
   // The / and @ menus, asking the machine that runs this chat.
-  const cloudReady = signedIn(cloud)
   const menus = useComposerMenus({
     text,
     setText,
@@ -1660,8 +1674,23 @@ export default function ChatView({
       return steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: by === 'dismiss', requestId })
     })
 
-  const send = async () => {
-    if (!canSend) return
+  // The message as the answer: to the App, or to the question on the card when
+  // the App takes its questions together.
+  const answerQuestion = async (message) => {
+    const { item, model } = openQuestion
+    const result = answerWith(model, questionDrafts.read(item.id), message)
+    if (!result) throw consoleError('This question takes only the answers it lists.')
+    if (result.draft) {
+      questionDrafts.write(item.id, () => result.draft)
+      requestAnimationFrame(scrollToQuestion)
+      return
+    }
+    await answerDecision(item.id, result.reply ?? submitQuestion(model, result.answers))
+    questionDrafts.clear(item.id)
+  }
+
+  const send = async (chosen = null) => {
+    if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
     const clearSentDraft = captureDraft()
     advanceComposerDraft(composerKey)
     setBusy(true)
@@ -1670,17 +1699,19 @@ export default function ChatView({
     try {
       const { message, pointed, attachments, sent } = await prepare()
       if (message || attachments.length) {
+        const way = chosen === 'dismiss' && pendingQuestion ? 'dismiss' : delivery.send
+        if (!way) throw consoleError('This question takes only the answers it lists.')
         followLatest.current = true
-        await resumeForSend()
-        const way = delivery.send === 'queue' || delivery.send === 'dismiss' ? delivery.send : 'prompt'
-        await deliver(way, { message, pointed, attachments })
+        if (way === 'answer') await answerQuestion(message)
+        else {
+          await resumeForSend()
+          await deliver(way, { message, pointed, attachments })
+        }
       }
       clearSent(sent)
       clearSentDraft()
     } catch (err) {
-      // A refused picture (an app that reads none, over 5 MB, past what
-      // Cloud carries) is the daemon's or the console's sentence.
-      setError(errorCopy(err))
+      setError({ text: sendProblem(err), again: canTryAgain(err) ? chosen ?? 'send' : null })
     } finally {
       setBusy(false)
     }
@@ -1697,24 +1728,6 @@ export default function ChatView({
     await resumeForSend()
     await sendPrompt(chat.id, '/compact', [], [])
   })
-
-  // A draft is never routed as a reply by Enter. This explicit action
-  // targets the decision ID, not whatever turn happens to be active.
-  const replyWithDraft = async () => {
-    if (!blockingQuestion?.model.canReplyWithText || !reachable || busy || !text.trim() || attached.length) return
-    const clearSentDraft = captureDraft()
-    advanceComposerDraft(composerKey)
-    setBusy(true)
-    setError(null)
-    try {
-      await answerDecision(blockingQuestion.item.id, { kind: 'text', text })
-      clearSentDraft()
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const answer = async (decisionId, choice) => {
     setBusy(true)
@@ -1879,7 +1892,7 @@ export default function ChatView({
       clearSent(sent)
       clearSentDraft()
     } catch (err) {
-      setError(errorCopy(err))
+      setError({ text: sendProblem(err), again: canTryAgain(err) ? 'steer' : null })
     } finally {
       setBusy(false)
     }
@@ -2098,6 +2111,12 @@ export default function ChatView({
     }
   }
 
+  // One line in the box says what went wrong, whatever it was.
+  const problem = error ? error.text ?? plainWords(error)
+    : runError ? plainWords(runError)
+      : bound ?? (connection.state === 'error' && connection.error ? plainWords(connection.error) : null)
+  const again = error?.again ?? null
+
   return (
     <div ref={viewRef} className={`chatview${teamBeside ? ' has-workers' : ''}`}>
       <ComponentBoundary key={chat.id + ":header"} label="Chat header">
@@ -2303,15 +2322,10 @@ export default function ChatView({
         </ComponentBoundary>
         <div className="cv-box" hidden={bot?.deleted || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
-          {blockingQuestion?.model.canReplyWithText && (
-            <div className="cv-question-composer-actions">
-              <button type="button" className="cv-question-reply" onClick={replyWithDraft}
-                disabled={!reachable || busy || !text.trim() || attached.length > 0}
-                title={attached.length ? 'A question reply can only contain text' : undefined}>
-                Reply to question with draft
-              </button>
-            </div>
-          )}
+          <QuestionNotice question={openQuestion} attached={attached.length > 0} canDismiss={canDeliver}
+            onDismiss={() => send('dismiss')} />
+          <ProblemNotice text={problem} canRetry={canDeliver}
+            onRetry={again ? () => (again === 'steer' ? steerNow() : send(again === 'dismiss' ? again : null)) : null} />
           {/* What stops the next message, in the box it stops. It sits above the
               field, so the field stays level with the panes beside it. */}
           {accountNotice && !error && (
@@ -2457,8 +2471,8 @@ export default function ChatView({
               placeholder={
                 bot?.deleted ? '' : blocked ??
                 (canCompose
-                  ? bot && !pendingDecision && !turnOpen ? `Message ${bot.name}` : delivery.send === 'dismiss'
-                    ? 'Send a message'
+                  ? bot && !pendingDecision && !turnOpen ? `Message ${bot.name}` : delivery.send === 'answer'
+                    ? 'Type an answer' : delivery.send == null ? 'Choose an answer above'
                     : pendingDecision
                     ? 'Decide above - or queue a message'
                     : turnOpen
@@ -2643,10 +2657,10 @@ export default function ChatView({
                 runAction={runAction}
                 showSend={showSend}
                 canSend={canSend}
-                sendLabel={delivery.send === 'queue' ? 'Queue message' : 'Send message'}
-                sendHint={bound || (delivery.send === 'dismiss' ? 'Send now and dismiss the question'
+                sendLabel={delivery.send === 'queue' ? 'Queue message' : delivery.send === 'answer' ? 'Send answer' : 'Send message'}
+                sendHint={bound || (delivery.send === 'answer' ? 'Answer the question'
                   : turnOpen ? `Queue (Enter) - ${hintSteer(steerLabel)}` : 'Send')}
-                onSend={send}
+                onSend={() => send()}
                 onInterrupt={interruptReply}
               />
             </div>
@@ -2655,6 +2669,7 @@ export default function ChatView({
         {/* Only what the App reported: a limit it never named is not guessed.
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
+          {slashNote && !error && <p className="cv-under-note" role="status" title={slashNote}>{slashNote}</p>}
           {(usage || chat.context != null || chat.harness === 'claude') && (
             <ComponentBoundary label="Context usage" fallback={null}>
               <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
@@ -2664,12 +2679,6 @@ export default function ChatView({
             </ComponentBoundary>
           )}
         </div>
-        {bound && <p className="nc-bound" role="status">{bound}</p>}
-        {(error || connection.state === 'error') && (
-          <p className="cv-error-line">{error ?? connection.error}</p>
-        )}
-        {runError && <p className="cv-error-line pv" role="alert">{runError}</p>}
-        {slashNote && !error && <p className="cv-error-line cv-note-line">{slashNote}</p>}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
           device={where} modelLabel={chatSource ? `${modelName(chat.model)} from ${chatSource.name}` : modelName(chat.model)}

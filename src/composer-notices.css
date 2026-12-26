@@ -1,0 +1,26 @@
+/* The lines inside the message box that come and go (ComposerNotices.jsx).
+   The fold clips what is outside it, so the strip carries the box's own side
+   padding and the line inside has none to escape. */
+.cv-strip { margin-inline: -6px; }
+.cv-strip .cv-notice { margin: -1px 0 6px; padding-top: 0; }
+.cv-strip .cv-notice::before { top: 11px; }
+.cv-strip[data-kind='problem'] .cv-notice::before { background: var(--red); }
+.cv-notice-act:disabled { color: var(--text-3); cursor: default; }
+.cv-notice-act:disabled:hover { background: none; }
+
+.is-mobile .cv-strip { margin-inline: -12px; }
+.is-mobile .cv-strip .cv-notice { margin: -6px 0 8px; padding-top: 0; }
+
+/* What /copy and /export did: said in the line under the box, whose height is
+   kept for it. */
+.cv-under-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

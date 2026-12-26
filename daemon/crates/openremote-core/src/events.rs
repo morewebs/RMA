@@ -23,6 +23,17 @@ pub struct Event {
     pub payload: EventPayload,
 }
 
+/// Who closed a request without answering it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum ClosedBy {
+    /// Someone sent another message and dismissed the question.
+    Person,
+    /// A closer this version does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(tag = "type")]
 pub enum EventPayload {
@@ -139,7 +150,13 @@ pub enum EventPayload {
         reply: Option<crate::model::QuestionReply>,
     },
     #[serde(rename = "decision.retired")]
-    DecisionRetired { decision_id: DecisionId },
+    DecisionRetired {
+        decision_id: DecisionId,
+        /// Who closed it, when that was a person. `None` is the App's doing,
+        /// or a daemon that did not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<ClosedBy>,
+    },
     #[serde(rename = "daemon.error")]
     DaemonError { message: String },
     /// The chat's queue as it now stands - the whole list and whether it

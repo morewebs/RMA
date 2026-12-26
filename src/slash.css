@@ -104,9 +104,3 @@
 .cm-arghint-name {
   font-family: 'Geist Mono', ui-monospace, monospace;
 }
-
-/* What /copy and /export did: a plain line where errors go, not an error. */
-.cv-error-line.cv-note-line {
-  color: inherit;
-  opacity: 0.75;
-}

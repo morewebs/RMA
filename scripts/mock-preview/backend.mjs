@@ -1121,7 +1121,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
             return reply(res, { error: 'Respond to the pending approval before sending now.' }, 409)
           }
           for (const decision of decisions) {
-            addEvent(chat, { type: 'decision.retired', decision_id: decision.id })
+            addEvent(chat, { type: 'decision.retired', decision_id: decision.id, by: 'person' })
           }
         }
         if (!dismissQuestions && chat.status === 'waiting' && ['prompts', 'steer'].includes(action)) {

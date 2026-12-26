@@ -171,7 +171,13 @@ mod tests {
         assert_eq!(first_attention.id, first);
         assert_eq!(first_attention.count, 2);
         store
-            .append(id, EventPayload::DecisionRetired { decision_id: first })
+            .append(
+                id,
+                EventPayload::DecisionRetired {
+                    decision_id: first,
+                    by: None,
+                },
+            )
             .unwrap();
 
         let next = session_index(&store).pop().unwrap();

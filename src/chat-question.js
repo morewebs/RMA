@@ -63,6 +63,8 @@ export function activeQuestions(timeline) {
   })
 }
 
+const CLOSED = { person: 'Dismissed by you', app: 'Closed by the App' }
+
 export function questionOutcome(item, model) {
   if (item.pending) return { label: 'Needs your input', answers: [] }
   const reply = item.questionReply
@@ -72,7 +74,7 @@ export function questionOutcome(item, model) {
     group.map((id) => model.fields[i]?.options.find((o) => o.id === id)?.label ?? id)) })
   if (reply?.kind === 'answers') return mapped(reply.answers)
   const choice = item.answeredChoice
-  if (choice == null) return { label: item.closedByApp ? 'Closed by the App' : 'Unanswered', answers: [] }
+  if (choice == null) return { label: CLOSED[item.closedBy] ?? 'Unanswered', answers: [] }
   if (choice.startsWith(PREFIX)) {
     try {
       const response = JSON.parse(choice.slice(PREFIX.length))
