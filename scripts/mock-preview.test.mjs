@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createGithubClient } from '../src/issues.js'
 import { createServer } from 'node:http'
 import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
@@ -553,4 +554,22 @@ test('the automations scenario has a run that waits, and answering it frees its 
   assert.equal((await rule('rule-tests')).enabled, false)
   await api.removeRule(tests.id)
   assert.equal(await rule('rule-tests'), undefined)
+})
+
+test('the issues scenario answers per project folder, through the page’s own client', async t => {
+  const { api } = await fixture(t, { scenario: 'issues' })
+  const client = createGithubClient({ api })
+  const seen = {}
+  for (const { id, folders: [cwd] } of (await api.projects()).filter(({ id }) => id !== 'slow')) {
+    const { status, items } = await client.listIssues({ cwd })
+    seen[id] = status === 'ready' ? items.length : status
+  }
+  assert.deepEqual(seen, {
+    rma: 3, quiet: 0, 'not-github': 'not-github', 'signed-out': 'signed-out', 'no-gh': 'not-installed', unreachable: 'error',
+  })
+  const cwd = '/preview/rma'
+  assert.equal((await client.listIssues({ cwd, state: 'all' })).items.length, 4)
+  assert.equal((await client.getPrChecks(144, { cwd })).items.filter((check) => check.status === 'failing').length, 1)
+  assert.deepEqual((await client.getPrChecks(143, { cwd })).items, [])
+  assert.match(await client.getChecksPrompt({ number: 144, title: 'Hold the list' }, { cwd }), /PR #144: Hold the list/)
 })

@@ -4,6 +4,7 @@ import { APP_ACCOUNTS, CHAT_APPS, Refusal, createMockModels } from './models.mjs
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots } from './bots.mjs'
+import { GITHUB_PROJECTS, githubAnswer } from './github.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
 
@@ -85,7 +86,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -189,7 +190,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       { id: 'guest-2', name: 'Phone browser', paired_at: now - 14 * 60 * 60_000 },
       { id: 'guest-3', name: 'Phone browser', paired_at: now - 21 * 60_000 },
     ] : []
-    projects = next === 'empty' ? [] : [
+    projects = next === 'empty' ? [] : next === 'issues' ? GITHUB_PROJECTS.map((project) => ({ ...project })) : [
       { id: 'rma', name: 'RMA', folders: ['/preview/rma'] },
       { id: 'website', name: 'Website', folders: ['/preview/website'] },
     ]
@@ -710,6 +711,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       const machineAnswer = machineMcp.handle(method, path, url.searchParams, body)
       if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
+      const github = await githubAnswer(method, path, url.searchParams, body)
+      if (github) return reply(res, github.body, github.status)
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }

@@ -53,6 +53,11 @@ Use `sidebar` for a full sidebar: four projects, one of them empty, a chat with
 two workers, a failed chat, a right-to-left title and loose chats. To have a chat
 ask for an approval while you watch, in any scenario,
 `POST {"chat": "atlas-search"}` to `/__mock/__preview/approval`.
+Use `issues` for the Issues & pull requests page: a project with both, an empty
+one, a slow one, and one for each reason GitHub cannot be read (no GitHub
+remote, signed out, no GitHub CLI, no connection). PR #144 has a failing check
+and a review comment, #143 has neither. The `rma` project answers in every
+scenario.
 Set **Settings > Appearance > Color theme** to Light for product captures.
 
 To start in a scenario, set `OPENREMOTE_MOCK_SCENARIO`; to use another port, set
