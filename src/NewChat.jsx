@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, GitBranch, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, DotsThreeVertical, GitBranch, Lightning, PencilSimple, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import ContextMenu from './ContextMenu.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { rememberComposer } from './workspace-motion.js'
@@ -52,8 +53,6 @@ import {
   storePresets,
   suggestedPresetName,
 } from './presets.js'
-import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
-import { useArmedRow } from './use-armed-row.js'
 import { folderless, projectName } from './projects.js'
 import { carrySetup, restoreFromCatalog, selectCatalogModel } from './harness-carry.js'
 import { keepLine, keepSelection } from './composer-selection.js'
@@ -231,21 +230,98 @@ export default function NewChat({
   // The chip being renamed in place: { id: 'new' | preset id, draft }.
   // 'new' is the Save chip before it becomes a preset.
   const [presetEditing, setPresetEditing] = useState(null)
-  // The chip whose delete control is armed: one row at a time, and the
-  // same helper the plugins and MCP panes use. The helper's browser half comes
-  // with it: Escape disarms, as the armed-row rule says,
-  // and so does losing the control. Without the hook this row was armed until it
-  // was pressed again: no key and no click anywhere else took the arm away.
-  const [armedPreset, setArmedPreset] = useState(null)
-  const presetArmWatch = useArmedRow(armedPreset, setArmedPreset)
+  // The chip whose action menu is open: { id, anchor }.
+  const [presetMenu, setPresetMenu] = useState(null)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const optionsAnchors = useRef([])
+  const presetsListRef = useRef(null)
+  const [presetFades, setPresetFades] = useState({ left: false, right: false })
+  // Fade only the edge that still hides more chips, so the cut-off chip reads as
+  // a scroll continuation rather than a broken pill. The rest state is unfaded.
+  useEffect(() => {
+    const list = presetsListRef.current
+    if (!list) return
+    const sync = () => {
+      const max = list.scrollWidth - list.clientWidth
+      const left = list.scrollLeft > 0.5
+      const right = max - list.scrollLeft > 0.5
+      setPresetFades((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+    }
+    sync()
+    list.addEventListener('scroll', sync, { passive: true })
+    const observer = new ResizeObserver(sync)
+    observer.observe(list)
+    return () => {
+      list.removeEventListener('scroll', sync)
+      observer.disconnect()
+    }
+  }, [presets, phone, optionsOpen, presetEditing])
+  // A wheel over the saved-setup chips scrolls the row sideways, not the page:
+  // the row is one line with its own horizontal scroll, and a mouse wheel only
+  // has a vertical delta. Trackpad sideways scrolls pass through unchanged.
+  useEffect(() => {
+    const list = presetsListRef.current
+    if (!list) return
+    let target = null
+    let frame = 0
+    let last = 0
+    const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      || document.documentElement.hasAttribute('data-reduce-motion')
+    const clamp = (value, max) => Math.min(max, Math.max(0, value))
+    const tick = (now) => {
+      const max = list.scrollWidth - list.clientWidth
+      const goal = clamp(target ?? list.scrollLeft, max)
+      const gap = goal - list.scrollLeft
+      const dt = last ? Math.min(64, now - last) : 16
+      last = now
+      const step = gap * (1 - Math.exp(-dt / 85))
+      // Scroll positions round to whole pixels here, so a sub-pixel step can
+      // round back to where the row already is and leave it short of the goal.
+      if (still() || Math.abs(gap) < 0.5 || Math.abs(step) < 1) {
+        list.scrollLeft = goal
+        frame = 0
+        target = null
+        return
+      }
+      list.scrollLeft += step
+      frame = requestAnimationFrame(tick)
+    }
+    const onWheel = (event) => {
+      if (event.ctrlKey) return
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1
+      const raw = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+      const delta = raw * scale
+      const max = list.scrollWidth - list.clientWidth
+      if (!delta || max <= 0) return
+      const base = still() ? list.scrollLeft : target ?? list.scrollLeft
+      const next = clamp(base + delta, max)
+      if (next === list.scrollLeft && next === base) return
+      event.preventDefault()
+      if (still()) {
+        if (frame) cancelAnimationFrame(frame)
+        frame = 0
+        target = null
+        list.scrollLeft = next
+        return
+      }
+      target = next
+      if (!frame) {
+        last = 0
+        frame = requestAnimationFrame(tick)
+      }
+    }
+    list.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      list.removeEventListener('wheel', onWheel)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [phone, optionsOpen])
   const showPhoneOptions = (open) => {
     const view = boxRef.current?.closest('.newchat')
     if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
         && !document.documentElement.hasAttribute('data-reduce-motion')) {
-      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-under, .nc-box > textarea')]
+      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-above, .nc-under, .nc-box > textarea')]
         .map(node => ({ node, top: node.getBoundingClientRect().top }))
     }
     setOptionsOpen(open)
@@ -1021,7 +1097,6 @@ export default function NewChat({
   }
   const applyPreset = (preset) => {
     if (!preset) return
-    setArmedPreset(clearRow())
     const fastIds = available.filter((h) => h.fast_supported === true).map((h) => h.id)
     const harnessThere = available.some((h) => h.id === preset.harness)
     // A setup that names no account keeps the one on screen.
@@ -1084,7 +1159,7 @@ export default function NewChat({
   const presetEditingRef = useRef(null)
   presetEditingRef.current = presetEditing
   const beginSave = () => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     setPresetEditing({ id: 'new', draft: suggestedForNow() })
   }
   const beginRename = (preset) => {
@@ -1122,11 +1197,11 @@ export default function NewChat({
     setPresetEditing(null)
   }
   const deletePreset = (id) => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     setPresets(storePresets(removePreset(presets, id)))
   }
   const toggleDefaultPreset = (id) => {
-    setArmedPreset(clearRow())
+    setPresetMenu(null)
     const already = presets.find((p) => p.id === id)?.default === true
     setPresets(storePresets(markDefault(presets, already ? null : id)))
   }
@@ -1737,11 +1812,12 @@ export default function NewChat({
     setPicker(null)
   }
 
-  // The saved setups, as the page's own row: ghost text, no fill and no border,
-  // the hover wash the only affordance, so the row reads as text until it is
-  // reached for. Every control is a real button (or an input while naming), so the
-  // row is Tab-reachable. It lives at the top of the page rather than above the
-  // composer, where it crowded the pickers.
+  // The saved setups, directly under the chatbox and above the destination
+  // row: the chips and the Save chip belong with the App/model/effort pickers
+  // they set, but stay outside the box so they do not crowd them. The chips
+  // keep to one line and scroll sideways; Save setup stays fixed at the end.
+  // Every control is a real button (or an input while naming), so the row is
+  // Tab-reachable.
   const savePreset = (
     <>
       {presetEditing?.id === 'new' ? (
@@ -1754,25 +1830,33 @@ export default function NewChat({
           disabled={!currentHarness}
           title={currentHarness ? 'Save the current App, model, effort and permission as a setup' : 'Pick an App first.'}
         >
-          Save setup
+          <Plus size={12} weight="bold" aria-hidden="true" />
+          Save this setup
         </button>
       )}
     </>
   )
 
   const presetsRow = (
-    <div className="nc-presets" role="group" aria-label="Saved setups">
+    <div className="nc-presets-bar" role="group" aria-label="Saved setups">
+      <div
+        className="nc-presets"
+        ref={presetsListRef}
+        data-fade-left={presetFades.left || undefined}
+        data-fade-right={presetFades.right || undefined}
+      >
         {presets.map((preset) => {
-          const armed = rowIsArmed(armedPreset, preset.id)
+          const menuOpen = presetMenu?.id === preset.id
+          const name = chipLabel(preset)
           return (
-            <span className="nc-preset-wrap" key={preset.id}>
+            <span className={`nc-preset-wrap${preset.default ? ' is-default' : ''}`} key={preset.id}>
               {presetEditing?.id === preset.id ? (
                 presetNameInput(presetEditing)
               ) : (
                 <button
                   type="button"
                   className={`nc-preset${preset.default ? ' on' : ''}`}
-                  title={`${presetSummary(preset, presetLabels(preset))}. Double-click to rename.`}
+                  title={`${presetSummary(preset, presetLabels(preset))}.${preset.default ? ' Default for new chats.' : ''} Double-click to rename.`}
                   onClick={() => applyPreset(preset)}
                   onDoubleClick={() => beginRename(preset)}
                 >
@@ -1782,39 +1866,61 @@ export default function NewChat({
                   {/* The mark says which harness the setup opens in, so a
                       row of presets reads as setups rather than as names. */}
                   <HarnessMark harness={preset.harness} size={12} />
-                  <span className="pv">{chipLabel(preset)}</span>
+                  <span className="pv">{name}</span>
+                  {preset.default && (
+                    <span className="nc-preset-default" title="Default for new chats">
+                      <Star size={11} weight="fill" aria-hidden="true" />
+                    </span>
+                  )}
                 </button>
               )}
-              <button
-                type="button"
-                className="nc-preset-hover nc-preset-star"
-                aria-pressed={preset.default === true}
-                aria-label={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
-                title={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
-                onClick={() => toggleDefaultPreset(preset.id)}
-              >
-                <Star size={14} weight={preset.default ? 'fill' : 'regular'} />
-              </button>
-              <button
-                type="button"
-                className={`nc-preset-hover nc-preset-x${armed ? ' armed' : ''}`}
-                aria-label={armed ? 'Press again to delete this setup' : 'Delete this setup'}
-                title={armed ? 'Press again to delete this setup' : 'Delete this setup'}
-                // The hook goes on only while this row is the armed one: arming
-                // re-renders the same node, so a ref that is always attached
-                // would never be called again and the Escape listener and the
-                // focus would never arrive.
-                ref={armed ? presetArmWatch.buttonRef : null}
-                onBlur={armed ? presetArmWatch.onBlur : undefined}
-                onClick={() => (armed ? deletePreset(preset.id) : setArmedPreset((curr) => armRow(curr, preset.id)))}
-              >
-                {armed ? 'Delete?' : <TrashSimple size={14} aria-hidden="true" />}
-              </button>
+              {presetEditing?.id !== preset.id && (
+                <button
+                  type="button"
+                  className="nc-preset-menu"
+                  aria-label={`Setup actions for ${name}`}
+                  title="Setup actions"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onClick={(event) => setPresetMenu(menuOpen ? null : { id: preset.id, anchor: event.currentTarget })}
+                >
+                  <DotsThreeVertical size={16} weight="bold" aria-hidden="true" />
+                </button>
+              )}
+              {menuOpen && (
+                <ContextMenu
+                  anchor={presetMenu.anchor}
+                  anchorAlign="left"
+                  label={`${name} setup actions`}
+                  compact
+                  onClose={() => setPresetMenu(null)}
+                  items={[
+                    {
+                      label: preset.default ? 'Stop using as default for new chats' : 'Make default for new chats',
+                      icon: <Star size={14} weight={preset.default ? 'fill' : 'regular'} aria-hidden="true" />,
+                      onSelect: () => toggleDefaultPreset(preset.id),
+                    },
+                    {
+                      label: 'Rename setup',
+                      icon: <PencilSimple size={14} aria-hidden="true" />,
+                      onSelect: () => beginRename(preset),
+                    },
+                    { divider: true },
+                    {
+                      label: 'Delete setup',
+                      icon: <TrashSimple size={14} aria-hidden="true" />,
+                      danger: true,
+                      onSelect: () => deletePreset(preset.id),
+                    },
+                  ]}
+                />
+              )}
             </span>
           )
         })}
-
+        {savePreset}
       </div>
+    </div>
   )
 
   const permissionPicker = (
@@ -1944,15 +2050,17 @@ export default function NewChat({
   // An App without accounts keeps the place once a choice was asked for there.
   const asksWithoutAccounts = !accountsUsable && Boolean(accountLost || (chosenHere && !sourceId))
   const holdsAccountSlot = providerAccounts || asksWithoutAccounts
+  const accountTriggerLabel = accountNote
+    ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
+    : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`
   const appAccountPicker = (providerAccounts ? !accountState.loading && !accountState.error : asksWithoutAccounts)
     && (chosenAccount.choices.length > 0 || chosenAccount.blocked) && (
       <div className="nc-app-account">
         <button
           type="button"
           className="nc-account-trigger"
-          aria-label={accountNote
-            ? `${accountNote.name ?? ''}${accountNote.text}. Choose account`
-            : `${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`}
+          aria-label={accountTriggerLabel}
+          title={accountTriggerLabel}
           aria-haspopup="listbox"
           aria-expanded={accountPickerOpen}
           onClick={(event) => setPicker(accountPickerOpen ? null : {
@@ -1961,12 +2069,13 @@ export default function NewChat({
             opener: event.currentTarget,
           })}
         >
-          <UserCircle size={18} aria-hidden="true" />
+          <UserCircle size={16} aria-hidden="true" />
           <span className="nc-account-name">
-            <span>{accountNote
-              ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
-              : planSelected ? 'Using ChatGPT plan' : `${harnessLabel(currentHarness)} account`}</span>
-            <strong className={chosenAccount.selected ? 'pv' : undefined}>{chosenAccount.selected?.label ?? 'Choose account'}</strong>
+            <strong className={chosenAccount.selected ? 'pv' : undefined}>
+              {accountNote
+                ? <>{accountNote.name && <span className="pv">{accountNote.name}</span>}{accountNote.text}</>
+                : chosenAccount.selected?.label ?? 'Choose account'}
+            </strong>
           </span>
           <CaretDown size={13} aria-hidden="true" />
         </button>
@@ -1998,26 +2107,22 @@ export default function NewChat({
       </div>
     )
 
+  const accountSlot = holdsAccountSlot ? (
+    <div className="nc-account-slot">
+      {appAccountPicker}
+      <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
+    </div>
+  ) : null
+
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
-      {/* The top of the page, not the composer: the saved setups sit on the left
-          and the floating bar on the right, so the row above the greeting has room
-          instead of squeezing into the box with the pickers. */}
-      {!phone && <div className="nc-page-head">
-        {presetsRow}
-        {topRight}
-      </div>}
+      {topRight}
       <div className="nc-welcome">
         <h1 className="nc-greeting">
           {mobileStatus?.title ?? 'New chat'}
         </h1>
-        {/* Held open for an App that can have accounts, so the list arriving moves nothing. */}
-        {holdsAccountSlot ? (
-          <div className="nc-account-slot">
-            {appAccountPicker}
-            <p className="nc-account-said" role="status">{appAccountPicker && accountNote ? `${accountNote.name ?? ''}${accountNote.text}.` : ''}</p>
-          </div>
-        ) : null}
+        {/* On a phone the account keeps its own spot under the greeting. */}
+        {phone && accountSlot}
         {mobileStatus && (
           <div className="nc-mobile-guidance" role="status">
             <p>{mobileStatus.detail}</p>
@@ -2064,6 +2169,132 @@ export default function NewChat({
           the App picker under the box.
         </p>
       )}
+      <div className="nc-above">
+        <div className="nc-below" role="group" aria-label="Chat destination">
+          {/* The project is picked, never typed: the registered projects
+              on the machine the chat runs on, "No project" for a chat
+              that belongs to none, and the one way to add - the picker's
+              own Add project row opens the folder picker. */}
+          <div className="nc-device">
+            <button
+              type="button"
+              className="nc-meta"
+              onClick={toggleProject}
+              data-picker="project"
+              aria-haspopup="listbox"
+              aria-expanded={picker?.kind === 'project'}
+              title={unresolvedProject ? projectBlocked : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'}
+            >
+              <ProjectMark assigned={Boolean(chosenProject)} />
+              <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
+                {chosenProject ? projectName(chosenProject) : projectLabel}
+              </span>
+              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
+            </button>
+            {picker?.kind === 'project' && (
+              <ProjectPicker
+                projects={targetProjects}
+                selectedId={projectId}
+                // The list under this picker is the last one the daemon sent: a failed
+                // fetch keeps it rather than showing none, so a machine mid-reconnect no
+                // longer reads as a machine with no projects.
+                note={projectPickerNote}
+                onChoose={(id) => {
+                  setProjectId(id)
+                  pendingWorkspace.current = null
+                  setPicker(null)
+                }}
+                onClose={() => setPicker(null)}
+                opener={picker?.opener}
+                onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
+                  ? () => {
+                    setPicker(null)
+                    setPicking(true)
+                  }
+                  : null
+                }
+              />
+            )}
+          </div>
+          {cloudMode ? (
+            <div className="nc-device">
+              <button
+                type="button"
+                className="nc-meta"
+                disabled={Boolean(lockedTarget)}
+                onClick={openPicker('machine')}
+                data-picker="machine"
+                aria-haspopup={lockedTarget ? undefined : 'listbox'}
+                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
+                title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
+              >
+                <ComputerMark status={machineStatus} />
+                <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
+                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
+                </span>
+                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
+              </button>
+              {!lockedTarget && picker?.kind === 'machine' && (
+                <PickerMenu
+                  label="Run on"
+                  portal
+                  place={phone ? 'above' : 'below'}
+                  searchPlaceholder="Search machines"
+                  items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
+                  groups={null}
+                  selectedId={target ?? 'here'}
+                  onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
+                  onClose={() => setPicker(null)}
+                  opener={picker?.opener}
+                  renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
+                  renderSubline={(m) =>
+                    m.here ? null : (
+                      <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
+                    )
+                  }
+                />
+              )}
+            </div>
+          ) : (
+            <div className="nc-device">
+              <span className="nc-meta nc-context-static" title="Local chats run on this computer">
+                <ComputerMark status={machineStatus} />
+                <span className="nc-context-label">This computer</span>
+              </span>
+            </div>
+          )}
+          {botTarget && !paired && (
+            <button
+              type="button"
+              className="nc-meta"
+              onClick={() => setBotTarget(null)}
+              title="Click to start a normal chat instead of a bot session"
+            >
+              <span className="nc-context-label">
+                {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
+                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
+                  : `Bot: ${botTarget.name} ×`}
+              </span>
+            </button>
+          )}
+          {!planSelected && inGit && workspace && !botTarget && (
+            <button
+              type="button"
+              className="nc-meta nc-worktree"
+              aria-pressed={worktree}
+              data-on={worktree ? 'true' : undefined}
+              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
+              title={worktree
+                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
+                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
+            </button>
+          )}
+          {!phone && accountSlot}
+        </div>
+      </div>
       <div
         className={`nc-box${needsSignIn || usingApiKey ? ' nc-box--auth' : ''}${fast ? ' is-fast' : ''}`}
         ref={boxRef}
@@ -2330,130 +2561,7 @@ export default function NewChat({
             )}
           </div>
         )}
-        <div className="nc-below" role="group" aria-label="Chat destination">
-          {/* The project is picked, never typed: the registered projects
-              on the machine the chat runs on, "No project" for a chat
-              that belongs to none, and the one way to add - the picker's
-              own Add project row opens the folder picker. */}
-          <div className="nc-device">
-            <button
-              type="button"
-              className="nc-meta"
-              onClick={toggleProject}
-              data-picker="project"
-              aria-haspopup="listbox"
-              aria-expanded={picker?.kind === 'project'}
-              title={unresolvedProject ? projectBlocked : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'}
-            >
-              <ProjectMark assigned={Boolean(chosenProject)} />
-              <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
-                {chosenProject ? projectName(chosenProject) : projectLabel}
-              </span>
-              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
-            </button>
-            {picker?.kind === 'project' && (
-              <ProjectPicker
-                projects={targetProjects}
-                selectedId={projectId}
-                // The list under this picker is the last one the daemon sent: a failed
-                // fetch keeps it rather than showing none, so a machine mid-reconnect no
-                // longer reads as a machine with no projects.
-                note={projectPickerNote}
-                onChoose={(id) => {
-                  setProjectId(id)
-                  pendingWorkspace.current = null
-                  setPicker(null)
-                }}
-                onClose={() => setPicker(null)}
-                opener={picker?.opener}
-                onAdd={!missingMachine && !targetOffline && connection.state === 'connected'
-                  ? () => {
-                    setPicker(null)
-                    setPicking(true)
-                  }
-                  : null
-                }
-              />
-            )}
-          </div>
-          {cloudMode ? (
-            <div className="nc-device">
-              <button
-                type="button"
-                className="nc-meta"
-                disabled={Boolean(lockedTarget)}
-                onClick={openPicker('machine')}
-                data-picker="machine"
-                aria-haspopup={lockedTarget ? undefined : 'listbox'}
-                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
-                title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
-              >
-                <ComputerMark status={machineStatus} />
-                <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
-                </span>
-                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
-              </button>
-              {!lockedTarget && picker?.kind === 'machine' && (
-                <PickerMenu
-                  label="Run on"
-                  portal
-                  place={phone ? 'above' : 'below'}
-                  searchPlaceholder="Search machines"
-                  items={machineOptions.map((m) => ({ ...m, id: m.id ?? 'here', veiled: !m.here }))}
-                  groups={null}
-                  selectedId={target ?? 'here'}
-                  onChoose={(id) => chooseTarget(id === 'here' ? null : id)}
-                  onClose={() => setPicker(null)}
-                  opener={picker?.opener}
-                  renderIcon={(m) => <ComputerMark status={m.here ? machineStatus : m.online ? 'online' : 'offline'} />}
-                  renderSubline={(m) =>
-                    m.here ? null : (
-                      <span className="nc-item-sub">{m.online ? platformLabel(m.platform) : 'Offline'}</span>
-                    )
-                  }
-                />
-              )}
-            </div>
-          ) : (
-            <div className="nc-device">
-              <span className="nc-meta nc-context-static" title="Local chats run on this computer">
-                <ComputerMark status={machineStatus} />
-                <span className="nc-context-label">This computer</span>
-              </span>
-            </div>
-          )}
-          {botTarget && !paired && (
-            <button
-              type="button"
-              className="nc-meta"
-              onClick={() => setBotTarget(null)}
-              title="Click to start a normal chat instead of a bot session"
-            >
-              <span className="nc-context-label">
-                {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
-                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
-                  : `Bot: ${botTarget.name} ×`}
-              </span>
-            </button>
-          )}
-          {savePreset}
-          {!planSelected && inGit && workspace && !botTarget && (
-            <button
-              type="button"
-              className="nc-meta nc-worktree"
-              aria-pressed={worktree}
-              data-on={worktree ? 'true' : undefined}
-              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
-              title={worktree
-                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
-                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
-            >
-              <GitBranch size={14} aria-hidden="true" />
-              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
-            </button>
-          )}
-        </div>
+        {!phone && presetsRow}
         <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
           <div className="nc-update-inner">
             {appUpdate && (

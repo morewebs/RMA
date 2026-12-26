@@ -122,7 +122,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
     .workspace-pane-view > .newchat:not(.is-phone) .nc-greeting {
       animation: route-home var(--motion-unfold) var(--motion-land);
     }
-    .workspace-pane-view > .newchat:not(.is-phone) .nc-under {
+    .workspace-pane-view > .newchat:not(.is-phone) :is(.nc-above, .nc-under) {
       animation: route-section var(--motion-unfold) var(--motion-land);
     }
 

@@ -28,6 +28,8 @@ pub(crate) struct Turn {
     context: Option<u64>,
     /// The last thing that happened was a tool, not words.
     ends_on_tool: bool,
+    /// A compaction checkpoint ran during this turn.
+    compacted: bool,
 }
 
 fn word<'a>(value: &'a Value, path: &str) -> Option<&'a str> {
@@ -46,6 +48,7 @@ impl Turn {
             thinking: 0,
             context: None,
             ends_on_tool: false,
+            compacted: false,
         }
     }
 
@@ -71,6 +74,10 @@ impl Turn {
                 if self.reports >= self.agents.len() {
                     events.extend(self.agents_done());
                 }
+            }
+            Some("checkpoint") if over => {
+                self.compacted = true;
+                self.ends_on_tool = false;
             }
             _ if step.get("tool_name").is_some() || step.get("tool_info").is_some() => {
                 events.extend(self.tool(step, over));
@@ -220,6 +227,11 @@ impl Turn {
             self.ends_on_tool = false;
             events.push(DriverEvent::AssistantText {
                 text: new.trim().to_string(),
+            });
+        } else if self.compacted && self.told.trim().is_empty() && status == "SUCCESS" {
+            self.ends_on_tool = false;
+            events.push(DriverEvent::AssistantText {
+                text: "Conversation compacted.".to_string(),
             });
         }
         events.extend(self.agents_done());
@@ -513,6 +525,25 @@ mod tests {
         assert_eq!(
             short(end),
             ["says done: it", "context 12", "SUCCESS Completed "]
+        );
+    }
+
+    #[test]
+    fn compact_checkpoint_without_reply_reports_compacted() {
+        let mut turn = Turn::new("t".into());
+        assert!(
+            turn.step(&step(
+                7,
+                "DONE",
+                "checkpoint",
+                json!({"duration_seconds": 5.9, "usage": {"input_tokens": 25985, "output_tokens": 1323}})
+            ))
+            .is_empty()
+        );
+        let end = turn.result(&json!({"status": "SUCCESS", "response": ""}));
+        assert_eq!(
+            short(end),
+            ["says Conversation compacted.", "SUCCESS Completed "]
         );
     }
 }

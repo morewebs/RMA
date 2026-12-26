@@ -132,6 +132,10 @@ impl AccountApp for Antigravity {
         "Antigravity"
     }
 
+    fn reports_usage(&self) -> bool {
+        true
+    }
+
     /// Its login is more than one file, and which of them count is its own
     /// business.
     fn custody(&self) -> Custody {

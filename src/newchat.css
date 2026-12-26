@@ -4,7 +4,7 @@
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto 1fr;
+  grid-template-rows: 1fr auto auto 1fr;
   justify-items: center;
   padding: 0 40px;
   background: var(--bg-app);
@@ -18,31 +18,9 @@
   overflow-y: auto;
 }
 
-.split-area.is-split .newchat > :is(.nc-welcome, .nc-box, .nc-under) {
+.split-area.is-split .newchat > :is(.nc-welcome, .nc-above, .nc-box, .nc-under) {
   min-width: 0;
   max-width: 100%;
-}
-
-/* The page's own top row: the saved setups on the left, and the floating shortcut
-   bar keeping its corner on the right. Taken out of the grid on purpose: the
-   greeting and the box already sit in its rows, and a third item in the first row
-   pushed the greeting into a second column, so it ended up beside the box instead
-   of above it. The empty parts of this row let clicks through; the chips take
-   theirs. */
-.nc-page-head {
-  position: absolute;
-  top: 14px;
-  left: 40px;
-  right: 40px;
-  display: flex;
-  align-items: flex-start;
-  padding-right: 96px;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.nc-page-head > * {
-  pointer-events: auto;
 }
 
 .nc-welcome {
@@ -63,9 +41,15 @@
   text-wrap: balance;
 }
 
+.nc-above {
+  grid-row: 2;
+  align-self: end;
+  width: min(620px, 100%);
+}
+
 .nc-box {
   position: relative;
-  grid-row: 2;
+  grid-row: 3;
   inline-size: min(620px, 100%);
   padding: var(--space-3) var(--space-4) var(--space-2);
 }
@@ -130,7 +114,7 @@
 
 
 .nc-under {
-  grid-row: 3;
+  grid-row: 4;
   align-self: start;
   width: min(620px, 100%);
 }
@@ -140,7 +124,7 @@
   align-items: center;
   min-width: 0;
   gap: 4px;
-  margin: 5px 8px 0;
+  margin: 0 8px 6px;
 }
 
 .nc-below .nc-device {
@@ -161,6 +145,41 @@
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
+
+/* The App account joins the destination row on the right, with the same
+   compact ghost button shape as the project and machine controls. */
+.nc-below .nc-account-slot {
+  display: flex;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+  min-height: 0;
+  margin-left: auto;
+}
+
+.nc-below .nc-app-account {
+  margin: 0;
+}
+
+.nc-below .nc-account-trigger {
+  min-width: 0;
+  min-height: 32px;
+  gap: 5px;
+  padding: 0 6px;
+  color: var(--text-2);
+}
+
+.nc-below .nc-account-name {
+  max-width: 110px;
+}
+
+.nc-below .nc-account-trigger:hover,
+.nc-below .nc-account-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+
 
 .nc-below .nc-meta:is(:hover, [aria-expanded='true']):not(.nc-context-static) {
   color: var(--text-1);
@@ -241,7 +260,7 @@
 .nc-account-trigger {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-height: 38px;
   max-width: 100%;
   padding: 4px 8px;
@@ -249,6 +268,9 @@
   border-radius: 6px;
   color: var(--text-2);
   background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
   text-align: left;
 }
 
@@ -263,20 +285,15 @@
 
 .nc-account-name {
   min-width: 0;
-  font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.25;
 }
 
-.nc-account-name > * {
+.nc-account-name > strong {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.nc-account-name > strong {
   color: var(--text-1);
-  font-size: 13px;
   font-weight: 500;
 }
 
@@ -508,20 +525,68 @@
   }
 }
 
-/* Saved setups above the composer: ghost text, no fill, no border. The
-   hover wash is the only affordance, so the row stays quiet text until it
-   is reached for; a filled pill row would read as a different control
-   family than the pickers under the composer. */
+/* Saved setups directly under the chatbox: the chips belong beside the pickers
+   they set, but stay outside the box so they do not crowd them. One line,
+   scrolling sideways when there are many; the save button is the last button
+   in the same sequence. */
+.nc-presets-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  /* Flush with the chatbox on both sides, so the first chip lines up with
+     the box edge and the row gets the full width to show the next chip. */
+  margin: 8px 0 0;
+}
+
 .nc-presets {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
-  /* The page's top row, so no bottom margin: the head owns the spacing now, and
-     the right padding keeps the last chip clear of the floating bar. */
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  padding-right: 72px;
+  padding: 0 4px 0 0;
   min-height: 30px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.nc-presets::-webkit-scrollbar {
+  display: none;
+}
+
+/* A soft fade where the row continues past the edge, never at rest or at an
+   end. It takes the hard clip off a half-seen chip. */
+.nc-presets[data-fade-left] {
+  --nc-presets-fade-left: 18px;
+}
+
+.nc-presets[data-fade-right] {
+  --nc-presets-fade-right: 30px;
+}
+
+.nc-presets:is([data-fade-left], [data-fade-right]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nc-presets-fade-left, 0px),
+    #000 calc(100% - var(--nc-presets-fade-right, 0px)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nc-presets-fade-left, 0px),
+    #000 calc(100% - var(--nc-presets-fade-right, 0px)),
+    transparent 100%
+  );
+}
+
+.nc-presets > * {
+  flex: none;
 }
 
 /* A preset is a chip: mark, name, and the two controls it owns. The border and
@@ -530,9 +595,9 @@
 .nc-preset-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   height: 30px;
-  padding: 0 5px 0 0;
+  padding: 0 3px 0 0;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgb(var(--ink-rgb) / 2.8%);
@@ -553,7 +618,7 @@
   gap: 7px;
   max-width: 220px;
   height: 100%;
-  padding: 0 2px 0 11px;
+  padding: 0 2px 0 10px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -574,10 +639,12 @@
   color: var(--text-1);
 }
 
-/* The default setup is the one new chats open on, so its star says so at rest
-   rather than waiting to be hovered for. */
-.nc-preset.on + .nc-preset-star {
-  opacity: 1;
+/* The default setup is the one new chats open on. A small non-interactive
+   mark says so at rest; its meaning is in the tooltip and the setup menu. */
+.nc-preset-default {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   color: var(--text-2);
 }
 
@@ -591,21 +658,22 @@
   cursor: default;
 }
 
-/* Saving is the one chip that is not a saved thing yet: it is the row's growing
-   end, so it wears a dashed edge instead of the solid one. */
+/* Saving is the one action at the end of the row, not a saved thing: it wears a
+   real button edge and a light accent wash so it reads apart from the chips. */
 .nc-preset-save {
   height: 30px;
-  gap: 6px;
-  padding: 0 12px;
-  border: 1px dashed var(--line);
+  gap: 5px;
+  padding: 0 11px 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
   border-radius: 999px;
-  color: var(--text-3);
-  font-style: normal;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-1);
+  font-weight: 600;
 }
 
 .nc-preset-save:hover {
-  border-color: rgb(var(--ink-rgb) / 16%);
-  background: rgb(var(--ink-rgb) / 4%);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--text-1);
 }
 
@@ -618,24 +686,21 @@
   cursor: text;
 }
 
-/* Delete and default controls: hidden until the chip is reached for, by
-   pointer or by keyboard, so the row never shows a row of crosses. Their
-   footprint is held either way, so the chip does not change width on hover. */
-.nc-preset-hover {
+/* One action menu per chip: hidden at rest so the row is just setups, and
+   its footprint is held so the chip does not change width on hover. */
+.nc-preset-menu {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 19px;
-  height: 19px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: none;
   color: var(--text-3);
-  font: inherit;
-  font-size: 11px;
   cursor: pointer;
   opacity: 0;
   transition:
@@ -644,20 +709,22 @@
     background 120ms ease;
 }
 
-.nc-preset-wrap:hover .nc-preset-hover,
-.nc-preset-wrap:focus-within .nc-preset-hover,
-.nc-preset-hover:focus-visible {
+.nc-preset-wrap:hover .nc-preset-menu,
+.nc-preset-wrap:focus-within .nc-preset-menu,
+.nc-preset-menu[aria-expanded='true'],
+.nc-preset-menu:focus-visible {
   opacity: 1;
 }
 
-.nc-preset-hover:hover {
+.nc-preset-menu:hover,
+.nc-preset-menu[aria-expanded='true'] {
   background: rgb(var(--ink-rgb) / 9%);
   color: var(--text-1);
 }
 
-/* The armed delete asks once: the word is the second, deliberate press. */
-.nc-preset-x.armed {
-  color: var(--accent);
+.nc-preset-menu:focus-visible {
+  outline: 1px solid rgb(var(--ink-rgb) / 22%);
+  outline-offset: 1px;
 }
 
 .nc-preset-note {
@@ -781,6 +848,14 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   align-self: center;
   width: 100%;
   max-width: 620px;
+}
+
+.is-phone .nc-above {
+  order: 2;
+  flex: none;
+  align-self: center;
+  width: 100%;
+  max-width: 620px;
   padding-bottom: 6px;
 }
 
@@ -792,10 +867,6 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone .nc-below::-webkit-scrollbar {
-  display: none;
-}
-
-.is-phone:not([data-options-open]) .nc-below > :is(.nc-preset-save, .nc-preset-input) {
   display: none;
 }
 
@@ -819,7 +890,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone .nc-box {
-  order: 2;
+  order: 3;
   flex: none;
   align-self: center;
   width: 100%;
@@ -1042,28 +1113,19 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 .nc-mobile-presets {
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
-.nc-mobile-presets::-webkit-scrollbar {
-  display: none;
+.is-phone .nc-presets-bar {
+  margin: 0;
 }
 
 .is-phone .nc-presets {
-  flex-wrap: nowrap;
-  width: max-content;
-  padding-right: 0;
+  width: auto;
 }
 
 .is-phone .nc-preset-save {
-  border: 0;
-  padding: 0 8px;
-  color: var(--text-2);
-}
-
-.is-phone .nc-preset-save:hover {
-  background: var(--bg-hover);
+  padding: 0 10px;
 }
 
 .is-phone .nc-preset,
@@ -1071,7 +1133,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   min-height: 44px;
 }
 
-.is-phone .nc-preset-hover {
+.is-phone .nc-preset-menu {
   width: 44px;
   height: 44px;
   opacity: 1;
@@ -1138,26 +1200,13 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 @container workspace-pane (max-width: 560px) {
   .split-area.is-split .newchat:not(.is-phone) {
-    grid-template-rows: minmax(100px, 1fr) auto minmax(min-content, 1fr);
+    grid-template-rows: minmax(100px, 1fr) auto auto auto;
     padding: 0 12px 12px;
   }
 
-  .split-area.is-split .nc-page-head {
-    left: 12px;
-    right: 12px;
-    padding-right: 0;
-  }
-
   .split-area.is-split .nc-presets {
-    flex-wrap: nowrap;
     max-width: 100%;
-    overflow-x: auto;
-    padding-right: 0;
     scrollbar-width: thin;
-  }
-
-  .split-area.is-split .nc-presets > * {
-    flex: none;
   }
 
   .split-area.is-split .nc-greeting {
@@ -1190,14 +1239,15 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 /* Empty panes share the same bottom composer line as active conversations. */
-.split-area.is-split .newchat:not(.is-phone) { grid-template-rows: minmax(0, 1fr) auto auto; padding: 0 14px 14px; }
+.split-area.is-split .newchat:not(.is-phone) { grid-template-rows: minmax(0, 1fr) auto auto auto; padding: 0 14px 14px; }
 .split-area.is-split .nc-welcome { min-width: 0; align-self: center; }
 .split-area.is-split .nc-greeting { margin: 0 0 16px; font-size: 20px; }
-.split-area.is-split .nc-under { grid-row: 2; align-self: end; margin: 0; padding: 0 0 8px; }
-.split-area.is-split .nc-below { margin: 0; }
+.split-area.is-split .nc-above { grid-row: 2; align-self: end; margin: 0; }
 .split-area.is-split .nc-box { grid-row: 3; padding: 12px 10px 8px; border-radius: 18px; }
+.split-area.is-split .nc-under { grid-row: 4; align-self: start; margin: 0; padding: 0 0 8px; }
+.split-area.is-split .nc-presets-bar { margin-inline: 0; }
+.split-area.is-split .nc-below { margin: 0; }
 
-.nc-preset.nc-preset-save { border: 0; background: transparent; color: var(--text-2); }
 @media (max-width: 480px) {
   .nc-below, .nc-box .nc-foot, .cv-box .cv-foot { flex-wrap: wrap; gap: 4px; }
   .nc-box .nc-pickers, .cv-box .nc-pickers { flex-wrap: wrap; min-width: 0; }

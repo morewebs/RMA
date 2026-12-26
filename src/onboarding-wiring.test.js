@@ -53,24 +53,28 @@ test('the ready screen speaks from the rules, and the old screens still work', (
   // answered: an unanswered poll used to read as "no agent is installed".
   assert.match(view, /<p className="ob-sub">\{readyLine\(installed, \{ known: capabilities != null \}\)\}<\/p>/)
   assert.match(view, /harnessState\(h\)/)
-  // An agent installed but not signed in does not wear the ready green.
-  assert.match(view, /ob-harness--quiet/)
-  // The welcome, the quiet beat and the manual form are untouched.
-  assert.match(view, /One window for all your coding agents/)
+  // An agent installed but not signed in does not wear the ready green: only
+  // Apps whose state is Ready reach the sphere's ready rings.
+  assert.match(view, /harnessState\(h\) === 'Ready'/)
+  assert.match(view, /<OnboardingOrb step=\{step\} installed=\{readyIds\}/)
+  assert.match(view, /A home for your coding Apps\./)
   assert.match(view, /Getting RMA ready/)
   assert.match(view, /Connect by address/)
   assert.match(view, /onClick=\{onDismiss\}/)
 })
 
-test('the quiet row style exists for the states that are not ready', () => {
+test('the sphere wears its ready rings only on the ready screen', () => {
+  const orb = source('OnboardingOrb.jsx')
   const css = source('onboarding.css')
-  assert.match(css, /\.ob-harness--quiet \{/)
-  assert.match(css, /\.ob-harness--quiet \.ob-harness-state \{/)
+  assert.match(orb, /data-ready=\{step === 'ready' && installed\.includes\(id\)/)
+  assert.match(css, /\.ob-orb\[data-step='ready'\]/)
 })
 
-test('the welcome action is outlined so it reads as a button', () => {
+test('the welcome action opens RMA as soon as the connection is ready', () => {
   const view = source('Onboarding.jsx')
-  assert.match(view, /className="ob-cta ob-cta--outline"/)
+  assert.match(view, /className="ob-cta ob-cta--outline" onClick=\{begin\}>\s*Open RMA/)
+  assert.match(view, /if \(offer\.offer\) setStep\('agents'\)\s*else onDone\(\)/)
+  assert.match(view, /if \(!manual && !offer\.offer\) \{\s*onDone\(\)/)
   const css = source('onboarding.css')
   assert.match(css, /\.ob-cta--outline \{[^}]*border: 1px solid/)
 })
@@ -99,8 +103,8 @@ test('the ready screen can step back to the page before it', () => {
 test('the keyed stage and centered progress keep a usable motion-off path', () => {
   const [view, css] = ['Onboarding.jsx', 'onboarding.css'].map((file) => source(file))
   assert.match(view, /className="ob-stage" data-step=\{step\} key=\{step\}/)
-  assert.match(view, /role="progressbar" aria-label="Setup progress"/)
-  assert.match(view, /aria-valuemax=\{steps.length\} aria-valuenow=\{dotOn \+ 1\}/)
+  assert.match(view, /role="progressbar"\s+aria-label="Setup progress"/)
+  assert.match(view, /aria-valuemax=\{steps.length\}\s+aria-valuenow=\{dotOn \+ 1\}/)
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.ob-progress > span \{\s*transition: background-color/)
 })
 

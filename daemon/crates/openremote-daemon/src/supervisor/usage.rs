@@ -146,6 +146,41 @@ fn parse(app: &str, body: &Value) -> Limits {
                 end,
             );
         }
+        "agy" => {
+            let Some(groups) = body["command"]["data"]["groups"].as_array() else {
+                return result;
+            };
+            let multi = groups.len() > 1;
+            for group in groups {
+                let group_name = group["name"].as_str().unwrap_or("").trim();
+                let Some(buckets) = group["buckets"].as_array() else {
+                    continue;
+                };
+                for bucket in buckets {
+                    let Some(frac) = bucket["remaining_fraction"]
+                        .as_f64()
+                        .filter(|n| n.is_finite() && (0.0..=1.0).contains(n))
+                    else {
+                        continue;
+                    };
+                    let base = match bucket["window"].as_str() {
+                        Some("5h") => "5-hour limit",
+                        Some("weekly") => "Weekly",
+                        _ => bucket["name"].as_str().unwrap_or("Limit"),
+                    };
+                    let label = if multi && !group_name.is_empty() {
+                        format!("{group_name} {base}")
+                    } else {
+                        base.to_string()
+                    };
+                    result.windows.push(Window {
+                        label,
+                        left: (frac * 100.0).clamp(0.0, 100.0).round() as u8,
+                        reset: reset_time(&bucket["reset_time"]),
+                    });
+                }
+            }
+        }
         _ => {}
     }
     result
@@ -397,9 +432,11 @@ impl Supervisor {
             return Limits::default();
         };
         let claude = account.app == "claude";
+        let agy = account.app == "agy";
         // Of Claude Code only the existing sign-in's login is read, never an
-        // added account's.
-        let login = if claude && account.id.is_some() {
+        // added account's. Antigravity is asked via its own CLI, never by
+        // reading its token files here.
+        let login = if agy || (claude && account.id.is_some()) {
             None
         } else {
             login(account.app, home).await
@@ -441,6 +478,11 @@ impl Supervisor {
             // That starts a program, so not every minute.
             rest = Duration::from_secs(180);
         }
+        if agy && matches!(heard, Heard::Nothing) {
+            heard = self.ask_agy(account).await;
+            // That starts a program, so not every minute.
+            rest = Duration::from_secs(180);
+        }
         let (limits, delay) = settle(heard, last);
         lock_recovering(&self.last_limits).insert(
             key,
@@ -476,6 +518,32 @@ impl Supervisor {
         }
     }
 
+    async fn ask_agy(&self, account: &Account) -> Heard {
+        let launch = match &account.id {
+            Some(id) => match self.account_launch("agy", Some(id), None) {
+                Ok(Some(launch)) => Some(launch),
+                // Without it the existing sign-in would answer.
+                _ => return Heard::Nothing,
+            },
+            None => None,
+        };
+        let backend = self.backend("agy");
+        let Some(resolution) = backend.as_ref().and_then(backend_resolution) else {
+            return Heard::Nothing;
+        };
+        match openremote_agy::driver::usage(resolution, launch.as_ref()).await {
+            Some(said) => {
+                let limits = parse("agy", &said);
+                if limits.windows.is_empty() {
+                    Heard::Nothing
+                } else {
+                    Heard::Limits(limits)
+                }
+            }
+            None => Heard::Nothing,
+        }
+    }
+
     async fn read_usage(&self, refresh: bool) -> Vec<Usage> {
         let installed = self.harnesses();
         let mut accounts = Vec::new();
@@ -483,6 +551,10 @@ impl Supervisor {
             ("codex", home("CODEX_HOME", ".codex")),
             ("claude", openremote_claude::conversations::config_dir()),
             ("grok", home("GROK_HOME", ".grok")),
+            (
+                "agy",
+                openremote_harness::paths::home_dir().map(|dir| dir.join(".gemini")),
+            ),
         ] {
             let Some(provider) = installed
                 .iter()
@@ -696,6 +768,49 @@ mod tests {
         );
         assert_eq!(billing.windows[0].left, 88);
         assert_eq!(billing.windows[0].reset, Some(2000000000000));
+    }
+
+    #[test]
+    fn agy_parses_five_hour_and_weekly_buckets_and_skips_missing_fraction() {
+        let single = json!({
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [{
+                        "name": "Gemini Models",
+                        "buckets": [
+                            {"window": "weekly", "remaining_fraction": 0.9834, "reset_time": "2033-05-18T03:33:20Z"},
+                            {"window": "5h", "remaining_fraction": 0.9536, "reset_time": "2033-05-11T08:00:00Z"},
+                            {"window": "daily", "name": "Daily Limit"}
+                        ]
+                    }]
+                }
+            }
+        });
+        let data = parse("agy", &single);
+        assert_eq!(data.windows.len(), 2);
+        assert_eq!(data.windows[0].label, "Weekly");
+        assert_eq!(data.windows[0].left, 98);
+        assert_eq!(data.windows[0].reset, Some(2000000000000));
+        assert_eq!(data.windows[1].label, "5-hour limit");
+        assert_eq!(data.windows[1].left, 95);
+
+        let multi = json!({
+            "command": {
+                "data": {
+                    "groups": [
+                        {"name": "Gemini Models", "buckets": [{"window": "5h", "remaining_fraction": 0.8}]},
+                        {"name": "Other Models", "buckets": [{"window": "weekly", "remaining_fraction": 0.5}]}
+                    ]
+                }
+            }
+        });
+        let data = parse("agy", &multi);
+        assert_eq!(data.windows[0].label, "Gemini Models 5-hour limit");
+        assert_eq!(data.windows[0].left, 80);
+        assert_eq!(data.windows[1].label, "Other Models Weekly");
+        assert_eq!(data.windows[1].left, 50);
     }
 
     #[tokio::test]

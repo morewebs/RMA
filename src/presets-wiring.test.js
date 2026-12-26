@@ -15,29 +15,56 @@ const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'ut
 const newchat = source('NewChat.jsx')
 const css = source('newchat.css')
 
-test('the chips row sits at the top of the page, as real buttons', () => {
-  // It moved out of the composer box: the row is its own value now, rendered in the
-  // page's first grid row beside the floating bar, because in the box it crowded
-  // the pickers under it.
-  const head = newchat.indexOf('className="nc-page-head"')
+test('the chips row sits under the chatbox, and the destination row sits above it, as real buttons', () => {
+  // The chips live under the box, not inside it: the row stays outside the
+  // composer so it cannot crowd the pickers. Project and machine sit above
+  // the box, where the setup's destination belongs.
   const box = newchat.indexOf('className={`nc-box')
   const textarea = newchat.indexOf('placeholder="Describe the task"')
+  const above = newchat.indexOf('<div className="nc-above">')
+  const below = newchat.indexOf('className="nc-below"')
+  const under = newchat.indexOf('<div className="nc-under">')
+  const underBlock = newchat.slice(under, newchat.indexOf('className="nc-update-slot"'))
+  const presets = underBlock.indexOf('{!phone && presetsRow}')
   assert.ok(newchat.includes('const presetsRow = ('), 'the row is its own value')
-  assert.ok(head > 0 && box > head, 'the head renders before the box')
-  assert.ok(textarea > box, 'and the box still holds the textarea')
-  const headBlock = newchat.slice(head, box)
-  assert.match(headBlock, /\{presetsRow\}/, 'the head renders it')
-  assert.doesNotMatch(headBlock, /className="nc-presets"/, 'and the box does not')
-  assert.match(css, /\.nc-page-head \{[^}]*position: absolute/, 'the head is out of the grid, so it cannot displace the greeting')
-  assert.match(css, /\.nc-page-head \{[^}]*pointer-events: none/, 'and its empty parts let a click through')
-  assert.match(css, /\.nc-page-head > \* \{[^}]*pointer-events: auto/, 'while the chips still take theirs')
-  assert.match(newchat, /role="group" aria-label="Saved setups"/)
+  assert.ok(box > 0 && textarea > box, 'the box still holds the textarea')
+  assert.ok(above > 0 && below > above && box > below, 'the destination row sits above the box')
+  assert.ok(under > box, 'the under row renders after the box')
+  assert.ok(presets > 0, 'the chips render in the row under the box')
+  assert.doesNotMatch(underBlock, /className="nc-below"/, 'the destination row is not under the box')
+  assert.doesNotMatch(newchat.slice(box, under), /className="nc-presets"/, 'the box does not hold the chips')
+  assert.match(css, /\.nc-above \{[^}]*grid-row: 2/, 'the destination row gets the row above the box')
+  assert.match(css, /\.nc-box \{[^}]*grid-row: 3/, 'the box follows it')
+  assert.match(css, /\.nc-under \{[^}]*grid-row: 4/, 'with the chips row beneath')
+  assert.match(css, /\.nc-presets-bar \{[^}]*display: flex/, 'the bar holds the chips and Save chip')
+  assert.match(css, /\.nc-presets \{[^}]*flex-wrap: nowrap/, 'the chips stay on one line')
+  assert.match(css, /\.nc-presets \{[^}]*overflow-x: auto/, 'and scroll sideways instead of wrapping')
+  const bar = newchat.slice(newchat.indexOf('const presetsRow = ('), newchat.indexOf('const permissionPicker'))
+  const row = bar.slice(bar.indexOf('className="nc-presets"'))
+  const saveAt = row.indexOf('{savePreset}')
+  const closeAt = row.indexOf('</div>')
+  assert.ok(saveAt > 0 && saveAt < closeAt, 'Save setup is the last button inside the scrolling row')
+  assert.doesNotMatch(css, /\.nc-presets-bar > :is\(\.nc-preset-save/, 'Save setup is not pinned outside the row')
+  assert.doesNotMatch(newchat, /nc-page-head/, 'the top page row is gone')
+  assert.match(newchat, /className="nc-presets-bar" role="group" aria-label="Saved setups"/)
   assert.match(newchat, /<button[\s\S]{0,120}className={`nc-preset/)
+  // A mouse wheel only has a vertical delta; over the one-line row it moves the
+  // chips sideways instead of scrolling the page.
+  assert.match(newchat, /list\.addEventListener\('wheel', onWheel, \{ passive: false \}\)/)
+  assert.match(newchat, /requestAnimationFrame\(tick\)/, 'the wheel scroll is eased with animation frames')
+  assert.match(newchat, /prefers-reduced-motion: reduce[\s\S]{0,120}data-reduce-motion/, 'and reduced motion skips it')
+  assert.match(newchat, /event\.preventDefault\(\)/)
 })
 
-test('the Save chip names the setup and is renamed in place, one step', () => {
-  assert.match(newchat, />\s*Save setup\s*</)
-  assert.match(newchat, /aria-label="Chat destination"[\s\S]*\{savePreset\}/)
+test('the Save button names the setup and is renamed in place, one step', () => {
+  assert.match(newchat, />\s*Save this setup\s*</)
+  assert.match(css, /\.nc-preset-save \{[^}]*border: 1px solid color-mix\(in srgb, var\(--accent\)/, 'Save setup is a real button, not plain text')
+  assert.match(newchat, /className="nc-presets-bar"[\s\S]*\{savePreset\}[\s\S]*?\)\n\n  const permissionPicker/)
+  const destinationBlock = newchat.slice(
+    newchat.indexOf('role="group" aria-label="Chat destination"'),
+    newchat.indexOf('className={`nc-box'),
+  )
+  assert.doesNotMatch(destinationBlock, /\{savePreset\}/, 'Save setup is not in the destination row')
   assert.match(newchat, /setPresetEditing\(\{ id: 'new', draft: suggestedForNow\(\) \}\)/)
   assert.match(newchat, /aria-label="Name this setup"/)
   // Enter keeps the name, Escape drops it, and the blur Enter causes cannot
@@ -62,11 +89,15 @@ test('one preset is the default, and New chat opens on it', () => {
   assert.match(newchat, /aria-pressed=\{preset\.default === true\}/)
 })
 
-test('deleting is a hover control that asks once, through row-confirm', () => {
-  assert.match(newchat, /import \{ armRow, clearRow, rowIsArmed \} from '\.\/row-confirm\.js'/)
-  assert.match(newchat, /rowIsArmed\(armedPreset, preset\.id\)/)
-  assert.match(newchat, /armed \? deletePreset\(preset\.id\) : setArmedPreset\(\(curr\) => armRow\(curr, preset\.id\)\)/)
-  assert.match(newchat, /\{armed \? 'Delete\?' : <TrashSimple\b/)
+test('each preset opens a named action menu for default, rename and delete', () => {
+  assert.match(newchat, /import ContextMenu from '\.\/ContextMenu\.jsx'/)
+  assert.match(newchat, /className="nc-preset-menu"/)
+  assert.match(newchat, /aria-haspopup="menu"/)
+  assert.match(newchat, /label: preset\.default \? 'Stop using as default for new chats' : 'Make default for new chats'/)
+  assert.match(newchat, /label: 'Rename setup'/)
+  assert.match(newchat, /label: 'Delete setup'/)
+  assert.match(newchat, /danger: true,\s*onSelect: \(\) => deletePreset\(preset\.id\)/)
+  assert.doesNotMatch(newchat, /nc-preset-star|nc-preset-x|Press again to delete this setup/)
 })
 
 test('a preset that cannot be honoured applies what it can, and says nothing about it', () => {

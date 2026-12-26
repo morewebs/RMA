@@ -379,11 +379,7 @@ const AGY: &[Builtin] = &[
         .aka(&["plugins"])
         .hint("[list|install|uninstall]")
         .or_native(),
-    refuse(
-        "compact",
-        "Summarize the history",
-        "is not run by Antigravity's print mode, which OpenRemote drives",
-    ),
+    native("compact", "Summarize the conversation to free context").hint("[instructions]"),
     console("clear", "new", "Start a new chat"),
     refuse("rewind", "Rewind to an earlier message", "has no turn history in Antigravity's print mode"),
     refuse("btw", "Side question", "has no turn in flight to join in Antigravity's print mode"),

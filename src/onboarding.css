@@ -1,36 +1,122 @@
+/* A single centered composition. The sphere holds its place as setup changes
+   below it, including when the address form needs more room. */
+
 .ob {
-  display: grid;
+  --ob-canvas: #171614;
+  --ob-light: 221 179 119;
+  --ob-copy: #f6f0e7;
+  --ob-muted: #c2b9ab;
+  --ob-tile-bg: linear-gradient(155deg, #3b3731, #22201e 55%, #1c1b19);
+  --ob-tile-edge: rgb(255 233 195 / 0.23);
+  --ob-tile-highlight: rgb(255 243 220 / 0.20);
+  --ob-tile-shadow: rgb(0 0 0 / 0.4);
+  --ob-core-ink: #312517;
+  --ob-panel: rgb(var(--ink-rgb) / 0.045);
+  --ob-panel-strong: rgb(var(--ink-rgb) / 0.08);
+  --ob-line: rgb(var(--ink-rgb) / 0.12);
+  --ob-field: rgb(var(--ink-rgb) / 0.045);
+  position: relative;
+  isolation: isolate;
+  display: flex;
   flex: 1;
-  place-items: center;
-  padding: var(--space-3);
-  background: radial-gradient(ellipse at 50% 0, var(--surface-rail), var(--surface-canvas) 68%);
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  background-color: var(--ob-canvas);
+  color: var(--text-primary);
 }
 
-.ob-panel {
-  width: 100%;
-  max-width: 480px;
-  padding: 40px 44px 32px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.03);
+:root[data-theme='light'] .ob {
+  --ob-canvas: #f6f3ed;
+  --ob-light: 156 107 51;
+  --ob-copy: #26201a;
+  --ob-muted: #62574a;
+  --ob-tile-bg: linear-gradient(155deg, #fffdf8, #f5eee3 65%, #eae0d1);
+  --ob-tile-edge: rgb(110 74 38 / 0.22);
+  --ob-tile-highlight: rgb(255 255 255 / 0.9);
+  --ob-tile-shadow: rgb(83 58 30 / 0.19);
+  --ob-panel: rgb(var(--ink-rgb) / 0.04);
+  --ob-panel-strong: rgb(var(--ink-rgb) / 0.07);
+  --ob-line: rgb(var(--ink-rgb) / 0.13);
+  --ob-field: rgb(255 255 255 / 0.78);
+}
+
+.ob::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: radial-gradient(ellipse min(45rem, 90%) 68% at 50% 24%, rgb(var(--ob-light) / 0.10), transparent 75%);
+  pointer-events: none;
+}
+
+.ob-shell {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 1;
+  inline-size: 100%;
+  min-block-size: 100%;
+  padding: clamp(8px, calc(28dvh - 138px), 118px) clamp(18px, 4vw, 48px) 24px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
+  justify-items: center;
+  row-gap: clamp(8px, 2dvh, 20px);
+}
+
+.ob[data-manual] .ob-shell {
+  padding-block-start: clamp(8px, calc(14dvh - 52px), 75px);
+}
+
+.ob-copy {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  inline-size: min(100%, 740px);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.ob-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
 }
 
 .ob-title {
-  margin-block: 0 var(--space-1);
-  color: var(--text-primary);
-  font-size: 1.375rem;
-  font-weight: 650;
-  line-height: 1.25;
+  margin: 0;
+  color: var(--ob-copy);
+  font-size: clamp(2rem, 5.5vw, 3.5rem);
+  font-weight: 580;
+  line-height: 1.06;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+
+.ob-stage:not([data-step='welcome']) .ob-title {
+  font-size: clamp(1.9rem, 3.1vw, 2.9rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
 }
 
 .ob-sub {
-  margin-block: 0 var(--space-2);
-  color: var(--text-secondary);
-  line-height: 1.55;
-  font-size: var(--type-ui);
+  margin: 0;
+  max-inline-size: 55ch;
+  color: var(--ob-muted);
+  font-size: clamp(14px, 1.2vw, 16px);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.ob-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 12px;
+  margin-block-start: 10px;
 }
 
 .ob-cta {
@@ -38,151 +124,99 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 9px;
+  min-block-size: 44px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: default;
+  font-size: 13.5px;
+  font-weight: 560;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback) ease,
+    color var(--motion-feedback) ease,
+    border-color var(--motion-feedback) ease,
+    box-shadow var(--motion-feedback) ease;
 }
 
 .ob-cta:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-cta:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ob-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ob-cta > svg {
+  flex: none;
 }
 
 .ob-cta--primary {
-  align-self: stretch;
-  inline-size: 100%;
-  background: var(--text-1);
-  color: #10131a;
+  border-color: transparent;
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  box-shadow:
+    0 14px 34px -18px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
 }
 
 .ob-cta--primary:hover {
-  background: #fff;
-  color: #000;
+  background: var(--text-strong);
+  color: var(--surface-canvas);
+  box-shadow:
+    0 18px 40px -18px rgb(0 0 0 / 0.75),
+    inset 0 1px 0 rgb(255 255 255 / 0.4);
+  filter: brightness(1.04);
 }
 
-/* The welcome's one action is the same quiet CTA shape as every other,
-   but an outline makes it read as the button it is instead of a line of
-   text sitting in the panel. */
 .ob-cta--outline {
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-block-size: 48px;
+  padding-inline: 22px 18px;
+  gap: 14px;
+  border: 1px solid #d9bd96;
+  border-radius: 10px;
+  background: linear-gradient(#fff3df, #ead7ba);
+  color: #2a2118;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow:
+    0 8px 24px -10px var(--ob-tile-shadow),
+    inset 0 1px 0 rgb(255 255 255 / 0.75);
 }
 
 .ob-cta--outline:hover {
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: #e6cca9;
+  background: linear-gradient(#fff8ed, #f0ddc1);
+  color: #2a2118;
 }
 
-.ob-code {
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--text-1);
-  font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
-  font-size: 12.5px;
+:root[data-theme='light'] .ob-cta--outline {
+  border-color: #4b3a28;
+  background: linear-gradient(#403226, #2a2118);
+  color: #fff4e4;
+  box-shadow: 0 8px 24px -10px var(--ob-tile-shadow), inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 
-.ob-actions {
-  display: flex;
-  gap: 8px;
+:root[data-theme='light'] .ob-cta--outline:hover {
+  background: linear-gradient(#534031, #36281e);
+  color: #fff4e4;
 }
 
-.ob-harnesses {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 4px 0 8px;
-}
-
-.ob-harness {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: default;
-  text-align: left;
-}
-
-.ob-harness:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
-}
-
-.ob-harness.installed,
-.ob-harness.signed {
-  color: var(--text-1);
-}
-
-.ob-harness-mark {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  color: var(--text-2);
-}
-
-.ob-harness-state {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.ob-harness.installed .ob-harness-state,
-.ob-harness.signed .ob-harness-state {
-  color: var(--green);
-}
-
-/* Installed, but not able to start a task yet (not signed in) or standing on
-   an API key: the name stays readable and the state stays a quiet fact,
-   never the green that means ready. */
-.ob-harness--quiet {
-  color: var(--text-1);
-}
-
-.ob-harness--quiet .ob-harness-state {
-  color: var(--text-3);
-}
-
-/* The wizard's footer keeps the dots alone, centered in the panel rather
-   than in whatever space the Back control leaves. */
 .ob-footer {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  margin-top: 18px;
-}
-
-.ob-back {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  margin: -20px 0 -6px -8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: default;
-}
-
-.ob-back:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+  padding-block-start: 24px;
 }
 
 .ob-progress {
@@ -190,28 +224,46 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
 }
 
 .ob-progress > span {
   display: block;
-  inline-size: 10px;
-  block-size: 5px;
-  border-radius: var(--radius-compact);
-  background: var(--surface-control);
+  inline-size: clamp(18px, 3.2vw, 34px);
+  block-size: 3px;
+  border-radius: 99px;
+  background: rgb(var(--ink-rgb) / 0.12);
 }
 
 .ob-progress > [data-reached] {
-  background: var(--text-muted);
+  background: var(--text-primary);
 }
 
-.ob-stage[data-step='welcome'] {
-  text-align: center;
+.ob-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 30px;
+  margin: 0 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .ob-progress > span {
-    transition: background-color var(--motion-view) var(--motion-out);
-  }
+.ob-back:hover {
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-back:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* The setup beat's way to the connect form. The slot is laid out from the
@@ -231,7 +283,6 @@
 }
 
 .ob-link {
-  margin-inline-start: -8px;
   padding: 6px 8px;
   border: 0;
   border-radius: 8px;
@@ -239,16 +290,349 @@
   color: var(--text-2);
   font-size: 12.5px;
   font-weight: 500;
+  cursor: pointer;
+}
+
+.ob-link:hover:not(:disabled) {
+  background: var(--ob-panel);
+  color: var(--text-primary);
+}
+
+.ob-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ob-link:disabled {
   cursor: default;
 }
 
-.ob-link:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
+/* The manual connect form. */
+.ob-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  inline-size: min(100%, 440px);
+  margin-block-start: 4px;
+  text-align: start;
+}
+
+.ob-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ob-field-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.ob-input {
+  inline-size: 100%;
+  block-size: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ob-line);
+  border-radius: 11px;
+  background: var(--ob-field);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  outline: none;
+  transition:
+    border-color var(--motion-feedback) ease,
+    background-color var(--motion-feedback) ease,
+    box-shadow var(--motion-feedback) ease;
+}
+
+.ob-input::placeholder {
+  color: var(--text-3);
+  opacity: 0.8;
+}
+
+.ob-input:focus {
+  border-color: var(--focus-edge);
+  background: var(--ob-panel-strong);
+  box-shadow: 0 0 0 3px rgb(var(--ink-rgb) / 0.06);
+}
+
+.ob-form-error {
+  min-block-size: 18px;
+  color: var(--red);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ob-form-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ob-form-actions .ob-cta {
+  inline-size: 100%;
+}
+
+.ob-visual {
+  display: grid;
+  justify-items: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.ob-orb {
+  position: relative;
+  display: block;
+  inline-size: min(100%, clamp(144px, 46dvh, 430px));
+  aspect-ratio: 1;
+  max-inline-size: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ob[data-manual] .ob-orb {
+  inline-size: min(100%, clamp(88px, 24dvh, 216px));
+}
+
+.ob-orb[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.ob-orb[data-reduced] {
+  cursor: default;
+  touch-action: auto;
+}
+
+.ob-orb-floor {
+  position: absolute;
+  inset: auto 18% 3%;
+  block-size: 11%;
+  background: radial-gradient(ellipse, rgb(var(--ob-light) / 0.15), transparent 69%);
+  pointer-events: none;
+}
+
+.ob-orb-aura {
+  position: absolute;
+  inset: 3%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--ob-light) / 0.16), transparent 66%);
+  pointer-events: none;
+}
+
+.ob-orb-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  inline-size: 84%;
+  aspect-ratio: 1;
+  border: 1px solid rgb(var(--ob-light) / 0.33);
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(var(--tilt)) scaleY(var(--flat));
+}
+
+.ob-orb-ring--a {
+  --tilt: -21deg;
+  --flat: 0.43;
+}
+
+.ob-orb-ring--b {
+  --tilt: 54deg;
+  --flat: 0.50;
+  inline-size: 77%;
+  border-color: rgb(var(--ob-light) / 0.21);
+}
+
+.ob-orb-ring--c {
+  --tilt: 0deg;
+  --flat: 1;
+  inline-size: 74%;
+  border-color: rgb(var(--ob-light) / 0.13);
+}
+
+.ob-orb-field {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.ob-orb-particle {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: rgb(var(--ob-light) / 0.85);
+  transform: translate(-50%, -50%);
+}
+
+.ob-orb-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 500;
+  display: grid;
+  place-items: center;
+  inline-size: clamp(34px, 16%, 68px);
+  aspect-ratio: 1;
+  border: 1px solid #f0d8b1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 22%, #fff7e5, #e5c79b 57%, #b88f5b);
+  box-shadow:
+    0 0 0 3px rgb(255 247 231 / 0.24) inset,
+    0 2px 0 #94734c,
+    0 0 28px rgb(var(--ob-light) / 0.30);
+  color: var(--ob-core-ink);
+  font-family: var(--font-mono);
+  font-size: clamp(8px, 1.5dvh, 13px);
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  padding-inline-start: 0.13em;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.ob-orb-core::after {
+  content: '';
+  position: absolute;
+  inset: 9%;
+  border: 1px solid rgb(92 57 23 / 0.23);
+  border-radius: 50%;
+}
+
+.ob-orb-tiles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ob-orb-tile {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: var(--ob-tile-size, 68px);
+  block-size: var(--ob-tile-size, 68px);
+  margin-inline-start: calc(var(--ob-tile-size, 68px) / -2);
+  margin-block-start: calc(var(--ob-tile-size, 68px) / -2);
+  border: 1px solid var(--ob-tile-edge);
+  border-radius: 24%;
+  background: var(--ob-tile-bg);
+  box-shadow:
+    0 12px 24px -9px var(--ob-tile-shadow),
+    inset 0 1px 0 var(--ob-tile-highlight);
+  transform-origin: center center;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+
+.ob-orb-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(100% 100% at 70% 100%, rgb(var(--halo) / calc(var(--depth) * 0.18)), transparent 84%);
+  pointer-events: none;
+}
+
+.ob-orb-tile .brand-mark-box {
+  position: relative;
+  z-index: 1;
+}
+
+.ob-orb[data-step='ready'] .ob-orb-tile[data-ready] {
+  border-color: var(--green);
+  box-shadow:
+    0 0 16px rgb(101 207 156 / 0.24),
+    0 12px 24px -9px var(--ob-tile-shadow),
+    inset 0 1px 0 var(--ob-tile-highlight);
+}
+
+/* Motion is opt-in on both switches. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-progress > span {
+    transition: background-color var(--motion-view) var(--motion-out);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .ob-offer {
     transition: opacity var(--motion-dialog) var(--motion-out);
+  }
+}
+
+@keyframes ob-stage-in {
+  from {
+    opacity: 0.55;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ob-core-pulse {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.08);
+    filter: brightness(1.16);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-stage {
+    animation: ob-stage-in var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-shell {
+    transition: padding-block-start var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-orb {
+    transition: inline-size var(--motion-dialog) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .ob-cta > svg {
+    transition: transform var(--motion-feedback) ease;
+  }
+
+  html:not([data-reduce-motion]) .ob-cta:hover > svg {
+    transform: translateX(2px);
+  }
+
+  html:not([data-reduce-motion]) .ob[data-step='setup']:not([data-manual]) .ob-orb-core {
+    animation: ob-core-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@media (max-width: 520px) {
+  .ob-shell {
+    padding-block-start: clamp(8px, calc(30dvh - 166px), 90px);
+  }
+
+  .ob-orb {
+    inline-size: min(100%, clamp(144px, 39dvh, 330px));
+  }
+
+  .ob-title {
+    font-size: clamp(2rem, 8.7vw, 2.65rem);
+    max-inline-size: 14ch;
+  }
+
+  .ob-stage:not([data-step='welcome']) .ob-title {
+    font-size: clamp(1.75rem, 7.6vw, 2.25rem);
   }
 }

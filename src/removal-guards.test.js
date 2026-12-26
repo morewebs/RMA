@@ -132,17 +132,13 @@ test('Escape keeps: an armed row is disarmed by the key, in every pane that uses
   }
 })
 
-test('a saved setup arms the same way, so Escape and a click away both keep it', () => {
-  // The fifth armed row in the console, and the one the sweep for the hook missed:
-  // NewChat's preset chips armed on the first press and then stayed armed until
-  // they were pressed again. There was no key and no blur, so neither half of
-  // "Escape or a click elsewhere keeps" worked.
+test('a saved setup is renamed and deleted from its own action menu', () => {
+  // The chip no longer carries separate star and delete controls. Its
+  // three-dots button opens the shared menu, where each action names itself
+  // and only the Delete item is marked as destructive.
   const newChat = source('NewChat.jsx')
-  assert.match(newChat, /useArmedRow\(armedPreset, setArmedPreset\)/, 'the preset row uses the shared hook')
-  assert.match(
-    newChat,
-    /ref=\{armed \? presetArmWatch\.buttonRef : null\}/,
-    'the hook goes on while the row is armed, because the node is the same before and after',
-  )
-  assert.match(newChat, /onBlur=\{armed \? presetArmWatch\.onBlur : undefined\}/, 'and losing the control disarms it')
+  assert.match(newChat, /<ContextMenu\s+anchor=\{presetMenu\.anchor\}/, 'the chip uses the shared action menu')
+  assert.match(newChat, /label: 'Rename setup'/)
+  assert.match(newChat, /label: 'Delete setup'[\s\S]{0,80}danger: true/)
+  assert.doesNotMatch(newChat, /nc-preset-star|nc-preset-x/, 'no inline star or delete controls remain')
 })

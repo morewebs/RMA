@@ -165,6 +165,7 @@ const ROWS = [
   // the buttons that take it back; each row says where the thing lives.
   // Clearing every site's data at once is offered only where the shell can
   // (Settings drops the row elsewhere), so no button does nothing.
+  row('browser-open-links', 'browser', 'Open links in', 'Where web links in chats and menus open when you click them.', ['links', 'open links', 'external', 'default browser', 'built-in browser', 'browser', 'click', 'url']),
   row('browser-search', 'browser', 'Search engine', 'What the address bar searches when you type words, not an address.', ['search', 'search engine', 'google', 'duckduckgo', 'bing', 'brave', 'startpage', 'address bar', 'omnibox']),
   row('browser-bookmarks-bar', 'browser', 'Show bookmarks bar', 'On every page. Off, it shows on the new tab page only.', ['bookmarks bar', 'bookmarks', 'bar', 'show', 'hide', 'toolbar']),
   row('browser-agent-tabs', 'browser', 'Give every chat my tabs and browser tools', 'Every chat can see your open tabs and use the browser. Off, only chats that already used the browser can. Running chats pick this up shortly.', ['agents', 'agent', 'tabs', 'open tabs', 'tell', 'chats', 'browser tools', 'note', 'tokens']),
