@@ -532,20 +532,22 @@
 .nc-presets-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  margin: 8px 8px 0;
+  /* Flush with the chatbox on both sides, so the first chip lines up with
+     the box edge and the row gets the full width to show the next chip. */
+  margin: 8px 0 0;
 }
 
 .nc-presets {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   min-height: 30px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -554,6 +556,33 @@
 
 .nc-presets::-webkit-scrollbar {
   display: none;
+}
+
+/* A soft fade where the row continues past the edge, never at rest or at an
+   end. It takes the hard clip off a half-seen chip. */
+.nc-presets[data-fade-left] {
+  --nc-presets-fade-left: 18px;
+}
+
+.nc-presets[data-fade-right] {
+  --nc-presets-fade-right: 30px;
+}
+
+.nc-presets:is([data-fade-left], [data-fade-right]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nc-presets-fade-left, 0px),
+    #000 calc(100% - var(--nc-presets-fade-right, 0px)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--nc-presets-fade-left, 0px),
+    #000 calc(100% - var(--nc-presets-fade-right, 0px)),
+    transparent 100%
+  );
 }
 
 .nc-presets > * {
@@ -566,9 +595,9 @@
 .nc-preset-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   height: 30px;
-  padding: 0 5px 0 0;
+  padding: 0 3px 0 0;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgb(var(--ink-rgb) / 2.8%);
@@ -589,7 +618,7 @@
   gap: 7px;
   max-width: 220px;
   height: 100%;
-  padding: 0 2px 0 11px;
+  padding: 0 2px 0 10px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -664,8 +693,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 19px;
-  height: 19px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 50%;

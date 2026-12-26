@@ -242,6 +242,27 @@ export default function NewChat({
   const [optionsOpen, setOptionsOpen] = useState(false)
   const optionsAnchors = useRef([])
   const presetsListRef = useRef(null)
+  const [presetFades, setPresetFades] = useState({ left: false, right: false })
+  // Fade only the edge that still hides more chips, so the cut-off chip reads as
+  // a scroll continuation rather than a broken pill. The rest state is unfaded.
+  useEffect(() => {
+    const list = presetsListRef.current
+    if (!list) return
+    const sync = () => {
+      const max = list.scrollWidth - list.clientWidth
+      const left = list.scrollLeft > 0.5
+      const right = max - list.scrollLeft > 0.5
+      setPresetFades((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+    }
+    sync()
+    list.addEventListener('scroll', sync, { passive: true })
+    const observer = new ResizeObserver(sync)
+    observer.observe(list)
+    return () => {
+      list.removeEventListener('scroll', sync)
+      observer.disconnect()
+    }
+  }, [presets, phone, optionsOpen, presetEditing])
   // A wheel over the saved-setup chips scrolls the row sideways, not the page:
   // the row is one line with its own horizontal scroll, and a mouse wheel only
   // has a vertical delta. Trackpad sideways scrolls pass through unchanged.
@@ -1822,7 +1843,12 @@ export default function NewChat({
 
   const presetsRow = (
     <div className="nc-presets-bar" role="group" aria-label="Saved setups">
-      <div className="nc-presets" ref={presetsListRef}>
+      <div
+        className="nc-presets"
+        ref={presetsListRef}
+        data-fade-left={presetFades.left || undefined}
+        data-fade-right={presetFades.right || undefined}
+      >
         {presets.map((preset) => {
           const armed = rowIsArmed(armedPreset, preset.id)
           return (
