@@ -876,7 +876,7 @@ try {
         const detailsAnchor = await bounds(disclosure)
         assert.equal(frame.width, Math.min(1000, width - 48), 'the window uses the available width up to its desktop size')
         assert.ok(frame.x >= 0 && frame.y >= 0 && frame.right <= width && frame.bottom <= height)
-        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent.includes('RMA will retry automatically')")
+        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent.includes('RMA will try again')")
         assert.deepEqual(await bounds(disclosure), detailsAnchor)
         assert.equal(await evalPage("document.querySelector('.dv-apps-status').childElementCount"), 0)
         if (width !== 760) await shot(width === 1280 ? 'desktop' : 'compact')
