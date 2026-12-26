@@ -70,7 +70,7 @@ function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
     return () => window.removeEventListener('pointerdown', outside)
   }, [onClose, stripRef])
   return (
-    <div className="ts-list" id={id} ref={ref} role="dialog" aria-label="Running tasks">
+    <div className="ts-list" id={id} ref={ref} role="group" aria-label="Running tasks">
       <ul>
         {tasks.map((task) => <TaskRow key={task.id} task={task} readAt={readAt} now={Math.max(now, readAt)} canAct={canAct} onStop={onStop} />)}
       </ul>
@@ -91,7 +91,7 @@ export default function TaskStrip({ api, chatId, status, working, prompt, canAct
       <MotionFold key={chatId} open={Boolean(words)}>
         <div className="ts-pad">
           <button type="button" className="ts-strip" ref={stripRef} data-failed={failed || undefined}
-            aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? listId : undefined}
+            aria-expanded={open} aria-controls={open ? listId : undefined}
             onClick={() => setOpen(!open)}>
             {failed ? <WarningCircle size={14} aria-hidden="true" /> : <TerminalWindow size={14} aria-hidden="true" />}
             <span role="status">{words}</span>
