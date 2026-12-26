@@ -261,6 +261,14 @@ impl SessionDriver {
         }
     }
 
+    /// End an App no message ever reached, with what it already saved.
+    pub async fn discard(&mut self) {
+        if let SessionDriver::Opencode(driver) = self {
+            driver.forget_session().await;
+        }
+        let _ = self.shutdown().await;
+    }
+
     pub async fn shutdown(&mut self) -> Result<Option<i32>, DriverError> {
         match self {
             SessionDriver::Claude(driver) => driver.shutdown().await,

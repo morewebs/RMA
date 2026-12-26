@@ -68,6 +68,7 @@ import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { noteUnanswered, sendOnce } from './send-again.js'
+import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import ComposerOptions from './ComposerOptions.jsx'
@@ -1161,6 +1162,37 @@ export default function NewChat({
   // alias - would otherwise stay unnamed until the first turn's init
   // frame reports it.
   const startModel = model ?? (sourceId || configDefault ? null : catalogDefault)
+
+  // The App is chosen, so it starts now and not at Send. `startChat` sends the
+  // same words, or the daemon would start another.
+  const earlyStart = currentHarness ? earlySource({
+    accountId: managedAccountId,
+    source,
+    connections: machineModels?.connections,
+    start: (known) => chatStart({
+      app: currentHarness.id, source,
+      connections: takesConnections(currentHarness.id, known) ? known : null,
+    }),
+  }) : null
+  useEarlyChat(apiFor(null), earlyChat({
+    ready: focused && !paired && !busy && connection.state === 'connected' && !accountsBlocked
+      && !needsSignIn && !unresolvedProject,
+    here: onThisComputer,
+    pending: modelsPending,
+    worktree: startInWorktree,
+    bot: botTarget,
+    plan: planSelected,
+    app: currentHarness?.id,
+    workspace,
+    model: earlyStart?.model !== undefined ? earlyStart.model : managedAccountId ? model : startModel,
+    fast,
+    effort: chosenEffort,
+    permissionMode: chosenPermission,
+    start: earlyStart,
+    accountId: managedAccountId,
+    target,
+    synced: cloudMode,
+  }), text)
 
   const appModelItems = [
     ...((currentHarness?.id === 'kilo' || borrowedModels) && models.length > 0 ? [{ id: '', name: 'App default' }] : []),

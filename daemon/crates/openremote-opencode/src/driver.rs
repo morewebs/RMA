@@ -388,6 +388,13 @@ impl Driver {
     }
 
     /// Kill the serve child (the session stays in OpenCode's own store).
+    /// Take an unused session out of OpenCode's own history: it saves one as
+    /// soon as it is up. One that will not go is an empty row there.
+    pub async fn forget_session(&self) {
+        let path = self.wire.path(&format!("/session/{}", self.session_id));
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.client.delete(&path)).await;
+    }
+
     pub async fn shutdown(&mut self) -> Result<Option<i32>, DriverError> {
         let mut child = self.child.lock().await;
         child.start_kill()?;

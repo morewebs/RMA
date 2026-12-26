@@ -768,6 +768,7 @@ impl Supervisor {
     }
 
     async fn stop_account_chats(&self, id: &str) {
+        self.end_early_start().await;
         let why = |session: &openremote_core::Session| {
             session.app_account_id.as_deref().filter(|own| *own == id)?;
             let accounts = self.app_accounts.of(self.account_app(&session.harness)?);

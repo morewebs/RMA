@@ -844,6 +844,7 @@ export function WebConsoleProvider({
     [chatAction],
   )
   const resumeChat = useCallback((chatId) => chatAction(chatId, (client) => client.resume(chatId)), [chatAction])
+  const wakeChat = useCallback((chatId) => chatAction(chatId, (client) => client.wake(chatId)), [chatAction])
   const queueMessage = useCallback(
     (chatId, text, mentioned = [], attachments = [], options) =>
       chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments, options)),
@@ -1531,6 +1532,7 @@ export function WebConsoleProvider({
       steerMessage,
       resumeQueue,
       resumeChat,
+      wakeChat,
       refreshChat,
       createMachine: UNAVAILABLE,
       removeMachine: UNAVAILABLE,
@@ -1647,6 +1649,7 @@ export function WebConsoleProvider({
       steerMessage,
       resumeQueue,
       resumeChat,
+      wakeChat,
       refreshChat,
       installHarness,
       updateHarness,

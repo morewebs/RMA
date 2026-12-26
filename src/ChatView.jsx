@@ -85,6 +85,7 @@ import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { sendOnce } from './send-again.js'
+import { useEarlyWake } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft } from './useComposerDraft.js'
@@ -654,6 +655,7 @@ export default function ChatView({
     stopChat,
     interruptChat,
     resumeChat,
+    wakeChat,
     refreshChat,
     modelsFor,
     connectionsFor,
@@ -965,6 +967,7 @@ export default function ChatView({
   // the composer never locks behind a separate Resume button.
   const alive = !['stopped', 'failed'].includes(chat.status)
   const canCompose = alive || Boolean(chat.resumable)
+  const wakeEarly = useEarlyWake(chat.id, !alive && canCompose && reachable, wakeChat)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
   // A turn can ask for calls, and make ones that were still asked for.
@@ -2427,6 +2430,7 @@ export default function ChatView({
               onPaste={attachInput.onPaste}
               onChange={(e) => {
                 setText(e.target.value)
+                wakeEarly()
                 menus.track(e)
               }}
               onKeyUp={menus.track}

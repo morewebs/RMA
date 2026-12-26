@@ -225,6 +225,8 @@ pub struct Store {
     /// sequence numbers are used again after a rewind, so whoever follows it
     /// by number has to start over.
     rewinds: BTreeMap<SessionId, u64>,
+    /// Chats whose App is up before they exist (`expect_session`).
+    expected: BTreeMap<SessionId, Session>,
 }
 
 /// How long to wait before a failed save of `state.json` is tried again.
@@ -308,6 +310,7 @@ impl Store {
             unsaved_delta_bytes: std::sync::atomic::AtomicUsize::new(0),
             save_again_at: std::sync::atomic::AtomicI64::new(0),
             rewinds: BTreeMap::new(),
+            expected: BTreeMap::new(),
         };
         let rekeyed = store.rekey_installed_plugins();
         let contributed = store.backfill_plugin_contributions();
@@ -616,7 +619,18 @@ impl Store {
         self.state
             .sessions
             .get(id)
+            .or_else(|| self.expected.get(id))
             .ok_or_else(|| StoreError::NotFound(format!("session {id}")))
+    }
+
+    /// A chat that may be about to begin: whoever has its id finds it, and
+    /// it is in no list, on no disk and on no other device.
+    pub fn expect_session(&mut self, session: Session) {
+        self.expected.insert(session.id, session);
+    }
+
+    pub fn forget_expected(&mut self, id: &SessionId) {
+        self.expected.remove(id);
     }
 
     pub fn sessions(&self) -> Vec<&Session> {

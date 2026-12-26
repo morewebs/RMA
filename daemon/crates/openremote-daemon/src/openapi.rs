@@ -1321,11 +1321,24 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/sessions/early": {
+            "post": {
+                "operationId": "startEarly",
+                "summary": "Start the App of a new chat before its first message",
+                "requestBody": json_body("#/components/schemas/CreateSessionRequest"),
+                "responses": {
+                    "200": json_response("Whether an App is up or on its way", json!({
+                        "type": "object",
+                        "properties": { "started": { "type": "boolean" } }
+                    }))
+                }
+            }
+        },
         "/sessions/{id}/wake": {
             "parameters": [path_id_param("id", "Session UUID")],
             "post": {
                 "operationId": "wakeSession",
-                "summary": "Wake an idle-sleeping chat process",
+                "summary": "Start a stopped chat's App before its next message",
                 "responses": {
                     "200": json_response("Wake state", ref_schema("WakeResponse"))
                 }
