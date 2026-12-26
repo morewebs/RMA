@@ -78,7 +78,6 @@ test('the web shell wires desktop plugins, workspace tools, split panes, and mod
     'SkillsView',
     'IssuesView',
     'BoardView',
-    'FeedView',
     'MachinesView',
     'AccountView',
     'MetricsView',

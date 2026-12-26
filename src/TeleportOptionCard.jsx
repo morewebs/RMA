@@ -25,7 +25,7 @@ import {
   shortSha,
   teleportStateLabel,
 } from './teleport-ui.js'
-import './teleport-feed.css'
+import './teleport.css'
 
 const STATUS_LABELS = {
   running: 'Running',

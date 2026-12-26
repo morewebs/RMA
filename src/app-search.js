@@ -16,7 +16,6 @@ const viewLabels = Object.fromEntries([
 
 const viewTerms = {
   board: ['kanban', 'tasks', 'backlog'],
-  feed: ['shipping', 'activity', 'changes'],
   issues: ['github', 'pull requests', 'pr'],
   bots: ['agents', 'roster'],
   skills: ['skill library'],

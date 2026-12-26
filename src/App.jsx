@@ -17,7 +17,6 @@ import { usePluginUpdateChecks } from './PluginUpdates.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
-import { loadBoardState } from './board.js'
 import BotsView from './BotsView.jsx'
 import { BOTS_VIEW, botRoute, botsView, isBotsView, parseBotsView, routeHistory, sessionsById } from './bot-chats.js'
 import { useBotNames } from './use-bot-desk.js'
@@ -26,7 +25,6 @@ import ArtifactPanel from './ArtifactPanel.jsx'
 import SkillsView from './SkillsView.jsx'
 import SkillsPluginsPage from './SkillsPluginsPage.jsx'
 import IssuesView from './IssuesView.jsx'
-import FeedView from './FeedView.jsx'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
 import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
@@ -63,7 +61,7 @@ import { textFieldOf, textMenuItems } from './text-menu.js'
 import { keepsNativeTextMenu } from './touch.js'
 import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
-import ChangesModal, { openChanges } from './ChangesModal.jsx'
+import ChangesModal from './ChangesModal.jsx'
 import RaceModal from './RaceModal.jsx'
 import SaveLayoutModal from './SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from './RestoreLayoutConfirm.jsx'
@@ -73,6 +71,7 @@ import { overlayStale } from './rename-chat.js'
 import { canSeedChat, chatSetup } from './chat-setup.js'
 import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
+import { currentView } from './moved-views.js'
 import { composerDrafts } from './composer-drafts.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { chatTitle } from './shape.js'
@@ -121,7 +120,7 @@ const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
 // Feature views (src/features/<id>/) are routes too, listed by the registry.
-const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
+const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -148,7 +147,7 @@ function loadViewState(sessions, gone = EMPTY_GONE) {
   // A plugin's view is known by its shape: the plugin list may not have
   // answered yet, and its pane says so if the view is gone.
   const known = { has: (v) => ids.has(v) || isPluginView(v) || isNativeChatId(v) || isBotsView(v) }
-  const hashView = location.hash.replace(/^#/, '')
+  const hashView = currentView(location.hash.replace(/^#/, ''))
   const fromHash = known.has(hashView) ? hashView : null
   // The stored history is kept as it stands, minus the chats this console
   // knows are gone (`gone` comes from the same rule the chat records use).
@@ -156,7 +155,7 @@ function loadViewState(sessions, gone = EMPTY_GONE) {
   // to come back short - the first one after a reconnect is empty - took
   // the user's back stack with it.
   const stored = Array.isArray(saved?.history)
-    ? saved.history.filter((view) => typeof view === 'string' && view.length > 0)
+    ? saved.history.filter((view) => typeof view === 'string' && view.length > 0).map(currentView)
     : []
   const pruned = stored.length
     ? pruneNav(
@@ -317,7 +316,7 @@ function Shell() {
   // effect holds off until then (hashWriteReady). Null when the boot
   // hash is empty or static: nothing needs holding.
   const [bootSeed, setBootSeed] = useState(() => {
-    const bootHash = location.hash.replace(/^#/, '')
+    const bootHash = currentView(location.hash.replace(/^#/, ''))
     return bootHash && !STATIC_VIEWS.includes(bootHash) && !isPluginView(bootHash) && !isBotsView(bootHash) ? bootHash : null
   })
   // The sessions list the shell mounted with (the console's initial
@@ -437,10 +436,6 @@ function Shell() {
   const [renaming, setRenaming] = useState(null)
   const [renamed, setRenamed] = useState({})
 
-  // Each mode has its own views; one restored from history that belongs to
-  // the other mode opens New chat instead. In Cloud mode, both Desktop and
-  // Mobile can access all workspace views (targeting the active machine on Mobile).
-  const OTHER_MODE = { local: ['machines'], cloud: [] }
   // A bot's chat is never a page of its own: a step that names one, from an
   // old link or a stored history, is that chat's place in Bots.
   const sessionIndex = useMemo(() => sessionsById(sessions), [sessions])
@@ -463,7 +458,6 @@ function Shell() {
     : null
   const outsideMode = storedSession != null && sessionsForMode([storedSession], mode, thisDevice).length === 0
   const view =
-    OTHER_MODE[mode].includes(stored) ||
     POPUP_VIEWS.includes(stored) ||
     stored === 'browser' ||
     (mode !== 'local' && isNativeChatId(stored)) ||
@@ -1043,17 +1037,8 @@ function Shell() {
   usePhoneHistory(isMobile || narrow)
   useBack((isMobile || narrow) && sidebarOpen, () => setSidebarOpen(false))
 
-  // Account's devices row crosses to Machines, which is Cloud's view -
-  // the crossover switches the mode too, so the button never lands dead.
-  const openMachines = () => {
-    if (mode !== 'cloud') switchMode('cloud')
-    navigate('machines')
-  }
-
   // Keyboard actions the shell owns (keyboard.jsx): navigation, views,
-  // the focused chat's archive, and the layout. A view that belongs to
-  // the other mode switches the mode on the way, like Account's
-  // crossover to Machines.
+  // the focused chat's archive, and the layout.
   const kb = useKeyboard()
   const activeKeys = onboarded
   const desk = onboarded && !isMobile
@@ -1102,10 +1087,9 @@ function Shell() {
       showPopup(id)
       return
     }
-    // Machines is Cloud's; plugins and automations live in both modes.
-    const needs = { machines: 'cloud' }[id]
-    if (needs && mode !== needs) keepMode(needs)
-    openInFocus(id)
+    // A view opens in the mode the person is in: Machines manages the
+    // account's computers from Local too, and Back finds the chats they left.
+    openInFocus(currentView(id))
   }
 
   // A plugin opens its own view (ui.openView) where the sidebar would, and
@@ -1591,7 +1575,7 @@ function Shell() {
     ) : isFeatureView(view) ? (
       featureContent(view)
     ) : view === 'account' ? (
-      <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
+      <AccountView onOpenMachines={() => goView('machines')} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
     ) : view === 'teams' ? (
       <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)}
         harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
@@ -1633,20 +1617,6 @@ function Shell() {
         renamedTitles={Object.fromEntries(
           Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
         )}
-      />
-    ) : view === 'feed' ? (
-      <FeedView
-        chats={Object.values(chats)}
-        boardTasks={loadBoardState().backlog}
-        onOpenChat={(item) => {
-          if (item?.chatId) openSession(item.chatId)
-        }}
-        onOpenDiff={(item) => {
-          if (item?.chatId) {
-            openSession(item.chatId)
-            openChanges(item.chatId)
-          }
-        }}
       />
     ) : isBotsView(view) ? (
       (() => {

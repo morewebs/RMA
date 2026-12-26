@@ -4,12 +4,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { featureViews } from '../vite.features.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, splitShortcuts } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, sidebarShortcuts, splitShortcuts } from './sidebar-tools.js'
+import { currentView } from './moved-views.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
   const [work, setup] = SIDEBAR_TOOL_GROUPS
   assert.equal(work.label, 'Work')
-  assert.deepEqual(work.items.map(({ id }) => id), ['board', 'feed', 'issues'])
+  assert.deepEqual(work.items.map(({ id }) => id), ['board', 'issues'])
   assert.equal(setup.label, 'Setup')
   assert.deepEqual(setup.items.map(({ id }) => id), ['automations', 'skills', 'plugins'])
   for (const { id } of [...work.items, ...setup.items]) assert.equal(isSidebarTool(id), true)
@@ -17,13 +18,20 @@ test('secondary tools live in Work or Setup and every destination is unique', ()
 })
 
 test('moving a shortcut across several positions preserves hidden and disabled rows', () => {
-  const order = ['board', 'browser', 'feed', 'bots', 'skills', 'machines']
+  const order = ['board', 'browser', 'issues', 'bots', 'skills', 'machines']
   const movable = ['board', 'bots', 'skills', 'machines']
   assert.deepEqual(moveSidebarShortcut(order, movable, 'board', 'machines'),
-    ['bots', 'browser', 'feed', 'skills', 'machines', 'board'])
+    ['bots', 'browser', 'issues', 'skills', 'machines', 'board'])
   assert.deepEqual(moveSidebarShortcut(order, movable, 'machines', 'board'),
-    ['machines', 'browser', 'feed', 'board', 'bots', 'skills'])
-  assert.equal(moveSidebarShortcut(order, movable, 'board', 'feed'), order)
+    ['machines', 'browser', 'issues', 'board', 'bots', 'skills'])
+  assert.equal(moveSidebarShortcut(order, movable, 'board', 'issues'), order)
+})
+
+test('a saved shortcut to the Activity feed is the Board now, and only once', () => {
+  assert.equal(currentView('feed'), 'board')
+  assert.equal(currentView('issues'), 'issues')
+  assert.deepEqual(sidebarShortcuts(['bots', 'feed', 'issues']), ['bots', 'board', 'issues'])
+  assert.deepEqual(sidebarShortcuts(['board', 'feed']), ['board'])
 })
 
 test('Bots stays above the list and the other tools scroll, each in the order chosen', () => {

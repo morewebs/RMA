@@ -9,7 +9,9 @@ const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
 test('App.jsx unlocks Cloud workspace views, App accounts, PhoneLayoutContext, and MobileMachineScope on mobile', () => {
   const app = read('./App.jsx')
-  assert.match(app, /const OTHER_MODE = \{ local: \['machines'\], cloud: \[\] \}/)
+  // No view belongs to one mode: opening Machines never moves the person to Cloud.
+  assert.doesNotMatch(app, /OTHER_MODE|keepMode\(needs\)/)
+  assert.match(app, /<AccountView onOpenMachines=\{\(\) => goView\('machines'\)\}/)
   assert.match(app, /<PhoneLayoutContext\.Provider value=\{isMobile \|\| narrow\}>/)
   assert.match(app, /<AccountView[^\n]*onOpenAppAccounts=\{\(\) => setAccountManager\(true\)\}/)
   assert.match(app, /<MobileMachineScope[\s\S]*?<PluginsView \/>/)

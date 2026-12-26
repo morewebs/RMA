@@ -5,18 +5,16 @@ import { readFileSync } from 'node:fs'
 const OWNED_FILES = [
   'teleport-ui.js',
   'TeleportOptionCard.jsx',
-  'feed.js',
-  'FeedView.jsx',
-  'teleport-feed.css',
-  'teleport-feed.test.js',
-  'teleport-feed-wiring.test.js',
+  'teleport.css',
+  'teleport.test.js',
+  'teleport-wiring.test.js',
 ]
 
-const OWNED_JSX = ['TeleportOptionCard.jsx', 'FeedView.jsx']
+const OWNED_JSX = ['TeleportOptionCard.jsx']
 
 const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
-test('zero em/en dashes and zero internal plan or wave ids across all 7 owned files', () => {
+test('zero em/en dashes and zero internal plan or wave ids across the owned files', () => {
   for (const file of OWNED_FILES) {
     const src = read(file)
     assert.doesNotMatch(src, /[\u2013\u2014]/, `${file} must not contain em or en dashes`)
@@ -47,7 +45,7 @@ test('user-facing JSX copy says App (never harness) and uses PickerMenu instead 
   }
 })
 
-test('TeleportOptionCard and FeedView honor Toggle, PickerMenu, errorCopy, safeExternalUrl, and StrictMode refs', () => {
+test('TeleportOptionCard honors Toggle, errorCopy and StrictMode refs', () => {
   const teleportCard = read('TeleportOptionCard.jsx')
   assert.match(teleportCard, /import Toggle from '\.\/Toggle\.jsx'/)
   assert.match(teleportCard, /import \{ errorCopy \} from '\.\/error-copy\.js'/)
@@ -57,18 +55,11 @@ test('TeleportOptionCard and FeedView honor Toggle, PickerMenu, errorCopy, safeE
   assert.match(teleportCard, /export function RemoteChildBadge/)
   assert.match(teleportCard, /Noise key changed/)
   assert.match(teleportCard, /branchOptRef\.current =/)
-
-  const feedView = read('FeedView.jsx')
-  assert.match(feedView, /import PickerMenu from '\.\/PickerMenu\.jsx'/)
-  assert.match(feedView, /aria-haspopup="listbox"/)
-  assert.match(feedView, /import \{ errorCopy \} from '\.\/error-copy\.js'/)
-  assert.match(feedView, /safeExternalUrl\(item\.prUrl\)/)
-  assert.match(feedView, /prefsRef\.current = next/)
 })
 
-test('teleport-feed.css uses dark tokens, zero drop shadows, and dual reduced-motion guards', () => {
-  const css = read('teleport-feed.css')
-  assert.match(css, /var\(--bg-app\)/)
+test('teleport.css uses dark tokens, zero drop shadows, and dual reduced-motion guards', () => {
+  const css = read('teleport.css')
+  assert.match(css, /var\(--surface-control\)/)
   assert.match(css, /var\(--bg-side\)/)
   assert.match(css, /var\(--accent\)/)
   assert.match(css, /var\(--green\)/)
@@ -77,13 +68,4 @@ test('teleport-feed.css uses dark tokens, zero drop shadows, and dual reduced-mo
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\)/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\]/)
-})
-
-test('the activity pills keep one-line labels and scroll sideways when the page is too narrow', () => {
-  const css = read('teleport-feed.css').replace(/\r\n/g, '\n')
-  const block = (selector) => css.slice(css.indexOf(`\n${selector} {`), css.indexOf('}', css.indexOf(`\n${selector} {`)))
-  assert.match(block('.tf-pill'), /white-space: nowrap;/)
-  assert.match(block('.tf-pill'), /flex: none;/)
-  assert.match(block('.tf-pills'), /max-width: 100%;/)
-  assert.match(block('.tf-pills'), /overflow-x: auto;/)
 })

@@ -1,6 +1,6 @@
 // The web console's shell: the desktop console's Cloud workspace in a browser.
 // Signed-in account sessions get full desktop parity (plugins, automations,
-// bots, skills, issues, board, feed, split panes, settings, metrics, rename,
+// bots, skills, issues, board, split panes, settings, metrics, rename,
 // changes, command palette, shortcuts) backed by the encrypted peer link to the
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
@@ -14,12 +14,11 @@ import PluginsView from '../PluginsView.jsx'
 import { usePluginUpdateChecks } from '../PluginUpdates.jsx'
 import AutomationsView from '../AutomationsView.jsx'
 import BoardView from '../BoardView.jsx'
-import { boardStartSeed, loadBoardState } from '../board.js'
+import { boardStartSeed } from '../board.js'
 import BotsView from '../BotsView.jsx'
 import SkillsView from '../SkillsView.jsx'
 import SkillsPluginsPage from '../SkillsPluginsPage.jsx'
 import IssuesView from '../IssuesView.jsx'
-import FeedView from '../FeedView.jsx'
 import MachinesView from '../MachinesView.jsx'
 import AccountView from '../AccountView.jsx'
 import MetricsView from '../MetricsView.jsx'
@@ -33,7 +32,7 @@ import { textFieldOf, textMenuItems } from '../text-menu.js'
 import { keepsNativeTextMenu } from '../touch.js'
 import CommandPalette from '../CommandPalette.jsx'
 import ShortcutSheet from '../ShortcutSheet.jsx'
-import ChangesModal, { openChanges } from '../ChangesModal.jsx'
+import ChangesModal from '../ChangesModal.jsx'
 import RaceModal from '../RaceModal.jsx'
 import AddMachineModal from '../AddMachineModal.jsx'
 import SaveLayoutModal from '../SaveLayoutModal.jsx'
@@ -107,7 +106,6 @@ import './web-shell.css'
 const STATIC_VIEWS = [
   'new',
   'board',
-  'feed',
   'bots',
   'skills',
   'issues',
@@ -1065,21 +1063,6 @@ function Shell({
           onOpenChat={openInFocus}
           onStartTask={startBoardTask}
           renamedTitles={renamedTitles}
-        />
-      )
-    }
-    if (view === 'feed') {
-      return (
-        <FeedView
-          chats={Object.values(chats)}
-          boardTasks={loadBoardState().backlog}
-          onOpenChat={(item) => item?.chatId && openInFocus(item.chatId)}
-          onOpenDiff={(item) => {
-            if (item?.chatId) {
-              openInFocus(item.chatId)
-              openChanges(item.chatId)
-            }
-          }}
         />
       )
     }

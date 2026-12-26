@@ -1,52 +1,6 @@
-/* Dark-theme surface styles for TeleportOptionCard, RemoteChildBadge, and
-   FeedView on src/base.css tokens. Flat matte surfaces, zero drop shadows,
+/* Dark-theme surface styles for TeleportOptionCard and RemoteChildBadge
+   on src/base.css tokens. Flat matte surfaces, zero drop shadows,
    and dual reduced-motion gating. */
-
-.tf-page {
-  container: activity-feed / inline-size;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  background: var(--bg-app);
-  color: var(--text-1);
-  font-family: var(--font-sans);
-}
-
-.tf-wrap {
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 36px 28px 48px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.tf-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.tf-head-title {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.tf-head h1 {
-  margin: 0;
-  letter-spacing: -0.02em;
-  color: var(--text-1);
-  font: 570 28px/1.2 var(--font-sans);
-}
-
-.tf-stat {
-  font-size: 12px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
 
 .tf-hint {
   margin: 0;
@@ -290,110 +244,7 @@
   background: var(--green);
 }
 
-/* Toolbar, search, pills, buttons */
-.tf-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.tf-search {
-  flex: 1 1 220px;
-  min-width: 180px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: var(--bg-side);
-  color: var(--text-3);
-  border: 0;
-}
-
-.tf-search:focus-within {
-  outline: 2px solid var(--focus-ring);
-}
-
-.tf-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-1);
-  font: inherit;
-  font-size: 13px;
-  outline: none;
-}
-
-.tf-search input::placeholder {
-  color: var(--text-3);
-}
-
-.tf-search-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.tf-search-clear:hover {
-  background: var(--bg-hover);
-  color: var(--text-1);
-}
-
-/* On a narrow phone the four labels stay on one line each and the group
-   scrolls sideways, rather than each pill folding its label in two. */
-.tf-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--surface-field);
-  border: 0;
-}
-
-.tf-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-compact);
-  background: transparent;
-  color: var(--text-3);
-  font: 500 var(--type-caption) var(--font-sans);
-  cursor: pointer;
-}
-
-.tf-pill:hover {
-  color: var(--text-1);
-}
-
-.tf-pill.is-on {
-  background: var(--surface-selected);
-  color: var(--text-accent);
-}
-
-.tf-picker-anchor {
-  position: relative;
-}
-
+/* Buttons */
 .tf-btn {
   display: inline-flex;
   align-items: center;
@@ -427,15 +278,6 @@
   background: var(--bg-active);
 }
 
-.tf-btn--primary {
-  background: var(--bg-active);
-  border-color: var(--accent);
-}
-
-.tf-btn--primary:hover:not(:disabled) {
-  border-color: var(--text-1);
-}
-
 .tf-btn--danger {
   border-color: rgba(248, 113, 113, 0.45);
   color: var(--red);
@@ -443,12 +285,6 @@
 
 .tf-btn--danger:hover:not(:disabled) {
   background: rgba(248, 113, 113, 0.12);
-}
-
-.tf-btn--sm {
-  height: 29px;
-  padding: 0 10px;
-  font-size: 12px;
 }
 
 .tf-btn--xs {
@@ -494,141 +330,9 @@
   color: var(--text-accent);
 }
 
-.tf-kind-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-compact);
-  background: var(--surface-control);
-  color: var(--text-2);
-  flex: none;
-  margin-top: 1px;
-}
-
-.tf-kind-icon.is-kind-chat {
-  color: var(--accent);
-}
-
-.tf-kind-icon.is-kind-task {
-  color: var(--green);
-}
-
-.tf-time {
-  font-size: 11px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Feed day groups */
-.tf-days {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.tf-day {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.tf-day-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 0;
-  align-self: start;
-}
-
-.tf-day-head h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 560;
-  color: var(--text-2);
-  letter-spacing: 0.01em;
-}
-
-.tf-feed-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 4px;
-}
-
-.tf-feed-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 8px;
-  border-radius: var(--radius-control);
-}
-
-.tf-feed-item:hover {
-  background: var(--bg-hover);
-}
-
-.tf-feed-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
-}
-
-.tf-feed-title {
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--text-1);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.tf-feed-summary {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.tf-feed-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.tf-empty {
-  padding: 16px 18px;
-  border-radius: var(--radius-panel);
-  background: var(--surface-field);
-  color: var(--text-3);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.tf-empty p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-3);
-}
-
 /* Motion opt-in and dual reduced-motion guards */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .tf-btn,
-  html:not([data-reduce-motion]) .tf-pill,
   html:not([data-reduce-motion]) .tf-child-chip {
     transition: background var(--motion-menu) var(--motion-out),
       border-color var(--motion-menu) var(--motion-out),
@@ -638,7 +342,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tf-btn,
-  .tf-pill,
   .tf-child-chip {
     transition: none;
     animation: none;
@@ -646,38 +349,17 @@
 }
 
 html[data-reduce-motion] .tf-btn,
-html[data-reduce-motion] .tf-pill,
 html[data-reduce-motion] .tf-child-chip {
   transition: none;
   animation: none;
 }
 
-@media (max-width: 720px) {
-  .tf-wrap {
-    padding: 18px 14px 36px;
-  }
-
-  .tf-feed-item { flex-wrap: wrap; }
-  .tf-feed-main { flex: 1 0 calc(100% - 48px); }
-  .tf-feed-actions { margin-inline-start: 38px; }
-}
-
 @media (pointer: coarse) {
-  .tf-btn,
-  .tf-pill {
+  .tf-btn {
     min-height: 40px;
   }
 
   .tf-child-chip {
     min-height: 36px;
-  }
-}
-
-@container activity-feed (min-width: 640px) {
-  .tf-day {
-    display: grid;
-    grid-template-columns: minmax(88px, 112px) minmax(0, 1fr);
-    align-items: start;
-    gap: 16px;
   }
 }

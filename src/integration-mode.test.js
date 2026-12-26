@@ -37,11 +37,10 @@ test('capability predicates identify Direct, Standard, and Ultra modes', () => {
 })
 
 test('Direct mode hides integration-only sidebar tools while preserving core navigation', () => {
-  const tools = ['bots', 'board', 'feed', 'issues', 'automations', 'skills', 'machines', 'browser']
+  const tools = ['bots', 'board', 'issues', 'automations', 'skills', 'machines', 'browser']
   assert.deepEqual(visibleToolsForMode(tools, { integration_level: 'standard' }), tools)
   assert.deepEqual(visibleToolsForMode(tools, { integration_level: 'ultra' }), tools)
   assert.deepEqual(visibleToolsForMode(tools, { integration_level: 'direct' }), [
-    'feed',
     'issues',
     'machines',
     'browser',

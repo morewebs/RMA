@@ -1,5 +1,6 @@
 import { featureOn } from './features/built-in.js'
 import { FEATURES, featureById } from './features/views.js'
+import { currentView } from './moved-views.js'
 
 // Feature views join the group their manifest names (src/features/<id>/).
 export const SIDEBAR_TOOL_GROUPS = [
@@ -7,7 +8,6 @@ export const SIDEBAR_TOOL_GROUPS = [
     label: 'Work',
     items: [
       { id: 'board', label: 'Board' },
-      { id: 'feed', label: 'Activity feed' },
       { id: 'issues', label: 'Issues & pull requests' },
       ...FEATURES.groups.Work,
     ],
@@ -33,7 +33,6 @@ export const SHORTCUTS = {
   bots: 'Bots',
   skills: 'Skills & Plugins',
   machines: 'Machines',
-  feed: 'Activity feed',
   automations: 'Automations',
   issues: 'Issues & pull requests',
   browser: 'Browser',
@@ -44,7 +43,7 @@ export const DEFAULT_SHORTCUTS = ['board', 'bots', 'skills', 'machines']
 
 export function sidebarShortcuts(value) {
   if (!Array.isArray(value)) return DEFAULT_SHORTCUTS
-  return [...new Set(value.filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
+  return [...new Set(value.map(currentView).filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
 }
 
 // Bots stays beside New chat while the other tools scroll away with the list.

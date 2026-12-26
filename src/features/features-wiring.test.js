@@ -75,7 +75,7 @@ test("the console's plain modules pick up a feature folder", () => {
   assert.deepEqual(seen.defaults, ['board', 'bots', 'skills', 'machines'])
   assert.deepEqual(seen.kept, ['board', 'sample'])
   assert.deepEqual(seen.shownOnWeb, ['sample', 'board'])
-  assert.deepEqual(seen.groups, [['Work', ['board', 'feed', 'issues', 'sample']], ['Setup', ['automations', 'skills', 'plugins']]])
+  assert.deepEqual(seen.groups, [['Work', ['board', 'issues', 'sample']], ['Setup', ['automations', 'skills', 'plugins']]])
   // Over the app, and off in Direct mode.
   assert.deepEqual(seen.popups, ['settings', 'metrics', 'mobile', 'sample-popup'])
   assert.deepEqual(seen.hidden, ['bots', 'board', 'automations', 'skills', 'sample'])
