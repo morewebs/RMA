@@ -1887,6 +1887,7 @@ export default function NewChat({
               {menuOpen && (
                 <ContextMenu
                   anchor={presetMenu.anchor}
+                  anchorAlign="left"
                   label={`${name} setup actions`}
                   compact
                   onClose={() => setPresetMenu(null)}
