@@ -59,7 +59,7 @@ test('the chips row sits under the chatbox, and the destination row sits above i
 test('the Save button names the setup and is renamed in place, one step', () => {
   assert.match(newchat, />\s*Save this setup\s*</)
   assert.match(css, /\.nc-preset-save \{[^}]*border: 1px solid color-mix\(in srgb, var\(--accent\)/, 'Save setup is a real button, not plain text')
-  assert.match(newchat, /className="nc-presets-bar"[\s\S]*\{savePreset\}[\s\S]*?\)\n\n  const permissionPicker/)
+  assert.match(newchat, /className="nc-presets-bar"[\s\S]*\{savePreset\}[\s\S]*?\)\r?\n\r?\n  const permissionPicker/)
   const destinationBlock = newchat.slice(
     newchat.indexOf('role="group" aria-label="Chat destination"'),
     newchat.indexOf('className={`nc-box'),
