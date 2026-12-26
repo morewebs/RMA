@@ -1,0 +1,56 @@
+/* A chat from another App: RMA's chat view under one line that says what is
+   particular about it. The line folds, so it never makes the messages jump. */
+.oc {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.oc > :last-child { flex: 1 1 auto; min-height: 0; }
+/* RMA keeps the reader's place itself when older messages come in. */
+.oc .cv-scroll { overflow-anchor: none; }
+
+.oc-bar {
+  display: grid;
+  flex: none;
+  grid-template-rows: 0fr;
+  background: var(--bg-app);
+}
+.oc-bar[data-open='true'] { grid-template-rows: 1fr; }
+.oc-bar-fold { min-height: 0; overflow: hidden; }
+.oc-bar-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  font: 13px/18px var(--font-sans);
+}
+.oc-bar-line span { min-width: 0; padding: 5px 0; overflow-wrap: anywhere; }
+.oc-bar[data-quiet='true'] .oc-bar-line { min-height: 30px; padding-block: 0; color: var(--text-3); font-size: 12px; }
+.oc-bar-line button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-1);
+  font: 500 13px/18px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.oc-bar-line button:hover:not(:disabled) { background: var(--bg-hover); }
+.oc-bar-line button:active:not(:disabled) { background: var(--surface-pressed); }
+.oc-bar-line button:disabled { opacity: .6; cursor: default; }
+.oc-bar-line button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .oc-bar { transition: grid-template-rows 220ms cubic-bezier(.2, 0, 0, 1); }
+}

@@ -146,6 +146,7 @@ impl Supervisor {
         events.extend(read.events);
         self.with_store(|store| store.append_dated(session_id, events))?;
         self.bump_workspace_rev();
+        chats.listed_anew();
         self.session(&session_id)
     }
 

@@ -530,6 +530,11 @@ impl NativeChats {
         })
     }
 
+    /// Which chats are listed changed, though no log did.
+    pub fn listed_anew(&self) {
+        self.publish(&mut self.state());
+    }
+
     pub fn link(&self, id: SessionId, continued: &Continued) -> std::io::Result<()> {
         self.save_link(id, continued.link.clone())
     }

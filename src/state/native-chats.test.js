@@ -1,15 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendNativeHistory, isNativeChatId, nativeChatIndex, shouldFollowLive } from './native-chats.js'
+import { isNativeChatId, nativeChatIndex } from './native-chats.js'
 
-test('replayed items are idempotent and older pages do not disturb order', () => {
-  const first = [{ id: 40, text: 'middle' }, { id: 80, text: 'new' }]
-  assert.deepEqual(appendNativeHistory(first, [
-    { id: 20, text: 'older' }, { id: 80, text: 'new' }, { id: 120, text: 'latest' },
-  ]).map((item) => item.id), [20, 40, 80, 120])
-})
-
-test('native chats get their own read-only route and an exact RMA link gets no second row', () => {
+test('native chats get their own route and an exact RMA link gets no second row', () => {
   const id = '11111111111111111111111111111111'
   const tied = '22222222222222222222222222222222'
   const archived = '33333333333333333333333333333333'
@@ -36,8 +29,4 @@ test('a chat RMA runs is never listed again from its App\'s own history', () => 
   assert.deepEqual(index.sessions.map((row) => row.title), ['c'])
   assert.equal(index.links.get('rma-id'), 'native-' + rows[1].id)
   assert.ok(index.byId.has('native-' + rows[0].id), 'a link to it still opens')
-})
-test('follow live only when already at the end', () => {
-  assert.equal(shouldFollowLive({ scrollHeight: 1240, scrollTop: 800, clientHeight: 420 }), true)
-  assert.equal(shouldFollowLive({ scrollHeight: 1240, scrollTop: 600, clientHeight: 420 }), false)
 })

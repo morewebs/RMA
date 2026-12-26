@@ -917,6 +917,17 @@ export function ConsoleProvider({ children }) {
     [],
   )
 
+  // A chat this console just made. Its row too: where a chat belongs is read
+  // from the list, and the next beat is seconds away.
+  const takeNewChat = useCallback(
+    (session) => {
+      ensureChat(session)
+      madeChats.current.add(session.id)
+      setSessions((current) => (current.some((row) => row.id === session.id) ? current : [session, ...current]))
+    },
+    [ensureChat],
+  )
+
   // A new chat. In Cloud it syncs to every device, and with `deviceId` it
   // runs on that machine (created there, copied here); the prompt that
   // follows reaches it through this daemon either way, with its pictures.
@@ -928,11 +939,7 @@ export function ConsoleProvider({ children }) {
       const session = await api.createSession({
         harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId,
       })
-      ensureChat(session)
-      // Its row too: where a chat belongs is read from the list, and the next
-      // beat is seconds away.
-      madeChats.current.add(session.id)
-      setSessions((current) => (current.some((row) => row.id === session.id) ? current : [session, ...current]))
+      takeNewChat(session)
       // Return a live chat ID before waiting on prompt delivery. The error
       // callback leaves a retryable failure in that chat if sending fails.
       const delivery = firstMessageDelivery(api, session.id, text, mentionedChats, attachments, (err) => {
@@ -947,7 +954,7 @@ export function ConsoleProvider({ children }) {
       delivery.catch(() => {})
       return session.id
     },
-    [api, ensureChat, queueEvent],
+    [api, takeNewChat, queueEvent],
   )
 
   // What a composer's / and @ menus offer, kept per chat (or per harness
@@ -1871,6 +1878,7 @@ export function ConsoleProvider({ children }) {
       connect,
       disconnect,
       ensureChat,
+      takeNewChat,
       createChat,
       modelsFor,
       refreshModels,
@@ -1982,6 +1990,7 @@ export function ConsoleProvider({ children }) {
       connect,
       disconnect,
       ensureChat,
+      takeNewChat,
       createChat,
       modelsFor,
       refreshModels,

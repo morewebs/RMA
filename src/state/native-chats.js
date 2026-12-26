@@ -4,8 +4,8 @@ export function isNativeChatId(value) {
   return typeof value === 'string' && PATTERN.test(value)
 }
 
-// These are presentation rows only. They never enter the daemon's session
-// reducer, process watchers, or execution actions.
+// These are rows only. A chat of another App enters the session reducer when it
+// is continued, as an RMA chat of its own.
 export function nativeChatIndex(rows, rmaSessions) {
   const known = new Set(rmaSessions.map(({ id }) => id))
   const sessions = []
@@ -27,15 +27,4 @@ export function nativeChatIndex(rows, rmaSessions) {
     }
   }
   return { sessions, links, byId }
-}
-
-export function appendNativeHistory(previous, incoming) {
-  if (!incoming.length) return previous
-  const items = new Map(previous.map((item) => [item.id, item]))
-  for (const item of incoming) items.set(item.id, item)
-  return [...items.values()].sort((a, b) => a.id - b.id)
-}
-
-export function shouldFollowLive({ scrollHeight, scrollTop, clientHeight }) {
-  return scrollHeight - scrollTop - clientHeight <= 48
 }

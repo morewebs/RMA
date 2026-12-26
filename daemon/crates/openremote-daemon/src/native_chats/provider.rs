@@ -76,7 +76,7 @@ pub(super) struct Entry {
     /// RMA started this chat, whether or not it still has it.
     #[serde(skip)]
     pub by_rma: bool,
-    /// What the App itself calls the chat. A chat RMA continues has the same.
+    #[serde(skip)]
     pub native_id: String,
     /// Codex compresses logs it is done with.
     #[serde(skip)]

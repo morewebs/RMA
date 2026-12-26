@@ -9,7 +9,7 @@ import Onboarding from './Onboarding.jsx'
 import DaemonStatus from './DaemonStatus.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import SettingsView from './SettingsView.jsx'
-import NativeChatTranscript from './NativeChatTranscript.jsx'
+import OutsideChat from './OutsideChat.jsx'
 import { useNativeCatalog } from './state/use-native-catalog.js'
 import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
@@ -1775,7 +1775,9 @@ function Shell() {
     const scope = Object.hasOwn(leaf, 'scope') ? leaf.scope : primary ? null : leaf.id
     if (isNativeChatId(paneView)) {
       const row = mode === 'local' ? nativeIndex.byId.get(paneView) : null
-      if (row) return <NativeChatTranscript key={row.id} api={api} row={row} revision={nativeCatalog.revision} />
+      if (row) return <OutsideChat key={row.id} row={row} revision={nativeCatalog.revision} focused={leaf.id === layout.focus}
+        composerScope={scope} onOpenPlugins={() => goView('plugins')}
+        onContinued={(session) => openPaneResult(leaf.id, session.id, mode)} />
       return <div className="cv-none">{mode === 'local' && !nativeCatalog.revision
         ? <LoadingIndicator label="Opening your chat" />
         : 'This chat is not available on this device.'}</div>
