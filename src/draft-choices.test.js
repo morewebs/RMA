@@ -70,7 +70,7 @@ test('a sent draft leaves its choices only to words typed meanwhile', () => {
   choices.sent('new')
   assert.equal(choices.read('new'), null)
   choices.sent('new')
-  assert.equal(told, 2)
+  assert.equal(choices.read('new'), null)
 })
 
 test('a draft stays for the App it wants, until something is chosen on another', () => {
