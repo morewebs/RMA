@@ -97,7 +97,12 @@ test('a build that had the key and made no signature fails its job', () => {
 test('publish writes latest.json in the same release, and there is no separate job', () => {
   const wf = read('../.github/workflows/release.yml')
   const jobs = [...wf.slice(wf.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z-]+):\n/gm)].map((m) => m[1])
-  assert.deepEqual(jobs, ['release', 'linux', 'android', 'macos', 'publish', 'publish-nightly'])
+  assert.deepEqual(jobs, ['release', 'linux', 'android', 'macos', 'publish', 'publish-nightly', 'mcp-registry'])
+  // The registry job only points at the finished release: it cannot write to it.
+  const registry = wf.slice(wf.indexOf('\n  mcp-registry:\n'))
+  assert.match(registry, /\n {4}needs: publish\n/)
+  assert.match(registry, /\n {6}contents: read\n/)
+  assert.doesNotMatch(registry, /: write\n(?<!id-token: write\n)/)
   // The publish job hands the release to scripts/publish-stable.sh, whose
   // behaviour scripts/publish-stable.test.mjs runs against a GitHub stand-in.
   const job = wf.slice(wf.indexOf('\n  publish:\n'), wf.indexOf('\n  publish-nightly:\n'))
