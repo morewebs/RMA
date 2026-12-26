@@ -45,6 +45,11 @@ command, board activity, and a PR review bot asking before it posts a comment.
 Use `team` for a chat with four workers: one working, one with a question, one idle
 in a worktree and one stopped.
 Use `models` for Models: see below.
+Use `bots` for Bots with a full list: bots with earlier conversations, a group,
+one bot waiting for an answer, and a bot's chat that has a folder. Its Claude Code
+history holds one log RMA made itself, which no list may show, and one from a
+terminal. `first-bot` has no bots yet. To have a bot's routine finish a run while
+you watch, `POST {"bot": "morning-repo-digest"}` to `/__mock/__preview/routine`.
 Use `automations` for saved rules of every kind and their runs: one waiting for an
 approval, one failed, and one from before a run's chat named its rule. **Run now**
 opens a chat that asks for an approval, unless the rule's permission is Bypass

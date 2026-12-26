@@ -594,3 +594,23 @@ test('a chat runs, stops, fails and finishes tasks, and loses them with its App'
   await api.stop(chat.id)
   assert.deepEqual(await read(), [])
 })
+
+test('the bots scenario has chats of bots, a run on request and a log RMA made', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'bots' })
+  const chats = await api.sessions()
+  assert.ok(chats.some(chat => chat.bot_id) && chats.some(chat => !chat.bot_id))
+  const { bots } = await api.call('GET', '/bots?include=full')
+  assert.ok(bots.some(({ config }) => config.id === 'morning-repo-digest'))
+  const { rows } = await api.call('GET', '/native-chats')
+  assert.deepEqual(rows.map(row => Boolean(row.managed)), [true, false])
+  const run = await fetch(`${origin}/__preview/routine`, { method: 'POST', body: JSON.stringify({ bot: 'morning-repo-digest' }) })
+  assert.equal(run.status, 200)
+  const made = (await api.sessions()).filter(chat => !chats.some(({ id }) => id === chat.id))
+  assert.deepEqual(made.map(({ bot_id, started_by }) => [bot_id, started_by]), [['morning-repo-digest', 'routine']])
+})
+
+test('the first-bot scenario starts with no bots', async t => {
+  const { api } = await fixture(t, { scenario: 'first-bot' })
+  const { bots } = await api.call('GET', '/bots?include=full')
+  assert.deepEqual(bots, [])
+})

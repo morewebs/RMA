@@ -15,7 +15,8 @@
 
 import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
 import { harnessName } from './harness-names.js'
-import { chatTitle, text } from './shape.js'
+import { text } from './shape.js'
+import { chatLabel } from './bot-names.js'
 import { pluginSlug } from './plugin-runtime.js'
 import { FEATURE_ENTRIES } from '#feature-manifests'
 import { featureOn } from './features/built-in.js'
@@ -308,7 +309,7 @@ export function dynamicEntries({
   // The name the sidebar prints for the same chat, from the same reader: a
   // search row that said "A new task" where the list said something else would
   // be a second naming rule by the back door.
-  const titleOf = (s) => chatTitle({ title: chats?.[s.id]?.title ?? s.title })
+  const titleOf = (s) => chatLabel(s, chats?.[s.id])
 
   const entries = [
     ...harnessList.map((h) => ({
