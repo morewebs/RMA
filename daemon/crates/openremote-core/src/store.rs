@@ -97,7 +97,12 @@ pub struct SessionSummary {
     pub executor: DeviceId,
     /// The next sequence number: how many events this copy holds.
     pub head: u64,
+    #[serde(default)]
+    pub created_at: i64,
     pub updated_at: i64,
+    /// When the user last sent it a message (`Session::last_prompt_at`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prompt_at: Option<i64>,
 }
 
 /// What a replicated append did.
@@ -225,6 +230,9 @@ pub struct Store {
     /// sequence numbers are used again after a rewind, so whoever follows it
     /// by number has to start over.
     rewinds: BTreeMap<SessionId, u64>,
+    /// The user's messages that just left each chat's queue. The transcript
+    /// has them next, and they were counted when they were written.
+    left_queue: BTreeMap<SessionId, Vec<String>>,
     /// Chats whose App is up before they exist (`expect_session`).
     expected: BTreeMap<SessionId, Session>,
 }
@@ -310,6 +318,7 @@ impl Store {
             unsaved_delta_bytes: std::sync::atomic::AtomicUsize::new(0),
             save_again_at: std::sync::atomic::AtomicI64::new(0),
             rewinds: BTreeMap::new(),
+            left_queue: BTreeMap::new(),
             expected: BTreeMap::new(),
         };
         let rekeyed = store.rekey_installed_plugins();
@@ -1927,6 +1936,7 @@ impl Store {
             harness_session_ref: None,
             created_at: now,
             updated_at: now,
+            last_prompt_at: None,
             last_error: None,
             next_turn,
             fast: source.fast,
@@ -2247,7 +2257,9 @@ impl Store {
                     id: s.id,
                     executor: s.executor?,
                     head: self.state.next_seq.get(&s.id).copied().unwrap_or(0),
+                    created_at: s.created_at,
                     updated_at: s.updated_at,
+                    last_prompt_at: s.last_prompt_at,
                 })
             })
             .collect();
@@ -2551,12 +2563,27 @@ impl Store {
                     if session.imported_from.is_none() {
                         session.imported_from = existing.imported_from.clone();
                     }
+                    // An update from a device that does not keep this time,
+                    // or that was written before the last message, never
+                    // takes it back.
+                    session.last_prompt_at = session.last_prompt_at.max(existing.last_prompt_at);
                 }
                 self.state.sessions.insert(session.id, session);
             }
             EventPayload::MessageAdded { message } => {
+                let from_user = message.role == MessageRole::User && message.origin.is_none();
+                let waited = from_user
+                    && self
+                        .left_queue
+                        .remove(&event.session_id)
+                        .is_some_and(|texts| texts.contains(&message.text));
                 if let Some(session) = self.state.sessions.get_mut(&event.session_id) {
                     session.updated_at = now;
+                    // A chat that is down gets no message: what lands in one
+                    // is a copy (a fork, an import), and nobody sent it now.
+                    if from_user && !waited && session.status.is_alive() {
+                        session.last_prompt_at = session.last_prompt_at.max(Some(now));
+                    }
                     // A message of pictures alone names nothing; the
                     // next one with words does.
                     if session.title.is_none() && names_the_chat(message) {
@@ -2608,6 +2635,20 @@ impl Store {
             }
             EventPayload::QueueChanged { queue, paused } => {
                 if let Some(session) = self.state.sessions.get_mut(&event.session_id) {
+                    let left: Vec<String> = session
+                        .queue
+                        .iter()
+                        .filter(|m| m.origin.is_none())
+                        .filter(|m| queue.iter().all(|kept| kept.id != m.id))
+                        .map(|m| m.text.clone())
+                        .collect();
+                    if left.is_empty() {
+                        self.left_queue.remove(&event.session_id);
+                    } else {
+                        self.left_queue.insert(event.session_id, left);
+                    }
+                    let written = queue.iter().filter(|m| m.origin.is_none()).map(|m| m.at);
+                    session.last_prompt_at = session.last_prompt_at.max(written.max());
                     session.queue = queue.clone();
                     session.queue_paused = *paused;
                     session.updated_at = now;

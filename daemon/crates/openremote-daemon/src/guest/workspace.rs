@@ -40,6 +40,7 @@ fn session_view(session: &Session, room: &str) -> Value {
         "fast": session.fast,
         "updated_at": session.updated_at,
         "created_at": session.created_at,
+        "last_prompt_at": session.last_prompt_at,
         "harness_session_ref": session.harness_session_ref.as_ref().map(|_| "resumable"),
     })
 }

@@ -1074,6 +1074,7 @@ mod tests {
             harness_session_ref: None,
             created_at: 0,
             updated_at: 0,
+            last_prompt_at: None,
             last_error: None,
             next_turn: 1,
             fast: false,

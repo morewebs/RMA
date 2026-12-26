@@ -1948,6 +1948,7 @@ mod tests {
             harness_session_ref: Some("native-resume-id".into()),
             created_at: 100,
             updated_at: 100,
+            last_prompt_at: None,
             last_error: None,
             next_turn: 2,
             fast: false,

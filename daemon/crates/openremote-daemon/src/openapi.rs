@@ -164,6 +164,7 @@ fn core_schemas() -> Value {
                     "enum": ["starting", "working", "waiting", "idle", "stopped", "failed"]
                 },
                 "title": { "type": ["string", "null"] },
+                "last_prompt_at": { "type": ["integer", "null"], "description": "When the user last sent this chat a message (ms). Absent: not since the daemon began to keep it." },
                 "workspace": { "type": ["string", "null"] },
                 "model": { "type": ["string", "null"] },
                 "effort": { "type": ["string", "null"] },

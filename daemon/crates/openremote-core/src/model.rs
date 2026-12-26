@@ -542,7 +542,14 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_session_ref: Option<String>,
     pub created_at: i64,
+    /// Moves with almost every event, so it says that a chat changed and
+    /// never who acted.
     pub updated_at: i64,
+    /// When the user last sent this chat a message. A message that waited in
+    /// the queue counts from when it was written, not from when it went in.
+    /// None: nothing was sent since the daemon began to keep this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prompt_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     /// Next turn number to hand out (per-session monotonic).

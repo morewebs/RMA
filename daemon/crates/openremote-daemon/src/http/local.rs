@@ -791,6 +791,7 @@ mod bot_mcp_policy_tests {
             harness_session_ref: None,
             created_at: 1,
             updated_at: 1,
+            last_prompt_at: None,
             last_error: None,
             next_turn: 0,
             fast: false,

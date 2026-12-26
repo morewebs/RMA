@@ -56,6 +56,10 @@ pub(super) struct Entry {
     pub title: String,
     pub cwd: Option<String>,
     pub updated_at: u64,
+    /// When the App began the log. None where the file system keeps no such
+    /// time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
     pub archived: bool,
     pub conflict: bool,
     pub generation: String,
@@ -335,6 +339,11 @@ impl Source {
                 .unwrap_or_else(|| "Untitled chat".into()),
             cwd,
             updated_at: modified.map_or(0, millis),
+            // A log that was copied here is older than its file.
+            created_at: metadata
+                .created()
+                .ok()
+                .map(|at| millis(modified.map_or(at, |changed| at.min(changed)))),
             archived,
             conflict: false,
             generation,

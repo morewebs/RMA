@@ -234,6 +234,7 @@ pub(super) fn session() -> Session {
         harness_session_ref: None,
         created_at: 0,
         updated_at: 0,
+        last_prompt_at: None,
         last_error: None,
         next_turn: 1,
         fast: false,
@@ -967,6 +968,105 @@ fn user_message(turn: u64, text: &str) -> EventPayload {
     }
 }
 
+fn prompted_at(store: &Store, id: &SessionId) -> Option<i64> {
+    store.session(id).unwrap().last_prompt_at
+}
+
+#[test]
+fn only_the_users_own_message_moves_the_last_prompt() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut s = session();
+    s.status = SessionStatus::Idle;
+    let created = EventPayload::SessionCreated { session: s.clone() };
+    store.append(s.id, created).unwrap();
+    assert_eq!(prompted_at(&store, &s.id), None);
+
+    let sent = store.append(s.id, user_message(1, "hello")).unwrap();
+    let at = prompted_at(&store, &s.id);
+    assert_eq!(at, sent.at);
+    assert!(at.is_some());
+
+    // The App's work, its reply and another agent's message are not the user.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let mut reply = user_message(1, "done");
+    if let EventPayload::MessageAdded { message } = &mut reply {
+        message.role = MessageRole::Assistant;
+    }
+    let mut report = user_message(2, "the tests pass");
+    if let EventPayload::MessageAdded { message } = &mut report {
+        message.origin = Some(crate::model::Origin {
+            kind: "agent".into(),
+            chat: SessionId::new(),
+            title: "Worker".into(),
+            report: true,
+            note: false,
+            message: None,
+        });
+    }
+    let working = EventPayload::SessionStatusChanged {
+        status: SessionStatus::Working,
+        reason: None,
+    };
+    store
+        .append_batch(s.id, vec![working, reply, report])
+        .unwrap();
+    assert_eq!(prompted_at(&store, &s.id), at);
+    assert!(store.session(&s.id).unwrap().updated_at > at.unwrap());
+
+    // An update written before the last message does not take it back.
+    let update = EventPayload::SessionUpdated { session: s.clone() };
+    store.append(s.id, update).unwrap();
+    assert_eq!(prompted_at(&store, &s.id), at);
+}
+
+#[test]
+fn a_queued_message_counts_once_when_it_is_written() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut s = session();
+    s.status = SessionStatus::Working;
+    let created = EventPayload::SessionCreated { session: s.clone() };
+    store.append(s.id, created).unwrap();
+    let queue = |queue: Vec<crate::model::QueuedMessage>| EventPayload::QueueChanged {
+        queue,
+        paused: false,
+    };
+    let waiting = crate::model::QueuedMessage {
+        id: "q".into(),
+        text: "and then this".into(),
+        at: 5_000,
+        origin: None,
+        images: Vec::new(),
+    };
+    store.append(s.id, queue(vec![waiting])).unwrap();
+    assert_eq!(prompted_at(&store, &s.id), Some(5_000));
+
+    // The reply ends and the message goes in: nobody sent anything now.
+    store
+        .append_batch(
+            s.id,
+            vec![queue(Vec::new()), user_message(2, "and then this")],
+        )
+        .unwrap();
+    assert_eq!(prompted_at(&store, &s.id), Some(5_000));
+
+    // The same words typed again are a new message.
+    let again = user_message(3, "and then this");
+    store.append(s.id, again).unwrap();
+    assert!(prompted_at(&store, &s.id) > Some(5_000));
+}
+
+#[test]
+fn copied_messages_were_not_sent_now() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut s = session();
+    s.status = SessionStatus::Stopped;
+    let created = EventPayload::SessionCreated { session: s.clone() };
+    store
+        .append_batch(s.id, vec![created, user_message(1, "from an export")])
+        .unwrap();
+    assert_eq!(prompted_at(&store, &s.id), None);
+}
+
 /// The raw log of a chat, as a peer would receive it.
 fn log_values(store: &Store, id: &SessionId) -> Vec<serde_json::Value> {
     let (lines, _) = store.raw_range(id, 0, usize::MAX).unwrap();
@@ -1190,6 +1290,10 @@ fn deletion_is_remembered_and_removal_purges_synced_chats_only() {
     }
     let (summaries, _) = store.summaries();
     assert_eq!(summaries.len(), 2, "only synced chats are summarised");
+    // A device orders its list by these, so they travel with the row.
+    let row = summaries.iter().find(|row| row.id == synced.id).unwrap();
+    assert_eq!(row.created_at, synced.created_at);
+    assert_eq!(row.last_prompt_at, None);
 
     let stone = Tombstone { at: 1, by: me };
     store.tombstone(other.id, stone).unwrap();
