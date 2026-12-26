@@ -213,10 +213,22 @@ function parseListItem(line) {
   }
 }
 
+// Phosphor's copy and check, drawn here because this markup is not React's.
+const COPY_CODE = '<button type="button" class="md-copy" data-copy-code aria-label="Copy code" title="Copy code">' +
+  '<svg class="md-copy-sheets" viewBox="0 0 256 256" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>' +
+  '<svg class="md-copy-check" viewBox="0 0 256 256" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg></button>'
+
+/// A fenced block, with a copy button beside the code where the page takes
+/// its clicks (ReplyTools.jsx).
+function codeBlock(lines, copy) {
+  const pre = `<pre class="md-pre"><code>${escapeHtml(lines.join('\n'))}</code></pre>`
+  return copy ? `<div class="md-pre-box">${pre}${COPY_CODE}</div>` : pre
+}
+
 /// Render a markdown string to an HTML fragment. Blank lines separate
 /// blocks; a fence left open at the end still shows its code (a streaming
 /// reply may be mid-fence).
-export function renderMarkdown(text, { live = false } = {}) {
+export function renderMarkdown(text, { live = false, copy = false } = {}) {
   // A harness that echoes a file hands us whatever the editor wrote, and
   // an editor may open with a UTF-8 byte order mark. Left in place the
   // mark rides on the first line, where the heading, fence and table
@@ -308,9 +320,7 @@ export function renderMarkdown(text, { live = false } = {}) {
         flushAll()
         fence = { lines: [] }
       } else {
-        out.push(
-          `<pre class="md-pre"><code>${escapeHtml(fence.lines.join('\n'))}</code></pre>`,
-        )
+        out.push(codeBlock(fence.lines, copy))
         fence = null
       }
       continue
@@ -408,7 +418,7 @@ export function renderMarkdown(text, { live = false } = {}) {
   // A stream that ends mid-fence still shows its code so far; mid-$$ its
   // math so far (a stream may be cut inside a formula).
   if (fence != null) {
-    out.push(`<pre class="md-pre"><code>${escapeHtml(fence.lines.join('\n'))}</code></pre>`)
+    out.push(codeBlock(fence.lines, copy))
   }
   if (displayMath != null && displayMath.length > 0) {
     out.push(displayMathHtml(displayMath, { closed: false, live }))

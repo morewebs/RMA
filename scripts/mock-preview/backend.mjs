@@ -9,6 +9,7 @@ import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
 import { createMockTasks } from './tasks.mjs'
+import { createMockReplies } from './replies.mjs'
 import { createMockOutside } from './outside.mjs'
 import { createMockSearch, searchChats } from './search.mjs'
 
@@ -126,6 +127,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
   const mockBots = createMockBots({ startRun })
   const mockTasks = createMockTasks()
+  const replies = createMockReplies()
   const mockOutside = createMockOutside({ session, addEvent, add: (chat) => sessions.unshift(chat) })
   const mockSearch = createMockSearch({ chats: () => sessions })
   // A rule run by hand stops at its first command, unless its permission lets it pass.
@@ -156,6 +158,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
     mockTasks.reset()
+    replies.reset()
     mockOutside.reset(next === 'outside')
     mockSearch.reset()
     scenario = next
@@ -974,6 +977,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const asked = sessions.find((s) => s.id === url.searchParams.get('session'))
         return reply(res, { commands: sampleCommands(asked?.harness ?? url.searchParams.get('harness')), agents: [] })
       }
+      if (method === 'GET' && replies.handle(path, res)) return
       const tasks = mockTasks.handle(method, path, url, body)
       if (tasks) return reply(res, tasks.body, tasks.status)
       if (path === '/files') return reply(res, { entries: ['README.md', 'src/App.jsx', 'src/sidebar.css'].filter(p => p.toLowerCase().includes((url.searchParams.get('q') ?? '').toLowerCase())).map(path => ({ path, kind: 'file' })) })
@@ -1186,7 +1190,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         else if (action === 'prompts' || action === 'steer') {
           chat.title ||= body.text?.split('\n')[0]?.slice(0, 44) || 'New chat'
           chat.last_prompt_at = Date.now()
-          addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '[Attachment]', turn: chat.events.length } })
+          addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '', images: replies.keep(body.attachments), turn: chat.events.length } })
           status(chat, 'running')
           mockTasks.said(chat.id, body.text)
           // "/compact" summarizes the chat; "demo context 91" fills it to 91%.
@@ -1201,6 +1205,22 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
               status(chat, 'idle')
             }, 900)
             timers.add(timer)
+            return reply(res, chat)
+          }
+          const long = replies.script(body.text, chat.events.length)
+          if (long) {
+            const next = (index) => {
+              const timer = setTimeout(() => {
+                timers.delete(timer)
+                if (!sessions.includes(chat) || chat.status !== 'running') return
+                if (index >= long.length) return status(chat, 'idle')
+                addEvent(chat, long[index])
+                next(index + 1)
+              }, 250)
+              timers.add(timer)
+            }
+            next(0)
+            chat.updated_at = Date.now()
             return reply(res, chat)
           }
           // "demo work" plays a turn with steps, thinking and a sentence

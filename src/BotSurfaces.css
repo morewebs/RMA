@@ -1342,6 +1342,13 @@
   margin-bottom: 8px;
 }
 
+/* What waits above the message box is as wide as the box. */
+.cv-composer > :is(.bs-chat-approvals, .bs-allowances-bar) {
+  box-sizing: border-box;
+  max-width: var(--cv-measure);
+  margin-inline: auto;
+}
+
 /* ---- Dual reduced-motion gating ---- */
 
 @media (prefers-reduced-motion: no-preference) {

@@ -90,6 +90,18 @@ test('zero em dashes (U+2014) appear in any rewind/side-chat file', () => {
   }
 })
 
+test('editing in a new chat says what it does, and takes the pictures and files along', () => {
+  const chat = source('ChatView.jsx')
+  assert.match(chat, /'Edit in a new chat'/)
+  assert.doesNotMatch(chat, /Edit & rewind/)
+  const edit = chat.slice(chat.indexOf('const editInNewChat'), chat.indexOf('const accountState'))
+  assert.ok(edit.indexOf('picturesOf(item)') < edit.indexOf('forkBeforeMessage('), 'pictures are read before the chat is made')
+  assert.match(edit, /attachments: \[\.\.\.documents, \.\.\.pictures\]/)
+  for (const shell of ['App.jsx', 'web/WebShell.jsx', 'ChatWindowShell.jsx']) {
+    assert.match(source(shell), /for \(const item of payload\.attachments \?\? \[\]\) addAttachment\(item, /, shell)
+  }
+})
+
 test('a fork opens as itself, with its own permission, wherever it is made', () => {
   const app = source('App.jsx')
   assert.match(app, /focused\?\.view === null \? promotionMode\(mode, payload\.session, thisDevice\) : mode/)

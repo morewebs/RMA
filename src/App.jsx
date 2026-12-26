@@ -73,6 +73,7 @@ import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
 import { currentView } from './moved-views.js'
 import { composerDrafts } from './composer-drafts.js'
+import { addAttachment } from './attachments.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
@@ -1245,7 +1246,7 @@ function Shell() {
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
       if (payload.session) ensureChat(payload.session)
-      if (payload.draft) {
+      if (payload.draft || payload.attachments?.length) {
         const targetLeaf = focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null)
         const scope =
           targetLeaf && Object.hasOwn(targetLeaf, 'scope')
@@ -1255,6 +1256,7 @@ function Shell() {
               : targetLeaf?.id ?? null
         const destination = scopedComposerKey(payload.chatId, scope)
         composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), payload.draft))
+        for (const item of payload.attachments ?? []) addAttachment(item, destination)
       }
       // A fork can live in the other mode than the window is in, and there the
       // window would put New chat, with New chat's permission, in its place.

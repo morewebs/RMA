@@ -1,10 +1,9 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MotionFold from './MotionFold.jsx'
-import { dockComposer, liftPrompt } from './workspace-motion.js'
+import { dockComposer, liftPrompt, motionAllowed } from './workspace-motion.js'
 import { createPortal } from 'react-dom'
 import {
-  ArrowUUpLeft,
   ArrowUpRight,
   ArrowsLeftRight,
   Globe,
@@ -56,6 +55,10 @@ import { acceptsText, answerWith } from './composer-answer.js'
 import { ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
 import { canTryAgain, plainWords, sendProblem } from './send-problem.js'
 import { questionDrafts } from './question-drafts.js'
+import { splitReferences } from './document-reference.js'
+import LatestButton from './LatestButton.jsx'
+import { CopyReply, Reply, copyCode } from './ReplyTools.jsx'
+import { atLatest, jumpStart, newestWords } from './latest.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
@@ -217,15 +220,15 @@ function DevServerChips({ text, chatId }) {
   )
 }
 
-function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
+function MarkdownBody({ text, live = false, className, tail = '', messageId, copy = true }) {
   const cache = useRef({ text: null, live: false, html: '', at: 0 })
   let html = cache.current.html
   if ((cache.current.text !== text || cache.current.live !== live) &&
       (!live || shouldRenderLive(cache.current.at))) {
-    html = renderMarkdown(text, { live })
+    html = renderMarkdown(text, { live, copy })
     cache.current = { text, live, html, at: Date.now() }
   }
-  return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined}
+  return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined} onClick={copy ? copyCode : undefined}
     dangerouslySetInnerHTML={{ __html: html + tail }} />
 }
 
@@ -375,7 +378,7 @@ function WorkStepRow({ item, live, chat }) {
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
           {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />)}
         </button>
-        <MotionFold open={open}><div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div></MotionFold>
+        <MotionFold open={open}><div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} copy={false} className="cv-reasoning-body pv" /></div></MotionFold>
       </li>
     )
   }
@@ -434,7 +437,7 @@ function ReasoningBlock({ item, live, tokens }) {
         {label}
       </TraceToggle>
       <MotionFold open={open}>
-        <div id={id}><MarkdownBody text={item.text} live={live} className={`cv-reasoning-body pv${live ? ' live' : ''}`} /></div>
+        <div id={id}><MarkdownBody text={item.text} live={live} copy={false} className={`cv-reasoning-body pv${live ? ' live' : ''}`} /></div>
       </MotionFold>
     </div>
   )
@@ -873,7 +876,12 @@ export default function ChatView({
     })
     void loadSessionGovernance()
   }
-  const handleEditAndRewind = async (item) => {
+  // A sent or queued message's pictures, as the attachments they were.
+  const picturesOf = (message) => Promise.all((message.images ?? []).map(async (image) => ({
+    kind: 'image', name: 'Picture', mime: image.mime,
+    dataUrl: await chatImageDataUrl(apiFor(elsewhere ? chat.executor : null), image, elsewhere ? chat.id : null),
+  })))
+  const editInNewChat = async (item) => {
     if (rewindingId || paired) return
     const check = canRewindMessage(chat, item, { thisDevice, allowRemote: !paired && reachable })
     if (!check.allowed) {
@@ -883,23 +891,29 @@ export default function ChatView({
     setRewindingId(item.id)
     setHeaderError(null)
     try {
+      const api = apiFor(elsewhere ? chat.executor : null)
+      // Its files and pictures go along. They are read first, so a picture
+      // that cannot be read leaves no half-made chat behind.
+      const { text: words, documents } = splitReferences(item.text ?? '')
+      const pictures = await picturesOf(item)
       const forkResult = await forkBeforeMessage(
-        apiFor(elsewhere ? chat.executor : null),
+        api,
         chat.id,
         item.id,
         { exclusive: true },
       )
-      const seed = buildRewindSeed({ forkResult, originalPrompt: item.text ?? '' })
+      const seed = buildRewindSeed({ forkResult, originalPrompt: words })
       if (seed.chatId) {
         requestApp('open-chat', {
           chatId: seed.chatId,
           // It runs where this chat runs, whether or not the answer says so.
           session: elsewhere && !seed.session.executor ? { ...seed.session, executor: chat.executor } : seed.session,
           draft: seed.draft,
+          attachments: [...documents, ...pictures],
         })
       }
     } catch (rewindErr) {
-      setHeaderError(errorCopy(rewindErr))
+      setHeaderError(plainWords(errorCopy(rewindErr)))
     } finally {
       setRewindingId(null)
     }
@@ -1620,6 +1634,24 @@ export default function ChatView({
     launch.current = null
   }, [firstPrompt?.id])
 
+  const goToLatest = () => {
+    const el = scrollRef.current
+    if (!el) return
+    const settle = () => {
+      followLatest.current = true
+      el.scrollTop = el.scrollHeight
+    }
+    if (!phone) inputRef.current?.focus({ preventScroll: true })
+    if (!motionAllowed()) return settle()
+    const start = jumpStart(el)
+    if (start != null) el.scrollTop = start
+    const end = el.scrollHeight - el.clientHeight
+    // Text that came in on the way is followed too; a reader who scrolled off
+    // meanwhile is left alone.
+    el.addEventListener('scrollend', () => { if (el.scrollTop >= end - 2) settle() }, { once: true })
+    el.scrollTo({ top: end, behavior: 'smooth' })
+  }
+
   const scrollToQuestion = () => {
     const question = Array.from(threadRef.current?.querySelectorAll('[data-live-question]') ?? [])
       .find((node) => node.dataset.liveQuestion === pendingQuestion?.id)
@@ -1903,11 +1935,7 @@ export default function ChatView({
   const pullBack = (message) => {
     if (busy || !reachable) return
     return control(async () => {
-      const api = apiFor(elsewhere ? chat.executor : null)
-      const pictures = await Promise.all((message.images ?? []).map(async (image) => ({
-        kind: 'image', name: 'Picture', mime: image.mime,
-        dataUrl: await chatImageDataUrl(api, image, elsewhere ? chat.id : null),
-      })))
+      const pictures = await picturesOf(message)
       await removeQueued(chat.id, message.id)
       advanceComposerDraft(composerKey)
       if (message.text) setText((typed) => (typed.trim() ? `${message.text}\n${typed}` : message.text))
@@ -1952,13 +1980,14 @@ export default function ChatView({
       // this item whole, so a beat the throttle holds back never
       // loses text: the settle carries the complete reply.
       return (
-        <MarkdownBody
-          key={item.id}
-          text={item.text}
-          live
-          className="cv-node cv-agent pv"
-          tail='<span class="cv-caret" aria-hidden="true"></span>'
-        />
+        <Reply key={item.id}>
+          <MarkdownBody
+            text={item.text}
+            live
+            className="cv-agent pv"
+            tail='<span class="cv-caret" aria-hidden="true"></span>'
+          />
+        </Reply>
       )
     }
     if (item.kind === 'message') {
@@ -1977,7 +2006,7 @@ export default function ChatView({
             </div>
           )
         }
-        // The words, then the pictures sent with them, plus rewind.
+        // The words, then the pictures sent with them, plus the way to edit them.
         const rewindCheck = !paired ? canRewindMessage(chat, item, { thisDevice, allowRemote: reachable }) : null
         const userActions = !paired && item.id ? (
           <div className="cv-user-actions">
@@ -1985,11 +2014,11 @@ export default function ChatView({
               type="button"
               className="cv-user-action"
               disabled={!rewindCheck?.allowed || rewindingId === item.id}
-              title={rewindCheck?.allowed ? 'Fork this chat before this prompt and edit it' : rewindCheck?.reason}
-              onClick={() => handleEditAndRewind(item)}
+              title={rewindCheck?.allowed ? 'Opens a new chat with everything before this message, and this message ready to edit. This chat stays as it is.' : rewindCheck?.reason}
+              onClick={() => editInNewChat(item)}
             >
-              <ArrowUUpLeft size={16} aria-hidden="true" />
-              {rewindingId === item.id ? 'Rewinding…' : 'Edit & rewind'}
+              <PencilSimple size={16} aria-hidden="true" />
+              {rewindingId === item.id ? 'Opening…' : 'Edit in a new chat'}
             </button>
           </div>
         ) : null
@@ -2040,6 +2069,7 @@ export default function ChatView({
               <span className="pv">{speakerLabel}</span>
             </div>
             <MarkdownBody text={handoffBody} className="cv-agent pv" />
+            <CopyReply text={handoffBody} />
           </div>
         )
       }
@@ -2050,13 +2080,17 @@ export default function ChatView({
       // beside chat" chip.
       if (BESIDE && !elsewhere && devServersIn(item.text).length) {
         return (
-          <div key={item.id} className="cv-node cv-agent-wrap" data-search-message={item.id} tabIndex={-1}>
-            <MarkdownBody text={item.text} className="cv-agent pv" />
+          <Reply key={item.id} text={item.text}>
+            <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
             <DevServerChips text={item.text} chatId={chat.id} />
-          </div>
+          </Reply>
         )
       }
-      return <MarkdownBody key={item.id} text={item.text} className="cv-node cv-agent pv" messageId={item.id} />
+      return (
+        <Reply key={item.id} text={item.text}>
+          <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
+        </Reply>
+      )
     }
     const question = chatQuestion(item)
     if (question) return <QuestionCard key={item.id} item={item} model={question} onAnswer={answerDecision} busy={busy} reachable={reachable} />
@@ -2266,7 +2300,7 @@ export default function ChatView({
           </ComponentBoundary>
           <div className="cv-scroll" ref={scrollRef} onScroll={(event) => {
             const el = event.currentTarget
-            followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32
+            followLatest.current = atLatest(el)
           }}>
             <div className="cv-thread" ref={threadRef}>
               {rail.length === 0 && bot ? bot.waiting ?? null : rail.length === 0 && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
@@ -2281,6 +2315,8 @@ export default function ChatView({
 
           <ComponentBoundary key={chat.id + ":composer"} label="Composer">
           <div className="cv-composer">
+        <LatestButton key={chat.id} scrollRef={scrollRef} threadRef={threadRef} following={followLatest}
+          newest={newestWords(rail)} onJump={goToLatest} />
         {/* On the phone the browser never opens by itself: the chat says
             the agent is in it, and a tap opens the browser. */}
         {isMobile && isBrowsing(chat) && (

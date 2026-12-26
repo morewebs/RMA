@@ -39,6 +39,7 @@ import {
   updateChatWindow,
 } from './chat-windows.js'
 import { composerDrafts } from './composer-drafts.js'
+import { addAttachment } from './attachments.js'
 import { isMac, useShortcut } from './keyboard.jsx'
 import { PhoneLayoutContext } from './phone-layout.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -252,6 +253,7 @@ export default function ChatWindowShell({ initialChatId }) {
     if (kind === 'open-chat' && payload?.chatId) {
       if (payload.session) ensureChat(payload.session)
       if (typeof payload.draft === 'string') composerDrafts.write(payload.chatId, payload.draft)
+      for (const item of payload.attachments ?? []) addAttachment(item, payload.chatId)
       setActiveChatId(payload.chatId)
       return
     }

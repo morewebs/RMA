@@ -138,21 +138,21 @@ export function canRevertTurn(chat, { mode = 'files_only', thisDevice = null, sn
  */
 export function canRewindMessage(chat, message, { thisDevice = null, allowRemote = false } = {}) {
   if (!chat?.id) {
-    return { allowed: false, reason: 'No active chat to fork.' }
+    return { allowed: false, reason: 'No chat is open.' }
   }
   if (!message || message.kind !== 'message' || message.role !== 'user' || !message.id) {
-    return { allowed: false, reason: 'Rewind starts from one of your sent prompts.' }
+    return { allowed: false, reason: 'Only a message you sent can be edited in a new chat.' }
   }
   if (!allowRemote && isRemoteChat(chat, thisDevice)) {
     return {
       allowed: false,
-      reason: 'Forking a chat before a message runs only on the computer that owns it.',
+      reason: 'This works on the computer that runs the chat.',
     }
   }
   if (isChatBusy(chat)) {
     return {
       allowed: false,
-      reason: 'Wait for the current turn to finish before forking from this message.',
+      reason: 'Available when this reply ends.',
     }
   }
   return { allowed: true, reason: null }

@@ -98,8 +98,8 @@ test('a queued message shows its pictures, and Edit brings them back', () => {
   const chat = read('ChatView.jsx')
   assert.match(chat, /className="cv-queue-pics"/)
   const edit = chat.slice(chat.indexOf('const pullBack ='), chat.indexOf('const steerLabel ='))
-  assert.match(edit, /const api = apiFor\(elsewhere \? chat\.executor : null\)/)
-  assert.match(edit, /await chatImageDataUrl\(api, image, elsewhere \? chat\.id : null\)[\s\S]*await removeQueued\(chat\.id, message\.id\)[\s\S]*addAttachment\(picture, composerKey\)/)
+  assert.match(chat, /await chatImageDataUrl\(apiFor\(elsewhere \? chat\.executor : null\), image, elsewhere \? chat\.id : null\)/)
+  assert.match(edit, /await picturesOf\(message\)[\s\S]*await removeQueued\(chat\.id, message\.id\)[\s\S]*addAttachment\(picture, composerKey\)/)
 })
 
 test('the large view is one of the dialog family, and the webview can show and drop pictures', () => {

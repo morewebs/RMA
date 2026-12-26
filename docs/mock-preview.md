@@ -167,6 +167,8 @@ Claude Code has `/btw`.
 
 Send a message starting with `demo work` to watch a turn with steps, thinking
 and a sentence between them: the live work line, its timer and the step swap.
+`demo reply 6` streams one long reply with code in it, for scrolling back and
+copying. Pictures sent with a message stay with it until the scenario changes.
 Unimplemented backend actions return a readable
 501 error rather than claiming success. Add API fixtures as new backend-driven
 features need them; frontend-only changes need no fixture updates.

@@ -16,6 +16,7 @@ import {
   menuAt,
   menuKeyOf,
   stepPickableIndex,
+  OPENREMOTE_COMMANDS,
   onlyCommands,
   takeCommands,
 } from './composer-menus.js'

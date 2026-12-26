@@ -798,7 +798,6 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 }
 
 .cv-input-panel {
-  max-width: 600px;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -1322,10 +1321,6 @@ html[data-reduce-motion] .cv-caret {
 
 /* "Open beside chat" under a reply that names a dev server on this
    computer (ported from the browser branch). */
-.cv-agent-wrap > .cv-agent {
-  margin: 0;
-}
-
 .cv-dev-row {
   display: flex;
   flex-wrap: wrap;
