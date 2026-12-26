@@ -320,6 +320,12 @@ try {
     const response = await fetch(url)
     assert.match(response.headers.get('content-type') ?? '', /text\/html/, `Fixture URL returned HTTP ${response.status}`)
     await response.body?.cancel()
+    // A page that has just changed width gives back its history entries, and
+    // that step back lands late. Leave the page first, so it cannot replace
+    // the one loaded here.
+    await send('Page.navigate', { url: 'about:blank' })
+    await wait("location.href === 'about:blank'")
+    await send('Page.resetNavigationHistory')
     const { errorText } = await send('Page.navigate', { url })
     assert.ok(!errorText, errorText)
     await wait(`location.search === ${JSON.stringify(search)} && document.getElementById('root') !== null`)
@@ -1241,7 +1247,10 @@ try {
       await evalPage(`(${dismiss}).click()`)
       await wait("document.querySelector('.cv-strip[data-kind=problem]')?.textContent.includes('Fixture could not dismiss the question')")
       assert.equal(await evalPage(visible('.cv-question-form')), true)
-      assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), message)
+      // The refused message is held over the box with its own words, and the
+      // box is free for the next one.
+      assert.equal(await evalPage("document.querySelector('.cv-strip[data-kind=problem] .cv-held-words').textContent"), message)
+      assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), '')
       assert.equal(await evalPage(field), before, 'the field stays where it was')
       await evalPage("[...document.querySelectorAll('.cv-strip[data-kind=problem] button')].find(el => el.textContent === 'Try again').click()")
       await wait(`!document.querySelector('.cv-question-form') && document.querySelector('.cv-thread').textContent.includes(${JSON.stringify(message)})`)
