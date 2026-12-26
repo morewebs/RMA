@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { ChartLineUp, CaretLeft, CaretRight } from '@phosphor-icons/react'
+import { ChartLineUp, CaretLeft, CaretRight, ClockCountdown } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { useConsole } from './state/console.jsx'
@@ -9,6 +9,7 @@ import MotionFold from './MotionFold.jsx'
 import { harnessName } from './harness-names.js'
 import { quotaTone } from './acp-manager.js'
 import { NO_ACCOUNT_LIMITS, accountSupport } from './app-accounts.js'
+import { resetWait, troubleNote, usageTrouble } from './app-usage.js'
 import { UsageDetails, UsageRefresh, useAppUsage } from './UsageDetails.jsx'
 import { useDeviceCapabilities } from './use-app-accounts.js'
 import './app-usage.css'
@@ -25,20 +26,42 @@ export default function AppUsage({ chat, onMetrics }) {
   return <UsageButton key={target ?? machineId ?? 'local'} apiFor={apiFor} target={target} chat={chat} unreported={unreported} onMetrics={onMetrics} />
 }
 
-function UsageAccount({ account, now }) {
+// A long label says who by itself: the mark beside it is the App.
+const LONG_LABEL = 14
+
+/** What a closed account still says: the limit it will meet first. */
+function Tightest({ limit, several, now }) {
+  if (!limit) return <span className="usage-aside">Limits unavailable</span>
+  return <>
+    <span className="usage-aside">{limit.name}{several && limit.group && <span className="usage-sr"> for {limit.group}</span>}</span>
+    <b data-tone={quotaTone(limit.left)}>{limit.left}%<span className="usage-sr"> left</span></b>
+    {limit.reset != null && <span className="usage-reset"><span className="usage-sr">, resets in </span>{resetWait(limit.reset, now)}</span>}
+  </>
+}
+
+function UsageAccount({ account, only, now }) {
   const details = useId()
-  const [expanded, setExpanded] = useState(account.active)
+  const [expanded, setExpanded] = useState(account.active || only)
+  const name = `${harnessName(account.app)}${account.label ? ` · ${account.label}` : ''}`
+  const { tightest } = account
+  const several = account.groups.length > 1
+  const trouble = usageTrouble(account, now)
+  const note = account.windows.length ? troubleNote(account, now) : null
+  const about = [name, !expanded && several && tightest?.group && `${tightest.group}: ${tightest.name.toLowerCase()}`, trouble]
   return (
     <section>
       <button type="button" className="usage-identity" aria-expanded={expanded} aria-controls={details}
-        onClick={() => setExpanded(value => !value)}>
-        <span aria-hidden="true" style={{ display: 'flex' }}><HarnessMark harness={account.app} size={16} /></span>
-        <strong>{harnessName(account.app)}{account.label && ` · ${account.label}`}</strong>
-        <span className="usage-plan">{account.plan}</span>
-        <CaretRight size={13} aria-hidden="true" />
+        title={about.filter(Boolean).join('\n')} onClick={() => setExpanded(value => !value)}>
+        <span className="usage-mark" aria-hidden="true"><HarnessMark harness={account.app} size={16} /></span>
+        <span className="usage-name"><strong>{account.label?.length > LONG_LABEL
+          ? <><span className="usage-sr">{harnessName(account.app)} </span>{account.label}</> : name}</strong><CaretRight size={11} aria-hidden="true" />
+          {note && !expanded && <ClockCountdown size={13} role="img" aria-label={note} />}</span>
+        {expanded
+          ? <span className="usage-aside usage-about">{note ?? <span className="usage-plan">{account.plan}</span>}</span>
+          : <Tightest limit={tightest} several={several} now={now} />}
       </button>
       <MotionFold id={details} open={expanded}>
-        <UsageDetails account={account} now={now} />
+        <UsageDetails account={account} now={now} words={false} credits />
       </MotionFold>
     </section>
   )
@@ -64,9 +87,7 @@ function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
   useBack(open, close)
   useDialog(panelRef, close, { open })
   const usage = useAppUsage(apiFor, target, { open, chat })
-  const { accounts, ring, now, busy, loading, failed } = usage
-  const describe = left => left == null ? 'unavailable' : `${left}% left`
-  const label = `App usage: 5-hour limit ${describe(ring.fiveHour)}, weekly limit ${describe(ring.weekly)}`
+  const { accounts, ring, ringLabel: label, now, busy, loading, failed } = usage
   return <>
     <button ref={trigger} type="button" className="sb-foot-shortcut usage-trigger"
       aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog" popoverTarget={id}>
@@ -84,19 +105,20 @@ function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
         event.currentTarget.scrollTop = 0
         const rect = trigger.current.getBoundingClientRect()
         event.currentTarget.style.setProperty('--usage-bottom', `${window.innerHeight - rect.top + 6}px`)
-        event.currentTarget.style.setProperty('--usage-left', `${Math.max(8, Math.min(rect.left, window.innerWidth - 316))}px`)
+        event.currentTarget.style.setProperty('--usage-left', `${Math.max(8, Math.min(rect.left, window.innerWidth - 344))}px`)
       }}
       onToggle={event => setOpen(event.newState === 'open')}>
       <header>
         {phone && <button type="button" aria-label="Back" onClick={close}><CaretLeft size={20} /></button>}
         App usage
         <UsageRefresh usage={usage} />
+        {accounts.length > 0 && <div className="usage-columns" aria-hidden="true"><span>Left</span><span>Resets in</span></div>}
       </header>
       <div className="usage-list" aria-busy={busy} key={`${opening}:${chat?.id}:${chat?.harness}:${chat?.appAccountId}`}>
         {unreported && <p className="usage-status"><small>{NO_ACCOUNT_LIMITS}</small></p>}
         {loading ? 'Checking limits…' : failed ? 'Couldn’t reach this computer. RMA will try again.' :
           !accounts.length ? 'Connect Codex, Claude Code, Grok or Antigravity to see usage.' :
-          accounts.map(account => <UsageAccount key={`${account.app}:${account.id}`} account={account} now={now} />)}
+          accounts.map(account => <UsageAccount key={`${account.app}:${account.id}`} account={account} only={accounts.length === 1} now={now} />)}
       </div>
       <footer>
         <button type="button" className="usage-metrics" aria-haspopup="dialog" onClick={() => {

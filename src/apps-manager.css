@@ -266,15 +266,15 @@
 
 .dv-act.dv-apps-primary {
   border-color: transparent;
-  background: #dcd5e8;
-  color: #251e2e;
+  background: var(--primary-button);
+  color: var(--on-primary-button);
   font-weight: 650;
   cursor: pointer;
 }
 
 .dv-act.dv-apps-primary:hover:not(:disabled) {
-  background: #ebe4f5;
-  color: #251e2e;
+  background: var(--primary-button-hover);
+  color: var(--on-primary-button);
 }
 
 .dv-act.dv-apps-primary svg {
@@ -1237,14 +1237,6 @@
 .dv-apps--window .manager-usage > small {
   display: block;
   font: 400 var(--type-ui) var(--font-sans);
-}
-
-.dv-apps--window .manager-usage .usage-details {
-  gap: 14px 28px;
-}
-
-.dv-apps--window .manager-usage .usage-window > div {
-  font: 500 var(--type-ui) var(--font-sans);
 }
 
 /* A slow usage response can replace a line of copy with quota meters. */

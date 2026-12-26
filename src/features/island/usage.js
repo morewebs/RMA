@@ -1,5 +1,6 @@
 // App usage at a glance: what one App has left, and how often to ask. Pure.
 
+import { periodLimits } from '../../app-usage.js'
 import { harnessName } from '../../harness-names.js'
 import { t } from '../../i18n/index.js'
 import { isCorner } from './corner.js'
@@ -23,11 +24,14 @@ export function usageCadence(prefs, state, card = false) {
 
 const TRAY_EVERY = 300
 
-/** "Claude Code: 5-hour limit 62% left, Weekly limit 80% left", one line for each App. */
+/** "Claude Code: 5 hours 62% left, Week 80% left", one line for each App. */
 export function trayLines(view) {
   return view.accounts.filter((account) => !account.id && account.windows?.length).map((account) => {
-    const limits = account.windows.filter((w) => w.left != null)
-      .map((w) => t('{limit} {left}% left', { limit: w.label, left: w.left }))
+    // Its menu has one short line for an App, so of several model groups the tightest speaks.
+    const { fiveHour, weekly } = periodLimits(account)
+    const other = account.windows.filter((w) => w.period !== '5h' && w.period !== 'weekly')
+    const limits = [fiveHour, weekly, ...other].filter(Boolean)
+      .map((w) => t('{limit} {left}% left', { limit: w.name, left: w.left }))
     return limits.length ? `${harnessName(account.app)}: ${limits.join(', ')}` : null
   }).filter(Boolean)
 }

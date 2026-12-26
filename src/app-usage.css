@@ -14,7 +14,7 @@
   position: fixed;
   inset: auto auto var(--usage-bottom) var(--usage-left);
   margin: 0;
-  width: min(308px, calc(100vw - 16px));
+  width: min(336px, calc(100vw - 16px));
   max-height: calc(100dvh - 90px);
   padding: 0 14px;
   background: var(--surface-raised);
@@ -28,7 +28,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.usage-panel header, .usage-identity, .usage-window > div, .usage-balance {
+.usage-panel header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -37,7 +37,10 @@
 .usage-panel header {
   position: sticky;
   top: 0;
-  height: 42px;
+  z-index: 1;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 5px 0 4px;
   background: var(--surface-raised);
   font-weight: 600;
   border-bottom: 1px solid var(--line);
@@ -76,6 +79,20 @@
   padding-inline: 8px;
   border-radius: var(--radius-control);
 }
+/* One set of columns for the whole panel: what is left stands under "Left"
+   everywhere, in an open account and in a closed one. */
+.usage-panel { --usage-left-column: 38px; --usage-reset-column: 52px; }
+.usage-columns {
+  display: grid;
+  grid-template-columns: var(--usage-left-column) var(--usage-reset-column);
+  justify-content: end;
+  gap: 8px;
+  width: 100%;
+  color: var(--text-3);
+  font: 400 11px/16px var(--font-sans);
+  text-align: right;
+  white-space: nowrap;
+}
 @media (hover: hover) {
   .usage-panel button:enabled:hover { background: var(--surface-hover); }
 }
@@ -95,44 +112,114 @@
   font-variant-numeric: tabular-nums;
 }
 .usage-panel[data-fullscreen] header {
-  z-index: 1;
   justify-content: start;
-  height: calc(56px + env(safe-area-inset-top));
-  padding-top: env(safe-area-inset-top);
+  padding-top: calc(6px + env(safe-area-inset-top));
   background: var(--bg-app);
   font-size: 16px;
 }
 .usage-panel[data-fullscreen] header button { width: var(--control-touch); height: var(--control-touch); }
 .usage-panel[data-fullscreen] header button:first-child { margin-inline: -12px 0; }
-.usage-panel[data-fullscreen] header button:last-child { margin-left: auto; }
+.usage-panel[data-fullscreen] { --usage-left-column: 44px; --usage-reset-column: 60px; }
+.usage-panel[data-fullscreen] .usage-limit { height: 32px; }
+.usage-panel[data-fullscreen] .usage-reset { line-height: 32px; }
+.usage-panel[data-fullscreen] .usage-columns { font-size: 12px; }
 .usage-panel[data-fullscreen] :is(.usage-identity, .usage-metrics) { min-height: var(--control-touch); }
 .usage-list:not(:has(section)) { padding: 12px 0; }
-.usage-list section { padding: 4px 0; }
+.usage-list section { padding: 2px 0; }
 .usage-list section + section { border-top: 1px solid var(--line); }
 .usage-identity {
-  width: 100%;
-  min-height: 40px;
-  padding: 6px 0;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto var(--usage-left-column) var(--usage-reset-column);
+  align-items: center;
+  gap: 8px;
+  height: 36px;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   cursor: pointer;
 }
-.usage-details { padding: 4px 0 8px; }
+.usage-mark { display: flex; }
+.usage-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.usage-name strong { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.usage-name svg { flex: none; color: var(--text-3); }
+.usage-identity[aria-expanded="true"] .usage-name svg { rotate: 90deg; }
+.usage-aside { color: var(--text-2); font-size: 12px; }
+.usage-about, .usage-aside:last-child { grid-column: 3 / -1; text-align: right; }
+.usage-identity b, .usage-identity .usage-reset { text-align: right; }
+.usage-details { padding: 0 0 8px; }
+.usage-list .usage-details, .usage-list section small { margin-inline-start: 24px; }
+/* The fold clips while it moves. The exact time of a reset stands above its row, so not then. */
+.usage-list .motion-fold:has(.usage-reset:is(:hover, :focus-visible)), .usage-list .motion-fold:has(.usage-reset:is(:hover, :focus-visible)) > div { overflow: visible; }
+.usage-list section .usage-details small { margin: 0; }
 .usage-status { margin: 0 0 8px; }
-.usage-identity > svg:last-child { flex: none; color: var(--text-2); }
-.usage-identity[aria-expanded="true"] > svg:last-child { rotate: 90deg; }
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .usage-identity > svg:last-child { transition: rotate var(--motion-menu) ease; }
-}
-.usage-identity strong { margin-right: auto; font-weight: 600; }
 .usage-plan { text-transform: capitalize; }
 .usage-plan, .usage-list small, .manager-usage small { font-size: 12px; color: var(--text-2); }
-.usage-list .usage-details > div + div { margin-top: 8px; }
-:is(.usage-list, .manager-usage) b { font-weight: 500; }
+:is(.usage-list, .usage-details) b { font-weight: 500; }
+
+/* The limits themselves, here, in Settings and in the island. */
+.usage-details ul { list-style: none; margin: 0; padding: 0; }
+.usage-details p { margin: 0; }
+.usage-group {
+  overflow: hidden;
+  height: 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-details > [role="group"] + [role="group"] { margin-top: 6px; }
+.usage-limit {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) var(--usage-left-column, 60px) var(--usage-reset-column, 116px);
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  white-space: nowrap;
+}
+.usage-limit-name { overflow: hidden; text-overflow: ellipsis; }
+.usage-limit > b, .usage-limit-missing small { text-align: right; }
+.usage-limit > .usage-credits { grid-column: 3; }
+.usage-limit-missing small { grid-column: 2 / -1; }
+.usage-bar { overflow: hidden; height: 4px; border-radius: 2px; background: var(--line-control); }
+.usage-bar > span { display: block; height: 100%; border-radius: 2px; background: currentColor; color: var(--text-3); }
+.usage-reset {
+  position: relative;
+  justify-self: end;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  cursor: default;
+}
+.usage-panel .usage-reset:enabled:hover { background: none; color: var(--text-1); }
+.usage-reset:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.usage-reset[data-exact]:is(:hover, :focus-visible)::after {
+  content: attr(data-exact);
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: calc(100% + 4px);
+  padding: 4px 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-1);
+  box-shadow: 0 2px 8px #0003;
+  pointer-events: none;
+}
+.usage-sr { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .usage-name svg:first-of-type { transition: rotate var(--motion-menu) ease; }
+}
 .manager-usage {
   min-width: 0;
   color: var(--text-1);
@@ -141,32 +228,9 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.manager-usage .usage-details {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: 12px 20px;
-  align-items: start;
-  padding: 0 0 4px;
-}
-.manager-usage .usage-window > div { flex-wrap: wrap; gap: 0 4px; }
-.manager-usage .usage-window b { white-space: nowrap; }
-.manager-usage .usage-balance { flex-wrap: wrap; }
-.manager-usage meter {
-  display: block;
-  width: 100%;
-  height: 4px;
-  margin: 5px 0;
-  appearance: none;
-  border: 0;
-  border-radius: 4px;
-  background: var(--line-control);
-  color: var(--text-accent);
-}
-.manager-usage meter::-webkit-meter-bar { border: 0; background: transparent; }
-.manager-usage meter::-webkit-meter-optimum-value { background: currentColor; border-radius: 4px; }
-.manager-usage meter::-moz-meter-bar { background: currentColor; border-radius: 4px; }
-:is(.usage-trigger, .usage-list, .manager-usage) [data-tone="warning"] { color: var(--attention); }
-:is(.usage-trigger, .usage-list, .manager-usage) [data-tone="critical"] { color: var(--red); }
+.manager-usage .usage-details { max-width: 560px; padding: 0 0 4px; }
+:is(.usage-trigger, .usage-list, .usage-details) [data-tone="warning"] { color: var(--attention); }
+:is(.usage-trigger, .usage-list, .usage-details) [data-tone="critical"] { color: var(--red); }
 .usage-refresh {
   display: inline-flex;
   align-items: center;

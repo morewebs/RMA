@@ -13,7 +13,7 @@ test('manager matches the App and account id, never falling back to another sign
   const accounts = usage.usageView(rows).accounts
   const work = usage.accountUsage(accounts, 'codex', 'work')
   assert.equal(work.credits, 0)
-  assert.deepEqual(work.windows, [{ label: '5-hour limit', left: 93 }, { label: 'Weekly limit', left: 42 }])
+  assert.deepEqual(work.windows.map((w) => [w.name, w.left]), [['5 hours', 93], ['Week', 42]])
   assert.equal(usage.accountUsage(accounts, 'codex').windows[0].left, 70)
   assert.equal(usage.accountUsage(accounts, 'codex', 'other'), undefined)
   assert.equal(usage.accountUsage(accounts, 'claude', 'work'), undefined)
@@ -54,6 +54,74 @@ test('the upper and lower arcs show only the active account’s five-hour and we
   assert.deepEqual(view.ring, { fiveHour: 74, weekly: 59 })
   assert.deepEqual(usage.usageView(rows, { harness: 'codex' }, 1000).ring, { fiveHour: null, weekly: 2 })
   assert.deepEqual(usage.usageView(rows, {}, 1000).ring, { fiveHour: null, weekly: null })
+})
+
+const TWO_GROUPS = [
+  { label: 'Gemini Models Weekly', group: 'Gemini Models', period: 'weekly', left: 99 },
+  { label: 'Gemini Models 5-hour limit', group: 'Gemini Models', period: '5h', left: 100 },
+  { label: 'Claude and GPT models Weekly', group: 'Claude and GPT models', period: 'weekly', left: 12 },
+  { label: 'Claude and GPT models 5-hour limit', group: 'Claude and GPT models', period: '5h', left: 40 },
+]
+const labelsOnly = (windows) => windows.map(({ label, left }) => ({ label, left }))
+
+test('model groups keep their own limits, shortest first, also from a daemon that sends labels alone', () => {
+  for (const windows of [TWO_GROUPS, labelsOnly(TWO_GROUPS)]) {
+    const [account] = usage.usageView([{ app: 'agy', windows }]).accounts
+    assert.deepEqual(account.groups.map((g) => [g.name, g.windows.map((w) => [w.name, w.left])]), [
+      ['Gemini models', [['5 hours', 100], ['Week', 99]]],
+      ['Claude and GPT models', [['5 hours', 40], ['Week', 12]]],
+    ])
+    assert.equal(account.weeklyMissing, false, 'it reports two weekly limits')
+    assert.equal(account.tightest.left, 12)
+  }
+})
+
+test('the ring shows the group of the chat’s model, or the lowest, and says which', () => {
+  const ring = (model, windows = TWO_GROUPS) => usage.usageView([{ app: 'agy', windows }], { harness: 'agy', model })
+  const gemini = ring('gemini-3-pro')
+  assert.deepEqual(gemini.ring, { fiveHour: 100, weekly: 99 })
+  assert.equal(gemini.ringLabel, 'App usage for Gemini models: 5 hours 100% left, week 99% left')
+  assert.deepEqual(ring('gpt-oss-120b').ring, { fiveHour: 40, weekly: 12 })
+  for (const unknown of [null, 'some-model']) {
+    assert.deepEqual(ring(unknown).ring, { fiveHour: 40, weekly: 12 })
+    assert.equal(ring(unknown).ringLabel, 'App usage for Claude and GPT models (the lowest): 5 hours 40% left, week 12% left')
+  }
+  const mixed = TWO_GROUPS.map((w) => (w.left === 40 ? { ...w, left: 100 } : w.left === 100 ? { ...w, left: 30 } : w))
+  assert.equal(ring(null, mixed).ringLabel,
+    'App usage (the lowest): 5 hours 30% left (Gemini models), week 12% left (Claude and GPT models)')
+})
+
+test('a limit for every model speaks for a chat, and one for its own model joins it', () => {
+  const windows = [{ label: '5-hour limit', left: 63 }, { label: 'Weekly', left: 41 }, { label: 'Weekly Opus', left: 7 }]
+  const ring = (model) => usage.usageView([{ app: 'claude', windows }], { harness: 'claude', model })
+  assert.equal(ring('sonnet').ringLabel, 'App usage: 5 hours 63% left, week 41% left')
+  assert.equal(ring('claude-opus-4-6').ringLabel, 'App usage: 5 hours 63% left, week 7% left (Opus)')
+  assert.deepEqual(ring(null).accounts[0].groups.map((g) => g.name), [null, 'Opus'])
+})
+
+test('a limit no rule knows keeps the words of its provider', () => {
+  const names = (windows) => usage.usageView([{ app: 'grok', windows }]).accounts[0].windows.map((w) => w.name)
+  assert.deepEqual(names([{ label: 'Plan limit', left: 5 }]), ['Plan limit'])
+  assert.deepEqual(names([{ label: 'Other Models Burst', group: 'Other Models', period: null, left: 5 }]), ['Burst'])
+  assert.deepEqual(names([{ label: '3-hour limit', left: 5 }, { label: 'Daily', left: 5 }, { label: 'Monthly', left: 5 }]), ['3 hours', 'Day', 'Month'])
+})
+
+test('of two limits that are equally low, the longer one is the one to know about', () => {
+  const [account] = usage.usageView([{ app: 'codex', windows: [{ label: 'Weekly', left: 0 }, { label: '5-hour limit', left: 0 }] }]).accounts
+  assert.equal(account.tightest.name, 'Week')
+})
+
+test('the wait for a reset stays short enough for its column', () => {
+  const at = (minutes) => usage.resetWait(minutes * 60_000, 0)
+  assert.deepEqual([0, 28, 60, 130, 661, 1440, 9600].map(at), ['1m', '28m', '1h', '2h 10m', '11h', '1d', '6d 16h'])
+})
+
+test('one account that could not be checked does not age the others', () => {
+  assert.equal(usage.readAt([{ checked_at: 5, status: 'stale' }, { checked_at: 90 }, { checked_at: 80 }]), 80)
+  assert.equal(usage.readAt([{ checked_at: 5, status: 'offline' }, { checked_at: 3, status: 'offline' }]), 3)
+  assert.equal(usage.readAt([{}]), null)
+  assert.equal(usage.troubleNote({ status: 'stale', checked_at: 0 }, 48 * 60_000), 'Couldn’t check, 48 min old')
+  assert.equal(usage.troubleNote({ checked_at: 0 }, 1), null)
 })
 
 test('missing data never looks like a full or exhausted plan', () => {

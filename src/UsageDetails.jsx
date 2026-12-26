@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowsClockwise } from '@phosphor-icons/react'
-import { formatResetCountdown, quotaTone } from './acp-manager.js'
-import { accountUsage, checkedWords, unreachedRows, usageDelay, usageTrouble, usageView } from './app-usage.js'
+import { quotaTone } from './acp-manager.js'
+import { accountUsage, checkedWords, readAt, resetWait, unreachedRows, usageDelay, usageTrouble, usageView } from './app-usage.js'
 import './app-usage.css'
 
 // So that a click is seen to have done something, also when the answer is quick.
@@ -81,8 +81,7 @@ export function useAppUsage(apiFor, target, { enabled = true, open = true, revis
 
 /** Refresh, and how old what it would renew is. `app` narrows that to one App. */
 export function UsageRefresh({ usage, app = null, className }) {
-  const times = usage.accounts.filter((row) => (!app || row.app === app) && Number.isFinite(row.checked_at)).map((row) => row.checked_at)
-  const checked = checkedWords(times.length ? Math.min(...times) : null, usage.now)
+  const checked = checkedWords(readAt(app ? usage.accounts.filter((row) => row.app === app) : usage.accounts), usage.now)
   const said = usage.refreshing ? 'Checking…' : checked && `Updated ${checked}`
   return (
     <span className="usage-refresh">
@@ -108,26 +107,53 @@ export function ManagerUsage({ usage, app, accountId }) {
   return (
     <div className="manager-usage" aria-busy={usage.busy}>
       {usage.loading ? <small>Checking limits…</small> : !account ?
-        <small>{usage.failed ? 'Couldn’t reach this computer. RMA will try again.' : 'Limits unavailable'}</small> : <UsageDetails account={account} now={usage.now} full />}
+        <small>{usage.failed ? 'Couldn’t reach this computer. RMA will try again.' : 'Limits unavailable'}</small> : <UsageDetails account={account} now={usage.now} />}
     </div>
   )
 }
 
-export function UsageDetails({ account, now, full = false }) {
-  const { windows, credits, weeklyMissing } = account
+const AT = { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }
+const exactReset = (reset) => new Date(reset).toLocaleString(undefined, AT)
+
+function LimitRow({ limit, now, words }) {
+  const tone = quotaTone(limit.left)
+  return (
+    <li className="usage-limit">
+      <span className="usage-limit-name" title={limit.name}>{limit.name}</span>
+      <span className="usage-bar" aria-hidden="true"><span data-tone={tone} style={{ width: `${limit.left}%` }} /></span>
+      <b data-tone={tone}>{limit.left}%{words ? ' left' : <span className="usage-sr"> left</span>}</b>
+      {limit.reset != null && (
+        <button type="button" className="usage-reset" data-exact={exactReset(limit.reset)}
+          aria-label={`Resets in ${resetWait(limit.reset, now)}, ${exactReset(limit.reset)}`}>
+          {words && 'Resets in '}{resetWait(limit.reset, now)}
+        </button>
+      )}
+    </li>
+  )
+}
+
+/**
+ * The limits of one account, in columns. `words` spells out "left" and
+ * "Resets in" where nothing above the columns says so, and says why old
+ * limits are old.
+ */
+export function UsageDetails({ account, now, words = true, credits = false }) {
+  const { windows, groups, weeklyMissing } = account
+  const balance = credits ? account.credits : null
   const trouble = usageTrouble(account, now)
-  if (!windows.length && credits == null) return <small>{trouble ?? 'Limits unavailable'}</small>
+  if (!windows.length && account.credits == null) return <small>{trouble ?? 'Limits unavailable'}</small>
   return (
     <>
-      {trouble && <p className="usage-status"><small>{trouble}</small></p>}
-      <div className="usage-details">
-        {windows.map((w, i) => <div key={i} className="usage-window">
-          <div>{w.label}<b data-tone={quotaTone(w.left)}>{w.left}% left</b></div>
-          {full && <meter aria-label={`${w.label} remaining`} min="0" max="100" value={w.left} data-tone={quotaTone(w.left)} />}
-          {w.reset != null && <small title={new Date(w.reset).toLocaleString()}>{formatResetCountdown(w.reset, now)}</small>}
-        </div>)}
-        {weeklyMissing && <div className="usage-balance">Weekly limit<small>Unavailable</small></div>}
-        {!full && credits != null && <div className="usage-balance">Credits<b>{credits}</b></div>}
+      {trouble && words && <p className="usage-status"><small>{trouble}</small></p>}
+      <div className="usage-details" data-words={words || undefined}>
+        {groups.map((group) => (
+          <div key={group.name ?? ''} role="group" aria-label={group.name ?? 'Limits'}>
+            {groups.length > 1 && group.name && <p className="usage-group" aria-hidden="true">{group.name}</p>}
+            <ul>{group.windows.map((w, i) => <LimitRow key={`${w.period}:${i}`} limit={w} now={now} words={words} />)}</ul>
+          </div>
+        ))}
+        {weeklyMissing && <p className="usage-limit usage-limit-missing"><span className="usage-limit-name">Week</span><small>Not reported</small></p>}
+        {balance != null && <p className="usage-limit"><span className="usage-limit-name">Credits</span><b className="usage-credits">{balance}</b></p>}
       </div>
     </>
   )

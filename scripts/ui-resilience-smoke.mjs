@@ -952,7 +952,7 @@ try {
           delayedAppUsage = false
           await choose('Codex')
           await wait("document.querySelector('.dv-apps-accounts')?.textContent.includes('Work')")
-          await wait(visible('.dv-apps-accounts meter'))
+          await wait(visible('.dv-apps-accounts .usage-bar'))
           assert.deepEqual(await bounds(heading), appTitle)
           delayedAppUsage = true
         }
@@ -967,7 +967,7 @@ try {
       await resize(390, 720)
       await open()
       await wait(visible('.dv-apps[data-phone-screen] .dv-apps-app-picker'))
-      await wait(visible('.dv-apps-usage meter'))
+      await wait(visible('.dv-apps-usage .usage-bar'))
       assert.equal(await evalPage(visible('.dv-apps-nav')), false)
       const phone = await bounds('.dv-apps')
       assert.equal(phone.width, 390)
@@ -984,7 +984,7 @@ try {
       await open({ web: true })
       await wait("document.querySelector('.dv-apps-target')?.textContent.includes('Fixture computer')")
       await choose('Codex')
-      await wait(visible('.dv-apps-accounts meter'))
+      await wait(visible('.dv-apps-accounts .usage-bar'))
       await shot('accounts')
       await press('[aria-label="Close Apps"]')
       await wait("!document.querySelector('.dv-apps')")

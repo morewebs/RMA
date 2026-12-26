@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { appUsage, trayLines, usageCadence, usageWords } from './usage.js'
+import { usageView } from '../../app-usage.js'
 import { targetSize } from './geometry.js'
 
 const row = (app, five, week, extra = {}) => ({ app, windows: [{ label: '5-hour limit', left: five }, { label: 'Weekly', left: week }], ...extra })
@@ -44,9 +45,17 @@ test('the tray is kept true every five minutes, without slowing what is on scree
 
 test('the tray has a line for each App that says what it has left', () => {
   const windows = [{ label: '5-hour limit', left: 62 }, { label: 'Weekly limit', left: 80 }]
-  assert.deepEqual(trayLines({ accounts: [
+  assert.deepEqual(trayLines(usageView([
     { app: 'claude', windows }, { app: 'codex', windows: [] }, { app: 'codex', id: 'work', windows },
-  ] }), ['Claude Code: 5-hour limit 62% left, Weekly limit 80% left'])
+  ], null)), ['Claude Code: 5 hours 62% left, Week 80% left'])
+})
+
+test('an App with several model groups still has one short tray line', () => {
+  const windows = [
+    { label: 'Gemini Models Weekly', left: 99 }, { label: 'Gemini Models 5-hour limit', left: 100 },
+    { label: 'Claude and GPT models Weekly', left: 12 }, { label: 'Claude and GPT models 5-hour limit', left: 40 },
+  ]
+  assert.deepEqual(trayLines(usageView([{ app: 'agy', windows }], null)), ['Antigravity: 5 hours 40% left, Week 12% left'])
 })
 
 test('the compact island grows by 64 only with both the clock and the gauge', () => {
