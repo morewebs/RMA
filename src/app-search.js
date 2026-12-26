@@ -1,7 +1,7 @@
 import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSettingGroups } from './settings-search.js'
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
-import { ACTIONS, fuzzyScore, tieRule } from './shortcuts.js'
-import { chatLabel } from './bot-names.js'
+import { ACTIONS, tieRule } from './shortcuts.js'
+import { bestFit, fold, plainLine, wanted } from './text-match.js'
 import { featureOn } from './features/built-in.js'
 import { FEATURES } from './features/views.js'
 
@@ -64,6 +64,9 @@ export function searchSettingRows({ mobile = false, web = false, paired = false,
   const groups = visibleSettingGroups(mobile, { web })
   const sections = new Set(groups.flatMap((group) => group.sections.map(({ id }) => id)))
   return [...SETTINGS_ENTRIES, ...dynamicEntries({ archived, chats, plugins })]
+    // A shortcut whose action is gone is cleared on the Keyboard page; it is
+    // nothing anybody looks for.
+    .filter(({ key }) => key !== 'keyboard-stale')
     .filter(({ key }) => !key.startsWith('keyboard-view-') || featureOn(key.slice('keyboard-view-'.length)))
     .filter(({ key, section, only, view }) => paired
       ? PAIRED_WEB_SETTINGS.has(key)
@@ -96,54 +99,40 @@ export function searchWorkspaceRows({ tasks = [], bots = [], skills = [], rules 
   ].filter((row) => row.run.record && row.name?.trim())
 }
 
-// Search actual user-visible messages already in the session store. The
-// palette never fetches unseen transcripts or indexes tool output.
-export function searchMessageRows(query, sessions, chats, limit = 40) {
-  const needle = query.trim().replace(/\s+/g, ' ').toLowerCase()
-  if (needle.length < 3) return []
-  const rows = []
-  for (const session of sessions) {
-    const chat = chats?.[session.id]
-    const timeline = chat?.timeline ?? []
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      const item = timeline[i]
-      if (item.kind !== 'message' || !item.id || !['user', 'agent'].includes(item.role) || typeof item.text !== 'string') continue
-      const text = item.text.replace(/\s+/g, ' ').trim()
-      const hit = text.toLowerCase().indexOf(needle)
-      if (hit < 0) continue
-      const start = Math.max(0, hit - 24)
-      const end = Math.min(text.length, start + Math.max(92, needle.length + 48))
-      rows.push({
-        key: `message:${session.id}:${item.id}`,
-        section: 'Messages',
-        name: `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
-        sub: chatLabel(session, chat),
-        veiled: true,
-        subVeiled: true,
-        run: { chat: session.id, message: item.id },
-      })
-      if (rows.length >= limit) return rows
-    }
-  }
-  return rows
+// Where a match is worth more than another: a name before the other words of
+// a row, and within each the whole of it, then a word in it, then the start of
+// a word, then the inside of one. The gaps are wider than what a place in a
+// long text takes off.
+const NAME = { all: 6000, whole: 4300, start: 4000, words: 3500, inside: 2000 }
+const ALIAS = { all: 3000, whole: 2900, start: 2700, words: 2600, inside: 1200 }
+const ACROSS = { start: 2400, inside: 800 }
+const FIT = ['whole', 'start', 'inside']
+
+function fieldScore(query, folded, worth) {
+  if (folded === query.phrase) return worth.all
+  const found = bestFit(folded, query.phrase)
+  const far = found ? Math.min(found.at, 99) + Math.min(folded.length, 500) / 10 : 0
+  if (found && FIT[found.fit] !== 'inside') return worth[FIT[found.fit]] - far
+  if (query.words.length > 1 && query.words.every((word) => FIT[bestFit(folded, word)?.fit ?? 2] !== 'inside')) return worth.words
+  return found ? worth.inside - far : -Infinity
 }
 
 // Let a secondary field find a row without burying a good title hit.
 // Multi-word queries can combine fields, e.g. a chat title and its App.
-export function rankSearchRows(query, rows) {
-  const q = query.trim()
-  const words = q.split(/\s+/)
-  const tie = tieRule(q, (row) => row.section === 'Chats')
-  const phrase = (value, field) => {
-    const score = fuzzyScore(value, field)
-    return score != null && score >= 800 ? score : null
-  }
+export function rankSearchRows(typed, rows) {
+  const query = wanted(typed)
+  if (!query) return [...rows]
+  const tie = tieRule(typed, (row) => row.section === 'Chats')
   return rows.map((row, index) => {
-    const fields = [row.sub, ...(row.terms ?? [])].filter(Boolean)
-    const label = fuzzyScore(q, row.name) ?? -Infinity
-    const alias = Math.max(...fields.map((field) => (phrase(q, field) ?? -Infinity) - 240))
-    const across = words.length > 1 && words.every((word) => [row.name, ...fields].some((field) => phrase(word, field) != null))
-    return { row, index, score: Math.max(label, alias, across ? 620 : -Infinity) }
+    const name = fold(plainLine(row.name))
+    const fields = [row.sub, ...(row.terms ?? [])].filter(Boolean).map((field) => fold(plainLine(field)))
+    let score = Math.max(fieldScore(query, name, NAME), ...fields.map((field) => fieldScore(query, field, ALIAS)))
+    if (query.words.length > 1) {
+      const fits = query.words.map((word) => Math.min(...[name, ...fields].map((field) => bestFit(field, word)?.fit ?? 9)))
+      const worst = Math.max(...fits)
+      if (worst < 9) score = Math.max(score, FIT[worst] === 'inside' ? ACROSS.inside : ACROSS.start)
+    }
+    return { row, index, score }
   })
     .filter(({ score }) => Number.isFinite(score))
     .sort((a, b) => b.score - a.score || (tie?.(a.row, b.row) ?? 0) || a.index - b.index)

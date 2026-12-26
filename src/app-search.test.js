@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { rankSearchRows, scopeSearchRows, searchMessageRows, searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-search.js'
+import { rankSearchRows, scopeSearchRows, searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-search.js'
 
 test('exact chat names beat a view with the same name', () => {
   const view = searchViewRows(['settings'])[0]
@@ -68,19 +68,16 @@ test('scopes narrow the same catalog without changing result destinations', () =
   assert.equal(scopeSearchRows('all', rows), rows)
 })
 
-test('message search finds a readable excerpt only in supplied, visible chats', () => {
-  const chats = {
-    one: { title: 'Release check', timeline: [
-      { kind: 'message', role: 'agent', id: 'msg', text: 'A '.repeat(60) + 'check the\nrollout instructions' },
-      { kind: 'tool', id: 'tool', text: 'rollout instructions' },
-    ] },
-    hidden: { timeline: [{ kind: 'message', role: 'user', id: 'off', text: 'rollout instructions' }] },
-  }
-  const rows = searchMessageRows(' ROLLOUT instructions ', [{ id: 'one' }], chats)
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].sub, 'Release check')
-  assert.match(rows[0].name, /^….*rollout instructions/)
-  assert.deepEqual(rows[0].run, { chat: 'one', message: 'msg' })
-  assert.equal(rows[0].veiled, true)
-  assert.deepEqual(searchMessageRows('ro', [{ id: 'one' }], chats), [])
+test('letters that only follow each other find nothing, and words rank by where they stand', () => {
+  const row = (name, terms) => ({ name, terms, section: 'Actions' })
+  const names = (typed, rows) => rankSearchRows(typed, rows).map(({ name }) => name)
+  assert.deepEqual(names('foot', [
+    row('Saved shortcut for an action this build no longer has'),
+    row('Barefoot'), row('The footer'), row('Go on foot'), row('Foot'), row('Shoes', ['foot']),
+  ]), ['Foot', 'Go on foot', 'The footer', 'Shoes', 'Barefoot'])
+  assert.deepEqual(names('كتاب', [row('معرفی یک کتاب')]), ['معرفی یک کتاب'])
+})
+
+test('a shortcut whose action is gone is not offered', () => {
+  assert.ok(!searchSettingRows().some(({ key }) => key === 'setting:keyboard-stale'))
 })

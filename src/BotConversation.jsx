@@ -43,6 +43,8 @@ export default function BotConversation({
   useEffect(() => {
     if (!chatId || phone || deleted) return undefined
     const frame = requestAnimationFrame(() => {
+      // Search opened it at a message, which has the focus and its ring.
+      if (document.activeElement?.matches?.('[data-search-reveal]')) return
       const typing = document.activeElement?.closest?.('input, textarea, [role="dialog"]')
       if (!typing || root.current?.contains(typing)) root.current?.querySelector('.cv-foot textarea')?.focus({ preventScroll: true })
     })

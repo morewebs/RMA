@@ -183,6 +183,18 @@ html[data-reduce-motion] .kb-sheet {
   .kb-palette .kb-foot {
     display: none;
   }
+
+  /* Two lines, for the names of the machines that were not searched. */
+  .kb-palette .kb-note {
+    height: 48px;
+  }
+
+  .kb-palette .kb-note-text {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }
 
 @media (hover: none) and (pointer: coarse) {
@@ -311,6 +323,107 @@ html[data-reduce-motion] .kb-sheet {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A name in Arabic or Persian stays beside its icon and is cut at its own end. */
+.kb-result-copy > .kb-name,
+.kb-message-head > .kb-name {
+  justify-self: start;
+  max-width: 100%;
+}
+
+/* A message: whose chat, which App and when, over the words around the match. */
+.kb-message-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-message-head > .kb-name {
+  flex: 0 1 auto;
+}
+
+.kb-message-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.kb-excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text-3);
+  font: 400 var(--type-caption) / 1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.kb-excerpt b {
+  color: var(--text-1);
+  font-weight: 650;
+}
+
+/* What the message search is doing. One height whatever it says. */
+.kb-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 16px 0 20px;
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.kb-note-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-note-busy {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: kb-note-busy 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes kb-note-busy {
+  from { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-note-busy {
+    animation: none;
+  }
+}
+
+html[data-reduce-motion] .kb-note-busy {
+  animation: none;
+}
+
+.kb-note-retry {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+  color: var(--text-1);
+  font: 500 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.kb-note-retry:hover {
+  background: var(--surface-hover);
 }
 
 .kb-sub {

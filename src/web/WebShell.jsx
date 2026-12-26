@@ -1520,6 +1520,7 @@ function Shell({
                 openInFocus(id)
               }}
               workspaceActions={!paired}
+              messagesFrom={paired ? 'open' : 'machines'}
               stopsEverywhere
               onOpenProject={openProject}
               onOpenMachine={

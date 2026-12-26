@@ -877,6 +877,12 @@ export class DaemonApi {
     return this.call('GET', `/commands?${query}`, null, { timeoutMs: 60_000 })
   }
 
+  // The messages of this daemon's chats that hold these words, opened or not.
+  // `complete: false` means it is still reading: ask the same again.
+  searchMessages(words, { limit = 40, signal = null } = {}) {
+    return this.call('GET', `/search?${new URLSearchParams({ q: words, messages: limit })}`, null, { signal })
+  }
+
   // @ file suggestions in a chat's workspace, or a named folder.
   files({ workspace, session, q = '' } = {}, { signal = null } = {}) {
     const query = new URLSearchParams({ q })

@@ -48,8 +48,10 @@ import { useConsole } from './state/console.jsx'
 import { useDialog } from './dialog-focus.js'
 import { dismissSurface, followSelection } from './surface-motion.js'
 import { useKeyboard, isMac } from './keyboard.jsx'
-import { ACTIONS, comboFromEvent, comboLabel, rankMatches } from './shortcuts.js'
-import { rankSearchRows, scopeSearchRows, searchMessageRows, SEARCH_SCOPES } from './app-search.js'
+import { ACTIONS, comboFromEvent, comboLabel } from './shortcuts.js'
+import { rankSearchRows, scopeSearchRows, SEARCH_SCOPES } from './app-search.js'
+import { daemonSource, messageWhen, openChatsSource, searchNote } from './message-search.js'
+import { useMessageSearch } from './use-message-search.js'
 import { reopenAvailable, reopenClosed, browserMounted, getState, setState, subscribe } from './browser-store.js'
 import { BROWSER_GROUP, browserTabs } from './palette-tabs.js'
 import { botLabel, chatLabel } from './bot-names.js'
@@ -90,7 +92,7 @@ import {
 } from './stop-harness.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
-import { chatAccess, isPhone, sessionsForMode } from './cloud.js'
+import { chatAccess, isPhone, sessionsForMode, signedIn } from './cloud.js'
 import { chatStatus } from './state/reducer.js'
 import { loadSeen, recordSeen, storeSeen } from './unread.js'
 import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from './since-last-look.js'
@@ -176,11 +178,15 @@ export default function CommandPalette({
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
   includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS, fromRail = false,
   stopsEverywhere = false,
+  // Where messages are searched: 'here' is this computer's daemon, which has a
+  // copy of every synced chat; 'machines' asks each machine, from a browser
+  // with no daemon; 'open' has only what this window shows.
+  messagesFrom = 'here',
 }) {
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, stopTree } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
@@ -705,14 +711,49 @@ export default function CommandPalette({
     return [...actions, ...everything.chats, ...everything.projectRows, ...everything.machines, ...everything.ruleRows, ...tabRows, ...navigation]
   }, [everything, tabRows, navigation])
   const scopes = SEARCH_SCOPES.filter(({ id }) => id === 'all' || id === scope || scopeSearchRows(id, all).length)
+  // Messages are looked for where the chats are kept, so none of them has to
+  // be open. The rest of the list never waits for it.
+  const others = useMemo(() => (devices ?? []).filter((d) => d.kind === 'machine' && d.id !== thisDevice), [devices, thisDevice])
+  const openChats = useRef(chats)
+  openChats.current = chats
+  const searchesMessages = !page && includeChats && ['all', 'chats'].includes(scope)
+  const sources = useMemo(() => {
+    if (!searchesMessages) return NO_ROWS
+    if (messagesFrom === 'open') return [openChatsSource(() => openChats.current)]
+    if (messagesFrom === 'here') return [daemonSource(api)]
+    return others.filter((d) => d.online).map((d) => daemonSource(apiFor(d.id), { id: d.id, name: d.name }))
+  }, [searchesMessages, messagesFrom, api, apiFor, others])
+  const [found, searchAgain] = useMessageSearch(query, sources)
   const messages = useMemo(() => {
-    if (page || !['all', 'chats'].includes(scope)) return NO_ROWS
-    return searchMessageRows(query, activeSessions(sessions, archived), chats).map((row) => ({
-      ...row, icon: <ChatCircleText size={15} />,
-    }))
-  }, [query, page, scope, sessions, archived, chats])
+    const byId = sessionsById(sessions)
+    const rows = found.hits.filter((hit) => byId.has(hit.chat)).map((hit) => {
+      const session = byId.get(hit.chat)
+      return {
+        key: `message:${hit.chat}:${hit.message}`,
+        section: 'Messages',
+        name: chatLabel(session),
+        excerpt: hit.excerpt,
+        meta: [archived.has(hit.chat) && 'Archived', harnessName(session.harness), messageWhen(hit.at)].filter(Boolean).join(' · '),
+        icon: <ChatCircleText size={15} />,
+        run: { chat: hit.chat, message: hit.message },
+      }
+    })
+    const rest = found.found - found.hits.length
+    if (rows.length && rest > 0 && !found.searching) {
+      rows.push({ key: 'more:Messages', section: 'Messages', name: `and ${rest} more`, sub: 'Refine the search to narrow it', run: null })
+    }
+    return rows
+  }, [found, sessions, archived])
+  const waiting = found.searching || (found.hits.length > 0 && !messages.length && !sessionsAnswered)
+  const note = searchesMessages && searchNote({
+    typed: query,
+    state: waiting ? { ...found, searching: true } : found,
+    offline: messagesFrom === 'machines' ? others.filter((d) => !d.online).map((d) => d.name) : [],
+    elsewhere: messagesFrom === 'here' && signedIn(cloud) ? others.map((d) => d.name) : [],
+    openOnly: messagesFrom === 'open',
+  })
 
-  const sections = useMemo(() => {
+  const named = useMemo(() => {
     if (page === 'layouts') {
       // One shape per row, its pane count beside it, and a second row that asks
       // once before deleting it - the console's armed-row rule, in the row shape
@@ -741,7 +782,7 @@ export default function CommandPalette({
         }
         return [restore, remove]
       })
-      const shown = query.trim() ? rankMatches(query, rows, (r) => r.name) : rows
+      const shown = query.trim() ? rankSearchRows(query, rows) : rows
       return shown.length ? [{ label: 'Layouts', items: shown }] : []
     }
     if (page === 'caught-up') {
@@ -783,7 +824,7 @@ export default function CommandPalette({
         veiled: true,
         run: { sinceChat: { id: row.id, stamp: row.updatedAt } },
       }))
-      const shown = query.trim() ? rankMatches(query, rows, (r) => r.name) : rows
+      const shown = query.trim() ? rankSearchRows(query, rows) : rows
       return shown.length ? [{ label: 'Chats', items: shown }] : []
     }
     if (page === 'stop-all') {
@@ -865,7 +906,7 @@ export default function CommandPalette({
         selected: item.id === src.selectedId,
         run: { pick: item.id },
       }))
-      const shown = query.trim() ? rankMatches(query, rows, (r) => r.name) : rows
+      const shown = query.trim() ? rankSearchRows(query, rows) : rows
       return shown.length ? [{ label: src.title, items: shown }] : []
     }
     if (!query.trim() && scope === 'all') {
@@ -891,7 +932,7 @@ export default function CommandPalette({
     }
     const groups = new Map()
     const scoped = scopeSearchRows(scope, all)
-    for (const row of query.trim() ? [...rankSearchRows(query, scoped), ...messages] : scoped) {
+    for (const row of query.trim() ? rankSearchRows(query, scoped) : scoped) {
       if (!groups.has(row.section)) groups.set(row.section, [])
       groups.get(row.section).push(row)
     }
@@ -913,8 +954,10 @@ export default function CommandPalette({
       }
       return { label, items }
     }).filter((s) => s.items.length)
-  }, [page, query, scope, everything, all, navigation, messages, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
+  }, [page, query, scope, everything, all, navigation, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
 
+  // Messages come last and arrive late, so nothing above them ever moves.
+  const sections = messages.length ? [...named, { label: 'Messages', items: messages }] : named
   const flat = sections.flatMap((s) => s.items)
   const selectable = flat.flatMap((row, i) => row.run && !row.disabled ? [i] : [])
   const active = selectable.includes(cursor) ? cursor : selectable[0] ?? -1
@@ -1319,6 +1362,7 @@ export default function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={page ? 'Search' : 'Search everything…'}
             spellCheck={false}
+            dir="auto"
             role="combobox"
             aria-label={page ? 'Search this list' : 'Search everything'}
             aria-autocomplete="list"
@@ -1484,7 +1528,17 @@ export default function CommandPalette({
                   >
                     <span className="kb-icon" aria-hidden="true">{row.icon}</span>
                     <span className="kb-result-copy">
-                      <span className={row.veiled ? 'kb-name pv' : 'kb-name'}>{row.name}</span>
+                      {row.excerpt ? (
+                        <>
+                          <span className="kb-message-head">
+                            <span className="kb-name pv" dir="auto">{row.name}</span>
+                            <span className="kb-message-meta">{row.meta}</span>
+                          </span>
+                          <span className="kb-excerpt pv" dir="auto">
+                            {row.excerpt.map((piece, at) => at % 2 ? <b key={at}>{piece}</b> : piece)}
+                          </span>
+                        </>
+                      ) : <span className={row.veiled ? 'kb-name pv' : 'kb-name'} dir="auto">{row.name}</span>}
                       {row.sub && <span className={row.subVeiled ? 'kb-sub pv' : 'kb-sub'}>{row.sub}</span>}
                     </span>
                     {row.selected && <Check size={16} weight="bold" className="kb-check" aria-hidden="true" />}
@@ -1502,13 +1556,25 @@ export default function CommandPalette({
                   same sentence the pane header's menu uses (layouts.js), not
                   the generic line for a page that has nothing at all. */}
               {query.trim()
-                ? `Nothing matches “${query.trim()}”.`
+                ? note && note.unsure
+                  ? `No name or setting matches “${query.trim()}”.`
+                  : `Nothing matches “${query.trim()}”.`
                 : page === 'layouts'
                   ? SAVED_LAYOUTS_NONE
                   : 'Nothing to show here yet.'}
             </div>
           )}
         </div>
+        {note && (
+          // Always there, so what it says never moves the list above it.
+          <div className="kb-note" role="status">
+            {note.busy && <span className="kb-note-busy" aria-hidden="true" />}
+            <span className="kb-note-text">
+              {note.parts.map((part, at) => <span key={at} className={part.named ? 'pv' : undefined}>{part.text}</span>)}
+            </span>
+            {note.retry && <button type="button" className="kb-note-retry" onClick={() => { searchAgain(); inputRef.current?.focus() }}>Try again</button>}
+          </div>
+        )}
         <div className="kb-foot" aria-hidden="true">
           <span>
             <kbd>↑</kbd>
