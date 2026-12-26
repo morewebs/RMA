@@ -1680,7 +1680,7 @@ mod tests {
         let talker = {
             let app = Arc::clone(&app);
             tokio::spawn(async move {
-                for seq in 1u64.. {
+                for seq in 1..=4_000u64 {
                     let event = openremote_core::Event {
                         seq,
                         session_id: busy_id,
