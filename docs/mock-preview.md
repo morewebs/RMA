@@ -63,6 +63,12 @@ one, a slow one, and one for each reason GitHub cannot be read (no GitHub
 remote, signed out, no GitHub CLI, no connection). PR #144 has a failing check
 and a review comment, #143 has neither. The `rma` project answers in every
 scenario.
+Use `search` for Search everything: the chats of `bots`, plus four with words worth
+looking for, two of them in Persian. To make the old kiosk chat an archived one, set
+`openremote-archived-chats` to `["search-archived"]` in the browser's local storage.
+`POST {"delay": 800}` to `/__mock/__preview/search` for slow answers, `{"step": 1}`
+for a daemon that has just started and answers in parts, `{"fail": true}` for a
+search that fails, and `{}` to put it right.
 Set **Settings > Appearance > Color theme** to Light for product captures.
 
 To start in a scenario, set `OPENREMOTE_MOCK_SCENARIO`; to use another port, set

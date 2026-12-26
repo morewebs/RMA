@@ -9,6 +9,7 @@ import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
 import { createMockTasks } from './tasks.mjs'
+import { createMockSearch, searchChats } from './search.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -89,7 +90,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'search']
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -124,6 +125,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   const say = (chat, role, text) => addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role, text } })
   const mockBots = createMockBots({ startRun })
   const mockTasks = createMockTasks()
+  const mockSearch = createMockSearch({ chats: () => sessions })
   // A rule run by hand stops at its first command, unless its permission lets it pass.
   const mockRules = createMockRules({
     chatOf: (id) => sessions.find((chat) => chat.id === id),
@@ -152,6 +154,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
     mockTasks.reset()
+    mockSearch.reset()
     scenario = next
     apps = next === 'models' ? modelApps : harnesses
     dictation = { enabled: true, values: {} }
@@ -293,8 +296,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       ]
     }
     // What people have with their bots today, and the lists it must leave.
-    const bots = next === 'bots' ? botsScenario({ session, now }) : null
+    const bots = ['bots', 'search'].includes(next) ? botsScenario({ session, now }) : null
     if (bots) {
+      if (next === 'search') bots.chats.push(...searchChats({ session, now }))
       mockBots.reset(bots)
       projects = bots.projects
       sessions = bots.chats.map(({ lines: _lines, ago: _ago, ...chat }) => chat)
@@ -666,7 +670,15 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         res.on('close', () => streams.get('workspace')?.delete(res))
         return
       }
-      if (['showcase', 'bots', 'first-bot'].includes(scenario)) {
+      if (path === '/__preview/search' && method === 'POST') {
+        mockSearch.set(body)
+        return reply(res, { ok: true })
+      }
+      if (path === '/search' && method === 'GET') {
+        const { body: answer, status } = await mockSearch.answer(url.searchParams)
+        return reply(res, answer, status)
+      }
+      if (['showcase', 'bots', 'first-bot', 'search'].includes(scenario)) {
         const answer = mockBots.handle(method, path, body)
         if (answer) return reply(res, answer.body, answer.status)
       }

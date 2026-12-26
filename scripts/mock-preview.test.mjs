@@ -614,3 +614,16 @@ test('the first-bot scenario starts with no bots', async t => {
   const { bots } = await api.call('GET', '/bots?include=full')
   assert.deepEqual(bots, [])
 })
+
+test('the search scenario answers a typed search over chats never opened, in parts and with a failure', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'search' })
+  const set = (how) => fetch(`${origin}/__preview/search`, { method: 'POST', body: JSON.stringify(how) })
+  const found = async (typed) => (await api.searchMessages(typed)).messages.map(({ session_id }) => session_id)
+  assert.deepEqual([...new Set(await found('lighthouse'))].sort(), ['search-archived', 'search-ferry'])
+  assert.deepEqual([...new Set(await found('کتاب'))], ['search-persian'])
+  assert.ok((await api.searchMessages('MapLibre')).messages.some(({ bot_id }) => bot_id === 'scout'))
+  await set({ step: 1 })
+  assert.equal((await api.searchMessages('lighthouse')).complete, false)
+  await set({ fail: true })
+  await assert.rejects(api.searchMessages('lighthouse'))
+})
