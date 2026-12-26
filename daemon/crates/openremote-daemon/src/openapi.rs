@@ -746,10 +746,11 @@ fn bot_parity_paths() -> Value {
                 "summary": "Search active visible Bots and conversations (strictly by title or message content)",
                 "parameters": [
                     { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
-                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+                    { "name": "messages", "in": "query", "required": false, "description": "Only the matching messages, at most this many, with the words around each match. Answers soon with what is read so far; ask again while `complete` is false", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
                 ],
                 "responses": {
-                    "200": json_response("Matching Bots and conversations", json!({ "type": "object" }))
+                    "200": json_response("Matching Bots and conversations, or the matching messages", json!({ "type": "object" }))
                 }
             }
         },

@@ -18,6 +18,7 @@ pub mod browser;
 pub mod chat_context;
 pub mod chat_git;
 pub mod chat_hook;
+mod chat_search;
 pub mod chat_tasks;
 pub mod cloud_http;
 pub mod command_watch;

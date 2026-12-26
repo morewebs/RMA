@@ -67,6 +67,8 @@ pub struct App {
     pub plugins: crate::plugins::PluginHost,
     /// The marketplaces' cached catalogs (Plugins > Discover).
     pub marketplaces: crate::marketplace::MarketplaceHost,
+    /// The words of the chats' messages, for Search.
+    pub(crate) chat_search: crate::chat_search::ChatSearch,
     /// @ file suggestions, a few seconds' listing per workspace.
     pub files: crate::files::FileIndex,
     /// The built-in browser: the app's tabs, the agents' tools, and the
@@ -874,6 +876,7 @@ impl App {
             machine_mcp,
             plugin_runtime,
             plugin_updates: Default::default(),
+            chat_search: Default::default(),
             bots,
             lifecycle,
             push,

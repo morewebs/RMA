@@ -3860,116 +3860,185 @@ struct UnifiedSearchQuery {
     limit: Option<usize>,
     #[serde(default)]
     actor_id: Option<String>,
+    /// Only the messages that match, at most this many.
+    #[serde(default)]
+    messages: Option<usize>,
+}
+
+/// A chat that is searched, as its record says.
+struct SearchedChat {
+    session: openremote_core::Session,
+    place: crate::chat_search::Place,
 }
 
 /// `GET /search?q=...&limit=...` - unified search over active non-hidden Bots
 /// and conversations. Conversations match strictly on session title or message
 /// content (never merely because the bound Bot's name matched `q`).
+///
+/// `messages=...` asks for the messages alone, for a search that is typed: it
+/// answers soon with what is read so far, and `complete` says whether that is
+/// everything (`chat_search`).
 async fn unified_search(
     State(app): State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
     axum::extract::Query(query): axum::extract::Query<UnifiedSearchQuery>,
 ) -> Response {
-    let needle = query.q.trim().to_ascii_lowercase();
+    let is_peer = peer.is_some();
+    // Another device finds only the synced chats that run here.
+    let chats: Vec<SearchedChat> = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        let mut sessions = store.sessions();
+        if !is_peer {
+            app.chat_search
+                .keep_only(&sessions.iter().map(|s| s.id).collect());
+        }
+        sessions.retain(|s| !is_peer || (s.executor.is_some() && store.executes_here(s)));
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+        sessions
+            .into_iter()
+            .map(|s| SearchedChat {
+                session: s.clone(),
+                place: crate::chat_search::Place {
+                    id: s.id,
+                    log: openremote_core::store::session_dir(store.dir(), &s.id)
+                        .join("events.jsonl"),
+                    head: store.head(&s.id),
+                    rewinds: store.rewinds(&s.id),
+                },
+            })
+            .collect()
+    };
+    // The words are given back once nobody searches any more.
+    let idle = Arc::downgrade(&app);
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::chat_search::IDLE).await;
+        if let Some(app) = idle.upgrade() {
+            app.chat_search.rest();
+        }
+    });
+    let answered = tokio::task::spawn_blocking(move || match query.messages {
+        Some(limit) => search_messages(&app, &chats, &query.q, limit.clamp(1, 100)),
+        None => search_everything(&app, &chats, &query),
+    })
+    .await;
+    match answered {
+        Ok(answer) => Json(answer).into_response(),
+        Err(err) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the search stopped: {err}"),
+        ),
+    }
+}
+
+/// How long a typed search reads logs before it answers with what it has.
+const SEARCH_READS_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+
+fn search_messages(app: &App, chats: &[SearchedChat], typed: &str, limit: usize) -> Value {
+    let places: Vec<_> = chats.iter().map(|chat| chat.place.clone()).collect();
+    let until = std::time::Instant::now() + SEARCH_READS_FOR;
+    let unread = app.chat_search.read(&places, until);
+    let found = crate::chat_search::Query::new(typed)
+        .map(|wanted| {
+            let per_chat = crate::chat_search::PER_CHAT;
+            app.chat_search.find(&places, &wanted, limit, per_chat)
+        })
+        .unwrap_or_default();
+    let messages: Vec<Value> = found
+        .hits
+        .into_iter()
+        .map(|hit| {
+            let session = &chats[hit.place].session;
+            json!({
+                "session_id": session.id,
+                "message_id": hit.message,
+                "role": hit.role,
+                "at": hit.at.unwrap_or(session.updated_at),
+                "rank": hit.rank,
+                "excerpt": hit.excerpt,
+                "title": session.title,
+                "harness": session.harness,
+                "bot_id": session.bot_id,
+                "participant_bot_ids": session.participant_bot_ids,
+            })
+        })
+        .collect();
+    json!({
+        "query": typed,
+        "messages": messages,
+        "found": found.count,
+        "chats": chats.len(),
+        "unread": unread.waiting,
+        "left_out": unread.left_out,
+        "complete": unread.waiting == 0,
+    })
+}
+
+fn search_everything(app: &App, chats: &[SearchedChat], query: &UnifiedSearchQuery) -> Value {
+    use crate::chat_search::fold;
+    let needle = fold(query.q.trim());
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
     let actor = query.actor_id.as_deref().unwrap_or("local");
+    let named = |name: &str| fold(name).contains(&needle);
 
-    let mut bots: Vec<openremote_bots::BotConfig> = active_visible_bots(&app, actor)
+    let mut bots: Vec<openremote_bots::BotConfig> = active_visible_bots(app, actor)
         .into_iter()
         .filter(|b| {
             needle.is_empty()
-                || b.id.to_ascii_lowercase().contains(&needle)
-                || b.name.to_ascii_lowercase().contains(&needle)
-                || b.handle.to_ascii_lowercase().contains(&needle)
-                || b.title
-                    .as_deref()
-                    .is_some_and(|t| t.to_ascii_lowercase().contains(&needle))
+                || named(&b.id)
+                || named(&b.name)
+                || named(&b.handle)
+                || b.title.as_deref().is_some_and(&named)
         })
         .collect();
     bots.truncate(limit);
 
-    let is_peer = peer.is_some();
-    let conversations: Vec<Value> = {
-        let store = crate::supervisor::lock_recovering(&app.store);
-        let mut sessions: Vec<&openremote_core::Session> = store
-            .sessions()
-            .into_iter()
-            .filter(|s| !is_peer || (s.executor.is_some() && store.executes_here(s)))
-            .collect();
-        sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        let mut out = Vec::new();
-        for s in sessions {
-            if out.len() >= limit {
-                break;
-            }
-            if needle.is_empty() {
-                out.push(json!({
-                    "id": s.id,
-                    "title": s.title,
-                    "harness": s.harness,
-                    "status": s.status,
-                    "bot_id": s.bot_id,
-                    "participant_bot_ids": s.participant_bot_ids,
-                    "pinned": s.pinned,
-                    "updated_at": s.updated_at,
-                    "matched_in": "recent",
-                }));
-                continue;
-            }
-            let title_match = s
-                .title
-                .as_deref()
-                .is_some_and(|t| t.to_ascii_lowercase().contains(&needle));
-            if title_match {
-                out.push(json!({
-                    "id": s.id,
-                    "title": s.title,
-                    "harness": s.harness,
-                    "status": s.status,
-                    "bot_id": s.bot_id,
-                    "participant_bot_ids": s.participant_bot_ids,
-                    "pinned": s.pinned,
-                    "updated_at": s.updated_at,
-                    "matched_in": "title",
-                    "snippet": s.title,
-                }));
-                continue;
-            }
-            if let Ok(events) = store.events_after(&s.id, None) {
-                let matched_msg = events.iter().rev().find_map(|ev| match &ev.payload {
-                    openremote_core::EventPayload::MessageAdded { message }
-                        if message.text.to_ascii_lowercase().contains(&needle) =>
-                    {
-                        let snippet: String = message.text.chars().take(160).collect();
-                        Some(snippet)
-                    }
-                    _ => None,
-                });
-                if let Some(snippet) = matched_msg {
-                    out.push(json!({
-                        "id": s.id,
-                        "title": s.title,
-                        "harness": s.harness,
-                        "status": s.status,
-                        "bot_id": s.bot_id,
-                        "participant_bot_ids": s.participant_bot_ids,
-                        "pinned": s.pinned,
-                        "updated_at": s.updated_at,
-                        "matched_in": "message",
-                        "snippet": snippet,
-                    }));
-                }
-            }
+    let mut complete = true;
+    let mut said: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    if let Some(wanted) = crate::chat_search::Query::new(&query.q) {
+        let places: Vec<_> = chats.iter().map(|chat| chat.place.clone()).collect();
+        // This answer is asked for once, so it waits for the first reading.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        complete = app.chat_search.read(&places, until).waiting == 0;
+        for hit in app.chat_search.find(&places, &wanted, usize::MAX, 1).hits {
+            said.insert(hit.place, hit.excerpt.concat());
         }
-        out
-    };
-
-    Json(json!({
+    }
+    let conversations: Vec<Value> = chats
+        .iter()
+        .enumerate()
+        .filter_map(|(at, chat)| {
+            let s = &chat.session;
+            let (matched_in, snippet) = if needle.is_empty() {
+                ("recent", None)
+            } else if s.title.as_deref().is_some_and(&named) {
+                ("title", s.title.clone())
+            } else {
+                ("message", Some(said.remove(&at)?))
+            };
+            let mut row = json!({
+                "id": s.id,
+                "title": s.title,
+                "harness": s.harness,
+                "status": s.status,
+                "bot_id": s.bot_id,
+                "participant_bot_ids": s.participant_bot_ids,
+                "pinned": s.pinned,
+                "updated_at": s.updated_at,
+                "matched_in": matched_in,
+            });
+            if let Some(snippet) = snippet {
+                row["snippet"] = json!(snippet);
+            }
+            Some(row)
+        })
+        .take(limit)
+        .collect();
+    json!({
         "query": query.q,
         "bots": bots,
         "conversations": conversations,
-    }))
-    .into_response()
+        "complete": complete,
+    })
 }
 
 #[derive(Deserialize)]
@@ -6231,6 +6300,56 @@ mod bot_parity_http_tests {
             store,
             supervisor,
         )
+    }
+
+    #[tokio::test]
+    async fn a_typed_search_finds_messages_and_keeps_private_chats_from_other_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = test_app(dir.path());
+        let id = insert_session(
+            &app,
+            openremote_core::SessionStatus::Idle,
+            Some("scout"),
+            Vec::new(),
+            Some("Books"),
+            &["Something else", "این كتاب را بخوان"],
+        );
+        let ask = |messages: Option<usize>, peer: bool| {
+            let peer = peer.then(|| {
+                Extension(crate::host::PeerOrigin(openremote_cloud::PeerContext {
+                    device_id: openremote_core::DeviceId::new(),
+                    name: "Laptop".into(),
+                    kind: "machine".into(),
+                    created_via: None,
+                }))
+            });
+            let query = UnifiedSearchQuery {
+                q: "کتاب".into(),
+                messages,
+                ..Default::default()
+            };
+            let answer = unified_search(State(Arc::clone(&app)), peer, Query(query));
+            async move {
+                let body = to_bytes(answer.await.into_body(), 1 << 20).await.unwrap();
+                serde_json::from_slice::<Value>(&body).unwrap()
+            }
+        };
+        let own = ask(Some(10), false).await;
+        assert_eq!(own["complete"], true, "{own}");
+        assert_eq!(own["found"], 1, "{own}");
+        let hit = &own["messages"][0];
+        assert_eq!(hit["session_id"], id.to_string());
+        assert_eq!(hit["message_id"], "m-1");
+        assert_eq!(hit["bot_id"], "scout");
+        assert_eq!(hit["excerpt"], json!(["این ", "كتاب", " را بخوان"]));
+        assert!(own.get("bots").is_none(), "{own}");
+        let all = ask(None, false).await;
+        assert_eq!(all["conversations"][0]["snippet"], "این كتاب را بخوان");
+        // The chat was never synced: not a word of it, nor that it is there.
+        let theirs = ask(Some(10), true).await;
+        assert_eq!(theirs["messages"], json!([]), "{theirs}");
+        assert_eq!(theirs["found"], 0, "{theirs}");
+        assert_eq!(theirs["chats"], 0, "{theirs}");
     }
 
     fn insert_session(
