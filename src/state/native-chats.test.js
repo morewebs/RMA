@@ -14,12 +14,13 @@ test('native chats get their own read-only route and an exact RMA link gets no s
   const tied = '22222222222222222222222222222222'
   const archived = '33333333333333333333333333333333'
   const rows = [
-    { id, app: 'claude', cwd: 'C:/Atlas', title: 'Fix export', updated_at: 25 },
+    { id, app: 'claude', cwd: 'C:/Atlas', title: 'Fix export', created_at: 11, updated_at: 25 },
     { id: tied, app: 'codex', rma_session_id: 'rma-id', title: 'Existing RMA chat' },
     { id: archived, app: 'codex', archived: true, title: 'Old chat' },
   ]
   const index = nativeChatIndex(rows, [{ id: 'rma-id' }])
   assert.deepEqual(index.sessions.map((row) => row.id), ['native-' + id, 'native-' + archived])
+  assert.equal(index.sessions[0].created_at, 11, 'a past chat keeps its place in Newest first')
   assert.equal(index.links.get('rma-id'), 'native-' + tied)
   assert.equal(index.byId.get('native-' + tied).title, 'Existing RMA chat')
   assert.ok(isNativeChatId('native-' + id))

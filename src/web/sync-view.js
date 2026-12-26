@@ -8,7 +8,9 @@
 
 /// What a summary row may say about a chat's state, beside its place in the
 /// log: its status, what waits on a person (`attention`, null when nothing
-/// does, read at `attention_head`), and the lead that started it (`parent`).
+/// does, read at `attention_head`), the lead that started it (`parent`), and
+/// the two times the sidebar sorts by, when it was created and when the user
+/// last wrote in it.
 /// A daemon that sends them keeps every row current on each poll; an older
 /// one sends none, and a row then knows only what its log said. A field that
 /// was not sent is left out rather than guessed.
@@ -20,7 +22,17 @@ export function liveFields(session) {
   }
   if (Number.isSafeInteger(session?.attention_head)) out.attention_head = session.attention_head
   if (session?.parent && typeof session.parent === 'object') out.parent = session.parent
+  if (session?.created_at > 0) out.created_at = session.created_at
+  if (session?.last_prompt_at > 0) out.last_prompt_at = session.last_prompt_at
   return out
+}
+
+/// The newest of what several copies of a chat say about the user's last
+/// message, as a field to spread, so a copy that is behind never takes a chat
+/// back down a list. Empty when none of them says.
+export function lastPrompt(...copies) {
+  const at = Math.max(0, ...copies.map((copy) => copy?.last_prompt_at || 0))
+  return at > 0 ? { last_prompt_at: at } : {}
 }
 
 /// One summary row, or null for a payload that is not a summary row.
@@ -303,6 +315,7 @@ export function syncedSession(row, events = [], base = null) {
     workspace: session?.workspace ?? null,
     title: session?.title ?? null,
     ...liveFields(row),
+    ...lastPrompt(session, row),
   }
 }
 
@@ -317,6 +330,7 @@ export function refreshedSession(cached, row) {
     head: Number.isFinite(row?.head) ? row.head : cached.head,
     updated_at: Math.max(stamp(cached?.updated_at), stamp(row?.updatedAt)),
     ...liveFields(row),
+    ...lastPrompt(cached, row),
   }
 }
 

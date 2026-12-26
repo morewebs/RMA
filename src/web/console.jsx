@@ -22,7 +22,7 @@ import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
-import { advanceCursor, createPairedRange, createSummarySources, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
+import { advanceCursor, createPairedRange, createSummarySources, foldPage, lastPrompt, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
@@ -180,7 +180,7 @@ export function WebConsoleProvider({
     const session = fold.session
     setSessions((current) => current.map((item) =>
       item.id === row.id && item.executor === row.executor
-        ? { ...item, ...session, head: Math.max(item.head ?? 0, session.head ?? 0), updated_at: Math.max(item.updated_at, session.updated_at), title: session.title ?? item.title }
+        ? { ...item, ...session, ...lastPrompt(item, session), head: Math.max(item.head ?? 0, session.head ?? 0), updated_at: Math.max(item.updated_at, session.updated_at), title: session.title ?? item.title }
         : item,
     ))
   }, [])
@@ -355,7 +355,7 @@ export function WebConsoleProvider({
               // Each row can show its label without waiting for other machines.
               setSessions((current) => current.map((item) =>
                 item.id === row.id && item.executor === row.executor && !item.harness
-                  ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+                  ? { ...session, ...lastPrompt(item, session), head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
                   : item,
               ))
               continue

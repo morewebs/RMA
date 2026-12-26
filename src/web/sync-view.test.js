@@ -29,6 +29,7 @@ import {
   rowTitle,
   mergeSyncedSummaries,
   refreshedSession,
+  lastPrompt,
   shortId,
   staleSummaryRows,
   summaryList,
@@ -378,6 +379,22 @@ test('a cached row takes the status a summary carries, and keeps its own when it
   const older = refreshedSession(cached, { id: 'w1', executor: 'm1', head: 9, updatedAt: 5 })
   assert.equal(older.status, 'starting', 'an older daemon says nothing about status')
   assert.equal(older.updated_at, 10, 'and time never runs backwards')
+})
+
+test('a row carries when it was created and when the user last wrote, and neither runs backwards', () => {
+  const sent = { id: 'w1', executor: 'm1', head: 4, updated_at: 40, created_at: 3, last_prompt_at: 12 }
+  const [row] = mergeSyncedSummaries([{ payload: { sessions: [sent] } }])
+  assert.equal(row.created_at, 3)
+  assert.equal(row.last_prompt_at, 12)
+  assert.equal(summaryRow(sent).last_prompt_at, 12)
+  const cached = syncedSession(row, [logged(0, 'session.created', { session: { id: 'w1', created_at: 3, last_prompt_at: 20 } })])
+  assert.equal(cached.created_at, 3)
+  assert.equal(cached.last_prompt_at, 20, 'the log can be ahead of the summary')
+  assert.equal(refreshedSession(cached, row).last_prompt_at, 20)
+  assert.equal(refreshedSession(cached, { ...row, last_prompt_at: 30 }).last_prompt_at, 30)
+  // An older computer sends neither, and nothing is invented for it.
+  assert.deepEqual(lastPrompt({}, null), {})
+  assert.equal('created_at' in summaryRow({ id: 'a', executor: 'm1', head: 1, updated_at: 5 }), false)
 })
 
 test('a cached row folds the events after the ones it was read from', () => {

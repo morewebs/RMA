@@ -20,7 +20,7 @@ export function nativeChatIndex(rows, rmaSessions) {
     } else {
       sessions.push({
         id, title: row.title, harness: row.app, workspace: row.cwd, status: 'idle',
-        updated_at: row.updated_at, native: true, nativeArchived: row.archived,
+        created_at: row.created_at, updated_at: row.updated_at, native: true, nativeArchived: row.archived,
       })
     }
   }
