@@ -678,6 +678,19 @@
 
 .cv-foot.is-compact-composer.is-stacked :is(.nc-pickers > .nc-meta, .nc-compact-options) { min-width: var(--control-touch); height: var(--control-touch); font-size: 13px; }
 .cv-foot.is-stacked .nc-compact-options > svg { width: 20px; height: 20px; }
+/* The smallest phones hold all of it on one line: the marks give up a little
+   width and the model's name shortens. With a plugin's button too, what does
+   not fit takes a second line. */
+.cv-foot.is-compact-composer.is-stacked :is(.nc-pickers > [data-picker='permission'], .nc-compact-options) { width: 36px; min-width: 36px; padding: 0; }
+.cv-foot.is-compact-composer.is-stacked .nc-pickers > [data-picker='permission']:not(:has(.nc-permission-icon)) { width: auto; padding: 0 6px; }
+.cv-foot.is-compact-composer.is-stacked .nc-pickers > [data-picker='model'] { min-width: 0; }
+.cv-foot.is-compact-composer.is-stacked > .nc-pickers { min-width: 108px; }
+.cv-foot.is-compact-composer.is-stacked > .nc-send-group { margin-left: auto; }
+@media (max-width: 428px) {
+  /* A follow-up typed during a reply shows Stop beside Send. It takes the place
+     of Chat options until the message is sent, so the line does not wrap. */
+  .cv-foot.is-compact-composer.is-stacked:has(.cv-stop-button.is-secondary) > .nc-compact-options { display: none; }
+}
 .is-mobile .cv-foot .nc-send { border-radius: 50%; }
 
 .cv-send-actions {

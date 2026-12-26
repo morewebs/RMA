@@ -1765,7 +1765,6 @@ export default function ChatView({
   // What a folded box keeps behind Chat options.
   const foldedOptions = [
     ...(!changesApp && canChange.effort && efforts.length ? [{ label: 'Effort', hint: [chat.effort ? effortLabel(chat.effort) : 'App default', chat.fast && harness?.fast_supported === true && 'Fast'].filter(Boolean).join(' · '), onSelect: toggleEffort }] : []),
-    ...(!changesApp && showsPermission ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
   ]
   const changePermission = async (id) => {
     if (!canPickPermission) return
@@ -2470,8 +2469,9 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {/* The App and the model are always one press away. A folded box
-                shows the App as its mark and keeps the rest behind Chat options. */}
+            {/* The App, the model and the permission are always in sight. A
+                folded box shows the App and the permission as their marks and
+                keeps the effort behind Chat options. */}
             <div className="nc-pickers">
               <button
                 type="button"
@@ -2573,7 +2573,7 @@ export default function ChatView({
                   onClose={leaveEffort}
                 />
               )}
-              {!compactControls && !changesApp && showsPermission && (
+              {!changesApp && showsPermission && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"

@@ -513,8 +513,9 @@ html[data-reduce-motion] .ca-remove {
   }
 }
 
-/* Narrow composers keep one steady toolbar. The App and the model stay on it,
-   each opening its own list; the effort lives behind Chat options.
+/* Narrow composers keep one steady toolbar. The App, the model and the
+   permission stay on it, each opening its own list; the effort lives behind
+   Chat options.
    A long model name shortens, so it cannot push Send onto another row. */
 :is(.cv-foot, .nc-foot).is-compact-composer {
   display: flex;
@@ -532,6 +533,7 @@ html[data-reduce-motion] .ca-remove {
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { flex-wrap: nowrap; gap: 0; min-width: 0; }
 :is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > [data-picker='harness'] { flex: none; gap: 3px; height: 28px; padding: 0 6px; }
 :is(.cv-foot, .nc-foot).is-compact-composer .nc-pickers > :is([data-picker='model'], .nc-static) { flex: 0 1 auto; height: 28px; padding: 0 6px; }
+.cv-foot.is-compact-composer .nc-pickers > [data-picker='permission'] { flex: none; justify-content: center; height: 28px; padding: 0 6px; }
 .cv-foot.is-stacked > .nc-pickers { flex: 1 1 0; }
 .nc-compact-options { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
 .nc-compact-options > svg { width: 16px; height: 16px; }
@@ -561,5 +563,6 @@ html[data-reduce-motion] .ca-remove {
 .cv-foot.is-compact-composer > .nc-send-group > .nc-meta { display: none; }
 /* The permission stays in sight, as its mark where there is no room for its name. */
 .nc-foot.is-compact-composer > .nc-send-group > .nc-meta { height: 28px; padding: 0 6px; }
-.nc-foot.is-compact-composer > .nc-send-group > .nc-meta .nc-permission-icon ~ .nc-control-label { display: none; }
+.nc-foot.is-compact-composer > .nc-send-group > .nc-meta .nc-permission-icon ~ .nc-control-label,
+.cv-foot.is-compact-composer .nc-permission-icon ~ .nc-control-label { display: none; }
 .split-area.is-split .nc-box > textarea { min-height: 48px; }

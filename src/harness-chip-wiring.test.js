@@ -22,20 +22,20 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /<HarnessManagerModal/)
 })
 
-test('the App and the model are one press away in every composer, folded or not', () => {
+test('the App, the model and the permission are one press away in every composer, folded or not', () => {
   for (const file of ['ChatView.jsx', 'NewChat.jsx']) {
     const source = read(file)
     const button = (kind) => {
       const at = source.indexOf(`data-picker="${kind}"`)
       return source.slice(source.lastIndexOf('<button', at) - 40, at)
     }
-    for (const kind of ['harness', 'model']) {
+    for (const kind of ['harness', 'model', 'permission']) {
       assert.doesNotMatch(button(kind), /!compact(Controls)? && <button/, `${file} keeps the ${kind} button when folded`)
     }
     const folded = source.match(/const foldedOptions = \[[\s\S]*?\n  \]/)?.[0]
     assert.ok(folded, `${file} lists what it folds`)
     assert.match(folded, /label: 'Effort'/)
-    if (file === 'NewChat.jsx') assert.doesNotMatch(folded, /permissionTitle/, 'New chat keeps its permission in sight')
+    assert.doesNotMatch(folded, /permissionTitle/, `${file} keeps its permission in sight`)
     assert.doesNotMatch(folded, /label: '(App|Model)'/, `${file} never hides the App or the model in that menu`)
   }
 })
