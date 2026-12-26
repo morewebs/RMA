@@ -101,8 +101,8 @@ pub use routines::{
     Goal, GoalProgressEntry, GoalStatus, GoalTrigger, InstructionVersion, MAX_CHIEF_BOTS_PER_SWEEP,
     MAX_ENABLED_ROUTINES_PER_USER, MAX_UNATTENDED_STEPS, MIN_ROUTINE_INTERVAL_MINS,
     MISSED_WINDOW_GRACE_MS, MergedRoutineRow, PROACTIVITY_AUTO_PAUSE_IGNORED, Routine, RoutineBand,
-    RoutineDraft, RoutineError, RoutineReadOutcome, RoutineRunRecord, RoutinesStore, RunOutcome,
-    local_zone, parse_routine_sentence, zone_named,
+    RoutineDraft, RoutineEdit, RoutineError, RoutineReadOutcome, RoutineRunRecord, RoutinesStore,
+    RunOutcome, local_zone, parse_routine_sentence, zone_named,
 };
 pub use store::{BotRecord, BotStore, MemoryAppend, UndoMemoryResult, UpkeepError, UpkeepOutcome};
 pub use templates::{BotTemplate, find_template, starter_templates};

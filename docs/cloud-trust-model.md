@@ -202,7 +202,8 @@ sessions.
 | `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | learn the id of a private chat a routine or goal goes to |
 | `POST /routines` | Machine | create a repeating routine on this machine | schedule below the 15-minute cadence floor or exceed the per-user cap |
 | `POST /routines/read` | Machine | parse a natural-language schedule sentence into a draft routine | execute a routine directly |
-| `DELETE /routines/{id}` | Machine | delete a scheduled routine | delete past chats created by the routine |
+| `PATCH /routines/{id}` | Machine | change the words, time or state of a routine, goal or proactive check | schedule below the 15-minute cadence floor, exceed the per-user cap, or move it to another bot |
+| `DELETE /routines/{id}` | Machine | delete a scheduled routine, goal or proactive check | delete past chats created by the routine |
 | `POST /routines/{id}/pause` | Machine | pause a scheduled routine | - |
 | `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
 | `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks, or learn the id of a private chat it ran in |

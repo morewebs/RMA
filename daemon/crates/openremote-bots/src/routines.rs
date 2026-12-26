@@ -614,6 +614,34 @@ pub struct MergedRoutineRow {
     pub last_error: Option<String>,
 }
 
+/// What to change about a routine, goal, or proactive check. A field left as
+/// `None` stays as it is; one that this kind of row does not have is refused.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RoutineEdit {
+    pub name: Option<String>,
+    pub instruction: Option<String>,
+    /// Routines only.
+    pub cron_5: Option<String>,
+    /// Routines only.
+    pub timezone: Option<String>,
+    /// Proactive checks only.
+    pub cadence: Option<CheckInCadence>,
+    /// Goals only. `Some(None)` makes the goal repeat without an end.
+    pub success_criteria: Option<Option<String>>,
+    /// Goals only: the source and event that replace its triggers.
+    pub trigger: Option<(String, String)>,
+    pub enabled: Option<bool>,
+}
+
+/// `None` when the edit leaves this text alone, an error when it empties it.
+fn edited_text(value: Option<&String>, field: &str) -> Result<Option<String>, RoutineError> {
+    match value.map(|text| text.trim()) {
+        None => Ok(None),
+        Some("") => Err(RoutineError::InvalidInput(format!("{field} is empty"))),
+        Some(text) => Ok(Some(text.to_string())),
+    }
+}
+
 /// Draft produced by zero-write `POST /routines/read`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutineDraft {
@@ -1307,6 +1335,140 @@ impl RoutinesStore {
             self.save(&state)?;
         }
         Ok(removed)
+    }
+
+    /// Changes a routine, goal, or proactive check in place, so it keeps its id,
+    /// its runs, and what was learned from it.
+    pub fn edit_row(&self, id: &str, edit: &RoutineEdit) -> Result<(), RoutineError> {
+        let name = edited_text(edit.name.as_ref(), "the name")?;
+        let instruction = edited_text(edit.instruction.as_ref(), "the instruction")?;
+        let refuse = |field: &str| {
+            Err(RoutineError::InvalidInput(format!(
+                "'{id}' has no {field} to change"
+            )))
+        };
+        let for_routine = edit.cron_5.is_some() || edit.timezone.is_some();
+        let for_goal = edit.success_criteria.is_some() || edit.trigger.is_some();
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let now = now_ms();
+
+        if let Some(at) = state.routines.iter().position(|r| r.id == id) {
+            if edit.cadence.is_some() || for_goal {
+                return refuse("cadence, end, or event");
+            }
+            let mut r = state.routines[at].clone();
+            if for_routine {
+                let sched = CronSchedule::parse(edit.cron_5.as_deref().unwrap_or(&r.cron_5))?;
+                sched.validate_min_cadence()?;
+                let named = edit.timezone.as_deref().unwrap_or(&r.timezone);
+                let zone: Tz = named.trim().parse().map_err(|_| {
+                    RoutineError::InvalidInput(format!(
+                        "'{named}' is no time zone, such as Europe/Paris"
+                    ))
+                })?;
+                r.next_fire_at_ms = sched.next_fire_in(now, zone).ok_or_else(|| sched.never())?;
+                r.timezone = zone.name().to_string();
+                r.cron_5 = sched.raw;
+            }
+            if edit.enabled == Some(true) && !r.enabled {
+                let count = state
+                    .routines
+                    .iter()
+                    .filter(|other| other.owner_id == r.owner_id && other.enabled)
+                    .count();
+                if count >= MAX_ENABLED_ROUTINES_PER_USER {
+                    return Err(RoutineError::EnabledCapReached(r.owner_id));
+                }
+                r.next_fire_at_ms = r.next_after(now)?;
+                r.consecutive_failures = 0;
+                r.last_error = None;
+            }
+            r.enabled = edit.enabled.unwrap_or(r.enabled);
+            r.name = name.unwrap_or(r.name);
+            r.instruction = instruction.unwrap_or(r.instruction);
+            state.routines[at] = r;
+        } else if let Some(g) = state.goals.iter_mut().find(|g| g.id == id) {
+            if edit.cadence.is_some() || for_routine {
+                return refuse("schedule");
+            }
+            if let Some(name) = name {
+                g.title = name;
+            }
+            if let Some(instruction) = instruction {
+                g.instruction = instruction;
+            }
+            if let Some(criteria) = &edit.success_criteria {
+                let criteria = criteria
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty());
+                g.ends_when_met = criteria.is_some();
+                g.recurring = criteria.is_none();
+                g.success_criteria = criteria.map(str::to_string);
+            }
+            if let Some((source, event)) = &edit.trigger {
+                g.triggers = vec![GoalTrigger {
+                    id: format!("trg-{}", Uuid::new_v4().simple()),
+                    source: source.trim().to_string(),
+                    event: event.trim().to_string(),
+                    filter: None,
+                    enabled: true,
+                }];
+            }
+            match edit.enabled {
+                Some(true) => g.status = GoalStatus::Active,
+                Some(false) if g.status == GoalStatus::Active => g.status = GoalStatus::Paused,
+                _ => {}
+            }
+        } else if let Some(c) = state.check_ins.iter_mut().find(|c| c.id == id) {
+            if for_routine || for_goal {
+                return refuse("schedule, end, or event");
+            }
+            if let Some(name) = name {
+                c.subject = name;
+            }
+            if let Some(instruction) = instruction {
+                c.instruction = instruction;
+            }
+            if let Some(cadence) = edit.cadence {
+                c.cadence = cadence;
+                c.next_fire_at_ms = now + cadence.interval_ms();
+            }
+            if let Some(enabled) = edit.enabled {
+                if enabled && (!c.enabled || c.auto_paused) {
+                    c.next_fire_at_ms = now + c.cadence.interval_ms();
+                }
+                c.enabled = enabled;
+                c.auto_paused = false;
+            }
+        } else {
+            return Err(RoutineError::NotFound(id.to_string()));
+        }
+        self.save(&state)
+    }
+
+    /// Deletes a routine, goal, or proactive check. A routine that worked
+    /// towards a deleted goal goes on without it.
+    pub fn delete_row(&self, id: &str) -> Result<bool, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let count = |s: &RoutinesStateFile| s.routines.len() + s.goals.len() + s.check_ins.len();
+        let before = count(&state);
+        state.routines.retain(|r| r.id != id);
+        state.goals.retain(|g| g.id != id);
+        state.check_ins.retain(|c| c.id != id);
+        if count(&state) == before {
+            return Ok(false);
+        }
+        for r in &mut state.routines {
+            r.linked_goal_ids.retain(|goal| goal != id);
+            if r.goal_id.as_deref() == Some(id) {
+                r.goal_id = None;
+            }
+        }
+        self.save(&state)?;
+        Ok(true)
     }
 
     /// A run of this routine has begun. Its end is told by `finish_run`.

@@ -398,6 +398,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/routines", Tier::Machine),
     ("POST", "/routines", Tier::Machine),
     ("POST", "/routines/read", Tier::Machine),
+    ("PATCH", "/routines/{id}", Tier::Machine),
     ("DELETE", "/routines/{id}", Tier::Machine),
     ("POST", "/routines/{id}/pause", Tier::Machine),
     ("POST", "/routines/{id}/resume", Tier::Machine),

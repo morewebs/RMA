@@ -829,6 +829,26 @@ fn bot_parity_paths() -> Value {
                 }
             }
         },
+        "/routines/{id}": {
+            "parameters": [path_id_param("id", "Routine, goal or proactive check id")],
+            "patch": {
+                "operationId": "editRoutine",
+                "summary": "Change a routine, goal or proactive check in place",
+                "responses": {
+                    "200": json_response("The changed row", json!({ "type": "object" })),
+                    "400": json_response("A field this row does not have, or a schedule that is refused", ref_schema("ErrorResponse")),
+                    "404": json_response("Routine not found", ref_schema("ErrorResponse"))
+                }
+            },
+            "delete": {
+                "operationId": "deleteRoutine",
+                "summary": "Delete a routine, goal or proactive check",
+                "responses": {
+                    "200": json_response("Deleted routine id", json!({ "type": "object" })),
+                    "404": json_response("Routine not found", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/goals": {
             "get": {
                 "operationId": "listGoals",

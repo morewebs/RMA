@@ -24,7 +24,7 @@ use openremote_bots::{
     AuditQuery, BotAutomationSpec, BotError, BotGroup, BotPreferencePatch, BoundaryRule,
     CheckInCadence, CheckInFeedback, CoverageMode, CredentialKind, CronSchedule, DemonstrationStep,
     ExactEditOp, FatigueAlert, GoalStatus, GuardRule, InitiatorKind, JsonPatchOp,
-    MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext, RoutineBand,
+    MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext, RoutineBand, RoutineEdit,
     SemanticActionKind, build_ooxml_entries, constant_time_eq, cross_assistant_import_prompt,
     curated_memory_source_options, local_zone, now_ms, parse_routine_sentence, sha256_hex,
     slugify_bot_id, translate_boundary, validate_bot_id,
@@ -38,7 +38,7 @@ use zip::write::SimpleFileOptions;
 
 use super::agui::{allowed_hosts_from_env, test_remote_agui_connection_with_allowed};
 use super::loops::{On, Wait};
-use super::routes::{ApiError, ApiResult};
+use super::routes::{ApiError, ApiResult, deserialize_explicit_option};
 use super::scheduler;
 use super::{BotActivityEntry, BotQuestion, BotsState, LearningSettingsPatch, RunOf};
 
@@ -92,7 +92,7 @@ pub(super) fn routes() -> Router<BotsState> {
         // Routines, Goals, Proactive Checks, Chief of Staff
         .route("/routines", get(list_routines).post(create_routine))
         .route("/routines/read", post(read_routine_nl))
-        .route("/routines/{id}", delete(delete_routine))
+        .route("/routines/{id}", patch(edit_routine).delete(delete_routine))
         .route("/routines/{id}/pause", post(pause_routine))
         .route("/routines/{id}/resume", post(resume_routine))
         .route("/routines/{id}/run", post(run_routine_now))
@@ -1132,11 +1132,65 @@ async fn read_routine_nl(
     Ok(Json(json!(outcome)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRoutineBody {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    instruction: Option<String>,
+    #[serde(default)]
+    cron_5: Option<String>,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_some_cadence")]
+    cadence: Option<CheckInCadence>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    success_criteria: Option<Option<String>>,
+    #[serde(default)]
+    trigger: Option<EditTriggerBody>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct EditTriggerBody {
+    source: String,
+    event: String,
+}
+
+/// Changes any row that `GET /routines` lists: a routine, goal, or check.
+async fn edit_routine(
+    State(state): State<BotsState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<EditRoutineBody>,
+) -> ApiResult<Json<Value>> {
+    state.routines.edit_row(
+        &id,
+        &RoutineEdit {
+            name: body.name,
+            instruction: body.instruction,
+            cron_5: body.cron_5,
+            timezone: body.timezone,
+            cadence: body.cadence,
+            success_criteria: body.success_criteria,
+            trigger: body.trigger.map(|t| (t.source, t.event)),
+            enabled: body.enabled,
+        },
+    )?;
+    let row = state
+        .routines
+        .list_merged()?
+        .into_iter()
+        .find(|row| row.id == id);
+    Ok(Json(json!({ "row": row })))
+}
+
 async fn delete_routine(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
-    let removed = state.routines.delete_routine(&id)?;
+    let removed = state.routines.delete_row(&id)?;
     if !removed {
         return Err(ApiError::not_found(format!("routine '{id}' not found")));
     }
@@ -1349,6 +1403,13 @@ where
             ],
         )),
     }
+}
+
+fn deserialize_some_cadence<'de, D>(deserializer: D) -> Result<Option<CheckInCadence>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_check_in_cadence(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -3115,6 +3176,35 @@ mod tests {
             req_json(&app, Method::GET, &format!("/routines/{rt_id}/runs"), None).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+
+        let (st, edited) = req_json(
+            &app,
+            Method::PATCH,
+            &format!("/routines/{rt_id}"),
+            Some(json!({ "name": "Build time", "cron_5": "0 9 * * 1-5", "timezone": "UTC" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(edited["row"]["name"], "Build time");
+        assert_eq!(edited["row"]["what"], "Check CI build time");
+        assert_eq!(edited["row"]["starts"], "0 9 * * 1-5 (UTC)");
+        let (st, edited) = req_json(
+            &app,
+            Method::PATCH,
+            &format!("/routines/{goal_id}"),
+            Some(json!({ "success_criteria": null })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(edited["row"]["until"], Value::Null);
+        let (st, _) = req_json(
+            &app,
+            Method::PATCH,
+            &format!("/routines/{rt_id}"),
+            Some(json!({ "cron_5": "*/5 * * * *" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
 
         let (st, _) = req_json(
             &app,

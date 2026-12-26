@@ -831,3 +831,161 @@ fn artifacts_strict_validation_concurrency_exact_edits_patch_and_ooxml_export() 
     assert!(sheet1.contains("<f>SUM(B2:B3)</f>"));
     assert!(xlsx_entries.contains_key("[Content_Types].xml"));
 }
+
+#[test]
+fn a_routine_goal_or_check_is_changed_in_place_and_deleted() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let goal = store
+        .create_goal(
+            "bot-a",
+            "me",
+            "Faster builds",
+            "Watch them",
+            None,
+            false,
+            true,
+            None,
+        )
+        .unwrap();
+    let routine = store
+        .create_routine(
+            "bot-a",
+            "me",
+            "Report",
+            "Say what changed",
+            "0 9 * * *",
+            "UTC",
+            None,
+            Some(goal.id.clone()),
+            true,
+        )
+        .unwrap();
+    let check = store
+        .create_check_in(
+            "bot-a",
+            "me",
+            "Alerts",
+            "Look at them",
+            CheckInCadence::OnceDaily,
+        )
+        .unwrap();
+    let edit = |id: &str, edit: RoutineEdit| store.edit_row(id, &edit);
+
+    edit(
+        &routine.id,
+        RoutineEdit {
+            name: Some(" Morning report ".into()),
+            cron_5: Some("30 7 * * 1-5".into()),
+            timezone: Some("Europe/Paris".into()),
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = store.list_routines().unwrap().remove(0);
+    assert_eq!(saved.id, routine.id);
+    assert_eq!(saved.name, "Morning report");
+    assert_eq!(saved.instruction, "Say what changed");
+    assert_eq!(saved.cron_5, "30 7 * * 1-5");
+    assert_eq!(saved.timezone, "Europe/Paris");
+    assert!(!saved.enabled);
+
+    // The floor holds for a change as it does for a new routine.
+    let fast = RoutineEdit {
+        cron_5: Some("*/5 * * * *".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        edit(&routine.id, fast),
+        Err(RoutineError::BelowMinInterval(_, 5))
+    ));
+    let empty = RoutineEdit {
+        instruction: Some("  ".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        edit(&check.id, empty),
+        Err(RoutineError::InvalidInput(_))
+    ));
+    let misplaced = RoutineEdit {
+        cadence: Some(CheckInCadence::EveryHour),
+        ..Default::default()
+    };
+    assert!(matches!(
+        edit(&routine.id, misplaced),
+        Err(RoutineError::InvalidInput(_))
+    ));
+
+    edit(
+        &goal.id,
+        RoutineEdit {
+            success_criteria: Some(Some("under two minutes".into())),
+            trigger: Some(("github".into(), "push".into())),
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = store.list_goals().unwrap().remove(0);
+    assert!(saved.ends_when_met && !saved.recurring);
+    assert_eq!(saved.status, GoalStatus::Paused);
+    assert_eq!(saved.triggers.len(), 1);
+    assert_eq!(saved.triggers[0].event, "push");
+
+    edit(
+        &check.id,
+        RoutineEdit {
+            cadence: Some(CheckInCadence::EveryHour),
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = store.list_check_ins().unwrap().remove(0);
+    assert_eq!(saved.cadence, CheckInCadence::EveryHour);
+    assert!(!saved.enabled);
+
+    // A deleted goal lets go of the routine that worked towards it.
+    assert!(store.delete_row(&goal.id).unwrap());
+    let saved = store.list_routines().unwrap().remove(0);
+    assert_eq!(saved.goal_id, None);
+    assert!(saved.linked_goal_ids.is_empty());
+    assert!(store.delete_row(&check.id).unwrap());
+    assert!(store.delete_row(&routine.id).unwrap());
+    assert!(!store.delete_row(&routine.id).unwrap());
+    assert!(store.list_merged().unwrap().is_empty());
+}
+
+#[test]
+fn turning_a_routine_back_on_by_an_edit_keeps_the_cap() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let make = |enabled: bool| {
+        store
+            .create_routine(
+                "bot-a",
+                "me",
+                "R",
+                "Look",
+                "0 * * * *",
+                "UTC",
+                None,
+                None,
+                enabled,
+            )
+            .unwrap()
+    };
+    let off = make(false);
+    for _ in 0..MAX_ENABLED_ROUTINES_PER_USER {
+        make(true);
+    }
+    let on = RoutineEdit {
+        enabled: Some(true),
+        ..Default::default()
+    };
+    assert!(matches!(
+        store.edit_row(&off.id, &on),
+        Err(RoutineError::EnabledCapReached(_))
+    ));
+}
