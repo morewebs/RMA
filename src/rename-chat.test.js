@@ -116,7 +116,9 @@ test('the overlay is stale once the record is newer than the ack', () => {
 
 test('the sidebar menu offers Rename and asks the shell to open the dialog', () => {
   const sidebar = source('Sidebar.jsx')
-  assert.match(sidebar, /label: 'Rename'/)
+  // Its row is the shared chat menu's, which the sidebar gives the action.
+  assert.match(source('chat-menu.js'), /\['rename', 'Rename'\]/)
+  assert.match(sidebar, /rename: onRenameChat && /)
   // The row menu asks for the dialog; the shell hosts it above both surfaces
   // that offer renaming (the sidebar's rows and the palette's focused chat).
   assert.match(sidebar, /onSelect: \(\) => onRenameChat\(row\.id\)/)

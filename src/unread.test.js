@@ -231,8 +231,8 @@ test('a chat own menu marks it read or unread, by the state it is drawn in', () 
     'the mark sits after Open',
   )
   assert.ok(
-    sidebar.indexOf("label: unread.has(row.id) ? 'Mark as read'") < sidebar.indexOf("label: 'Rename'"),
-    'and before the other row actions',
+    sidebar.indexOf("label: unread.has(row.id) ? 'Mark as read'") < sidebar.indexOf('aroundMenu(before, chatMenuItems('),
+    'and before the menu every place shares',
   )
 })
 

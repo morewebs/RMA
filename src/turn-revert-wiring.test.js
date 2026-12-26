@@ -56,7 +56,7 @@ test('the dialog renders no native select and never says harness in user-facing 
 test('turn-revert.css uses dark tokens, avoids shadows, and respects reduced motion twice', () => {
   const css = source('turn-revert.css')
   assert.match(css, /var\(--bg-app\)/)
-  assert.match(css, /var\(--bg-side\)/)
+  assert.match(css, /var\(--surface-control\)/)
   assert.match(css, /var\(--accent\)/)
   assert.match(css, /var\(--green\)/)
   assert.match(css, /var\(--font-mono\)/)
