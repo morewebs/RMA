@@ -1,52 +1,98 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowsClockwise } from '@phosphor-icons/react'
 import { formatResetCountdown, quotaTone } from './acp-manager.js'
-import { accountUsage, usageView } from './app-usage.js'
+import { accountUsage, checkedWords, unreachedRows, usageDelay, usageTrouble, usageView } from './app-usage.js'
 import './app-usage.css'
 
-// Both consumers are keyed by machine. Fetch once for the whole list, including
+// So that a click is seen to have done something, also when the answer is quick.
+const SPIN_AT_LEAST = 500
+
+// Every consumer is keyed by machine. Fetch once for the whole list, including
 // managed sign-ins, rather than making a request for every account row.
 export function useAppUsage(apiFor, target, { enabled = true, open = true, revision = 0, chat } = {}) {
   const [rows, setRows] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [reload, refresh] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
   const [now, setNow] = useState(Date.now)
+  const check = useRef(null)
+  const latest = useRef(null)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) return undefined
     const controller = new AbortController()
     const { signal } = controller
-    let pending = false
-    async function load() {
-      if (pending || document.hidden) return
-      pending = true
+    let running = null
+    let timer = null
+    async function read(refresh) {
       setBusy(true)
+      let next
       try {
-        const data = await apiFor(target).call('GET', '/app-usage', null, { signal, timeoutMs: 20000 })
-        if (!signal.aborted) {
-          setNow(Date.now())
-          setRows(Array.isArray(data?.accounts) ? data.accounts : false)
-        }
+        const path = refresh ? '/app-usage?refresh=true' : '/app-usage'
+        const data = await apiFor(target).call('GET', path, null, { signal, timeoutMs: 25000 })
+        next = Array.isArray(data?.accounts) ? data.accounts : unreachedRows(latest.current)
       } catch {
-        if (!signal.aborted) setRows(false)
-      } finally {
-        pending = false
-        if (!signal.aborted) setBusy(false)
+        next = unreachedRows(latest.current)
       }
+      if (signal.aborted) return
+      latest.current = next
+      setNow(Date.now())
+      setRows(next)
+      setBusy(false)
     }
-    load()
-    const timer = setInterval(load, open ? 60000 : 300000)
+    // One at a time. A person who asks during a check gets one of their own after it.
+    async function load(refresh = false) {
+      if (running && !refresh) return running
+      if (document.hidden && !refresh) return undefined
+      clearTimeout(timer)
+      const mine = (running ?? Promise.resolve()).then(() => (signal.aborted ? undefined : read(refresh)))
+      running = mine
+      await mine
+      if (running !== mine || signal.aborted) return undefined
+      running = null
+      timer = setTimeout(load, usageDelay(latest.current, open))
+      return undefined
+    }
+    const wake = () => { void load() }
+    const reconnected = () => { void load(true) }
+    check.current = load
+    void load()
     const clock = setInterval(() => setNow(Date.now()), 15000)
-    document.addEventListener('visibilitychange', load)
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', reconnected)
     return () => {
       controller.abort()
-      clearInterval(timer)
+      check.current = null
+      clearTimeout(timer)
       clearInterval(clock)
-      document.removeEventListener('visibilitychange', load)
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('online', reconnected)
     }
-  }, [apiFor, target, enabled, revision, reload, open])
+  }, [apiFor, target, enabled, revision, open])
+  const refresh = useCallback(async () => {
+    if (!check.current) return
+    setRefreshing(true)
+    await Promise.all([check.current(true), new Promise((done) => setTimeout(done, SPIN_AT_LEAST))])
+    setRefreshing(false)
+  }, [])
   return {
-    ...usageView(rows || [], chat, now), now, busy,
-    loading: rows === null, failed: rows === false, refresh: () => refresh(n => n + 1),
+    ...usageView(rows || [], chat, now), now, busy, refreshing,
+    loading: rows === null, failed: rows === false, refresh,
   }
+}
+
+/** Refresh, and how old what it would renew is. `app` narrows that to one App. */
+export function UsageRefresh({ usage, app = null, className }) {
+  const times = usage.accounts.filter((row) => (!app || row.app === app) && Number.isFinite(row.checked_at)).map((row) => row.checked_at)
+  const checked = checkedWords(times.length ? Math.min(...times) : null, usage.now)
+  const said = usage.refreshing ? 'Checking…' : checked && `Updated ${checked}`
+  return (
+    <span className="usage-refresh">
+      {said && <small role={usage.refreshing ? 'status' : undefined}>{said}</small>}
+      <button type="button" className={className} aria-label="Refresh limits" title="Refresh limits"
+        aria-disabled={usage.refreshing || undefined} onClick={usage.refreshing ? undefined : usage.refresh}>
+        <ArrowsClockwise size={16} className={usage.refreshing ? 'usage-spin' : undefined} aria-hidden="true" />
+      </button>
+    </span>
+  )
 }
 
 export function UsagePlan({ account }) {
@@ -62,22 +108,18 @@ export function ManagerUsage({ usage, app, accountId }) {
   return (
     <div className="manager-usage" aria-busy={usage.busy}>
       {usage.loading ? <small>Checking limits…</small> : !account ?
-        <small>Usage unavailable</small> : <UsageDetails account={account} now={usage.now} full />}
+        <small>{usage.failed ? 'Couldn’t reach this computer. RMA will try again.' : 'Limits unavailable'}</small> : <UsageDetails account={account} now={usage.now} full />}
     </div>
   )
 }
 
 export function UsageDetails({ account, now, full = false }) {
-  const { windows, credits, weeklyMissing, status } = account
-  const throttled = status === 'rate_limited'
-  const old = throttled ? 'Last reported limits. Anthropic is temporarily limiting updates.'
-    : status === 'stale' ? 'Last reported limits. RMA will check again soon.' : null
-  if (!windows.length && credits == null) {
-    return <small>{throttled ? 'Anthropic is temporarily limiting usage checks. RMA will retry automatically.' : 'Limits unavailable'}</small>
-  }
+  const { windows, credits, weeklyMissing } = account
+  const trouble = usageTrouble(account, now)
+  if (!windows.length && credits == null) return <small>{trouble ?? 'Limits unavailable'}</small>
   return (
     <>
-      {old && <p className="usage-status"><small>{old}</small></p>}
+      {trouble && <p className="usage-status"><small>{trouble}</small></p>}
       <div className="usage-details">
         {windows.map((w, i) => <div key={i} className="usage-window">
           <div>{w.label}<b data-tone={quotaTone(w.left)}>{w.left}% left</b></div>

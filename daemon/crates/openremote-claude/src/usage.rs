@@ -14,7 +14,7 @@ use tokio::process::Command;
 use crate::frames::{self, Frame};
 
 /// The console gives up on the whole list of accounts after 20 seconds.
-const LIMIT: Duration = Duration::from_secs(15);
+const LIMIT: Duration = Duration::from_secs(12);
 const HELLO: &str = "or-hello";
 const ASK: &str = "or-usage";
 

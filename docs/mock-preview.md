@@ -20,6 +20,9 @@ It neither reads real credentials nor starts an agent or daemon. State resets
 when the mock process restarts. UI preferences remain in the preview origin's
 browser storage.
 
+To see the limits in an outage, `POST {"out": true}` to
+`/__mock/__preview/outage`, and `false` to end it.
+
 For empty, error or Cloud states, reset the sample backend from the browser's
 developer console, then reload:
 

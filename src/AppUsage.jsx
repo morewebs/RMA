@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { ArrowClockwise, ChartLineUp, CaretLeft, CaretRight } from '@phosphor-icons/react'
+import { ChartLineUp, CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { useConsole } from './state/console.jsx'
@@ -9,7 +9,7 @@ import MotionFold from './MotionFold.jsx'
 import { harnessName } from './harness-names.js'
 import { quotaTone } from './acp-manager.js'
 import { NO_ACCOUNT_LIMITS, accountSupport } from './app-accounts.js'
-import { UsageDetails, useAppUsage } from './UsageDetails.jsx'
+import { UsageDetails, UsageRefresh, useAppUsage } from './UsageDetails.jsx'
 import { useDeviceCapabilities } from './use-app-accounts.js'
 import './app-usage.css'
 
@@ -63,7 +63,8 @@ function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
   const close = () => panelRef.current?.hidePopover()
   useBack(open, close)
   useDialog(panelRef, close, { open })
-  const { accounts, ring, now, busy, refresh, loading, failed } = useAppUsage(apiFor, target, { open, chat })
+  const usage = useAppUsage(apiFor, target, { open, chat })
+  const { accounts, ring, now, busy, loading, failed } = usage
   const describe = left => left == null ? 'unavailable' : `${left}% left`
   const label = `App usage: 5-hour limit ${describe(ring.fiveHour)}, weekly limit ${describe(ring.weekly)}`
   return <>
@@ -89,12 +90,11 @@ function UsageButton({ apiFor, target, chat, unreported, onMetrics }) {
       <header>
         {phone && <button type="button" aria-label="Back" onClick={close}><CaretLeft size={20} /></button>}
         App usage
-        <button type="button" aria-label="Refresh usage" title="Refresh usage" disabled={busy}
-          onClick={refresh}><ArrowClockwise size={16} /></button>
+        <UsageRefresh usage={usage} />
       </header>
       <div className="usage-list" aria-busy={busy} key={`${opening}:${chat?.id}:${chat?.harness}:${chat?.appAccountId}`}>
         {unreported && <p className="usage-status"><small>{NO_ACCOUNT_LIMITS}</small></p>}
-        {loading ? 'Checking limits…' : failed ? 'Usage unavailable. Try refreshing.' :
+        {loading ? 'Checking limits…' : failed ? 'Couldn’t reach this computer. RMA will try again.' :
           !accounts.length ? 'Connect Codex, Claude Code or Grok to see usage.' :
           accounts.map(account => <UsageAccount key={`${account.app}:${account.id}`} account={account} now={now} />)}
       </div>

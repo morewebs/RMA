@@ -14,7 +14,7 @@ import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
-import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
+import { ManagerUsage, UsagePlan, UsageRefresh, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
 import { LinkRow, RowGroup } from './AppSettingRows.jsx'
@@ -719,10 +719,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           <div className="dv-apps-account-head">
             <h4>Usage</h4>
             <UsagePlan account={accountUsage(usage.accounts, row.id)} />
-            <button type="button" className="dv-apps-icon-button" aria-label="Refresh usage" title="Refresh usage"
-              disabled={usage.busy} onClick={usage.refresh}>
-              <ArrowsClockwise size={16} className={usage.busy ? 'dv-spin' : undefined} aria-hidden="true" />
-            </button>
+            <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />
           </div>
           <ManagerUsage usage={usage} app={row.id} />
         </section>

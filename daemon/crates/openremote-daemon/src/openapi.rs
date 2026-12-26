@@ -637,6 +637,8 @@ fn harness_settings_paths() -> Value {
             "get": {
                 "operationId": "appUsage",
                 "summary": "Read App account plan limits and reset times on this machine",
+                "description": "Limits a check could not renew stay, with `status` (`offline`, `stale` or `rate_limited`) and the `checked_at` they are from. `refresh=true` checks now.",
+                "parameters": [{ "name": "refresh", "in": "query", "schema": { "type": "boolean" } }],
                 "responses": {
                     "200": json_response("App usage", json!({ "type": "object", "properties": {
                         "accounts": { "type": "array", "items": { "type": "object" } }
