@@ -261,6 +261,9 @@ test('section buttons are always there, and those of one project wait for the po
   assert.doesNotMatch(css, /\.sb-projects-head:not\(:hover/)
   assert.doesNotMatch(css, /:is\(\.sb-section-add, \.sb-project-organize\) \{\s*opacity: 0/)
   assert.match(css, /\.sb-project-new,\n\.sb-project-more \{[^}]*opacity: 0;[^}]*pointer-events: none;/)
+  for (const [, body] of css.matchAll(/[^{}]*\.project-head[^{}]*\{([^{}]*)/g)) {
+    assert.doesNotMatch(body, /background: (?!transparent)/, 'a project is a heading and never has a fill')
+  }
 })
 
 test('a menu of a sidebar button starts at the button and closes when the list scrolls', () => {

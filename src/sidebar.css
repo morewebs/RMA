@@ -441,15 +441,24 @@
   border: 0;
   border-radius: var(--sb-row-radius);
   background: transparent;
-  color: var(--text-1);
+  color: color-mix(in srgb, var(--text-1), var(--text-2));
   font-size: 13px;
   font-weight: 600;
   cursor: default;
   text-align: left;
 }
 
-.project-head:hover {
-  background: var(--bg-hover);
+/* A project is a heading, so it has no fill in any state: its name and caret
+   brighten under the pointer. */
+.project:is(
+  [data-menu-open='true'],
+  :has(> :is(.project-head, .sb-project-new, .sb-project-more):is(:hover, :focus-visible))
+) > .project-head {
+  color: var(--text-1);
+
+  > .project-caret {
+    color: var(--text-1);
+  }
 }
 
 .project-caret {
@@ -998,7 +1007,7 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   background: var(--surface-selected);
 }
 
-.sidebar :is(.chat-row, .project-head, .side-tile, .sb-foot-shortcut):not(:disabled):active {
+.sidebar :is(.chat-row, .side-tile, .sb-foot-shortcut):not(:disabled):active {
   background: var(--surface-pressed);
 }
 
