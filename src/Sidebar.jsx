@@ -1492,6 +1492,7 @@ export default function Sidebar({
               openChatMenu(row, e.currentTarget)
               return
             }
+            if (e.altKey || e.ctrlKey || e.metaKey) return
             const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: needs.count - 1 }[e.key]
             if (to === undefined) return
             e.preventDefault()
@@ -1594,6 +1595,8 @@ export default function Sidebar({
             openChatMenu(row, e.currentTarget)
             return
           }
+          // Alt+Down opens the next chat (shortcuts.js); the plain arrows walk.
+          if (e.altKey || e.ctrlKey || e.metaKey) return
           const to = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'Home' ? 'first' : e.key === 'End' ? 'last' : null
           if (to == null) return
           e.preventDefault()

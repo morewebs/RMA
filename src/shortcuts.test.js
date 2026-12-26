@@ -12,6 +12,7 @@ globalThis.localStorage = {
 const {
   ACTIONS,
   blocksWhileTyping,
+  editsText,
   captureRefusal,
   clearStaleOverrides,
   comboFromEvent,
@@ -178,10 +179,7 @@ test('typing is a field, not a button', () => {
   assert.equal(typesIn(null), false)
 })
 
-test('only the actions that leave the chat stand down while typing', () => {
-  // The draft lives in the composer's view, so a navigation fired from a field
-  // unmounts text the shell cannot save. Everything that keeps the composer
-  // mounted keeps working while the user types.
+test('only the actions that leave the view stand down in a field that would lose its text', () => {
   for (const id of ['new-chat', 'archive', 'close-pane', 'view-settings', 'view-metrics', 'toggle-mode']) {
     assert.equal(blocksWhileTyping(id), true, `${id} navigates away from the chat`)
   }
@@ -189,6 +187,22 @@ test('only the actions that leave the chat stand down while typing', () => {
     assert.equal(blocksWhileTyping(id), false, `${id} keeps the composer where it is`)
   }
   assert.equal(blocksWhileTyping('no-such-action'), false, 'an unknown id has no policy')
+})
+
+test('a message box keeps its draft, so New chat, Settings and Archive work from it', () => {
+  for (const [id, combo] of [['new-chat', 'Mod+N'], ['view-settings', 'Mod+,'], ['archive', 'Mod+Shift+A'], ['close-pane', 'Mod+W'], ['toggle-mode', 'Mod+Shift+M']]) {
+    assert.equal(blocksWhileTyping(id, { combo, keepsDraft: true }), false, id)
+    assert.equal(blocksWhileTyping(id, { combo, keepsDraft: false }), true, `${id} from a form`)
+  }
+  assert.equal(blocksWhileTyping('new-chat', { combo: 'Mod+A', keepsDraft: true }), true, 'a key that selects all still does')
+})
+
+test('the keys that edit text stay the field’s', () => {
+  for (const combo of ['Mod+A', 'Mod+C', 'Mod+V', 'Mod+X', 'Mod+Z', 'Mod+Shift+Z', 'Mod+Y', 'Mod+Left', 'Alt+Backspace', 'Mod+Shift+End']) {
+    assert.equal(editsText(combo), true, combo)
+  }
+  for (const combo of ['Mod+N', 'Mod+,', 'Mod+Shift+A', 'Mod+Shift+N', 'Mod+Alt+V', 'Ctrl+K']) assert.equal(editsText(combo), false, combo)
+  assert.equal(editsText('Ctrl+K', true), true, 'macOS cuts to the end of the line')
 })
 
 // ---- a rebind capture refuses a key the dispatcher cannot deliver ----

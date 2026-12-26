@@ -29,7 +29,7 @@ test('a navigating shortcut stands down while a field has focus', () => {
   const start = keys.indexOf('const onKey')
   const dispatch = keys.slice(start, keys.indexOf("window.addEventListener('keydown', onKey)"))
   assert.ok(start > 0 && dispatch.length > 0, 'the dispatcher exists')
-  const gate = dispatch.indexOf('blocksWhileTyping(id)')
+  const gate = dispatch.indexOf('blocksWhileTyping(id,')
   const run = dispatch.indexOf('run(id)')
   assert.ok(gate >= 0, 'the typing gate is in the dispatcher')
   assert.ok(run > gate, 'and it runs before any handler')

@@ -32,10 +32,9 @@ const modelSwitches = Array.from({ length: 9 }, (_, i) => ({
 }))
 
 export const ACTIONS = [
-  // `navigates: true` marks an action that leaves a chat: it can unmount the
-  // composer, and a draft lives in that view (not in the shell), so firing it
-  // from inside a field would lose text the dispatcher cannot see. The rule is
-  // here, in the catalog, rather than in each handler: see blocksWhileTyping.
+  // `navigates: true` marks an action that leaves a chat, and any field with
+  // it. A message box keeps its draft and other fields do not: the rule is
+  // here, in the catalog, rather than in each handler (see blocksWhileTyping).
   { id: 'new-chat', group: 'navigation', label: 'New chat', keys: 'Mod+N', navigates: true },
   { id: 'new-chat-in-project', group: 'navigation', label: 'New chat in this project', keys: 'Mod+Shift+N', navigates: true },
   { id: 'palette', group: 'navigation', label: 'Command palette', keys: 'Mod+K' },
@@ -288,15 +287,23 @@ export function typesIn(el) {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true
 }
 
+/// Whether a combo already means something to a text field: copy, undo, a jump
+/// by word or line. A key the user gave to a navigating action must not take it.
+export function editsText(combo, mac = false) {
+  const { mods, key } = splitCombo(combo)
+  if (/^(Left|Right|Up|Down|Home|End|Backspace|Delete)$/.test(key)) return true
+  if (mods.includes('Alt')) return false
+  if (mods.includes('Mod')) return /^[ACVXYZ]$/.test(key) && (!mods.includes('Shift') || /^[VZ]$/.test(key))
+  return mac && mods.includes('Ctrl') && /^[ABDEFHKNPTVY]$/.test(key)
+}
+
 /// Whether an action must stand down while the caret is in a text field. Only
-/// the actions that leave a chat do: a draft lives in the composer's own view,
-/// not in the shell, so navigation fired from inside a field unmounts the text
-/// with nothing able to save it first. Steering, stopping, switching panes,
-/// the palette and the cheat sheet all keep the composer mounted, so they are
-/// unaffected and keep working while the user types.
-export function blocksWhileTyping(actionId) {
+/// the actions that leave a view do: a form or a rename loses its text with the
+/// view. A message box does not, since its draft is kept outside it, so from
+/// there only the keys that edit text are left to the field.
+export function blocksWhileTyping(actionId, { combo = '', keepsDraft = false, mac = false } = {}) {
   const action = ACTIONS.find((a) => a.id === actionId)
-  return Boolean(action?.navigates)
+  return Boolean(action?.navigates) && (!keepsDraft || editsText(combo, mac))
 }
 
 /// Why a rebind capture must not take `combo`, or null when it may. A key with

@@ -10,6 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   actionForCombo,
   blocksWhileTyping,
+  editsText,
   browserBindings,
   clearStaleOverrides,
   comboFromEvent,
@@ -104,12 +105,13 @@ export function KeyboardProvider({ children }) {
       if (overlayOpen()) return
       const typing = typesIn(document.activeElement)
       if (typing && !firesWhileTyping(combo)) return
-      // An action that leaves the chat does not fire while the caret is in a
-      // field: the draft lives in the composer's view, and the shell cannot
-      // save text it cannot read, so the navigation would unmount it. A Mod
-      // combo is still swallowed here, so the browser never opens its own
-      // window in the app's place.
-      if (typing && blocksWhileTyping(id)) {
+      // An action that leaves the view does not fire from a field whose text
+      // would go with it. A message box keeps its draft. A Mod combo is still
+      // swallowed here, so the browser never opens its own window in the app's
+      // place.
+      const keepsDraft = Boolean(document.activeElement?.closest?.('.cv-box'))
+      if (typing && blocksWhileTyping(id, { combo, keepsDraft, mac: isMac })) {
+        if (editsText(combo, isMac)) return
         if (/(^|\+)(Mod|Ctrl)\+/.test(combo)) e.preventDefault()
         return
       }
