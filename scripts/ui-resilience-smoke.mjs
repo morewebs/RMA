@@ -1245,14 +1245,15 @@ try {
       const field = "Math.round(document.querySelector('.cv-composer textarea').getBoundingClientRect().top)"
       const before = await evalPage(field)
       await evalPage(`(${dismiss}).click()`)
-      await wait("document.querySelector('.cv-strip[data-kind=problem]')?.textContent.includes('Fixture could not dismiss the question')")
+      const refused = "document.querySelector('.cv-strip[data-kind=problem]:has(.cv-held)')"
+      await wait(`${refused}?.textContent.includes('Fixture could not dismiss the question')`)
       assert.equal(await evalPage(visible('.cv-question-form')), true)
       // The refused message is held over the box with its own words, and the
       // box is free for the next one.
-      assert.equal(await evalPage("document.querySelector('.cv-strip[data-kind=problem] .cv-held-words').textContent"), message)
+      assert.equal(await evalPage(`${refused}.querySelector('.cv-held-words').textContent`), message)
       assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), '')
       assert.equal(await evalPage(field), before, 'the field stays where it was')
-      await evalPage("[...document.querySelectorAll('.cv-strip[data-kind=problem] button')].find(el => el.textContent === 'Try again').click()")
+      await evalPage(`[...${refused}.querySelectorAll('button')].find(el => el.textContent === 'Try again').click()`)
       await wait(`!document.querySelector('.cv-question-form') && document.querySelector('.cv-thread').textContent.includes(${JSON.stringify(message)})`)
       await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Dismissed by you')")
       await wait("document.querySelector('.cv-composer textarea').value === ''")
