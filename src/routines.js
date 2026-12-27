@@ -1,10 +1,11 @@
 // What bots do without being asked, in one vocabulary. The machine keeps three
-// kinds (a routine on a schedule, a goal that waits for an event, a check that
-// only looks); a person sees one thing, a routine, that does something or only
-// tells them.
+// kinds (a routine on a schedule or an event, a goal, a check that only
+// looks); a person sees one thing, a routine, that does something or only tells
+// them.
 
 import { DEFAULT_FIXED_SCHEDULE, parseBotSchedule, summarizeBotSchedule } from './bot-schedule.js'
 import { consoleError } from './error-copy.js'
+import { relativeTime } from './relative-time.js'
 import { createViewRequest } from './view-request.js'
 
 /// Asks Bots for one screen of a bot's panel: `{ bot, section }`.
@@ -30,12 +31,28 @@ export const SCHEDULES = [
   { id: 'event', name: 'When something happens' },
 ]
 
-export const EVENT_SOURCES = [
-  { id: 'github', name: 'GitHub', event: 'pull_request.opened' },
-  { id: 'linear', name: 'Linear', event: 'issue.created' },
-  { id: 'slack', name: 'Slack', event: 'message.posted' },
-  { id: 'webhook', name: 'A webhook', event: 'event' },
+/// The same list for a routine that only tells.
+export const TELL_SCHEDULES = [...CADENCES, SCHEDULES.at(-1)]
+
+/// What can start a routine. `github`: RMA asks GitHub for it.
+export const EVENTS = [
+  { id: 'check_failed', name: 'A check fails', github: true, repository: true, note: 'RMA looks every two minutes. It sees GitHub Actions, not checks from other services.' },
+  { id: 'pr_opened', name: 'Someone opens a pull request', github: true, repository: true, note: 'RMA looks every two minutes.' },
+  { id: 'issue_opened', name: 'Someone opens an issue', github: true, repository: true, note: 'RMA looks every two minutes.' },
+  { id: 'issue_assigned', name: 'An issue is assigned to me', github: true, note: 'In any repository on GitHub. RMA looks every two minutes.' },
+  { id: 'chat_finished', name: 'A chat finishes', note: 'A chat you started, once it has been quiet for two minutes. Chats of bots do not count.' },
+  { id: 'address_called', name: 'Something calls a web address', note: 'Only programs on the bot\'s own computer can call it.' },
 ]
+const eventNamed = (id) => EVENTS.find((each) => each.id === id) ?? null
+
+/// The step an event waits for, from what the machine said about it.
+export const EVENT_NEEDS = {
+  gh_missing: { short: 'Needs the GitHub CLI', line: 'This needs the GitHub CLI (gh) on the bot\'s computer. Install it, then run gh auth login.' },
+  gh_signed_out: { short: 'Needs a GitHub sign-in', line: 'GitHub is signed out on the bot\'s computer. Run gh auth login in a terminal there.' },
+  github_unreachable: { short: 'GitHub cannot be reached now', line: 'GitHub cannot be reached right now. The routine starts to work once it can.' },
+}
+
+const SERVICES = { github: 'GitHub', linear: 'Linear', slack: 'Slack' }
 
 export const STARTERS = [
   { name: 'Morning brief', text: 'Every weekday at 9am tell me which pull requests are waiting and what blocks them' },
@@ -88,10 +105,10 @@ export function cronWords(cron) {
 /// When a routine starts, in words.
 export function whenWords(row, zone = localTimezone()) {
   if (row.kind === 'check_in') return cadenceName(row.cadence ?? row.starts)
-  if (row.kind === 'goal') {
-    const [trigger] = row.triggers ?? []
-    if (!trigger) return 'When you ask for it'
-    return `When ${EVENT_SOURCES.find((each) => each.id === trigger.source)?.name ?? trigger.source} says ${trigger.event}`
+  if (row.kind === 'goal' && !row.triggers?.length) return 'When you ask for it'
+  if (row.event || row.kind === 'goal') {
+    const name = eventNamed(row.event?.kind)?.name ?? 'Something happens'
+    return `When ${name.charAt(0).toLowerCase()}${name.slice(1)}${row.event?.repository ? ` in ${row.event.repository}` : ''}`
   }
   const [, starts, zoned] = /^(.*?)\s*(?:\(([^)]+)\))?$/.exec(String(row.starts ?? '')) ?? []
   const cron = row.cron_5 ?? starts
@@ -99,6 +116,12 @@ export function whenWords(row, zone = localTimezone()) {
   const words = cron ? cronWords(cron) : 'When you ask for it'
   return timezone && timezone !== zone ? `${words}, ${timezone.split('/').pop().replaceAll('_', ' ')} time` : words
 }
+
+/// One kept from before events worked. It stands still until somebody picks
+/// what starts it.
+export const needsAnEvent = (row) => row?.status !== 'completed' && (row?.kind === 'goal'
+  ? Boolean(row.triggers?.length)
+  : row?.kind === 'routine' && !row.event && row.cron_5 === '')
 
 export function routineBand(row) {
   const said = String(row?.band ?? '').toLowerCase()
@@ -112,16 +135,36 @@ export function routineBand(row) {
 /// The line under a routine's name, and whether it is a problem.
 export function routineLine(row, zone) {
   const when = whenWords(row, zone)
-  // The machine keeps an event, and nothing listens for it yet.
-  const waits = row.kind === 'goal' && row.triggers?.length > 0
-  const parts = [waits ? `Not automatic yet: ${when.charAt(0).toLowerCase()}${when.slice(1)}` : when, ...(row.kind === 'check_in' ? ['only tells you'] : []), ...(row.until ? [`until ${row.until}`] : [])]
+  const until = row.event?.until ?? row.until
+  const parts = [when, ...(row.kind === 'check_in' || row.event?.only_tells ? ['only tells you'] : []), ...(until ? [`until ${until}`] : [])]
   const band = routineBand(row)
   if (band === 'running') return { text: `Working now · ${when}`, trouble: false }
   if (row.last_error) return { text: `Did not finish: ${row.last_error}`, trouble: true }
   if (band === 'warning') return { text: `Did not finish last time · ${when}`, trouble: true }
   if (row.status === 'completed') return { text: 'Done', trouble: false }
   if (row.auto_paused) return { text: 'Paused itself: its last finds went unread', trouble: false }
-  return { text: parts.join(' · '), trouble: false }
+  if (needsAnEvent(row)) return { text: 'Off. Open it and pick what starts it.', trouble: false }
+  if (row.note) return { text: row.note, trouble: false }
+  if (row.event && row.enabled !== false && row.watch?.problem) return { text: `${row.watch.problem} · ${when}`, trouble: true }
+  return { text: [...parts, ...watchWords(row)].join(' · '), trouble: false }
+}
+
+const HELD_FOR_MS = 24 * 60 * 60 * 1000
+
+/// What an event routine is doing now: what it held back, when it last started,
+/// or when it last looked.
+function watchWords(row, now = Date.now()) {
+  const watch = row.event && row.enabled !== false ? row.watch : null
+  if (!watch) return []
+  const said = []
+  if (watch.started_at_ms) said.push(`last started ${relativeTime(watch.started_at_ms, now)}`)
+  else if (watch.checked_at_ms) said.push(`nothing yet, looked ${relativeTime(watch.checked_at_ms, now)}`)
+  else said.push('nothing yet')
+  if (watch.waiting) said.push(`${watch.waiting} waiting`)
+  if (watch.left_out) said.push(`${watch.left_out} left out`)
+  const { held } = watch
+  if (held?.text && now < (held.until_ms ?? held.at_ms + HELD_FOR_MS)) said.push(held.text)
+  return said
 }
 
 const byUrgency = (a, b) => ROUTINE_BANDS.indexOf(routineBand(a)) - ROUTINE_BANDS.indexOf(routineBand(b))
@@ -178,23 +221,53 @@ export function nameFrom(text) {
 
 export const newDraft = (bot = '') => ({
   bot, text: '', name: '', tells: false, cadence: 'every_4_hours', schedule: '0 9 * * 1-5', timezone: localTimezone(),
-  onEvent: false, source: 'github', event: 'pull_request.opened', until: '',
+  onEvent: false, event: '', repository: '', until: '',
 })
 
 export function draftOf(row) {
-  const trigger = row.triggers?.[0]
+  const onEvent = row.kind === 'goal' || Boolean(row.event) || needsAnEvent(row)
   return {
-    ...newDraft(row.bot_id), text: row.what ?? '', name: row.name ?? '', tells: row.kind === 'check_in',
+    ...newDraft(row.bot_id), text: row.what ?? '', name: row.name ?? '', tells: row.kind === 'check_in' || Boolean(row.event?.only_tells),
     ...(row.kind === 'check_in' ? { cadence: cadenceId(row.cadence ?? row.starts) ?? 'every_4_hours' } : {}),
-    ...(row.kind === 'routine' ? { schedule: row.cron_5 ?? DEFAULT_FIXED_SCHEDULE, timezone: row.timezone ?? localTimezone() } : {}),
-    ...(row.kind === 'goal' ? { onEvent: true, source: trigger?.source ?? 'github', event: trigger?.event ?? '', until: row.until ?? '' } : {}),
+    ...(row.kind === 'routine' && !onEvent ? { schedule: row.cron_5 ?? DEFAULT_FIXED_SCHEDULE, timezone: row.timezone ?? localTimezone() } : {}),
+    ...(onEvent ? { onEvent, event: eventNamed(row.event?.kind)?.id ?? '', repository: row.event?.repository ?? '', until: row.event?.until ?? row.until ?? '' } : {}),
   }
 }
 
 /// Which choice of the When list a draft stands on.
-export const scheduleChoice = (draft) => (draft.onEvent ? 'event' : SCHEDULES.find((each) => each.id === draft.schedule)?.id ?? 'days')
+export const scheduleChoice = (draft) => {
+  if (draft.onEvent) return 'event'
+  return draft.tells ? draft.cadence : SCHEDULES.find((each) => each.id === draft.schedule)?.id ?? 'days'
+}
 
-export const kindOf = (draft) => (draft.tells ? 'check_in' : draft.onEvent ? 'goal' : 'routine')
+export const kindOf = (draft) => (draft.tells && !draft.onEvent ? 'check_in' : 'routine')
+
+/// What the machine is told of a draft's event. One that only tells has no end:
+/// it could not say that it came.
+function eventOf(draft) {
+  const until = draft.tells ? '' : draft.until.trim()
+  return {
+    kind: draft.event, only_tells: draft.tells,
+    ...(eventNamed(draft.event)?.repository ? { repository: draft.repository.trim() } : {}),
+    ...(until ? { until } : {}),
+  }
+}
+
+/// What still has to be picked before an event can start anything, or null.
+export function eventGap(draft) {
+  const event = eventNamed(draft.event)
+  if (!event) return 'Pick what starts it.'
+  if (event.repository && !/^[\w.-]+\/[\w.-]+$/.test(draft.repository.trim())) return 'Pick the repository, written like owner/name.'
+  return null
+}
+
+function eventAnswer(draft) {
+  const event = eventNamed(draft.event)
+  const tells = draft.does === 'only_tell'
+  const patch = { tells, onEvent: true, event: event?.id ?? '', until: draft.done_when ?? '' }
+  if (!event) return { patch, line: 'Pick what starts it, below.' }
+  return { patch, line: `${whenWords({ event: { kind: event.id } })}${tells ? ', and it only tells you' : ''}.` }
+}
 
 /// What a sentence said about time, as a change to the draft and one line about
 /// it.
@@ -202,22 +275,22 @@ export function readAnswer(outcome, botName = 'This bot') {
   const said = String(outcome?.detail ?? '')
   const draft = outcome?.draft
   if (outcome?.status === 'ready' && draft) {
+    if (draft.starts === 'event') return eventAnswer(draft)
     if (draft.does === 'only_tell') {
       const cadence = cadenceId(draft.how_often) ?? 'every_4_hours'
       return { patch: { tells: true, cadence }, line: `${cadenceName(cadence)}, and it only tells you.` }
     }
-    if (draft.starts === 'event') return { patch: { tells: false, onEvent: true, until: draft.done_when ?? '' }, line: 'Starts when something happens. Say what, below.' }
     return { patch: { tells: false, onEvent: false, schedule: draft.cron_5, timezone: draft.timezone || localTimezone() }, line: `${cronWords(draft.cron_5)}.` }
   }
   if (outcome?.status === 'needs_more' && draft) {
-    if (outcome.missing === 'event') return { patch: { tells: false, onEvent: true, until: draft.done_when ?? '' }, line: 'Say what starts it, below.' }
+    if (outcome.missing === 'event') return eventAnswer(draft)
     return { patch: { tells: draft.does === 'only_tell', onEvent: false }, line: 'Pick when, below.' }
   }
   if (outcome?.status !== 'refused') return { patch: null, line: '' }
   const service = /access to (\w+)/i.exec(said)?.[1]
   if (outcome.fix === 'connect_app') {
     // RMA has no such connection to offer: what a bot can open is up to its App.
-    const name = EVENT_SOURCES.find((each) => each.id === service?.toLowerCase())?.name ?? (service ? service.charAt(0).toUpperCase() + service.slice(1) : 'this service')
+    const name = SERVICES[service?.toLowerCase()] ?? (service ? service.charAt(0).toUpperCase() + service.slice(1) : 'this service')
     return { patch: null, line: `RMA cannot give ${botName} access to ${name}, but its App may have it. Pick when, below.` }
   }
   if (/one-shot/i.test(said)) return { patch: null, line: 'A routine repeats. For something once, ask the bot in its conversation, or pick how often below.' }
@@ -232,29 +305,83 @@ export const NEEDS_NEWER = 'This needs a newer RMA on the machine that runs the 
 const tooOld = (err) => err?.status === 405 || err?.status === 501 || (err?.status === 404 && !/routine/i.test(err.message ?? ''))
 const at = (id) => encodeURIComponent(id)
 
+/// What can start a routine on this machine: what each event needs, and the
+/// repositories of its projects.
+export async function readEvents(api) {
+  try {
+    const answer = await api.call('GET', '/event-routines')
+    return {
+      needs: Object.fromEntries(listed(answer?.events).map((each) => [each.kind, each.needs ?? null])),
+      repositories: listed(answer?.repositories),
+    }
+  } catch (err) {
+    if (tooOld(err)) throw consoleError(NEEDS_NEWER)
+    throw err
+  }
+}
+
+/// The address that starts a routine, or null on a computer that may not see
+/// it. `renew` ends the old one.
+export async function readAddress(api, id, renew = false) {
+  try {
+    return (await api.call(renew ? 'POST' : 'GET', `/event-routines/${at(id)}/address`))?.url ?? null
+  } catch (err) {
+    if ([401, 403, 404, 405].includes(err?.status)) return null
+    throw err
+  }
+}
+
+const REPOSITORY_KEY = 'openremote.routine-repository'
+/// The repository picked last, for the next routine that needs one.
+export function lastRepository() {
+  try {
+    return globalThis.localStorage?.getItem(REPOSITORY_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+function keepRepository(draft) {
+  if (!draft.onEvent || !eventNamed(draft.event)?.repository) return
+  try {
+    globalThis.localStorage?.setItem(REPOSITORY_KEY, draft.repository.trim())
+  } catch {
+    // It is picked again next time.
+  }
+}
+
+/// `row` is what it takes the place of, in one step on the machine.
+async function createOnEvent(api, draft, row = null) {
+  const name = draft.name.trim() || nameFrom(draft.text) || 'Routine'
+  try {
+    const made = await api.call('POST', '/event-routines', {
+      bot_id: draft.bot, name, instruction: draft.text.trim(), event: eventOf(draft),
+      enabled: !row || needsAnEvent(row) || row.enabled !== false, ...(row ? { replaces: row.id } : {}),
+    })
+    return made?.routine?.id
+  } catch (err) {
+    if (tooOld(err)) throw consoleError(NEEDS_NEWER)
+    throw err
+  }
+}
+
 async function create(api, draft) {
+  if (draft.onEvent) return createOnEvent(api, draft)
   const name = draft.name.trim() || nameFrom(draft.text) || 'Routine'
   const instruction = draft.text.trim()
   if (draft.tells) {
     const made = await api.call('POST', '/check-ins', { bot_id: draft.bot, subject: name, instruction, cadence: draft.cadence })
     return made?.check_in?.id
   }
-  if (!draft.onEvent) {
-    const made = await api.call('POST', '/routines', { bot_id: draft.bot, name, instruction, cron_5: draft.schedule.trim(), timezone: draft.timezone, enabled: true })
-    return made?.routine?.id
-  }
-  const until = draft.until.trim()
-  const made = await api.call('POST', '/goals', { bot_id: draft.bot, title: name, instruction, success_criteria: until || null, ends_when_met: Boolean(until), recurring: !until })
-  const id = made?.goal?.id
-  if (id && draft.event.trim()) await api.call('POST', `/goals/${at(id)}/triggers`, { source: draft.source, event: draft.event.trim() })
-  return id
+  const made = await api.call('POST', '/routines', { bot_id: draft.bot, name, instruction, cron_5: draft.schedule.trim(), timezone: draft.timezone, enabled: true })
+  return made?.routine?.id
 }
 
 async function patch(api, id, body) {
   try {
     await api.call('PATCH', `/routines/${at(id)}`, body)
   } catch (err) {
-    if (tooOld(err)) throw consoleError(NEEDS_NEWER)
+    // An older machine refuses the field it does not know.
+    if (tooOld(err) || (body.event && err?.status === 422)) throw consoleError(NEEDS_NEWER)
     throw err
   }
 }
@@ -264,13 +391,22 @@ async function patch(api, id, body) {
 export async function saveRoutine(api, draft, row = null) {
   if (!draft.text.trim()) throw consoleError('Say what it should do.')
   if (!draft.bot) throw consoleError('Pick a bot.')
-  if (draft.onEvent && !draft.tells && !draft.event.trim()) throw consoleError('Say what starts it.')
-  if (!row) return create(api, draft)
-  if (kindOf(draft) !== row.kind) {
+  // A goal nothing starts, as a bot keeps for itself, may stay one.
+  const staysGoal = row?.kind === 'goal' && !needsAnEvent(row) && draft.onEvent && !draft.tells && !draft.event
+  const gap = draft.onEvent && !staysGoal ? eventGap(draft) : null
+  if (gap) throw consoleError(gap)
+  const id = await (row ? change(api, draft, row, staysGoal) : create(api, draft))
+  keepRepository(draft)
+  return id
+}
+
+async function change(api, draft, row, staysGoal) {
+  if (!staysGoal && kindOf(draft) !== row.kind) {
+    if (draft.onEvent) return createOnEvent(api, draft, row)
     // Asked before anything is made: an older machine could not finish this.
     await patch(api, row.id, {})
     const id = await create(api, draft)
-    if (row.enabled === false && id) await patch(api, id, { enabled: false })
+    if (row.enabled === false && !needsAnEvent(row) && id) await patch(api, id, { enabled: false })
     await api.call('DELETE', `/routines/${at(row.id)}`)
     return id
   }
@@ -280,11 +416,15 @@ export async function saveRoutine(api, draft, row = null) {
   if (name !== before.name) body.name = name
   if (draft.text.trim() !== before.text.trim()) body.instruction = draft.text.trim()
   if (row.kind === 'check_in' && draft.cadence !== before.cadence) body.cadence = draft.cadence
-  if (row.kind === 'routine' && draft.schedule.trim() !== before.schedule) Object.assign(body, { cron_5: draft.schedule.trim(), timezone: draft.timezone })
-  if (row.kind === 'goal') {
-    if (draft.until.trim() !== before.until) body.success_criteria = draft.until.trim() || null
-    if (draft.source !== before.source || draft.event.trim() !== before.event) body.trigger = { source: draft.source, event: draft.event.trim() }
+  if (row.kind === 'routine' && draft.onEvent) {
+    const event = eventOf(draft)
+    if (JSON.stringify(event) !== JSON.stringify(eventOf(before))) body.event = event
+  } else if (row.kind === 'routine' && (before.onEvent || draft.schedule.trim() !== before.schedule)) {
+    Object.assign(body, { cron_5: draft.schedule.trim(), timezone: draft.timezone })
   }
+  if (row.kind === 'goal' && draft.until.trim() !== before.until) body.success_criteria = draft.until.trim() || null
+  // It was off only because nothing could start it.
+  if (needsAnEvent(row)) body.enabled = true
   if (Object.keys(body).length) await patch(api, row.id, body)
   return row.id
 }

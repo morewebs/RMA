@@ -19,6 +19,7 @@ import PickerMenu from './PickerMenu.jsx'
 import RoutineEditor from './RoutineEditor.jsx'
 import RoutineList, { RoutineFindings, useRoutines } from './RoutineList.jsx'
 import Toggle from './Toggle.jsx'
+import { FOLDER_LIMIT, FOLDER_LIMIT_DETAIL, folderLimit } from './bot-folder-limit.js'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -71,7 +72,7 @@ function Editor({ value, label, placeholder, onSave }) {
   )
 }
 
-function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onConnect, onAutomations, onOpenChat }) {
+function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onAutomations, onOpenChat }) {
   const { config } = bot
   const [editing, setEditing] = useState(null)
   const automations = bot.automations ?? []
@@ -123,7 +124,7 @@ function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSug
         </ul>
       </>}
       {onAutomations && <button type="button" className="bp-link" onClick={() => { routinesRequest.send(true); onAutomations() }}>See the routines of every bot</button>}
-      {editing && <RoutineEditor api={api} bot={bot} row={editing.id ? editing : null} onSaved={list.reload} onConnect={() => { setEditing(null); onConnect() }} onClose={() => setEditing(null)} />}
+      {editing && <RoutineEditor api={api} bot={bot} row={editing.id ? editing : null} onSaved={list.reload} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -224,6 +225,7 @@ export default function BotDetails({
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const server = config.backend && config.backend.kind !== 'local_app'
   const run = useBotRun(config, machine)
+  const limit = folderLimit(config, harnesses.find((row) => row.id === config.harness_id), appName, server)
   const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled && connectorSpec(entry.kind)?.delivers)
   const working = routines.rows.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
   const rules = (bot.guard_rules ?? []).length
@@ -326,7 +328,7 @@ export default function BotDetails({
           </div>
         </>}
         {section === 'routines' && <Routines bot={bot} api={api} list={routines} onSchedule={schedule} onToggleAutomation={onToggleAutomation}
-          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onConnect={() => onSection('connections')} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
+          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
         {section === 'files' && <FilesSection chat={chat} onChanges={onChanges} onCanvas={onCanvas} />}
         {section === 'instructions' && <div className="bp-section is-tall">
           <p className="bp-hint">Who it is and how it should work. It reads this at the start of every conversation.</p>
@@ -356,8 +358,13 @@ export default function BotDetails({
               items={[{ id: '', name: 'Its own folder' }, ...projects.filter((each) => each.folders?.[0]).map((each) => ({ id: each.folders[0], name: projectName(each) }))]}
               onChoose={(id) => { setPicker(null); void save({ config: { works_in: id || null } }) }} onClose={() => setPicker(null)} />
           )}
+          {(limit.offer || limit.on) && <div className="bp-switch">
+            <span>{FOLDER_LIMIT}<small>{limit.stops ?? (limit.offer ? FOLDER_LIMIT_DETAIL : 'Update RMA on the computer this bot runs on to use this.')}</small></span>
+            <Toggle checked={limit.on} label={FOLDER_LIMIT} onChange={() => save({ config: { isolated_computer: !limit.on } })} />
+          </div>}
         </div>}
         {section === 'app' && <div className="bp-section">
+          {limit.stops && <button type="button" className="bp-link" data-step="works-in" onClick={() => onSection('works-in')}>It won't run here while it is kept to its folder</button>}
           {server ? <>
             <p className="bp-hint">Its agent runs on a server, which chooses its own model.</p>
             <PanelRow icon={Globe} step="app/server" label={aguiFrameworkLabel(config.backend.kind === 'remote_mastra' ? 'mastra' : config.backend.framework)}

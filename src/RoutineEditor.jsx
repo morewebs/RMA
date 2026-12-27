@@ -4,15 +4,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Trash, X } from '@phosphor-icons/react'
+import { Check, Copy, Trash, X } from '@phosphor-icons/react'
 import BotFace from './BotFace.jsx'
 import BotSchedule from './BotSchedule.jsx'
 import { PanelField, PanelPick, submitted, useSaving } from './bot-panel-parts.jsx'
 import { newRequestId } from './api/daemon.js'
 import { useDialog } from './dialog-focus.js'
+import { consoleError, errorCopy } from './error-copy.js'
 import {
-  CADENCES, EVENT_SOURCES, SCHEDULES, STARTERS, draftOf, finishRoutine, localTimezone, nameFrom, newDraft, readAnswer,
-  removeRoutine, saveRoutine, scheduleChoice,
+  EVENTS, EVENT_NEEDS, SCHEDULES, STARTERS, TELL_SCHEDULES, draftOf, finishRoutine, lastRepository, localTimezone, nameFrom,
+  needsAnEvent, newDraft, readAddress, readAnswer, readEvents, removeRoutine, saveRoutine, scheduleChoice,
 } from './routines.js'
 import { useBack } from './use-back.js'
 import './devices.css'
@@ -24,10 +25,93 @@ const DOES = [
   { tells: true, name: 'Only tells you', note: 'It looks without changing anything, and speaks up when something needs you.' },
 ]
 
+const OTHER = 'another repository'
+
+/// What the machine can wait for, asked once an event is chosen: it looks for
+/// the GitHub sign-in there.
+function useEvents(api, wanted) {
+  const [known, setKnown] = useState({ needs: {}, repositories: null, error: null })
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    if (!wanted) return undefined
+    let over = false
+    readEvents(api).then((next) => ({ ...next, error: null }), (err) => ({ needs: {}, repositories: [], error: errorCopy(err) }))
+      .then((next) => { if (!over) setKnown(next) })
+    return () => { over = true }
+  }, [api, wanted, turn])
+  return { ...known, again: () => setTurn((now) => now + 1) }
+}
+
+/// Where the routine's repository is picked: one of the projects', or any
+/// other, typed.
+function RepositoryPick({ value, known, typing, onTyping, onChange }) {
+  const input = useRef(null)
+  useEffect(() => { if (typing) input.current?.focus() }, [typing])
+  const names = [...new Set([...(known ?? []), value].filter(Boolean))]
+  if (typing || (known && !names.length)) {
+    return (
+      <PanelField label="Repository on GitHub">
+        <input ref={input} value={value} spellCheck={false} autoCapitalize="none" placeholder="owner/name" onChange={(event) => onChange(event.target.value)} />
+      </PanelField>
+    )
+  }
+  const items = names.length ? [...names.map((name) => ({ id: name, name })), { id: OTHER, name: 'Another repository…' }] : [{ id: '', name: 'Looking at your projects…' }]
+  return (
+    <PanelPick label="Repository on GitHub" value={value} picker="routine-repository" disabled={!names.length} items={items}
+      onChange={(id) => { if (id === OTHER) { onTyping(); onChange('') } else onChange(id) }} />
+  )
+}
+
+/// The address that starts a routine. It exists once the routine does.
+function AddressField({ api, id }) {
+  const [url, setUrl] = useState(undefined)
+  const [said, setSaid] = useState('')
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!id) return undefined
+    let over = false
+    readAddress(api, id).then((next) => { if (!over) setUrl(next) }, (err) => { if (!over) setSaid(errorCopy(err)) })
+    return () => { over = true }
+  }, [api, id])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setSaid('Copied. Whoever has it can start this routine.')
+    } catch {
+      setSaid('It could not be copied. Select it and copy it by hand.')
+    }
+  }
+  const renew = async () => {
+    if (!armed) { setArmed(true); return }
+    setArmed(false)
+    try {
+      setUrl(await readAddress(api, id, true))
+      setSaid('This is the new address. The old one no longer works.')
+    } catch (err) {
+      setSaid(errorCopy(err))
+    }
+  }
+  const waits = id ? url === null ? 'Open RMA on the bot\'s own computer to see it' : 'Loading…' : 'You get it when you save'
+  return (
+    <div className="bp-form-field">
+      <span>Its web address</span>
+      <div className="rt-address">
+        <input readOnly value={url ?? ''} placeholder={waits} aria-label="Web address" spellCheck={false} onFocus={(event) => event.target.select()} />
+        <button type="button" className="bp-icon" disabled={!url} aria-label="Copy the web address" title="Copy" onClick={() => void copy()}><Copy size={16} aria-hidden="true" /></button>
+      </div>
+      <small className="rt-event-note" aria-live="polite">{said || 'A program starts the routine by sending a POST request to it.'}
+        {url && <button type="button" className="bp-link" onBlur={() => setArmed(false)} onClick={() => void renew()}>{armed ? 'Press again: the old one stops' : 'New address'}</button>}</small>
+    </div>
+  )
+}
+
 /// `bots` is given where the bot is still to be picked. `row` is the routine
 /// to change, or null for a new one.
-export default function RoutineEditor({ api, bot = null, bots = null, row = null, onSaved, onConnect = null, onClose }) {
+export default function RoutineEditor({ api, bot = null, bots = null, row: given = null, onSaved, onClose }) {
   const panelRef = useRef(null)
+  // A new one with a web address stays open once saved, to show the address.
+  const [row, setRow] = useState(given)
+  const [saved, setSaved] = useState(null)
   const [draft, setDraft] = useState(() => (row ? draftOf(row) : newDraft(bot?.config.id ?? (bots?.length === 1 ? bots[0].config.id : ''))))
   const [heard, setHeard] = useState({ line: '' })
   const [armed, setArmed] = useState(false)
@@ -57,8 +141,8 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
       if (reading.current !== asked || byHand.current) return null
       const { patch: said, ...answer } = readAnswer(outcome, botName)
       // A sentence that says nothing about time undoes what the last one said.
-      const { tells, onEvent, schedule } = newDraft()
-      const patch = { tells, onEvent, schedule, ...said }
+      const { tells, onEvent, event, schedule } = newDraft()
+      const patch = { tells, onEvent, event, schedule, ...said }
       setHeard(answer)
       setDraft((now) => ({ ...now, ...patch }))
       return patch
@@ -73,21 +157,46 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.text, draft.bot])
 
+  const events = useEvents(api, draft.onEvent)
+  const event = draft.onEvent ? EVENTS.find((each) => each.id === draft.event) ?? null : null
+  const [last] = useState(lastRepository)
+  const [typing, setTyping] = useState(false)
+  const repository = typing ? draft.repository : draft.repository || last || events.repositories?.[0] || ''
+  const need = EVENT_NEEDS[events.needs[event?.id]] ?? null
+  // What others write on GitHub would reach a bot that is never asked.
+  const exposed = event?.github && !draft.tells && chosen?.config.permission_mode === 'full_access'
+
   const save = async () => {
+    if (saved && saved === draft) { onClose(); return }
+    let shows = null
     const done = await saving.run(async () => {
       // Pressed before the sentence was read: it is read first.
       const patch = await read()
-      await saveRoutine(api, { ...draft, ...patch }, row)
+      const next = { ...draft, repository, ...patch }
+      // What starts it was read just now, so nobody has seen where yet.
+      if (patch?.onEvent && !draft.onEvent) throw consoleError('Check what starts it, below, and add it.')
+      const id = await saveRoutine(api, next, row)
+      if (next.onEvent && next.event === 'address_called' && row?.event?.kind !== 'address_called') {
+        shows = { next, row: { id, kind: 'routine', bot_id: next.bot, name: next.name || nameFrom(next.text), what: next.text, event: { kind: next.event, only_tells: next.tells, until: next.until }, enabled: true } }
+      }
       await onSaved?.()
     })
-    if (done) onClose()
+    if (!done) return
+    if (!shows) { onClose(); return }
+    byHand.current = true
+    setRow(shows.row)
+    setDraft(shows.next)
+    setSaved(shows.next)
   }
   const act = async (work) => {
     if (await saving.run(async () => { await work(); await onSaved?.() })) onClose()
   }
   const choice = scheduleChoice(draft)
-  const chooseWhen = (id) => pick(id === 'event' ? { onEvent: true } : { onEvent: false, schedule: id === 'days' ? '0 9 * * 1-5' : id, timezone: localTimezone() })
-  const title = row ? 'Edit routine' : 'New routine'
+  const chooseWhen = (id) => pick(id === 'event' ? { onEvent: true }
+    : draft.tells ? { onEvent: false, cadence: id }
+      : { onEvent: false, schedule: id === 'days' ? '0 9 * * 1-5' : id, timezone: localTimezone() })
+  const title = given ? 'Edit routine' : 'New routine'
+  const label = saving.busy ? 'Saving…' : saved && saved === draft ? 'Done' : !row ? 'Add routine' : needsAnEvent(row) ? 'Save and switch on' : 'Save'
   const does = DOES.find((each) => each.tells === draft.tells)
   const away = draft.timezone !== localTimezone()
 
@@ -100,8 +209,8 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
         </div>
         <div className="bt-modal-body">
           <div className="bp-form rt-form">
-            {bots && !row ? (
-              <PanelPick label="Bot" value={draft.bot} picker="routine-bot" icon={chosen && <span className="rt-face"><BotFace botId={chosen.config.id} avatar={chosen.config.avatar} /></span>}
+            {bots && !given ? (
+              <PanelPick label="Bot" value={draft.bot} picker="routine-bot" disabled={Boolean(row)} icon={chosen && <span className="rt-face"><BotFace botId={chosen.config.id} avatar={chosen.config.avatar} /></span>}
                 items={bots.map((each) => ({ id: each.config.id, name: each.config.name, detail: `@${each.config.handle}` }))} onChange={(id) => set({ bot: id })} />
             ) : chosen && <p className="rt-who"><span className="rt-face"><BotFace botId={chosen.config.id} avatar={chosen.config.avatar} /></span><span className="pv">{botName}</span></p>}
             <div className="rt-say">
@@ -109,10 +218,10 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
                 <textarea className="pv" data-dialog-initial="" value={draft.text} placeholder="Every weekday at 9, look at my open pull requests and tell me what is stuck"
                   onChange={(event) => set({ text: event.target.value })} />
               </PanelField>
-              {!row && <div className="rt-starters" role="group" aria-label="Examples">
+              {!given && <div className="rt-starters" role="group" aria-label="Examples">
                 {STARTERS.map((each) => <button key={each.name} type="button" onClick={() => { byHand.current = false; reading.current = { of: '', patch: null }; set({ text: each.text }) }}>{each.name}</button>)}
               </div>}
-              {!row && <p className="rt-heard" aria-live="polite">{heard.line}{heard.connect && onConnect && <button type="button" className="bp-link" onClick={() => onConnect(draft.bot)}>Connect it</button>}</p>}
+              {!given && <p className="rt-heard" aria-live="polite">{heard.line}</p>}
             </div>
             <PanelField label="Name">
               <input value={draft.name} maxLength={80} placeholder={nameFrom(draft.text) || 'Named after what it does'} onChange={(event) => set({ name: event.target.value })} />
@@ -125,32 +234,35 @@ export default function RoutineEditor({ api, bot = null, bots = null, row = null
               </div>
               <small className="rt-does">{does.note}</small>
             </div>
-            {draft.tells
-              ? <PanelPick label="When" value={draft.cadence} picker="routine-when" items={CADENCES} onChange={(cadence) => pick({ cadence })} />
-              : <PanelPick label="When" value={choice} picker="routine-when" items={SCHEDULES} onChange={chooseWhen} />}
+            <PanelPick label="When" value={choice} picker="routine-when" items={draft.tells ? TELL_SCHEDULES : SCHEDULES} onChange={chooseWhen} />
             {!draft.tells && choice === 'days' && <>
               <BotSchedule label="Days and time" fixed value={draft.schedule} onChange={(schedule) => pick({ schedule })} />
               {away && <p className="bp-hint">On {draft.timezone.replaceAll('_', ' ')} time.</p>}
             </>}
-            {!draft.tells && draft.onEvent && <>
-              <p className="bp-notice">RMA keeps this, but nothing starts it by itself yet. To start work from a webhook today, make a rule in Automations.</p>
-              <PanelPick label="From" value={draft.source} picker="routine-source" items={EVENT_SOURCES.map(({ id, name }) => ({ id, name }))}
-                onChange={(source) => pick({ source, event: EVENT_SOURCES.find((each) => each.id === source).event })} />
-              <PanelField label="What happens there"><input value={draft.event} spellCheck={false} placeholder="pull_request.opened" onChange={(event) => pick({ event: event.target.value })} /></PanelField>
-              <PanelField label="Stop when (optional)"><input value={draft.until} placeholder="The release is out" onChange={(event) => pick({ until: event.target.value })} /></PanelField>
+            {draft.onEvent && <>
+              <div className="rt-event" data-pair={event?.repository ? '' : undefined}>
+                <PanelPick label="What happens" value={draft.event} picker="routine-event" onChange={(id) => pick({ event: id })}
+                  items={EVENTS.map(({ id, name }) => ({ id, name, detail: EVENT_NEEDS[events.needs[id]]?.short }))} />
+                {event?.repository && <RepositoryPick value={repository} known={events.repositories} typing={typing} onTyping={() => setTyping(true)} onChange={(name) => pick({ repository: name })} />}
+                <p className={`rt-event-note${events.error || need ? ' is-needed' : ''}`} aria-live="polite">{events.error ?? need?.line ?? event?.note ?? 'It starts within a few minutes of it, while RMA runs.'}
+                  {need && <button type="button" className="bp-link" onClick={events.again}>Look again</button>}</p>
+              </div>
+              {event?.id === 'address_called' && <AddressField api={api} id={row?.event?.kind === 'address_called' ? row.id : null} />}
+              {!draft.tells && <PanelField label="Stop when (optional)"><input value={draft.until} placeholder="The release is out" onChange={(change) => pick({ until: change.target.value })} /></PanelField>}
+              {exposed && <p className="rt-event-note is-needed">{botName} does everything without asking, and here it reads what strangers write on GitHub. Only tells you is safer.</p>}
             </>}
           </div>
         </div>
         <div className="bp-form-foot rt-foot">
           {row && <button type="button" className="bp-remove" disabled={saving.busy} onBlur={() => setArmed(false)}
             onClick={() => (armed ? void act(() => removeRoutine(api, row)) : setArmed(true))}><Trash size={14} aria-hidden="true" />{armed ? 'Press again' : 'Delete'}</button>}
-          {row?.kind === 'goal' && row.status !== 'completed' && row.band !== 'off_or_done' && (
+          {row?.kind === 'goal' && !needsAnEvent(row) && row.status !== 'completed' && row.band !== 'off_or_done' && (
             <button type="button" className="bt-btn bt-btn--sm" disabled={saving.busy} onClick={() => act(() => finishRoutine(api, row))}><Check size={14} aria-hidden="true" />Mark as done</button>
           )}
           <span role={saving.error ? 'alert' : undefined}>{saving.error}</span>
-          <button type="button" className="bt-btn bt-btn--sm" disabled={saving.busy} onClick={onClose}>Cancel</button>
+          {!(saved && saved === draft) && <button type="button" className="bt-btn bt-btn--sm" disabled={saving.busy} onClick={onClose}>Cancel</button>}
           <button type="submit" className="bt-btn bt-btn--sm bt-btn--primary" disabled={saving.busy || !draft.text.trim() || !draft.bot}>
-            {saving.busy ? 'Saving…' : row ? 'Save' : 'Add routine'}
+            {label}
           </button>
         </div>
       </form>

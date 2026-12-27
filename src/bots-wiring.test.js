@@ -176,8 +176,9 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /onToggleHide/)
   assert.match(details, /onResetMemory/)
   assert.match(details, /Confirm reset memory/)
-  // Nothing holds a bot to its folder, so nothing says it does. A saved value stays.
-  assert.doesNotMatch(details, /isolated_computer|Run commands only/)
+  // The folder limit shows where it is held, and where it is on so it can be turned off.
+  assert.match(details, /\(limit\.offer \|\| limit\.on\) && <div className="bp-switch">/)
+  assert.match(details, /isolated_computer: !limit\.on/)
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /onSaveGuardRules/)
@@ -224,7 +225,7 @@ test('routines have one list and one editor, in the panel and in Automations', (
     assert.match(place, /<RoutineFindings /)
   }
   // Each leads to the other: the bot's own routines, and every bot's.
-  assert.match(all, /botPanelRequest\.send\(\{ bot: id, section \}\)/)
+  assert.match(all, /botPanelRequest\.send\(\{ bot: id, section: 'routines' \}\)/)
   assert.match(source('BotsView.jsx'), /botPanelRequest\.follow\(show\)/)
   assert.match(panel, /routinesRequest\.send\(true\); onAutomations\(\)/)
   assert.match(source('AutomationsView.jsx'), /routinesRequest\.follow\(show\)/)

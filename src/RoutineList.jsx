@@ -6,12 +6,14 @@ import { Play, ThumbsDown, ThumbsUp, X } from '@phosphor-icons/react'
 import Toggle from './Toggle.jsx'
 import { errorCopy } from './error-copy.js'
 import { relativeTime } from './relative-time.js'
-import { readRoutines, routineBand, routineLine, runRoutine, switchRoutine } from './routines.js'
+import { needsAnEvent, readRoutines, routineBand, routineLine, runRoutine, switchRoutine } from './routines.js'
 import './bots-place.css'
 import './bot-panel.css'
 import './routines.css'
 
 const NOTHING = { rows: [], findings: [] }
+/// How old what an event routine did may be while its list is on screen.
+const AGAIN_MS = 30_000
 
 /// Every routine this machine keeps, and what the bots noticed. `act` runs one
 /// change and reads the list again.
@@ -37,6 +39,12 @@ export function useRoutines(api, wanted = true) {
     if (wanted) void reload()
     return () => { asked.current += 1 }
   }, [wanted, reload])
+  const watching = wanted && kept.rows.some((row) => row.event && row.enabled !== false)
+  useEffect(() => {
+    if (!watching) return undefined
+    const timer = setInterval(() => { if (!document.hidden) void reload() }, AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [watching, reload])
   const act = async (id, work) => {
     setBusy(id)
     setError(null)
@@ -60,16 +68,17 @@ export default function RoutineList({ api, list, rows, onEdit, onRan, children =
       {rows.map((row) => {
         const { text, trouble } = routineLine(row)
         const on = row.enabled !== false
+        const unfinished = needsAnEvent(row)
         return (
-          <li key={row.id} data-band={routineBand(row)}>
+          <li key={row.id} data-band={routineBand(row)} data-event={row.event ? '' : undefined}>
             <button type="button" aria-label={`Edit ${row.name}`} title={row.what || undefined} onClick={() => onEdit(row)}>
               <span><b className="pv">{row.name}</b><small className={`pv${trouble ? ' is-error' : ''}`}>{text}</small></span>
             </button>
-            {row.kind === 'routine' && (
+            {row.kind === 'routine' && !unfinished && (
               <button type="button" className="bp-icon" disabled={list.busy === row.id} aria-label={`Run ${row.name} now`} title="Run now"
                 onClick={async () => { const chat = await list.act(row.id, () => runRoutine(api, row)); if (chat) onRan?.(row, chat) }}><Play size={14} aria-hidden="true" /></button>
             )}
-            <Toggle checked={on} pending={list.busy === row.id} label={`${on ? 'Pause' : 'Resume'} ${row.name}`} onChange={() => void list.act(row.id, () => switchRoutine(api, row, !on))} />
+            <Toggle checked={on} pending={list.busy === row.id} label={`${on ? 'Pause' : 'Resume'} ${row.name}`} onChange={() => { if (unfinished && !on) onEdit(row); else void list.act(row.id, () => switchRoutine(api, row, !on)) }} />
           </li>
         )
       })}
