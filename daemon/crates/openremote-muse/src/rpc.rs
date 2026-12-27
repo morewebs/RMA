@@ -32,6 +32,8 @@ pub(crate) enum Incoming {
         method: String,
         params: Value,
     },
+    /// A request this build does not know. Muse was told no.
+    Refused(String),
     Log(String),
     Closed,
 }
@@ -64,6 +66,7 @@ impl<'a> Open<'a> {
 pub(crate) struct Connection {
     shared: Arc<Shared>,
     granted: HashSet<String>,
+    experimental: bool,
     brief: bool,
 }
 
@@ -167,6 +170,7 @@ impl Connection {
         let mut connection = Self {
             shared,
             granted: HashSet::new(),
+            experimental: false,
             brief: open.brief,
         };
         if let Err(error) = connection.shake_hands().await {
@@ -197,6 +201,7 @@ impl Connection {
             .flatten()
             .filter_map(|name| name.as_str().map(String::from))
             .collect();
+        self.experimental = welcome["experimentalApi"] == true;
         self.write(&json!({"jsonrpc": "2.0", "method": "initialized"}))
             .await
     }
@@ -204,6 +209,11 @@ impl Connection {
     /// Whether Muse allowed this connection the use of a named capability.
     pub(crate) fn may(&self, capability: &str) -> bool {
         self.granted.contains(capability)
+    }
+
+    /// Whether Muse takes the parts of its protocol that may still change.
+    pub(crate) fn experimental(&self) -> bool {
+        self.experimental
     }
 
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value, DriverError> {
@@ -280,8 +290,8 @@ impl Connection {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let tail: Vec<String> = self.shared.tail.lock().unwrap().iter().cloned().collect();
         let mut said = match code {
-            Some(code) => format!("Muse Code stopped while it started (exit code {code})"),
-            None => "Muse Code stopped while it started".to_string(),
+            Some(code) => format!("{STOPPED} (exit code {code})"),
+            None => STOPPED.to_string(),
         };
         if !tail.is_empty() {
             said.push_str(": ");
@@ -291,6 +301,8 @@ impl Connection {
     }
 }
 
+/// How the words about a Muse that left while it started begin.
+pub(crate) const STOPPED: &str = "Muse Code stopped while it started";
 const IN_USE: &str = "this chat is open in another Muse Code. Close it there, then try again";
 
 /// The program with what its launcher would set. RMA offers updates itself,
@@ -387,6 +399,7 @@ async fn read_frames(
                     }
                     let _ = write(&shared, &answer).await;
                     if !known {
+                        let _ = tx.send(Incoming::Refused(method)).await;
                         continue;
                     }
                 }

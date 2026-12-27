@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::catalog::{Skill, skills};
 use crate::events::Chat;
-use crate::rpc::{Connection, Incoming, Open, command_id};
+use crate::rpc::{Connection, Incoming, Open, STOPPED, command_id};
 use crate::{asks, tool_hook};
 
 /// The id of RMA's own MCP server on a chat.
@@ -20,6 +20,10 @@ const OWN_MCP_SERVER: &str = "openremote";
 /// How long Muse waits for one call to RMA's own server, in seconds: longer
 /// than that server's longest wait, for a plugin tool.
 const OWN_TOOL_TIMEOUT_SECS: u64 = 670;
+
+/// Said once in a chat whose Muse does not run the chat's tool hook.
+const NOT_WATCHED: &str =
+    "This Muse Code does not let RMA watch its tools, so plugins that do are off in this chat";
 
 /// What `/init` asks of Muse: OpenRemote's own words for the file its
 /// terminal would have it write.
@@ -46,12 +50,9 @@ impl Driver {
         let hook = opts.tool_hook.as_ref().map(tool_hook::overrides);
         let opened = match open(resolution, &opts, hook.clone()).await {
             // A Muse that does not take the hook this way still runs chats.
-            Err(DriverError::Protocol(_)) if hook.is_some() => {
+            Err(DriverError::Protocol(why)) if hook.is_some() && why.starts_with(STOPPED) => {
                 let opened = open(resolution, &opts, None).await?;
-                problems.push(
-                    "This Muse Code does not let RMA watch its tools, so plugins that do are off in this chat"
-                        .to_string(),
-                );
+                problems.push(NOT_WATCHED.to_string());
                 opened
             }
             opened => opened?,
@@ -66,6 +67,13 @@ impl Driver {
             .as_str()
             .unwrap_or_default()
             .to_string();
+        if hook.is_some() && problems.iter().all(|said| said != NOT_WATCHED) {
+            // Muse can also start and leave out a hook it can't read.
+            let listed = connection.call("hook/list", json!({"sessionId": id}));
+            if listed.await.is_ok_and(|list| !tool_hook::installed(&list)) {
+                problems.push(NOT_WATCHED.to_string());
+            }
+        }
         let chat = Arc::new(Mutex::new(Chat {
             session: Some(id.clone()),
             turn: session["activeTurnId"].as_str().map(String::from),
@@ -162,7 +170,7 @@ impl Driver {
         args: &str,
     ) -> Result<CommandRun, DriverError> {
         match action {
-            "compact" => self.compact().await,
+            "compact" => self.compact(args.trim()).await,
             "goal" => self.goal(args.trim()).await,
             "init" => {
                 self.send_prompt(&Prompt::text(INIT_PROMPT)).await?;
@@ -174,9 +182,20 @@ impl Driver {
         }
     }
 
-    async fn compact(&mut self) -> Result<CommandRun, DriverError> {
+    /// `words` say what the summary should keep.
+    async fn compact(&mut self, words: &str) -> Result<CommandRun, DriverError> {
+        let mut params = json!({});
+        if !words.is_empty() {
+            if !self.connection.experimental() {
+                return Err(DriverError::Harness(
+                    "This Muse Code takes no words after /compact. Send it alone, or update Muse Code"
+                        .into(),
+                ));
+            }
+            params["instructions"] = json!(words);
+        }
         self.chat.lock().unwrap().compacting = true;
-        let answer = self.call("session/compact", json!({})).await;
+        let answer = self.call("session/compact", params).await;
         let nothing = match &answer {
             Ok(answer) => answer["status"] == "noop",
             Err(DriverError::NotFound(reason)) => reason == "missing_run",
@@ -333,9 +352,8 @@ async fn open_session(
     problems: &mut Vec<String>,
 ) -> Result<Value, DriverError> {
     let mut params = json!({"commandId": command_id()});
-    if let Some(profile) = profile(opts.permission_mode.as_deref()) {
-        params["permissionProfile"] = json!(profile);
-    }
+    let profile = profile(opts.permission_mode.as_deref());
+    params["permissionProfile"] = json!(profile);
     if let Some(model) = &opts.model {
         params["modelId"] = json!(model);
     }
@@ -394,9 +412,7 @@ async fn open_session(
     let mode = session
         .pointer("/approvalMode/mode")
         .and_then(Value::as_str);
-    if opts.permission_mode.as_deref() == Some("manual")
-        && mode.is_some_and(|mode| mode != "promptUnmatched")
-    {
+    if profile == ASK_ME && mode.is_some_and(|mode| mode != "promptUnmatched") {
         let params = json!({"mode": "promptUnmatched"});
         if let Err(error) = command(connection, id, "session/setApprovalMode", params).await {
             if matches!(error, DriverError::Gone) {
@@ -425,16 +441,18 @@ async fn fork(connection: &Connection, source: &str) -> Result<String, DriverErr
         .ok_or_else(|| DriverError::Protocol("Muse Code copied a chat without an id".into()))
 }
 
-/// Muse's built-in permission profile for a permission mode. A word it does
-/// not know leaves Muse on the person's own setting.
-fn profile(mode: Option<&str>) -> Option<&'static str> {
-    Some(match mode? {
-        "manual" | "accept_edits" => ":ask-me",
-        "plan" => ":read-only",
-        "auto" => ":auto-review",
-        "bypass_permissions" => ":unrestricted",
-        _ => return None,
-    })
+/// Muse's strictest profile that may still write.
+const ASK_ME: &str = ":ask-me";
+
+/// Muse's built-in permission profile for a permission mode. A chat without
+/// one is in Manual, whatever the person's own Muse is set to.
+fn profile(mode: Option<&str>) -> &'static str {
+    match mode {
+        Some("plan") => ":read-only",
+        Some("auto") => ":auto-review",
+        Some("bypass_permissions") => ":unrestricted",
+        _ => ASK_ME,
+    }
 }
 
 /// The folder in the form Muse takes: absolute, and on Windows without the
@@ -532,8 +550,18 @@ async fn pump(
     connection: Arc<Connection>,
     allowed: Vec<String>,
 ) {
+    let mut refused = Vec::new();
     while let Some(incoming) = incoming.recv().await {
         let told = match incoming {
+            // Said once for each kind: Muse can ask again and again.
+            Incoming::Refused(method) if refused.contains(&method) => continue,
+            Incoming::Refused(method) => {
+                let message = format!(
+                    "Muse Code asked for something this RMA does not know ({method}), so RMA said no. If the chat does not go on, update RMA"
+                );
+                refused.push(method);
+                vec![DriverEvent::Problem { message }]
+            }
             Incoming::Said { method, params } => chat.lock().unwrap().said(&method, &params),
             Incoming::Log(line) => {
                 openremote_harness::offer_stderr(&tx, line);
@@ -634,12 +662,12 @@ mod tests {
 
     #[test]
     fn each_permission_mode_has_muses_own_profile() {
-        assert_eq!(profile(Some("manual")), Some(":ask-me"));
-        assert_eq!(profile(Some("plan")), Some(":read-only"));
-        assert_eq!(profile(Some("auto")), Some(":auto-review"));
-        assert_eq!(profile(Some("bypass_permissions")), Some(":unrestricted"));
-        assert_eq!(profile(Some("something new")), None);
-        assert_eq!(profile(None), None);
+        assert_eq!(profile(Some("manual")), ":ask-me");
+        assert_eq!(profile(Some("plan")), ":read-only");
+        assert_eq!(profile(Some("auto")), ":auto-review");
+        assert_eq!(profile(Some("bypass_permissions")), ":unrestricted");
+        assert_eq!(profile(Some("something new")), ":ask-me");
+        assert_eq!(profile(None), ":ask-me");
     }
 
     #[test]

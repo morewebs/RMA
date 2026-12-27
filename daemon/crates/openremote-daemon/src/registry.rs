@@ -1275,6 +1275,17 @@ impl HarnessRegistry {
         }
     }
 
+    /// The App's own sign-in is over, as a chat on it found out.
+    pub(crate) fn mark_signed_out(&mut self, id: &str) {
+        for entry in &mut self.entries {
+            if entry.harness.id == id {
+                entry.harness.signed_in = Some(false);
+                entry.harness.using_api_key = false;
+            }
+        }
+        self.checks.signed_out(id);
+    }
+
     /// Whether a Node.js new enough for pi is on this machine.
     pub fn node_ready(&self) -> bool {
         self.node_version

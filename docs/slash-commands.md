@@ -481,7 +481,7 @@ from Meta's docs and changelog. None was run against the real program.
 | /rewind |  |  | Go back to an earlier message | Refused | only works in the App's own terminal window |
 | /delete |  |  | Delete the session | Refused | is done on the chat in OpenRemote's sidebar |
 | /name | /rename | [name] | Name the session | OpenRemote | rename the chat |
-| /compact |  |  | Summarize the conversation to free context | App's own call | `session/compact` |
+| /compact |  | [instructions] | Summarize the conversation to free context | App's own call | `session/compact`; the words after it need a Muse with its experimental methods |
 | /goal |  | [objective\|pause\|resume\|clear] | Set, show or clear a long-running goal | App's own call | `goal/set\|pause\|resume\|clear`; with nothing after it, the goal Muse last reported |
 | /init |  |  | Write an AGENTS.md for this project | App's own call | OpenRemote's AGENTS.md prompt |
 | /loop |  |  | Repeat a prompt on a schedule | Refused | runs only in the terminal; use an automation in OpenRemote |

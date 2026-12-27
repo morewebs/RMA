@@ -376,7 +376,7 @@ const MUSE: &[Builtin] = &[
     refuse("rewind", "Go back to an earlier message", TERMINAL_ONLY),
     refuse("delete", "Delete the session", "is done on the chat in OpenRemote's sidebar"),
     console("name", "rename", "Name the session").hint("[name]").aka(&["rename"]),
-    driver("compact", "compact", "Summarize the conversation to free context"),
+    driver("compact", "compact", "Summarize the conversation to free context").hint("[instructions]"),
     driver("goal", "goal", "Set, show or clear a long-running goal").hint("[objective|pause|resume|clear]"),
     driver("init", "init", "Write an AGENTS.md for this project"),
     refuse("loop", "Repeat a prompt on a schedule", "runs only in the terminal; use an automation in OpenRemote"),

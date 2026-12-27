@@ -259,6 +259,25 @@ async fn a_muse_account_signs_in_on_the_page_or_with_a_key() {
         "an account got a key: {runs}"
     );
 
+    // A login that Meta ends takes the account off, so that the chat can
+    // offer to reconnect it.
+    let folder = workspace(Some("signed-out"));
+    let body = json!({
+        "request_id": rid(), "harness": "muse", "app_account_id": id,
+        "workspace": folder.path(),
+    });
+    let created = call(daemon, "POST", "/sessions/with-app-account", Some(body)).await;
+    let chat = format!("/sessions/{}", created.body["id"].as_str().unwrap());
+    let body = json!({"request_id": rid(), "text": "hello"});
+    call(daemon, "POST", &format!("{chat}/prompts"), Some(body)).await;
+    until("the account needs a sign-in and its chat stops", || async {
+        let list = call(daemon, "GET", "/harnesses/muse/accounts", None).await;
+        let stopped = call(daemon, "GET", &chat, None).await.body["status"] == "stopped";
+        (stopped && !list.raw.contains("\"ready\"")).then_some(())
+    })
+    .await;
+    assert!(!home.join("muse/auth.json").exists());
+
     let other = add("Key").await;
     let run = start(other.clone()).await;
     let code = paste(run.clone(), "MUSE-1234").await;

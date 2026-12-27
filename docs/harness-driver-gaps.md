@@ -13,7 +13,7 @@ plugin driver seam.
 
 ## Status on 2026-12-27: Muse Code
 
-`openremote-muse` drives `muse serve` over the protocol Meta publishes (MSP 1.4).
+`openremote-muse` drives `muse serve` over the protocol Meta publishes (MSP, `muse-code-sdk` 1.5).
 Unit tests and the `fixture-agent` e2e suite cover it against a stand-in. **It has
 not been tried with the real program or a real account**, so RMA marks it Beta.
 
@@ -21,10 +21,11 @@ not been tried with the real program or a real account**, so RMA marks it Beta.
 |---|---|
 | What works against the stand-in | Streamed replies and thinking, tool steps, file changes, subagents, Stop, steering, resume, `/compact`, `/goal`, pictures, models and effort in a running chat, approvals and questions with Muse's own choices, MCP servers, skills, plan limits, several accounts. |
 | Permission modes | Manual, Plan, Auto and Bypass. In no mode does Muse ask before it edits ordinary files in the project folder. The picker says so, and Accept edits is not offered. |
-| Requests RMA does not know | Shown to the person. Never allowed by RMA. |
-| Trust | Every chat starts with `--trust-workspace`, because Muse starts RMA's tools only in a trusted folder. The folder's own skills, rules and hooks load without Muse's question. It holds for that process and is not saved. |
-| Plugins that watch tools | RMA passes its hook as `-c hooks.<event>=<JSON>`. Meta does not document that value's form. If Muse does not start with it, RMA starts Muse without it and says so in the chat. A plugin can stop a tool and change what goes in, but Muse takes no words in place of a tool's result. |
-| Moving a chat to another folder | Muse's `session/resume` takes no folder. The chat goes on in a new Muse conversation that is given the chat so far. |
+| Requests RMA does not know | An approval of an unknown kind is shown with Muse's own choices. Any other request (`admission/request`, for one) is refused, and the chat says so once. RMA allows neither by itself. |
+| A login that runs out | Muse ends the turn with `authRequired`. An added account is then disconnected, so the chat offers Reconnect. The App's own sign-in shows as signed out under Settings > Apps, and the next message starts a new Muse. |
+| Trust | Every chat starts with `--trust-workspace`, because Muse starts RMA's tools only in a trusted folder. The folder's own skills, rules, hooks and MCP servers load without Muse's question, in Plan too. It holds for that process and is not saved. |
+| Plugins that watch tools | RMA passes its hook as `-c hooks.<event>=<JSON>`. Meta does not document that value's form. If Muse does not start with it, RMA starts Muse without it. If Muse starts and `hook/list` lacks it, it stays off. The chat says so both times. Not known: whether the value adds to the person's own hooks or takes their place in RMA's chats. A plugin can stop a tool and change what goes in, but Muse takes no words in place of a tool's result. |
+| Moving a chat to another folder | Muse can take the new folder on `session/resume` (`workspaceRoot`), but only as an experimental field, and RMA does not use it yet. The chat goes on in a new Muse conversation that is given the chat so far. |
 | Pictures a tool returns | Muse sends their details, not the picture, so the chat shows none. |
 | To-do list | Read from Muse's to-do tool. `session/todoListChanged` is not shown. |
 | Updates | Versions are compared without the build (`-R...`), so a new build of the same version is not offered. |

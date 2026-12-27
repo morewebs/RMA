@@ -2,7 +2,7 @@
 //! which holds for this one process and leaves the person's settings alone.
 
 use openremote_harness::ToolHook;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const EVENTS: [&str; 3] = ["PreToolUse", "PostToolUse", "PostToolUseFailure"];
 
@@ -19,6 +19,22 @@ pub(crate) fn overrides(hook: &ToolHook) -> Vec<String> {
             ["-c".to_string(), format!("hooks.{event}={handlers}")]
         })
         .collect()
+}
+
+/// Whether Muse's answer to `hook/list` has a handler for every event the
+/// hook needs. Its rows do not name the command, so the person's own handlers
+/// for all of the same events would pass for it.
+pub(crate) fn installed(list: &Value) -> bool {
+    let rows = list["hooks"].as_array();
+    EVENTS.iter().all(|event| {
+        rows.into_iter().flatten().any(|row| {
+            row["enabled"] == true
+                && row["handlerKind"] != "plugin"
+                && row["event"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(event))
+        })
+    })
 }
 
 /// The command line for the shell Muse runs a hook in: `cmd.exe` on Windows,
@@ -60,6 +76,19 @@ mod tests {
             "/opt/rma/openremote-daemon chat-hook"
         );
         assert_eq!(value[0]["hooks"][0]["timeout"], ToolHook::TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn a_hook_muse_left_out_is_noticed() {
+        let row = |event: &str, kind: &str, enabled: bool| json!({"event": event, "handlerKind": kind, "enabled": enabled, "key": "k"});
+        let before = row("preToolUse", "user", true);
+        let after = row("postToolUse", "user", true);
+        let failed = |kind, enabled| row("postToolUseFailure", kind, enabled);
+        let list = |last: Value| json!({"hooks": [before, after, last]});
+        assert!(installed(&list(failed("user", true))));
+        assert!(!installed(&list(failed("user", false))));
+        assert!(!installed(&list(failed("plugin", true))));
+        assert!(!installed(&json!({"hooks": []})));
     }
 
     #[test]

@@ -197,6 +197,14 @@ impl Supervisor {
         self.check_again(false).await;
     }
 
+    /// A chat found the App's own sign-in over. The next check asks again.
+    pub(super) fn app_signed_out(&self, id: &str) {
+        let mut registry = self.registry.write().expect("registry lock");
+        registry.mark_signed_out(id);
+        drop(registry);
+        self.bump_workspace_rev();
+    }
+
     /// Notice an App that was installed, or put back, outside RMA. The console
     /// asks what is here every few seconds, and that is when this looks.
     pub(crate) fn look_for_new_apps(self: &Arc<Self>) {

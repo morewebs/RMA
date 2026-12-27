@@ -509,6 +509,9 @@ pub(super) struct ProcessBinding {
     pub(super) plan_generation: Option<Uuid>,
     /// Whether this process tells plugins of its tool calls.
     pub(super) tool_hook: bool,
+    /// The process runs on a login that is over, and may never look for a
+    /// new one: the next message starts another.
+    pub(super) signed_out: bool,
     /// Whether this process is kept to the chat's folder.
     pub(super) folder_limited: bool,
     /// The process's way into the model gateway, closed when it goes.
@@ -528,6 +531,7 @@ impl SessionEntry {
                 generation: Uuid::new_v4(),
                 plan_generation: None,
                 tool_hook: false,
+                signed_out: false,
                 folder_limited: false,
                 grant: None,
                 permission,

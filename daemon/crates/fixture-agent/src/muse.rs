@@ -12,7 +12,8 @@
 //! `approve` asks before a command, `approve-parts` before each part of one;
 //! `question` asks the person two things; `signed-out` ends the turn for want
 //! of a login; `in-use` refuses to resume a chat that is open elsewhere;
-//! `no-hook` stops at once when it is given a hook.
+//! `no-hook` stops at once when it is given a hook, `deaf-hook` starts and
+//! leaves it out; `unknown-ask` asks for something no client knows yet.
 //!
 //! Every call lands in `fixture-muse-calls` in the workspace, one JSON object
 //! a line, so a test can read what the driver really sent. The login is
@@ -229,6 +230,18 @@ impl Muse {
                 row["outcome"] = json!("compacted");
                 self.tell("item/completed", json!({"item": row}));
             }
+            "hook/list" => {
+                let events = ["preToolUse", "postToolUse", "postToolUseFailure"];
+                let rows: Vec<Value> = events
+                    .iter()
+                    .filter(|_| self.scenario != "deaf-hook")
+                    .map(|event| {
+                        json!({"key": event, "event": event, "handlerKind": "user",
+                            "enabled": true})
+                    })
+                    .collect();
+                answer(id, json!({"hooks": rows}));
+            }
             "skill/list" => answer(
                 id,
                 json!({"skills": [
@@ -395,6 +408,12 @@ impl Muse {
                 "failed",
                 json!({"kind": "authRequired", "message": "no usable credential"}),
             ),
+            "unknown-ask" => {
+                for _ in 0..2 {
+                    self.ask("admission/request", json!({"admissionId": "a-1"}));
+                }
+                self.reply();
+            }
             _ => {
                 self.whole(
                     json!({"kind": "reasoning"}),

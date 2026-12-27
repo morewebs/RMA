@@ -5262,6 +5262,7 @@ impl Supervisor {
             && !needs_rotation
             && !missed
             && !limit_changed
+            && !lock_recovering(&entry.process).signed_out
             && tool_hook.is_none()
         {
             return Ok(());
@@ -5337,6 +5338,7 @@ impl Supervisor {
             retry_told: None,
             plan_generation: new_plan_generation,
             tool_hook,
+            signed_out: false,
             folder_limited,
             grant,
         };
@@ -6712,6 +6714,7 @@ impl Supervisor {
                 let turn = Some(self.current_turn(id));
                 self.emit_all(id, vec![EventPayload::UsageCost { cost_usd, turn }])?;
             }
+            DriverEvent::SignedOut => self.chat_signed_out(id).await?,
             DriverEvent::Problem { message } => {
                 self.emit_all(id, vec![EventPayload::DaemonError { message }])?;
             }

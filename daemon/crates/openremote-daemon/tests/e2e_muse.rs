@@ -85,6 +85,15 @@ fn of<'a>(events: &'a [(u64, Value)], wanted: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// What RMA itself said in the chat.
+fn told(events: &[(u64, Value)]) -> String {
+    of(events, "daemon.error")
+        .into_iter()
+        .map(|event| event["message"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 fn replies(events: &[(u64, Value)]) -> Vec<String> {
     of(events, "message.added")
         .into_iter()
@@ -323,7 +332,12 @@ async fn compact_goes_through_muses_own_call() {
     muse.say("m-2", "/compact").await;
     muse.events("turn.completed", 2).await;
     until_status(&muse.daemon, &muse.id, &["idle"]).await;
-    assert_eq!(muse.calls("session/compact").len(), 1);
+    muse.say("m-3", "/compact keep the API notes").await;
+    muse.events("turn.completed", 3).await;
+    let calls = muse.calls("session/compact");
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].get("instructions").is_none(), "{}", calls[0]);
+    assert_eq!(calls[1]["instructions"], "keep the API notes");
     assert_eq!(muse.calls("turn/start").len(), 1, "never sent as words");
 }
 
@@ -341,7 +355,8 @@ async fn a_skill_is_named_to_muse_with_its_arguments() {
 #[tokio::test]
 async fn a_picture_reaches_muse() {
     let muse = Muse::new("plain").await;
-    let picture = json!([{"kind": "image", "mime": "image/png", "data": "aGk="}]);
+    let picture =
+        json!([{"kind": "image", "mime": "image/png", "data": "iVBORw0KGgoAAAANSUhEUg=="}]);
     let body = json!({"text": "what is this?", "attachments": picture});
     muse.post("prompts", "m-1", body).await;
     muse.events("turn.completed", 1).await;
@@ -349,7 +364,7 @@ async fn a_picture_reaches_muse() {
         muse.calls("turn/start")[0]["input"],
         json!([
             {"type": "text", "text": "what is this?"},
-            {"type": "image", "mediaType": "image/png", "base64Data": "aGk="},
+            {"type": "image", "mediaType": "image/png", "base64Data": "iVBORw0KGgoAAAANSUhEUg=="},
         ])
     );
 }
@@ -404,14 +419,40 @@ async fn a_fork_goes_on_in_a_conversation_of_its_own() {
 async fn a_login_that_ran_out_says_where_to_sign_in() {
     let muse = Muse::new("signed-out").await;
     muse.say("m-1", "hello").await;
-    let events = muse.events("turn.completed", 1).await;
+    let events = muse.events("daemon.error", 1).await;
     let ended = of(&events, "turn.completed")[0];
     assert_eq!(ended["coarse"], "failed", "{ended}");
-    assert!(
-        dump(&events).contains("Muse Code is signed out"),
-        "{}",
-        dump(&events)
-    );
+    let said = told(&events);
+    assert!(said.contains("Muse Code is signed out"), "{said}");
+
+    // Settings > Apps offers the sign-in only for an App it knows is out.
+    let row = async || {
+        let caps = call(&muse.daemon, "GET", "/capabilities", None).await.body;
+        let mut rows = caps["harnesses"].as_array().unwrap().iter();
+        rows.find(|row| row["id"] == "muse").unwrap().clone()
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while row().await["signed_in"] != false {
+        assert!(tokio::time::Instant::now() < deadline, "{}", row().await);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    // The next message starts a Muse that reads the new login.
+    std::fs::write(muse.ws.path().join("fixture-scenario"), "plain").unwrap();
+    muse.say("m-2", "again").await;
+    let events = muse.events("turn.completed", 2).await;
+    assert_eq!(replies(&events), ["You said: again"], "{}", dump(&events));
+    assert_eq!(muse.calls("initialize").len(), 2);
+}
+
+#[tokio::test]
+async fn a_request_nobody_knows_is_refused_and_shown_once() {
+    let muse = Muse::new("unknown-ask").await;
+    muse.say("m-1", "hello").await;
+    let events = muse.events("turn.completed", 1).await;
+    let said = told(&events);
+    assert_eq!(said.matches("admission/request").count(), 1, "{said}");
+    assert!(of(&events, "decision.requested").is_empty());
 }
 
 #[tokio::test]

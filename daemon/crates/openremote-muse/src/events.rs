@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::asks::Asks;
 
 pub(crate) const SIGN_IN: &str =
-    "Muse Code is signed out. Sign in to it under Apps, then send the message again";
+    "Muse Code is signed out. Sign in again under Settings > Apps, then send the message again";
 
 /// What Muse has said of the chat so far.
 #[derive(Default)]
@@ -155,8 +155,9 @@ impl Chat {
         let terminal = text(params, "terminal").unwrap_or("failed");
         let error = &params["error"];
         let failed = !matches!(terminal, "completed" | "cancelled");
+        let signed_out = failed && error["kind"] == "authRequired";
         let message = failed.then(|| {
-            if error["kind"] == "authRequired" {
+            if signed_out {
                 return SIGN_IN.to_string();
             }
             text(error, "message")
@@ -174,6 +175,9 @@ impl Chat {
             is_error: failed,
             error_message: message,
         });
+        if signed_out {
+            told.push(DriverEvent::SignedOut);
+        }
         told
     }
 
@@ -627,8 +631,13 @@ mod tests {
         for (key, value) in end.as_object().unwrap() {
             params[key] = value.clone();
         }
+        let signed_out = params["error"]["kind"] == "authRequired";
         let mut told = chat.said("turn/completed", &params);
-        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told.len(), 1 + usize::from(signed_out), "{told:?}");
+        assert_eq!(
+            matches!(told.last(), Some(DriverEvent::SignedOut)),
+            signed_out
+        );
         told.remove(0)
     }
 

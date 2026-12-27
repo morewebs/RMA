@@ -322,6 +322,30 @@ impl Supervisor {
         confirmed
     }
 
+    /// The App says that the login a chat runs on is over. An added account is
+    /// disconnected, which stops its chats and offers to reconnect it; the
+    /// App's own sign-in is shown as signed out.
+    pub(super) async fn chat_signed_out(
+        &self,
+        chat: &openremote_core::SessionId,
+    ) -> Result<(), SupervisorError> {
+        let session = self.session(chat)?;
+        let Some(account) = session.app_account_id else {
+            self.app_signed_out(&session.harness);
+            lock_recovering(&self.entry(chat).await?.process).signed_out = true;
+            return Ok(());
+        };
+        // Not waited for: it stops this chat, whose events are read here.
+        if let Some(supervisor) = self.this.upgrade() {
+            tokio::spawn(async move {
+                let _ = supervisor
+                    .disconnect_app_account(&session.harness, &account, None)
+                    .await;
+            });
+        }
+        Ok(())
+    }
+
     fn confirm_account_behind(&self, harness: String, id: String) {
         if let Some(supervisor) = self.this.upgrade() {
             tokio::spawn(async move {

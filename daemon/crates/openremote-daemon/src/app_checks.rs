@@ -117,6 +117,14 @@ impl Checks {
         openremote_core::fsx::write_private(&data_dir.join(FILE), &bytes)
     }
 
+    /// What the App said of its sign-in no longer holds.
+    pub(crate) fn signed_out(&mut self, id: &str) {
+        if let Some(facts) = self.apps.get_mut(id) {
+            facts.signed_in = Some(false);
+            facts.using_api_key = false;
+        }
+    }
+
     /// Take in one answer; false when it had nothing to say.
     fn learn(&mut self, answer: Learned) -> bool {
         match answer {

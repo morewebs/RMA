@@ -147,6 +147,9 @@ pub enum DriverEvent {
     TurnCost {
         cost_usd: f64,
     },
+    /// The login the chat runs on is over, as the App's own service said. It
+    /// follows the end of the turn that found out.
+    SignedOut,
     /// Something the user has to know that the App said beside its stream, in
     /// one sentence. The turn goes on.
     Problem {
