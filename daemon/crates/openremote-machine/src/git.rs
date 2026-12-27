@@ -94,7 +94,7 @@ fn is_named(args: &[&OsStr]) -> bool {
     args.iter().any(named)
 }
 
-/// `program <args>` in `dir`: nobody to ask, no pager, and nothing the folder
+/// `program <args>` in `dir`: nobody to ask, no window, no pager, and nothing the folder
 /// names started. `args` may begin with options of git itself. Where [`root`]
 /// finds no repository, git finds none either.
 pub fn command<A: AsRef<OsStr>>(
@@ -148,6 +148,12 @@ pub fn command<A: AsRef<OsStr>>(
     });
     command.args(&args[split..]);
     command.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW. A caller's own flags replace it.
+        command.creation_flags(0x0800_0000);
+    }
     command.env("GIT_TERMINAL_PROMPT", "0");
     for name in ELSEWHERE {
         command.env_remove(name);
@@ -574,6 +580,16 @@ mod tests {
         fs::write(sub.join("a.txt"), "two\n").unwrap();
         run(&dir, &["checkout", "-b", "side", "HEAD"]).unwrap();
         assert!(!mark.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_opens_no_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ask = "alias.window=!powershell -NoProfile -Command \"(Add-Type -PassThru -Name W \
+                   -MemberDefinition '[DllImport(\\\"kernel32.dll\\\")] public static extern \
+                   IntPtr GetConsoleWindow();')::GetConsoleWindow().ToInt64()\"";
+        assert_eq!(run(tmp.path(), &["-c", ask, "window"]).unwrap(), "0");
     }
 
     #[test]
