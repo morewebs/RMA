@@ -120,6 +120,18 @@ async fn follow(url: &str, most: usize, cut: bool) -> Result<Answer, String> {
     Err("The site kept sending this address on.".into())
 }
 
+impl Preview {
+    /// What the address itself says, with nobody asked.
+    pub fn unasked(url: &str) -> Result<Self, String> {
+        let at = Url::parse(url).map_err(|_| "That is not a web address.".to_string())?;
+        Ok(Self {
+            url: url.to_string(),
+            site: site_of(&at),
+            ..Self::default()
+        })
+    }
+}
+
 impl Previews {
     pub async fn of(&self, url: &str) -> Result<Preview, String> {
         if let Some((_, known)) = lock_recovering(&self.0).iter().find(|(key, _)| key == url) {

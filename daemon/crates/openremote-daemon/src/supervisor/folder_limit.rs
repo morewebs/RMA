@@ -168,6 +168,25 @@ impl Supervisor {
         Ok(None)
     }
 
+    /// Whether RMA fetches nothing by itself for what this chat shows: a
+    /// limited bot has no internet, and an address it wrote can carry words
+    /// out. So does any chat it isn't sure of.
+    pub(crate) fn keeps_off_the_web(&self, chat: Option<&str>) -> bool {
+        let Some(chat) = chat else {
+            return true;
+        };
+        // A chat begun outside RMA has no bot.
+        if let Some(id) = chat.strip_prefix("native-") {
+            return id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit());
+        }
+        let Some(session) = SessionId::parse(chat).and_then(|id| self.session(&id).ok()) else {
+            return true;
+        };
+        // Another device's bots are not in this one's files.
+        !self.with_store(|s| s.executes_here(&session))
+            || !matches!(self.limited_by(&session), Ok(None))
+    }
+
     /// Whether the chat runs with the limit. An error is why it can't run.
     pub(super) fn folder_limited(&self, session: &Session) -> Result<bool, SupervisorError> {
         let Some(bot) = self.limited_by(session)? else {
@@ -370,6 +389,43 @@ mod tests {
         chat.workspace = Some(Supervisor::home_dir());
         let why = place.started(&chat).unwrap_err();
         assert!(why.starts_with("kept can't be kept to its folder"), "{why}");
+    }
+
+    #[test]
+    fn a_limited_chat_and_one_not_known_keep_off_the_web() {
+        let place = place("codex");
+        place.bot("free", "codex", false);
+        place.bot("kept", "codex", true);
+        let known = |chat: &Session| {
+            place
+                .supervisor
+                .with_store(|s| s.expect_session(chat.clone()));
+            chat.id.to_string()
+        };
+        let quiet = |chat: &str| place.supervisor.keeps_off_the_web(Some(chat));
+
+        let free = place.chat("free", "codex", None);
+        assert!(!quiet(&known(&free)));
+        let mut plain = place.chat("free", "codex", None);
+        plain.bot_id = None;
+        assert!(!quiet(&known(&plain)));
+        assert!(!quiet(&format!("native-{}", "0a".repeat(16))));
+
+        assert!(quiet(&known(&place.chat("kept", "codex", None))));
+        let mut group = place.chat("free", "codex", None);
+        group.participant_bot_ids = vec!["free".into(), "kept".into()];
+        assert!(quiet(&known(&group)));
+        let mut elsewhere = place.chat("free", "codex", None);
+        elsewhere.executor = Some(openremote_core::DeviceId::new());
+        assert!(quiet(&known(&elsewhere)));
+        for unknown in ["", "native-", "native-x", &SessionId::new().to_string()] {
+            assert!(quiet(unknown), "{unknown}");
+        }
+        assert!(place.supervisor.keeps_off_the_web(None));
+
+        let file = place.bots.bot_dir("free").unwrap().join("bot.json");
+        std::fs::write(&file, "{").unwrap();
+        assert!(quiet(&free.id.to_string()));
     }
 
     #[test]

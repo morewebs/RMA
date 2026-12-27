@@ -223,6 +223,19 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   assert.doesNotMatch(read('plugin-calls.js'), /createObjectURL|new Blob/)
 })
 
+test('what a chat fetches or runs unasked is decided by its daemon, by the chat', () => {
+  assert.match(read('api/daemon.js'), /linkPreview\(url, chat, [\s\S]{0,120}&chat=\$\{encodeURIComponent\(chat\)\}/)
+  assert.match(read('link-card.jsx'), /api\.linkPreview\(link\.href, chat\.id, /)
+  for (const file of ['RichReply.jsx', 'chat-media.jsx']) {
+    for (const [card] of read(file).matchAll(/<LinkCard [^>]*>/g)) assert.match(card, / chat=\{chat\}/, file)
+  }
+  const media = read('chat-media.jsx')
+  assert.match(media, /\/artifacts\/\$\{encodeURIComponent\(card\.id\)\}\?chat=\$\{encodeURIComponent\(chat\.id\)\}/)
+  assert.match(media, /scripts: answer\?\.scripts_off === false/)
+  assert.match(media, /sandbox=\{scripts \? PAGE_SANDBOX_ATTR : ''\}/)
+  assert.match(media, /<ArtifactFace key=\{scripts\} bundle=\{bundle\} scripts=\{scripts\} still \/>/)
+})
+
 test("a plugin's button shows whose it is, on the button", () => {
   const buttons = read('PluginComposerButtons.jsx')
   assert.match(buttons, /<span className="plg-input-badge" aria-hidden="true">\s*\n\s*\{pluginInitial\(pluginName\)\}/)

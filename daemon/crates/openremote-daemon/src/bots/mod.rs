@@ -318,6 +318,11 @@ pub trait BotRuntimeBridge: Send + Sync {
         None
     }
 
+    /// Whether nothing this chat shows may reach the web by itself.
+    fn keeps_off_the_web(&self, _chat: &str) -> bool {
+        true
+    }
+
     /// Something a bot waits for may have come (`loops.rs`): look now, not
     /// at the next round. Returns at once.
     fn settle_waits(&self) {}

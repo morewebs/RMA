@@ -380,9 +380,11 @@ function TextLines({ text, line }) {
 /** A page an agent wrote, kept from the console and from the network. The
  *  rule stands before the page's first byte, so nothing in it runs ahead. */
 // `still` is a small preview: it shows the top of the page and no scrollbar.
-function StrictPage({ html, title, className, still = false }) {
+// With `scripts` off the page is only drawn: its rule stops requests, but a
+// script has other ways to the web.
+function StrictPage({ html, title, className, still = false, scripts = true }) {
   const doc = useMemo(() => `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PAGE_STRICT_CSP}">${html}`, [html])
-  return <iframe className={className} title={title} sandbox={PAGE_SANDBOX_ATTR} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
+  return <iframe className={className} title={title} sandbox={scripts ? PAGE_SANDBOX_ATTR : ''} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
 }
 
 // ---- Links ----
@@ -395,7 +397,7 @@ function LinkLine({ card, chat }) {
     <div ref={row} {...hover.on}>
       <Line as="a" icon={Globe} name={siteOf(card.url)} detail={<span dir="ltr">{pathOf(card.url)}</span>} caption={card.caption}
         href={card.url} target="_blank" rel="noopener noreferrer" data-cite="" />
-      {hover.link && <LinkCard hover={hover} api={api} />}
+      {hover.link && <LinkCard hover={hover} api={api} chat={chat} />}
     </div>
   )
 }
@@ -405,10 +407,10 @@ function LinkLine({ card, chat }) {
 // These are something to look at. A document or a sheet is something to open.
 const LOOKED_AT = new Set(['page', 'slides', 'dashboard', 'diagram'])
 
-function ArtifactFace({ bundle, still }) {
+function ArtifactFace({ bundle, still, scripts }) {
   const { meta, content } = bundle
   const page = useMemo(() => (meta.kind === 'page' ? buildSandboxedPageSrcDoc(content, meta.title) : null), [meta, content])
-  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} still={still} />
+  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} still={still} scripts={scripts} />
   return <ArtifactView meta={meta} content={content} />
 }
 
@@ -418,7 +420,7 @@ function ArtifactEntry({ card, chat, onArtifact }) {
   const { api, elsewhere } = useChatApi(chat)
   const entry = useRef(null)
   const near = useNear(entry)
-  const [bundle, setBundle] = useState(null)
+  const [{ bundle, scripts }, setFound] = useState({ bundle: null, scripts: false })
   const [failed, setFailed] = useState(null)
   const [open, setOpen] = useState(false)
   const [asks, setAsks] = useState(0)
@@ -427,17 +429,18 @@ function ArtifactEntry({ card, chat, onArtifact }) {
     if (!near) return undefined
     const asked = new AbortController()
     setFailed(null)
-    api.call('GET', `/artifacts/${encodeURIComponent(card.id)}`, null, { signal: asked.signal }).then(
+    api.call('GET', `/artifacts/${encodeURIComponent(card.id)}?chat=${encodeURIComponent(chat.id)}`, null, { signal: asked.signal }).then(
       (answer) => {
         if (asked.signal.aborted) return
-        setBundle(answer?.artifact ?? null)
+        // The card is drawn unasked, so the chat's daemon says if its scripts may run.
+        setFound({ bundle: answer?.artifact ?? null, scripts: answer?.scripts_off === false })
         setFailed(answer?.artifact ? null : GONE)
       },
       (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? GONE : errorCopy(err)),
     )
     return () => asked.abort()
     // A new version is a new look at the same artifact.
-  }, [near, api, card.id, card.version, asks])
+  }, [near, api, chat.id, card.id, card.version, asks])
   const title = bundle?.meta.title ?? card.title
   const kind = ARTIFACT_KINDS.find((row) => row.id === card.kind)?.label ?? 'Artifact'
   // The canvas works on this device's artifacts; another device's is read here.
@@ -448,7 +451,7 @@ function ArtifactEntry({ card, chat, onArtifact }) {
         {LOOKED_AT.has(card.kind) && !failed && (
           <div className="cm-tiles" data-count={1}>
             <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>
-              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} still />}</span>
+              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace key={scripts} bundle={bundle} scripts={scripts} still />}</span>
             </button>
           </div>
         )}

@@ -856,9 +856,10 @@ export class DaemonApi {
   }
 
   // What the page behind a link says it is. The daemon fetches the page, so
-  // the console itself never contacts the site.
-  linkPreview(url, { signal = null } = {}) {
-    return this.call('GET', `/link-preview?url=${encodeURIComponent(url)}`, null, { signal, timeoutMs: LINK_TIMEOUT_MS })
+  // the console itself never contacts the site. In a chat whose bot has no
+  // internet, the daemon asks nobody and answers with the address alone.
+  linkPreview(url, chat, { signal = null } = {}) {
+    return this.call('GET', `/link-preview?url=${encodeURIComponent(url)}&chat=${encodeURIComponent(chat)}`, null, { signal, timeoutMs: LINK_TIMEOUT_MS })
   }
 
   // A picture on the web a reply names, fetched by the daemon likewise.

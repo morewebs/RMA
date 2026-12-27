@@ -2141,12 +2141,25 @@ async fn create_artifact(
     Ok((StatusCode::CREATED, Json(json!({ "artifact": bundle }))))
 }
 
+#[derive(Deserialize)]
+struct ArtifactQuery {
+    /// The chat that draws it as a card.
+    chat: Option<String>,
+}
+
 async fn get_artifact(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<ArtifactQuery>,
 ) -> ApiResult<Json<Value>> {
     let bundle = state.artifacts.get(&id)?;
-    Ok(Json(json!({ "artifact": bundle })))
+    let mut answer = json!({ "artifact": bundle });
+    // A page's scripts can reach the web, and a card is drawn unasked.
+    if let Some(chat) = query.chat {
+        let bridge = state.runtime_bridge();
+        answer["scripts_off"] = json!(bridge.is_none_or(|b| b.keeps_off_the_web(&chat)));
+    }
+    Ok(Json(answer))
 }
 
 #[derive(Deserialize)]

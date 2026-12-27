@@ -138,7 +138,7 @@ export async function createMockMedia() {
       if (artifact && ARTIFACTS[artifact[1]]) {
         if (artifact[2]) return { body: { versions: [] } }
         const { kind, title, content } = ARTIFACTS[artifact[1]]
-        return { body: { artifact: { meta: { id: artifact[1], kind, title, current_version: 1 }, content } } }
+        return { body: { artifact: { meta: { id: artifact[1], kind, title, current_version: 1 }, content }, scripts_off: false } }
       }
       return null
     },

@@ -531,3 +531,88 @@ fn a_private_chats_id_is_taken_out_of_the_words_of_a_log() {
         assert_eq!(hide(plain), plain);
     }
 }
+
+/// In a limited bot's chat the address comes back and nobody is asked. The
+/// address here is one RMA refuses to fetch, so an answer means no fetch.
+#[tokio::test]
+async fn a_limited_bots_chat_asks_no_site_and_draws_pages_without_scripts() {
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let store = openremote_core::Store::open(dir.path().to_path_buf()).unwrap();
+    let store = Arc::new(std::sync::Mutex::new(store));
+    let supervisor = crate::supervisor::Supervisor::new(
+        Arc::clone(&store),
+        crate::registry::HarnessRegistry::none(),
+    );
+    let app = App::assemble(
+        crate::app::AppOptions {
+            data_dir: dir.path().to_path_buf(),
+            token: "t".into(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        },
+        Arc::clone(&store),
+        supervisor,
+    );
+    let chat_of = |bot: &str, limited: bool| {
+        let mut config = openremote_bots::BotConfig::new(bot, bot, bot, "codex").unwrap();
+        config.isolated_computer = limited;
+        app.bots.store.create_bot(&config, "", "").unwrap();
+        let chat: openremote_core::Session = serde_json::from_value(json!({
+            "id": SessionId::new(), "harness": "codex", "status": "idle", "created_at": 1,
+            "updated_at": 1, "next_turn": 0, "bot_id": bot,
+            "permission_mode": "bypass_permissions",
+        }))
+        .unwrap();
+        let id = chat.id.to_string();
+        store.lock().unwrap().expect_session(chat);
+        id
+    };
+    let (free, kept) = (chat_of("free", false), chat_of("kept", true));
+    let page = app
+        .bots
+        .artifacts
+        .create(
+            openremote_bots::ArtifactKind::Page,
+            "Page".into(),
+            "me".into(),
+            None,
+            None,
+            json!({"entry": "index.html", "files": {"index.html": "<p>x</p>"}}),
+        )
+        .unwrap()
+        .meta
+        .id;
+    let console = router(Arc::clone(&app));
+    let get = |uri: String| {
+        let asked = Request::builder()
+            .uri(uri)
+            .header(header::AUTHORIZATION, "Bearer t")
+            .body(Body::empty())
+            .unwrap();
+        let answer = console.clone().oneshot(asked);
+        async move {
+            let answer = answer.await.unwrap();
+            let status = answer.status();
+            let bytes = to_bytes(answer.into_body(), 64 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+
+    let link = "/link-preview?url=http%3A%2F%2F127.0.0.1%3A9%2Fa";
+    let quiet = json!({"url": "http://127.0.0.1:9/a", "site": "127.0.0.1"});
+    let limited = get(format!("{link}&chat={kept}")).await;
+    assert_eq!(limited, (StatusCode::OK, quiet.clone()));
+    assert_eq!(get(link.into()).await, (StatusCode::OK, quiet));
+    let asked = get(format!("{link}&chat={free}")).await;
+    assert_eq!(asked.0, StatusCode::BAD_GATEWAY);
+
+    for (chat, off) in [(&kept, true), (&free, false)] {
+        let (status, drawn) = get(format!("/artifacts/{page}?chat={chat}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(drawn["scripts_off"], off);
+    }
+    let opened = get(format!("/artifacts/{page}")).await.1;
+    assert!(opened.get("scripts_off").is_none());
+}

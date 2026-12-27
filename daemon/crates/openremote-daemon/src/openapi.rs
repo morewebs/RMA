@@ -1249,7 +1249,10 @@ fn session_paths() -> Value {
             }
         },
         "/link-preview": {
-            "parameters": [{"in": "query", "name": "url", "required": true, "schema": {"type": "string"}}],
+            "parameters": [
+                {"in": "query", "name": "url", "required": true, "schema": {"type": "string"}},
+                {"in": "query", "name": "chat", "description": "The chat the link stands in. Without it, or where a bot is limited to its folder, nothing is fetched and only the address comes back", "schema": {"type": "string"}}
+            ],
             "get": {
                 "operationId": "previewLink",
                 "summary": "Fetch a public web page's title, description and site name",
