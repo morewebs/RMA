@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn an_app_that_cant_hold_the_limit_is_refused_by_name() {
-        for app in ["claude", "grok", "pi", "opencode", "agy"] {
+        for app in ["claude", "grok", "pi", "opencode", "agy", "muse"] {
             let place = place(app);
             let folder = place.bot("kept", app, true);
             let why = place
