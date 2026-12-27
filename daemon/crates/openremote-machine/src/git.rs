@@ -11,7 +11,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Settings every call has. They win over the repository's own.
+/// Settings of a call that runs no hooks. They win over the repository's own.
 ///
 /// `safe.bareRepository`: a folder that only looks like a repository, with a
 /// `config` of its own, is not one. A repository without a `.git` has to be
@@ -23,6 +23,10 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("diff.ignoreSubmodules", "dirty"),
     ("log.showSignature", "false"),
 ];
+
+/// The ones a call that runs hooks has too. A hook, and every git it starts,
+/// takes over what the call was given, so only what changes no answer.
+const WITH_HOOKS: &[(&str, &str)] = &[("core.fsmonitor", "false")];
 
 /// What a shell or hook around RMA may have set to name another repository.
 const ELSEWHERE: &[&str] = &[
@@ -103,18 +107,26 @@ pub fn command<A: AsRef<OsStr>>(
     let word = |at: usize| args.get(at).and_then(|arg| arg.to_str()).unwrap_or("");
     let mut command = Command::new(program);
     command.arg("-C").arg(dir.as_ref()).arg("--no-pager");
-    for (key, value) in SETTINGS {
-        command.arg("-c").arg(format!("{key}={value}"));
-    }
+    let split = args.len().min(at + 1);
+    let named = is_named(&args[..split]);
+    let root = root(dir.as_ref());
     let hooks = match word(at) {
         "commit" | "push" | "merge" | "checkout" => true,
         "worktree" => word(at + 1) == "add",
         _ => false,
     };
+    for (key, value) in if hooks { WITH_HOOKS } else { SETTINGS } {
+        command.arg("-c").arg(format!("{key}={value}"));
+    }
+    // In a repository's own top folder, or with it named, git looks no
+    // further. A hook may well use a repository without a `.git`.
+    let sure = named || (root.is_some() && root == std::fs::canonicalize(dir.as_ref()).ok());
+    if hooks && !sure {
+        command.args(["-c", "safe.bareRepository=explicit"]);
+    }
     if !hooks {
         command.arg("-c").arg(format!("core.hooksPath={NOWHERE}"));
     }
-    let split = args.len().min(at + 1);
     command.args(&args[..split]);
     // A repository inside this one is only compared by its commit: looking for
     // changes in it runs git there, with the settings that one brings.
@@ -130,6 +142,8 @@ pub fn command<A: AsRef<OsStr>>(
             &["--no-ext-diff", "--ignore-submodules=dirty"]
         }
         "status" => &["--ignore-submodules=dirty"],
+        // It would list what changed, in the repositories inside too.
+        "checkout" => &["--quiet"],
         _ => &[],
     });
     command.args(&args[split..]);
@@ -139,7 +153,7 @@ pub fn command<A: AsRef<OsStr>>(
         command.env_remove(name);
     }
     let makes_one = matches!(word(at), "init" | "clone");
-    if !makes_one && !is_named(&args[..split]) && root(dir.as_ref()).is_none() {
+    if !makes_one && !named && root.is_none() {
         command.env("GIT_DIR", NOWHERE);
     }
     command
@@ -502,6 +516,64 @@ mod tests {
         }
         run(&dir, &["commit", "-m", "two"]).unwrap();
         assert!(mark.exists(), "the hook did not run");
+    }
+
+    /// A person's hook gets the answers it gets when they run git themselves.
+    #[test]
+    fn a_hook_is_given_nothing_that_changes_what_git_tells_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        repository(&dir);
+        plain(tmp.path(), &["init", "-q", "--bare", "other.git"]);
+        plain(tmp.path(), &["init", "-q", "--bare", "remote.git"]);
+        plain(&dir, &["remote", "add", "origin", "../remote.git"]);
+        let sub = dir.join("sub");
+        repository(&sub);
+        plain(&dir, &["add", "."]);
+        plain(&dir, &["commit", "-qm", "two"]);
+        fs::write(sub.join("a.txt"), "two\n").unwrap();
+        let hook = dir.join(".git/hooks/pre-push");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = "#!/bin/sh\nset -e\ngit -C ../other.git rev-parse --git-dir\n\
+                      git status --porcelain > ../said\n";
+        fs::write(&hook, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        run(&dir, &["push", "origin", "main"]).unwrap();
+        let said = fs::read_to_string(tmp.path().join("said")).unwrap();
+        assert!(said.contains(" M sub") || said.contains(" m sub"), "{said}");
+
+        // Below the top git still looks around, so there it is told.
+        let told = |dir: &Path, args: &[&str]| {
+            let bare = OsStr::new("safe.bareRepository=explicit");
+            command("git", dir, args).get_args().any(|arg| arg == bare)
+        };
+        fs::create_dir(dir.join("below")).unwrap();
+        assert!(!told(&dir, &["push"]));
+        assert!(told(&dir.join("below"), &["push"]));
+        assert!(told(&dir, &["status"]));
+    }
+
+    /// Switching branches runs hooks, but starts nothing in a repository
+    /// inside this one.
+    #[test]
+    fn a_checkout_does_not_look_into_a_repository_inside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (program, mark) = planted(tmp.path());
+        let dir = tmp.path().join("work");
+        repository(&dir);
+        let sub = dir.join("sub");
+        repository(&sub);
+        plain(&dir, &["add", "."]);
+        plain(&dir, &["commit", "-qm", "two"]);
+        plain(&sub, &["config", "filter.x.clean", &program]);
+        fs::write(sub.join(".gitattributes"), "*.txt filter=x\n").unwrap();
+        fs::write(sub.join("a.txt"), "two\n").unwrap();
+        run(&dir, &["checkout", "-b", "side", "HEAD"]).unwrap();
+        assert!(!mark.exists());
     }
 
     #[test]
