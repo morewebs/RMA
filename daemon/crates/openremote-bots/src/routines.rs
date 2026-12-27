@@ -1573,7 +1573,10 @@ impl RoutinesStore {
                     return refuse("time and event at once");
                 }
                 let event = event.clone().checked();
-                r.event = Some(event.map_err(RoutineError::InvalidInput)?);
+                let event = event.map_err(RoutineError::InvalidInput)?;
+                // What only tells its owner something keeps to a chat of its own.
+                r.target_session_id = r.target_session_id.filter(|_| !event.only_tells);
+                r.event = Some(event);
                 r.cron_5 = String::new();
                 r.next_fire_at_ms = i64::MAX;
                 r.note = None;

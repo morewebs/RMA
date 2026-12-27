@@ -1058,6 +1058,36 @@ fn an_event_routine_is_a_routine_without_a_time() {
     ));
 }
 
+/// Only telling is done in a chat of its own, never in one that may do more.
+#[test]
+fn a_routine_that_comes_to_only_tell_leaves_the_chat_it_went_on_in() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let chat = Some("chat-1".to_string());
+    let made = store
+        .create_routine(
+            "bot-a",
+            "me",
+            "Checks",
+            "Look",
+            "0 9 * * *",
+            "UTC",
+            chat,
+            None,
+            true,
+        )
+        .unwrap();
+    for (only_tells, target) in [(false, Some("chat-1")), (true, None)] {
+        let edit = RoutineEdit {
+            event: Some(on_failed_checks(only_tells)),
+            ..Default::default()
+        };
+        store.edit_row(&made.id, &edit).unwrap();
+        let saved = store.list_routines().unwrap().remove(0);
+        assert_eq!(saved.target_session_id.as_deref(), target);
+    }
+}
+
 #[test]
 fn a_routine_saved_before_events_worked_is_kept_off_until_it_is_finished() {
     let tmp = TempDir::new().unwrap();
