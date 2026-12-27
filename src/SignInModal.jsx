@@ -20,6 +20,8 @@ const PLAN_WELCOME_KEY = 'openremote.chatgpt-plan-welcome'
 // Grok opens its page itself and has no way to be asked not to. A second tab
 // from RMA would be one too many. Added accounts say this about themselves.
 const OPENS_ITS_OWN_PAGE = new Set(['grok'])
+// RMA itself signs in to these over their protocol, so the last words are RMA's.
+const WORDED_BY_RMA = new Set(['muse'])
 
 export default function SignInModal(props) {
   return <SignInFlow key={JSON.stringify([props.harnessId, props.deviceId, props.accountId])} {...props} />
@@ -301,6 +303,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   }, [showWords, view?.lines?.length])
 
   const name = harnessName(harnessId)
+  const worded = WORDED_BY_RMA.has(harnessId)
   const plan = method === CHATGPT_PLAN
   const chatGptFlow = !accountId && CHATGPT_SIGNIN_HARNESSES.has(harnessId)
   const settled = view?.done
@@ -322,16 +325,18 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   const expired = !settled?.ok && /timed out|expir/i.test(settled?.text ?? '')
   const stopped = settled?.text === 'stopped' || settled?.text === 'Sign-in cancelled.'
   // An added account takes a pasted answer only where its App says so.
+  const takesKey = view?.takes_key === true && !ended && !stopping
   const takesAnswer = !typedMethod && !ended && !deviceCode && !!view && (!accountId || signInKind === 'paste')
   // Its own page returns by itself, but may still hand out a code.
   const mayPaste = takesAnswer && (!localPage || Boolean(accountId))
   const pastesAddress = view?.pastes_address === true
-  const asksFor = mayPaste ? pasteAsked(read.words, {
-    address, pastesAddress, browserHere, codeExpected: !localPage && (Boolean(accountId) || harnessId === 'claude'),
+  const asksFor = mayPaste || takesKey ? pasteAsked(read.words, {
+    address, pastesAddress, browserHere, codeExpected: !localPage && (Boolean(accountId) || harnessId === 'claude'), takesKey,
   }) : null
   const needsAnswer = asksFor !== null
   const pasteElsewhere = asksFor === 'address'
   const pasteRedirectPrompt = asksFor === 'redirect'
+  const pasteKey = asksFor === 'key'
   // A sign-in that can't take the address is finished where its App runs.
   const onlyThere = !typedMethod && !browserHere && !pastesAddress && !needsAnswer && returnsToItsComputer(address)
 
@@ -415,11 +420,13 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
   else if (settled?.ok && firstPlanSignIn) description = 'Eligible Codex requests use your ChatGPT plan. You can change access in ChatGPT settings.'
   else if (settled?.ok) description = 'You can return to RMA.'
   else if (stopped) description = 'You can start a new sign-in whenever you’re ready.'
-  else if (ended) description = error || (typedMethod || accountId ? settled?.text : null) || (accountId ? 'The App ended this attempt. Try again.' : 'The App ended this attempt. Try again, or check the sign-in details.')
+  else if (ended) description = error || (typedMethod || accountId || worded ? settled?.text : null) || (accountId ? 'The App ended this attempt. Try again.' : 'The App ended this attempt. Try again, or check the sign-in details.')
   else if (stopping) description = 'Stopping this sign-in attempt.'
   else if (plan) description = 'Review access to your ChatGPT plan in your browser, then return here.'
   else if (typedMethod === 'browser_oauth') description = 'Finish in a browser on this machine, then return here.'
   else if (typedMethod === 'device_code') description = 'Enter the one-time code on the sign-in page.'
+  else if (pasteKey && deviceCode) description = 'Enter the code below on the sign-in page, or use an API key instead.'
+  else if (pasteKey) description = 'Finish signing in in your browser, or use an API key instead.'
   else if (address && deviceCode) description = 'Enter the code below on the sign-in page.'
   else if (onlyThere) description = 'This page returns to the computer that runs the App. Open the link in a browser there.'
   else if (pasteElsewhere) description = 'Sign in in your browser. It ends on a page that can’t open here: paste the address of that page below.'
@@ -439,14 +446,14 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
             : returnsHere ? 'Open it here, or copy the link into another browser on this computer.'
               : 'Open it here, or copy the link into any browser.'
   // Every step of an account's sign-in shares one height, so nothing moves.
-  const fixedHeight = Boolean(typedMethod || accountId)
+  const fixedHeight = Boolean(typedMethod || accountId || worded)
   const codeCopied = copy.code?.value === deviceCode && copy.code?.ok
 
   return (
     <div className="si-backdrop" onMouseDown={(e) => {
       if (e.target === e.currentTarget && ended) close()
     }}>
-      <div className={fixedHeight ? 'si-modal si-modal--codex' : 'si-modal'} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
+      <div className={`si-modal${fixedHeight ? ' si-modal--codex' : ''}${worded ? ' si-modal--keyed' : ''}`} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
         <SignInHeader harnessId={harnessId} title={title} titleId={titleId} description={description}
           descriptionId={descriptionId} accountLabel={accountLabel} where={where} onClose={close} />
 
@@ -500,14 +507,14 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
           {needsAnswer && (
             <form className="si-answer" onSubmit={submit}>
               <label className="si-field">
-                {pasteElsewhere ? 'Address of the page it ended on' : pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
-                <input className="si-input" value={answer} onChange={(e) => { setAnswer(e.target.value); setAnswerError(null) }}
-                  placeholder={pasteElsewhere ? 'Paste http://127.0.0.1…' : pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
+                {pasteKey ? 'API key' : pasteElsewhere ? 'Address of the page it ended on' : pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
+                <input className="si-input" type={pasteKey ? 'password' : 'text'} value={answer} onChange={(e) => { setAnswer(e.target.value); setAnswerError(null) }}
+                  placeholder={pasteKey ? 'Paste your key here' : pasteElsewhere ? 'Paste http://127.0.0.1…' : pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
                   aria-invalid={answerError ? true : undefined} aria-describedby={answerErrorId}
                   spellCheck={false} autoComplete="off" disabled={stopping} />
               </label>
               <button type="submit" className="si-button" disabled={!answer.trim() || submitting || stopping}>
-                {submitting ? 'Submitting…' : pasteElsewhere ? 'Submit address' : pasteRedirectPrompt ? 'Submit URL' : 'Submit code'}
+                {submitting ? 'Submitting…' : pasteKey ? 'Use key' : pasteElsewhere ? 'Submit address' : pasteRedirectPrompt ? 'Submit URL' : 'Submit code'}
               </button>
               <p className="si-hint si-hint--error si-answer-error" id={answerErrorId} role="alert">{answerError}</p>
             </form>
@@ -523,7 +530,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
 
         </div>
         <footer className="si-footer">
-          {!typedMethod && (read.words.length > 0 || (!accountId && settled && !settled.ok)) && (
+          {!typedMethod && (read.words.length > 0 || (!accountId && !worded && settled && !settled.ok)) && (
             <button type="button" className="si-text-button" aria-expanded={showWords}
               aria-controls={showWords ? transcriptId : undefined} onClick={() => setShowWords(!showWords)}>
               <CaretDown size={14} aria-hidden="true" /> Sign-in details

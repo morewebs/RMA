@@ -10,7 +10,7 @@ export const ISLAND_PALETTE = [
 
 const APP_COLOURS = {
   claude: '#FF9D00', codex: '#8EBFFF', grok: '#F2F2F2', pi: '#65CF9C',
-  opencode: '#A674F2', agy: '#3685F5', kilo: '#F2BA65',
+  opencode: '#A674F2', agy: '#3685F5', kilo: '#F2BA65', muse: '#00AE99',
 }
 
 export function normalizeHex(value) {

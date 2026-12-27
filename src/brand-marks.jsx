@@ -14,12 +14,13 @@
 //   opencode   OpenCode's mark - simple-icons' official path
 //   agy        Antigravity's wave - the shape path from its own favicon
 //   kilo       Kilo Code's mark - console/kilo-logo.svg from the CLI release
+//   muse       Meta's loop, which Muse Code wears - simple-icons' official path
 //   freehand   Microsoft Freehand's mark - src/freehand/web/favicon.svg verbatim
 //
 // Other plugin Apps bring their own mark (harness-icons.js).
 
 import { useId, useState } from 'react'
-import { siClaudecode, siOpencode } from 'simple-icons'
+import { siClaudecode, siMeta, siOpencode } from 'simple-icons'
 import codexUrl from './assets/codex.png'
 import { useHarnessIcon } from './harness-icons.js'
 
@@ -133,6 +134,15 @@ export function KiloMark() {
   )
 }
 
+export function MuseMark() {
+  // #0467DF - Meta's official blue.
+  return (
+    <Mark viewBox="0 0 24 24" color="#0467DF" title="Muse Code">
+      <path fill="var(--mark)" d={siMeta.path} />
+    </Mark>
+  )
+}
+
 const FREEHAND_GRADIENTS = [
   ['b0', -88, 392, 285, '#FFC42E'],
   ['b1', 256, 195, 273, '#FF8A2A'],
@@ -191,6 +201,7 @@ const MARKS = {
   opencode: { M: OpencodeMark, optical: 1 },
   agy: { M: AntigravityMark, optical: 1.08 },
   kilo: { M: KiloMark, optical: 1 },
+  muse: { M: MuseMark, optical: 1.1 },
   freehand: { M: FreehandMark, optical: 1.0 },
 }
 

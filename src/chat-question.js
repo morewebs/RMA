@@ -17,17 +17,18 @@ export function chatQuestion(item) {
   if (item?.decisionKind !== 'question' && !(item?.decisionKind == null && questions.length)) return null
   const claude = item.toolName === 'AskUserQuestion' || request.tool_name === 'AskUserQuestion'
   const codex = request.method === 'item/tool/requestUserInput'
+  const muse = request.method === 'userInput/request'
   const openCode = request.kind === 'question' && questions.length > 0
   const form = request.kind === 'form'
   const pi = request.type === 'extension_ui_request'
-  const structured = request.openremote_question_v1 === true && (claude || codex || openCode || form || pi)
+  const structured = request.openremote_question_v1 === true && (claude || codex || muse || openCode || form || pi)
   const fields = (structured || !item.pending ? questions : questions.slice(0, 1)).map((question, index) => {
     const choices = options(question?.options)
     return {
       text: words(question?.question) || words(question?.header) || 'Choose an answer',
       options: choices.length ? choices : index === 0 ? options(item.options) : [],
       multiple: structured && !codex && Boolean(question?.multiSelect ?? question?.multiple),
-      other: structured && (claude || (codex && question?.isOther === true) ||
+      other: structured && (claude || muse || (codex && question?.isOther === true) ||
         (openCode && question?.custom !== false) || (form && question?.custom === true)),
       textOnly: structured && codex && !choices.length,
     }
@@ -47,7 +48,7 @@ export function chatQuestion(item) {
   return {
     fields, structured, typed, unsupportedForm: form && request.form_unsupported === true,
     blocking: request.openremote_nonblocking_question !== true,
-    canSkip: structured && (claude || codex || pi),
+    canSkip: structured && (claude || codex || muse || pi),
     canReplyWithText: typed && request.openremote_question_free_reply === true,
   }
 }

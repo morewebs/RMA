@@ -124,3 +124,13 @@ test('the address a page ended on is asked for in a browser that is not on the c
   assert.equal(asked([address], { pastesAddress: false }), 'code')
   assert.equal(asked([address], { pastesAddress: false, codeExpected: false }), null)
 })
+
+test('a key can stand in for the page, beside the code the page asks for', () => {
+  const words = ['Sign in with your Meta account', 'https://auth.meta.ai/device', 'Enter this one-time code: MUSE-1234']
+  const { address, autoAddress } = readSignInWords(words)
+  assert.equal(autoAddress, 'https://auth.meta.ai/device')
+  assert.equal(appDeviceCode(words, false), 'MUSE-1234')
+  const asked = (more) => pasteAsked(words, { address, pastesAddress: false, browserHere: true, codeExpected: true, ...more })
+  assert.equal(asked({ takesKey: true }), 'key')
+  assert.equal(asked({ takesKey: true, address: null }), null)
+})

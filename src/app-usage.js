@@ -1,5 +1,5 @@
 /** The Apps whose limits the machine can read. */
-export const USAGE_APPS = ['codex', 'claude', 'grok', 'agy']
+export const USAGE_APPS = ['codex', 'claude', 'grok', 'agy', 'muse']
 
 export function accountUsage(accounts, app, id = null) {
   return accounts.find(row => row.app === app && (row.id ?? null) === id)
@@ -99,7 +99,7 @@ export function usageView(rows, chat, now = Date.now()) {
         return { ...w, group: group?.replace(/ Models$/, ' models') ?? null, period, name }
       }))
     const windows = groups.flatMap(g => g.windows)
-    const weeklyMissing = ['codex', 'claude', 'agy'].includes(row.app) && !windows.some(w => w.period === 'weekly')
+    const weeklyMissing = ['codex', 'claude', 'agy', 'muse'].includes(row.app) && !windows.some(w => w.period === 'weekly')
     return { ...row, active: row === active, windows, groups, weeklyMissing, tightest: tightestLimit(windows) }
   }).sort((a, b) => Number(b.active) - Number(a.active))
   const selected = accounts.find(account => account.active)

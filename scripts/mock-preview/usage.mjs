@@ -35,6 +35,7 @@ export function usageAccounts(kind = 'usage', now = Date.now()) {
       status: 'stale', checked_at: now - 48 * MINUTE, windows: [five(18, 28 * MINUTE), week(55, 2 * DAY)] },
     { app: 'codex', id: null, label: null, plan: 'plus', credits: 35, windows: [five(92, HOUR), week(59, 3 * DAY)] },
     { app: 'grok', id: null, label: null, plan: 'supergrok', credits: null, windows: [week(76, 4 * DAY + 2 * HOUR)] },
+    { app: 'muse', id: null, label: null, plan: 'Power', credits: null, windows: [five(58, 3 * HOUR), week(93, 5 * DAY)] },
   ].map((row) => ({ checked_at: now, ...row }))
   if (kind !== 'older') return accounts
   return accounts.map((row) => ({ ...row, windows: row.windows.map(({ label, left, reset }) => ({ label, left, reset })) }))

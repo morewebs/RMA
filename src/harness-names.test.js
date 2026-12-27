@@ -17,12 +17,13 @@ const BUILT_IN = {
   opencode: 'OpenCode',
   agy: 'Antigravity',
   kilo: 'Kilo Code',
+  muse: 'Muse Code',
   freehand: 'Freehand',
 }
 
-test('only Freehand is marked beta, and its name stays its own', () => {
+test('only Freehand and Muse Code are marked beta, and a name stays its own', () => {
   for (const id of Object.keys(BUILT_IN)) {
-    assert.equal(appTag(id), id === 'freehand' ? 'Beta' : null, id)
+    assert.equal(appTag(id), ['freehand', 'muse'].includes(id) ? 'Beta' : null, id)
   }
   assert.equal(appTag(undefined), null)
   assert.equal(harnessLabel('freehand'), 'Freehand')

@@ -26,6 +26,8 @@ test('the id spelling wins over the harness - a mixed catalog resolves per row',
   assert.equal(modelMaker('opencode', 'mistral-large-latest'), 'mistral')
   assert.equal(modelMaker('opencode', 'llama-3.3-70b'), 'meta')
   assert.equal(modelMaker('opencode', 'meta-llama-4'), 'meta')
+  assert.equal(modelMaker('opencode', 'muse-spark-1'), 'meta')
+  assert.equal(modelMaker('muse', 'default'), 'meta')
   // The resolved id counts too - claude reports both spellings.
   assert.equal(modelMaker('claude', 'opus', 'claude-opus-5-5'), 'claude')
   assert.equal(modelMaker('opencode', 'opus', 'claude-opus-5-5'), 'claude')

@@ -9,7 +9,7 @@ export const MAX_STEPS = 20
 /** How long a finished mark stays on a face. */
 export const FINISHED_MS = 5200
 export const DEFAULT_MAIN = 'app:claude'
-export const APP_ORDER = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'freehand']
+export const APP_ORDER = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'muse', 'freehand']
 
 const SLOT_ID = /^(app|bot):[\w.@-]+$/
 const isSlotId = (id) => typeof id === 'string' && SLOT_ID.test(id)

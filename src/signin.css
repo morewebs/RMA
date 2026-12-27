@@ -37,6 +37,11 @@
   height: 484px;
 }
 
+/* A code to enter and a key to paste, both at once. */
+.si-modal--keyed {
+  height: 548px;
+}
+
 .si-content {
   display: grid;
   align-content: start;

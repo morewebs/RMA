@@ -86,8 +86,10 @@ export function returnsToItsComputer(address) {
  * when the page does not return by itself, or the `address` it ended on. That
  * last one is for an App that waits for its page on its own computer: in a
  * browser there the page returns by itself, and in any other it can't open.
+ * `key` is an API key that signs in instead of the page, and goes before all.
  */
-export function pasteAsked(words, { address, pastesAddress, browserHere, codeExpected }) {
+export function pasteAsked(words, { address, pastesAddress, browserHere, codeExpected, takesKey = false }) {
+  if (takesKey) return address ? 'key' : null
   if (pastesAddress && !browserHere && address) return 'address'
   if (words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))) return 'redirect'
   if (words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line))) return 'code'

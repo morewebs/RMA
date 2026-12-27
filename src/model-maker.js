@@ -13,6 +13,7 @@ const HARNESS_MAKER = {
   codex: 'openai',
   grok: 'xai',
   agy: 'gemini',
+  muse: 'meta',
 }
 
 // Id prefixes -> maker, in match order. Checked against both spellings
@@ -42,6 +43,7 @@ const PREFIXES = [
   ['magistral', 'mistral'],
   ['llama', 'meta'],
   ['meta-', 'meta'],
+  ['muse', 'meta'],
 ]
 
 // A prefix that ends in its own separator (`meta-`) is its own

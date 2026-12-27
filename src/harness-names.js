@@ -10,14 +10,17 @@ const NAMES = {
   opencode: 'OpenCode',
   agy: 'Antigravity',
   kilo: 'Kilo Code',
+  muse: 'Muse Code',
   freehand: 'Freehand',
 }
 
 // Apps RMA runs but does not call finished yet. Freehand has no Windows version
 // of its own, so RMA runs it through WSL there: it leaves this list when
-// Microsoft ships one. The name stays the App's own;
-// the tag is drawn beside it (BetaTag.jsx, and `tag` on a PickerMenu item).
-const BETA = new Set(['freehand'])
+// Microsoft ships one. Muse Code was built from Meta's published protocol and
+// not yet used with a real sign-in: it leaves when it has been. The name stays
+// the App's own; the tag is drawn beside it (BetaTag.jsx, and `tag` on a
+// PickerMenu item).
+const BETA = new Set(['freehand', 'muse'])
 
 export function appTag(id) {
   return BETA.has(id) ? 'Beta' : null

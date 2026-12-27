@@ -12,6 +12,8 @@ export const RESERVED_APP_IDS = Object.freeze([
   'pi',
   'opencode',
   'agy',
+  'muse',
+  'freehand',
 ])
 
 export const ACP_LIMITS = Object.freeze({

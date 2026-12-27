@@ -16,6 +16,7 @@ import { titleFrom } from './state/reducer.js'
 const APP_WORDS = [
   ['claude code', 'claude'], ['claude', 'claude'], ['codex', 'codex'], ['opencode', 'opencode'],
   ['pi', 'pi'], ['grok', 'grok'], ['antigravity', 'agy'], ['agy', 'agy'],
+  ['muse code', 'muse'], ['muse', 'muse'],
 ]
 const NUMBERS = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,

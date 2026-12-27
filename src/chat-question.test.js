@@ -36,6 +36,21 @@ test('ending the turn leaves the original question but retires its controls', ()
   assert.equal(questionOutcome(state.timeline[0], chatQuestion(state.timeline[0])).label, 'Unanswered')
 })
 
+test('a Muse question takes one option, several, or words of the person\'s own', () => {
+  const model = chatQuestion({ decisionKind: 'question', pending: true, toolName: 'request_user_input', request: {
+    method: 'userInput/request', openremote_question_v1: true, questions: [
+      { id: 'db', header: 'Database', question: 'Which database?', multiple: false, options: [{ label: 'SQLite', description: 'One file' }] },
+      { id: 'extras', question: 'What else?', multiple: true, options: [{ label: 'Tests' }, { label: 'Docs' }] },
+    ],
+  } })
+  assert.equal(model.structured, true)
+  assert.deepEqual(model.fields.map((field) => [field.text, field.multiple, field.other]), [
+    ['Which database?', false, true], ['What else?', true, true],
+  ])
+  assert.equal(model.fields[0].options[0].description, 'One file')
+  assert.equal(model.canSkip, true)
+})
+
 test('a flat OpenCode form uses native option values and its own prompt', () => {
   const question = chatQuestion({ decisionKind: 'question', request: {
     kind: 'form', multiple: true, question: 'What to deploy?', openremote_question_v1: true,

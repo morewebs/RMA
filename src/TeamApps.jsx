@@ -9,7 +9,7 @@ import { seg } from './shape.js'
 import { APP_METHODS, guideRows, methodName, methodsFor, safeLink, stateWords } from './cloud-teams.js'
 import { useTeamAction } from './use-team.js'
 
-const BUILT_IN = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'freehand']
+const BUILT_IN = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'muse', 'freehand']
 const ACTION = { ready: 'Manage', 'signed-out': 'Sign in', missing: 'Install' }
 
 function hostOf(url) {

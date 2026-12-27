@@ -5,7 +5,7 @@
 
 import { useSyncExternalStore } from 'react'
 
-const BUILT_IN = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'agy'])
+const BUILT_IN = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'muse'])
 const IMAGE = /^data:image\/(svg\+xml|png);base64,/
 
 // source -> { remote, icons: Map<id, data URL> }

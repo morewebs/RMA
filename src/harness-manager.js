@@ -10,7 +10,7 @@ import { harnessLabel } from './harness-names.js'
 
 // The harnesses whose own login command or OAuth flow the daemon can drive -
 // the rest sign in through their own setup.
-export const SIGNIN_HARNESSES = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'freehand'])
+export const SIGNIN_HARNESSES = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'freehand', 'muse'])
 export const CHATGPT_SIGNIN_HARNESSES = new Set(['pi', 'opencode', 'freehand'])
 export const NATIVE_SETTINGS_HARNESSES = new Set(['pi', 'opencode', 'freehand'])
 

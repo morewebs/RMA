@@ -5,7 +5,7 @@ import { SplashMark } from './Splash.jsx'
 
 // The Apps placed on the welcome sphere. The marks are the real ones each App
 // ships, so the sphere names the product catalog without a word of list copy.
-const ORB_APPS = ['kilo', 'codex', 'opencode', 'pi', 'grok', 'agy', 'claude', 'freehand']
+const ORB_APPS = ['kilo', 'codex', 'opencode', 'pi', 'grok', 'agy', 'claude', 'muse', 'freehand']
 
 // Each tile's own light: the mark's brand color at very low strength, so the
 // sphere reads as a room lit by its Apps rather than rainbow glass.
@@ -17,6 +17,7 @@ const HALOS = {
   opencode: '120 180 255',
   agy: '49 134 255',
   kilo: '240 196 102',
+  muse: '72 142 255',
   freehand: '152 216 174',
 }
 

@@ -26,6 +26,7 @@ export const APP_ACCOUNTS = {
     identity_checked: false,
     key: { label: 'Kilo API key', help_url: 'https://kilo.example.test/keys', extra: { label: 'Organization ID', required: false } },
   }),
+  muse: appAccounts('paste', { models: true, usage: true }),
   freehand: appAccounts('page', { supported: false, reason: 'Update Freehand to add accounts.' }),
 }
 // Apps whose page returns to a server on their own computer, and where to.
@@ -36,6 +37,7 @@ const ACCOUNT_MODELS = {
   grok: [['grok-4.7', 'Grok 4.7']],
   pi: [['openai/gpt-6.1-sol', 'GPT-6.1 Sol']],
   opencode: [['openai/gpt-6.1-sol', 'GPT-6.1 Sol']],
+  muse: [['muse-spark-preview', 'Muse Spark']],
 }
 // The one format each of these takes. The other Apps speak all of them.
 const SPEAKS = { claude: 'messages', codex: 'responses' }
@@ -570,6 +572,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     if (method === 'chatgpt_plan') return [authorize('/api/accounts/authorize', '127.0.0.1')]
     if (method === 'browser_oauth') return [authorize('/oauth/authorize', 'localhost')]
     if (method === 'device_code') return ['https://auth.openai.com/codex/device', 'MOCK-1234']
+    if (app === 'muse') return ['Sign in with your Meta account', 'https://signin.example.test/device', 'Enter this one-time code: MOCK-1234']
     const open = 'Open this page to sign in: https://signin.example.test/authorize'
     if (account && WAITS_HERE.has(app)) return [`${open}?redirect_uri=${encodeURIComponent(ENDS_ON)}&state=mock`]
     return account && APP_ACCOUNTS[app].sign_in === 'paste' ? [open, 'Paste the code from that page here.'] : [open]
@@ -582,6 +585,7 @@ export function createMockModels({ checkMs = 4000, signInMs = 8000 } = {}) {
     return {
       running: !run.done, ...(run.method ? { method: run.method } : {}), run_id: run.id,
       ...(run.account && WAITS_HERE.has(run.app) ? { pastes_address: true } : {}),
+      ...(ready && !run.done && run.app === 'muse' ? { takes_key: true } : {}),
       // An account's lines go once its run has ended.
       lines: ready && !(run.account && run.done) ? signInLines(run) : [], ...(run.done ? { done: run.done } : {}),
     }

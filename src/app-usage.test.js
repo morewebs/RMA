@@ -162,7 +162,7 @@ test('the age of the limits is said in plain words, and never as the future', ()
 })
 
 test('every App whose limits the machine reads shows them in Settings > Apps', () => {
-  assert.deepEqual(usage.USAGE_APPS, ['codex', 'claude', 'grok', 'agy'])
+  assert.deepEqual(usage.USAGE_APPS, ['codex', 'claude', 'grok', 'agy', 'muse'])
   const manager = readFileSync(new URL('./HarnessManagerModal.jsx', import.meta.url), 'utf8')
   assert.match(manager, /const showUsage = USAGE_APPS\.includes\(row\.id\)/)
 })

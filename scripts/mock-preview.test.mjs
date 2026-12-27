@@ -391,7 +391,7 @@ test('added accounts sign in on every kind of App, and a chat, App switch and ru
   const { api } = await fixture(t, { ...MODELS, scenario: 'default' })
   const support = async () => Object.fromEntries((await api.capabilities()).harnesses.map((row) => [row.id, accountSupport(row)]))
   const kinds = Object.fromEntries(Object.entries(await support()).map(([id, row]) => [id, row.signIn]))
-  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'paste', agy: 'paste' })
+  assert.deepEqual(kinds, { claude: 'paste', codex: 'codex', grok: 'own_page', pi: 'paste', opencode: 'paste', agy: 'paste', muse: 'paste' })
   assert.match((await support()).agy.caution, /usual Antigravity account/)
 
   const account = await createNamedAppAccount(api, 'claude', 'Team')
@@ -413,7 +413,7 @@ test('added accounts sign in on every kind of App, and a chat, App switch and ru
   await api.feedAppAccountSignIn('opencode', other.id, started.run_id, 'http://127.0.0.1:49152/auth/callback?code=made-up&state=mock')
   assert.equal((await api.appAccounts('opencode')).accounts[0].status, 'ready')
   const listing = Object.entries(await support()).filter(([, row]) => row.models).map(([id]) => id)
-  assert.deepEqual(listing.sort(), ['codex', 'grok', 'opencode', 'pi'])
+  assert.deepEqual(listing.sort(), ['codex', 'grok', 'muse', 'opencode', 'pi'])
   assert.ok((await api.appAccountModels('codex', 'work')).length > 0)
   for (const [app, id] of [['claude', account.id], ['codex', 'client']]) {
     await assert.rejects(api.appAccountModels(app, id), (error) => error.status === 409)
