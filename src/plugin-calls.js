@@ -14,6 +14,7 @@
 //   in that composer: a click is the grant, and nothing else makes one.
 
 import { MAX_IMAGE_BYTES } from './composer-attachments.js'
+import { HAPTICS } from './haptics.js'
 import {
   CHAT_CALLS,
   fromBase64,
@@ -107,6 +108,43 @@ export function composerFor(state, pluginId, handle) {
   throw new Error('That composer has closed.')
 }
 
+// Whether the user is with this plugin: its view is the one they are in, or
+// they clicked its composer button and its work is not done. A sheet takes the
+// screen and a tap is felt in the hand, so neither comes out of nowhere.
+function attended(deps, { plugin }, frame, here) {
+  return here(frame) || Boolean(liveGrants(deps.grants, plugin.id)?.size)
+}
+
+export const MAX_SHEET_ITEMS = 40
+const HAPTIC_GAP_MS = 50
+
+const words = (value, limit) => (typeof value === 'string' ? value.trim().slice(0, limit) : '')
+
+// A plugin's sheet as the console draws it: plain rows, each with an id of
+// the plugin's own to answer with.
+export function sheetOf({ title, items } = {}) {
+  if (!Array.isArray(items) || !items.length) throw new Error('A sheet needs a list of items.')
+  if (items.length > MAX_SHEET_ITEMS) throw new Error(`A sheet holds up to ${MAX_SHEET_ITEMS} items.`)
+  const seen = new Set()
+  const rows = items.map((item) => {
+    const id = typeof item?.id === 'string' ? item.id : ''
+    const label = words(item?.label, 80)
+    if (!id || !label) throw new Error('Every item in a sheet needs an id and a label.')
+    if (seen.has(id)) throw new Error(`Two items in the sheet are named ${id}.`)
+    seen.add(id)
+    return {
+      id,
+      label,
+      hint: words(item.hint, 80) || null,
+      icon: words(item.icon, 40) || null,
+      checked: typeof item.checked === 'boolean' ? item.checked : null,
+      danger: item.danger === true,
+      disabled: item.disabled === true,
+    }
+  })
+  return { title: words(title, 60) || null, items: rows }
+}
+
 // The settings answer, whichever shape the daemon gives it.
 export const settingsView = (reply) => {
   const view = reply?.result ?? reply ?? {}
@@ -131,7 +169,27 @@ export function makeCalls(deps) {
     const refused = voiceRefusal(kind, { name, powers: plugin.powers ?? [] })
     if (refused) throw new Error(refused)
   }
+  const felt = new Map()
   return {
+    // Felt only in RMA on a phone; anywhere else it is nothing, not an error.
+    haptic: async (record, { kind }, frame) => {
+      if (!HAPTICS.includes(kind)) throw new Error(`Name ${HAPTICS.slice(0, -1).join(', ')} or ${HAPTICS.at(-1)}.`)
+      const now = deps.grants.now()
+      if (now - (felt.get(record.plugin.id) ?? -Infinity) < HAPTIC_GAP_MS || !attended(deps, record, frame, deps.shown)) return [null]
+      felt.set(record.plugin.id, now)
+      deps.haptic(kind)
+      return [null]
+    },
+
+    // The id of the row the user chose, or null when they closed it.
+    sheet: async (record, params, frame) => {
+      const asked = sheetOf(params)
+      if (!attended(deps, record, frame, deps.focused)) {
+        throw new Error('A plugin opens a sheet only in the view the user is in, or after they click its composer button.')
+      }
+      return [await deps.openSheet({ ...asked, record, frame, at: params.at })]
+    },
+
     'settings.get': async ({ plugin, ui }) => [
       withDefaults(settingsView(await deps.api().pluginSettings(plugin.id)), ui.settings),
     ],
@@ -287,7 +345,7 @@ function chatParams(method, params = {}) {
 
 // One call answered: refused in plain words when the record does not allow
 // it, else the call's own result. Answers { result, transfer } or { error }.
-export async function answerCall(record, message, calls) {
+export async function answerCall(record, message, calls, frame = null) {
   if (!record || !record.plugin.enabled) return { error: 'This plugin is turned off.' }
   const method = String(message.method ?? '')
   const refused = refusal(method, {
@@ -301,7 +359,7 @@ export async function answerCall(record, message, calls) {
   if (!handler) return { error: `There is no openremote call named ${method}.` }
   try {
     const params = message.params && typeof message.params === 'object' ? message.params : {}
-    const [result, transfer] = await handler(record, params)
+    const [result, transfer] = await handler(record, params, frame)
     return { result: result ?? null, transfer }
   } catch (err) {
     // `code` names a refusal a plugin can act on, such as no_model.

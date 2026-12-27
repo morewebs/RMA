@@ -43,11 +43,13 @@ export function createDrag({ axis = 'x', may, start, move, end }) {
   return {
     get active() { return Boolean(drag?.claimed) },
     onPointerDown(event) {
+      // A finger on the app itself ends a drag a plugin's page was reporting.
+      if (drag?.passed && !event.passed) finish({ pointerId: drag.id }, true)
       if (drag || !event.isPrimary || event.pointerType === 'mouse' || event.button !== 0) return
       if (event.target.closest?.(KEEPS_DRAG)) return
       const frame = event.currentTarget
       if (!frame.contains(event.target) || !may(event)) return
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, target: event.target, frame, claimed: false, speed: createSpeedometer() }
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, target: event.target, frame, passed: event.passed === true, claimed: false, speed: createSpeedometer() }
       drag.speed.add(event.timeStamp, axis === 'x' ? event.clientX : event.clientY)
     },
     onPointerMove(event) {
@@ -67,7 +69,7 @@ export function createDrag({ axis = 'x', may, start, move, end }) {
         drag.claimed = true
         drag.origin = along
         // The release must not click whatever the drag began on.
-        drag.frame.setPointerCapture?.(event.pointerId)
+        if (!drag.passed) drag.frame.setPointerCapture?.(event.pointerId)
       }
       move(along - drag.origin)
     },

@@ -80,7 +80,7 @@ export const VOICE_KINDS = ['speech_to_text', 'text_to_speech']
 export const VOICE_CALLS = new Set(['models.chosen', 'ui.connectModels'])
 // Calls that need nothing beyond being the plugin's own: its settings (the
 // secrets only as set or unset), its files, its notes and its own views.
-export const OWN_CALLS = new Set(['settings.get', 'files.read', 'ui.toast', 'ui.openView', 'ui.openSettings'])
+export const OWN_CALLS = new Set(['settings.get', 'files.read', 'ui.toast', 'ui.openView', 'ui.openSettings', 'haptic', 'sheet'])
 // Calls into a composer, for a plugin that adds composer buttons - and then
 // only into a composer whose button the user clicked (the host's grant).
 export const COMPOSER_CALLS = new Set(['composer.insert', 'composer.attach', 'composer.setState'])
@@ -107,7 +107,8 @@ const POWER_WORDS = {
 }
 
 // The kinds of message a frame's bridge sends.
-const FRAME_KINDS = new Set(['ready', 'booted', 'log', 'failed', 'key', 'call'])
+const FRAME_KINDS = new Set(['ready', 'booted', 'log', 'failed', 'key', 'call', 'cover', 'drag'])
+const DRAG_PHASES = new Set(['start', 'move', 'end', 'cancel'])
 
 // A path inside the plugin's folder, the way the daemon's files route takes
 // it: relative, forward slashes, never climbing out.
@@ -272,6 +273,7 @@ export function frameOf(event, frames) {
   if (!message || typeof message !== 'object' || message.openremote !== 1) return null
   if (!FRAME_KINDS.has(message.kind)) return null
   if (message.kind === 'call' && (!Number.isSafeInteger(message.id) || typeof message.method !== 'string')) return null
+  if (message.kind === 'drag' && !(DRAG_PHASES.has(message.phase) && [message.x, message.y, message.at].every(Number.isFinite))) return null
   return frame
 }
 

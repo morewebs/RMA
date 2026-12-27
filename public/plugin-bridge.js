@@ -21,6 +21,7 @@
   const pending = new Map()
   const clickHandlers = new Set()
   const settingsHandlers = new Set()
+  const layoutHandlers = new Set()
   const waitingClicks = []
   let next = 1
   let booted = false
@@ -85,17 +86,68 @@
   const baseStyle = document.createElement('style')
   baseStyle.setAttribute('data-openremote', 'base')
 
+  // Where the page stands; the console says (src/plugin-layout.js).
+  let layout = frozenLayout({ phone: false, safeArea: {}, keyboard: 0, textSize: 13 })
+  let look = { vars: '', scheme: 'dark' }
+
+  function frozenLayout({ phone, safeArea, keyboard, textSize }) {
+    const size = (value) => (Number.isFinite(value) && value > 0 ? value : 0)
+    const { top, right, bottom, left } = safeArea ?? {}
+    return Object.freeze({
+      phone: phone === true,
+      safeArea: Object.freeze({ top: size(top), right: size(right), bottom: size(bottom), left: size(left) }),
+      keyboard: size(keyboard),
+      textSize: size(textSize) || 13,
+    })
+  }
+
   function applyTheme(tokens, colorScheme) {
     const vars = Object.entries(tokens ?? {})
       .filter(([name, value]) => /^--[a-z0-9-]+$/.test(name) && typeof value === 'string' && !/[;{}<]/.test(value))
       .map(([name, value]) => `${name}: ${value};`)
       .join(' ')
+    look = { vars, scheme: colorScheme === 'light' ? 'light' : 'dark' }
+    drawBase()
+  }
+
+  function drawBase() {
+    const { safeArea, keyboard, textSize } = layout
+    const room = Object.entries(safeArea).map(([side, value]) => `--safe-${side}: ${value}px;`).join(' ')
     baseStyle.textContent =
-      `:root { color-scheme: ${colorScheme === 'light' ? 'light' : 'dark'}; ${vars} } ` +
+      `:root { color-scheme: ${look.scheme}; ${look.vars} ${room} --keyboard-height: ${keyboard}px; --text-size: ${textSize}px; } ` +
       'html, body { margin: 0; min-height: 100%; background: var(--bg-app); color: var(--text-1); ' +
-      'font: 13px/1.5 var(--font-sans, system-ui, sans-serif); } ' +
-      '*, *::before, *::after { box-sizing: border-box; }'
+      'font: var(--text-size)/1.5 var(--font-sans, system-ui, sans-serif); } ' +
+      '*, *::before, *::after { box-sizing: border-box; } ' +
+      // Nothing here outranks a rule of the page's own.
+      ':where(html[data-phone]) { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; } ' +
+      ':where(html[data-phone]) :where(input, select, textarea) { font-size: 16px; }'
     if (!baseStyle.isConnected) document.head.prepend(baseStyle)
+  }
+
+  function applyLayout(next) {
+    if (!next) return
+    layout = frozenLayout(next)
+    document.documentElement.toggleAttribute('data-phone', layout.phone)
+    drawBase()
+    keepFieldInSight()
+  }
+
+  // The field being typed in stays above the keyboard.
+  function keepFieldInSight() {
+    const field = document.activeElement
+    if (!layout.phone || !field?.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+    const { top, bottom } = field.getBoundingClientRect()
+    if (top < 0 || bottom > window.innerHeight - layout.keyboard) field.scrollIntoView({ block: 'center' })
+  }
+
+  window.addEventListener('resize', keepFieldInSight)
+
+  // A page that draws behind the system bars says so as any web page does.
+  let covering = false
+  function askForEdges() {
+    if (covering || !/\bviewport-fit\s*=\s*cover\b/i.test(document.querySelector('meta[name="viewport"]')?.content ?? '')) return
+    covering = true
+    send({ kind: 'cover' })
   }
 
   function applyMotion(reduce) {
@@ -172,6 +224,7 @@
     }
     if (page.title) document.title = page.title
     for (const node of [...page.head.childNodes]) document.head.append(document.adoptNode(node))
+    askForEdges()
     for (const attr of [...page.body.attributes]) document.body.setAttribute(attr.name, attr.value)
     for (const node of [...page.body.childNodes]) document.body.append(document.adoptNode(node))
     for (const script of scripts) {
@@ -196,6 +249,7 @@
     info = { plugin: message.plugin, place: message.place }
     applyTheme(message.theme, message.colorScheme)
     applyMotion(message.reduceMotion)
+    applyLayout(message.layout)
     const entry = message.entry?.path
     if (!entry) {
       showProblem(message.error ?? 'This plugin has no page.')
@@ -210,6 +264,7 @@
     }
     if (/\.html?$/i.test(entry)) await buildPage(text, entry)
     else await runScript(text, entry, /\.mjs$/i.test(entry))
+    askForEdges()
     // A plugin written for a page that loads the usual way waits for
     // these; here its scripts run after the page is in place.
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }))
@@ -230,6 +285,9 @@
       applyTheme(message.detail?.theme, message.detail?.colorScheme)
     } else if (message.type === 'motion') {
       applyMotion(message.detail?.reduce)
+    } else if (message.type === 'layout') {
+      applyLayout(message.detail)
+      for (const handler of layoutHandlers) safely(handler, layout)
     }
   }
 
@@ -286,6 +344,25 @@
     get view() {
       return info?.place?.view ?? null
     },
+    // { phone, safeArea, keyboard, textSize }: what the page has to fit.
+    get layout() {
+      return layout
+    },
+    onLayout(handler) {
+      layoutHandlers.add(handler)
+      return () => layoutHandlers.delete(handler)
+    },
+    haptic: (kind = 'tick') => call('haptic', { kind }),
+    // A list of choices: a sheet on a phone, a menu at the press elsewhere.
+    sheet: ({ title, items } = {}) =>
+      call('sheet', {
+        title: title ?? null,
+        items: [...(items ?? [])].map((item) => {
+          const { id, label, hint, icon, checked, danger, disabled } = item ?? {}
+          return { id, label, hint, icon, checked, danger, disabled }
+        }),
+        at: pressed(),
+      }),
     composer: {
       insert: (text, options = {}) => call('composer.insert', { text: String(text ?? ''), composer: options.composer ?? null }),
       async attach(file, options = {}) {
@@ -400,6 +477,92 @@
       deliver(message)
     }
   })
+
+  // Where a menu belongs: at the last press, or under the control in focus
+  // when the keyboard asked for it.
+  let press = null
+  window.addEventListener('pointerdown', (event) => { press = { x: event.clientX, y: event.clientY } }, { capture: true, passive: true })
+  window.addEventListener('keydown', () => { press = null }, { capture: true, passive: true })
+  function pressed() {
+    if (press) return press
+    const box = document.activeElement === document.body ? null : document.activeElement?.getBoundingClientRect()
+    return box ? { x: box.left, y: box.bottom } : null
+  }
+
+  // ---- a sideways drag the page has no use for ----
+  // The frame keeps every touch on it, so the app's drawer would never open
+  // from here. A drag nothing in the page answers is told to the console.
+  // Screen positions: the frame itself moves with the finger.
+
+  const OWN_DRAG = 'input[type="range"], [role="slider"], [role="listbox"], [role="menu"], [data-swipe-ignore]'
+  let swipe = null
+
+  function pageUses(target, dx) {
+    if (!(target instanceof Element)) return false
+    if (target.closest(OWN_DRAG)) return true
+    for (let el = target; el; el = el.parentElement) {
+      const style = getComputedStyle(el)
+      // A page that takes sideways touches itself says so with touch-action.
+      if (!/auto|manipulation|pan-x|pan-left|pan-right/.test(style.touchAction || 'auto')) return true
+      if (el.scrollWidth <= el.clientWidth + 1) continue
+      const root = el === document.documentElement || el === document.body
+      if (root ? /hidden|clip/.test(style.overflowX) : !/auto|scroll/.test(style.overflowX)) continue
+      if (dx < 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 1) return true
+    }
+    return false
+  }
+
+  const tell = (phase, x, y, at) => send({ kind: 'drag', phase, x, y, at })
+  const fingerOf = (event) => [...event.changedTouches].find((touch) => touch.identifier === swipe?.id)
+
+  window.addEventListener(
+    'touchstart',
+    (event) => {
+      if (swipe?.claimed) tell('cancel', swipe.x, swipe.y, event.timeStamp)
+      swipe = null
+      if (!layout.phone || info?.place?.kind !== 'view' || event.touches.length !== 1 || event.defaultPrevented) return
+      const touch = event.changedTouches[0]
+      swipe = { id: touch.identifier, x: touch.screenX, y: touch.screenY, at: event.timeStamp, target: event.target, claimed: false }
+    },
+    { passive: true },
+  )
+  window.addEventListener(
+    'touchmove',
+    (event) => {
+      const touch = swipe && fingerOf(event)
+      if (!touch) return
+      if (!swipe.claimed) {
+        const dx = touch.screenX - swipe.x
+        const dy = touch.screenY - swipe.y
+        if (event.defaultPrevented || !event.cancelable) {
+          swipe = null
+          return
+        }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
+        if (Math.abs(dx) <= Math.abs(dy) * 1.2 || pageUses(swipe.target, dx) || String(window.getSelection() ?? '')) {
+          swipe = null
+          return
+        }
+        swipe.claimed = true
+        tell('start', swipe.x, swipe.y, swipe.at)
+      }
+      if (event.cancelable) event.preventDefault()
+      tell('move', touch.screenX, touch.screenY, event.timeStamp)
+    },
+    { passive: false },
+  )
+  for (const [type, phase] of [['touchend', 'end'], ['touchcancel', 'cancel']]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        const touch = swipe && fingerOf(event)
+        if (!touch) return
+        if (swipe.claimed) tell(phase, touch.screenX, touch.screenY, event.timeStamp)
+        swipe = null
+      },
+      { passive: true },
+    )
+  }
 
   window.addEventListener('error', (event) => report(event.message || 'a script failed'))
   window.addEventListener('unhandledrejection', (event) => report(event.reason ?? 'a promise failed'))

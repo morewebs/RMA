@@ -3,6 +3,7 @@ import { haptic } from '../haptics.js'
 import { backPreview } from './back-preview.js'
 import { createDrag } from './drag.js'
 import { createMover } from './mover.js'
+import { takePassedDrags } from './passed-drag.js'
 import { SPRINGS, resist, restFor } from './spring.js'
 
 const DIM = 0.4
@@ -96,6 +97,8 @@ export function usePhoneDrawer(frameRef, { enabled, swipe = true, open, setOpen 
       drawer.state(null)
     }
   }, [drawer])
+
+  useLayoutEffect(() => (drawer ? takePassedDrags(frameRef, drawer.drag) : undefined), [drawer, frameRef])
 
   // The page and the drawer change in one commit, so they start in one frame.
   useLayoutEffect(() => {

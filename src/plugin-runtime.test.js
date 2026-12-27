@@ -178,9 +178,13 @@ test('a message counts only from a frame the host made, with the opaque origin',
     { openremote: 1, kind: 'reply', id: 1 },
     { openremote: 1, kind: 'call', id: '1', method: 'x' },
     { openremote: 1, kind: 'call', id: 1 },
+    { openremote: 1, kind: 'drag', phase: 'fling', x: 1, y: 1, at: 1 },
+    { openremote: 1, kind: 'drag', phase: 'move', x: '1', y: 1, at: 1 },
+    { openremote: 1, kind: 'drag', phase: 'move', x: Number.NaN, y: 1, at: 1 },
   ]) {
     assert.equal(frameOf({ ...ok, data }, frames), null, JSON.stringify(data))
   }
+  assert.equal(frameOf({ ...ok, data: { openremote: 1, kind: 'drag', phase: 'move', x: 1, y: 1, at: 1 } }, frames), frame)
   assert.equal(frameOf(ok, null), null)
 })
 

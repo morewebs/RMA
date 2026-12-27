@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   GRANT_MS,
+  MAX_SHEET_ITEMS,
   answerCall,
   composerFor,
   composerGrants,
@@ -14,6 +15,7 @@ import {
   forgetComposer,
   grantClick,
   makeCalls,
+  sheetOf,
 } from './plugin-calls.js'
 import { contributionsOf } from './plugin-runtime.js'
 
@@ -87,6 +89,7 @@ function setup() {
   const grants = composerGrants(() => clock.t)
   const toasts = []
   const states = {}
+  const user = { sees: false, isIn: false, felt: [], sheets: [], picks: 'one' }
   const calls = makeCalls({
     api: () => api,
     toast: (name, text) => toasts.push([name, text]),
@@ -97,9 +100,16 @@ function setup() {
       states[key] = state
     },
     attach: () => {},
+    haptic: (kind) => user.felt.push(kind),
+    shown: () => user.sees,
+    focused: () => user.isIn,
+    openSheet: async (sheet) => {
+      user.sheets.push(sheet)
+      return user.picks
+    },
     grants,
   })
-  return { api, asked, grants, toasts, states, calls, clock }
+  return { api, asked, grants, toasts, states, calls, clock, user }
 }
 
 const call = (method, params = {}, id = 1) => ({ openremote: 1, kind: 'call', id, method, params })
@@ -121,6 +131,50 @@ test('a call off the list, or past the record, asks the daemon nothing', async (
   const off = record(['read_chats'], { enabled: false })
   assert.match((await answerCall(off, call('chats.list'), calls)).error, /turned off/)
   assert.deepEqual(asked, [])
+})
+
+test('a sheet opens only where the user is, and answers the row they chose', async () => {
+  const { calls, user, grants, clock } = setup()
+  const plugin = record([])
+  const items = [{ id: 'one', label: ' One ' }, { id: 'two', label: 'Two', danger: true, hint: 'gone for good' }]
+  const ask = (params) => answerCall(plugin, call('sheet', params), calls, { place: { kind: 'view' } })
+
+  assert.match((await ask({ items })).error, /only in the view the user is in/)
+  user.isIn = true
+  assert.equal((await ask({ title: 'Pick', items, at: { x: 4, y: 5 } })).result, 'one')
+  assert.equal(user.sheets[0].items[0].label, 'One')
+  assert.deepEqual([user.sheets[0].items[1].danger, user.sheets[0].items[1].disabled], [true, false])
+  user.picks = null
+  assert.equal((await ask({ items })).result, null, 'closed without a choice')
+
+  // A click on its composer button counts too, for as long as the grant does.
+  user.isIn = false
+  grantClick(grants, plugin.plugin.id, 'composer-1', 'go')
+  assert.equal((await ask({ items })).error, undefined)
+  clock.t += GRANT_MS
+  assert.match((await ask({ items })).error, /only in the view/)
+})
+
+test('a sheet that could not be drawn or answered is refused', () => {
+  for (const params of [undefined, {}, { items: [] }, { items: 'x' }, { items: [{ id: 'a' }] }, { items: [{ label: 'A' }] }, { items: [null] }]) {
+    assert.throws(() => sheetOf(params), /item/)
+  }
+  assert.throws(() => sheetOf({ items: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }), /Two items/)
+  assert.throws(() => sheetOf({ items: Array.from({ length: MAX_SHEET_ITEMS + 1 }, (_, i) => ({ id: `${i}`, label: 'x' })) }), /up to/)
+})
+
+test('a haptic is one of four, only while the user is with the plugin, and never a buzz', async () => {
+  const { calls, user, clock } = setup()
+  const feel = (kind) => answerCall(record([]), call('haptic', { kind }), calls, {})
+  assert.match((await feel('buzz')).error, /tick, confirm, success or warning/)
+  assert.equal((await feel('tick')).result, null)
+  assert.deepEqual(user.felt, [], 'out of sight, nothing is felt and nothing fails')
+  user.sees = true
+  await feel('tick')
+  await feel('tick')
+  clock.t += 60
+  await feel('success')
+  assert.deepEqual(user.felt, ['tick', 'success'])
 })
 
 test('the chat calls go to the daemon, which keeps the record and the project', async () => {

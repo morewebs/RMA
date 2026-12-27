@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createDrag, dragAxis } from './drag.js'
+import { passDrag, takePassedDrags } from './passed-drag.js'
 import { scrolledInside } from './sheet.js'
 import { SPRINGS, createSpeedometer, resist, restFor, samples, settleTime, spring } from './spring.js'
 
@@ -75,6 +76,36 @@ test('a claimed drag starts from where it was claimed, and a cancel has no speed
   drag.onPointerMove(event(30, 32))
   drag.onPointerCancel(event(30, 33))
   assert.deepEqual(seen, [0, 20, { velocity: 0, cancelled: true }])
+})
+
+test("a plugin page's drag joins the drawer's, and a finger on the app takes over from it", () => {
+  const seen = []
+  const plugin = { closest: () => null, parentElement: null, scrollWidth: 0, clientWidth: 0 }
+  const button = { ...plugin }
+  const frame = { contains: (el) => el === plugin || el === button, setPointerCapture: () => seen.push('captured') }
+  const drag = createDrag({ may: () => true, start: () => true, move: (d) => seen.push(d), end: ({ cancelled }) => seen.push(cancelled ? 'cancelled' : 'ended') })
+  const leave = takePassedDrags({ current: frame }, drag)
+  passDrag(plugin, { phase: 'start', x: 0, y: 0, at: 0 })
+  passDrag(plugin, { phase: 'move', x: 12, y: 0, at: 16 })
+  passDrag(plugin, { phase: 'move', x: 40, y: 0, at: 32 })
+  // No real finger is there to capture.
+  assert.deepEqual(seen, [0, 28])
+  drag.onPointerDown({ pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: 0, clientY: 0, timeStamp: 40, target: button, currentTarget: frame })
+  assert.equal(seen.at(-1), 'cancelled')
+  drag.onPointerUp({ pointerId: 1, timeStamp: 41 })
+
+  // A page that goes away mid-drag lets go; one outside the frame has no say.
+  passDrag(plugin, { phase: 'start', x: 0, y: 0, at: 50 })
+  passDrag(plugin, { phase: 'move', x: 12, y: 0, at: 60 })
+  passDrag(null, { phase: 'cancel' })
+  assert.equal(seen.at(-1), 'cancelled')
+  const before = seen.length
+  passDrag({}, { phase: 'start', x: 0, y: 0, at: 70 })
+  passDrag({}, { phase: 'move', x: 90, y: 0, at: 80 })
+  leave()
+  passDrag(plugin, { phase: 'start', x: 0, y: 0, at: 90 })
+  passDrag(plugin, { phase: 'move', x: 90, y: 0, at: 99 })
+  assert.equal(seen.length, before)
 })
 
 test('pulling down inside a scrolled list scrolls it instead of the sheet', () => {

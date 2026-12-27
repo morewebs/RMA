@@ -17,6 +17,12 @@ import { useConsole } from './state/console.jsx'
 import { isMac, useKeyboard } from './keyboard.jsx'
 import { CATALOG, actionForCombo, comboFromEvent } from './shortcuts.js'
 import { addAttachment } from './attachments.js'
+import { haptic } from './haptics.js'
+import { usePhoneLayout } from './phone-layout.js'
+import { passDrag } from './phone/passed-drag.js'
+import { measureLayout, sameLayout } from './plugin-layout.js'
+import { PluginGlyph } from './plugin-icons.jsx'
+import ContextMenu from './ContextMenu.jsx'
 import {
   FRAME_SANDBOX,
   PAGE_RUNTIMES,
@@ -78,6 +84,24 @@ function themeTokens() {
 
 const BACKGROUND = { kind: 'background', view: null }
 
+const isView = (frame) => frame?.place.kind === 'view'
+
+// The view itself, not the new version drawing unseen behind it.
+const onScreen = (frame) =>
+  isView(frame) && document.visibilityState === 'visible' && frame.el.isConnected && getComputedStyle(frame.el).visibility !== 'hidden' && frame.el.getClientRects().length > 0
+
+// Where a sheet opens with a pointer: at the press in the view, or at the
+// plugin's button in the composer.
+function sheetPlace(frame, at, button) {
+  if (!isView(frame)) {
+    const box = button?.isConnected ? button.getBoundingClientRect() : null
+    return box?.width ? { anchor: button } : { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+  }
+  const box = frame.el.getBoundingClientRect()
+  const within = (value, size) => (Number.isFinite(value) ? Math.min(size, Math.max(0, value)) : size / 2)
+  return { x: box.left + within(at?.x, box.width), y: box.top + within(at?.y, box.height) }
+}
+
 // How long a new version's page has to draw before it takes over regardless,
 // and how often a user still in the old one is looked for again.
 const SETTLE_MS = 10_000
@@ -86,6 +110,7 @@ const IN_USE_MS = 1000
 export function PluginProvider({ children }) {
   const { api, plugins, connectionsFor } = useConsole()
   const keyboard = useKeyboard()
+  const phone = usePhoneLayout()
   // A phone nests a second host for another Machine; the outer one draws the cards.
   const outer = useContext(PluginContext)
   const [inputStates, setInputStates] = useState({})
@@ -111,6 +136,16 @@ export function PluginProvider({ children }) {
   const clicksRef = useRef([])
   const navRef = useRef({ openView: null, openSettings: null, openModels: null })
   const heldRef = useRef(new Map())
+  // The one sheet a plugin has open, and the button each plugin was last clicked at.
+  const [sheet, setSheet] = useState(null)
+  const sheetRef = useRef(null)
+  const buttonRef = useRef(new Map())
+  const answerSheet = useCallback((asked, id) => {
+    asked.answer(id)
+    if (sheetRef.current !== asked) return
+    sheetRef.current = null
+    setSheet(null)
+  }, [])
 
   // Every frame boots from the same small page (the policy and the bridge);
   // the bridge then asks for the plugin's own.
@@ -219,6 +254,14 @@ export function PluginProvider({ children }) {
     else post(frame, { kind: 'event', type, detail })
   }
 
+  // A layout goes out at once, booted or not: the page takes it as it builds.
+  const tellLayout = (frame) => {
+    const layout = measureLayout(isView(frame) ? frame.el : null, live.current.phone)
+    if (sameLayout(layout, frame.layout)) return
+    frame.layout = layout
+    post(frame, { kind: 'event', type: 'layout', detail: layout })
+  }
+
   // Clicks wait for their button's hidden frame: it comes up on the first
   // click and hears every click for that entry page from then on.
   const deliverClicks = () => {
@@ -254,16 +297,22 @@ export function PluginProvider({ children }) {
     frameCacheRef.current.set(win, frame)
     framesRef.current.set(win, frame)
     if (place.kind === 'background') deliverClicks()
+    const sizes = place.kind === 'view' && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => tellLayout(frame)) : null
+    sizes?.observe(iframe)
     return () => {
+      sizes?.disconnect()
+      if (frame.dragging) passDrag(iframe, { phase: 'cancel' })
+      frame.dragging = false
+      if (sheetRef.current?.frame === frame) answerSheet(sheetRef.current, null)
       if (framesRef.current.get(win) === frame) framesRef.current.delete(win)
     }
-    // deliverClicks reads refs only.
+    // deliverClicks and tellLayout read refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // The newest console state, for answers that arrive after a render.
   const live = useRef({})
-  live.current = { api, records, toast, connectionsFor, bindings: keyboard?.bindings ?? {} }
+  live.current = { api, records, toast, connectionsFor, phone, bindings: keyboard?.bindings ?? {} }
 
   const callsRef = useRef(null)
   if (!callsRef.current) {
@@ -285,6 +334,16 @@ export function PluginProvider({ children }) {
       },
       setInputState: (key, state) => setInputStates((current) => ({ ...current, [key]: state })),
       attach: (item, key) => addAttachment(item, key),
+      haptic,
+      shown: onScreen,
+      focused: (frame) => onScreen(frame) && document.activeElement === frame.el,
+      openSheet: ({ title, items, record, frame, at }) =>
+        new Promise((answer) => {
+          if (sheetRef.current) answerSheet(sheetRef.current, null)
+          const asked = { frame, items, answer, place: sheetPlace(frame, at, buttonRef.current.get(record.plugin.id)), title: title ? `${title} (${record.name} plugin)` : `${record.name} plugin` }
+          sheetRef.current = asked
+          setSheet(asked)
+        }),
       grants: grantsRef.current,
     })
   }
@@ -296,6 +355,7 @@ export function PluginProvider({ children }) {
       frame.place.kind === 'view'
         ? record.ui.views.find((v) => v.id === frame.place.view)?.entry
         : frame.place.entry ?? record.ui.inputs[0]?.entry ?? record.ui.entry
+    frame.layout = measureLayout(isView(frame) ? frame.el : null, live.current.phone)
     post(frame, {
       kind: 'boot',
       plugin: {
@@ -310,6 +370,7 @@ export function PluginProvider({ children }) {
       theme: themeTokens(),
       colorScheme: document.documentElement.dataset.theme,
       reduceMotion: reduceMotionNow(),
+      layout: frame.layout,
     })
   }
 
@@ -326,6 +387,7 @@ export function PluginProvider({ children }) {
       // reloaded its frame): it boots, and events wait for it again. A
       // second hello from the same page meets a bridge that boots once.
       frame.booted = false
+      delete frame.el.dataset.cover
       boot(frame)
       return
     }
@@ -334,6 +396,20 @@ export function PluginProvider({ children }) {
       frame.onSettled?.()
       const queued = frame.queue.splice(0)
       for (const item of queued) post(frame, { kind: 'event', type: item.type, detail: item.detail })
+      return
+    }
+    if (message.kind === 'cover') {
+      // The page asked for the whole screen (viewport-fit=cover): it runs
+      // under the system bars and is told how much they cover.
+      if (!isView(frame)) return
+      frame.el.dataset.cover = ''
+      tellLayout(frame)
+      return
+    }
+    if (message.kind === 'drag') {
+      if (!live.current.phone || !onScreen(frame)) return
+      frame.dragging = message.phase === 'start' || message.phase === 'move'
+      passDrag(frame.el, message)
       return
     }
     if (message.kind === 'log') {
@@ -382,7 +458,7 @@ export function PluginProvider({ children }) {
       return
     }
     // A call: answered only as the record allows, and with its own result.
-    const reply = await answerCall(record, message, callsRef.current)
+    const reply = await answerCall(record, message, callsRef.current, frame)
     const { transfer, ...payload } = reply
     post(frame, { kind: 'reply', id: message.id, ...payload }, transfer)
   }
@@ -392,6 +468,23 @@ export function PluginProvider({ children }) {
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [])
+
+  // The bars and the keyboard are written on the page's root, by the phone
+  // shell or the web console; a frame hears when what covers it changed.
+  useEffect(() => {
+    const tell = () => { for (const frame of framesRef.current.values()) tellLayout(frame) }
+    tell()
+    if (!phone) return undefined
+    const observer = new MutationObserver(tell)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    window.addEventListener('resize', tell)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', tell)
+    }
+    // tellLayout reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone])
 
   // The app's reduce-motion switch reaches every frame as it changes.
   useEffect(() => {
@@ -436,6 +529,8 @@ export function PluginProvider({ children }) {
     grantClick(grantsRef.current, pluginId, handle, inputId)
     const entry = inputPage(live.current.records.get(pluginId)?.ui, inputId)
     const bgKey = backgroundKey(pluginId, entry)
+    const pressed = document.activeElement?.closest?.('.plg-input')
+    if (pressed) buttonRef.current.set(pluginId, pressed)
     clicksRef.current.push({ pluginId, entry, detail: { input: inputId, composer: handle } })
     setAwake((current) => (current.has(bgKey) ? current : new Set([...current, bgKey])))
     deliverClicks()
@@ -536,6 +631,28 @@ export function PluginProvider({ children }) {
           />
         ))}
       </div>
+      {sheet && (
+        <ContextMenu
+          {...sheet.place}
+          anchorSide="above"
+          label={sheet.title}
+          items={[
+            { header: sheet.title },
+            ...sheet.items.map(({ id, icon, checked, ...item }) => ({
+              ...item,
+              icon: icon ? <PluginGlyph name={icon} size={16} /> : undefined,
+              checked: checked ?? undefined,
+              onSelect: () => answerSheet(sheet, id),
+            })),
+          ]}
+          // A choice closes the menu first and names itself after, in the
+          // same breath; only a menu closed without one answers null.
+          onClose={() => {
+            setSheet(null)
+            queueMicrotask(() => answerSheet(sheet, null))
+          }}
+        />
+      )}
       {!outer && <BuiltInBackgrounds />}
       {!outer && <Toasts />}
     </PluginContext.Provider>

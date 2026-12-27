@@ -139,11 +139,31 @@ The console builds your page from your folder:
 The page wears the app's look: its colors, type and spacing are CSS
 variables of the app's own names (`--bg-app`, `--bg-side`, `--bg-hover`,
 `--bg-active`, `--line`, `--text-1`, `--text-2`, `--text-3`, `--accent`,
-`--green`, `--dot-idle`, `--radius`, `--font-sans`), set on the page's
-root, and the body already uses them. When the user turns on Reduce
+`--green`, `--dot-idle`, `--radius`, `--font-sans`, and `--text-size` for
+ordinary text), set on the page's root, and the body already uses them. When the user turns on Reduce
 motion, the page's `<html>` carries `data-reduce-motion`: turn your
 animations off under it and under
 `@media (prefers-reduced-motion: reduce)`.
+
+### On a phone
+
+A page needs no change to work on a phone. RMA keeps it clear of the system
+bars and the keyboard, sets its text at 16px, keeps the field being typed in
+in sight, and opens the app's drawer on a sideways swipe the page has no use
+for. To go further:
+
+- **Fit fingers.** `<html>` carries `data-phone` on a phone. Give buttons and
+  fields 44px of height under it, and don't rely on hover.
+- **Use the whole screen.** Add
+  `<meta name="viewport" content="width=device-width, viewport-fit=cover">`.
+  The page then runs under the system bars and the keyboard and makes its own
+  room with `--safe-top`, `--safe-right`, `--safe-bottom`, `--safe-left` and
+  `--keyboard-height`, which are 0px everywhere else:
+  `padding-bottom: max(var(--safe-bottom), var(--keyboard-height))`.
+- **Keep your own sideways swipes.** Something that scrolls sideways keeps
+  them until it reaches its end. For a gesture you handle yourself, set
+  `touch-action: pan-y` or `none` on the element, call `preventDefault` on its
+  touches, or mark it `data-swipe-ignore`.
 
 ### Keys
 
@@ -174,6 +194,18 @@ name not on this page is refused before anything is asked.
 | `openremote.plugin` | `{ id, name, version, powers }`, the powers from the install record. |
 | `openremote.place` | `'background'` (the hidden page behind composer buttons) or `'view'` |
 | `openremote.view` | The view's `id`, in a view |
+
+### The phone, and choices anywhere
+
+| Call | Does |
+|---|---|
+| `layout` | `{ phone, safeArea: { top, right, bottom, left }, keyboard, textSize }`, in CSS pixels: what the CSS variables say, for a script. |
+| `onLayout(handler)` | `handler(layout)` on each change. Answers a function that stops listening. |
+| `haptic(kind)` | A small tap in the hand: `'tick'` (a value changed), `'confirm'` (something was sent), `'success'` or `'warning'`. Felt in the phone app while the user is with your plugin; nothing happens anywhere else. |
+| `sheet({ title, items })` | Offers a list of choices, as a sheet on a phone and a menu elsewhere, under your plugin's name. Each item is `{ id, label, hint, icon, checked, danger, disabled }`; only `id` and `label` are needed, and 40 items is the most. Answers the chosen `id`, or `null` when it was closed. Refused unless the user is in your view or just clicked your composer button. |
+
+An RMA from before these four has none of them, so test before you call:
+`openremote.haptic?.('confirm')`.
 
 ### The composer (a plugin with composer buttons)
 
@@ -341,6 +373,10 @@ For people working on OpenRemote itself:
   checked against the install record
   (`refusal` in `src/plugin-runtime.js`) and answered by
   `src/plugin-calls.js`, which also keeps the composer grants.
+- On a phone the console measures what covers each frame
+  (`src/plugin-layout.js`) and sends it as a `layout` event. A frame keeps
+  every touch on it, so the bridge reports a sideways drag its page does not
+  use, and `src/phone/passed-drag.js` hands it to the drawer.
 - The console reads a plugin's files through the daemon with its own
   token (`GET /plugins/{id}/files/{*path}`). Settings are `GET` and
   `POST /plugins/{id}/settings`, the network `POST /plugins/{id}/fetch`,

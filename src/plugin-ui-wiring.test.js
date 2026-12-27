@@ -100,7 +100,7 @@ test('a message is answered only after the gate names its frame', () => {
     /onMessageRef\.current = async \(event\) => \{\s*\n\s*const frame = frameOf\(event, framesRef\.current\)\s*\n\s*if \(!frame\) return/,
   )
   // A call is answered only through the record's own check.
-  assert.match(host, /const reply = await answerCall\(record, message, callsRef\.current\)/)
+  assert.match(host, /const reply = await answerCall\(record, message, callsRef\.current, frame\)/)
   // A key from a frame reaches the app only through the key rule, with the
   // frame's own element as the focus test.
   assert.match(host, /if \(!keyPassesUp\(action, \{ view: frame\.place\.kind === 'view', focused: focusedHere \}\)\) return/)

@@ -97,6 +97,12 @@
   background: var(--bg-app);
 }
 
+/* On a phone, a page that asks for the whole screen (viewport-fit=cover) runs
+   under the system bars and the keyboard, and makes its own room for them. */
+.app-frame.is-mobile .main:has(.plg-view-frame[data-cover]:not(.plg-view-frame--next)) {
+  padding: 0;
+}
+
 /* A new version of the plugin's page, drawing behind the one on screen. */
 .plg-view-frame--next {
   position: absolute;
