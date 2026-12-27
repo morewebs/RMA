@@ -56,7 +56,7 @@ import { useMobileDrawer } from './use-mobile-drawer.js'
 import SplitArea from './SplitArea.jsx'
 import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
-import { cursorTo } from './composer-cursor.js'
+import { cursorTo, viewOpened } from './composer-cursor.js'
 import { openChatMenu } from './chat-menu-host.js'
 import { aroundMenu } from './chat-menu.js'
 import { textFieldOf, textMenuItems } from './text-menu.js'
@@ -569,6 +569,9 @@ function Shell() {
       }
     }
   }, [view, onboarded, sessionsAnswered, bootSeed])
+
+  const openingChat = isChatView(view) ? view : parseBotsView(view)?.chat ?? null
+  useEffect(() => viewOpened(openingChat, openingChat), [openingChat, view])
 
   const navigate = (target, { replace = false } = {}) => {
     const id = botRoute(target, sessionIndex) ?? target

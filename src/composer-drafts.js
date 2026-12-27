@@ -43,8 +43,19 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
     } catch { /* Quota or privacy settings must not stop typing. */ }
     for (const listener of listeners) listener()
   }
+  // Every box with something in it, this page's or one before a reload.
+  const keys = () => {
+    const found = new Set([...values].filter(([, text]) => text).map(([key]) => key))
+    try {
+      for (let i = 0; prefix && i < storage.length; i++) {
+        const key = storage.key(i)
+        if (key?.startsWith(prefix) && !values.has(key.slice(prefix.length))) found.add(key.slice(prefix.length))
+      }
+    } catch { /* Memory still works. */ }
+    return [...found]
+  }
   return {
-    read, write, setAccount,
+    read, write, keys, setAccount,
     // Words typed while a message was making its chat go on in that chat.
     move: (from, to) => {
       const rest = read(from)

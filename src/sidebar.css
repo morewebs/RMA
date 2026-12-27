@@ -609,7 +609,7 @@
   background: var(--attention);
 }
 
-.sb-mark[data-mark='failed'] > i {
+.sb-mark:is([data-mark='failed'], [data-mark='unsent']) > i {
   width: 8px;
   height: 8px;
   background: var(--red);

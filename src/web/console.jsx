@@ -811,7 +811,7 @@ export function WebConsoleProvider({
         botId = null,
         participantBotIds = null,
         worktree = false,
-        requestId = null,
+        requestId = null, firstRequestId = null,
       } = {},
     ) => {
       const machine = deviceScope ?? deviceId ?? machineRef.current
@@ -856,7 +856,7 @@ export function WebConsoleProvider({
             ]),
           }
         })
-      })
+      }, firstRequestId)
       void delivery.then(() => catchUpChat(session.id), () => {})
       if (returnDelivery) return { id: session.id, delivery }
       delivery.catch(() => {})

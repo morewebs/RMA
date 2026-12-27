@@ -484,3 +484,10 @@ test('the sidebar draws the hint, and the quiet unread step, on both Show more l
   assert.match(css, /\.sb-more\[data-unread='true'\]/)
   assert.match(css, /\.sb-more-hint \{/)
 })
+
+test('a chat that holds a message that was not sent wears a mark, under a question and a failure', () => {
+  assert.equal(chatMark([{ status: 'idle' }], true, true), 'unsent')
+  assert.equal(chatMark([{ status: 'running' }], false, true), 'unsent')
+  assert.equal(chatMark([{ status: 'failed' }], false, true), 'failed')
+  assert.equal(markLabel('unsent'), 'Message not sent')
+})

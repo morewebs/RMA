@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { boxOf, cursorAfterPick, cursorStays, heldKeys, isAdrift } from './composer-cursor.js'
+import { boxOf, cursorAfterPick, createSwitch, cursorStays, isAdrift, startsText } from './composer-cursor.js'
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 const body = { isConnected: true, closest: () => null }
@@ -34,22 +34,75 @@ test('a cursor is adrift only when what held it is gone', () => {
   assert.equal(isAdrift(node(), body), false)
 })
 
-test('keys typed while the next chat loads are kept for its message box, once', () => {
-  let time = 0
-  const keys = heldKeys(() => time)
-  assert.equal(keys.press({ key: 'a' }), false, 'nothing is being switched')
-  keys.begin()
-  for (const key of ['س', 'l', 'x', 'Backspace', ' ']) assert.equal(keys.press({ key }), true, key)
-  assert.equal(keys.press({ key: 'k', ctrlKey: true }), false, 'a shortcut is not text')
-  assert.equal(keys.press({ key: '@', ctrlKey: true, altKey: true, altGraph: true }), true)
-  assert.equal(keys.press({ key: 'Enter' }), false, 'and nothing is sent')
-  keys.begin()
-  assert.equal(keys.give(), 'سl @')
-  assert.equal(keys.give(), '')
-  keys.begin()
-  keys.press({ key: 'a' })
-  time = 10_000
-  assert.equal(keys.give(), '', 'too late to be about that chat')
+// The page's own field and drafts, as plain values.
+const between = () => {
+  const at = { time: 0, field: { value: '' }, drafts: {} }
+  const write = (key, text) => { at.drafts[key] = (at.drafts[key] ?? '') + text }
+  return Object.assign(at, { go: createSwitch({ field: at.field, write, now: () => at.time }) })
+}
+
+test('what is typed while the next chat loads goes to its message box, once', () => {
+  const { go, field, drafts } = between()
+  assert.equal(go.isOpen(), false, 'nothing is being switched')
+  go.begin('chat')
+  field.value = 'سl @'
+  go.begin()
+  assert.equal(go.to(), 'chat', 'a box that leaves does not forget which chat opens')
+  assert.equal(go.take(), 'سl @')
+  assert.equal(go.take(), '')
+  assert.equal(go.isOpen(), false)
+  assert.deepEqual(drafts, {})
+})
+
+test('a click, a slow chat or another chat never loses typed text: it is in the draft', () => {
+  const at = between()
+  at.go.begin('chat')
+  at.field.value = 'one '
+  at.go.settle()
+  assert.deepEqual(at.drafts, { chat: 'one ' }, 'a click')
+  at.time = 9000
+  assert.equal(at.go.isOpen(), true, 'a chat may take longer than a moment')
+  at.field.value = 'two '
+  at.go.typed()
+  at.time = 38_000
+  assert.equal(at.go.isOpen(), true, 'and typing goes on')
+  at.time = 90_000
+  assert.equal(at.go.isOpen(), false)
+  at.go.end()
+  assert.equal(at.drafts.chat, 'one two ')
+  at.go.begin('chat')
+  at.field.value = 'three'
+  at.go.begin('other')
+  assert.deepEqual(at.drafts, { chat: 'one two three' }, 'words stay with their chat')
+  assert.equal(at.go.take(), '')
+})
+
+test('keys pressed long after a switch that led to no chat are not kept for the next one', () => {
+  const at = between()
+  at.go.begin()
+  at.field.value = 'a'
+  at.time = 10_000
+  at.go.begin('chat')
+  assert.equal(at.go.take(), '')
+})
+
+test('text starts with a letter, a paste or an input method, not with a shortcut', () => {
+  for (const key of ['a', 'س', ' ', '@', 'Process', 'Dead']) assert.equal(startsText({ key }), true, key)
+  assert.equal(startsText({ key: 'v', ctrlKey: true }), true)
+  assert.equal(startsText({ key: '@', ctrlKey: true, altKey: true, altGraph: true }), true)
+  assert.equal(startsText({ key: 'k', ctrlKey: true }), false)
+  for (const key of ['Enter', 'Escape', 'ArrowDown', 'Tab', 'Backspace']) assert.equal(startsText({ key }), false, key)
+})
+
+test('a phone keeps the keyboard for a person who is typing, and never opens it for one who is not', () => {
+  const page = read('./composer-cursor.js')
+  assert.match(page, /if \(document\.activeElement\?\.matches\('\.cv-box textarea'\)\) goBetween\(\)/)
+  assert.match(page, /font-size:16px/)
+  assert.match(read('./useComposerCursor.js'), /now\.current\.phone && !isHolding\(\)/)
+  // Before the box goes, and before its words move.
+  assert.match(read('./NewChat.jsx'), /holdTyping\(box, \{ lines: phone \}\)[\s\S]{0,200}moveComposer\(composerKey, box,[\s\S]{0,120}onOpen\(id\)/)
+  assert.match(read('./BotStart.jsx'), /holdTyping\(created\.id, \{ lines: phone \}\)\s+moveComposer/)
+  for (const shell of ['./App.jsx', './web/WebShell.jsx']) assert.match(read(shell), /viewOpened\(openingChat, /, shell)
 })
 
 test('every message box of a chat follows the one rule', () => {
@@ -57,8 +110,8 @@ test('every message box of a chat follows the one rule', () => {
   assert.doesNotMatch(read('./BotConversation.jsx'), /textarea'\)\?\.focus/)
   for (const shell of ['./App.jsx', './web/WebShell.jsx']) assert.match(read(shell), /cursorTo\(id\)/, shell)
   const hook = read('./useComposerCursor.js')
-  assert.match(hook, /const off = !focused \|\| phone \|\| held/, 'no keyboard opens by itself on a phone')
-  assert.match(hook, /useLayoutEffect\(\(\) => \{\s*if \(offNow\.current/, 'the cursor is there before the next key')
+  assert.match(hook, /const off = !focused \|\| held/)
+  assert.match(hook, /useLayoutEffect\(\(\) => \{\s*if \(isOff\(\)/, 'the cursor is there before the next key')
 })
 
 // A picker's button, in the view that `closest` finds first.

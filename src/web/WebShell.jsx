@@ -27,7 +27,7 @@ import { voiceWindow } from '../models/voice.js'
 import CloudNotices from '../CloudNotices.jsx'
 import SplitArea from '../SplitArea.jsx'
 import ContextMenu from '../ContextMenu.jsx'
-import { cursorTo } from '../composer-cursor.js'
+import { cursorTo, viewOpened } from '../composer-cursor.js'
 import { openChatMenu } from '../chat-menu-host.js'
 import { aroundMenu } from '../chat-menu.js'
 import { textFieldOf, textMenuItems } from '../text-menu.js'
@@ -287,8 +287,8 @@ function Shell({
   const [botSidebar, setBotSidebar] = useState(null)
 
   // The address names what is open in Bots (`#bots/<bot>/<chat>`), so a reload
-  // and a link come back to it. Any other hash is kept until the list can say
-  // whether it is a chat.
+  // and a link come back to it, and a chat (`#<chat>`). A hash is kept until
+  // the list can say whether it is one.
   const [linked, setLinked] = useState(() => (paired ? '' : location.hash.slice(1)))
   const startView = initialView === 'teams' ? 'teams' : isBotsView(linked) ? linked : 'new'
   const [{ history, hIndex: index }, setNav] = useState({ history: [startView], hIndex: 0 })
@@ -477,9 +477,16 @@ function Shell({
     [paired, phone, sidebarOpen, closeDrawer, view, sessionIndex],
   )
   useEffect(() => {
-    if (isBotsView(view)) replaceViewHash(`#${view}`)
-    else if (isBotsView(location.hash.slice(1))) replaceViewHash(location.pathname + location.search)
-  }, [view])
+    // Not before the address the page was opened with is answered.
+    if (paired || linked) return
+    if (isBotsView(view) || isChatView(view)) replaceViewHash(`#${view}`)
+    else if (isBotsView(location.hash.slice(1)) || isChatView(location.hash.slice(1))) replaceViewHash(location.pathname + location.search)
+  }, [view, linked, paired])
+  const openingChat = isChatView(view) ? view : parseBotsView(view)?.chat ?? null
+  useEffect(
+    () => viewOpened(openingChat, openingChat && scopedComposerKey(openingChat, isBotsView(view) ? null : composerScope)),
+    [openingChat, view, composerScope],
+  )
 
   // Bots, at one bot or one of its chats, in the primary pane.
   const openBots = useCallback((target, message = null) => {

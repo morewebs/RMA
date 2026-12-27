@@ -147,3 +147,13 @@ test('a busy list does not read every log it lists on every poll', () => {
   assert.doesNotMatch(provider, /staleSummaryRows\(rows, \{[^}]*limit: 12/, 'the stale reads keep their own small cap')
   assert.match(provider, /foldIntoRow\(\{ id, executor: chat\.executor/)
 })
+
+test('the address names the open chat, so a reload comes back to it', () => {
+  const shell = read('WebShell.jsx')
+  // Not before the address the page was opened with is answered, and never on a
+  // paired phone, whose address carries its invite.
+  assert.match(shell, /if \(paired \|\| linked\) return\s+if \(isBotsView\(view\) \|\| isChatView\(view\)\) replaceViewHash\(`#\$\{view\}`\)/)
+  assert.match(shell, /isChatView\(location\.hash\.slice\(1\)\)\) replaceViewHash\(location\.pathname \+ location\.search\)/)
+  // It is replaced, not pushed: Back and Forward stay as they were.
+  assert.doesNotMatch(shell, /history\.pushState|location\.hash = /)
+})

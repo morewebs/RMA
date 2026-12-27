@@ -381,7 +381,7 @@ export function runTitleParts(title) {
   return at > 0 ? { head: title.slice(0, at), end: title.slice(at) } : null
 }
 
-const MARK_WORDS = { waiting: 'Needs you', failed: 'Failed', running: 'Working', unread: 'Unread' }
+const MARK_WORDS = { waiting: 'Needs you', failed: 'Failed', unsent: 'Message not sent', running: 'Working', unread: 'Unread' }
 
 /** A mark in words, for the people who do not see it. */
 export function markLabel(mark) {
@@ -390,15 +390,17 @@ export function markLabel(mark) {
 
 /**
  * The one mark a row's status slot wears, the most pressing first: it needs the
- * user, it failed, it is running, it has something unread. `team` is the row
+ * user, it failed, it holds a message that was not sent, it is running, it has
+ * something unread. `team` is the row
  * with the workers it leads: a lead speaks for all of them. A copy whose device
  * is away has no status to trust.
  */
-export function chatMark(team, unread = false) {
+export function chatMark(team, unread = false, unsent = false) {
   const here = (team ?? []).filter((row) => row && !row.offline)
   if (here.some(isAttentionRow)) return 'waiting'
   const { failed, running } = heldStates(here)
   if (failed > 0) return 'failed'
+  if (unsent) return 'unsent'
   // A turn whose question has just been answered is still a turn.
   if (running > 0 || here.some((row) => canonical(row.status) === 'waiting')) return 'running'
   return unread ? 'unread' : null

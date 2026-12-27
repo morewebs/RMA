@@ -2,7 +2,7 @@ import SearchResetButton from './SearchResetButton.jsx'
 import MotionFold from './MotionFold.jsx'
 import { followSelection, rowPositions, settleRows } from './surface-motion.js'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -64,6 +64,7 @@ import { dropMoves } from './move-chat.js'
 import './move.css'
 import './native-chats.css'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
+import { outbox } from './outbox.js'
 import { listHasUnread, loadSeen, markSeen, recordSeen, seedSeen, storeSeen, unreadIds } from './unread.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
@@ -498,6 +499,7 @@ export default function Sidebar({
   // The ids that should carry the quiet mark. Ordering never consults it, so
   // nothing jumps under the pointer when a mark appears or clears.
   const unread = useMemo(() => unreadIds(seen, rows), [seen, rows])
+  const unsent = useSyncExternalStore(outbox.subscribe, outbox.chatsUnsent)
   // The filter narrows Pinned, Projects and Chats. A search looks past it, and
   // Needs you never reads it. Which rows stay is holdFiltered's rule.
   const filter = useMemo(() => filterIn(chatFilter, mode), [chatFilter, mode])
@@ -1486,7 +1488,7 @@ export default function Sidebar({
     const here = !row.device || (web && row.executor === machineId)
     const project = byApp || (group === PINNED && here) ? folders.get(projectWorkspace(row)) : null
     const place = here && row.workspace ? placeWords(placeOf(row.workspace)) : null
-    return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title].filter(Boolean).join('\n')
+    return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title, unsent.has(row.id) && markLabel('unsent')].filter(Boolean).join('\n')
   }
 
   // One chat in Needs you: the same chat as its row in the list, with what it
@@ -1649,7 +1651,7 @@ export default function Sidebar({
         {!phone && machineMark && row.device && (
           <span className="chat-machine pv" role="img" aria-label={`On ${row.device}`}>{machineMark.get(row.executor)}</span>
         )}
-        <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id))} />
+        <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id), unsent.has(row.id))} />
       </button>
       {/* A lead folds its workers away; its status keeps saying what is
           under it. */}

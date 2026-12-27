@@ -343,6 +343,80 @@ test('every way to send a message keeps its id when nobody answers', async () =>
     assert.equal(bodies[1].request_id, bodies[0].request_id, name)
   }
   let failure = null
-  await assert.rejects(firstMessageDelivery(api, 's', 'hi', [], [], (err) => { failure = err }))
-  assert.ok(failure.requestId)
+  await assert.rejects(firstMessageDelivery(api, 's', 'hi', [], [], (err) => { failure = err }, 'first-1'))
+  assert.equal(failure.requestId, 'first-1')
+  assert.equal(bodies.at(-1).request_id, 'first-1')
+})
+
+test('a reload during a first message keeps its id, so trying again cannot make a second one', async () => {
+  const { storage, drafts, out } = desk()
+  drafts.write('new', 'Buy milk')
+  const { id } = out.take('new')
+  const making = out.asking(id, 'create', ['setup'])
+  assert.ok(making.first && making.first !== making.requestId)
+  // Before the chat is there, the same press asks for the same two things.
+  const early = desk(storage).out
+  void early.retry('new', id, () => new Promise(() => {}))
+  await later()
+  assert.deepEqual(early.asking(id, 'create', ['setup']), making)
+  // Once it is, only the message is left to bring, under the id it had.
+  out.move('new', 'chat', { place: { after: null } })
+  assert.deepEqual(out.asking(id, 'prompt'), { way: 'prompt', what: null, requestId: making.first })
+  const after = desk(storage).out
+  assert.equal(after.list('chat')[0].state, 'failed')
+  void after.retry('chat', id, () => new Promise(() => {}))
+  await later()
+  const again = after.asking(id, 'queue')
+  assert.equal(again.requestId, making.first)
+  assert.equal(again.way, 'prompt', 'the daemon answers an id only for the kind of request it knows it from')
+})
+
+test('both consoles send the first message under the id its chat was asked for with', () => {
+  for (const file of ['./state/console.jsx', './web/console.jsx']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /firstMessageDelivery\([\s\S]{0,900}?\}, firstRequestId\)/, file)
+  }
+  for (const file of ['./NewChat.jsx', './BotStart.jsx']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /firstRequestId: first/, file)
+  }
+})
+
+test('a chat that holds a message that was not sent is known, also after a reload', async () => {
+  const { storage, drafts, out } = desk()
+  assert.equal(out.chatsUnsent().size, 0)
+  drafts.write('chat::left', 'Hello')
+  const { id } = out.take('chat::left')
+  const answer = gate()
+  const sent = out.send(id, () => answer.wait)
+  assert.equal(out.chatsUnsent().size, 0, 'not while it is on its way')
+  await later()
+  answer.fail(lost('r1'))
+  await sent
+  assert.equal(out.where(id), 'chat::left')
+  const marked = out.chatsUnsent()
+  assert.deepEqual([...marked], ['chat'])
+  drafts.write('other', 'typing')
+  assert.equal(out.chatsUnsent(), marked, 'typing elsewhere draws no list again')
+  assert.deepEqual([...desk(storage).out.chatsUnsent()], ['chat'])
+  out.drop('chat::left', id)
+  assert.equal(out.chatsUnsent().size, 0)
+})
+
+test('a New chat page takes over what a closed one could not send, with its ids', async () => {
+  const { drafts, out } = desk()
+  drafts.write('new::left', 'Hello')
+  const { id } = out.take('new::left')
+  const asked = out.asking(id, 'create', ['setup'])
+  await out.send(id, async () => { await later(); throw lost(asked.requestId) })
+  out.move('new::left', 'new', { all: true, same: true })
+  void out.retry('new', id, () => new Promise(() => {}))
+  await later()
+  assert.equal(out.asking(id, 'create', ['setup']).requestId, asked.requestId)
+})
+
+test('a message that failed after New chat was left is said, with the way back', () => {
+  const page = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
+  assert.match(page, /if \(key && !isHosted\([^\n]+\)\) showUnsent\(key, id\)/)
+  assert.match(page, /if \(asked && focused\) takeUnsent\(composerKey\)/)
+  const notice = readFileSync(new URL('./unsent-notice.js', import.meta.url), 'utf8')
+  assert.match(notice, /sticky: true, title: 'Message not sent'/)
 })

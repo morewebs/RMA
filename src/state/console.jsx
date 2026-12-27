@@ -934,7 +934,7 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, participantBotIds = null, worktree = false, requestId = null } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, participantBotIds = null, worktree = false, requestId = null, firstRequestId = null } = {},
     ) => {
       const session = await api.createSession({
         harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, participantBotIds, worktree, requestId,
@@ -951,7 +951,7 @@ export function ConsoleProvider({ children }) {
           seq: null,
           message: errorCopy(err),
         })
-      })
+      }, firstRequestId)
       if (returnDelivery) return { id: session.id, delivery }
       delivery.catch(() => {})
       return session.id

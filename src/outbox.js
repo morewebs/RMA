@@ -11,9 +11,11 @@
 import { newRequestId } from './api/daemon.js'
 import { addAttachment, attachments, moveAttachments, removeAttachment } from './attachments.js'
 import { composerDrafts } from './composer-drafts.js'
+import { composerChatId } from './composer-scope.js'
 import { canTryAgain, sendProblem } from './send-problem.js'
 
-export const heldSlot = (key) => `${key}#held`
+const HELD = '#held'
+export const heldSlot = (key) => `${key}${HELD}`
 
 const NONE = Object.freeze([])
 /// How long a sent message stands in for the one the chat has yet to show.
@@ -94,6 +96,17 @@ export function createOutbox({ drafts, box = { list: attachments, add: addAttach
     const next = parse(raw).filter((row) => row.state !== 'sent' || held.has(row.id)).map(read)
     shown.set(key, { raw, rows: next })
     return next
+  }
+
+  let unsent = new Set()
+  /// The chats that hold a message that was not sent. The same set until one changes.
+  const chatsUnsent = () => {
+    const next = new Set(drafts.keys().filter((slot) => slot.endsWith(HELD))
+      .map((slot) => slot.slice(0, -HELD.length))
+      .filter((key) => list(key).some((message) => message.state === 'failed'))
+      .map(composerChatId))
+    if (next.size !== unsent.size || [...next].some((id) => !unsent.has(id))) unsent = next
+    return unsent
   }
 
   /// Take what is in the box, all of it, and leave the box empty. `text` is
@@ -205,19 +218,25 @@ export function createOutbox({ drafts, box = { list: attachments, add: addAttach
   }
 
   /// The way and the request id for asking now: those of the last ask when it
-  /// got no answer and asks the same thing.
+  /// got no answer and asks the same thing. Making a chat also names the ask
+  /// that then brings it this message (`first`), so both survive a reload.
   const asking = (id, way, what = null) => {
     const row = find(held.get(id)?.key, id)
     const same = row?.asked && JSON.stringify(row.asked.what) === JSON.stringify(what) ? row.asked : null
-    const asked = same ? { ...same, way: same.way ?? way } : { way, what, requestId: newRequestId() }
+    const asked = same ? { ...same, way: same.way ?? way } : { way, what, requestId: newRequestId(), ...(way === 'create' ? { first: newRequestId() } : {}) }
     patch(id, { asked })
     return asked
   }
 
+  // The chat is made: what is left to ask is to bring it the message, under the
+  // id that was sent with it. Another chat's ids mean nothing here.
+  const inChat = (asked) => (asked?.first ? { way: 'prompt', what: null, requestId: asked.first } : null)
+
   /// Words and pictures of one box go on in another: a chat that was made, or
   /// went on, somewhere else. Messages on their way always go along; `all`
-  /// takes the ones that failed too, when nothing will show the old box.
-  const move = (from, to, { place = null, all = false } = {}) => {
+  /// takes the ones that failed too, when nothing will show the old box, and
+  /// `same` says the new box asks for the same thing as the old one.
+  const move = (from, to, { place = null, all = false, same = false } = {}) => {
     if (from === to) return
     const going = rows(from).filter((row) => all || (held.has(row.id) && row.state === 'sending'))
     for (const row of going) {
@@ -225,7 +244,7 @@ export function createOutbox({ drafts, box = { list: attachments, add: addAttach
       if (at) at.key = to
     }
     if (going.length) {
-      save(to, [...rows(to), ...going.map((row) => ({ ...row, place, asked: null }))])
+      save(to, [...rows(to), ...going.map((row) => ({ ...row, place, asked: same ? row.asked : inChat(row.asked) }))])
       save(from, rows(from).filter((row) => !going.some((each) => each.id === row.id)))
     }
     const line = lines.get(from)
@@ -236,7 +255,10 @@ export function createOutbox({ drafts, box = { list: attachments, add: addAttach
     }
   }
 
-  return { list, take, send, retry, asking, edit, drop, move, note: patch, subscribe: drafts.subscribe }
+  /// The box a message is in now, or null.
+  const where = (id) => held.get(id)?.key ?? null
+
+  return { list, chatsUnsent, where, take, send, retry, asking, edit, drop, move, note: patch, subscribe: drafts.subscribe }
 }
 
 export const outbox = createOutbox({ drafts: composerDrafts })

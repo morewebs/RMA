@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, CaretDown, DotsThree, DotsThreeVertical, GitBranch, PencilSimple, Plus, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
 import ChatSendActions from './ChatSendActions.jsx'
@@ -72,11 +72,12 @@ import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
 import { hasUnsent, moveComposer, outbox } from './outbox.js'
 import { sendProblem } from './send-problem.js'
+import { showUnsent, takeUnsent, unsentAsked } from './unsent-notice.js'
 import { boardDrafts } from './board-draft.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
-import { scopedComposerKey } from './composer-scope.js'
+import { composerChatId, scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
-import { beginSwitch } from './composer-cursor.js'
+import { holdTyping, hostCursor, isHosted } from './composer-cursor.js'
 import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
@@ -296,6 +297,10 @@ function NewChatPage({
     here.current = true
     return () => { here.current = false }
   }, [])
+  useEffect(() => hostCursor(composerKey, () => {}), [composerKey])
+  // Asked for from its notice. A pane that has closed left it to this one.
+  const asked = useSyncExternalStore(unsentAsked.subscribe, unsentAsked.read)
+  useEffect(() => { if (asked && focused) takeUnsent(composerKey) }, [asked, focused, composerKey])
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef(null)
   const greetingRef = useRef(null)
@@ -1908,13 +1913,14 @@ function NewChatPage({
       ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
       ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
     }
-    const { requestId } = outbox.asking(heldId, 'create', [setup, place])
+    const { requestId, first } = outbox.asking(heldId, 'create', [setup, place])
     const created = await createChat(payload.text, ...setup, {
       ...place,
       mentionedChats: pointed,
       attachments: payload.attachments,
       returnDelivery: true,
       requestId,
+      firstRequestId: first,
     })
     const id = typeof created === 'string' ? created : created.id
     if (used) rememberLast(used)
@@ -1929,7 +1935,7 @@ function NewChatPage({
     outbox.note(heldId, { text: message, said: payload.text, going: 'prompt' })
     if (here.current) {
       rememberComposer(boxRef.current, id)
-      if (!phone) beginSwitch()
+      holdTyping(box, { lines: phone })
       // The message goes with its chat, and so does what was added meanwhile.
       moveComposer(composerKey, box, { place: { after: null } })
       draftChoices.sent(composerKey)
@@ -1950,10 +1956,13 @@ function NewChatPage({
     return dispatch.current(message, order)
   }
 
-  const goOut = async (sent) => {
+  const goOut = async (sent, id) => {
     setError(null)
-    const { why } = await sent
+    const { went, why } = await sent
     if (why) setError(why)
+    const key = went ? null : outbox.where(id)
+    // Its strip says it, where its box is on the page.
+    if (key && !isHosted(key === composerKey ? key : composerChatId(key))) showUnsent(key, id)
   }
   const start = async () => {
     if (!canSend) return
@@ -1967,7 +1976,7 @@ function NewChatPage({
     }
     advanceComposerDraft(composerKey)
     const { id } = outbox.take(composerKey)
-    await goOut(outbox.send(id, work))
+    await goOut(outbox.send(id, work), id)
   }
   const editHeld = ({ id }) => {
     advanceComposerDraft(composerKey)
@@ -2388,7 +2397,7 @@ function NewChatPage({
       <BoxNotice open={Boolean(addProjectError)} kind="problem">{addProjectError}</BoxNotice>
       <ProblemNotice text={error ?? bound} />
       <HeldMessages messages={held} sendingWords="Starting the chat…" canRetry={canStart} canEdit={!text.trim() && !attached.length}
-        onRetry={({ id }) => goOut(outbox.retry(composerKey, id, work))} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
+        onRetry={({ id }) => goOut(outbox.retry(composerKey, id, work), id)} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
     </>
   )
 

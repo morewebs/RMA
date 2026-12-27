@@ -257,7 +257,7 @@ test('an unread row has a brighter name and a dot, never a fill, and waiting kee
   assert.doesNotMatch(css, /\.chat-row\[data-unread='true'\] \{/)
   assert.match(css, /\.sb-mark > i \{\s*width: 6px;\s*height: 6px;/)
   assert.match(css, /\.sb-mark\[data-mark='waiting'\] > i \{[^}]*background: var\(--attention\)/)
-  assert.match(sidebar, /<StatusMark mark=\{chatMark\([^\n]*unread\.has\(row\.id\)\)\} \/>/)
+  assert.match(sidebar, /<StatusMark mark=\{chatMark\([^\n]*unread\.has\(row\.id\), unsent\.has\(row\.id\)\)\} \/>/)
   // Waiting uses the same attention color as a pending decision in chat.
   assert.match(css, /\.dot--waiting \{\s*\r?\n\s*background: var\(--attention\)/)
   // And the list mark is a text tier, not a colour.

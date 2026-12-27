@@ -24,6 +24,7 @@ import { refusalFor } from './slash-actions.js'
 import { BOT_PERMISSIONS, rememberPermission } from './last-permission.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { useComposerDraft, useOutbox } from './useComposerDraft.js'
+import { holdTyping } from './composer-cursor.js'
 import { useComposerCursor } from './useComposerCursor.js'
 import { useComposerGrow } from './use-composer-grow.js'
 
@@ -102,10 +103,11 @@ export default function BotStart({
       await follow(chat, payload.text, [], payload.attachments, { requestId: outbox.asking(id, 'queue').requestId })
       return chat
     }
-    const { requestId } = outbox.asking(id, 'create', [payload.text, change])
-    const created = await create(payload.text, { attachments: payload.attachments, returnDelivery: true, requestId, run: change })
+    const { requestId, first } = outbox.asking(id, 'create', [payload.text, change])
+    const created = await create(payload.text, { attachments: payload.attachments, returnDelivery: true, requestId, firstRequestId: first, run: change })
     // The message goes with its chat, and so do words typed meanwhile.
     outbox.note(id, { text: message, said: payload.text, going: 'prompt' })
+    holdTyping(created.id, { lines: phone })
     moveComposer(composerKey, created.id, { place: { after: null } })
     onCreated(created.id)
     await created.delivery
