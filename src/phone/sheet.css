@@ -40,6 +40,7 @@ html [data-phone-sheet]::-webkit-scrollbar { display: none; }
 /* The handle. It stays while a long sheet scrolls under it. */
 html [data-phone-sheet]::before {
   content: '';
+  border-radius: 28px 28px 0 0;
   position: sticky;
   inset: 0 0 auto;
   z-index: 3;

@@ -280,3 +280,12 @@
   z-index: -1;
   background: linear-gradient(to top, var(--bg-app) calc(100% - 44px), rgb(from var(--bg-app) r g b / 0));
 }
+
+/* A held control is a control, not words to select. */
+body:has(.app-frame.is-mobile) :is(.ph, .sidebar, .nc-menu, .tst-card, button, label, [role='button'], [role='menuitem'], [role='option'], [role='tab']) {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body:has(.app-frame.is-mobile) :is(input, textarea, [contenteditable='true']) { user-select: text; -webkit-user-select: text; }
