@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-274 rows: 5 Sync, 222 Machine, 43 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+282 rows: 5 Sync, 228 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -182,6 +182,12 @@ sessions.
 | `PUT /bots/{id}/connectors` | Machine | update a bot's connector configuration on this machine | store raw secret strings |
 | `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
 | `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | learn the id of a private chat: a line that names one says `private` |
+| `GET /limits/rules` | Machine | list what is done by itself when an App hits a limit on this machine: each rule's App, folder, address, body, wait and message, its latest runs, and the App chosen for all limits of another | read a header's value, or learn the id of a private chat a rule went on with |
+| `POST /limits/rules` | Machine | create or change such a rule. This machine then sends the request the rule describes, also to an address on its own network, and writes the rule's message in the chat the limit stopped | read a header's value, or have a kept value sent to another scheme, host or port; reach a cloud metadata address; have a redirect followed |
+| `POST /limits/rules/test` | Machine | have this machine send a rule's request now, and learn its status | read the answer's body or headers, and everything the row above refuses |
+| `DELETE /limits/rules/{id}` | Machine | delete a limit rule and its header values | - |
+| `POST /limits/rules/{id}/enabled` | Machine | enable or disable a limit rule | - |
+| `PUT /limits/switches/{app}` | Machine | choose the App this machine's chats go on in when another App hits a limit, or none | choose another account of the same App |
 | `GET /bots/{id}/automations` | Machine | list a bot's saved automations on this machine | - |
 | `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
@@ -335,6 +341,8 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session. An `app_account_id` in the body is handled, and refused, exactly as `POST /sessions/{id}/app/with-app-account` does. RMA sends an account there and not here, because an RMA from before App accounts would drop it and go on with the existing sign-in | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
 | `POST /sessions/{id}/next-app` | Chat | save the App, stored model connection and model the chat moves to when the running reply ends, or clear that pick; with no reply running the chat moves at once. The move passes the same checks as `POST /sessions/{id}/app` and `POST /sessions/{id}/endpoint`. An `app_account_id` in the body is handled, and refused, exactly as `POST /sessions/{id}/next-app/with-app-account` does | interrupt the running reply; pick an App that is not enabled and installed here, or switch Apps while this computer is in Direct mode; invent an endpoint |
+| `GET /sessions/{id}/limit` | Chat | read the App limit that stopped this chat, and which other Apps on this computer it could go on in, with the share left of each | read account labels, credentials, or a local-only ChatGPT plan's numbers |
+| `POST /sessions/{id}/limit` | Chat | go on with a chat its App's limit stopped: now in another App, which stops a turn that waits for its model and then sends "continue", or by itself when the limit resets; or cancel that | act on a chat no limit has stopped; choose an account, a model connection or other words |
 | `POST /sessions/{id}/app/with-app-account` | Chat | switch an idle chat as `POST /sessions/{id}/app` does, onto a signed-in managed account of the new App on this computer, named by ID. The chat never falls back to the App's existing login | choose an account that is signed out, deleted, of another App or a local-only ChatGPT plan; change the account without changing the App; read credentials |
 | `POST /sessions/{id}/next-app/with-app-account` | Chat | save an App and one of its managed accounts for when the running reply ends, as `POST /sessions/{id}/next-app` does. The account is checked now and again when the chat moves | everything the two rows above refuse; combine an account with a model connection |
 | `POST /sessions/{id}/team/stop` | Chat | stop every chat under a synced chat running here, workers still starting included, and the chat itself with `include_self`; roots first, and the answer names each member's outcome | touch a private chat or another lead's workers; stop more than the chat's own `POST /sessions/{id}/stop` and its workers' would |

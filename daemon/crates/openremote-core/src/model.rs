@@ -632,6 +632,39 @@ pub struct Session {
     /// Whether the conversation is pinned in the sidebar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// The App's limit that stopped this chat, until a turn completes again or
+    /// the chat goes on in another App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ChatLimit>,
+}
+
+/// A plan limit a chat ran into.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct ChatLimit {
+    pub harness: String,
+    /// The added account it is a limit of; none for the App's own sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_account_id: Option<String>,
+    /// When it resets. None: the App did not say, and neither did its plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<i64>,
+    pub since: i64,
+    /// The limit held messages that were waiting, so they go on with the chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_queue: bool,
+    /// What RMA does by itself, and when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<LimitNext>,
+}
+
+/// The message RMA sends to go on after a limit.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct LimitNext {
+    pub at: i64,
+    pub text: String,
+    /// The limit rule that chose it. None: the user did, for this chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
 }
 
 /// Where a team member stands: the chat that started it, how many steps

@@ -2056,6 +2056,7 @@ impl Store {
             rule_id: None,
             imported_from: source.imported_from.clone(),
             pinned: false,
+            limit: None,
         };
 
         let mut payloads = Vec::with_capacity(1 + copied_messages);

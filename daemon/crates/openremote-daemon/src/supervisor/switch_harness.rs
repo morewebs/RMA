@@ -197,6 +197,7 @@ impl Supervisor {
             session.carry_transcript = Some(store.next_seq(id));
             session.status = SessionStatus::Stopped;
             session.last_error = None;
+            session.limit = None;
             session.updated_at = now_ms();
             events.push(EventPayload::SessionUpdated { session: session.clone() });
             events.push(EventPayload::NoteAdded {

@@ -3104,6 +3104,7 @@ mod tests {
             rule_id: None,
             imported_from: None,
             pinned: false,
+            limit: None,
         };
         store
             .append_batch(

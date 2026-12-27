@@ -163,6 +163,7 @@ fn core_schemas() -> Value {
                     "type": "string",
                     "enum": ["starting", "working", "waiting", "idle", "stopped", "failed"]
                 },
+                "limit": { "type": "object", "description": "The App limit that stopped this chat: harness, since, reset when known, and next when RMA goes on by itself. Absent when there is none" },
                 "title": { "type": ["string", "null"] },
                 "last_prompt_at": { "type": ["integer", "null"], "description": "When the user last sent this chat a message (ms). Absent: not since the daemon began to keep it." },
                 "workspace": { "type": ["string", "null"] },
@@ -1365,6 +1366,36 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/sessions/{id}/limit": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "get": {
+                "operationId": "getSessionLimit",
+                "summary": "The App limit that stopped a chat, and the Apps it could go on in",
+                "responses": {
+                    "200": json_response("The limit, the other Apps with the share left of each, and the App chosen for every limit of this one", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "actOnSessionLimit",
+                "summary": "Go on after a limit: now in another App, or by itself when the limit resets",
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["request_id", "action"],
+                        "properties": {
+                            "request_id": { "type": "string" },
+                            "action": { "type": "string", "enum": ["switch", "later", "cancel"] },
+                            "app": { "type": "string", "description": "The App ID to go on in, for switch" }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": json_response("Done; the receipt result contains the chat", ref_schema("Receipt")),
+                    "409": { "description": "The limit is over, its reset is not known, or the App is not available" }
+                }
+            }
+        },
         "/sessions/{id}/title": {
             "parameters": [path_id_param("id", "Session UUID")],
             "post": {
@@ -1933,6 +1964,65 @@ fn automation_and_bot_paths() -> Value {
                 "requestBody": json_body("#/components/schemas/RequestIdBody"),
                 "responses": {
                     "200": json_response("Automation run started", ref_schema("Session"))
+                }
+            }
+        },
+        "/limits/rules": {
+            "get": {
+                "operationId": "listLimitRules",
+                "summary": "What is done by itself when an App hits a limit: the rules, and the App chosen for all limits of another",
+                "responses": {
+                    "200": json_response("Rules, with their header names and never the values, and switches", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "saveLimitRule",
+                "summary": "Create or change a rule: send a request, wait, then go on in the same chat",
+                "requestBody": object_body(&["request_id", "harness", "method", "url", "wait_seconds"]),
+                "responses": {
+                    "200": json_response("Saved; the receipt result contains the rule", ref_schema("Receipt"))
+                }
+            }
+        },
+        "/limits/rules/test": {
+            "post": {
+                "operationId": "testLimitRule",
+                "summary": "Send a rule's request alone and answer with its status",
+                "requestBody": object_body(&["request_id", "harness", "method", "url", "wait_seconds"]),
+                "responses": {
+                    "200": json_response("The receipt result has ok, and status or error", ref_schema("Receipt"))
+                }
+            }
+        },
+        "/limits/rules/{id}": {
+            "parameters": [path_id_param("id", "Limit rule UUID")],
+            "delete": {
+                "operationId": "deleteLimitRule",
+                "summary": "Delete a limit rule and its header values",
+                "responses": {
+                    "200": json_response("Deleted", ref_schema("Receipt"))
+                }
+            }
+        },
+        "/limits/rules/{id}/enabled": {
+            "parameters": [path_id_param("id", "Limit rule UUID")],
+            "post": {
+                "operationId": "setLimitRuleEnabled",
+                "summary": "Pause or resume a limit rule",
+                "requestBody": json_body("#/components/schemas/EnabledBody"),
+                "responses": {
+                    "200": json_response("Changed; the receipt result contains the rule", ref_schema("Receipt"))
+                }
+            }
+        },
+        "/limits/switches/{app}": {
+            "parameters": [path_id_param("app", "App ID")],
+            "put": {
+                "operationId": "setLimitSwitch",
+                "summary": "Choose the App chats go on in at every limit of this one, or none",
+                "requestBody": object_body(&["request_id"]),
+                "responses": {
+                    "200": json_response("Saved; the receipt result contains rules and switches", ref_schema("Receipt"))
                 }
             }
         },

@@ -821,6 +821,7 @@ mod bot_mcp_policy_tests {
             rule_id: None,
             imported_from: None,
             pinned: false,
+            limit: None,
         };
         store
             .append(

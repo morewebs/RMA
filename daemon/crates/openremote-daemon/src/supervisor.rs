@@ -44,6 +44,7 @@ mod dismissed;
 mod early;
 pub(crate) mod folder_limit;
 mod guards;
+mod limits;
 mod next_app;
 pub(crate) mod outside;
 mod permissions;
@@ -390,6 +391,8 @@ pub struct Supervisor {
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
     /// Told of every chat's turn ends (`set_turn_listener`).
     turn_listener: std::sync::OnceLock<TurnListener>,
+    /// What is done when an App's limit stops a chat.
+    limits: std::sync::OnceLock<Weak<crate::limits::Limits>>,
     /// `shutdown_all` has begun.
     leaving: AtomicBool,
     /// Chats whose queued message is on its way out of the queue
@@ -731,6 +734,7 @@ impl Supervisor {
             gateway: Default::default(),
             sharing: Default::default(),
             turn_listener: Default::default(),
+            limits: Default::default(),
             leaving: AtomicBool::new(false),
             sending_on: Default::default(),
             replaced: Default::default(),
@@ -3240,6 +3244,7 @@ impl Supervisor {
             rule_id: started_by.and_then(|by| by.rule),
             imported_from: None,
             pinned: false,
+            limit: None,
             parent,
         };
         Ok(Draft {
@@ -3863,9 +3868,13 @@ impl Supervisor {
         // (the tool results of the turn still running) would be filed
         // under the wrong turn.
         let steering = steers_mid_turn && turn_open;
+        if origin.is_none() {
+            self.user_acted(id);
+        }
         let (turn, turn_start_seq) = if steering {
             (self.current_turn(id), None)
         } else {
+            self.limit_over(id);
             let (turn, seq) = self.begin_prompt_turn(id)?;
             (turn, Some(seq))
         };
@@ -4462,6 +4471,7 @@ impl Supervisor {
     /// follows).
     pub async fn interrupt(&self, id: &SessionId) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
+        self.user_acted(id);
         let entry = self.entry(id).await?;
         // An interrupt usually means "wait, not that": the queue holds
         // until the user resumes it, instead of firing the next message.
@@ -4513,6 +4523,9 @@ impl Supervisor {
 
     async fn stop_driver(&self, id: &SessionId, why: StopFor) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
+        if why == StopFor::Wish {
+            self.user_acted(id);
+        }
         let for_app_switch = why == StopFor::AppSwitch;
         let entry = match self.entry(id).await {
             Ok(entry) => entry,
@@ -5782,6 +5795,9 @@ impl Supervisor {
         images: Vec<NewImage>,
     ) -> Result<Session, SupervisorError> {
         let from_agent = origin.is_some();
+        if !from_agent {
+            self.user_acted(id);
+        }
         // A command that can't run here is refused now, not when its turn
         // comes and nobody is looking.
         if origin.is_none() {
@@ -6448,6 +6464,9 @@ impl Supervisor {
             event => {
                 if event.is_words() {
                     self.own_words(id);
+                    self.speaks_again(id);
+                } else if matches!(event, DriverEvent::ToolStarted { .. }) {
+                    self.speaks_again(id);
                 }
                 event
             }
@@ -6729,6 +6748,8 @@ impl Supervisor {
                         reason: None,
                     },
                 ]);
+                let limit_text = error_message.clone().filter(|_| failed && !steering);
+                let mut held = false;
                 // A failed turn explains itself: the harness's own message
                 // lands in the transcript as a note.
                 if let Some(message) = error_message {
@@ -6737,11 +6758,16 @@ impl Supervisor {
                 // A failed turn holds the queue, like an interrupt does -
                 // unless the turn ended because a message was steered in.
                 if failed && !steering {
-                    payloads.extend(self.hold_payload(id));
+                    let hold = self.hold_payload(id);
+                    held = hold.is_some();
+                    payloads.extend(hold);
                 }
                 self.emit_all(id, payloads)?;
                 if replied {
                     self.note_model_replied(id);
+                    self.turn_was_good(id);
+                } else if let Some(text) = limit_text {
+                    self.failed_at_limit(id, &text, held);
                 }
                 self.steers_over(id);
                 self.spawn_post_turn_snapshot(*id, turn);
@@ -6762,6 +6788,7 @@ impl Supervisor {
             }
             DriverEvent::Retrying { reason, wait_ms } => {
                 self.tell_retry(id, &reason, wait_ms).await?;
+                self.retries_at_limit(id, &reason, wait_ms);
             }
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the

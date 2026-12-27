@@ -1137,6 +1137,7 @@ mod tests {
             rule_id: None,
             imported_from: None,
             pinned: false,
+            limit: None,
             parent: None,
         };
         let private = session(None);

@@ -39,6 +39,7 @@ pub mod instance;
 mod kilo;
 pub mod ledger;
 pub mod lifecycle;
+mod limits;
 pub mod link_preview;
 pub mod marketplace;
 pub mod mcp_bridge;

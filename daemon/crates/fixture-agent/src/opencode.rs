@@ -13,7 +13,9 @@
 //! `reconnect-once` finishes the turn on the next connection; `missed-v2`
 //! finishes it between two connections, so only its list of messages tells
 //! (`missed-ask-v2` asks for a permission there); `waits-v2` reports the
-//! tries of a model that does not answer; `background-v2` starts a subagent
+//! tries of a model that does not answer; `limit-v2` says that a plan is used
+//! up and waits an hour, until it is told to continue (`limit-stays-v2` then
+//! says it again); `background-v2` starts a subagent
 //! that reports after the agent's own run is over; `gone` has
 //! none of the sessions it is asked about.
 
@@ -178,7 +180,7 @@ impl Server {
                     let session = session_of(p);
                     crate::record("fixture-opencode-replies", p);
                     respond_json(&mut stream, 200, json!({}))?;
-                    if self.scenario == "background-v2" {
+                    if self.scenario == "background-v2" || self.scenario.starts_with("limit") {
                         self.stop_run(&session);
                     } else if self.is_v2() {
                         self.broadcast(json!({
@@ -504,6 +506,26 @@ impl Server {
                     "data": {"sessionID": session}
                 }));
             }
+            "limit-v2" | "limit-stays-v2" => {
+                crate::record("fixture-prompts", text);
+                self.set_active(session, true);
+                if self.scenario == "limit-v2" && text.contains("continue") {
+                    self.broadcast(json!({
+                        "id": evt(), "type": "session.text.ended",
+                        "data": {"sessionID": session, "assistantMessageID": "msg_a",
+                            "text": "Going on."}
+                    }));
+                    self.end_run(session, "succeeded");
+                    return;
+                }
+                // Until it is stopped.
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.retry.scheduled",
+                    "data": {"sessionID": session, "assistantMessageID": "msg_1",
+                        "attempt": 1, "at": now_ms() + 3_600_000,
+                        "error": {"type": "rate", "message": "OpenCode Go weekly usage limit reached."}}
+                }));
+            }
             "background-v2" => {
                 self.set_active(session, true);
                 self.broadcast(json!({
@@ -725,6 +747,8 @@ fn is_v2_scenario(scenario: &str) -> bool {
             | "missed-v2"
             | "missed-ask-v2"
             | "background-v2"
+            | "limit-v2"
+            | "limit-stays-v2"
     )
 }
 

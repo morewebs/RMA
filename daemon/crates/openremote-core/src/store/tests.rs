@@ -420,6 +420,7 @@ pub(super) fn session() -> Session {
         rule_id: None,
         imported_from: None,
         pinned: false,
+        limit: None,
         parent: None,
     }
 }

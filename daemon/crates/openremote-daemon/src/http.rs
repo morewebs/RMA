@@ -24,6 +24,7 @@ use crate::supervisor::SupervisorError;
 mod automations;
 mod endpoints;
 mod history;
+mod limits;
 mod local;
 mod mcp_servers;
 mod media;
@@ -33,6 +34,7 @@ mod projects;
 use automations::*;
 use endpoints::*;
 use history::*;
+use limits::*;
 use local::*;
 use mcp_servers::*;
 use media::{link_picture, link_preview, session_file, show};
@@ -353,6 +355,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("DELETE", "/automations/{id}", Tier::Machine),
     ("POST", "/automations/{id}/enabled", Tier::Machine),
     ("POST", "/automations/{id}/run", Tier::Machine),
+    ("GET", "/limits/rules", Tier::Machine),
+    ("POST", "/limits/rules", Tier::Machine),
+    ("POST", "/limits/rules/test", Tier::Machine),
+    ("DELETE", "/limits/rules/{id}", Tier::Machine),
+    ("POST", "/limits/rules/{id}/enabled", Tier::Machine),
+    ("PUT", "/limits/switches/{app}", Tier::Machine),
     // Agent delegation and git place indicators
     ("GET", "/agents/settings", Tier::Machine),
     ("POST", "/agents/settings", Tier::Machine),
@@ -533,6 +541,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
     ("POST", "/sessions/{id}/app", Tier::Chat),
     ("POST", "/sessions/{id}/next-app", Tier::Chat),
+    ("GET", "/sessions/{id}/limit", Tier::Chat),
+    ("POST", "/sessions/{id}/limit", Tier::Chat),
     ("POST", "/sessions/{id}/app/with-app-account", Tier::Chat),
     (
         "POST",
@@ -935,6 +945,17 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/automations/{id}", axum::routing::delete(remove_rule))
         .route("/automations/{id}/enabled", post(set_rule_enabled))
         .route("/automations/{id}/run", post(run_rule))
+        .route("/limits/rules", get(limit_rules).post(save_limit_rule))
+        .route("/limits/rules/test", post(test_limit_rule))
+        .route(
+            "/limits/rules/{id}",
+            axum::routing::delete(remove_limit_rule),
+        )
+        .route("/limits/rules/{id}/enabled", post(set_limit_rule_enabled))
+        .route(
+            "/limits/switches/{app}",
+            axum::routing::put(put_limit_switch),
+        )
         .route(
             "/model-endpoints",
             get(list_model_endpoints).post(save_model_endpoint),
@@ -998,6 +1019,10 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/workspace", post(post_workspace))
         .route("/sessions/{id}/app", post(post_session_app))
         .route("/sessions/{id}/next-app", post(post_session_next_app))
+        .route(
+            "/sessions/{id}/limit",
+            get(session_limit).post(post_session_limit),
+        )
         .route(
             "/sessions/{id}/app/with-app-account",
             post(post_session_account_app),
@@ -5123,6 +5148,7 @@ async fn post_assistant_imports(
             rule_id: None,
             imported_from: Some(source.clone()),
             pinned: false,
+            limit: None,
         };
         if app.supervisor.import_session(session, messages).is_ok() {
             imported_conversations += 1;
@@ -6479,6 +6505,7 @@ mod bot_parity_http_tests {
             rule_id: None,
             imported_from: None,
             pinned: false,
+            limit: None,
         };
         let mut payloads = vec![openremote_core::EventPayload::SessionCreated { session }];
         for (idx, text) in messages.iter().enumerate() {

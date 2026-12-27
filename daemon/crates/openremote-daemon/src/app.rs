@@ -100,6 +100,7 @@ pub struct App {
     bot_scheduler: OnceLock<tokio::task::AbortHandle>,
     /// Machine MCP: the switch, the tools and what agents did with them.
     pub(crate) machine_mcp: crate::features::machine_mcp::MachineMcp,
+    pub(crate) limits: Arc<crate::limits::Limits>,
     /// The feature modules (`features/`): their routes, loops and context.
     pub features: crate::features::Features,
 }
@@ -972,10 +973,16 @@ impl App {
             crate::features::FeatureContext::new(crate::features::machine_mcp::ID, &parts),
             &options.data_dir,
         );
+        let limits = Arc::new(crate::limits::Limits::new(
+            crate::features::FeatureContext::new(crate::limits::ID, &parts),
+            Arc::downgrade(&supervisor),
+        ));
+        supervisor.set_limits(&limits);
         let features = crate::features::Features::new(parts);
         let app = Arc::new(Self {
             features,
             machine_mcp,
+            limits,
             plugin_runtime,
             plugin_updates: Default::default(),
             chat_search: Default::default(),
@@ -1049,6 +1056,7 @@ impl App {
             crate::browser::start_sweeper(&app);
             crate::bots::settle::start(&app);
             crate::idle_sleep::start(&app);
+            app.limits.start();
             crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }
@@ -1715,6 +1723,7 @@ mod tests {
                     rule_id: None,
                     imported_from: None,
                     pinned: false,
+                    limit: None,
                 };
                 store
                     .append_batch(
@@ -2135,6 +2144,7 @@ mod tests {
                 rule_id: None,
                 imported_from: None,
                 pinned: false,
+                limit: None,
             };
             store
                 .append(

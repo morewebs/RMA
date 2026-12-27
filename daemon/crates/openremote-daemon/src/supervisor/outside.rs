@@ -208,6 +208,7 @@ impl Supervisor {
             rule_id: None,
             imported_from: None,
             pinned: false,
+            limit: None,
         };
         // Before the chat is there: one without its link could not tell what
         // the App adds to the log, or that it is a copy.

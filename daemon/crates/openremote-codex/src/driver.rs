@@ -1966,7 +1966,11 @@ fn chat_event(
             let is_error = params
                 .pointer("/turn/error")
                 .is_some_and(|error| !error.is_null());
-            let error_message = if managed_account {
+            let used_up =
+                params.pointer("/turn/error/codexErrorInfo") == Some(&json!("usageLimitExceeded"));
+            let error_message = if managed_account && used_up {
+                Some("Codex reported that this account's usage limit is reached.".into())
+            } else if managed_account {
                 is_error.then(|| {
                     "Codex reported a turn error. Check the account on this machine.".into()
                 })

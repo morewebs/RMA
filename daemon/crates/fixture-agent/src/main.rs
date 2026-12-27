@@ -121,6 +121,9 @@ pub const SCENARIOS: &[&str] = &[
     "stats-v2",
     "retry-v2",
     "waits-v2",
+    "limit",
+    "limit-v2",
+    "limit-stays-v2",
     "missed-v2",
     "missed-ask-v2",
     "background-v2",
@@ -806,6 +809,19 @@ impl FixtureAgent {
                     }
                     Err(error) => self.result("error_during_execution", &error, "api_error"),
                 }
+            }
+            // The plan is used up, and resets in two seconds.
+            "limit" if !prompt.contains("continue") => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                let text = format!("Claude AI usage limit reached|{}", now + 2);
+                self.assistant_text(&text);
+                self.result("error_during_execution", &text, "api_error");
+            }
+            "limit" => {
+                self.assistant_text("Going on.");
+                self.result("success", "Going on.", "completed");
             }
             "fail" => {
                 self.assistant_text("the fixture is about to fail");
