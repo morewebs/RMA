@@ -2296,6 +2296,14 @@ impl Supervisor {
                 self.account_label(&rule.harness, account)?;
             }
         }
+        if rule
+            .quiet_minutes
+            .is_some_and(|minutes| !(5..=openremote_core::RUN_LONGEST_MINUTES).contains(&minutes))
+        {
+            return Err(SupervisorError::Conflict(
+                "a run can be quiet for 5 to 1440 minutes before it is stopped".into(),
+            ));
+        }
         match rule.trigger.kind {
             TriggerKind::Schedule => {
                 match (
@@ -2651,6 +2659,7 @@ impl Supervisor {
                 if let Err(e) = supervisor.with_store(|s| s.settle_rule_runs(now)) {
                     eprintln!("warning: automation runs: {e}");
                 }
+                supervisor.end_stuck_runs(now);
                 let due: Vec<AutomationRule> = supervisor
                     .with_store(|s| {
                         s.rules()
@@ -2688,6 +2697,27 @@ impl Supervisor {
                 prune_fired(&mut lock_recovering(&supervisor.fired), today);
             }
         });
+    }
+
+    /// End the runs that take too long, so that the rule's next one can
+    /// start. The run is recorded first: the stop would end it as interrupted.
+    fn end_stuck_runs(self: &Arc<Self>, now: i64) {
+        for stuck in self.with_store(|s| s.stuck_rule_runs(now)) {
+            let recorded = self.with_store(|s| s.fail_rule_run(&stuck.rule, stuck.run, &stuck.why));
+            if let Err(e) = recorded {
+                eprintln!("warning: automation {}: {e}", stuck.rule);
+                continue;
+            }
+            let Some(chat) = stuck.chat else { continue };
+            let _ = self.append_note(&chat, stuck.why);
+            // One App that is slow to go holds up no other rule.
+            let supervisor = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(e) = supervisor.stop(&chat).await {
+                    eprintln!("warning: automation chat {chat} did not stop: {e}");
+                }
+            });
+        }
     }
 
     /// Drop a chat whose App never started and in which nothing was said.

@@ -1311,6 +1311,12 @@ pub struct AutomationRun {
     pub error: Option<String>,
 }
 
+/// How long nothing may happen in an automation's run before it is stopped,
+/// where the rule does not say.
+pub const RUN_QUIET_MINUTES: u32 = 2 * 60;
+/// What a rule may say. A run this old is stopped even while it works.
+pub const RUN_LONGEST_MINUTES: u32 = 24 * 60;
+
 /// One automation: when a trigger fires, a chat opens on the rule's
 /// machine with the rule's task. Run-now is the same path by hand.
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -1344,6 +1350,10 @@ pub struct AutomationRule {
     pub priority: Option<AutomationPriority>,
     #[serde(default)]
     pub pause_on_failures: bool,
+    /// A run in which nothing happens for so long is stopped. None is
+    /// [`RUN_QUIET_MINUTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_minutes: Option<u32>,
     #[serde(default)]
     pub consecutive_failures: u32,
     /// Newest first. Server-managed; editing a rule never rewrites its runs.

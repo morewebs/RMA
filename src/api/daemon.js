@@ -1410,6 +1410,8 @@ export class DaemonApi {
       // Null is the existing sign-in. Left out, the rule keeps its account.
       ...(rule.app_account_id !== undefined ? { app_account_id: rule.app_account_id } : {}),
       pause_on_failures: rule.pause_on_failures === true,
+      // Null is RMA's own time. Left out, the rule keeps what it has.
+      ...(rule.quiet_minutes !== undefined ? { quiet_minutes: rule.quiet_minutes } : {}),
       ...(rule.id ? { id: rule.id, enabled: rule.enabled } : {}),
     })
   }

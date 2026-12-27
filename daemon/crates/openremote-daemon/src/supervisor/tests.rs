@@ -112,6 +112,7 @@ async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
         enabled: true,
         priority: None,
         pause_on_failures: false,
+        quiet_minutes: None,
         consecutive_failures: 0,
         runs: Vec::new(),
         last_chat: None,
@@ -123,6 +124,43 @@ async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
         .save_rule(rule, None, None)
         .expect("rule saves")
         .id
+}
+
+#[tokio::test]
+async fn a_run_nothing_happens_in_is_stopped_and_frees_its_rule() {
+    let supervisor = supervisor();
+    let rule = schedule_rule(&supervisor).await;
+    let run = supervisor.with_store(|s| s.begin_rule_run(&rule)).unwrap();
+    let mut chat = session(SessionStatus::Working);
+    chat.updated_at = now_ms();
+    let id = chat.id;
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session: chat }])
+        .unwrap();
+    let entry = SessionEntry::new(dead_driver(), None);
+    supervisor.sessions.lock().await.insert(id, entry);
+    supervisor
+        .with_store(|s| s.attach_rule_chat(&rule, run, id))
+        .unwrap();
+
+    supervisor.end_stuck_runs(now_ms() + 60_000);
+    let running = |s: &mut Store| rule_has_running(s.rule(&rule).unwrap());
+    assert!(supervisor.with_store(running), "still within its time");
+
+    supervisor.end_stuck_runs(now_ms() + 3 * 60 * 60_000);
+    let ended = supervisor.with_store(|s| s.rule(&rule).unwrap().runs[0].clone());
+    assert_eq!(ended.status, openremote_core::AutomationRunStatus::Failed);
+    assert_eq!(
+        ended.error.as_deref(),
+        Some("Stopped: nothing happened for 2 hours.")
+    );
+    for _ in 0..600 {
+        if !supervisor.session(&id).unwrap().status.is_alive() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the chat was not stopped");
 }
 
 fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> AutomationRule {
@@ -148,6 +186,7 @@ fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> Automati
         enabled: true,
         priority: None,
         pause_on_failures: false,
+        quiet_minutes: None,
         consecutive_failures: 0,
         runs: Vec::new(),
         last_chat: None,

@@ -18,7 +18,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
 import { formDiffers } from './form-dirty.js'
-import { chosenEffort, openedSchedule, runsByClock, scheduleTrigger, unattendedLine } from './automation.js'
+import { QUIET_MINUTES, chosenEffort, openedSchedule, quietChoices, runsByClock, scheduleTrigger, unattendedLine } from './automation.js'
 import { SCHEDULE_DAYS, WEEK_ORDER } from './bot-schedule.js'
 import { carrySetup, restoreFromCatalog } from './harness-carry.js'
 import { ruleMachineState } from './rule-run.js'
@@ -109,6 +109,9 @@ export default function AutomationForm({ rule, onClose }) {
   const [once, setOnce] = useState(() => localDateTime(opening.onceAt))
   const [priority, setPriority] = useState(rule?.priority ?? null)
   const [pauseOnFailures, setPauseOnFailures] = useState(rule?.pause_on_failures ?? false)
+  const [quiet, setQuiet] = useState(rule?.quiet_minutes ?? QUIET_MINUTES)
+  const quietItems = quietChoices(rule?.quiet_minutes)
+  const quietName = quietItems.find((item) => item.id === String(quiet))?.name
   // A new rule starts on what New chat would. A saved one keeps its own.
   const [newChats] = useState(() => (editing ? null : newChatStart()))
   const [starts] = useState(() => (newChats ? startRule(rule, newChats, available) : null))
@@ -258,7 +261,7 @@ export default function AutomationForm({ rule, onClose }) {
   // render. `dirty` is then a comparison, not a flag each setter has to
   // remember to raise: a field added later is covered by adding it here.
   const opened = useRef(null)
-  const fields = { name, kind, time, cadence, days: cadence === 'weekly' ? days.join() : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures }
+  const fields = { name, kind, time, cadence, days: cadence === 'weekly' ? days.join() : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures, quiet }
   if (opened.current === null) opened.current = fields
   const dirty = formDiffers(fields, opened.current)
   const [closeHint, setCloseHint] = useState(false)
@@ -386,6 +389,7 @@ export default function AutomationForm({ rule, onClose }) {
         task: task.trim(),
         priority,
         pause_on_failures: pauseOnFailures,
+        quiet_minutes: quiet === QUIET_MINUTES ? null : quiet,
       })
       onClose()
     } catch (err) {
@@ -928,6 +932,36 @@ export default function AutomationForm({ rule, onClose }) {
                   </div>
                 </div>
               )}
+              <div className="af-then">
+                <div className="af-then-cell">
+                  <span className="af-label">Stop when nothing happens for</span>
+                  <button
+                    type="button"
+                    className="af-pick" aria-label={`Stop when nothing happens for: ${quietName}`}
+                    onClick={openPicker('quiet')}
+                    aria-haspopup="listbox"
+                    aria-expanded={picker?.kind === 'quiet'}
+                    title="A run waiting for an answer counts as well. Every run ends after 24 hours."
+                  >
+                    <span>{quietName}</span>
+                    <CaretDown size={12} aria-hidden="true" />
+                  </button>
+                  {picker?.kind === 'quiet' && (
+                    <PickerMenu
+                      label="Stop when nothing happens for"
+                      items={quietItems}
+                      groups={null}
+                      selectedId={String(quiet)}
+                      onChoose={(id) => {
+                        setQuiet(Number(id))
+                        setPicker(null)
+                      }}
+                      onClose={() => setPicker(null)}
+                      anchor={{ left: picker.x, top: picker.y }}
+                    />
+                  )}
+                </div>
+              </div>
               <span className="af-label">Priority</span>
               <div className="af-priorities" role="group" aria-label="Priority">
                 {[[null, 'None'], ['essential', 'Essential'], ['recommended', 'Recommended']].map(([value, label]) => (

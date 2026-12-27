@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  quietChoices,
   MACHINE_SIGNED_OUT,
   MACHINE_UNKNOWN,
   RULE_EMPTY_NONE,
@@ -276,6 +277,12 @@ test('the machine that answered before and is off now is named too', () => {
     machineNotice({ answered: true, machines: [machine('odd-box', 'paused')], signedIn: true }).text,
     MACHINE_UNKNOWN,
   )
+})
+
+test('a rule offers the usual quiet times, and keeps one of its own', () => {
+  assert.deepEqual(quietChoices().map((item) => item.name),
+    ['30 minutes', '1 hour', '2 hours', '6 hours', '12 hours', '24 hours'])
+  assert.deepEqual(quietChoices(90).map((item) => item.id), ['30', '60', '90', '120', '360', '720', '1440'])
 })
 
 test('signed out, the action is the sign-in door, not a machine row it cannot use', () => {

@@ -201,6 +201,70 @@ fn a_rules_run_goes_on_while_its_agents_work() {
     assert_eq!(status(&store), AutomationRunStatus::Completed);
 }
 
+#[test]
+fn a_run_is_stuck_when_its_chat_is_quiet_for_too_long_or_a_day_old() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let id = RuleId::new();
+    let machine = crate::MachineId::new();
+    let rule: AutomationRule = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": "Triage",
+        "trigger": {"kind": "schedule", "every_minutes": 15},
+        "harness": "claude",
+        "workspace": "/tmp/w",
+        "machine": machine,
+        "task": "Look at the issues.",
+        "created_at": 1,
+        "updated_at": 1
+    }))
+    .unwrap();
+    store.save_rule(rule).unwrap();
+    let run = store.begin_rule_run(&id).unwrap();
+    let mut chat = session();
+    chat.status = SessionStatus::Working;
+    let chat_id = chat.id;
+    store
+        .append(chat_id, EventPayload::SessionCreated { session: chat })
+        .unwrap();
+    store.attach_rule_chat(&id, run, chat_id).unwrap();
+
+    let minute = 60_000;
+    let start = crate::now_ms();
+    let why = |store: &Store, at: i64| store.stuck_rule_runs(at).pop().map(|run| run.why);
+    assert_eq!(why(&store, start + 119 * minute), None);
+    let quiet = store.stuck_rule_runs(start + 121 * minute);
+    assert_eq!((quiet[0].rule, quiet[0].run), (id, run));
+    assert_eq!(quiet[0].chat, Some(chat_id));
+    assert_eq!(quiet[0].why, "Stopped: nothing happened for 2 hours.");
+
+    // The rule says how long. A chat that still works is left alone.
+    let mut rule = store.rule(&id).unwrap().clone();
+    rule.quiet_minutes = Some(30);
+    store.save_rule(rule).unwrap();
+    let late = start + 5 * 60 * minute;
+    assert!(why(&store, late).is_some());
+    store.state.sessions.get_mut(&chat_id).unwrap().updated_at = late - minute;
+    assert_eq!(why(&store, late), None);
+
+    // An approval nobody gives is no work.
+    let waiting = store.state.sessions.get_mut(&chat_id).unwrap();
+    waiting.status = SessionStatus::Waiting;
+    assert_eq!(
+        why(&store, late + 31 * minute).as_deref(),
+        Some("Stopped: it waited for an answer for 30 minutes.")
+    );
+
+    // Nothing goes on for more than a day.
+    let day = start + 24 * 60 * minute + minute;
+    store.state.sessions.get_mut(&chat_id).unwrap().updated_at = day;
+    assert_eq!(why(&store, day).as_deref(), Some("Stopped after 24 hours."));
+
+    // A run that has ended is not stuck.
+    store.fail_rule_run(&id, run, "Stopped.").unwrap();
+    assert_eq!(why(&store, day), None);
+    assert!(store.begin_rule_run(&id).is_ok(), "the next run can start");
+}
+
 /// A webhook is tried again when its chat's App did not start. Each try left a
 /// chat with nothing in it.
 #[test]

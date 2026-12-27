@@ -46,11 +46,11 @@ pub use model::{
     MachineStatus, MachineView, MarketplaceRecord, MarketplaceSource, McpConnection,
     McpServerEntry, MediaRef, MessageRole, ModelEndpoint, ModelEndpointView, NextApp, Origin,
     ParentLink, PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime, PluginScope,
-    PluginSource, Project, QueuedMessage, Receipt, ReceiptStatus, Session, SessionStatus,
-    SettingField, SettingKind, SettingOption, Shown, ToolContribution, Trigger, TriggerKind,
-    TurnOutcome, ViewContribution, endpoint_models_url, normalize_endpoint_base_url,
-    normalize_endpoint_models_path, plugin_id, validate_endpoint_harness, validate_endpoint_name,
-    validate_model_id,
+    PluginSource, Project, QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt,
+    ReceiptStatus, Session, SessionStatus, SettingField, SettingKind, SettingOption, Shown,
+    ToolContribution, Trigger, TriggerKind, TurnOutcome, ViewContribution, endpoint_models_url,
+    normalize_endpoint_base_url, normalize_endpoint_models_path, plugin_id,
+    validate_endpoint_harness, validate_endpoint_name, validate_model_id,
 };
 // Same reason as mod store: the desktop's store type is not in a browser build.
 #[cfg(not(target_arch = "wasm32"))]

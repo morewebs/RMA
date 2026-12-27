@@ -36,6 +36,12 @@ pub(super) struct SaveRuleBody {
     priority: Option<openremote_core::AutomationPriority>,
     #[serde(default)]
     pause_on_failures: bool,
+    /// Left out, an edit keeps what the rule has. Null is RMA's own time.
+    #[serde(
+        default,
+        deserialize_with = "crate::bots::routes::deserialize_explicit_option"
+    )]
+    quiet_minutes: Option<Option<u32>>,
 }
 
 pub(super) async fn save_rule(
@@ -52,13 +58,17 @@ pub(super) async fn save_rule(
     ) else {
         return error(StatusCode::BAD_REQUEST, "bad machine id");
     };
-    let saved_account = existing
-        .and_then(|id| {
-            app.supervisor
-                .rules()
-                .into_iter()
-                .find(|rule| rule.id == id)
-        })
+    let saved = existing.and_then(|id| {
+        app.supervisor
+            .rules()
+            .into_iter()
+            .find(|rule| rule.id == id)
+    });
+    let quiet_minutes = match body.quiet_minutes {
+        Some(minutes) => minutes,
+        None => saved.as_ref().and_then(|rule| rule.quiet_minutes),
+    };
+    let saved_account = saved
         .filter(|rule| rule.harness == body.harness && rule.machine == machine_id)
         .and_then(|rule| rule.app_account_id);
     let app_account_id = match body.app_account_id {
@@ -90,6 +100,7 @@ pub(super) async fn save_rule(
         enabled: true,
         priority: body.priority,
         pause_on_failures: body.pause_on_failures,
+        quiet_minutes,
         consecutive_failures: 0,
         runs: Vec::new(),
         last_chat: None,

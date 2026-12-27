@@ -57,7 +57,8 @@ use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
     MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, ParentLink, Project,
-    QueuedMessage, Receipt, ReceiptStatus, Session, SessionStatus, TurnOutcome, TurnSnapshot,
+    QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt, ReceiptStatus, Session,
+    SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 /// How long a rule's chat and its agents have been at rest when its run is
@@ -65,6 +66,24 @@ use crate::model::{
 const RULE_RUN_REST_MS: i64 = 10_000;
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
 const AUTOMATION_HISTORY_LIMIT: usize = 30;
+
+/// A run that is over because it took too long.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StuckRun {
+    pub rule: RuleId,
+    pub run: uuid::Uuid,
+    pub chat: Option<SessionId>,
+    pub why: String,
+}
+
+fn said_minutes(minutes: u32) -> String {
+    let (count, unit) = if minutes % 60 == 0 {
+        (minutes / 60, "hour")
+    } else {
+        (minutes, "minute")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -1466,6 +1485,50 @@ impl Store {
             self.persist()?;
         }
         Ok(())
+    }
+
+    /// The runs that have gone on for too long, and why: nothing happened in
+    /// the chat or its agents for as long as the rule allows, or the run is a
+    /// day old. One that waits for an answer nobody gives is quiet too.
+    pub fn stuck_rule_runs(&self, now: i64) -> Vec<StuckRun> {
+        let mut stuck = Vec::new();
+        for rule in self.state.rules.values() {
+            let Some(run) = rule.runs.first() else {
+                continue;
+            };
+            if run.status != AutomationRunStatus::Running {
+                continue;
+            }
+            let chat = run.chat.and_then(|chat| self.state.sessions.get(&chat));
+            let moved = chat.map_or(run.started_at, |chat| {
+                self.agents_below(&chat.id)
+                    .into_iter()
+                    .map(|s| s.updated_at)
+                    .fold(chat.updated_at.max(run.started_at), i64::max)
+            });
+            let quiet = rule.quiet_minutes.unwrap_or(RUN_QUIET_MINUTES);
+            let past = |since: i64, minutes: u32| now - since >= i64::from(minutes) * 60_000;
+            let why = if past(run.started_at, RUN_LONGEST_MINUTES) {
+                format!("Stopped after {}.", said_minutes(RUN_LONGEST_MINUTES))
+            } else if past(moved, quiet) {
+                let waits = chat.is_some_and(|chat| chat.status == SessionStatus::Waiting);
+                let what = if waits {
+                    "it waited for an answer"
+                } else {
+                    "nothing happened"
+                };
+                format!("Stopped: {what} for {}.", said_minutes(quiet))
+            } else {
+                continue;
+            };
+            stuck.push(StuckRun {
+                rule: rule.id,
+                run: run.id,
+                chat: chat.map(|chat| chat.id),
+                why,
+            });
+        }
+        stuck
     }
 
     fn apply_rule_run_event(&mut self, event: &Event, at: i64) {

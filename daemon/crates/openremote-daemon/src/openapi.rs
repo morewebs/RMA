@@ -323,6 +323,7 @@ fn extension_schemas() -> Value {
                 "name": { "type": "string" },
                 "app_account_id": { "type": "string", "description": "The added account its chats run on. Absent for the App's existing sign-in" },
                 "enabled": { "type": "boolean" },
+                "quiet_minutes": { "type": "integer", "minimum": 5, "maximum": 1440, "description": "A run in which nothing happens for so long is stopped. Absent is 120. Every run is stopped after a day" },
                 "trigger": {
                     "type": "object",
                     "required": ["kind"],

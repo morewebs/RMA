@@ -50,6 +50,21 @@ export function whenSentence(trigger) {
   return 'No schedule'
 }
 
+/** RMA stops a run in which nothing happens for this long, unless its rule says otherwise. */
+export const QUIET_MINUTES = 120
+
+const minutesName = (minutes) => {
+  const [count, unit] = minutes % 60 ? [minutes, 'minute'] : [minutes / 60, 'hour']
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}
+
+/** The times to choose from, with a rule's own when it is none of them. */
+export function quietChoices(minutes) {
+  return [...new Set([30, 60, 120, 360, 720, 1440, minutes ?? QUIET_MINUTES])]
+    .sort((a, b) => a - b)
+    .map((value) => ({ id: String(value), name: minutesName(value) }))
+}
+
 export const PRIORITY_LABELS = { essential: 'Essential', recommended: 'Recommended' }
 
 /**
