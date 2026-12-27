@@ -52,6 +52,13 @@ test('the variant sheets say what differs, not a second look', () => {
   assert.doesNotMatch(read('./project-picker.css'), /border-color: var\(--accent\)/)
 })
 
+test('the new devices list is a menu too, with no shell of its own', () => {
+  assert.match(read('./DeviceReview.jsx'), /className=\{`nc-menu nc-menu--wide cn-review/)
+  assert.match(read('./DeviceReview.jsx'), /usePhoneSheet\(panelRef, onClose, phone\)/)
+  const own = block(read('./notices.css'), '.cn-review')
+  assert.doesNotMatch(own, /background|border|box-shadow/)
+})
+
 test('rows are 28px on desktop and their corners nest inside the panel', () => {
   assert.match(block(read('./pickermenu.css'), '.nc-item'), /min-block-size: var\(--control-compact\)/)
   assert.match(base, /--control-compact: 28px;/)
