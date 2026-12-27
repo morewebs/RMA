@@ -236,6 +236,12 @@
   padding-bottom: max(var(--safe-bottom), var(--keyboard-height, 0px));
 }
 
+/* New chat and the way in keep the room for the bars and the keyboard inside
+   themselves, so what travels with the keyboard is not cut off at its edge. */
+.app-frame.is-mobile .main:has(:is(.newchat, .cloudmode)) { padding-bottom: 0; }
+.is-mobile :is(.newchat, .cloudmode) { --under: max(var(--safe-bottom), var(--keyboard-height, 0px)); padding-bottom: var(--under); }
+.is-mobile .nc-welcome { bottom: calc(var(--nc-rest) + var(--under)); overflow: visible; }
+
 /* A conversation runs behind the header and the message box. */
 .app-frame.is-mobile > .app-sheet:has(> .ph) > .app-body:has(.workspace-pane-view > .chatview) { padding-top: 0; }
 .app-frame.is-mobile .main:has(.workspace-pane-view > .chatview) { padding-bottom: 0; }

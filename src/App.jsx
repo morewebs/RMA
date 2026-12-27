@@ -1723,7 +1723,7 @@ function Shell() {
               setupSeed={setupSeed}
               focused={primaryFocused}
               onOpenPlugins={() => goView('plugins')}
-              topRight={<FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} />}
+              topRight={isMobile ? null : <FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} />}
             />
           ))}
         {view === 'machines' && (
@@ -1804,7 +1804,7 @@ function Shell() {
           onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
           presetProject={presetProject?.leafId === leaf.id ? presetProject : undefined}
           setupSeed={setupSeed?.leafId === leaf.id ? setupSeed : undefined}
-          topRight={primary && paneCount(layout) === 1 ? <FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} /> : undefined}
+          topRight={!isMobile && primary && paneCount(layout) === 1 ? <FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} /> : undefined}
           onOpenPlugins={() => goView('plugins')}
         />
       )

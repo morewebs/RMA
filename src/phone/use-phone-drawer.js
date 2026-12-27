@@ -1,11 +1,14 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { haptic } from '../haptics.js'
+import { backPreview } from './back-preview.js'
 import { createDrag } from './drag.js'
 import { createMover } from './mover.js'
 import { SPRINGS, resist, restFor } from './spring.js'
 
 const DIM = 0.4
 const PARALLAX = 48
+// How far a back gesture pulls the page over the drawer before it is let go.
+const LEAN = 0.2
 
 /**
  * The phone's drawer: the page slides right over a sidebar that stays put.
@@ -97,6 +100,18 @@ export function usePhoneDrawer(frameRef, { enabled, swipe = true, open, setOpen 
   // The page and the drawer change in one commit, so they start in one frame.
   useLayoutEffect(() => {
     if (drawer && !drawer.drag.active) drawer.go(open ? 1 : 0)
+  }, [drawer, open])
+
+  useLayoutEffect(() => {
+    if (!drawer || !open) return undefined
+    return backPreview.add({
+      lean(amount) {
+        if (drawer.drag.active || !drawer.measure()) return
+        drawer.state('moving')
+        drawer.mover.set(1 - amount * LEAN)
+      },
+      rest: () => drawer.mover.to(1),
+    })
   }, [drawer, open])
 
   // Turning the phone changes how far the page has to go.

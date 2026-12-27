@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react'
+import { KEYBOARD_EVENT } from './native.js'
 
 /**
  * On a phone the message box floats over the messages. This keeps its height
@@ -13,8 +14,11 @@ export function useComposerRoom(viewRef, enabled) {
     measure()
     const sizes = new ResizeObserver(measure)
     sizes.observe(composer, { box: 'border-box' })
+    // Captured, so the room is there before the thread scrolls to its end.
+    window.addEventListener(KEYBOARD_EVENT, measure, true)
     return () => {
       sizes.disconnect()
+      window.removeEventListener(KEYBOARD_EVENT, measure, true)
       view.style.removeProperty('--composer-height')
     }
   }, [viewRef, enabled])

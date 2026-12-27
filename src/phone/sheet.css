@@ -21,7 +21,7 @@ html [data-phone-sheet][data-phone-sheet] {
   max-width: 560px;
   max-height: calc(100dvh - var(--safe-top) - var(--keyboard-height, 0px) - 40px);
   margin: 0 auto;
-  padding: 0 var(--sheet-pad) max(var(--safe-bottom), 12px);
+  padding: 0 var(--sheet-pad) max(calc(var(--safe-bottom) - var(--keyboard-height, 0px)), 12px);
   border: 0;
   border-radius: 28px 28px 0 0;
   background: var(--surface-raised);

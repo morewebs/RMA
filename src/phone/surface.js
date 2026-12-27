@@ -1,4 +1,8 @@
+import { backPreview } from './back-preview.js'
 import { createMover } from './mover.js'
+
+// How far a back gesture pulls a surface before it is let go.
+const LEAN = 0.16
 
 /**
  * What a sheet and a page share: a panel React owns, a dim layer in front of
@@ -31,6 +35,18 @@ export function createSurface({ panel, close, physics, paint, mark, scrimClass, 
   mover.set(0)
   mover.to(1)
 
+  const forget = backPreview.add({
+    lean(amount) {
+      if (gone) return
+      held = true
+      mover.set(1 - amount * LEAN)
+    },
+    rest() {
+      held = false
+      if (!gone) mover.to(1)
+    },
+  })
+
   const ask = (velocity = 0) => {
     speed = velocity
     close()
@@ -45,6 +61,7 @@ export function createSurface({ panel, close, physics, paint, mark, scrimClass, 
   const leave = (certain) => {
     if (gone) return
     gone = true
+    forget()
     const from = mover.value
     const copy = panel.cloneNode(true)
     const shade = scrim.cloneNode(false)
@@ -86,6 +103,7 @@ export function createSurface({ panel, close, physics, paint, mark, scrimClass, 
     detach() {
       if (panel.isConnected) leave(false)
       gone = true
+      forget()
       mover.clear()
       scrim.remove()
       panel.style.visibility = ''

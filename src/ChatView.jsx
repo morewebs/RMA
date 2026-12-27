@@ -79,6 +79,7 @@ import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
+import { KEYBOARD_EVENT } from './phone/native.js'
 import { useComposerRoom } from './phone/use-composer-room.js'
 import { findDevServers } from './devservers.js'
 import { isBrowsing, requestBrowser } from './browser-placement.js'
@@ -1648,7 +1649,11 @@ export default function ChatView({
     ro.observe(el)
     // Its padding too: on a phone that is the room the message box takes.
     if (threadRef.current) ro.observe(threadRef.current, { box: 'border-box' })
-    return () => ro.disconnect()
+    window.addEventListener(KEYBOARD_EVENT, keepLatest)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener(KEYBOARD_EVENT, keepLatest)
+    }
   }, [chat.id])
 
   const launch = useRef(null)

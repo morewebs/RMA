@@ -1,0 +1,215 @@
+package space.moreweb.openremote.phone
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.animation.LinearInterpolator
+import android.webkit.WebView
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.Plugin
+import java.util.Locale
+
+@InvokeArg
+class HapticArgs {
+  var kind: String = "tick"
+}
+
+@InvokeArg
+class ThemeArgs {
+  var dark: Boolean = true
+}
+
+/**
+ * What a web page cannot do for itself on a phone. The console fills the whole
+ * screen, and this tells it what the system covers, when the keyboard starts to
+ * move and how, and how far a back gesture has come. It answers with taps for
+ * the hand and the colour of the system bars.
+ *
+ * The page's half is src/phone/native.js.
+ */
+@TauriPlugin
+class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
+  private var page: WebView? = null
+  private var keyboardMoving = false
+  private var keyboardHeld = false
+  private var keyboard = -1
+  private var edges: Insets? = null
+
+  private val density get() = activity.resources.displayMetrics.density
+
+  // Tauri's own callback goes back in the page's history. This one, asked
+  // first, does the same and lets the page follow the finger meanwhile.
+  private val back = object : OnBackPressedCallback(false) {
+    override fun handleOnBackStarted(backEvent: BackEventCompat) = tell("backStart()")
+    override fun handleOnBackProgressed(backEvent: BackEventCompat) =
+      tell("backMove(${number(backEvent.progress)})")
+    override fun handleOnBackCancelled() = tell("backCancel()")
+    override fun handleOnBackPressed() {
+      tell("backDone()")
+      page?.goBack()
+    }
+  }
+
+  override fun load(webView: WebView) {
+    page = webView
+    (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
+    firstEdges()?.let { insets ->
+      edges = insets
+      // The first frame already stands clear of the bars.
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        WebViewCompat.addDocumentStartJavaScript(webView, "if (window === top) { ${edgeScript(insets)} }", setOf("*"))
+      }
+    }
+    follow(activity.findViewById(android.R.id.content))
+  }
+
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    activity.runOnUiThread { back.isEnabled = webView.canGoBack() }
+  }
+
+  private fun follow(content: View) {
+    ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
+      val now = insets.getInsets(BARS)
+      if (now != edges) {
+        edges = now
+        run(edgeScript(now))
+      }
+      // During a move the page has its own timing. This is for a keyboard
+      // that changes without one: a rotation, or animations turned off.
+      if (!keyboardMoving) keyboardAt(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.setWindowInsetsAnimationCallback(content, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+      override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+        if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) keyboardMoving = true
+      }
+
+      override fun onStart(
+        animation: WindowInsetsAnimationCompat,
+        bounds: WindowInsetsAnimationCompat.BoundsCompat,
+      ): WindowInsetsAnimationCompat.BoundsCompat {
+        if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) {
+          // A finger drives it, so there is no time or curve to send.
+          keyboardHeld = animation.durationMillis <= 0
+          if (keyboardHeld) return bounds
+          // By now the window's insets are those of the end.
+          val end = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+          if (end != keyboard) {
+            keyboard = end
+            val curve = animation.interpolator ?: LinearInterpolator()
+            val steps = (0..STEPS).joinToString(",") { number(curve.getInterpolation(it / STEPS.toFloat())) }
+            tell("keyboard(${css(end)},${animation.durationMillis},[$steps],${System.currentTimeMillis()})")
+          }
+        }
+        return bounds
+      }
+
+      override fun onProgress(
+        insets: WindowInsetsCompat,
+        running: MutableList<WindowInsetsAnimationCompat>,
+      ): WindowInsetsCompat {
+        if (keyboardHeld) tell("keyboardMove(${css(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)})")
+        return insets
+      }
+
+      override fun onEnd(animation: WindowInsetsAnimationCompat) {
+        if (animation.typeMask and WindowInsetsCompat.Type.ime() == 0) return
+        keyboardMoving = false
+        // One that was held ends wherever it was let go to, and the page
+        // drops its shift even when that is where it began.
+        if (keyboardHeld) keyboard = -1
+        keyboardHeld = false
+        keyboardAt(ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0)
+      }
+    })
+    ViewCompat.requestApplyInsets(content)
+  }
+
+  private fun keyboardAt(height: Int) {
+    if (height == keyboard) return
+    keyboard = height
+    tell("keyboard(${css(height)},0,[])")
+  }
+
+  /** What the system covers before the first layout has said so. */
+  private fun firstEdges(): Insets? {
+    val shown = activity.window?.decorView?.let(ViewCompat::getRootWindowInsets)
+    if (shown != null) return shown.getInsets(BARS)
+    if (Build.VERSION.SDK_INT < 30) return null
+    return WindowInsetsCompat.toWindowInsetsCompat(activity.windowManager.currentWindowMetrics.windowInsets).getInsets(BARS)
+  }
+
+  private fun edgeScript(insets: Insets) = "(function (s) { if (!s) return;" +
+    "s.setProperty('--safe-top','${css(insets.top)}px');" +
+    "s.setProperty('--safe-right','${css(insets.right)}px');" +
+    "s.setProperty('--safe-bottom','${css(insets.bottom)}px');" +
+    "s.setProperty('--safe-left','${css(insets.left)}px')" +
+    "})(document.documentElement && document.documentElement.style)"
+
+  private fun css(pixels: Int) = number(pixels / density)
+
+  // A comma for the decimal point would end the argument.
+  private fun number(value: Float) = String.format(Locale.ROOT, "%.3f", value)
+
+  private fun tell(call: String) = run("window.__rmaPhone && window.__rmaPhone.$call")
+
+  private fun run(script: String) {
+    activity.runOnUiThread { page?.evaluateJavascript(script, null) }
+  }
+
+  @Command
+  fun haptic(invoke: Invoke) {
+    val kind = invoke.parseArgs(HapticArgs::class.java).kind
+    activity.runOnUiThread {
+      page?.performHapticFeedback(
+        when (kind) {
+          "confirm" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+          "success" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.VIRTUAL_KEY
+          "warning" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+          else -> HapticFeedbackConstants.CLOCK_TICK
+        },
+      )
+      invoke.resolve()
+    }
+  }
+
+  /** Icons in the system bars that show on the page's theme. */
+  @Command
+  fun theme(invoke: Invoke) {
+    val dark = invoke.parseArgs(ThemeArgs::class.java).dark
+    activity.runOnUiThread {
+      activity.window?.let { window ->
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+          isAppearanceLightStatusBars = !dark
+          isAppearanceLightNavigationBars = !dark
+        }
+        // Shows for a moment when the window changes size before the page does.
+        activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(Color.parseColor(if (dark) "#191919" else "#FBFCFE"))
+      }
+      // A page that was loaded again starts without what it was told.
+      edges?.let { run(edgeScript(it)) }
+      if (keyboard > 0) tell("keyboard(${css(keyboard)},0,[])")
+      invoke.resolve()
+    }
+  }
+
+  private companion object {
+    val BARS = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+    const val STEPS = 16
+  }
+}
