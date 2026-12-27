@@ -7,6 +7,7 @@ members = [
     "crates/openremote-claude",
     "crates/openremote-codex",
     "crates/openremote-grok",
+    "crates/openremote-muse",
     "crates/openremote-pi",
     "crates/openremote-opencode",
     "crates/openremote-agy",
@@ -37,7 +38,7 @@ license = "MPL-2.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs", "signal"] }
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 thiserror = "2"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
