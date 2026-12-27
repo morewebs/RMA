@@ -313,6 +313,9 @@ try {
   const visible = (selector) =>
     `Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`
   const wait = (expression, label = expression) => until(() => evalPage(expression), label)
+  // A window or a phone page has stopped moving, so it can be measured.
+  const settled = (selector) => wait(`document.getAnimations().every((a) =>
+    a.playState === 'finished' || !a.effect?.target?.contains(document.querySelector(${JSON.stringify(selector)})))`, `${selector} at rest`)
   let nav = 0
   const navigate = async (path, hash = '', extra = '') => {
     const search = `?fixture=${++nav}${extra}`
@@ -806,6 +809,7 @@ try {
         })`)
         throw new Error(`${error.message} (${JSON.stringify(state)})`)
       }
+      await settled('.kb-palette')
       assert.equal(await evalPage(`(() => {
         const rect = document.querySelector('.kb-palette').getBoundingClientRect()
         return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0
@@ -934,7 +938,7 @@ try {
         await open()
         await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent === 'Checking limits…'")
         // Let the opening transition finish before measuring the layout.
-        await wait(`document.getAnimations().every((a) => a.playState === 'finished' || !a.effect?.target?.contains(document.querySelector('${windowSelector}')))`, 'the window finished opening')
+        await settled(windowSelector)
         const frame = await bounds(windowSelector)
         const appTitle = await bounds(heading)
         const detailsAnchor = await bounds(disclosure)
@@ -979,6 +983,7 @@ try {
       await wait(visible('.dv-apps[data-phone-screen] .dv-apps-app-picker'))
       await wait(visible('.dv-apps-usage .usage-bar'))
       assert.equal(await evalPage(visible('.dv-apps-nav')), false)
+      await settled('.dv-apps')
       const phone = await bounds('.dv-apps')
       assert.equal(phone.width, 390)
       assert.equal(phone.height, 720)
