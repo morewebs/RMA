@@ -6,6 +6,7 @@
 //! - [`preferences`] - per-user roster preferences (`pinned`, `hidden`, `paused_for_user`, notification level).
 //! - [`acl`] - fail-closed "Who can ask" per-connector allowlists and event filters.
 //! - [`brief`] - Bot Brief builder with prompt-injection guardrails, mode flags, memory envelopes, and transport attribution.
+//! - [`events`] - what can start a routine besides the clock, each event once, with limits on how often.
 //! - [`guard`] - deterministic Safety Guard rule engine (`ExplicitDeny > HardcodedHighRiskGuard > ExplicitAllow > DefaultAsk`).
 //! - [`inbound`] - short prompt text for webhook bodies, inside a wrapper they cannot close.
 //! - [`import`] - secret-stripping importer for Orca, PandaCode, OpenClaw, and plain Markdown bot folders.
@@ -20,6 +21,7 @@
 pub mod acl;
 pub mod artifacts;
 pub mod brief;
+pub mod events;
 pub mod guard;
 pub mod hash;
 pub mod import;
@@ -43,6 +45,10 @@ pub use artifacts::{
 pub use brief::{
     BotBrief, BotBriefInput, BriefConstraints, BriefMode, ExternalTriggerContext, build_bot_brief,
     build_bot_brief_with_tools, format_attributed_message, format_memory_context_envelope,
+};
+pub use events::{
+    EventBatch, EventKind, EventMemory, EventsStore, Happening, Held, HeldReason, RoutineEvent,
+    event_prompt, is_repository,
 };
 pub use guard::{
     GuardAction, GuardAuditEntry, GuardDecision, GuardRequest, GuardRule, GuardRuleKind,
@@ -100,9 +106,9 @@ pub use routines::{
     CronSchedule, DEFAULT_CHIEF_INSTRUCTIONS, DueRoutines, FATIGUE_FAILURE_LIMIT, FatigueAlert,
     Goal, GoalProgressEntry, GoalStatus, GoalTrigger, InstructionVersion, MAX_CHIEF_BOTS_PER_SWEEP,
     MAX_ENABLED_ROUTINES_PER_USER, MAX_UNATTENDED_STEPS, MIN_ROUTINE_INTERVAL_MINS,
-    MISSED_WINDOW_GRACE_MS, MergedRoutineRow, PROACTIVITY_AUTO_PAUSE_IGNORED, Routine, RoutineBand,
-    RoutineDraft, RoutineEdit, RoutineError, RoutineReadOutcome, RoutineRunRecord, RoutinesStore,
-    RunOutcome, local_zone, parse_routine_sentence, zone_named,
+    MISSED_WINDOW_GRACE_MS, MergedRoutineRow, NewEventRoutine, PROACTIVITY_AUTO_PAUSE_IGNORED,
+    Routine, RoutineBand, RoutineDraft, RoutineEdit, RoutineError, RoutineReadOutcome,
+    RoutineRunRecord, RoutinesStore, RunOutcome, local_zone, parse_routine_sentence, zone_named,
 };
 pub use store::{BotRecord, BotStore, MemoryAppend, UndoMemoryResult, UpkeepError, UpkeepOutcome};
 pub use templates::{BotTemplate, find_template, starter_templates};

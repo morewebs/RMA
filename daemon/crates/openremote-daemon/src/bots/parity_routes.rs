@@ -25,9 +25,9 @@ use openremote_bots::{
     CheckInCadence, CheckInFeedback, CoverageMode, CredentialKind, CronSchedule, DemonstrationStep,
     ExactEditOp, FatigueAlert, GoalStatus, GuardRule, InitiatorKind, JsonPatchOp,
     MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext, RoutineBand, RoutineEdit,
-    SemanticActionKind, build_ooxml_entries, constant_time_eq, cross_assistant_import_prompt,
-    curated_memory_source_options, local_zone, now_ms, parse_routine_sentence, sha256_hex,
-    slugify_bot_id, translate_boundary, validate_bot_id,
+    RoutineEvent, SemanticActionKind, build_ooxml_entries, constant_time_eq,
+    cross_assistant_import_prompt, curated_memory_source_options, local_zone, now_ms,
+    parse_routine_sentence, sha256_hex, slugify_bot_id, translate_boundary, validate_bot_id,
 };
 use openremote_core::SessionId;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -1150,6 +1150,8 @@ struct EditRoutineBody {
     #[serde(default)]
     trigger: Option<EditTriggerBody>,
     #[serde(default)]
+    event: Option<RoutineEvent>,
+    #[serde(default)]
     enabled: Option<bool>,
 }
 
@@ -1175,6 +1177,7 @@ async fn edit_routine(
             cadence: body.cadence,
             success_criteria: body.success_criteria,
             trigger: body.trigger.map(|t| (t.source, t.event)),
+            event: body.event,
             enabled: body.enabled,
         },
     )?;

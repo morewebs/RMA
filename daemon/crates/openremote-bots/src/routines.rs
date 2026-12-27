@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::events::{EventKind, RoutineEvent};
 use crate::model::{BotError, now_ms};
 use crate::store::write_atomic;
 
@@ -32,6 +33,11 @@ pub const MAX_CHIEF_BOTS_PER_SWEEP: usize = 8;
 pub const PROACTIVITY_AUTO_PAUSE_IGNORED: usize = 10;
 /// Default retention for Chief of Staff closed items (30 days in ms).
 pub const CHIEF_CLOSED_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Said of a goal that waited for an event before RMA could start it.
+const OPEN_TO_FINISH: &str = "Open it and pick what starts it.";
+/// Said of a check the owner has not looked at for a long time.
+const UNREAD: &str = "Paused itself: its last finds went unread";
 
 const ROUTINES_STATE_FILE: &str = "routines-state.json";
 const CHECKIN_LEARNED_FILE: &str = "CHECKIN_LEARNED.md";
@@ -421,6 +427,13 @@ pub struct Routine {
     pub last_run_status: Option<RunOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// What starts it in place of the clock. `cron_5` is empty then and
+    /// `next_fire_at_ms` never comes, so an older RMA leaves it alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<RoutineEvent>,
+    /// Why it is off, when RMA turned it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub created_at_ms: i64,
 }
 
@@ -442,15 +455,25 @@ impl Routine {
             Some(RunOutcome::Failed | RunOutcome::StoppedMaxSteps | RunOutcome::StoppedLoop)
         ) {
             RoutineBand::Warning
-        } else if self.enabled {
-            RoutineBand::ScheduledOn
-        } else {
+        } else if !self.enabled {
             RoutineBand::OffOrDone
+        } else if self.event.is_some() {
+            RoutineBand::EventOrManual
+        } else {
+            RoutineBand::ScheduledOn
         }
     }
 
-    /// When this fires next after `after_ms`, on the clocks of its zone.
+    /// When this fires next after `after_ms`, on the clocks of its zone. What
+    /// an event starts never does.
     fn next_after(&self, after_ms: i64) -> Result<i64, RoutineError> {
+        if self.event.is_some() {
+            return Ok(i64::MAX);
+        }
+        if self.cron_5.trim().is_empty() {
+            // An older RMA saved it and dropped the event.
+            return Err(RoutineError::InvalidInput(OPEN_TO_FINISH.to_string()));
+        }
         let schedule = CronSchedule::parse(&self.cron_5)?;
         schedule
             .next_fire_in(after_ms, zone_named(&self.timezone))
@@ -519,12 +542,26 @@ pub struct Goal {
     pub target_session_id: Option<String>,
     #[serde(default)]
     pub progress_notes: Vec<GoalProgressEntry>,
+    /// Events it was to wait for. Nothing ever started one: a routine with an
+    /// `event` takes its place once the owner has said which.
     #[serde(default)]
     pub triggers: Vec<GoalTrigger>,
     pub created_at_ms: i64,
 }
 
 impl Goal {
+    /// It waits for something RMA cannot start it for as it is.
+    fn needs_an_event(&self) -> bool {
+        !self.triggers.is_empty() && self.status != GoalStatus::Completed
+    }
+
+    fn may_go_on(&self) -> Result<(), RoutineError> {
+        match self.needs_an_event() {
+            true => Err(RoutineError::InvalidInput(OPEN_TO_FINISH.to_string())),
+            false => Ok(()),
+        }
+    }
+
     pub fn band(&self) -> RoutineBand {
         match self.status {
             GoalStatus::Active => RoutineBand::EventOrManual,
@@ -612,6 +649,13 @@ pub struct MergedRoutineRow {
     pub enabled: bool,
     pub next_fire_at_ms: Option<i64>,
     pub last_error: Option<String>,
+    /// What starts it. On a goal: what its old event surely meant, for the
+    /// owner to confirm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<RoutineEvent>,
+    /// Why RMA turned it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// What to change about a routine, goal, or proactive check. A field left as
@@ -630,7 +674,23 @@ pub struct RoutineEdit {
     pub success_criteria: Option<Option<String>>,
     /// Goals only: the source and event that replace its triggers.
     pub trigger: Option<(String, String)>,
+    /// Routines only: an event in place of the clock. A new `cron_5` puts the
+    /// clock back.
+    pub event: Option<RoutineEvent>,
     pub enabled: Option<bool>,
+}
+
+/// An event routine to make.
+#[derive(Clone, Debug)]
+pub struct NewEventRoutine {
+    pub bot_id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub instruction: String,
+    pub event: RoutineEvent,
+    pub enabled: bool,
+    /// The routine, goal or check it takes the place of. That one goes.
+    pub replaces: Option<String>,
 }
 
 /// `None` when the edit leaves this text alone, an error when it empties it.
@@ -654,6 +714,9 @@ pub struct RoutineDraft {
     pub timezone: String,
     pub done_when: Option<String>,
     pub how_often: Option<CheckInCadence>,
+    /// The event the sentence names, when it starts on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<EventKind>,
 }
 
 /// Tagged response from zero-write `POST /routines/read`.
@@ -705,12 +768,20 @@ pub fn parse_routine_sentence(
         }
     }
 
+    let named = EventKind::named_in(trimmed);
+    // "When a check fails, let me know", and "let me know when a check fails".
+    let on_event = lower.starts_with("when ")
+        || lower.contains("whenever ")
+        || (lower.contains("on new ") && infer_cron_from_nl(&lower).is_none())
+        || (named.is_some() && (lower.contains(" me when ") || lower.contains(" me know when ")));
+
     let only_tell = lower.contains("only tell")
         || lower.contains("let me know")
         || lower.contains("watch ")
         || lower.contains("check in")
         || lower.contains("notify me")
-        || lower.contains("alert me");
+        || lower.contains("alert me")
+        || (on_event && lower.contains("tell me"));
 
     // Refuse proactive checks watching public web URLs.
     if only_tell && (lower.contains("http://") || lower.contains("https://")) {
@@ -736,7 +807,9 @@ pub fn parse_routine_sentence(
     for app in ["linear", "gmail", "slack", "notion", "github", "sheets"] {
         if lower.contains(app) && !bot_apps.is_empty() {
             let has_app = bot_apps.iter().any(|a| a.eq_ignore_ascii_case(app));
-            if !has_app {
+            // RMA asks GitHub for its events itself.
+            let asked = app == "github" && on_event;
+            if !has_app && !asked {
                 return RoutineReadOutcome::Refused {
                     detail: format!("This Bot does not currently have access to {app}."),
                     fix: Some("connect_app".to_string()),
@@ -766,7 +839,7 @@ pub fn parse_routine_sentence(
         .trim()
         .to_string();
 
-    if only_tell {
+    if only_tell && !on_event {
         // Check duplicate proactive subject.
         if existing_check_in_subjects
             .iter()
@@ -812,6 +885,7 @@ pub fn parse_routine_sentence(
             timezone: timezone.to_string(),
             done_when: None,
             how_often: cadence,
+            event: None,
         };
         return match cadence {
             Some(_) => RoutineReadOutcome::Ready { draft },
@@ -823,29 +897,25 @@ pub fn parse_routine_sentence(
     }
 
     // Event-driven triggers.
-    if lower.starts_with("when ") || lower.contains("whenever ") || lower.contains("on new ") {
+    if on_event {
         let draft = RoutineDraft {
             bot_id,
             name,
             what: trimmed.to_string(),
-            does: "act".to_string(),
+            does: if only_tell { "only_tell" } else { "act" }.to_string(),
             starts: "event".to_string(),
             cron_5: None,
             timezone: timezone.to_string(),
             done_when: extract_until(&lower),
             how_often: None,
+            event: named,
         };
-        if lower.contains("pr")
-            || lower.contains("pull request")
-            || lower.contains("issue")
-            || lower.contains("webhook")
-            || lower.contains("ticket")
-        {
-            return RoutineReadOutcome::Ready { draft };
-        }
-        return RoutineReadOutcome::NeedsMore {
-            missing: "event".to_string(),
-            draft,
+        return match named {
+            Some(_) => RoutineReadOutcome::Ready { draft },
+            None => RoutineReadOutcome::NeedsMore {
+                missing: "event".to_string(),
+                draft,
+            },
         };
     }
 
@@ -876,6 +946,7 @@ pub fn parse_routine_sentence(
         timezone: timezone.to_string(),
         done_when,
         how_often: None,
+        event: None,
     };
 
     match cron_5 {
@@ -1084,6 +1155,29 @@ pub struct RoutinesStore {
     lock: Arc<Mutex<()>>,
 }
 
+fn remove_row(state: &mut RoutinesStateFile, id: &str) -> bool {
+    let count = |s: &RoutinesStateFile| s.routines.len() + s.goals.len() + s.check_ins.len();
+    let before = count(state);
+    state.routines.retain(|r| r.id != id);
+    state.goals.retain(|g| g.id != id);
+    state.check_ins.retain(|c| c.id != id);
+    for r in &mut state.routines {
+        r.linked_goal_ids.retain(|goal| goal != id);
+        if r.goal_id.as_deref() == Some(id) {
+            r.goal_id = None;
+        }
+    }
+    count(state) != before
+}
+
+fn room_for_one(state: &RoutinesStateFile, owner: &str) -> Result<(), RoutineError> {
+    let of_owner = |r: &&Routine| r.owner_id == owner && r.enabled;
+    match state.routines.iter().filter(of_owner).count() < MAX_ENABLED_ROUTINES_PER_USER {
+        true => Ok(()),
+        false => Err(RoutineError::EnabledCapReached(owner.to_string())),
+    }
+}
+
 /// What `collect_due` found.
 #[derive(Debug, Default)]
 pub struct DueRoutines {
@@ -1145,17 +1239,22 @@ impl RoutinesStore {
                 bot_id: r.bot_id.clone(),
                 name: r.name.clone(),
                 what: r.instruction.clone(),
-                starts: format!("{} ({})", r.cron_5, r.timezone),
-                does: "Act for you".to_string(),
-                until,
+                starts: match &r.event {
+                    Some(event) => event.words(),
+                    None => format!("{} ({})", r.cron_5, r.timezone),
+                },
+                does: match &r.event {
+                    Some(event) if event.only_tells => "Only tell you",
+                    _ => "Act for you",
+                }
+                .to_string(),
+                until: until.or_else(|| r.event.as_ref()?.until.clone()),
                 band: r.band(),
                 enabled: r.enabled,
-                next_fire_at_ms: if r.enabled {
-                    Some(r.next_fire_at_ms)
-                } else {
-                    None
-                },
+                next_fire_at_ms: (r.enabled && r.event.is_none()).then_some(r.next_fire_at_ms),
                 last_error: r.last_error.clone(),
+                event: r.event.clone(),
+                note: r.note.clone(),
             });
         }
         for g in &state.goals {
@@ -1176,6 +1275,15 @@ impl RoutinesStore {
                 enabled: g.status == GoalStatus::Active,
                 next_fire_at_ms: None,
                 last_error: None,
+                event: g.triggers.first().and_then(|t| {
+                    Some(RoutineEvent {
+                        kind: EventKind::of_old_trigger(&t.source, &t.event)?,
+                        repository: None,
+                        only_tells: false,
+                        until: g.success_criteria.clone(),
+                    })
+                }),
+                note: g.needs_an_event().then(|| OPEN_TO_FINISH.to_string()),
             });
         }
         for c in &state.check_ins {
@@ -1200,6 +1308,8 @@ impl RoutinesStore {
                     None
                 },
                 last_error: None,
+                event: None,
+                note: None,
             });
         }
         rows.sort_by(|a, b| {
@@ -1265,11 +1375,108 @@ impl RoutinesStore {
             consecutive_failures: 0,
             last_run_status: None,
             last_error: None,
+            event: None,
+            note: None,
             created_at_ms: now,
         };
         state.routines.push(routine.clone());
         self.save(&state)?;
         Ok(routine)
+    }
+
+    /// Makes a routine an event starts. It takes the place of `replaces` in
+    /// one write, so neither both nor none of them is ever there.
+    pub fn create_event_routine(&self, new: NewEventRoutine) -> Result<Routine, RoutineError> {
+        let event = new.event.checked().map_err(RoutineError::InvalidInput)?;
+        let name = edited_text(Some(&new.name), "the name")?.unwrap_or_default();
+        let instruction =
+            edited_text(Some(&new.instruction), "the instruction")?.unwrap_or_default();
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        if let Some(old) = &new.replaces {
+            if !remove_row(&mut state, old) {
+                return Err(RoutineError::NotFound(old.clone()));
+            }
+        }
+        if new.enabled {
+            room_for_one(&state, &new.owner_id)?;
+        }
+        let routine = Routine {
+            id: format!("rt-{}", Uuid::new_v4().simple()),
+            bot_id: new.bot_id,
+            owner_id: new.owner_id,
+            name,
+            instruction,
+            cron_5: String::new(),
+            timezone: local_zone().name().to_string(),
+            target_session_id: None,
+            goal_id: None,
+            linked_goal_ids: Vec::new(),
+            enabled: new.enabled,
+            running: false,
+            next_fire_at_ms: i64::MAX,
+            consecutive_failures: 0,
+            last_run_status: None,
+            last_error: None,
+            event: Some(event),
+            note: None,
+            created_at_ms: now_ms(),
+        };
+        state.routines.push(routine.clone());
+        self.save(&state)?;
+        Ok(routine)
+    }
+
+    /// Ends a routine whose "until" has come true.
+    pub fn complete_routine(&self, id: &str) -> Result<Routine, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let r = state
+            .routines
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| RoutineError::NotFound(id.to_string()))?;
+        r.enabled = false;
+        r.note = Some("Done".to_string());
+        let out = r.clone();
+        self.save(&state)?;
+        Ok(out)
+    }
+
+    /// Turns off what waits for an event and cannot be started as it is: goals
+    /// from before events worked, and routines whose event an older RMA
+    /// dropped. They stay, and their rows say what to do.
+    pub fn set_aside_old_events(&self) -> Result<usize, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let mut changed = 0;
+        for g in &mut state.goals {
+            if g.needs_an_event() && g.status == GoalStatus::Active {
+                g.status = GoalStatus::Paused;
+                changed += 1;
+            }
+        }
+        for r in &mut state.routines {
+            if r.enabled && r.event.is_none() && r.cron_5.trim().is_empty() {
+                r.enabled = false;
+                r.note = Some(OPEN_TO_FINISH.to_string());
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            self.save(&state)?;
+        }
+        Ok(changed)
+    }
+
+    /// When the runs that ended since `since_ms` began and ended. What was made
+    /// in between may be their own doing.
+    pub fn times_at_work(&self, since_ms: i64) -> Result<Vec<(i64, i64)>, RoutineError> {
+        let runs = self.load()?.runs.into_iter();
+        Ok(runs
+            .filter(|run| run.finished_at_ms >= since_ms)
+            .map(|run| (run.started_at_ms, run.finished_at_ms))
+            .collect())
     }
 
     pub fn pause_routine(&self, id: &str) -> Result<Routine, RoutineError> {
@@ -1320,6 +1527,7 @@ impl RoutinesStore {
         r.enabled = true;
         r.consecutive_failures = 0;
         r.last_error = None;
+        r.note = None;
         let out = r.clone();
         self.save(&state)?;
         Ok(out)
@@ -1347,7 +1555,7 @@ impl RoutinesStore {
                 "'{id}' has no {field} to change"
             )))
         };
-        let for_routine = edit.cron_5.is_some() || edit.timezone.is_some();
+        let for_routine = edit.cron_5.is_some() || edit.timezone.is_some() || edit.event.is_some();
         let for_goal = edit.success_criteria.is_some() || edit.trigger.is_some();
         let _guard = self.lock();
         let mut state = self.load()?;
@@ -1358,7 +1566,16 @@ impl RoutinesStore {
                 return refuse("cadence, end, or event");
             }
             let mut r = state.routines[at].clone();
-            if for_routine {
+            if let Some(event) = &edit.event {
+                if edit.cron_5.is_some() {
+                    return refuse("time and event at once");
+                }
+                let event = event.clone().checked();
+                r.event = Some(event.map_err(RoutineError::InvalidInput)?);
+                r.cron_5 = String::new();
+                r.next_fire_at_ms = i64::MAX;
+                r.note = None;
+            } else if edit.cron_5.is_some() || (edit.timezone.is_some() && r.event.is_none()) {
                 let sched = CronSchedule::parse(edit.cron_5.as_deref().unwrap_or(&r.cron_5))?;
                 sched.validate_min_cadence()?;
                 let named = edit.timezone.as_deref().unwrap_or(&r.timezone);
@@ -1370,6 +1587,8 @@ impl RoutinesStore {
                 r.next_fire_at_ms = sched.next_fire_in(now, zone).ok_or_else(|| sched.never())?;
                 r.timezone = zone.name().to_string();
                 r.cron_5 = sched.raw;
+                r.event = None;
+                r.note = None;
             }
             if edit.enabled == Some(true) && !r.enabled {
                 let count = state
@@ -1383,6 +1602,7 @@ impl RoutinesStore {
                 r.next_fire_at_ms = r.next_after(now)?;
                 r.consecutive_failures = 0;
                 r.last_error = None;
+                r.note = None;
             }
             r.enabled = edit.enabled.unwrap_or(r.enabled);
             r.name = name.unwrap_or(r.name);
@@ -1415,9 +1635,15 @@ impl RoutinesStore {
                     filter: None,
                     enabled: true,
                 }];
+                if g.status == GoalStatus::Active {
+                    g.status = GoalStatus::Paused;
+                }
             }
             match edit.enabled {
-                Some(true) => g.status = GoalStatus::Active,
+                Some(true) => {
+                    g.may_go_on()?;
+                    g.status = GoalStatus::Active;
+                }
                 Some(false) if g.status == GoalStatus::Active => g.status = GoalStatus::Paused,
                 _ => {}
             }
@@ -1453,19 +1679,8 @@ impl RoutinesStore {
     pub fn delete_row(&self, id: &str) -> Result<bool, RoutineError> {
         let _guard = self.lock();
         let mut state = self.load()?;
-        let count = |s: &RoutinesStateFile| s.routines.len() + s.goals.len() + s.check_ins.len();
-        let before = count(&state);
-        state.routines.retain(|r| r.id != id);
-        state.goals.retain(|g| g.id != id);
-        state.check_ins.retain(|c| c.id != id);
-        if count(&state) == before {
+        if !remove_row(&mut state, id) {
             return Ok(false);
-        }
-        for r in &mut state.routines {
-            r.linked_goal_ids.retain(|goal| goal != id);
-            if r.goal_id.as_deref() == Some(id) {
-                r.goal_id = None;
-            }
         }
         self.save(&state)?;
         Ok(true)
@@ -1806,12 +2021,16 @@ impl RoutinesStore {
             .iter_mut()
             .find(|g| g.id == goal_id)
             .ok_or_else(|| RoutineError::NotFound(goal_id.to_string()))?;
+        if status == GoalStatus::Active {
+            g.may_go_on()?;
+        }
         g.status = status;
         let out = g.clone();
         self.save(&state)?;
         Ok(out)
     }
 
+    /// An older console still saves an event this way. It is kept, off.
     pub fn add_goal_trigger(
         &self,
         goal_id: &str,
@@ -1833,6 +2052,9 @@ impl RoutinesStore {
             filter,
             enabled: true,
         });
+        if g.status == GoalStatus::Active {
+            g.status = GoalStatus::Paused;
+        }
         let out = g.clone();
         self.save(&state)?;
         Ok(out)
@@ -1939,6 +2161,10 @@ impl RoutinesStore {
             if ignored >= PROACTIVITY_AUTO_PAUSE_IGNORED {
                 for c in state.check_ins.iter_mut().filter(|c| &c.id == id) {
                     c.auto_paused = true;
+                }
+                for r in state.routines.iter_mut().filter(|r| &r.id == id) {
+                    r.enabled = false;
+                    r.note = Some(UNREAD.to_string());
                 }
             }
         }
