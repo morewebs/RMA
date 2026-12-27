@@ -123,12 +123,12 @@ test('the calls are a closed list, each gated by the power the record holds', ()
   assert.match(refusal('composer.insert', none), /adds nothing to the composer/)
   assert.equal(refusal('composer.insert', { ...none, inputs: [{ id: 'say' }] }), null)
   // A plugin's own things need no power.
-  for (const call of ['settings.get', 'files.read', 'ui.toast', 'ui.openView', 'ui.openSettings']) {
+  for (const call of ['settings.get', 'files.read', 'ui.toast', 'ui.openView', 'ui.openSettings', 'haptic', 'sheet']) {
     assert.equal(refusal(call, none), null, call)
   }
   // The chat calls reach exactly the daemon's five methods.
   assert.deepEqual(Object.values(CHAT_CALLS).sort(), ['chats/list', 'chats/prompt', 'chats/read', 'chats/start', 'chats/stop'])
-  assert.equal(ALL_CALLS.size, 19)
+  assert.equal(ALL_CALLS.size, 21)
 })
 
 test("a process plugin's pages ask its program, and reach chats and the network only through it", () => {
