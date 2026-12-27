@@ -437,3 +437,17 @@ body:has(.app-frame.is-mobile) .dv-modal .bt-schedule-days button { min-height: 
 body:has(.app-frame.is-mobile) .dv-modal .rt-foot .bt-btn { min-height: 48px; border-radius: 24px; font-size: 16px; }
 body:has(.app-frame.is-mobile) .dv-modal .machine-paths li { border: 0; }
 body:has(.app-frame.is-mobile) .dv-modal .machine-paths button { min-height: 48px; border: 0; border-radius: 12px; background: var(--surface-control); }
+
+/* ---- signed out: the story in the middle, the way in under the thumb ---- */
+
+.app-frame.is-mobile > .app-sheet:has(.cloudmode) > .ph > .ph-title { visibility: hidden; }
+.is-mobile > .app-sheet .cm-panel { box-sizing: border-box; justify-content: center; width: 100%; max-width: 480px; height: 100%; padding: 0 24px max(var(--safe-bottom), 24px); }
+.is-mobile > .app-sheet .cm-hero { margin-top: auto; }
+.is-mobile > .app-sheet .cm-title { font-size: 26px; line-height: 32px; text-wrap: balance; }
+.is-mobile > .app-sheet .cm-body { font-size: 16px; line-height: 24px; text-wrap: pretty; }
+.is-mobile > .app-sheet .cm-error { font-size: 14px; line-height: 20px; }
+.is-mobile > .app-sheet .cm-actions { margin-top: auto; padding-top: 24px; }
+.is-mobile > .app-sheet .cm-signin { width: 100%; }
+.is-mobile > .app-sheet .cm-door { width: 100%; }
+.is-mobile > .app-sheet .cm-actions :is(.cm-back.primary, .cm-back.secondary) { width: 100%; height: 52px; border-radius: 26px; font-size: 16px; }
+.is-mobile > .app-sheet .cm-cancel { height: 44px; font-size: 14px; }
