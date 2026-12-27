@@ -387,7 +387,7 @@ impl Driver {
                 let config = driver
                     .call_within("config/read", json!({"cwd": cwd}), CONFIG_READ_TIMEOUT)
                     .await?;
-                crate::folder_limit::turn_off_servers(&mut params, &config, &opts)?;
+                crate::folder_limit::turn_off_the_rest(&mut params, &config, &opts)?;
             } else if asks_before_every_tool(opts.permission_mode.as_deref()) {
                 // An older Codex without `config/read` starts the thread as
                 // it always did.

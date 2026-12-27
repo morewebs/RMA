@@ -31,6 +31,30 @@ const OFF: &[&str] = &[
     "skill_mcp_dependency_install",
 ];
 
+/// What other programs, and RMA, run or obey when they open the folder. A
+/// command can't change these or make them, whether they are there or not.
+const RUN_LATER: &[&str] = &[
+    ".git",
+    ".codex",
+    ".agents",
+    ".claude",
+    ".mcp.json",
+    ".vscode",
+    ".cursor",
+    ".idea",
+    ".zed",
+    ".devcontainer",
+    ".husky",
+    ".githooks",
+    ".envrc",
+    ".gemini",
+    ".grok",
+    ".opencode",
+    "opencode.json",
+    "opencode.jsonc",
+    ".pi",
+];
+
 /// The limit this chat runs under. A ChatGPT plan chat needs none of it: it
 /// is read-only and has no tools.
 pub(crate) fn of(opts: &SpawnOptions) -> Option<&FolderLimit> {
@@ -42,6 +66,40 @@ pub(crate) fn of(opts: &SpawnOptions) -> Option<&FolderLimit> {
 /// A JSON string is a TOML string too.
 fn quoted(path: &Path) -> String {
     json!(path.to_string_lossy()).to_string()
+}
+
+/// The git data of the repositories inside `folder`, as paths from it: a
+/// repository's settings and hooks name programs. Only near the top, so that a
+/// large folder does not hold up the start.
+fn nested_git(folder: &Path) -> Vec<String> {
+    const DEEPEST: usize = 4;
+    const MOST_FOLDERS: usize = 5_000;
+    const MOST_FOUND: usize = 64;
+    let mut found = Vec::new();
+    let mut ahead = std::collections::VecDeque::from([(folder.to_path_buf(), String::new(), 0)]);
+    let mut seen = 0;
+    while let Some((dir, from, depth)) = ahead.pop_front() {
+        seen += 1;
+        if seen > MOST_FOLDERS || found.len() >= MOST_FOUND {
+            break;
+        }
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = format!("{from}{name}");
+            if name == ".git" {
+                if depth > 0 {
+                    found.push(path);
+                }
+            } else if depth < DEEPEST && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                ahead.push_back((entry.path(), format!("{path}/"), depth + 1));
+            }
+        }
+    }
+    found.sort();
+    found.truncate(MOST_FOUND);
+    found
 }
 
 /// The `-c` words that define the profile and turn the rest off.
@@ -58,13 +116,21 @@ pub(crate) fn overrides(limit: &FolderLimit, opts: &SpawnOptions) -> Vec<String>
         .iter()
         .map(|path| format!("{}=\"deny\",", quoted(path)))
         .collect();
+    let kept: String = RUN_LATER
+        .iter()
+        .map(ToString::to_string)
+        .chain(nested_git(&opts.cwd))
+        .map(|path| format!(",{}=\"read\"", json!(path)))
+        .collect();
     let mut words = vec![
         format!("default_permissions=\"{PROFILE}\""),
         format!(
-            "permissions.{PROFILE}={{filesystem={{\":root\"=\"read\",\":workspace_roots\"={{\".\"=\"{folder}\",\".git\"=\"read\",\".codex\"=\"read\",\".agents\"=\"read\"}},{denied}{tmp}=\"write\"}},network={{enabled=false}}}}"
+            "permissions.{PROFILE}={{filesystem={{\":root\"=\"read\",\":workspace_roots\"={{\".\"=\"{folder}\"{kept}}},{denied}{tmp}=\"write\"}},network={{enabled=false}}}}"
         ),
         format!("shell_environment_policy.set={{TMPDIR={tmp},TEMP={tmp},TMP={tmp}}}"),
         "notify=[]".to_string(),
+        // Codex searches outside its sandbox: a question can carry a file out.
+        "web_search=\"disabled\"".to_string(),
     ];
     if cfg!(windows) {
         // Named outright: Codex then fails where it can't, and never falls
@@ -107,8 +173,9 @@ pub(crate) fn limit_thread(params: &mut Value, opts: &SpawnOptions) {
 }
 
 /// Turns off every MCP server of the user's and the folder's Codex config:
-/// their programs run outside the sandbox.
-pub(crate) fn turn_off_servers(
+/// their programs run outside the sandbox. Refuses a Codex that would still
+/// search the web.
+pub(crate) fn turn_off_the_rest(
     params: &mut Value,
     config_read: &Value,
     opts: &SpawnOptions,
@@ -117,6 +184,9 @@ pub(crate) fn turn_off_servers(
         .get("config")
         .and_then(Value::as_object)
         .ok_or_else(|| cannot("it did not say which MCP servers it would start"))?;
+    if config.get("web_search") != Some(&json!("disabled")) {
+        return Err(cannot("its web search can't be turned off"));
+    }
     let servers = config.get("mcp_servers").and_then(Value::as_object);
     for id in servers.into_iter().flat_map(|servers| servers.keys()) {
         if opts.mcp_servers.iter().any(|own| &own.id == id) {
@@ -267,8 +337,9 @@ mod tests {
         assert_eq!(words[0], "default_permissions=\"rma-folder\"");
         assert_eq!(
             words[1],
-            r#"permissions.rma-folder={filesystem={":root"="read",":workspace_roots"={"."="write",".git"="read",".codex"="read",".agents"="read"},"/data/a \"b\"/token"="deny","/data/limit/c1/tmp"="write"},network={enabled=false}}"#
+            r#"permissions.rma-folder={filesystem={":root"="read",":workspace_roots"={"."="write",".git"="read",".codex"="read",".agents"="read",".claude"="read",".mcp.json"="read",".vscode"="read",".cursor"="read",".idea"="read",".zed"="read",".devcontainer"="read",".husky"="read",".githooks"="read",".envrc"="read",".gemini"="read",".grok"="read",".opencode"="read","opencode.json"="read","opencode.jsonc"="read",".pi"="read"},"/data/a \"b\"/token"="deny","/data/limit/c1/tmp"="write"},network={enabled=false}}"#
         );
+        assert!(words.contains(&"web_search=\"disabled\"".to_string()));
         for off in [
             "hooks",
             "plugins",
@@ -286,6 +357,47 @@ mod tests {
     }
 
     #[test]
+    fn the_git_data_of_repositories_inside_is_only_read() {
+        let dir = std::env::temp_dir().join(format!("rma-nested-{}", uuid::Uuid::new_v4()));
+        for made in [
+            "one/.git",
+            "a/b \"c\"/.git",
+            ".git",
+            "a/plain",
+            "1/2/3/4/5/.git",
+        ] {
+            // Windows has no such name.
+            let made = made.replace('"', if cfg!(windows) { "'" } else { "\"" });
+            std::fs::create_dir_all(dir.join(made)).unwrap();
+        }
+        // A worktree and a submodule have a file there.
+        std::fs::create_dir(dir.join("two")).unwrap();
+        std::fs::write(dir.join("two/.git"), "gitdir: x").unwrap();
+        let mut opts = opts(None);
+        opts.cwd = dir.clone();
+        let profile = &words(&opts)[1];
+        for kept in ["one/.git", "two/.git"] {
+            assert!(
+                profile.contains(&format!(",\"{kept}\"=\"read\"")),
+                "{profile}"
+            );
+        }
+        let odd = if cfg!(windows) {
+            "a/b 'c'/.git"
+        } else {
+            "a/b \\\"c\\\"/.git"
+        };
+        assert!(
+            profile.contains(&format!(",\"{odd}\"=\"read\"")),
+            "{profile}"
+        );
+        // Named twice, Codex would not start.
+        assert_eq!(profile.matches("\".git\"=").count(), 1, "{profile}");
+        assert!(!profile.contains("1/2"), "{profile}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn plan_writes_nothing_in_the_folder() {
         assert!(words(&opts(Some("plan")))[1].contains(r#"":workspace_roots"={"."="read""#));
         assert!(words(&opts(None))[1].contains(r#"":workspace_roots"={"."="write""#));
@@ -299,22 +411,29 @@ mod tests {
     }
 
     #[test]
-    fn the_users_servers_are_off_and_ours_stays() {
+    fn the_users_servers_and_the_web_are_off_and_ours_stays() {
         let opts = opts(None);
         let mut params = json!({});
-        let read = json!({"config": {"mcp_servers": {
+        let read = json!({"config": {"web_search": "disabled", "mcp_servers": {
             "openremote": {}, "github": {}, "my-db_2": {"command": "x"},
         }}});
-        turn_off_servers(&mut params, &read, &opts).unwrap();
+        turn_off_the_rest(&mut params, &read, &opts).unwrap();
         assert_eq!(
             params["config"],
             json!({"mcp_servers.github.enabled": false, "mcp_servers.my-db_2.enabled": false})
         );
-        turn_off_servers(&mut params, &json!({"config": {}}), &opts).unwrap();
+        let none = json!({"config": {"web_search": "disabled"}});
+        turn_off_the_rest(&mut params, &none, &opts).unwrap();
+        // An administrator's setting won, or an older Codex does not say.
+        for web in [json!("live"), json!("cached"), Value::Null] {
+            let read = json!({"config": {"web_search": web}});
+            let refused = turn_off_the_rest(&mut params, &read, &opts).unwrap_err();
+            assert!(refused.to_string().contains("web search"), "{refused}");
+        }
         // One that can't be named, and a Codex that says nothing, end the start.
-        let odd = json!({"config": {"mcp_servers": {"a.b": {}}}});
-        assert!(turn_off_servers(&mut params, &odd, &opts).is_err());
-        assert!(turn_off_servers(&mut params, &json!({}), &opts).is_err());
+        let odd = json!({"config": {"web_search": "disabled", "mcp_servers": {"a.b": {}}}});
+        assert!(turn_off_the_rest(&mut params, &odd, &opts).is_err());
+        assert!(turn_off_the_rest(&mut params, &json!({}), &opts).is_err());
     }
 
     #[test]
