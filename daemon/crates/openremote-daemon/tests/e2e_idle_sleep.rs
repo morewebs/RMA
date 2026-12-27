@@ -63,7 +63,7 @@ async fn a_chat_nobody_uses_sleeps_and_its_next_message_wakes_it() {
 
 #[tokio::test]
 async fn a_chat_that_waits_for_an_answer_stays_awake() {
-    let (daemon, ws) = (daemon().await, workspace(Some("ask")));
+    let (daemon, ws) = (daemon().await, workspace(Some("approve")));
     let id = chat(&daemon, &ws).await;
     say(&daemon, &id, "p1").await;
     until_status(&daemon, &id, "waiting").await;
