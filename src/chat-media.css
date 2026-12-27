@@ -1,0 +1,134 @@
+/* Cards an agent puts in the conversation, the preview a file opens, and a
+   reply's citations. Every card has its size before its content arrives. */
+
+.cm-cards { display: grid; gap: var(--space-3); }
+.cm-card { display: block; width: 100%; max-width: 560px; margin: 0; }
+.md-media { display: block; margin: 10px 0; }
+.cm-caption { margin-top: 6px; color: var(--text-2); font: var(--type-ui) var(--font-sans); overflow-wrap: anywhere; }
+.cm-name { min-width: 0; overflow: hidden; color: var(--text-1); font: 500 var(--type-label) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.cm-card small { color: var(--text-3); font: var(--type-caption) var(--font-sans); }
+
+.cm-picture,
+.cm-film {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-inset);
+}
+.cm-picture { height: clamp(180px, 38vh, 320px); }
+.cm-picture-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+a.cm-picture-open { cursor: pointer; }
+.cm-picture img { display: block; width: 100%; height: 100%; object-fit: scale-down; }
+.cm-picture-open:focus-visible, .cm-play:focus-visible, .cm-load:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.cm-missing { display: flex; height: 100%; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--text-3); font: var(--type-ui) var(--font-sans); text-align: center; }
+
+/* The box a local picture will take while the reply is still arriving. */
+.md-media.is-coming { max-width: 560px; height: clamp(180px, 38vh, 320px); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-inset); }
+.md-media.is-coming .md-picture-words { display: grid; height: 100%; place-items: center; padding: 16px; text-align: center; }
+.md-picture-words { color: var(--text-3); }
+
+.cm-load { display: grid; width: 100%; height: 100%; place-content: center; justify-items: center; gap: 4px; padding: 16px; border: 0; background: none; color: var(--text-1); font: 500 var(--type-label) var(--font-sans); cursor: pointer; }
+.cm-load:hover:not(:disabled), .cm-play:hover:not(:disabled) { background: var(--bg-hover); }
+
+.cm-film { aspect-ratio: 16 / 9; }
+.cm-film video { display: block; width: 100%; height: 100%; background: #000; object-fit: contain; }
+.cm-sound { height: 58px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-card); }
+.cm-sound audio { display: block; width: 100%; height: 100%; }
+.cm-play { display: flex; width: 100%; height: 100%; align-items: center; gap: 12px; padding: 8px 14px; border: 0; background: none; text-align: start; cursor: pointer; }
+.cm-film .cm-play { flex-direction: column; justify-content: center; text-align: center; }
+.cm-play-mark { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: var(--surface-control); color: var(--text-1); }
+.cm-film .cm-play-mark { width: 52px; height: 52px; }
+.cm-play-words, .cm-row-words { display: grid; flex: 1; min-width: 0; }
+.cm-film .cm-play-words { flex: none; max-width: 100%; }
+
+.cm-row { display: flex; width: 100%; min-height: 58px; align-items: center; gap: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-card); color: var(--text-2); text-align: start; text-decoration: none; }
+button.cm-row { cursor: pointer; }
+button.cm-row:hover { background: var(--bg-hover); }
+.cm-row > svg { flex: none; }
+.cm-link .cm-row-words { text-decoration: none; }
+.cm-link .cm-row-words:hover .cm-name { text-decoration: underline; }
+.cm-link small { overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.cm-look { flex: none; min-height: var(--control-compact); padding: 0 10px; border: 0; border-radius: var(--radius-compact); background: var(--surface-control); color: var(--text-1); font: 500 var(--type-ui) var(--font-sans); cursor: pointer; }
+.cm-look:hover:not(:disabled) { background: var(--bg-hover); }
+.cm-link-picture { display: block; width: 100%; height: 200px; margin-top: 6px; border-radius: var(--radius-panel); object-fit: cover; }
+.cm-link-words { margin: 6px 0 0; color: var(--text-2); font: var(--type-ui) var(--font-sans); overflow-wrap: anywhere; }
+
+/* The head's hit area covers the whole card; the preview under it is only
+   there to be looked at. */
+.cm-card:has(> .cm-artifact) { position: relative; }
+.cm-artifact { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius-panel) var(--radius-panel) 0 0; background: var(--surface-card); color: var(--text-2); text-align: start; cursor: pointer; }
+.cm-artifact::after { content: ''; position: absolute; inset: 0 0 auto; z-index: 1; height: 264px; border-radius: var(--radius-panel); }
+.cm-artifact:hover:not(:disabled)::after { background: var(--bg-hover); }
+.cm-artifact:focus-visible { outline: none; }
+.cm-artifact:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.cm-artifact-head { display: flex; height: 43px; align-items: center; gap: 10px; padding: 0 14px; }
+.cm-artifact-head > svg { flex: none; }
+.cm-artifact-head .cm-name { flex: 1; }
+.cm-artifact-face { height: 220px; overflow: hidden; border: 1px solid var(--line); border-radius: 0 0 var(--radius-panel) var(--radius-panel); background: var(--bg-app); }
+.cm-artifact-scale { width: 200%; height: 440px; overflow: hidden; padding: 24px; transform: scale(0.5); transform-origin: 0 0; }
+.cm-artifact-scale :is(.bs-doc-outline, .bs-slide-nav, .bs-slide-notes, .bs-section-head) { display: none; }
+.cm-artifact-page { width: 100%; height: 100%; min-height: 60dvh; border: 0; border-radius: var(--radius-control); background: #fff; }
+.cm-artifact-scale:has(.cm-artifact-page) { padding: 0; }
+.cm-artifact-scale .cm-artifact-page { min-height: 0; }
+
+/* ── the preview a file opens ── */
+.dv-modal.cm-preview { display: flex; width: min(860px, calc(100vw - 32px)); height: min(80dvh, 900px); flex-direction: column; overflow: hidden; }
+.cm-preview .dv-modal-head { flex: none; gap: 12px; }
+.cm-preview-body { flex: 1; min-height: 0; margin-top: 14px; overflow: auto; }
+.cm-preview .cm-preview-note { margin: 0 0 10px; color: var(--text-3); font: var(--type-ui) var(--font-sans); }
+.cm-preview-picture { display: block; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; }
+.cm-preview-page { display: block; width: 100%; height: 100%; border: 0; border-radius: var(--radius-control); background: #fff; }
+.cm-preview-words { overflow-wrap: anywhere; }
+.cm-preview .cm-lines { width: max-content; min-width: 100%; max-height: none; margin: 0; padding: 10px 0; overflow: visible; border-radius: var(--radius-control); white-space: pre; }
+.cm-line { display: block; padding-inline: 12px; }
+.cm-line::before { content: attr(data-line); display: inline-block; width: calc(var(--cm-digits, 3) * 1ch); margin-right: 16px; color: var(--text-3); text-align: right; user-select: none; }
+.cm-line[aria-current] { background: var(--surface-selected); }
+
+/* ── file references and citations ── */
+.cv-agent button.md-ref { padding: 0; border: 0; background: none; color: var(--text-1); text-align: start; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 0.16em; overflow-wrap: anywhere; cursor: pointer; }
+.cv-agent button.md-ref:hover { text-decoration-color: currentColor; }
+
+/* The number is not part of the words, so a selection leaves it out. */
+.md-cite { display: inline-flex; max-width: 100%; align-items: baseline; gap: 4px; margin-inline-start: 4px; padding: 1px 6px; border-radius: 999px; background: var(--surface-control); color: var(--text-2); font: 500 11px/15px var(--font-sans); text-decoration: none; vertical-align: 1px; user-select: none; }
+.cv-agent .md-link:hover .md-cite { background: var(--bg-hover); color: var(--text-1); }
+
+.cm-hover { position: fixed; z-index: 90; display: grid; width: 320px; max-width: calc(100vw - 16px); max-height: 360px; overflow: hidden; gap: 2px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-raised); box-shadow: 0 12px 32px rgb(0 0 0 / 28%); color: var(--text-2); font: var(--type-ui) var(--font-sans); text-decoration: none; }
+.cm-hover img { width: 100%; height: 140px; margin-bottom: 8px; border-radius: var(--radius-control); object-fit: cover; }
+.cm-hover-site { color: var(--text-3); font: var(--type-caption) var(--font-sans); }
+.cm-hover-title { display: -webkit-box; overflow: hidden; color: var(--text-1); font: 500 var(--type-label) var(--font-sans); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cm-hover-words { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.cm-trail { color: var(--text-3); font: var(--type-caption) var(--font-sans); }
+.cm-trail[data-trail='opened'] { color: var(--text-1); }
+
+.cm-sources { margin-top: 10px; font: var(--type-ui) var(--font-sans); }
+.cm-sources-head { display: inline-flex; min-height: var(--control-compact); align-items: center; gap: 6px; padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: var(--text-3); cursor: pointer; }
+.cm-sources-head:hover, .cm-sources-head[aria-expanded='true'] { color: var(--text-1); }
+.cm-sources-head[aria-expanded='true'] > svg { rotate: 90deg; }
+.cm-sources-list { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
+.cm-sources-list li { display: flex; min-height: 28px; align-items: center; gap: 10px; }
+.cm-sources-number { flex: none; min-width: 2ch; color: var(--text-3); font-variant-numeric: tabular-nums; text-align: end; }
+.cm-sources-list a { display: flex; flex: 1; min-width: 0; gap: 8px; color: var(--text-2); text-decoration: none; }
+.cm-sources-list a strong { flex: none; max-width: 60%; overflow: hidden; color: var(--text-1); font-weight: 500; text-overflow: ellipsis; }
+.cm-sources-list a span { min-width: 0; overflow: hidden; color: var(--text-3); text-overflow: ellipsis; white-space: nowrap; }
+.cm-sources-list a:hover strong { text-decoration: underline; }
+.cm-sources-list .cm-trail { flex: none; }
+
+/* ── a closed work row's last pictures ── */
+.cm-strip { display: flex; height: 48px; align-items: center; gap: 6px; margin-top: 4px; }
+.cm-strip .ci-strip { display: flex; margin: 0; gap: 6px; }
+.cm-strip .ci-thumb { width: 64px; height: 44px; max-width: none; max-height: none; }
+.cm-strip .ci-thumb img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; }
+.cm-strip .ci-wait { width: 100%; height: 100%; }
+.cm-strip-more { color: var(--text-3); font: var(--type-caption) var(--font-sans); }
+
+@media (hover: none), (pointer: coarse) {
+  .cm-look, .cm-sources-head, .cm-sources-list li { min-height: var(--control-touch); }
+  .cv-agent button.md-ref { padding-block: 4px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cm-picture img { animation: ui-settle var(--motion-view) var(--motion-out); }
+  html:not([data-reduce-motion]) .cm-hover { animation: ui-settle var(--motion-menu) var(--motion-out); }
+  html:not([data-reduce-motion]) .cm-sources-head > svg { transition: rotate var(--motion-feedback) var(--motion-out); }
+}

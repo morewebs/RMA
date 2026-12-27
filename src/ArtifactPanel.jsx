@@ -772,6 +772,19 @@ function PageRenderer({ artifactId, title, content }) {
   )
 }
 
+/** An artifact drawn to be looked at, as a card in a chat shows it: no
+ *  comments, and a page gets no channel to the console. */
+export function ArtifactView({ meta, content }) {
+  switch (meta?.kind) {
+    case 'document': return <DocumentRenderer content={content} />
+    case 'slides': return <SlidesRenderer content={content} />
+    case 'dashboard': return <DashboardRenderer content={content} />
+    case 'sheet': return <SheetRenderer content={content} />
+    case 'diagram': return <DiagramRenderer content={content} />
+    default: return null
+  }
+}
+
 // ---- Main React component ----
 
 export default function ArtifactPanel({

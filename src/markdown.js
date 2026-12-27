@@ -12,6 +12,7 @@
 
 import katex from 'katex'
 import { streamingMathCandidates } from './streaming-math.js'
+import { isSource, sameAddress, siteOf } from './chat-sources.js'
 
 const ESCAPE = {
   '&': '&amp;',
@@ -66,6 +67,67 @@ function safeHref(url) {
   return /^https?:\/\//i.test(url) ? url : null
 }
 
+const UNESCAPE = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' }
+const unescapeHtml = (text) => text.replace(/&(?:amp|lt|gt|quot);/g, (entity) => UNESCAPE[entity])
+
+/// A picture as an agent writes one, web or local. The daemon reads the same
+/// shape (`embeds` in media.rs), so both name a file by the same words.
+const PICTURE = /!\[([^\]]*)\]\((?:&lt;([^\n]*?)&gt;|([^)\s]+))(?:\s+&quot;[^&]*&quot;)?\)/g
+
+/// The place a picture's card is drawn in. While the reply arrives, and for a
+/// file the daemon did not keep, it is the picture's own words.
+function pictureHtml(match, alt, address, rich, whole, at) {
+  const words = alt || address
+  // A badge, a picture inside a link: the link is the point, so it stays one.
+  if (whole[at - 1] === '[' && whole.startsWith('](', at + match.length)) return words
+  if (safeHref(address)) {
+    return rich.live ? `<span class="md-picture-words">${words}</span>`
+      : `<span class="md-media" data-picture="${address}" data-alt="${alt}"></span>`
+  }
+  if (filePath(address) == null && !isPathAddress(address)) return match
+  if (rich.live) {
+    const said = `<span class="md-picture-words">${words}</span>`
+    // Only a picture's card has a size known before the file is read.
+    return /\.(png|jpe?g|gif|webp)$/i.test(address) ? `<span class="md-media is-coming">${said}</span>` : said
+  }
+  const kept = (rich.media ?? []).findIndex((media) => media.source === unescapeHtml(address))
+  if (kept >= 0) return `<span class="md-media" data-media="${kept}"></span>`
+  return `<span class="md-ref" title="${address}">${words}</span>`
+}
+
+/// A web link. In a settled reply it ends in a mark where its source's number
+/// goes; the numbers are given once the whole reply is read, in its order.
+function webLink(href, label, rich, dir = '') {
+  const link = (mark = '', cite = '') =>
+    `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer"${dir}${cite}>${label}${mark}</a>`
+  const url = rich.sources && unescapeHtml(href)
+  if (!url || !isSource(url)) return link()
+  rich.cited.push(url)
+  const mark = `\u0002${rich.cited.length - 1}\u0002`
+  return link(mark, ` data-cite="${mark}"`)
+}
+
+/// Give each source its number, in the order the reply names them. A link
+/// whose words already say the site gets the number alone.
+function numberSources(html, rich) {
+  const numbers = new Map()
+  const numberOf = (index) => {
+    const url = rich.cited[Number(index)]
+    const key = sameAddress(url)
+    if (!numbers.has(key)) {
+      numbers.set(key, numbers.size + 1)
+      rich.sources.push({ number: numbers.size, url, site: siteOf(url) })
+    }
+    return numbers.get(key)
+  }
+  return html.replace(/data-cite="\u0002(\d+)\u0002">([^\u0002]*)\u0002\d+\u0002/g, (_, index, label) => {
+    const number = numberOf(index)
+    const site = escapeHtml(siteOf(rich.cited[Number(index)]))
+    const said = label.toLowerCase().includes(site)
+    return `data-cite="${number}">${label}<span class="md-cite">${said ? '' : `<span class="md-cite-site">${site}</span>`}${number}</span>`
+  })
+}
+
 // Each block is read in the direction of its own first letter (dir="auto").
 // Code, math and bare addresses are left to right, and an element with a `dir`
 // of its own does not decide its block's: a Persian sentence that opens with
@@ -75,7 +137,11 @@ function safeHref(url) {
 /// ![alt](url) (as a link), bare http(s) URLs, $math$. Code spans and
 /// math are extracted first so nothing inside them is touched - KaTeX
 /// gets the raw source, everything else gets the escaped form.
-function inline(text) {
+///
+/// `rich` is what the page around the reply can do (see renderMarkdown): with
+/// it, a picture is a place its card is drawn in, a file opens its preview,
+/// and a web link carries its source number.
+function inline(text, rich = {}) {
   const codes = []
   const maths = []
   let out = escapeHtml(text)
@@ -84,6 +150,19 @@ function inline(text) {
     codes.push(code)
     return `\u0000${codes.length - 1}\u0000`
   })
+  // Finished tags sit out the later passes too: an address in an attribute
+  // is not one to style or link again.
+  const kept = []
+  const keep = (html) => `\u0003${kept.push(html) - 1}\u0003`
+  if (rich.pictures) {
+    out = out.replace(PICTURE, (match, alt, angled, bare, at) => {
+      const address = angled ?? bare
+      if (address.includes('\u0000')) return match
+      const words = alt.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[Number(i)])
+      const drawn = pictureHtml(match, words, address, rich, out, at)
+      return drawn.startsWith('<') ? keep(drawn) : drawn
+    })
+  }
   // Inline math: $…$ - only when the content actually looks like TeX (a
   // backslash, superscript, subscript, or brace). "$5 and $10" is prose,
   // never math. The usual TeX-in-markdown rules apply too: the opening $ has
@@ -113,7 +192,7 @@ function inline(text) {
       const href = safeHref(url)
       return href == null
         ? match
-        : `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${alt}</a>`
+        : keep(`<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${alt}</a>`)
     },
   )
   // Links, optional title in the parens - parsed before autolinking so a
@@ -127,25 +206,31 @@ function inline(text) {
     (match, label, angled, bare) => {
       const address = angled ?? bare
       const href = safeHref(address)
-      if (href != null) return `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      if (href != null) return keep(webLink(href, label, rich))
       // Only a path is a reference. An address with any other scheme
       // (javascript:, data:) stays as the text it was, in plain view.
       const path = filePath(address) ?? (isPathAddress(address) ? address : null)
-      return path ? `<span class="md-ref" title="${path}">${label}</span>` : match
+      if (!path) return match
+      if (rich.files && !path.startsWith('#')) {
+        return keep(`<button type="button" class="md-ref" data-file="${path}" title="${path}">${label}</button>`)
+      }
+      return keep(`<span class="md-ref" title="${path}">${label}</span>`)
     },
   )
   // Bare http(s) URLs autolink - trailing sentence punctuation stays out
-  // of the href. Never one already inside a href=". safeHref gates this
-  // pass too.
+  // of the href. Links made above are kept aside, so none is linked twice.
+  // safeHref gates this pass too.
   out = out.replace(
-    /(?<!href=")(https?:\/\/[^\s<]+?)([.,;:!?)\]]*)(?=[\s<]|$)/g,
+    /(https?:\/\/[^\s<\u0003]+?)([.,;:!?)\]]*)(?=[\s<\u0003]|$)/g,
     (match, url, trail) => {
       const href = safeHref(url)
       return href == null
         ? match
-        : `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer" dir="ltr">${url}</a>${trail}`
+        : `${webLink(href, url, rich, ' dir="ltr"')}${trail}`
     },
   )
+  // A link's label may itself hold something kept, hence more than one pass.
+  for (let depth = 0; depth < 4 && out.includes('\u0003'); depth += 1) out = out.replace(/\u0003(\d+)\u0003/g, (_, i) => kept[Number(i)] ?? '')
   // Restore the code spans, escaped, wrapped; then the math.
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) =>
     `<code class="md-code" dir="ltr">${codes[Number(i)]}</code>`,
@@ -233,14 +318,21 @@ function codeBlock(lines, copy) {
 /// Render a markdown string to an HTML fragment. Blank lines separate
 /// blocks; a fence left open at the end still shows its code (a streaming
 /// reply may be mid-fence).
-export function renderMarkdown(text, { live = false, copy = false } = {}) {
+///
+/// What the page around a reply can do beyond text:
+///   pictures  draw places for picture cards (`data-media`, `data-picture`)
+///   media     the files the daemon kept for this reply, by `source`
+///   files     make a file reference a button (`data-file`)
+///   sources   an array to fill with the web pages the reply cites
+export function renderMarkdown(text, { live = false, copy = false, pictures = false, media = null, files = false, sources = null } = {}) {
+  const rich = { live, pictures, media, files, sources: live ? null : sources, cited: [] }
   // A harness that echoes a file hands us whatever the editor wrote, and
   // an editor may open with a UTF-8 byte order mark. Left in place the
   // mark rides on the first line, where the heading, fence and table
   // patterns are anchored to column zero, so an echoed "# Title" prints as
   // literal text with its hash. Strip it once, at the input, rather than
   // teaching every pattern to expect it.
-  const src = String(text ?? '').replace(/^\uFEFF/, '')
+  const src = String(text ?? '').replace(/^\uFEFF/, '').replace(/[\u0002\u0003]/g, '')
   const lines = src.split('\n')
   const out = []
   let fence = null
@@ -274,7 +366,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       let html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>'
       head.forEach((cell, i) => {
         const a = table.align[i]
-        html += `<th dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</th>`
+        html += `<th dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell, rich)}</th>`
       })
       html += '</tr></thead>'
       if (body.length > 0) {
@@ -283,7 +375,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
           html += '<tr>'
           row.forEach((cell, i) => {
             const a = table.align[i]
-            html += `<td dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell)}</td>`
+            html += `<td dir="auto"${a ? ` style="text-align:${a}"` : ''}>${inline(cell, rich)}</td>`
           })
           html += '</tr>'
         })
@@ -349,7 +441,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       } else {
         // A table starts only right after its header line. If we're not in
         // one, hold the line as a paragraph candidate (it may be the header).
-        buffer.push({ raw: line.trim(), html: inline(line.trim()) })
+        buffer.push({ raw: line.trim(), html: inline(line.trim(), rich) })
       }
       continue
     }
@@ -370,7 +462,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
     if (heading) {
       flushAll()
       const level = heading[1].length
-      out.push(`<p class="md-h${level}" dir="auto">${inline(heading[2])}</p>`)
+      out.push(`<p class="md-h${level}" dir="auto">${inline(heading[2], rich)}</p>`)
       continue
     }
 
@@ -385,7 +477,7 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
     const quote = line.match(/^\s*((?:>\s?)+)(.*)$/)
     if (quote) {
       flushAll()
-      out.push(`<blockquote class="md-quote" dir="auto">${inline(quote[2])}</blockquote>`)
+      out.push(`<blockquote class="md-quote" dir="auto">${inline(quote[2], rich)}</blockquote>`)
       continue
     }
 
@@ -410,14 +502,14 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
       const checkbox = item.checked != null
         ? `<span class="md-task${item.checked ? ' done' : ''}">${item.checked ? '✓' : '○'}</span>`
         : ''
-      out.push(`<li dir="auto">${checkbox}${inline(item.text)}</li>`)
+      out.push(`<li dir="auto">${checkbox}${inline(item.text, rich)}</li>`)
       continue
     }
 
     // ── plain text: a paragraph line (may be a table header next) ──
     // A trailing backslash is a hard break; the join supplies the <br />.
     const raw = line.trim().replace(/\\$/, '')
-    buffer.push({ raw, html: inline(raw) })
+    buffer.push({ raw, html: inline(raw, rich) })
   }
 
   // A stream that ends mid-fence still shows its code so far; mid-$$ its
@@ -429,5 +521,6 @@ export function renderMarkdown(text, { live = false, copy = false } = {}) {
     out.push(displayMathHtml(displayMath, { closed: false, live }))
   }
   flushAll()
-  return out.join('')
+  const html = out.join('')
+  return rich.cited.length ? numberSources(html, rich) : html
 }
