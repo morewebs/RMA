@@ -18,7 +18,7 @@ const css = source('newchat.css')
 test('the saved setups stand under the headline, and only when there are any', () => {
   // They set the whole chat, so they are not in the box beside the pickers, and
   // someone without any sees no empty row.
-  assert.match(newchat, /const presetsRow = presets\.length > 0 && \(/)
+  assert.match(newchat, /const presetsRow = presets\.length > 0 && !onlyStarred && \(/)
   const beneath = newchat.indexOf('className="nc-beneath"')
   const composer = newchat.indexOf('className="cv-composer"')
   assert.ok(beneath > 0 && composer > beneath, 'the headline comes before the message box')
@@ -42,19 +42,25 @@ test('the line on top of the box says where the chat runs, and More holds the re
   const strip = newchat.slice(newchat.indexOf('className="nc-above"'), newchat.indexOf('className="cv-box nc-box"'))
   assert.match(strip, /data-picker="machine"/)
   assert.match(strip, /aria-label="More choices for this chat"/)
-  // The headline names the project. Here it stands only where the headline has no room.
-  assert.match(strip, /\{short && !mobileStatus && \(\s*<button[\s\S]*?data-picker="project"/)
+  // The folder stands beside the computer: where a chat runs is chosen in one place.
+  assert.match(strip, /\{!mobileStatus && \(\s*<button[\s\S]*?data-picker="project"/)
+  assert.match(strip, /aria-label=\{`\$\{place\}, change folder`\}/)
+  // A name in another script keeps its own direction, and blurs in privacy mode.
+  assert.match(strip, /<bdi key=\{place\} className=\{chosenProject \|\| unresolvedProject \? 'nc-context-label nc-place-name pv'/)
+  assert.match(newchat, /: !unresolvedProject \? 'Home folder'/)
   const more = newchat.slice(newchat.indexOf('const moreItems = ['), newchat.indexOf('const notices = ('))
   for (const label of ['Start in a new worktree', 'App account', 'Save this setup', 'Saved setups']) assert.ok(more.includes(`label: '${label}'`), label)
 })
 
-test('the headline names the project, and its name is the picker', () => {
-  const headline = newchat.slice(newchat.indexOf('className="nc-greeting"'), newchat.indexOf('className="nc-beneath"'))
-  assert.match(headline, /New chat in<\/span>\s*<button[\s\S]*?data-picker="project"/)
-  assert.match(headline, /aria-label=\{`\$\{place\}, change project`\}/)
-  // A name in another script keeps its own direction, and blurs in privacy mode.
-  assert.match(headline, /<bdi key=\{place\} className=\{chosenProject \|\| unresolvedProject \? 'nc-place-name pv'/)
-  assert.match(newchat, /: !unresolvedProject \? 'the home folder'/)
+test('the headline chooses nothing', () => {
+  const headline = newchat.slice(newchat.indexOf('className="nc-welcome"'), newchat.indexOf('className="nc-beneath"'))
+  assert.match(headline, /'New chat'\}<\/h1>/)
+  assert.doesNotMatch(headline, /<button|data-picker/)
+})
+
+test('a lone starred setup has no row, and More can still let go of it', () => {
+  assert.match(newchat, /const onlyStarred = presets\.length === 1 && presets\[0\]\.id === starred/)
+  assert.match(newchat, /onlyStarred \? \[[\s\S]*?label: 'Remove star'[\s\S]*?label: 'Delete setup'/)
 })
 
 test('saving a setup names it in place, one step', () => {
@@ -103,14 +109,11 @@ test('a preset that cannot be honoured applies what it can, and says nothing abo
   assert.match(newchat, /<BoxNotice open=\{Boolean\(carryNote \?\? selectionNote\)\}/, 'the chat-level notes stay')
 })
 
-test('a preset is a chip with an edge at rest, and the mark that says its harness', () => {
-  // It used to be bare grey text at caption size, which read as leftover prose
-  // rather than as something you can press. The edge and the wash live on the
-  // wrapper, because the wrapper is the chip; the button inside carries the name.
+test('a preset is a line of text with the mark that says its harness, and no box', () => {
+  // Only the pointer fills it. The mark and the size say it can be pressed.
   const wrap = css.slice(css.indexOf('.nc-preset-wrap {'), css.indexOf('.nc-preset {'))
-  assert.match(wrap, /border: 1px solid var\(--line\)/)
-  assert.match(wrap, /border-radius: 999px/)
-  assert.match(wrap, /background: rgb\(var\(--ink-rgb\) \/ 2\.8%\)/)
+  const rest = wrap.slice(0, wrap.indexOf('}'))
+  assert.doesNotMatch(rest, /border:|background: |box-shadow/)
   const chip = css.slice(css.indexOf('.nc-preset {'), css.indexOf('.nc-preset:hover'))
   assert.match(chip, /display: inline-flex/)
   assert.match(chip, /gap: 7px/)

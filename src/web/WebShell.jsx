@@ -284,7 +284,6 @@ function Shell({
       })),
     [phone],
   )
-  const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
 
   // The address names what is open in Bots (`#bots/<bot>/<chat>`), so a reload
@@ -1295,7 +1294,6 @@ function Shell({
         mode="cloud"
         web
         paired={paired}
-        cloudNoticeSlot={sidebarOpen && !phone && !paired ? setCloudNoticeTarget : undefined}
         teamOffers={directory.offers}
         // Cloud is the web console's only connection, so its switch is Cloud
         // or Teams: Teams opens the Teams page, Cloud leaves it.
@@ -1392,7 +1390,7 @@ function Shell({
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>
                 {!paired && (
-                  <CloudNotices reviewTarget={sidebarOpen && !phone ? cloudNoticeTarget : null} />
+                  <CloudNotices onReview={() => goView('machines')} />
                 )}
                 <div className="main-row">
                   {workspaceNotice && (

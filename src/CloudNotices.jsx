@@ -1,16 +1,16 @@
-// What Cloud owes the user right where they work: a device that joined
-// their account (any sign-in adds one, so "Not you?" is their check), and
-// this computer being made a machine from another device. Each notice is
-// shown once and says what it can undo.
+// What Cloud owes the user right where they work: a device that joined their
+// account, said once (Machines keeps it, new-devices.js), and this computer
+// being made a machine from another device, with the way to undo it.
 
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Shield } from '@phosphor-icons/react'
-import DeviceReview from './DeviceReview.jsx'
 import { useConsole } from './state/console.jsx'
-import { madeMachineElsewhere, newDevices, signedIn } from './cloud.js'
+import { madeMachineElsewhere, signedIn } from './cloud.js'
 import { errorCopy } from './error-copy.js'
+import { deviceNews, joinedWords, useNewDevices } from './new-devices.js'
+import { toastStore } from './toasts.js'
 import './notices.css'
+
+const JOINED = 'devices-joined'
 
 function load(key) {
   try {
@@ -28,22 +28,14 @@ function save(key, value) {
   }
 }
 
-export default function CloudNotices({ reviewTarget }) {
-  const { cloud, devices, thisDevice, removeDevice, setDeviceKind } = useConsole()
-  const account = cloud?.account?.id
-  const knownKey = `openremote-known-devices:${account}`
+export default function CloudNotices({ onReview }) {
+  const { cloud, devices, thisDevice, setDeviceKind } = useConsole()
+  const { account, fresh } = useNewDevices({ cloud, devices, thisDevice })
   const kindKey = `openremote-last-kind:${thisDevice}`
-  const [known, setKnown] = useState(null)
   const [lastKind, setLastKind] = useState(null)
-  const [reviewing, setReviewing] = useState(false)
-  const [confirming, setConfirming] = useState(null)
-  // The device whose removal is in flight. The confirm's own button used to
-  // fire twice on a double click, and the second call failed with "no such
-  // device" and painted that error over a removal that had worked.
-  const [removing, setRemoving] = useState(null)
-  const [deviceError, setDeviceError] = useState(null)
   const [error, setError] = useState(null)
-  const triggerRef = useRef(null)
+  const review = useRef(onReview)
+  review.current = onReview
   const ready = signedIn(cloud) && account && thisDevice && (devices ?? []).length > 0
   const me = (devices ?? []).find((d) => d.id === thisDevice)
 
@@ -52,15 +44,9 @@ export default function CloudNotices({ reviewTarget }) {
     setLastKind(kind)
   }
 
-  // The first look at an account is the baseline: nothing is new yet.
   useEffect(() => {
     if (!ready) return
-    let saved = load(knownKey)
-    if (!saved) {
-      saved = devices.map((d) => d.id)
-      save(knownKey, saved)
-    }
-    setKnown(saved)
+    deviceNews.start(account, devices)
     let kind = load(kindKey)
     if (!kind && me) {
       kind = me.kind
@@ -68,7 +54,22 @@ export default function CloudNotices({ reviewTarget }) {
     }
     setLastKind(kind)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, knownKey, kindKey])
+  }, [ready, account, kindKey])
+
+  // Any sign-in adds a device, so a join is the user's check on their own
+  // account. It stays until it is read, and it is said once.
+  useEffect(() => {
+    if (!fresh.length) {
+      toastStore.dismissKey(JOINED)
+      return
+    }
+    const news = new Set(deviceNews.tell(account, fresh.map(({ id }) => id)))
+    if (!news.size) return
+    toastStore.push({
+      key: JOINED, sticky: true, ...joinedWords(fresh.filter(({ id }) => news.has(id))),
+      actions: [{ label: 'Review', run: () => review.current?.() }],
+    })
+  }, [account, fresh])
 
   // A kind change that is not news (made here, or reverted) is remembered
   // in an effect, never in the render body: a render can be thrown away
@@ -86,115 +87,46 @@ export default function CloudNotices({ reviewTarget }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.kind, lastKind])
 
-  if (!ready || !known) return null
+  if (!ready) return null
 
-  const acknowledge = (...ids) => {
-    const next = [...known, ...ids]
-    save(knownKey, next)
-    setKnown(next)
-    setConfirming(null)
-  }
-
-  const fresh = newDevices(devices, known, thisDevice)
   const madeMachine = me && madeMachineElsewhere(me.kind, lastKind, load(`openremote-kind-set-here:${thisDevice}`))
-  if (fresh.length === 0 && !madeMachine && !error) return null
-
-  const confirm = (id) => {
-    setConfirming(id)
-    setDeviceError(null)
-  }
-
-  // A removal still in flight keeps its row, so a failure is there to read
-  // when the list opens again.
-  const closeReview = () => {
-    setReviewing(false)
-    if (removing === null) confirm(null)
-  }
-
-  const remove = async (id) => {
-    setRemoving(id)
-    setDeviceError(null)
-    try {
-      await removeDevice(id)
-      acknowledge(id)
-      if (fresh.length === 1) setReviewing(false)
-    } catch (err) {
-      setDeviceError({ id, text: errorCopy(err) })
-    } finally {
-      setRemoving(null)
-    }
-  }
-
-  const deviceReview = fresh.length > 0 && (
-    <>
-      <div role="status">
-        <button type="button" className="side-tile cn-review-trigger" ref={triggerRef} aria-haspopup="dialog"
-          aria-expanded={reviewing} onClick={() => setReviewing(true)}
-          aria-label={`Review ${fresh.length} new Cloud ${fresh.length === 1 ? 'device' : 'devices'}`}>
-          <Shield size={18} aria-hidden="true" />
-          {fresh.length === 1 ? 'New device' : 'New devices'}
-          <span className="cn-count">{fresh.length}</span>
-        </button>
-      </div>
-      {reviewing && (
-        <DeviceReview
-          devices={fresh}
-          anchor={triggerRef}
-          confirming={confirming}
-          removing={removing}
-          error={deviceError}
-          onConfirm={confirm}
-          onRemove={remove}
-          onKeepAll={() => {
-            acknowledge(...fresh.map(({ id }) => id))
-            setReviewing(false)
-          }}
-          onClose={closeReview}
-        />
-      )}
-    </>
-  )
+  if (!madeMachine && !error) return null
 
   return (
-    <>
-      {deviceReview && (reviewTarget ? createPortal(deviceReview, reviewTarget) : <div className="cn-stack">{deviceReview}</div>)}
-      {(madeMachine || error) && (
-        <div className="cn-stack" role="status">
-          {madeMachine && (
-            <div className="cn-row">
-              <span className="cn-text">
-                This computer was made a machine: your other devices can run chats here while RMA is open.
-              </span>
-              <button
-                type="button"
-                className="cn-btn"
-                onClick={async () => {
-                  setError(null)
-                  try {
-                    await setDeviceKind(thisDevice, 'desktop')
-                    settleKind('desktop')
-                  } catch (err) {
-                    setError(errorCopy(err))
-                  }
-                }}
-              >
-                Undo
-              </button>
-              <button type="button" className="cn-btn" onClick={() => settleKind('machine')}>
-                OK
-              </button>
-            </div>
-          )}
-          {error && (
-            <div className="cn-row">
-              <span className="cn-text">{error}</span>
-              <button type="button" className="cn-btn" onClick={() => setError(null)}>
-                OK
-              </button>
-            </div>
-          )}
+    <div className="cn-stack" role="status">
+      {madeMachine && (
+        <div className="cn-row">
+          <span className="cn-text">
+            This computer was made a machine: your other devices can run chats here while RMA is open.
+          </span>
+          <button
+            type="button"
+            className="cn-btn"
+            onClick={async () => {
+              setError(null)
+              try {
+                await setDeviceKind(thisDevice, 'desktop')
+                settleKind('desktop')
+              } catch (err) {
+                setError(errorCopy(err))
+              }
+            }}
+          >
+            Undo
+          </button>
+          <button type="button" className="cn-btn" onClick={() => settleKind('machine')}>
+            OK
+          </button>
         </div>
       )}
-    </>
+      {error && (
+        <div className="cn-row">
+          <span className="cn-text">{error}</span>
+          <button type="button" className="cn-btn" onClick={() => setError(null)}>
+            OK
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

@@ -3,14 +3,15 @@ import { Browser, CaretRight, DesktopTower, DeviceMobile, Monitor, Plus, Warning
 import AddMachineModal from '../AddMachineModal.jsx'
 import MachineModal from '../MachineModal.jsx'
 import { isPhone, platformLabel } from '../cloud.js'
+import { joinedLine, useJoined } from '../new-devices.js'
 import { usePrivacyMode } from '../privacy.js'
 import { text } from '../shape.js'
 import { useConsole } from '../state/console.jsx'
 import { linkedDeviceGroups } from './workspace-settings.js'
 
-function DeviceRows({ rows, activeMachineId, thisDevice, onOpen }) {
+function DeviceRows({ rows, joined, activeMachineId, thisDevice, onOpen }) {
   const privacy = usePrivacyMode()
-  return <ul className="wst-device-list">{rows.map((device) => {
+  return <ul className="wst-device-list">{[...rows].sort((a, b) => Number(joined.has(b.id)) - Number(joined.has(a.id))).map((device) => {
     const browser = device.kind === 'web' || device.platform === 'web'
     const Icon = device.kind === 'machine' ? DesktopTower : browser ? Browser : isPhone(device) ? DeviceMobile : Monitor
     const name = text(device.name).trim() || 'Unnamed device'
@@ -24,6 +25,7 @@ function DeviceRows({ rows, activeMachineId, thisDevice, onOpen }) {
           <strong className="pv">{name}</strong>
           <span className="wst-device-meta">
             <span>{platform}{!browser && version ? ' · ' + version : ''}</span>
+            {joined.has(device.id) && <span className="wst-new">New</span>}
             {device.id === thisDevice && <span className="wst-tag">{browser ? 'This browser' : 'This device'}</span>}
             {device.id === activeMachineId && <span className="wst-tag">Current workspace</span>}
           </span>
@@ -50,13 +52,16 @@ export default function WorkspaceDevices({ activeMachineId, onPickMachine, openD
   const { machine, currentBrowser, other, browsers } = linkedDeviceGroups(rows, thisDevice ?? ownBrowser?.id)
   const open = rows.find(device => device?.id === openId)
   const online = machine.filter(device => device.online && device.problem !== 'key_changed').length
-  const props = { activeMachineId, thisDevice: thisDevice ?? ownBrowser?.id, onOpen: setOpenId }
+  const joined = useJoined({ cloud, devices, thisDevice })
+  const newCount = rows.filter((device) => joined.has(device?.id)).length
+  const props = { joined, activeMachineId, thisDevice: thisDevice ?? ownBrowser?.id, onOpen: setOpenId }
   const failed = connection?.state === 'error' || connection?.state === 'disconnected'
   return <>
     <div className="wst-section-bar">
       <div><h3>Machines</h3><p>Computers that run your chats.</p></div>
       <button type="button" className="wst-button wst-primary" aria-haspopup="dialog" onClick={() => setAdding(true)}><Plus size={16} aria-hidden="true" /> Add a device</button>
     </div>
+    {newCount > 0 && <p className="wst-roster-count">{joinedLine(newCount)}</p>}
     {failed && <div className="wst-feedback" role="alert"><span>Couldn't refresh your devices.</span>
       <button type="button" className="wst-button" disabled={retrying} onClick={async () => {
         setRetrying(true)
@@ -74,7 +79,7 @@ export default function WorkspaceDevices({ activeMachineId, onPickMachine, openD
     {(currentBrowser || other.length > 0 || browsers.length > 0) && <section className="wst-section">
       <div className="wst-section-bar"><div><h3>Other devices</h3><p>Devices signed in to RMA that don't run chats.</p></div></div>
       {(currentBrowser || other.length > 0) && <DeviceRows rows={[...(currentBrowser ? [currentBrowser] : []), ...other]} {...props} />}
-      {browsers.length > 0 && <details className="wst-browser-list">
+      {browsers.length > 0 && <details className="wst-browser-list" open={browsers.some(({ id }) => joined.has(id)) || undefined}>
         <summary><Browser size={19} aria-hidden="true" /> <span>Other browsers</span> <span className="wst-count">{browsers.length}</span><CaretRight className="wst-browser-arrow" size={15} aria-hidden="true" /></summary>
         <DeviceRows rows={browsers} {...props} />
       </details>}

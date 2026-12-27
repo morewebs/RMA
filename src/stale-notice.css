@@ -13,8 +13,8 @@
   padding: 4px 4px 4px 14px;
   border: 1px solid var(--line-control, rgba(255, 255, 255, 0.14));
   border-radius: 12px;
-  background: var(--surface-canvas, #191919);
-  color: var(--text-secondary, #c9c9c9);
+  background: var(--surface-canvas, #0e0e0e);
+  color: var(--text-secondary, #b3b3b3);
   font: var(--type-ui, 13px/18px) var(--font-sans, 'Inter', sans-serif);
   opacity: 0;
   visibility: hidden;

@@ -35,6 +35,10 @@
   color: var(--text-1);
 }
 
+.tb-toggle[aria-pressed='true'] {
+  color: var(--text-accent);
+}
+
 .tb-toggle:active {
   background: var(--surface-pressed);
 }

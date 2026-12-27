@@ -8,6 +8,7 @@ import MachineModal from './MachineModal.jsx'
 import AddMachineModal from './AddMachineModal.jsx'
 import { useConsole } from './state/console.jsx'
 import { usePrivacyMode } from './privacy.js'
+import { joinedLine, useJoined } from './new-devices.js'
 import { isPhone, kindLabel, platformLabel, selfLabel } from './cloud.js'
 import { list as asList, text } from './shape.js'
 import { PhoneAction } from './phone/PhoneHeader.jsx'
@@ -30,7 +31,7 @@ function HostDiagram() {
   )
 }
 
-function DeviceRow({ device, isSelf, isActiveMachine, privacy, onOpen }) {
+function DeviceRow({ device, isNew, isSelf, isActiveMachine, privacy, onOpen }) {
   const name = text(device.name) || 'Unnamed device'
   const Icon = isPhone(device) ? DeviceMobile : device.kind === 'machine' ? HardDrives : Desktop
   const platform = platformLabel(text(device.platform)) || 'Unknown platform'
@@ -49,6 +50,7 @@ function DeviceRow({ device, isSelf, isActiveMachine, privacy, onOpen }) {
         <span className="machines-identity">
           <span className="machines-name">
             <span className="pv">{name}</span>
+            {isNew && <span className="machines-new">New</span>}
             {isSelf && <span className="machines-self-label">{selfLabel(device)}</span>}
             {isActiveMachine && <span className="machines-self-label">Active</span>}
           </span>
@@ -84,8 +86,11 @@ export default function MachinesView({ openDevice = null, web = false, embedded 
   // The same rule the machine picker follows: a device row is daemon data,
   // so the list can be the wrong shape and a name can be missing. One bad row
   // must not throw the view that lists every machine.
+  // What joined since the last look comes first, and keeps its place and its
+  // word for this visit. There is nothing to confirm.
+  const joined = useJoined({ cloud, devices, thisDevice })
   const list = asList(devices).sort(
-    (a, b) => Number(b.id === thisDevice) - Number(a.id === thisDevice) || text(a.name).localeCompare(text(b.name)),
+    (a, b) => Number(joined.has(b.id)) - Number(joined.has(a.id)) || Number(b.id === thisDevice) - Number(a.id === thisDevice) || text(a.name).localeCompare(text(b.name)),
   )
   // This device's own row. The account view answers even while the device list
   // has not, and it carries the same id, name, kind and platform, so the self
@@ -95,6 +100,7 @@ export default function MachinesView({ openDevice = null, web = false, embedded 
   const me = list.find((d) => d.id === thisDevice) ?? cloud?.device ?? null
   const hosting = me?.kind === 'machine'
   const onlineCount = list.filter((d) => d.online).length
+  const newCount = list.filter((d) => joined.has(d.id)).length
   const open = list.find((d) => d.id === openId) ?? null
 
   // One flip at a time: the daemon's answer takes a moment, and a second
@@ -177,6 +183,9 @@ export default function MachinesView({ openDevice = null, web = false, embedded 
               )}
             </p>}
           </div>
+          {newCount > 0 && (
+            <p className="machines-joined">{joinedLine(newCount)}</p>
+          )}
           {list.length > 0 && (
             <div className="machines-roster">
               <div className="machines-columns" aria-hidden="true">
@@ -189,6 +198,7 @@ export default function MachinesView({ openDevice = null, web = false, embedded 
                   <DeviceRow
                     key={device.id}
                     device={device}
+                    isNew={joined.has(device.id)}
                     isSelf={device.id === thisDevice}
                     isActiveMachine={Boolean(activeMachineId && device.id === activeMachineId)}
                     privacy={privacy}

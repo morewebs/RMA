@@ -24,9 +24,9 @@
   position: absolute;
   inset: 0 0 var(--nc-rest);
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 0 calc(var(--cv-gutter) + 8px);
+  padding: 0 calc(var(--cv-gutter) + 8px) 14px;
   overflow: clip;
 }
 
@@ -40,56 +40,23 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 1px;
   margin: 0;
+  padding-inline: 15px;
   color: var(--text-primary);
   font-size: 24px;
   font-weight: 600;
   line-height: 36px;
   letter-spacing: -0.02em;
-  text-align: center;
 }
 
-.nc-greeting > span { flex: none; color: var(--text-secondary); }
-
-/* The project's name in the headline is its picker. */
-.nc-place {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  cursor: pointer;
-}
-
-.nc-place:is(:hover, [aria-expanded='true']) { background: var(--bg-hover); }
-.nc-place:active { background: var(--surface-pressed); }
-.nc-place:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.nc-place > svg { flex: none; color: var(--text-3); }
-.nc-place[aria-expanded='true'] > svg { transform: rotate(180deg); }
-
-.nc-place-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Below the headline without a place of its own, so the headline keeps the
-   centre with or without it. */
+/* Above the headline without a place of its own, so the headline stays on the
+   message box with or without it. */
 .nc-beneath {
   position: absolute;
-  inset: 100% 0 auto;
+  inset: auto 0 100%;
   display: flex;
-  justify-content: center;
-  padding-top: 14px;
+  padding: 0 7px 8px;
 }
 
 .nc-mobile-guidance {
@@ -172,6 +139,7 @@
 }
 
 .nc-above .nc-more { flex: none; justify-content: center; width: 28px; padding: 0; }
+.nc-above .nc-place { max-width: 300px; }
 .nc-above .nc-account-trigger { max-width: 260px; }
 
 .nc-context-label {
@@ -254,26 +222,20 @@
   flex: none;
 }
 
-/* A preset is a chip: mark, name, and the two controls it owns. The border and
-   the wash are what make it read as something you can press; before this it was
-   grey text at the size of a caption, which looked like leftover prose. */
+/* A preset is a line of text with its App's mark, and the controls it owns.
+   The mark and the size say it can be pressed; only the pointer fills it. */
 .nc-preset-wrap {
   display: inline-flex;
   align-items: center;
   gap: 1px;
   height: 30px;
   padding: 0 3px 0 0;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: rgb(var(--ink-rgb) / 2.8%);
-  transition:
-    border-color 120ms ease,
-    background 120ms ease;
+  border-radius: var(--radius-control);
+  transition: background 120ms ease;
 }
 
 .nc-preset-wrap:hover {
-  border-color: rgb(var(--ink-rgb) / 14%);
-  background: rgb(var(--ink-rgb) / 5.5%);
+  background: var(--bg-hover);
 }
 
 .nc-preset {
@@ -283,13 +245,13 @@
   gap: 7px;
   max-width: 220px;
   height: 100%;
-  padding: 0 2px 0 10px;
+  padding: 0 2px 0 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
@@ -416,22 +378,24 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .nc-place-name { animation: ui-settle var(--motion-view) var(--motion-out); }
-  html:not([data-reduce-motion]) .nc-place > svg { transition: transform var(--motion-menu) var(--motion-land); }
 }
 
 /* ---- phones ---- */
 
 .newchat.is-phone { --nc-rest: 178px; }
 
-.is-phone .nc-welcome { padding: 0 16px; }
+/* The box is at a thumb's height, so here the headline has the middle. */
+.is-phone .nc-welcome { align-items: center; padding: 0 16px; }
+.is-phone .nc-beneath { inset: 100% 0 auto; justify-content: center; padding: 14px 0 0; }
 
-/* A name that does not fit beside the words has a line of its own. */
 .is-phone .nc-greeting {
   flex-wrap: wrap;
+  justify-content: center;
+  padding-inline: 0;
+  text-align: center;
   font-weight: 500;
   letter-spacing: -0.035em;
 }
-.is-phone .nc-place { min-height: var(--control-touch); }
 
 .is-phone .nc-above {
   height: 48px;

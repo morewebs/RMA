@@ -1,4 +1,4 @@
-import { ArrowUp, CaretDown, DotsThree, Plus } from '@phosphor-icons/react'
+import { ArrowUp, DotsThree, Plus } from '@phosphor-icons/react'
 import { usePhoneLayout } from '../phone-layout.js'
 import './console-skeleton.css'
 
@@ -76,15 +76,7 @@ export function NewChatSkeleton({ phone = false, children }) {
       <Status>{children}</Status>
       <div className="nc-welcome" aria-hidden="true">
         <div className="nc-headline">
-          <div className="nc-greeting">
-            <span className="console-skeleton-known">New chat in</span>
-            <span className="nc-place">
-              {/* The startup screen knows where this chat starts, and says it the same way. */}
-              <b className="nc-place-name startup-place console-skeleton-known" />
-              <span className="skeleton-shape startup-place-unknown" />
-              <CaretDown className="console-skeleton-known" size={14} />
-            </span>
-          </div>
+          {!phone && <div className="nc-greeting"><span className="console-skeleton-known">New chat</span></div>}
         </div>
       </div>
       <div className="cv-composer" aria-hidden="true">
@@ -92,6 +84,12 @@ export function NewChatSkeleton({ phone = false, children }) {
           <span className="nc-meta">
             <Mark><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.75" /><path d="M8 11v2.5M5.25 13.5h5.5" /></Mark>
             <Line width="83px" />
+          </span>
+          {/* The startup screen knows the folder, and says it the same way. */}
+          <span className="nc-meta nc-place">
+            <Mark><path d="M2 5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.5 1.7h4.8A1.5 1.5 0 0 1 14 6.7v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.7Z" /></Mark>
+            <b className="nc-context-label startup-place console-skeleton-known" />
+            <span className="skeleton-shape startup-place-unknown" />
           </span>
           <span className="nc-above-end console-skeleton-known">
             <span className="nc-meta nc-more"><DotsThree size={18} weight="bold" /></span>

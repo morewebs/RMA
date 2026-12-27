@@ -162,7 +162,6 @@ function NewChatPage({
   setupSeed: offeredSeed = null,
   focused = true,
   onOpenPlugins = null,
-  topRight = null,
   composerScope = null,
   bootDraft = null,
   compact = false,
@@ -305,7 +304,6 @@ function NewChatPage({
   useEffect(() => { if (asked && focused) takeUnsent(composerKey) }, [asked, focused, composerKey])
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef(null)
-  const greetingRef = useRef(null)
   const pickersRef = useRef(null)
   const presetsListRef = useRef(null)
   const [presetFades, setPresetFades] = useState({ left: false, right: false })
@@ -2018,7 +2016,10 @@ function NewChatPage({
   // The setups the person saved, under the headline. They keep to one line and
   // scroll sideways. Every control is a real button (or an input while
   // naming), so the row is Tab-reachable.
-  const presetsRow = presets.length > 0 && (
+  // New chats already start with the starred setup, so alone it offers nothing
+  // to choose. More keeps it, with the way to stop starting with it.
+  const onlyStarred = presets.length === 1 && presets[0].id === starred
+  const presetsRow = presets.length > 0 && !onlyStarred && (
     <div className="nc-presets-bar" role="group" aria-label="Saved setups">
       <div
         className="nc-presets"
@@ -2321,11 +2322,18 @@ function NewChatPage({
     ...(presets.length ? [{
       label: 'Saved setups',
       icon: <Star size={14} aria-hidden="true" />,
-      submenu: presets.map((preset) => ({
-        label: chipLabel(preset),
-        icon: <HarnessMark harness={preset.harness} size={14} />,
-        onSelect: () => applyPreset(preset),
-      })),
+      submenu: [
+        ...presets.map((preset) => ({
+          label: chipLabel(preset),
+          icon: <HarnessMark harness={preset.harness} size={14} />,
+          onSelect: () => applyPreset(preset),
+        })),
+        ...(onlyStarred ? [
+          { divider: true },
+          { label: 'Remove star', icon: <Star size={14} aria-hidden="true" />, onSelect: () => toggleDefaultPreset(presets[0].id) },
+          { label: 'Delete setup', icon: <TrashSimple size={14} aria-hidden="true" />, danger: true, onSelect: () => deletePreset(presets[0].id) },
+        ] : []),
+      ],
     }] : []),
   ]
 
@@ -2408,12 +2416,11 @@ function NewChatPage({
   )
 
   const place = chosenProject ? projectName(chosenProject)
-    : !unresolvedProject ? 'the home folder'
+    : !unresolvedProject ? 'Home folder'
     : projectUnavailable ? 'a missing project'
     : lastProject.nameOf(projectId) ?? 'your project'
   const placeTitle = unresolvedProject ? projectBlocked
     : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'
-  useRowGlide(greetingRef, place)
   useEffect(() => {
     if (chosenProject) lastProject.remember({ id: chosenProject.id, name: projectName(chosenProject) })
   }, [chosenProject?.id, place])
@@ -2446,32 +2453,14 @@ function NewChatPage({
 
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-home-state={mobileStatus?.kind}>
-      {topRight}
-      {/* It has the space over a resting message box, whatever the box does,
-          so nothing written or chosen there moves the headline. */}
+      {/* The headline stands on the message box and shares its left edge, so the
+          two read as one thing. It has the space over a resting box, whatever
+          the box does, so nothing written or chosen there moves it. */}
       <div className="nc-welcome">
         {short && !mobileStatus ? <h1 className="nc-said">New chat</h1> : (
           <div className="nc-headline">
-            <h1 className="nc-greeting" ref={greetingRef}>
-              {mobileStatus?.title ?? (
-                <>
-                  <span data-glide="words">New chat in</span>
-                  <button
-                    type="button"
-                    className="nc-place"
-                    onClick={toggleProject}
-                    data-picker="project"
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'project'}
-                    aria-label={`${place}, change project`}
-                    title={placeTitle}
-                  >
-                    <bdi key={place} className={chosenProject || unresolvedProject ? 'nc-place-name pv' : 'nc-place-name'}>{place}</bdi>
-                    <CaretDown className="nc-picker-caret" size={14} aria-hidden="true" />
-                  </button>
-                </>
-              )}
-            </h1>
+            {/* A phone's header already says it. */}
+            <h1 className={phone && !mobileStatus ? 'nc-said' : 'nc-greeting'}>{mobileStatus?.title ?? 'New chat'}</h1>
             <div className="nc-beneath">
               {mobileStatus ? (
                 <div className="nc-mobile-guidance" role="status">
@@ -2543,22 +2532,20 @@ function NewChatPage({
               }
             />
           )}
-          {/* A pane too short for the headline keeps the project here. */}
-          {short && !mobileStatus && (
+          {/* The computer, then the folder on it: where a chat runs is one line. */}
+          {!mobileStatus && (
             <button
               type="button"
-              className="nc-meta"
+              className="nc-meta nc-place"
               onClick={toggleProject}
               data-picker="project"
               aria-haspopup="listbox"
               aria-expanded={picker?.kind === 'project'}
-              aria-label={`Project: ${chosenProject || unresolvedProject ? place : 'none'}`}
+              aria-label={`${place}, change folder`}
               title={placeTitle}
             >
               <ProjectMark assigned={Boolean(chosenProject)} />
-              <bdi className={chosenProject || unresolvedProject ? 'nc-context-label pv' : 'nc-context-label'}>
-                {chosenProject || unresolvedProject ? place : 'No project'}
-              </bdi>
+              <bdi key={place} className={chosenProject || unresolvedProject ? 'nc-context-label nc-place-name pv' : 'nc-context-label nc-place-name'}>{place}</bdi>
               <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
             </button>
           )}

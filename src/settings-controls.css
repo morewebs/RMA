@@ -205,10 +205,10 @@
 }
 
 .thm-look {
-  --thm-canvas: #191919;
-  --thm-rail: #262626;
-  --thm-ink: #5c5c5c;
-  --thm-box: #333333;
+  --thm-canvas: #0e0e0e;
+  --thm-rail: #0e0e0e;
+  --thm-ink: #4a4a4a;
+  --thm-box: #1f1f1f;
   --thm-accent: #8ebfff;
   position: absolute;
   inset: 0;
@@ -218,8 +218,8 @@
 }
 
 .thm-look[data-look='light'] {
-  --thm-canvas: #fbfcfe;
-  --thm-rail: #e6ebf2;
+  --thm-canvas: #f7f8fa;
+  --thm-rail: #f7f8fa;
   --thm-ink: #b3bdca;
   --thm-box: #ffffff;
   --thm-accent: #245aa2;

@@ -37,9 +37,9 @@
 @keyframes startup-show { from { opacity: 0; } }
 
 .startup-workspace {
-  --startup-rail: var(--surface-rail, #202020);
+  --startup-rail: var(--surface-rail, #0e0e0e);
   --startup-edge: var(--line, rgb(255 255 255 / 8%));
-  --startup-quiet: var(--text-secondary, #c9c9c9);
+  --startup-quiet: var(--text-secondary, #b3b3b3);
   --startup-bar: var(--chrome-height, 36px);
   --startup-row: 30px;
   /* The room New chat keeps under its headline: strip, message box, margin. */
@@ -48,7 +48,7 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  color: var(--text-primary, #f2f2f2);
+  color: var(--text-primary, #ededed);
   font: 13px/1.5 'Inter Startup', 'Inter', 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
@@ -74,9 +74,9 @@ html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
 .startup-bar-left, .startup-bar-right { display: flex; gap: 26px; color: var(--startup-quiet); }
 .startup-bar-right { justify-content: flex-end; }
 .startup-bar :is(.startup-menu, .startup-phone-new) { display: none; }
-.startup-off { color: var(--text-muted, #adadad); opacity: .55; }
+.startup-off { color: var(--text-muted, #8f8f8f); opacity: .55; }
 .startup-brand { display: flex; align-items: center; gap: 8px; color: var(--startup-quiet); font-size: 12px; line-height: 16px; font-weight: 500; }
-.startup-info { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-muted, #adadad); }
+.startup-info { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-muted, #8f8f8f); }
 .startup-info svg { width: 16px; height: 16px; }
 /* The console draws its own info icon filled; the app only on a phone. */
 html:not([data-boot='web']) .startup-info svg + svg,
@@ -103,7 +103,7 @@ html[data-boot='web'] .startup-info svg { width: 14px; height: 14px; }
 #root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar { padding-left: 89px; }
 #root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar-right { padding-right: 0; }
 
-.startup-body { display: flex; flex: 1; min-height: 0; background: var(--surface-canvas, #191919); }
+.startup-body { display: flex; flex: 1; min-height: 0; background: var(--surface-canvas, #0e0e0e); }
 .startup-sidebar {
   flex: 0 0 var(--rail-width, 264px);
   display: flex;
@@ -122,22 +122,22 @@ html[data-boot='web'] .startup-info svg { width: 14px; height: 14px; }
   gap: 2px;
   height: 32px;
   margin-bottom: 8px;
-  padding: 3px;
-  border-radius: var(--radius-control, 8px);
-  background: var(--surface-canvas, #191919);
+  padding-block: 3px;
 }
 .startup-modes > span { display: grid; place-items: center; border-radius: var(--radius-compact, 6px); }
 .startup-modes b { display: flex; align-items: center; gap: 6px; color: var(--startup-quiet); font-size: 12px; font-weight: 500; line-height: 16px; }
 .startup-modes svg { width: 17px; height: 17px; }
 html:not([data-boot-mode='cloud']) .startup-mode-local,
-html[data-boot-mode='cloud'] .startup-mode-cloud { background: var(--surface-selected, rgb(255 255 255 / 14%)); }
+html[data-boot-mode='cloud'] .startup-mode-cloud { background: var(--surface-selected, rgb(255 255 255 / 11%)); }
 html:not([data-boot-mode='cloud']) .startup-mode-local b,
-html[data-boot-mode='cloud'] .startup-mode-cloud b { color: var(--text-primary, #f2f2f2); }
+html[data-boot-mode='cloud'] .startup-mode-cloud b { color: var(--text-primary, #ededed); }
 html[data-boot='web'] .startup-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 html[data-boot='web'] .startup-mode-local { display: none; }
 
 .startup-row { display: flex; align-items: center; height: var(--startup-row); margin-bottom: 1px; padding-inline: 8px; gap: 8px; border-radius: var(--radius-control, 8px); font-weight: 500; line-height: 18px; }
 .startup-row > svg { margin-inline: -1px; width: 18px; height: 18px; color: var(--startup-quiet); }
+.startup-tool-row { color: var(--startup-quiet); }
+.startup-tool-row > svg { color: var(--text-muted, #8f8f8f); }
 .startup-new { margin-bottom: 0; }
 .startup-new .startup-search { margin: 0 -1px 0 auto; color: var(--startup-quiet); }
 .startup-new .startup-search svg { width: 18px; height: 18px; }
@@ -149,14 +149,14 @@ html:not([data-boot-search='inline']) .startup-find { display: none; }
 .startup-tools > [data-tool] { display: none; }
 .startup-more { order: 99; }
 html[data-boot-more='none'] .startup-more { display: none; }
-.startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 15px; padding-inline: 8px; color: var(--text-muted, #adadad); font-size: 12px; font-weight: 600; line-height: 16px; }
+.startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 15px; padding-inline: 8px; color: var(--text-muted, #8f8f8f); font-size: 12px; font-weight: 500; line-height: 16px; }
 .startup-section svg { width: 16px; height: 16px; }
 .startup-section > :nth-child(2) { margin-left: auto; }
-.startup-project > svg { margin-inline: 1px; width: 14px; height: 14px; color: var(--text-muted, #adadad); opacity: .6; }
+.startup-project > svg { margin-inline: 1px; width: 14px; height: 14px; color: var(--text-muted, #8f8f8f); opacity: .6; }
 .startup-chat { padding-left: 16px; }
 .startup-mark { width: 14px; height: 14px; margin-inline: 1px; --skeleton-radius: 7px; }
 .startup-account { display: flex; align-items: center; gap: 6px; flex: none; height: 41px; padding: 0 18px 0 14px; border-top: 1px solid var(--startup-edge); }
-.startup-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-canvas, #191919); }
+.startup-avatar { display: grid; place-items: center; width: 30px; height: 30px; color: var(--startup-quiet); }
 .startup-avatar svg { width: 18px; height: 18px; }
 .startup-account { font-weight: 500; line-height: 16px; }
 .startup-account-tools { display: flex; align-items: center; gap: 14px; margin-left: auto; color: var(--startup-quiet); }
@@ -174,32 +174,31 @@ html[data-boot='web'] .startup-phone-link { display: none; }
   align-items: center;
   overflow: hidden;
 }
-/* Over the composer's own room, as in New chat (newchat.css). */
+/* On the composer and at its left edge, as in New chat (newchat.css). */
 .startup-heading {
   position: absolute;
   inset: 0 0 var(--startup-foot);
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 36px;
+  align-items: flex-end;
+  width: min(740px, 100% - 72px);
+  margin-inline: auto;
+  padding: 0 15px 14px;
   font-size: 24px;
   font-weight: 600;
   line-height: 36px;
   letter-spacing: -.02em;
   white-space: nowrap;
 }
-.startup-heading > * { display: flex; align-items: center; flex: none; }
-.startup-words { color: var(--startup-quiet); }
+.startup-folder { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: 11px; }
+html[data-boot-mode='cloud'] .startup-folder { margin-left: 29px; }
 /* No project opens in the home folder. Otherwise the name of the last one, or
    a bar where that was another (public/appearance-boot.js). */
-.startup-heading .startup-place { display: block; flex: 0 1 auto; min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; line-height: inherit; }
-.startup-place::before { content: 'the home folder'; unicode-bidi: isolate; }
+.startup-place { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startup-place::before { content: 'Home folder'; unicode-bidi: isolate; }
 html[data-boot-place='named'] .startup-place::before { content: var(--boot-place); }
 html[data-boot-place='unknown'] .startup-place,
 html:not([data-boot-place='unknown']) .startup-place-unknown { display: none; }
-.startup-heading > .startup-place-unknown { display: block; width: 120px; height: 16px; min-height: 0; margin-left: 6px; }
-.startup-heading > .startup-caret { padding: 0 6px; color: var(--text-muted, #adadad); }
-.startup-caret svg { width: 14px; height: 14px; }
+.startup-place-unknown { width: 72px; }
 .startup-context { display: flex; align-items: center; gap: 7px; flex: none; width: min(740px, 100% - 72px); height: 38px; margin-top: auto; padding: 0 7px 6px 15px; color: var(--startup-quiet); font-size: 12px; font-weight: 500; line-height: 15px; }
 .startup-choices { display: grid; place-items: center; width: 28px; margin-left: auto; }
 html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .startup-there { display: none; }
@@ -212,7 +211,7 @@ html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .
   padding: 6px;
   border: 1px solid var(--startup-edge);
   border-radius: var(--radius-panel, 12px);
-  background: var(--surface-composer, #303030);
+  background: var(--surface-composer, #1c1c1c);
 }
 .startup-composer:focus-within { border-color: var(--focus-edge); }
 .startup-composer textarea {
@@ -230,7 +229,7 @@ html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .
   resize: none;
 }
 .startup-composer textarea[readonly] { pointer-events: none; }
-.startup-composer textarea::placeholder { color: var(--text-muted, #adadad); opacity: .6; }
+.startup-composer textarea::placeholder { color: var(--text-muted, #8f8f8f); opacity: .6; }
 .startup-composer-tools { display: flex; align-items: center; height: 28px; margin-top: 4px; color: var(--startup-quiet); }
 .startup-tool { display: grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 12px; font-weight: 500; }
 .startup-tool svg { width: 16px; height: 16px; }
@@ -239,7 +238,7 @@ html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .
 .startup-model { width: 110px; }
 .startup-permission { width: 60px; margin-left: 16px; }
 .startup-end { margin-left: auto; }
-.startup-send { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-control, rgb(255 255 255 / 6%)); color: var(--text-muted, #adadad); }
+.startup-send { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-control, rgb(255 255 255 / 6%)); color: var(--text-muted, #8f8f8f); }
 .startup-send svg { width: 14.4px; height: 14.4px; transform: translateY(1px); }
 
 /* The view that opens, when it is not New chat. A chat has its header line and
@@ -248,7 +247,7 @@ html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .
 html[data-boot-pane] .startup-home { display: none; }
 html:is([data-boot-pane='chat'], [data-boot-bots='talk'], [data-boot-bots='land']) .startup-open-chat { display: flex; }
 .startup-chat-head { flex: none; width: 100%; height: 41px; margin-bottom: auto; padding: 16px 0 0 43px; border-bottom: 1px solid var(--startup-edge); }
-.startup-message { height: 52px; padding: 6px 8px; color: var(--text-muted, #adadad); font-size: 14px; line-height: 21px; }
+.startup-message { height: 52px; padding: 6px 8px; color: var(--text-muted, #8f8f8f); font-size: 14px; line-height: 21px; }
 /* Bots has a sidebar of its own (bots-place.css), and a conversation whose
    header is the bot. How many rows it has: public/appearance-boot.js. */
 html:not([data-boot-pane='bots']) :is(.startup-bots, .startup-bot-head, .startup-say-bot),
@@ -256,17 +255,17 @@ html[data-boot-pane='bots'] :is(.startup-sidebar > :not(.startup-bots), .startup
 .startup-bots { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; clip-path: inset(0); }
 .startup-bots-head { display: flex; align-items: center; gap: 2px; flex: none; height: 40px; padding: 0 8px; }
 .startup-bots-head > b { flex: 1; margin-left: 4px; font-size: 14px; font-weight: 600; line-height: 20px; }
-.startup-bots-head > span { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--text-muted, #adadad); }
+.startup-bots-head > span { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--text-muted, #8f8f8f); }
 .startup-bots-head svg { width: 16px; height: 16px; }
 .startup-bots-head > span:last-child svg { width: 18px; height: 18px; }
-.startup-bots-find { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; margin: 4px 8px 6px; padding: 0 8px; border-radius: var(--radius-control, 8px); background: var(--surface-control, rgb(255 255 255 / 6%)); color: var(--text-muted, #adadad); line-height: 18px; }
+.startup-bots-find { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; margin: 4px 8px 6px; padding: 0 8px; border-radius: var(--radius-control, 8px); background: var(--surface-control, rgb(255 255 255 / 6%)); color: var(--text-muted, #8f8f8f); line-height: 18px; }
 .startup-bots-find svg { width: 14px; height: 14px; }
 html:not([data-boot-bot-search]) .startup-bots-find { display: none; }
 .startup-bots-rows { padding: 2px 8px 0; }
 .startup-bot-row { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 8px; }
 .startup-bot-row > span { display: grid; gap: 10px; min-width: 0; }
 .startup-face { width: 32px; height: 32px; --skeleton-radius: 16px; }
-.startup-bot-head { display: flex; align-items: center; gap: 10px; flex: none; width: 100%; height: 48px; margin-bottom: auto; padding: 0 12px; border-bottom: 1px solid var(--startup-edge); color: var(--text-muted, #adadad); }
+.startup-bot-head { display: flex; align-items: center; gap: 10px; flex: none; width: 100%; height: 48px; margin-bottom: auto; padding: 0 12px; border-bottom: 1px solid var(--startup-edge); color: var(--text-muted, #8f8f8f); }
 .startup-bot-head > .startup-face { width: 28px; height: 28px; --skeleton-radius: 14px; }
 .startup-bot-head > span { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
 .startup-bot-head > .startup-bot-back { display: none; }
@@ -289,7 +288,7 @@ html[data-boot-pane='none'] :is(.startup-sidebar, .startup-bar > :not(.startup-b
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  color: var(--text-muted, #adadad);
+  color: var(--text-muted, #8f8f8f);
   font-size: 12px;
   line-height: 20px;
   text-align: center;
@@ -349,9 +348,9 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   .startup-sidebar { display: none; }
   /* The phone's one header: see phone/phone.css. */
   html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(52px + var(--safe-top)); }
-  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: var(--safe-top) 10px 0; background: var(--surface-canvas, #191919); }
+  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: var(--safe-top) 10px 0; background: var(--surface-canvas, #0e0e0e); }
   html:not([data-boot='desktop']) :is(.startup-bar-left, .startup-bar-right) { gap: 0; padding: 0; }
-  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-new) { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 22px; background: var(--surface-field, #242424); }
+  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-new) { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 22px; background: var(--surface-field, #191919); }
   html:not([data-boot='desktop']) .startup-bar .startup-menu-app { width: 20px; height: 14px; }
   html:not([data-boot='desktop']) .startup-bar :is(.startup-menu-app + svg, .startup-info, .startup-back, .startup-toggle, .startup-layout) { display: none; }
   .startup-phone-new svg { width: 21px; height: 21px; }
@@ -360,9 +359,8 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   /* The page's own name comes with the page. */
   html:not([data-boot='desktop']) .startup-brand { visibility: hidden; }
   html[data-boot='web'] .startup-home { padding-bottom: var(--safe-bottom); }
-  .startup-heading { flex-wrap: wrap; align-content: center; padding: 0 16px; font-weight: 500; letter-spacing: -.035em; }
-  .startup-heading > * { min-height: 44px; }
-  .startup-heading .startup-place { line-height: 44px; }
+  /* The page's header says it. */
+  .startup-heading { display: none; }
   .startup-context { width: calc(100% - 24px); height: 48px; padding: 0 10px 4px; font-size: 13px; line-height: 16px; }
   .startup-composer { width: calc(100% - 24px); height: 102px; margin-bottom: 26px; padding: 20px 12px 8px; border-radius: 22px; }
   .startup-composer textarea { height: 24px; padding: 0 8px; font-size: 16px; line-height: 24px; }

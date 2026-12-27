@@ -169,9 +169,7 @@
   isolation: isolate;
   gap: var(--segment-gap);
   margin-bottom: var(--space-2);
-  padding: calc(var(--segment-gap) + 1px);
-  border-radius: var(--radius-control);
-  background: var(--surface-canvas);
+  padding-block: calc(var(--segment-gap) + 1px);
 }
 
 .mode-switch::before {
@@ -228,6 +226,14 @@
   color: var(--text-1);
   font: 500 var(--type-ui) var(--font-sans);
   cursor: pointer;
+}
+
+/* The tools are ways around, not the work: they rest a step under New chat
+   and the names of projects, and come up when used. */
+.sb-tool-tile:not(:hover, :focus-visible, .on) {
+  color: var(--text-2);
+
+  > svg { color: var(--text-3); }
 }
 
 .side-tile svg {
@@ -427,7 +433,7 @@
   height: 28px;
   margin-top: var(--space-4);
   padding: 0 var(--space-2);
-  font: 600 var(--type-caption) var(--font-sans);
+  font: 500 var(--type-caption) var(--font-sans);
   color: var(--text-3);
 }
 
@@ -441,7 +447,7 @@
   border: 0;
   border-radius: var(--sb-row-radius);
   background: transparent;
-  color: color-mix(in srgb, var(--text-1), var(--text-2));
+  color: var(--text-1);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -1238,9 +1244,7 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 50%;
-  background: var(--surface-canvas);
-  color: var(--text-1);
+  color: var(--text-2);
 }
 
 .sb-foot-icon {

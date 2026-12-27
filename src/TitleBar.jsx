@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Layout, SidebarSimple } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Globe, Layout, SidebarSimple } from '@phosphor-icons/react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AboutModal from './AboutModal.jsx'
 import InfoBadge from './InfoBadge.jsx'
@@ -51,8 +51,11 @@ export default function TitleBar({
   onSplit,
   workspaceLayoutOpen = false,
   chatsInView = '',
+  onBrowser,
+  browserOn = false,
 }) {
   const { api, capabilities } = useConsole()
+  const hintBrowser = useHint('toggle-browser')
   const hintSidebar = useHint('toggle-sidebar')
   const [maximized, setMaximized] = useState(false)
   const [about, setAbout] = useState(false)
@@ -112,6 +115,11 @@ export default function TitleBar({
           this one is one click away (Ctrl+\; Ctrl+Shift+\ splits downward). */}
       <div className="tb-right">
         <BuiltInIndicators />
+        {onBrowser && (
+          <button className="tb-toggle" onClick={onBrowser} title={hintBrowser(browserOn ? 'Close browser' : 'Open browser')} aria-label="Browser" aria-pressed={browserOn}>
+            <Globe size={18} aria-hidden="true" />
+          </button>
+        )}
         {onSplit && (
           <button className="tb-toggle" data-picker="workspace-layout" onClick={onSplit} title="Workspace layout" aria-label="Workspace layout" aria-haspopup="menu" aria-expanded={workspaceLayoutOpen}>
             <Layout size={18} aria-hidden="true" />

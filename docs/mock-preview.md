@@ -33,6 +33,9 @@ Open <http://127.0.0.1:5176/?mobile#new> for the phone app. The page is then the
 account's phone, signed in, with the sample chats on its computers. In `empty` it
 is a phone that has not signed in yet.
 
+In `cloud`, `POST {"names": ["Firefox on Windows"]}` to `/__mock/__preview/join`
+adds devices to the account while you watch.
+
 For empty, error or Cloud states, reset the sample backend from the browser's
 developer console, then reload:
 

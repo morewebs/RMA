@@ -388,7 +388,7 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
           isAppearanceLightNavigationBars = !dark
         }
         // Shows for a moment when the window changes size before the page does.
-        activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(Color.parseColor(if (dark) "#191919" else "#FBFCFE"))
+        activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(Color.parseColor(if (dark) "#0e0e0e" else "#F7F8FA"))
       }
       // A page that was loaded again starts without what it was told.
       edges?.let { run(edgeScript(it)) }

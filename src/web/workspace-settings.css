@@ -328,3 +328,5 @@
 .wst[data-compact] .wst-device { gap: 8px; }
 .wst[data-compact] .wst-result { grid-template-columns: minmax(0, 1fr) auto; }
 .wst[data-compact] .wst-result > span:nth-child(2) { display: none; }
+
+.wst-new { color: var(--text-accent); font-weight: 600; }

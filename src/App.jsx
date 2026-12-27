@@ -35,7 +35,6 @@ import MetricsView from './MetricsView.jsx'
 import BrowserPane, { BrowserPhoneView } from './BrowserPane.jsx'
 import { onBrowserRequest, openedKey, shouldAutoOpen } from './browser-placement.js'
 import { DEFAULT_PANE_WIDTH, MIN_PANE_WIDTH, clampPaneWidth, loadPaneWidth, savePaneWidth } from './pane-width.js'
-import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
 import StaleNotice from './StaleNotice.jsx'
 import { defaultMachine, machinePickerItems, resolveScopeMachine, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
@@ -259,7 +258,6 @@ function Shell() {
   const renderTeamApps = useCallback(({ appId, nonce }) => (
     <AppsManager embedded initialHarnessId={appId} selectionNonce={nonce} />
   ), [])
-  const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
   const [{ narrow, sidebarOpen }, setSidebar] = useState(() => {
     const narrow = typeof window !== 'undefined' && window.matchMedia(PHONE_WEB_QUERY).matches
@@ -1739,7 +1737,6 @@ function Shell() {
               setupSeed={setupSeed}
               focused={primaryFocused}
               onOpenPlugins={() => goView('plugins')}
-              topRight={isMobile ? null : <FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} />}
             />
           ))}
         {view === 'machines' && (
@@ -1820,7 +1817,6 @@ function Shell() {
           onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
           presetProject={presetProject?.leafId === leaf.id ? presetProject : undefined}
           setupSeed={setupSeed?.leafId === leaf.id ? setupSeed : undefined}
-          topRight={!isMobile && primary && paneCount(layout) === 1 ? <FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} /> : undefined}
           onOpenPlugins={() => goView('plugins')}
         />
       )
@@ -1888,7 +1884,6 @@ function Shell() {
       nativeLinks={mode === 'local' ? nativeIndex.links : null}
       mode={mode}
       teamOffers={directory.offers}
-      cloudNoticeSlot={sidebarOpen && !isMobile ? setCloudNoticeTarget : undefined}
       onMode={switchMode}
       onOpenBotChat={openBotChat}
       onSelect={(id) => (opensPopup(id) ? showPopup(id) : openInFocus(id))}
@@ -2004,6 +1999,8 @@ function Shell() {
         onSplit={workspaceReady ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
         chatsInView={popup ? '' : watchKey}
+        onBrowser={workspaceReady && canBrowse ? toggleBrowser : undefined}
+        browserOn={browserOpen}
       />}
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
@@ -2064,7 +2061,7 @@ function Shell() {
                 </div>
               </div>
             )}
-            <CloudNotices reviewTarget={sidebarOpen && !isMobile ? cloudNoticeTarget : null} />
+            <CloudNotices onReview={() => { setPopup(null); goView('machines') }} />
             <div className="main-row">
               {workspaceNotice && <div className="workspace-notice" role="status">{workspaceNotice}<button type="button" aria-label="Dismiss layout notice" onClick={() => setWorkspaceNotice(null)}><X size={16} /></button></div>}
               {/* One frame for the main area, split or not: with a single

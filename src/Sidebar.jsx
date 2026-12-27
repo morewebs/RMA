@@ -38,6 +38,7 @@ import {
 import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
 import NeedsYouDock from './NeedsYouDock.jsx'
+import MachinesBadge from './MachinesBadge.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools, { ToolIcon } from './SidebarTools.jsx'
 import { moreTools, shortcutShown, splitShortcuts, withLoneTool } from './sidebar-tools.js'
@@ -170,7 +171,6 @@ const NO_NATIVE_ROWS = []
 
 export default function Sidebar({
   botSlot,
-  cloudNoticeSlot,
   open,
   active,
   mode,
@@ -1774,7 +1774,6 @@ export default function Sidebar({
     <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open} {...cutTitle.events}>
       <div className="sb-actions">
         {!phone && modeSwitch}
-        {cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
         <div className="sb-start">
           {/* A phone's New chat is in the footer, where the thumb is. */}
           {!phone && <button className="side-tile" onClick={() => onSelect('new')} title={hintNew('New chat')}>
@@ -1881,6 +1880,7 @@ export default function Sidebar({
               >
                 <Desktop size={18} />
                 {machinesLabel}
+                <MachinesBadge />
               </button>
             </div>
           </div>}

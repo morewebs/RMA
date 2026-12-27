@@ -35,7 +35,7 @@ export function applyAppearance(doc, value, light = doc.defaultView?.matchMedia?
   if (doc.documentElement.getAttribute?.('data-theme') !== theme) {
     doc.documentElement.setAttribute('data-theme', theme)
   }
-  doc.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#fbfcfe' : '#191919')
+  doc.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f7f8fa' : '#0e0e0e')
 }
 
 export function watchAppearance(doc) {

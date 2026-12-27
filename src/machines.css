@@ -89,11 +89,6 @@
   align-items: center;
   gap: 16px 24px;
   margin-top: 28px;
-  padding: 20px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--machine-host-surface);
 }
 
 .machines-host-heading {
@@ -202,9 +197,7 @@
 
 .machines-roster {
   --machine-columns: 36px minmax(0, 1fr) minmax(90px, 18%) 112px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--machine-surface);
+  margin-inline: -12px;
 }
 
 .machines-columns,
@@ -213,13 +206,12 @@
   grid-template-columns: var(--machine-columns);
   align-items: center;
   gap: 14px;
-  padding-inline: 16px;
+  padding-inline: 12px;
 }
 
 .machines-columns {
-  padding-block: 10px;
-  border-bottom: 1px solid var(--line);
-  color: var(--text-2);
+  padding-block: 6px;
+  color: var(--text-3);
   font-size: 12px;
 }
 
@@ -233,23 +225,16 @@
   list-style: none;
 }
 
-.machines-list > li + li {
-  border-top: 1px solid var(--line);
-}
-
 .machines-row {
   width: 100%;
   min-height: 60px;
   padding-block: 9px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-1);
   text-align: start;
   cursor: pointer;
-}
-
-.machines-list > li:last-child .machines-row {
-  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
 }
 
 .machines-row:hover {
@@ -266,9 +251,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 8px;
-  background: var(--bg-hover);
-  color: var(--accent);
+  color: var(--text-2);
 }
 
 .machines-identity,
@@ -289,12 +272,22 @@
 }
 
 .machines-self-label {
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  color: var(--text-accent);
-  font-size: 10px;
+  color: var(--text-3);
+  font-size: 12px;
   font-weight: 500;
+}
+
+.machines-new {
+  color: var(--text-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.machines-joined {
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .machines-kind,

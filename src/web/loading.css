@@ -13,7 +13,7 @@
     max(24px, var(--safe-right))
     calc(max(24px, var(--safe-bottom)) + 4vh)
     max(24px, var(--safe-left));
-  background: var(--surface-canvas, #191919);
+  background: var(--surface-canvas, #0e0e0e);
   color: var(--text-primary, #f2f2f2);
   font-family: var(--font-sans, 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif);
   overflow: auto;
@@ -65,7 +65,7 @@
 
 .web-boot-spinner-arc {
   fill: none;
-  stroke: var(--text-secondary, #c9c9c9);
+  stroke: var(--text-secondary, #b3b3b3);
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-dasharray: 10.5 27.2;
@@ -109,7 +109,7 @@
 .web-boot-slow-note {
   margin: 0;
   max-width: 34ch;
-  color: var(--text-muted, #adadad);
+  color: var(--text-muted, #8f8f8f);
   font-size: 12px;
   line-height: 18px;
 }
@@ -136,7 +136,7 @@
   border: 0;
   border-radius: var(--radius-compact, 6px);
   background: transparent;
-  color: var(--text-muted, #adadad);
+  color: var(--text-muted, #8f8f8f);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
@@ -163,7 +163,7 @@
   padding: 28px 30px 24px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
   border-radius: var(--radius-panel, 12px);
-  background: var(--surface-field, #242424);
+  background: var(--surface-field, #191919);
   text-align: left;
 }
 
@@ -172,7 +172,7 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 18px;
-  color: var(--text-secondary, #c9c9c9);
+  color: var(--text-secondary, #b3b3b3);
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -197,7 +197,7 @@
 
 .web-boot-error-detail {
   margin: 8px 0 0;
-  color: var(--text-secondary, #c9c9c9);
+  color: var(--text-secondary, #b3b3b3);
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -205,7 +205,7 @@
 
 .web-boot-error-note {
   margin: 10px 0 0;
-  color: var(--text-muted, #adadad);
+  color: var(--text-muted, #8f8f8f);
   font-size: 12.5px;
   line-height: 1.55;
 }
@@ -246,7 +246,7 @@
 .web-boot-btn--primary {
   border-color: var(--text-primary, #f2f2f2);
   background: var(--text-primary, #f2f2f2);
-  color: var(--surface-canvas, #191919);
+  color: var(--surface-canvas, #0e0e0e);
 }
 
 .web-boot-btn--primary:hover:not(:disabled) {
@@ -261,13 +261,13 @@
   justify-content: center;
   gap: 10px;
   padding: 24px;
-  color: var(--text-secondary, #c9c9c9);
+  color: var(--text-secondary, #b3b3b3);
   font: var(--type-ui, 13px/18px) var(--font-sans, 'Inter', sans-serif);
 }
 
 .web-loading--full {
   min-height: 100dvh;
-  background: var(--surface-canvas, #191919);
+  background: var(--surface-canvas, #0e0e0e);
 }
 
 .web-loading--pane {
@@ -306,7 +306,7 @@
   justify-items: center;
   gap: 14px;
   padding: 32px 24px 6vh;
-  color: var(--text-secondary, #c9c9c9);
+  color: var(--text-secondary, #b3b3b3);
   font-size: 13px;
   text-align: center;
 }

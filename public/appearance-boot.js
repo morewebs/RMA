@@ -17,7 +17,7 @@
     (prefs.appearance === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
   if (light) {
     root.setAttribute('data-theme', 'light')
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#fbfcfe')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f7f8fa')
   }
   if (prefs.reduce_motion ?? saved('openremote-reduce-motion') === '1') root.setAttribute('data-reduce-motion', '')
   if (prefs.density === 'compact') root.setAttribute('data-density', 'compact')

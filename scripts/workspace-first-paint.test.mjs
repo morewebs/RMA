@@ -98,10 +98,10 @@ test('what the startup screen draws for real is what the app draws', () => {
   says('src/TitleBar.jsx', /<SidebarSimple weight="duotone"/)
   says('src/TitleBar.jsx', /<Layout size=\{18\}/)
   says('src/InfoBadge.jsx', /<Info size=\{16\} aria-hidden/)
-  for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) says(file, />New chat in<\/span>/)
-  draws('>New chat in</span>')
-  says('src/NewChat.jsx', /: !unresolvedProject \? 'the home folder'/)
-  says('src/workspace-boot.css', /\.startup-place::before \{ content: 'the home folder';/)
+  for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) says(file, />New chat<|'New chat'\}<\/h1>/)
+  draws('>New chat</span>')
+  says('src/NewChat.jsx', /: !unresolvedProject \? 'Home folder'/)
+  says('src/workspace-boot.css', /\.startup-place::before \{ content: 'Home folder';/)
   says('src/NewChat.jsx', /<DotsThree size=\{18\} weight="bold"/)
   draws('startup-choices">{{icon DotsThree bold}}</span>')
   for (const words of ['This computer', 'Describe the task']) {
@@ -127,7 +127,7 @@ test('bars stand only for what is not known, and nothing else on the screen is o
   assert.equal(home.match(/skeleton-shape/g).length, 5)
 })
 
-test('the headline names the project that opens, or shows a bar, and never another name', () => {
+test('the line on the box names the project that opens, or shows a bar, and never another name', () => {
   const ready = { 'openremote-onboarded': '1' }
   const last = { ...ready, 'openremote-new-chat-project': JSON.stringify({ id: 'atlas', name: 'At"las' }) }
   const left = (place) => ({ 'openremote-new-chat-places': JSON.stringify({ new: place }) })

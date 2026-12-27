@@ -171,7 +171,7 @@ try {
   await send('Input.insertText', { text: 'Work in the selected project' })
   await evaluate('document.querySelector(".nc-send").click()')
   assert.equal(await evaluate('Boolean(window.delivered)'), false, 'An unresolved project must not send a chat in the home folder')
-  assert.match(await evaluate('document.querySelector(".nc-greeting").innerText'), /^New chat in\s+(your project|alpha)$/)
+  assert.match(await evaluate('document.querySelector(".nc-place-name").innerText'), /^(your project|alpha)$/)
   await evaluate('window.finishProjectRead()')
   await wait('document.querySelector(".nc-place-name").textContent === "alpha"')
   await click('.nc-place')

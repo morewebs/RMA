@@ -25,6 +25,13 @@
   right: var(--space-2);
 }
 
+/* News is a plain number at the row's end; only what needs you has a fill. */
+.sb-tool-tile > .pg-update-badge:not(.pg-update-badge--needs) {
+  background: none;
+  font: 600 11px/15px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Bots that wait for you. */
 .pg-update-badge--needs { background: var(--attention-button); color: var(--on-attention-button); }
 

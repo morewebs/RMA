@@ -157,7 +157,7 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
 
   private fun draw(): View {
     val dark = kept.getBoolean(DARK, true)
-    val page = Color.parseColor(if (dark) "#191919" else "#FBFCFE")
+    val page = Color.parseColor(if (dark) "#0e0e0e" else "#F7F8FA")
     val ink = Color.parseColor(if (dark) "#F2F2F2" else "#172333")
     val dp = activity.resources.displayMetrics.density
     fun px(value: Int) = (value * dp).toInt()

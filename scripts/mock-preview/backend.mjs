@@ -113,7 +113,7 @@ async function dictationPlugin(enabled) {
 
 /** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
-  let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
+  let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams, joined = []
   let recap, apps, dictation, integrationLevel
   let cloudSigningIn
   let usageOut = false
@@ -198,6 +198,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     mockOutside.reset(next === 'outside')
     mockSearch.reset()
     scenario = next
+    joined = []
     apps = next === 'models' ? modelApps : harnesses
     dictation = { enabled: true, values: {} }
     models.reset(next, options)
@@ -719,6 +720,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         askApproval(chat, body.command)
         return reply(res, { ok: true })
       }
+      // Somebody signs in on another device: { names: ['iPhone'] }, or a count.
+      if (path === '/__preview/join' && method === 'POST') {
+        const names = body.names ?? Array.from({ length: body.count ?? 1 }, (_, i) => `Browser ${joined.length + i + 1}`)
+        joined.push(...names.map((name) => ({ id: randomUUID(), name, kind: 'web', platform: 'web', app_version: 'web', online: false, last_seen_at: Math.floor(Date.now() / 1000), created_via: 'login' })))
+        return reply(res, { ok: true, joined: joined.length })
+      }
       if (path === '/__preview/routine' && method === 'POST') return reply(res, startRun(body.bot, body.title ?? 'Morning report'))
       if (path === '/__preview/outage' && method === 'POST') {
         usageOut = body.out === true
@@ -1044,6 +1051,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/cloud/devices') return reply(res, { devices: scenario === 'cloud' ? [
         { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.14', online: true },
         { id: 'preview-phone', name: 'Xiaomi M2102J20SG', kind: 'phone', platform: 'android', app_version: '0.4.0', online: false },
+        ...joined,
       ] : [] })
       if (path === '/plugins') return reply(res, { builtin: apps, installed: scenario === 'models' ? [await dictationPlugin(dictation.enabled)] : scenario === 'team' ? [{
         id: 'preview-dictation', name: 'dictation', enabled: true, runtime: 'js', entry: 'index.html', version: '1.0.0',
