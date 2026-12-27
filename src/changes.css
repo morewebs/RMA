@@ -38,7 +38,7 @@
 /* Half of 480 px is too narrow for a line of code: the old line, then the new
    one under it, as on a phone. */
 .chg-dock .chg-diff-row { grid-template-columns: minmax(0, 1fr); }
-.chg-dock .chg-cell--none { display: none; }
+.chg-dock :is(.chg-cell--none, .chg-side--same) { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .chg-dock {
@@ -515,7 +515,8 @@ html[data-reduce-motion] .chg-gutter-add {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .chg-cell--none {
+  .chg-cell--none,
+  .chg-side--same {
     display: none;
   }
 
@@ -526,4 +527,15 @@ html[data-reduce-motion] .chg-gutter-add {
   .chg-counts {
     grid-column: 2;
   }
+}
+
+/* A finger has no Shift, Ctrl or Esc: it taps the line itself. */
+.chg-hint-touch { display: none; }
+
+@media (pointer: coarse) {
+  .chg-hint-keys { display: none; }
+  .chg-hint-touch { display: inline; }
+  .chg-side { position: relative; }
+  .chg-gutter-add { position: static; opacity: 0; }
+  .chg-gutter-add::after { content: ''; position: absolute; inset: 0; }
 }

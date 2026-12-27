@@ -23,6 +23,7 @@ import {
 } from './chat-git.js'
 import { errorCopy } from './error-copy.js'
 import { openExternal } from './platform.js'
+import FilePath from './FilePath.jsx'
 import './git-panel.css'
 
 export default function GitPanel({ chat, api }) {
@@ -185,7 +186,7 @@ export default function GitPanel({ chat, api }) {
               {files.map((f) => (
                 <div key={`${f.from ?? ''}>${f.path}`} className="chg-file gp-file" title={f.path}>
                   <span className={`chg-op gp-op--${f.change}`}>{changeWord(f.change)}</span>
-                  <span className="chg-path pv">{f.from ? `${f.from} → ${f.path}` : f.path}</span>
+                  <span className="chg-path pv">{f.from ? `${f.from} → ${f.path}` : <FilePath path={f.path} />}</span>
                   <span className="chg-counts">{f.staged && <span className="chg-status">staged</span>}</span>
                 </div>
               ))}

@@ -40,6 +40,7 @@ import {
   updateAnnotation,
 } from './diff-annotations.js'
 import GitPanel from './GitPanel.jsx'
+import FilePath from './FilePath.jsx'
 import { harnessName } from './harness-names.js'
 import { useConsole } from './state/console.jsx'
 import { MAX_RENDER_ROWS, capRows } from './render-budget.js'
@@ -180,6 +181,8 @@ function DiffRows({
           const showComposer = anchorRowForComposer === i
           const leftEmpty = row.left.kind == null && row.left.text === ''
           const rightEmpty = row.right.kind == null && row.right.text === ''
+          // Unchanged on both sides: one column shows it once.
+          const same = !leftEmpty && !rightEmpty && row.left.kind !== 'del' && row.right.kind !== 'add'
           const leftSelected = lineInComposer(composer, fileKey, partIndex, 'left', leftLine)
           const rightSelected = lineInComposer(composer, fileKey, partIndex, 'right', rightLine)
           const leftAnnotated = lineInSaved(annotations, fileKey, partIndex, 'left', leftLine)
@@ -192,7 +195,7 @@ function DiffRows({
                     window, so the two columns stay aligned; the class lets a
                     phone drop it rather than paint a blank line. */}
                 <div
-                  className={`chg-side${leftEmpty ? ' chg-cell--none' : ''}${
+                  className={`chg-side${leftEmpty ? ' chg-cell--none' : ''}${same ? ' chg-side--same' : ''}${
                     row.left.kind === 'del' ? ' chg-cell--del' : ''
                   }${leftSelected ? ' chg-side--selected' : ''}${
                     leftAnnotated ? ' chg-side--annotated' : ''
@@ -325,7 +328,7 @@ function DiffRows({
                           aria-label="Edit review comment"
                         />
                         <div className="chg-editor-foot">
-                          <span className="chg-editor-hint">Ctrl+Enter to save, Esc to cancel</span>
+                          <span className="chg-editor-hint chg-hint-keys">Ctrl+Enter to save, Esc to cancel</span>
                           <div className="chg-editor-btns">
                             <button type="button" className="chg-btn" onClick={onCancelEdit}>
                               Cancel
@@ -405,7 +408,7 @@ function DiffRows({
                       }}
                     />
                     <div className="chg-editor-foot">
-                      <span className="chg-editor-hint">Shift-click another line for a range - Esc to cancel</span>
+                      <span className="chg-editor-hint chg-hint-keys">Shift-click another line for a range - Esc to cancel</span>
                       <div className="chg-editor-btns">
                         <button type="button" className="chg-btn" onClick={onCancelComposer}>
                           Cancel
@@ -702,7 +705,7 @@ export default function ChangesModal({ chat, open, onOpen, dock = false }) {
                     title={entry.path}
                   >
                     <span className={`chg-op chg-op--${entry.op}`}>{OP_WORD[entry.op]}</span>
-                    <span className="chg-path pv">{entry.path}</span>
+                    <span className="chg-path pv"><FilePath path={entry.path} /></span>
                     <span className="chg-counts">
                       {fileCommentCount > 0 && (
                         <span className="chg-comment-pill">{commentWords(fileCommentCount)}</span>
@@ -738,7 +741,7 @@ export default function ChangesModal({ chat, open, onOpen, dock = false }) {
                 All files
               </button>
               <span className={`chg-op chg-op--${file.op}`}>{OP_WORD[file.op]}</span>
-              <span className="chg-path pv">{file.path}</span>
+              <span className="chg-path pv"><FilePath path={file.path} /></span>
             </div>
             <p className="chg-summary">
               {countWords(file.edits)}
@@ -747,7 +750,8 @@ export default function ChangesModal({ chat, open, onOpen, dock = false }) {
               {statusWord(file.status) && (
                 <span className="chg-status"> {statusWord(file.status)}</span>
               )}
-              <span className="chg-summary-hint"> - Click + on any line to comment</span>
+              <span className="chg-summary-hint chg-hint-keys"> - Click + on any line to comment</span>
+              <span className="chg-summary-hint chg-hint-touch"> Tap a line to comment</span>
             </p>
             {file.parts.map((drawn, i) => (
               <div key={i} className="chg-part">

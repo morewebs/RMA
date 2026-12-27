@@ -451,3 +451,58 @@ body:has(.app-frame.is-mobile) .dv-modal .machine-paths button { min-height: 48p
 .is-mobile > .app-sheet .cm-door { width: 100%; }
 .is-mobile > .app-sheet .cm-actions :is(.cm-back.primary, .cm-back.secondary) { width: 100%; height: 52px; border-radius: 26px; font-size: 16px; }
 .is-mobile > .app-sheet .cm-cancel { height: 44px; font-size: 14px; }
+
+/* ---- a chat's changes ---- */
+
+body:has(.app-frame.is-mobile) .chg-modal .chg-tabs { gap: 22px; border: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-tab { min-height: 44px; padding: 0; border: 0; color: var(--text-3); font: 500 15px/20px var(--font-sans); }
+body:has(.app-frame.is-mobile) .chg-modal .chg-tab[aria-selected='true'] { background: linear-gradient(var(--text-1), var(--text-1)) bottom 6px left / 100% 2px no-repeat; color: var(--text-1); }
+body:has(.app-frame.is-mobile) .chg-modal .dv-modal-hint { margin: 8px 0 0; font-size: 13px; line-height: 18px; }
+body:has(.app-frame.is-mobile) .chg-modal:has(.chg-detail-head) :is(.chg-tabs, .dv-modal-hint) { display: none; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-summary { font-size: 14px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-list { border: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-file { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; min-height: 60px; padding: 10px 0; border: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-file > .chg-path { grid-area: 1 / 1; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-file > .chg-op { grid-area: 1 / 2; font-size: 13px; line-height: 22px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-file > .chg-counts { grid-area: 2 / 1 / auto / -1; font-size: 13px; line-height: 18px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-path { display: flex; flex-direction: column-reverse; font-family: var(--font-sans); }
+body:has(.app-frame.is-mobile) .chg-modal .chg-name { overflow: hidden; font-size: 16px; font-weight: 500; line-height: 22px; text-overflow: ellipsis; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-dir { overflow: hidden; color: var(--text-3); font-size: 13px; line-height: 18px; text-overflow: ellipsis; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-dir:empty { display: none; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-comment-pill { padding: 0; border: 0; background: none; font-size: 13px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-detail-head { flex-wrap: wrap; gap: 4px 12px; margin-top: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-detail-head > .chg-path { flex: 1; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-detail-head > .chg-op { order: 1; font-size: 13px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-back { flex: 1 0 100%; gap: 8px; min-height: 44px; padding: 0; border: 0; font-size: 15px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-back > svg { width: 18px; height: 18px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-diff { margin-inline: calc(-1 * 20px); border: 0; border-radius: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-side { grid-template-columns: 40px minmax(0, 1fr); min-height: 30px; align-items: center; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-gutter { padding: 0 8px 0 0; border: 0; font-size: 12px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-gutter-add { width: 0; border: 0; overflow: visible; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-gutter-add > svg { display: none; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-cell { font-size: 13px; line-height: 20px; padding-block: 5px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-comment { padding: 12px 20px; }
+body:has(.app-frame.is-mobile) .chg-modal :is(.chg-comment-anchor, .chg-range-field, .chg-comment-btn) { font-size: 13px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-comment-btn { min-height: 44px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-comment-body { font-size: 15px; line-height: 21px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-range-field input { width: 64px; height: 44px; font-size: 16px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-editor-input { min-height: 72px; padding: 11px 14px; border-radius: 12px; font-size: 16px; line-height: 22px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-editor-foot { justify-content: flex-end; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-btn { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--surface-control); font-size: 14px; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-btn--primary { background: var(--primary-button); color: var(--on-primary-button); }
+body:has(.app-frame.is-mobile) .chg-modal .chg-batch-bar { flex-wrap: nowrap; padding: 12px 0; border: 0; background: inherit; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-batch-count { display: none; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-batch-actions { width: 100%; }
+body:has(.app-frame.is-mobile) .chg-modal .chg-batch-actions .chg-btn--primary { flex: 1; justify-content: center; }
+
+body:has(.app-frame.is-mobile) .chg-modal .gp-head { font-size: 15px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-branch { font-family: var(--font-sans); }
+body:has(.app-frame.is-mobile) .chg-modal .gp-tag { padding: 0; border: 0; color: var(--text-3); font-size: 13px; }
+body:has(.app-frame.is-mobile) .chg-modal :is(.gp-empty, .gp-note, .gp-check) { font-size: 14px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-label { font-size: 13px; line-height: 18px; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-files { max-height: none; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-diff { max-height: 60dvh; margin-inline: calc(-1 * 20px); border: 0; border-radius: 0; touch-action: pan-x pan-y; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-row { padding-inline: 20px; font-size: 13px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .chg-modal .gp-row--file { border: 0; }
+body:has(.app-frame.is-mobile) .chg-modal :is(.gp-commit, .gp-pr) { border: 0; }
+body:has(.app-frame.is-mobile) .chg-modal .gp .chg-editor-input { background: var(--surface-field); }
