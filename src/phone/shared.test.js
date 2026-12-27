@@ -71,7 +71,7 @@ test('a phone that shares nothing, or cannot, is left alone', async () => {
 
 test("another app cannot have RMA's own files put in a message", () => {
   const kotlin = read('../../src-tauri/gen/android/app/src/main/java/space/moreweb/openremote/phone/Shared.kt')
-  assert.match(kotlin, /uri\.scheme == ContentResolver\.SCHEME_CONTENT && uri\.host\?\.startsWith\(activity\.packageName\) == false/)
+  assert.match(kotlin, /val owner = uri\.authority\?\.substringAfterLast\('@'\) \?: return false\s+return uri\.scheme == ContentResolver\.SCHEME_CONTENT && !owner\.startsWith\(activity\.packageName\)/)
   const manifest = read('../../src-tauri/gen/android/app/src/main/AndroidManifest.xml')
   assert.match(manifest, /android\.intent\.action\.SEND_MULTIPLE/)
 })
