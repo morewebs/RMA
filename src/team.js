@@ -210,22 +210,29 @@ export function nameOf(session) {
 
 /**
  * What cleaning a worker's worktree would delete, when the daemon held the
- * clean back over work the worker never committed.
+ * clean back: changes it never committed, `commits` that no branch holds, and
+ * the repositories `inside` it.
  */
-export function discardCopy({ session, changes, inside = [] }) {
-  if (inside.length && !changes) {
-    return `${nameOf(session)} has other Git repositories in its folder (${inside.join(', ')}). They may hold unsaved work, and cleaning deletes them.`
+export function discardCopy({ session, changes = 0, commits = 0, inside = [] }) {
+  const name = nameOf(session)
+  if (inside.length && !changes && !commits) {
+    return `${name} has other Git repositories in its folder (${inside.join(', ')}). They may hold unsaved work, and cleaning deletes them.`
   }
-  const branch = session?.parent?.worktree_branch
-  const kept = branch ? `branch ${branch} keeps` : 'its branch keeps'
+  const also = inside.length ? ` Other Git repositories in its folder (${inside.join(', ')}) go too.` : ''
+  const loose = commits === 1 ? '1 commit that is on no branch' : `${commits} commits that are on no branch`
+  if (commits && !changes) {
+    return `${name} has ${loose}. Cleaning deletes ${commits === 1 ? 'it' : 'them'} for good.${also}`
+  }
   const what =
     changes === 1
       ? '1 change it never committed'
       : changes > 1
         ? `${changes} changes it never committed`
         : 'changes it never committed'
-  const also = inside.length ? ` Other Git repositories in its folder (${inside.join(', ')}) go too.` : ''
-  return `${nameOf(session)} has ${what}. Cleaning deletes them: ${kept} only what was committed.${also}`
+  if (commits) return `${name} has ${what}, and ${loose}. Cleaning deletes them all for good.${also}`
+  const branch = session?.parent?.worktree_branch
+  const kept = branch ? `branch ${branch} keeps` : 'its branch keeps'
+  return `${name} has ${what}. Cleaning deletes them: ${kept} only what was committed.${also}`
 }
 
 /** An agent named by its id or the start of it, found on the list. */
