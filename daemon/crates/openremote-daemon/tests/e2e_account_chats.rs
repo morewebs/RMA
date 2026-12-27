@@ -170,6 +170,114 @@ async fn a_chat_runs_on_its_account_and_lists_that_accounts_models() {
     assert_eq!(refused.status, 409, "{}", refused.raw);
 }
 
+/// Muse signs in over its protocol: on Meta's page, or with a pasted key. The
+/// machine has a key and a setup of its own, and no account runs on either.
+#[tokio::test]
+async fn a_muse_account_signs_in_on_the_page_or_with_a_key() {
+    let own = tempfile::tempdir().unwrap();
+    let grant = own.path().join("grant");
+    let daemon = spawn_daemon_process(&[
+        (
+            "OPENREMOTE_MUSE_PATH",
+            fixture_agent().to_str().unwrap().to_owned(),
+        ),
+        ("XDG_CONFIG_HOME", own.path().to_str().unwrap().to_owned()),
+        ("FIXTURE_MUSE_GRANT", grant.to_str().unwrap().to_owned()),
+        ("META_API_KEY", "machine-key".into()),
+    ])
+    .await;
+    until("Muse Code can have accounts", || async {
+        let caps = call(&daemon, "GET", "/capabilities", None).await.body;
+        let mut rows = caps["harnesses"].as_array()?.iter();
+        let row = rows.find(|row| row["id"] == "muse")?["app_accounts"].clone();
+        (row["supported"] == true && row["sign_in"] == "paste").then_some(())
+    })
+    .await;
+    let daemon = &daemon;
+    let add = |label: &'static str| async move {
+        let body = json!({"request_id": rid(), "label": label});
+        let made = call(daemon, "POST", "/harnesses/muse/accounts", Some(body)).await;
+        let id = made.body["result"]["id"].as_str().expect("an account");
+        format!("/harnesses/muse/accounts/{id}")
+    };
+    // Answers the run's path, once it shows the page.
+    let start = |account: String| async move {
+        let path = format!("{account}/signin");
+        let begun = call(daemon, "POST", &path, Some(json!({"request_id": rid()}))).await;
+        assert_eq!(begun.status, 200, "{}", begun.raw);
+        let run = format!("{path}/{}", begun.body["run_id"].as_str().unwrap());
+        until("Meta's page", || async {
+            let view = call(daemon, "GET", &run, None).await;
+            let shown = view.raw.contains("https://auth.meta.ai/device")
+                && view.raw.contains("one-time code: MUSE-1234");
+            (shown && view.body["takes_key"] == true).then_some(())
+        })
+        .await;
+        run
+    };
+    let ended = |run: String| async move {
+        until("the sign-in ends", || async {
+            let view = call(daemon, "GET", &run, None).await;
+            view.body["done"].is_object().then_some(view)
+        })
+        .await
+    };
+    let paste = |run: String, line: &'static str| async move {
+        let body = json!({"request_id": rid(), "line": line});
+        call(daemon, "POST", &format!("{run}/input"), Some(body)).await
+    };
+
+    let work = add("Work").await;
+    let run = start(work.clone()).await;
+    std::fs::write(&grant, "someone@example.test").unwrap();
+    let done = ended(run).await;
+    assert_eq!(done.body["done"]["ok"], true, "{}", done.raw);
+    assert!(!done.raw.contains("someone@"), "{}", done.raw);
+    std::fs::write(&grant, "").unwrap();
+
+    let models = call(daemon, "GET", &format!("{work}/models"), None).await;
+    assert!(models.raw.contains("muse-account-model"), "{}", models.raw);
+    let id = work.rsplit('/').next().unwrap();
+    let limits = call(daemon, "GET", "/app-usage", None).await;
+    let rows = limits.body["accounts"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["id"] == id);
+    let row = row.unwrap_or_else(|| panic!("no row for the account: {}", limits.raw));
+    assert_eq!(row["windows"][0]["left"], 58, "{}", limits.raw);
+
+    let folder = workspace(None);
+    let body = json!({
+        "request_id": rid(), "harness": "muse", "app_account_id": id,
+        "workspace": folder.path(),
+    });
+    let created = call(daemon, "POST", "/sessions/with-app-account", Some(body)).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    say(daemon, created.body["id"].as_str().unwrap()).await;
+    let home = daemon.data_dir().join("app-accounts/muse/homes").join(id);
+    let runs = std::fs::read_to_string(home.join("fixture-account-runs")).unwrap();
+    assert!(
+        !runs.contains("META_API_KEY"),
+        "an account got a key: {runs}"
+    );
+
+    let other = add("Key").await;
+    let run = start(other.clone()).await;
+    let code = paste(run.clone(), "MUSE-1234").await;
+    assert_eq!(code.status, 409, "{}", code.raw);
+    let fed = paste(run.clone(), "refused-key").await;
+    let done = ended(run).await;
+    assert_eq!(done.body["done"]["ok"], false, "{}", done.raw);
+    assert!(!(fed.raw + &done.raw).contains("refused-key"));
+    let run = start(other).await;
+    let fed = paste(run.clone(), "account-key").await;
+    let done = ended(run).await;
+    assert_eq!(done.body["done"]["ok"], true, "{}", done.raw);
+    assert!(!(fed.raw + &done.raw).contains("account-key"));
+    assert!(
+        !own.path().join("muse/auth.json").exists(),
+        "the person's own sign-in is untouched"
+    );
+}
+
 const UPDATE: &str = "Update RMA on that machine to use an App account.";
 
 #[tokio::test]

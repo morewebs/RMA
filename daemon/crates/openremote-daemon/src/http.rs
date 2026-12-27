@@ -1565,6 +1565,7 @@ async fn sign_in_view(
             // This page returns to a server on this machine only.
             if peer.is_some() {
                 view.page = None;
+                view.takes_key = false;
             }
             Json(view).into_response()
         }
@@ -1583,12 +1584,17 @@ struct SignInInputBody {
 async fn sign_in_input(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SignInInputBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
-    match app.supervisor.feed_sign_in(&id, &body.text).await {
+    match app
+        .supervisor
+        .feed_sign_in(&id, &body.text, peer.is_none())
+        .await
+    {
         Ok(()) => {
             let receipt = Receipt {
                 request_id: body.request_id,

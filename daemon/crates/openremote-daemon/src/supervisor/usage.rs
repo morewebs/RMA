@@ -215,6 +215,33 @@ fn parse(app: &str, body: &Value) -> Limits {
                 }
             }
         }
+        "muse" => {
+            result.plan = plan(&body["tierName"]);
+            let usage = &body["usage"];
+            let window = &usage["window"];
+            let (label, period) = match window["windowDurationMins"].as_i64() {
+                Some(mins) if mins > 0 && mins % 60 == 0 => (
+                    format!("{}-hour limit", mins / 60),
+                    Some(format!("{}h", mins / 60)),
+                ),
+                _ => ("Plan limit".to_string(), None),
+            };
+            result.add(
+                &label,
+                None,
+                period.as_deref(),
+                &window["usedPercent"],
+                window["resetsAtMs"].as_i64(),
+            );
+            let weekly = &usage["weekly"];
+            result.add(
+                "Weekly",
+                None,
+                Some("weekly"),
+                &weekly["usedPercent"],
+                weekly["resetsAtMs"].as_i64(),
+            );
+        }
         _ => {}
     }
     result
@@ -468,9 +495,10 @@ impl Supervisor {
         let claude = account.app == "claude";
         let agy = account.app == "agy";
         // Of Claude Code only the existing sign-in's login is read, never an
-        // added account's. Antigravity is asked via its own CLI, never by
-        // reading its token files here.
-        let login = if agy || (claude && account.id.is_some()) {
+        // added account's. Antigravity and Muse Code are asked via their own
+        // CLIs, never by reading their token files here.
+        let muse = account.app == "muse";
+        let login = if agy || muse || (claude && account.id.is_some()) {
             None
         } else {
             login(account.app, home).await
@@ -514,6 +542,11 @@ impl Supervisor {
         }
         if agy && matches!(heard, Heard::Nothing) {
             heard = self.ask_agy(account).await;
+            // That starts a program, so not every minute.
+            rest = Duration::from_secs(180);
+        }
+        if muse {
+            heard = self.ask_muse(account).await;
             // That starts a program, so not every minute.
             rest = Duration::from_secs(180);
         }
@@ -578,6 +611,32 @@ impl Supervisor {
         }
     }
 
+    async fn ask_muse(&self, account: &Account) -> Heard {
+        let launch = match &account.id {
+            Some(id) => match self.account_launch("muse", Some(id), None) {
+                Ok(Some(launch)) => Some(launch),
+                // Without it the existing sign-in would answer.
+                _ => return Heard::Nothing,
+            },
+            None => None,
+        };
+        let backend = self.backend("muse");
+        let Some(resolution) = backend.as_ref().and_then(backend_resolution) else {
+            return Heard::Nothing;
+        };
+        let asked = openremote_muse::usage(resolution, launch.as_ref());
+        let Ok(Ok(said)) = tokio::time::timeout(Duration::from_secs(30), asked).await else {
+            return Heard::Nothing;
+        };
+        let limits = parse("muse", &said);
+        // A login with a key has no plan, and so no limits.
+        if limits.windows.is_empty() {
+            Heard::Nothing
+        } else {
+            Heard::Limits(limits)
+        }
+    }
+
     async fn read_usage(&self, refresh: bool) -> Vec<Usage> {
         let installed = self.harnesses();
         let mut accounts = Vec::new();
@@ -589,6 +648,7 @@ impl Supervisor {
                 "agy",
                 openremote_harness::paths::home_dir().map(|dir| dir.join(".gemini")),
             ),
+            ("muse", home("XDG_CONFIG_HOME", ".config")),
         ] {
             let Some(provider) = installed
                 .iter()
@@ -872,6 +932,40 @@ mod tests {
             })
         );
         assert_eq!(data.windows[1].left, 50);
+    }
+
+    #[test]
+    fn muse_has_a_five_hour_and_a_weekly_limit() {
+        let data = parse(
+            "muse",
+            &json!({
+                "tierName": "Power",
+                "subscriptionActive": true,
+                "usage": {
+                    "window": {"usedPercent": 42, "resetsAtMs": 2000000000000_i64, "windowDurationMins": 300},
+                    "weekly": {"usedPercent": 7, "resetsAtMs": 2000500000000_i64},
+                },
+            }),
+        );
+        assert_eq!(data.plan.as_deref(), Some("Power"));
+        let rows = data.windows.iter().map(|row| {
+            (
+                row.label.as_str(),
+                row.period.as_deref(),
+                row.left,
+                row.reset,
+            )
+        });
+        assert!(rows.eq([
+            ("5-hour limit", Some("5h"), 58, Some(2000000000000)),
+            ("Weekly", Some("weekly"), 93, Some(2000500000000)),
+        ]));
+        // A login with a key has no plan.
+        assert!(
+            parse("muse", &json!({"subscriptionActive": false}))
+                .windows
+                .is_empty()
+        );
     }
 
     #[tokio::test]

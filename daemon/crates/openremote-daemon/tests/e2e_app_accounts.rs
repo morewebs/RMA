@@ -80,6 +80,7 @@ const WITH_ACCOUNTS: &[&str] = &[
     "copilot",
     "cursor-agent",
     "kilo",
+    "muse",
 ];
 
 #[tokio::test]
@@ -121,7 +122,7 @@ async fn an_app_without_accounts_refuses_every_account_route() {
 #[tokio::test]
 async fn a_signed_out_account_does_not_start_on_the_machines_key() {
     let agent = fixture_agent().to_str().unwrap().to_owned();
-    let mut env = ["CLAUDE", "GROK", "PI", "OPENCODE", "AGY"]
+    let mut env = ["CLAUDE", "GROK", "PI", "OPENCODE", "AGY", "MUSE"]
         .map(|app| (format!("OPENREMOTE_{app}_PATH"), agent.clone()))
         .to_vec();
     env.extend(
@@ -130,6 +131,7 @@ async fn a_signed_out_account_does_not_start_on_the_machines_key() {
             "XAI_API_KEY",
             "OPENAI_API_KEY",
             "GEMINI_API_KEY",
+            "META_API_KEY",
         ]
         .map(|name| (name.to_owned(), "made-up".to_owned())),
     );
@@ -139,7 +141,7 @@ async fn a_signed_out_account_does_not_start_on_the_machines_key() {
         .collect::<Vec<_>>();
     let daemon = spawn_daemon_process(&env).await;
     let workspace = tempfile::tempdir().unwrap();
-    for app in ["claude", "grok", "pi", "opencode", "agy"] {
+    for app in ["claude", "grok", "pi", "opencode", "agy", "muse"] {
         let accounts = format!("/harnesses/{app}/accounts");
         // The Apps are looked for once the daemon is up.
         tokio::time::timeout(std::time::Duration::from_secs(20), async {

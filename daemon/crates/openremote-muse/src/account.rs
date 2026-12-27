@@ -96,19 +96,24 @@ pub async fn sign_out(
 }
 
 /// Sign in. `show` gets Meta's page, and a key from `keys` signs in with that
-/// key instead. Dropping this gives the sign-in up.
+/// key instead. Dropping this gives the sign-in up. An error is in words of
+/// our own: Muse's could name the person or repeat the key.
 pub async fn sign_in(
     resolution: &Resolution,
     account: Option<&AccountLaunch>,
     keys: &mut mpsc::Receiver<String>,
     show: impl FnOnce(Page),
-) -> Result<(), DriverError> {
-    let (connection, mut incoming) = Connection::open(resolution, Open::question(account)).await?;
+) -> Result<(), &'static str> {
+    let unfinished = |_: DriverError| UNFINISHED;
+    let (connection, mut incoming) = Connection::open(resolution, Open::question(account))
+        .await
+        .map_err(unfinished)?;
     let ended = async {
         let started = connection
             .call("account/loginStart", json!({"type": "deviceCode"}))
-            .await?;
-        show(page(&started)?);
+            .await
+            .map_err(unfinished)?;
+        show(page(&started).ok_or(UNFINISHED)?);
         let mut keys_come = true;
         loop {
             tokio::select! {
@@ -116,7 +121,7 @@ pub async fn sign_in(
                     Some(Incoming::Said { method, params }) if method == "account/loginCompleted" => {
                         return outcome(&params);
                     }
-                    Some(Incoming::Closed) | None => return Err(DriverError::Gone),
+                    Some(Incoming::Closed) | None => return Err(UNFINISHED),
                     Some(_) => {}
                 },
                 key = keys.recv(), if keys_come => match key {
@@ -126,7 +131,8 @@ pub async fn sign_in(
                         return connection
                             .call("account/loginStart", params)
                             .await
-                            .map(|_| ());
+                            .map(|_| ())
+                            .map_err(|_| "Meta did not take this key. Check it and try again.");
                     }
                     None => keys_come = false,
                 },
@@ -138,30 +144,26 @@ pub async fn sign_in(
     ended
 }
 
-fn page(started: &Value) -> Result<Page, DriverError> {
+const UNFINISHED: &str = "Muse Code could not finish the sign-in. Try again.";
+
+fn page(started: &Value) -> Option<Page> {
     let url = started["verificationUrl"]
         .as_str()
-        .filter(|url| url.starts_with("https://"))
-        .ok_or_else(|| DriverError::Protocol("Muse Code gave no page to sign in on".into()))?;
-    Ok(Page {
+        .filter(|url| url.starts_with("https://"))?;
+    Some(Page {
         url: url.to_string(),
         code: started["userCode"].as_str().map(String::from),
     })
 }
 
-fn outcome(params: &Value) -> Result<(), DriverError> {
-    let said = match params["outcome"].as_str() {
+fn outcome(params: &Value) -> Result<(), &'static str> {
+    Err(match params["outcome"].as_str() {
         Some("granted") => return Ok(()),
-        Some("denied") => "Meta did not allow this sign-in",
-        Some("expired") => "The code ran out. Start again",
-        Some("cancelled") => "Sign-in cancelled",
-        _ => "Muse Code could not finish the sign-in",
-    };
-    let more = params["message"].as_str().filter(|more| !more.is_empty());
-    Err(DriverError::Harness(match more {
-        Some(more) => format!("{said}: {more}"),
-        None => said.to_string(),
-    }))
+        Some("denied") => "Meta did not allow this sign-in.",
+        Some("expired") => "The code ran out. Try again.",
+        Some("cancelled") => "Sign-in cancelled.",
+        _ => UNFINISHED,
+    })
 }
 
 #[cfg(test)]
@@ -193,8 +195,9 @@ mod tests {
             ("failed", "could not finish"),
             ("something new", "could not finish"),
         ] {
-            let error = outcome(&json!({"outcome": ended})).unwrap_err().to_string();
-            assert!(error.contains(words), "{error}");
+            let said = json!({"outcome": ended, "message": "someone@example.test"});
+            let error = outcome(&said).unwrap_err();
+            assert!(error.contains(words) && !error.contains('@'), "{error}");
         }
     }
 
@@ -202,7 +205,7 @@ mod tests {
     fn the_page_is_a_secure_one() {
         let good = json!({"verificationUrl": "https://auth.meta.ai/device", "userCode": "AB-12"});
         assert_eq!(page(&good).unwrap().code.as_deref(), Some("AB-12"));
-        assert!(page(&json!({"verificationUrl": "http://auth.meta.ai"})).is_err());
-        assert!(page(&json!({})).is_err());
+        assert!(page(&json!({"verificationUrl": "http://auth.meta.ai"})).is_none());
+        assert!(page(&json!({})).is_none());
     }
 }

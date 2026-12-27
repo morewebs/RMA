@@ -51,9 +51,10 @@ const LOGINS: &[(&str, &[&str])] = &[
 ];
 
 /// Whether this harness has a sign-in flow the daemon can drive - either via
-/// its CLI login command or a built-in OAuth PKCE flow (`pi`).
+/// its CLI login command, a built-in OAuth PKCE flow (`pi`) or a login over
+/// its own protocol (`muse`).
 pub fn login_supported(harness_id: &str) -> bool {
-    harness_id == "pi" || LOGINS.iter().any(|(id, _)| *id == harness_id)
+    matches!(harness_id, "pi" | "muse") || LOGINS.iter().any(|(id, _)| *id == harness_id)
 }
 
 /// The login argv for a harness, in its own words.
@@ -118,6 +119,10 @@ pub struct SignInView {
     /// has the code in it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pastes_address: bool,
+    /// An API key can be pasted instead of signing in on the page. Only this
+    /// machine's own console is told, because a key is not taken from others.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub takes_key: bool,
     /// Set when the run settled: `(ok, the CLI's own closing words)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<SignInDone>,
@@ -160,7 +165,13 @@ enum Takes {
     /// browser on another machine can't get there, so RMA takes the address
     /// there ([`return_to_app`]).
     AppAddress,
+    /// An API key of Meta, in place of the sign-in on its page.
+    MetaKey,
 }
+
+const NOT_A_KEY: &str = "Paste a Meta API key.";
+const KEY_FROM_AFAR: &str =
+    "A key can only be pasted on the computer Muse Code runs on. Sign in on the page instead.";
 
 const NOT_WAITING: &str = "This sign-in is not waiting for a code.";
 const OTHER_SIGN_IN: &str =
@@ -227,8 +238,9 @@ impl SignInRun {
         self.codex_finished.signed_in.load(Ordering::SeqCst)
     }
 
-    /// Takes the line the person pasted, or says why not.
-    pub async fn give(&self, line: &str) -> Result<(), String> {
+    /// Takes the line the person pasted, or says why not. `here` is this
+    /// machine's own console, the only one a key is taken from.
+    pub async fn give(&self, line: &str, here: bool) -> Result<(), String> {
         let words = {
             let state = self.state.lock().expect("signin state lock");
             if state.done.is_some() {
@@ -244,6 +256,21 @@ impl SignInRun {
                 pi_return(line, state, *whole)?;
             }
             Takes::AppAddress => return return_to_app(&words, line).await,
+            // The code of the page or its address is no key.
+            Takes::MetaKey => {
+                if !here {
+                    return Err(KEY_FROM_AFAR.into());
+                }
+                let key = line.trim();
+                let shown = words.iter().any(|word| word.ends_with(&format!(" {key}")));
+                if key.is_empty()
+                    || shown
+                    || key.contains("://")
+                    || key.contains(char::is_whitespace)
+                {
+                    return Err(NOT_A_KEY.into());
+                }
+            }
         }
         self.feed(line).map_err(|_| NOT_WAITING.into())
     }
@@ -285,6 +312,7 @@ impl SignInRun {
         let mut state = self.state.lock().expect("signin state lock");
         state.lines.clear();
         state.page = None;
+        state.takes_key = false;
         state.closed = true;
         state.running = false;
         state.done = Some(match result {
@@ -1566,6 +1594,56 @@ fn save_pi_openai_auth(agent_dir: &Path, entry: serde_json::Value) -> Result<(),
         .map_err(|e| format!("could not write {}: {e}", auth_path.display()))
 }
 
+/// Muse's own login, asked for over its protocol: the person signs in on
+/// Meta's page, or pastes an API key. `finish` decides what becomes of it.
+/// It answers at once, and the page follows in the view's lines.
+pub fn spawn_muse_login<F, Fut>(
+    resolution: Resolution,
+    account: Option<openremote_harness::AccountLaunch>,
+    finish: F,
+) -> std::sync::Arc<SignInRun>
+where
+    F: FnOnce(Result<(), String>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), String>> + Send + 'static,
+{
+    let (stdin, mut keys) = tokio::sync::mpsc::channel::<String>(1);
+    let run = std::sync::Arc::new(SignInRun {
+        state: std::sync::Mutex::new(SignInView {
+            running: true,
+            ..Default::default()
+        }),
+        stdin,
+        stop: tokio::sync::Notify::new(),
+        device_fallback: tokio::sync::Notify::new(),
+        codex_finished: Finished::default(),
+        takes: Takes::MetaKey,
+    });
+    let started = run.clone();
+    tokio::spawn(async move {
+        let show = |page: openremote_muse::Page| {
+            let mut lines = vec!["Sign in with your Meta account".to_string(), page.url];
+            lines.extend(
+                page.code
+                    .map(|code| format!("Enter this one-time code: {code}")),
+            );
+            let mut state = run.state.lock().expect("signin state lock");
+            state.lines = lines;
+            state.takes_key = true;
+        };
+        let result = tokio::select! {
+            biased;
+            _ = run.stopped() => Err("Sign-in cancelled.".to_string()),
+            _ = tokio::time::sleep(TIMEOUT) => Err("Muse Code sign-in timed out. Try again.".into()),
+            result = openremote_muse::sign_in(&resolution, account.as_ref(), &mut keys, show) => {
+                result.map_err(String::from)
+            }
+        };
+        let result = finish(result).await;
+        run.finish_account("Muse Code", result);
+    });
+    started
+}
+
 /// The exit status settles the run: the CLI's own closing words (its
 /// combined pipes, trimmed) become the done fact the console shows.
 pub fn settle(run: &SignInRun, status: &std::process::ExitStatus) -> SignInDone {
@@ -1763,6 +1841,7 @@ mod tests {
         assert!(login_supported("pi"));
         assert!(login_supported("opencode"));
         assert!(login_supported("freehand"));
+        assert!(login_supported("muse"));
         // Antigravity has no login command.
         assert!(!login_supported("agy"));
     }
@@ -2145,7 +2224,7 @@ mod tests {
             (format!("{address}?code=made-up"), "whole address"),
             (format!("{address}?state=other"), "authorization code"),
         ] {
-            let refused = run.give(&pasted).await.unwrap_err();
+            let refused = run.give(&pasted, true).await.unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
         assert!(run.view().running, "it can still be done right");
@@ -2238,6 +2317,61 @@ mod tests {
         std::fs::write(catcher.file(), "https://example.test/late").unwrap();
         catcher.watch(run.clone()).await;
         assert!(run.view().page.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_a_key_is_taken_in_place_of_metas_page() {
+        let (stdin, mut keys) = tokio::sync::mpsc::channel(1);
+        let run = SignInRun {
+            state: std::sync::Mutex::new(SignInView {
+                running: true,
+                lines: vec!["Enter this one-time code: MUSE-1234".into()],
+                ..Default::default()
+            }),
+            stdin,
+            stop: tokio::sync::Notify::new(),
+            device_fallback: tokio::sync::Notify::new(),
+            codex_finished: Finished::default(),
+            takes: Takes::MetaKey,
+        };
+        for wrong in [
+            "",
+            " ",
+            "MUSE-1234",
+            "two words",
+            "https://auth.meta.ai/device",
+        ] {
+            assert_eq!(
+                run.give(wrong, true).await,
+                Err(NOT_A_KEY.to_string()),
+                "{wrong}"
+            );
+        }
+        let afar = run.give("made-up-key", false).await;
+        assert_eq!(afar, Err(KEY_FROM_AFAR.to_string()));
+        run.give("made-up-key", true).await.unwrap();
+        assert_eq!(keys.recv().await.as_deref(), Some("made-up-key\n"));
+    }
+
+    #[tokio::test]
+    async fn a_muse_that_does_not_start_ends_the_sign_in() {
+        let run = spawn_muse_login(Resolution::Unavailable, None, std::future::ready);
+        assert!(run.view().running);
+        let done = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(done) = run.view().done {
+                    return done;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the sign-in ends");
+        assert!(!done.ok);
+        assert_eq!(
+            done.text,
+            "Muse Code could not finish the sign-in. Try again."
+        );
     }
 
     #[test]

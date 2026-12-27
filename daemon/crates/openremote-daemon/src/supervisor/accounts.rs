@@ -37,6 +37,7 @@ impl AccountLogin {
         let mut view = self.run.view();
         if !local {
             view.page = None;
+            view.takes_key = false;
         }
         AccountSignInView {
             run_id: self.id.clone(),
@@ -979,7 +980,7 @@ impl Supervisor {
         let returns_here = accounts.app().returns_here();
         let pastes = match &login {
             Login::Command { pastes_code, .. } => *pastes_code || returns_here,
-            Login::PiChatGpt => true,
+            Login::PiChatGpt | Login::Muse => true,
             Login::Codex | Login::Key(_) => false,
         };
         let run = match login {
@@ -988,6 +989,16 @@ impl Supervisor {
                     finish(result, None)
                 })
             }
+            Login::Muse => match self.account_program(&app) {
+                Some(Program::Cli(resolution)) => {
+                    accounts.app().sign_in_launch(&place).map(|launch| {
+                        crate::signin::spawn_muse_login(resolution, Some(launch), move |result| {
+                            std::future::ready(finish(result, None))
+                        })
+                    })
+                }
+                _ => Err(format!("{name} is unavailable on this machine.")),
+            },
             Login::Command {
                 args,
                 opens_own_page,
@@ -1099,7 +1110,9 @@ impl Supervisor {
                 "This sign-in is not waiting for a code.".into(),
             ));
         };
-        run.give(line).await.map_err(SupervisorError::Conflict)
+        run.give(line, allow_browser)
+            .await
+            .map_err(SupervisorError::Conflict)
     }
 
     /// Saves the key an account runs on. When it takes the place of another

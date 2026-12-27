@@ -1593,6 +1593,7 @@ impl Supervisor {
         enum SignInKind {
             Pi,
             Freehand(crate::freehand::FreehandTarget),
+            Muse(openremote_harness::Resolution),
             Cli(openremote_harness::Resolution),
         }
 
@@ -1621,6 +1622,7 @@ impl Supervisor {
             match backend {
                 crate::registry::Backend::Pi(_) => SignInKind::Pi,
                 crate::registry::Backend::Freehand(target) => SignInKind::Freehand(target.clone()),
+                crate::registry::Backend::Muse(resolution) => SignInKind::Muse(resolution.clone()),
                 _ => SignInKind::Cli(backend_resolution(backend).cloned().ok_or_else(|| {
                     SupervisorError::Harness(format!(
                         "'{harness_id}' signs in through its own setup, in a terminal"
@@ -1656,6 +1658,28 @@ impl Supervisor {
                 .lock()
                 .expect("signin lock")
                 .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
+            return Ok(run.view());
+        }
+
+        if let SignInKind::Muse(resolution) = kind {
+            let mut signins = lock_recovering(&self.signins);
+            // Asked again under the lock, so two requests never both start one.
+            if signins
+                .get(harness_id)
+                .is_some_and(|run| run.view().running)
+            {
+                return Err(SupervisorError::Conflict(format!(
+                    "a sign-in for '{harness_id}' is already in progress"
+                )));
+            }
+            let supervisor = Arc::clone(self);
+            let run = crate::signin::spawn_muse_login(resolution, None, move |result| async move {
+                if result.is_ok() {
+                    supervisor.swap_in_fresh_registry().await;
+                }
+                result
+            });
+            signins.insert(harness_id.into(), Arc::clone(&run));
             return Ok(run.view());
         }
 
@@ -1696,7 +1720,7 @@ impl Supervisor {
                 SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
                     .await
                     .map_err(SupervisorError::Harness)?,
-                SignInKind::Pi => unreachable!(),
+                SignInKind::Pi | SignInKind::Muse(_) => unreachable!(),
             };
             self.signins
                 .lock()
@@ -1790,8 +1814,14 @@ impl Supervisor {
     }
 
     /// Feed one line to the harness's own login prompt (claude's pasted
-    /// code). The words the CLI prints back arrive through the view.
-    pub async fn feed_sign_in(&self, harness_id: &str, line: &str) -> Result<(), SupervisorError> {
+    /// code). The words the CLI prints back arrive through the view. `here`
+    /// is this machine's own console.
+    pub async fn feed_sign_in(
+        &self,
+        harness_id: &str,
+        line: &str,
+        here: bool,
+    ) -> Result<(), SupervisorError> {
         let run = self
             .signins
             .lock()
@@ -1801,7 +1831,9 @@ impl Supervisor {
             .ok_or_else(|| {
                 SupervisorError::Conflict(format!("no sign-in is running for '{harness_id}'"))
             })?;
-        run.give(line).await.map_err(SupervisorError::Conflict)
+        run.give(line, here)
+            .await
+            .map_err(SupervisorError::Conflict)
     }
 
     /// Stop a running sign-in relay - a human who abandoned the browser

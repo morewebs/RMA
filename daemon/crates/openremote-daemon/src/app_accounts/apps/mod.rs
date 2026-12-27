@@ -25,6 +25,7 @@ mod freehand;
 mod grok;
 mod hermes;
 mod kilo;
+mod muse;
 mod opencode;
 mod pi;
 mod plugin;
@@ -77,6 +78,9 @@ pub(crate) enum Login {
     },
     /// RMA's own ChatGPT exchange for Pi.
     PiChatGpt,
+    /// Muse's own login, asked for over its protocol. A pasted API key signs
+    /// in with that instead.
+    Muse,
     Key(KeyForm),
 }
 
@@ -175,6 +179,7 @@ const APPS: &[&str] = &[
     "copilot",
     "cursor-agent",
     "kilo",
+    "muse",
 ];
 #[cfg(test)]
 const APPS: &[&str] = &[
@@ -189,6 +194,7 @@ const APPS: &[&str] = &[
     "copilot",
     "cursor-agent",
     "kilo",
+    "muse",
     fixture::STAGED,
     fixture::IN_PLACE,
     fixture::ASKED,
@@ -216,6 +222,7 @@ pub(crate) fn adapter(app_id: &str) -> Option<Arc<dyn AccountApp>> {
         "copilot" => Some(Arc::new(copilot::Copilot)),
         "cursor-agent" => Some(Arc::new(cursor::Cursor)),
         "kilo" => Some(Arc::new(kilo::Kilo)),
+        "muse" => Some(Arc::new(muse::Muse)),
         #[cfg(test)]
         other => fixture::adapter(other),
         #[cfg(not(test))]
@@ -288,7 +295,8 @@ fn sign_in(login: Login) -> (AccountSignIn, Option<KeyForm>) {
         Login::Command {
             pastes_code: true, ..
         }
-        | Login::PiChatGpt => (AccountSignIn::Paste, None),
+        | Login::PiChatGpt
+        | Login::Muse => (AccountSignIn::Paste, None),
         Login::Command { .. } => (AccountSignIn::Page, None),
         Login::Key(form) => (AccountSignIn::Key, Some(form)),
     }
@@ -343,6 +351,7 @@ mod tests {
         };
         for (login, said) in [
             (Login::PiChatGpt, AccountSignIn::Paste),
+            (Login::Muse, AccountSignIn::Paste),
             (command(false, true), AccountSignIn::Paste),
             (command(false, false), AccountSignIn::Page),
             (command(true, false), AccountSignIn::OwnPage),
