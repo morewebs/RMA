@@ -280,7 +280,9 @@
 .is-mobile > .app-sheet .bd-activity-filter[data-activity='all'] .bd-activity-count { display: none; }
 .is-mobile > .app-sheet .bd-activity-count { font: 400 13px/20px var(--font-sans); }
 .is-mobile > .app-sheet .bd-columns { gap: 20px; }
-.is-mobile > .app-sheet .bd-col { min-height: 0; }
+.is-mobile > .app-sheet .bd-col { min-height: 0; margin-inline: 0; padding-inline: 0; }
+.is-mobile > .app-sheet .bd-card { margin-inline: 0; }
+.is-mobile > .app-sheet .bd-card:is(:hover, :focus-within) { background: none; }
 .is-mobile > .app-sheet .bd-col-head { min-height: 44px; padding: 0; border: 0; }
 .is-mobile > .app-sheet .bd-col-head .bd-icon-btn { display: none; }
 .is-mobile > .app-sheet .bd-col-body { gap: 4px; padding: 0; }

@@ -1,23 +1,14 @@
-/* A card holds rows that belong together; a rule separates each from the next,
-   drawn in from both edges. */
-:is(.settings, .wst) {
-  --row-rule: linear-gradient(90deg, transparent 16px, var(--line) 16px calc(100% - 16px), transparent calc(100% - 16px)) 1;
+/* Rows sit on the page, on the left edge of their heading. The space between
+   them groups them: no card, no rules. A row that can be pressed reaches past
+   both edges, so what hover fills leaves its words where they are. */
+:is(.settings, .wst, .dv-apps) {
+  --row-reach: 12px;
 }
 
 :is(.stg-panel, .pg-panel) .pn-list {
   inline-size: 100%;
   max-inline-size: none;
   row-gap: 0;
-}
-
-:is(.stg-panel, .pg-panel) .pn-list,
-.stg-panel .mm-list {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-}
-
-.stg-panel :is(.pn-list, .mm-list) {
-  background: var(--surface-card);
 }
 
 :is(.stg-panel, .pg-panel) .pn-list > .pn-row,
@@ -27,26 +18,12 @@
   background: none;
 }
 
-.pg-panel .pn-list > .pn-row:not(:first-child),
-.stg-panel .pn-list > :is(.pn-row, .stg-fold) + :is(.pn-row, .stg-fold),
-.stg-panel .stg-fold-body > .pn-row ~ .pn-row {
-  border-block-start: 1px solid var(--line);
-  border-image: var(--row-rule, none);
-}
-
-/* The first and last row keep to the card's corners when one is tinted. */
-.stg-panel .pn-list > :first-child {
-  border-start-start-radius: calc(var(--radius-panel) - 1px);
-  border-start-end-radius: calc(var(--radius-panel) - 1px);
-}
-
-.stg-panel .pn-list > :last-child {
-  border-end-start-radius: calc(var(--radius-panel) - 1px);
-  border-end-end-radius: calc(var(--radius-panel) - 1px);
+.pg-panel .pn-list > .pn-row {
+  padding-inline: 0;
 }
 
 .stg-panel .pn-list {
-  margin-block-start: var(--space-3);
+  margin-block-start: var(--space-2);
 }
 
 .stg-panel .pn-list + .pn-list {
@@ -59,8 +36,8 @@
 }
 
 .stg-panel :is(.pn-list, .stg-fold-body) > .pn-row {
-  min-block-size: 52px;
-  padding: 14px var(--space-4);
+  min-block-size: 44px;
+  padding: 10px 0;
 }
 
 .stg-panel :is(.pn-list, .stg-fold-body) > .pn-row > div:first-child {
@@ -79,7 +56,7 @@
 /* A line that reports something, between or under the rows. */
 .stg-panel .pn-list > :is(p, .pn-detail) {
   margin: 0;
-  padding: var(--space-2) var(--space-4) var(--space-3);
+  padding: var(--space-1) 0 var(--space-3);
 }
 
 .stg-panel .pn-list > .pn-detail:empty {
@@ -107,9 +84,14 @@
 
 .stg-panel [data-binding-set] {
   min-block-size: var(--control-compact);
-  padding: 0;
+  margin-inline-end: -8px;
+  padding: 0 8px;
   border-color: transparent;
   background: none;
+}
+
+.stg-panel [data-binding-set]:hover {
+  background: var(--surface-hover);
 }
 
 .stg-panel [data-binding-set]:focus-visible {
@@ -122,10 +104,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  inline-size: 100%;
-  min-block-size: 52px;
-  padding: 10px var(--space-4);
+  inline-size: calc(100% + 2 * var(--row-reach));
+  min-block-size: 44px;
+  margin-inline: calc(-1 * var(--row-reach));
+  padding: 10px var(--row-reach);
   border: 0;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--text-accent);
   font: 500 var(--type-label) var(--font-sans);
@@ -142,14 +126,9 @@
   outline-offset: -2px;
 }
 
-.stg-panel .pn-list > * + .stg-add-row {
-  border-block-start: 1px solid var(--line);
-  border-image: var(--row-rule);
-}
-
 .stg-panel .mm-list > :not(.mm-empty) .mm-item-row,
 .stg-panel .mm-list > .mm-empty {
-  padding-inline: var(--space-4);
+  padding-inline: 0;
 }
 
 /* Apps: the switch over the manager. */

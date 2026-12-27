@@ -60,7 +60,7 @@ test('BoardView uses PickerMenu, row-confirm, App vocabulary, and no native sele
 test('board.css uses dark tokens, avoids shadows/em dashes, and respects reduced motion twice', () => {
   const css = source('board.css')
   assert.match(css, /var\(--bg-app\)/)
-  assert.match(css, /var\(--bg-side\)/)
+  assert.match(css, /var\(--surface-field\)/, 'fields stand off the page')
   assert.match(css, /var\(--accent\)/)
   assert.match(css, /var\(--green\)/)
   assert.match(css, /var\(--font-mono\)/)
@@ -91,4 +91,13 @@ test('in one column, an empty column shrinks to its header and one line', () => 
   const css = source('board.css')
   const single = css.slice(css.indexOf('@container board (max-width: 560px)'))
   assert.match(single, /\.bd-col:has\(\.bd-empty\) \{\s*min-height: 0;/)
+})
+
+test('columns and cards sit on the page, and only hover or a drag fills them', () => {
+  const css = source('board.css')
+  for (const selector of ['.bd-col', '.bd-col-head', '.bd-card', '.bd-editor', '.bd-empty-results']) {
+    assert.doesNotMatch(rule(css, `\n${selector}`), /border:|border-[a-z-]*(?:color|width)|background|box-shadow/, selector)
+  }
+  assert.match(css, /\.bd-card:is\(:hover, :focus-within\) \{ background:/)
+  assert.match(rule(css, '.bd-col.is-drop'), /background: var\(--surface-selected\)/)
 })

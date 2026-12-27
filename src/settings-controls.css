@@ -26,9 +26,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-block-size: 52px;
-  padding: 14px var(--space-4);
-  border-radius: inherit;
+  min-block-size: 44px;
+  margin-inline: calc(-1 * var(--row-reach));
+  padding: 10px var(--row-reach);
+  border-radius: var(--radius-control);
   list-style: none;
   cursor: pointer;
 }
@@ -60,17 +61,14 @@
   rotate: 90deg;
 }
 
-/* Opened rows sit in the same card, stepped in under the row that holds them. */
+/* Opened rows step in under the row that holds them. */
 .stg-fold-body {
-  border-block-start: 1px solid var(--line);
-  background: rgb(var(--ink-rgb) / 2.5%);
-  border-end-start-radius: inherit;
-  border-end-end-radius: inherit;
+  padding-inline-start: var(--space-4);
 }
 
 .stg-fold-body > .stg-list-heading {
   margin: 0;
-  padding: var(--space-3) var(--space-4) 0;
+  padding: var(--space-3) 0 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -106,16 +104,12 @@
   }
 }
 
-/* One of a few choices, side by side. */
+/* One of a few choices, side by side. Only the chosen one is filled. */
 .stg-seg {
   display: inline-flex;
   flex: none;
   gap: 2px;
   max-inline-size: 100%;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface-inset);
 }
 
 .stg-seg-option {
@@ -149,9 +143,8 @@
 }
 
 .stg-seg-option > input:checked + span {
-  background: var(--surface-menu);
+  background: var(--surface-selected);
   color: var(--text-1);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 18%);
 }
 
 .stg-seg-option > input:focus-visible + span,

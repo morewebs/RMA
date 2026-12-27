@@ -25,7 +25,6 @@
 
 .ntf-kinds tbody :is(th, td) {
   block-size: 38px;
-  border-block-start: 1px solid var(--line);
 }
 
 .ntf-kinds .ntf-all th {

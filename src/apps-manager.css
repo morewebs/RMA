@@ -676,9 +676,6 @@
 }
 
 .dv-as-badge {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--apps-nav);
   color: var(--text-2);
   font-size: 11px;
 }
@@ -692,11 +689,8 @@
 }
 
 .dv-as-pill {
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  background: var(--bg-hover);
   color: var(--text-2);
 }
 
@@ -782,15 +776,12 @@
 .dv-as-banner {
   display: flex;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--apps-surface);
+  padding-block: 6px;
   font-size: 12px;
 }
 
 .dv-as-banner.warn {
-  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+  color: var(--red);
 }
 
 .dv-as-banner p {
@@ -1002,10 +993,6 @@
   align-items: center;
   gap: 8px;
   margin-block: 16px;
-  padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
   color: var(--text-1);
   font-size: 12.5px;
 }
@@ -1300,8 +1287,8 @@
 .app-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
-  gap: var(--space-2);
-  margin-block-end: var(--space-4);
+  gap: 2px;
+  margin: 0 calc(-1 * var(--space-3)) var(--space-5, 20px);
 }
 
 .app-tile {
@@ -1311,9 +1298,9 @@
   min-width: 0;
   min-height: 60px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-panel);
-  background: var(--surface-card);
+  background: none;
   color: var(--text-1);
   text-align: start;
   cursor: pointer;
@@ -1324,12 +1311,10 @@
 }
 
 .app-tile[aria-current] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: var(--surface-selected);
 }
 
 .app-tile[data-absent]:not([aria-current]) {
-  background: none;
   color: var(--text-2);
 }
 
@@ -1373,18 +1358,17 @@
 .app-tile-line [data-tone='critical'] { color: var(--red); }
 .app-tile-line [data-tone='news'] { color: var(--text-accent); }
 
-.dv-apps--tiled .dv-apps-pane {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-card);
-}
-
 .dv-apps--tiled .dv-apps-app-head {
-  padding-inline: var(--space-4);
+  padding-inline: 0;
+  border: 0;
 }
 
 .dv-modal.dv-apps--tiled .dv-apps-detail {
-  padding-inline: var(--space-4);
+  padding-inline: 0;
+}
+
+.dv-apps--tiled .dv-apps-account-row {
+  border: 0;
 }
 
 .dv-apps--tiled .dv-apps-app-title h3 {
@@ -1396,8 +1380,8 @@
   display: none;
 }
 
-/* An App's own settings: rows that say what is set, on cards of what belongs
-   together. A row that needs more room opens a page in place of the list. */
+/* An App's own settings: rows that say what is set, under a title for what
+   belongs together. A row that needs more room opens a page in place of the list. */
 .as-root,
 .as-body {
   display: grid;
@@ -1458,23 +1442,13 @@
   gap: var(--space-2);
 }
 
-.as-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-control);
-}
-
-.dv-modal.dv-apps--window .as-card {
-  background: color-mix(in srgb, var(--text-1) 2.5%, transparent);
-}
-
 .as-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   inline-size: 100%;
-  min-block-size: 48px;
-  padding: 7px var(--space-3) 7px 14px;
+  min-block-size: 44px;
+  padding: 6px 0;
   border: 0;
   background: none;
   color: var(--text-1);
@@ -1482,28 +1456,16 @@
   text-align: start;
 }
 
-.as-card > * + *,
-.as-card .dv-as-card + .dv-as-card {
-  border-block-start: 1px solid var(--line);
-}
-
-.as-row-link,
-.as-add {
+.as-card > :is(.as-row-link, .as-add) {
+  inline-size: calc(100% + 2 * var(--row-reach));
+  margin-inline: calc(-1 * var(--row-reach));
+  padding-inline: var(--row-reach);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 
 .as-card > :is(.as-row-link, .as-add):hover {
   background: var(--surface-hover);
-}
-
-.as-card > :first-child {
-  border-start-start-radius: calc(var(--radius-panel) - 1px);
-  border-start-end-radius: calc(var(--radius-panel) - 1px);
-}
-
-.as-card > :last-child {
-  border-end-start-radius: calc(var(--radius-panel) - 1px);
-  border-end-end-radius: calc(var(--radius-panel) - 1px);
 }
 
 .dv-apps .as-card > button:focus-visible {

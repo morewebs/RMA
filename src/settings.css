@@ -22,7 +22,6 @@
   min-height: 0;
   overflow: hidden;
   padding: 14px var(--rail-inset) 0;
-  border-right: 1px solid var(--line);
   background: var(--bg-side);
 }
 
@@ -134,8 +133,6 @@
   flex: none;
   min-width: 16px;
   padding: 0 3px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
   color: var(--text-3);
   font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
   font-size: 10px;
@@ -285,36 +282,19 @@
   gap: 6px;
 }
 
-/* What new chats always start with, stepped in under its row. */
-.stg-panel .stg-start {
-  border-radius: 0;
-}
-
-.stg-panel .pn-list > .motion-fold:last-child .stg-start {
-  border-end-start-radius: calc(var(--radius-panel) - 1px);
-  border-end-end-radius: calc(var(--radius-panel) - 1px);
-}
-
+/* What new chats always start with, under its row. */
 .stg-panel .stg-start .stg-start-own {
-  min-block-size: 52px;
-  padding: 14px var(--space-4);
+  min-block-size: 44px;
+  padding: 10px 0;
   border-width: 0;
   border-radius: 0;
   background: none;
   flex-wrap: wrap;
 }
 
-.stg-panel .stg-start > .pn-row + .motion-fold .stg-start-own {
-  border-block-start: 1px solid var(--line);
-}
-
 .stg-start-own .pn-actions {
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.stg-panel .pn-list > .motion-fold + .pn-row {
-  border-block-start: 1px solid var(--line);
 }
 
 .stg-title {
@@ -388,16 +368,17 @@
 }
 
 /* Leave the search landing visible without moving any controls. A section or
-   a plugin block is a heading over its card, not a row: its title takes the
-   accent, never a tint that would sit behind the card. */
+   a plugin block is a heading over its rows, not a row: its title takes the
+   accent, never a tint behind all of them. */
 .stg-section.stg-found > .stg-head .stg-title,
 .stg-panel .ps-block.stg-found > .ps-head {
   color: var(--text-accent);
 }
 
 .stg-panel .stg-found:not(.stg-section, .ps-block) {
+  border-radius: 1px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .stg-panel .kb-block {
@@ -419,8 +400,8 @@
 }
 
 .stg-panel .kb-set > .pn-row {
-  min-block-size: 40px;
-  padding-block: 5px;
+  min-block-size: 36px;
+  padding-block: 3px;
 }
 
 .stg-kb-more {
@@ -437,10 +418,6 @@
   display: flex;
   flex-direction: column;
   margin-top: 12px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-card);
 }
 
 .stg-result {
@@ -448,19 +425,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px 20px;
-  width: 100%;
-  padding: 14px var(--space-4);
+  width: calc(100% + 2 * var(--row-reach));
+  margin-inline: calc(-1 * var(--row-reach));
+  padding: 10px var(--row-reach);
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: default;
-}
-
-.stg-result + .stg-result {
-  border-top: 1px solid var(--line);
-  border-image: var(--row-rule);
 }
 
 .stg-result:hover {
@@ -725,37 +699,13 @@ html[data-density='compact'] .am-rule {
   scroll-padding-top: 56px;
 }
 
-/* A page's rows, without the card a wide window draws around them. */
-.settings--compact .stg-panel :is(.pn-list, .mm-list, .stg-result-list) {
-  --row-rule: none;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: none;
-}
-
-.settings--compact .stg-panel :is(.pn-list, .stg-fold-body, .stg-start) > :is(.pn-row, .stg-fold, .stg-start-own, .stg-add-row, .motion-fold),
-.settings--compact .stg-panel .stg-start > .pn-row + .motion-fold .stg-start-own {
-  border-block-start: 0;
-}
-
-.settings--compact .stg-panel :is(.pn-list, .stg-fold-body) > .pn-row,
-.settings--compact .stg-panel .pn-list > :is(p, .pn-detail),
-.settings--compact .stg-panel :is(.stg-start-own, .stg-add-row, .stg-result),
-.settings--compact .stg-panel .mm-list > :not(.mm-empty) .mm-item-row,
-.settings--compact .stg-panel .mm-list > .mm-empty {
-  padding-inline: 0;
-}
-
-.settings--compact .stg-panel :is(.pn-list, .stg-fold-body) > .pn-row { padding-block: 10px; }
-.settings--compact .stg-panel :is(.mdl-card, .mdl-default, .as-card, .stg-fold-body, .dv-apps-head, .dv-apps-app-head, .dv-apps-account-row, .mm-scope-bar, th, td) {
+.settings--compact .stg-panel :is(.mdl-default, .dv-apps-head, .mm-scope-bar, th, td) {
   border-color: transparent;
   border-image: none;
   background: none;
 }
 
-.settings--compact .stg-panel :is(.mdl-card, .mdl-default, .as-card, .stg-fold-head, .stg-fold-body, .stg-fold-body > .pn-row) { padding-inline: 0; }
-.settings--compact .stg-panel :is(.mdl-card, .as-card) { border-inline-width: 0; }
+.settings--compact .stg-panel .mdl-default { padding-inline: 0; }
 .settings--compact .stg-panel .pn-name { font-size: 16px; line-height: 22px; }
 .settings--compact .stg-panel .pn-detail { font-size: 13px; line-height: 18px; }
 
@@ -1034,24 +984,22 @@ html[data-density='compact'] .am-rule {
   background: var(--primary-button-hover);
 }
 
-/* Keys as they sit on a keyboard, one cap each. */
+/* Keys in words, in one column at the end of the row. Pointing at them fills
+   the row's button, since a click there changes them. */
 .kb-combo {
   display: inline-flex;
-  gap: 4px;
+  gap: 8px;
 }
 
 .kb-combo > .kb-keys {
-  min-inline-size: 24px;
-  padding: 2px 7px;
-  border-color: var(--line);
-  border-radius: 6px;
-  background: var(--surface-control);
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--text-2);
   font: 500 12px/18px var(--font-sans);
   text-align: center;
 }
 
 [data-binding-set]:hover > .kb-combo > .kb-keys {
-  border-color: var(--line-control);
   color: var(--text-1);
 }

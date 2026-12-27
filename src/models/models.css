@@ -34,20 +34,9 @@
   padding: 0 0 12px;
 }
 
-/* A part's name and note, over its card. */
+/* A part's name and note, over its rows. */
 .mdl-side {
   margin-bottom: 10px;
-}
-
-.mdl-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-card);
-}
-
-.mdl-card > * + * {
-  border-top: 1px solid var(--line);
-  border-image: var(--row-rule, none);
 }
 
 /* One source has its own name for a title, under the way back. */
@@ -108,12 +97,6 @@
 
 .mdl-none.mdl-card {
   margin: 0;
-  padding: 16px;
-}
-
-/* The machine's name sits in the sentence, not on a row of its own. */
-.mdl-none.mdl-card > * + * {
-  border: 0;
 }
 
 /* ---- what was added ---- */
@@ -132,11 +115,12 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 100%;
-  min-height: 52px;
-  padding: 8px 16px;
+  width: calc(100% + 2 * var(--row-reach));
+  min-height: 48px;
+  margin-inline: calc(-1 * var(--row-reach));
+  padding: 6px var(--row-reach);
   border: 0;
-  border-radius: calc(var(--radius-panel) - 1px);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
@@ -267,7 +251,6 @@
   flex-wrap: wrap;
   gap: 8px;
   padding-top: 18px;
-  border-top: 1px solid var(--line);
 }
 
 .mdl-remove {
@@ -312,13 +295,8 @@
   margin-top: 10px;
 }
 
-/* One list, so its search and its button need no rule between them. */
 .mdl-models-card {
-  padding: 8px 16px;
-}
-
-.mdl-models-card > * + * {
-  border-top: 0;
+  padding-block: 4px;
 }
 
 .mdl-block ul {
@@ -336,18 +314,10 @@
   padding-block: 5px;
 }
 
-.mdl-apps > li {
-  padding-inline: 16px;
-}
-
 /* Room for two lines, so a test's answer moves no row below it. */
 .mdl-models li {
   min-height: 46px;
   padding-block: 4px;
-}
-
-.mdl-models li + li {
-  border-top: 1px solid var(--line);
 }
 
 .mdl-app-name {
@@ -464,15 +434,9 @@
   justify-content: space-between;
   gap: 14px;
   margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
+  padding-block: 6px;
   color: var(--text-2);
   font: 400 var(--type-ui) var(--font-sans);
-}
-
-.mdl-notice[data-tone='warn'] {
-  border-color: color-mix(in srgb, var(--attention) 40%, transparent);
 }
 
 .mdl-notice p {
@@ -537,8 +501,8 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
   align-items: center;
   gap: 16px;
-  min-height: 52px;
-  padding: 7px 16px;
+  min-height: 48px;
+  padding: 6px 0;
 }
 
 .mdl-default-app {
@@ -647,7 +611,6 @@
 
 .mdl-add-plan {
   padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
 }
 
 .mdl-add-plan > p,
@@ -725,10 +688,11 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 62px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  min-height: 56px;
+  margin-inline: calc(-1 * var(--row-reach));
+  padding: 8px var(--row-reach);
+  border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   text-align: left;
@@ -736,7 +700,6 @@
 }
 
 .mdl-option:hover:not(:disabled) {
-  border-color: var(--line-control);
   background: var(--surface-hover);
 }
 
@@ -768,7 +731,6 @@
 
 .mdl-found {
   padding-top: 14px;
-  border-top: 1px solid var(--line);
 }
 
 .mdl-text-button {
@@ -811,13 +773,7 @@
   .mdl-default {
     grid-template-columns: minmax(0, 1fr);
     gap: 5px;
-    padding: 9px 12px 12px;
-  }
-
-  .mdl-item,
-  .mdl-apps > li,
-  .mdl-models-card {
-    padding-inline: 12px;
+    padding: 8px 0;
   }
 
   .mdl-item-name {
