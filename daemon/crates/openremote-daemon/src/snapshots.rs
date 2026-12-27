@@ -2024,6 +2024,7 @@ mod tests {
                             text: "first".into(),
                             origin: None,
                             images: Vec::new(),
+                            media: Vec::new(),
                         },
                     },
                     EventPayload::MessageAdded {
@@ -2034,6 +2035,7 @@ mod tests {
                             text: "first answer".into(),
                             origin: None,
                             images: Vec::new(),
+                            media: Vec::new(),
                         },
                     },
                     EventPayload::TurnCompleted {
@@ -2054,6 +2056,7 @@ mod tests {
                             text: "second".into(),
                             origin: None,
                             images: Vec::new(),
+                            media: Vec::new(),
                         },
                     },
                     EventPayload::TurnCompleted {

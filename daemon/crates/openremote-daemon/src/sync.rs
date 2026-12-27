@@ -356,6 +356,7 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
     crate::supervisor::forget_live_settings(&id);
     // So does what the team machinery kept about it.
     app.supervisor.team_forget(&id);
+    app.supervisor.shown().forget(&id);
 }
 
 /// Deletes a private chat from this computer, stopping it first. Only RMA's
@@ -385,6 +386,7 @@ pub async fn delete_private(app: &Arc<App>, id: SessionId) -> Result<(), String>
     app.supervisor.ledger().forget(&id);
     crate::supervisor::forget_live_settings(&id);
     app.supervisor.team_forget(&id);
+    app.supervisor.shown().forget(&id);
     app.supervisor.bump_workspace_rev();
     Ok(())
 }
@@ -1148,6 +1150,7 @@ mod tests {
                 text: "private words".into(),
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             },
         };
         {

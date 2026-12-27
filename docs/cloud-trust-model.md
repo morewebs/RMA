@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-271 rows: 5 Sync, 220 Machine, 42 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+274 rows: 5 Sync, 222 Machine, 43 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (220)
+### Machine tier (222)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -87,6 +87,8 @@ sessions.
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |
 | `GET /files` | Machine | enumerate file and folder names under a folder it names, or under this computer's home folder by default: paths only, ranked for a query, truncated | read file contents; the walk lists names |
+| `GET /link-preview` | Machine | have this machine fetch a public web page's title, description and site name, up to 512 KB of HTML in 5 seconds and its picture in 5 more | reach a private, loopback or link-local address: the address is checked, pinned, and checked again at each redirect (`link_preview.rs`). No cookies or sign-in are sent and only the read words come back |
+| `GET /link-picture` | Machine | have this machine fetch a public web picture for the chat, with the same address checks | reach a private address, or get anything whose bytes are not a picture |
 | `GET /acp/harnesses` | Machine | list custom ACP harness configurations on this machine | read local secrets outside the ACP config |
 | `PUT /acp/harnesses` | Machine | save custom ACP harness configurations and re-probe them on this machine | overwrite reserved built-in harness IDs |
 | `POST /harnesses/{id}/signin` | Machine | start a harness's own interactive login on this machine (device code only for Codex peers) | start Codex's local browser sign-in, complete it alone (see the next row), or read the credential afterwards |
@@ -309,7 +311,7 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (40)
+### Chat tier (43)
 
 They all require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
@@ -339,6 +341,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
 | `POST /sessions/{id}/fork` | Chat | fork a synced chat before a message into a new synced chat on this machine | fork a private chat (404) |
+| `GET /sessions/{id}/file` | Chat | read one file inside the folder of a synced chat running here, for a preview: a picture, a PDF, or text, up to 10 MB | reach a file outside that folder, also through a link in it (links are followed before the check, `media.rs`), a network path, a secrets file (`.env*`, private keys) or anything in `.git`, or read from a private chat (404) |
 | `GET /sessions/{id}/git` | Chat | read the git status of a synced chat's own folder: branch, upstream, ahead and behind, changed files, the remote (its URL without credentials), and the chat's RMA worktree | name a folder (the chat's own is the only one), or read a private chat (404) |
 | `GET /sessions/{id}/git/diff` | Chat | read the diff of that folder against `HEAD`, untracked files included, through a copy of the index (the staging area is untouched), capped at 512 KB | name a folder, or change anything |
 | `POST /sessions/{id}/git/commit` | Chat | stage every change in the chat's folder and commit it with a message (on stdin) | commit while a turn runs (409), or choose files or a folder |
@@ -363,7 +366,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
-| `GET /sessions/{id}/blobs/{sha}` | Read | fetch one picture a synced chat that runs here carries (a pasted picture, a page's screenshot, a picked element's picture), by its sha256, with its type | read a private chat's pictures (404 at the gate), a picture another chat holds (`held_by`: the picture's record must name this chat, else 404), or any file that is not a stored picture: the name must be a sha256 (`Blobs::is_name`). The console's own `GET /blobs/{sha}` is not a peer route |
+| `GET /sessions/{id}/blobs/{sha}` | Read | fetch one picture, sound, video or document a synced chat that runs here carries, whole or in parts (`offset`, `length`) (a pasted picture, a page's screenshot, a picked element's picture), by its sha256, with its type | read a private chat's files (404 at the gate), one another chat holds (`held_by`, checked on every part: the file's record must name this chat, else 404), or any file that is not a stored one: the name must be a sha256 (`Blobs::is_name`). The console's own `GET /blobs/{sha}` is not a peer route |
 
 ### Machine MCP tier (3)
 

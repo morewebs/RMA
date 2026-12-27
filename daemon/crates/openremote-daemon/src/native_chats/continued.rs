@@ -214,6 +214,7 @@ fn payloads(
             text,
             origin: None,
             images,
+            media: Vec::new(),
         },
     };
     let mut out = vec![match step {
@@ -240,6 +241,7 @@ fn payloads(
             output: output.into(),
             is_error,
             images: kept(&images),
+            shown: Vec::new(),
             call_id: Some(call),
             parent_call_id: None,
         },

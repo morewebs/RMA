@@ -41,7 +41,7 @@ const BOT_INSTRUCTIONS: &str =
 /// What the server holds, for every App: one that keeps tools from the model
 /// until it searches for them has only this to go by. Sent with every
 /// request, so it stays one short line.
-const INSTRUCTIONS: &str = "RMA: the user's browser (browser_*), chats they @-mention (read_chat), worker agents (agents_*), plugins.";
+const INSTRUCTIONS: &str = "RMA: the user's browser (browser_*), chats they @-mention (read_chat), showing them files (show), worker agents (agents_*), plugins.";
 /// What a staged server says in its place: Claude Code names every listed tool
 /// to the model, also the ones it defers, but not that more can come.
 const STAGED_INSTRUCTIONS: &str =
@@ -52,6 +52,7 @@ const STAGED_INSTRUCTIONS: &str =
 /// request pays for.
 const ON_DEMAND_ENTRY: &[&str] = &[
     "read_chat",
+    "show",
     "browser_tabs",
     "browser_tab_open",
     "agents_query",
@@ -366,7 +367,7 @@ impl Server {
 
     async fn list(&self) -> Value {
         let (config, token) = (&self.config, self.token.as_str());
-        let mut tools = vec![tool()];
+        let mut tools = vec![tool(), show_tool()];
         let gate = async {
             if config.staged {
                 gates(config, token).await
@@ -741,6 +742,25 @@ fn tool() -> Value {
     })
 }
 
+/// Listed from the start beside `read_chat`: an agent that has just made
+/// something should know it can put it in front of the user.
+fn show_tool() -> Value {
+    json!({
+        "name": "show",
+        "description": "Show the user one thing in the chat: a file (picture, audio, video, PDF, HTML, text), link, artifact or your last screenshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "url": {"type": "string"},
+                "artifact": {"type": "string"},
+                "screenshot": {"type": "boolean"},
+                "caption": {"type": "string"}
+            },
+        },
+    })
+}
+
 /// The characters of a tool list the App pays for with every request.
 fn listed_size(config: &Config, listed: &Value) -> usize {
     let tools = listed["tools"].as_array().map_or(&[][..], Vec::as_slice);
@@ -993,6 +1013,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
         Route::Browser => return browser_call(config, token, params).await,
         Route::Agents => return agents_call(config, token, params).await,
         Route::Bots => return call_daemon(config, token, "bots", params).await,
+        Route::Show => return call_daemon(config, token, "show", params).await,
         Route::Schema => return lookup_tool_schema(config, token, params).await,
         Route::ReadChat => {}
         Route::Unknown => return failure(&format!("there is no tool named {name}")),
@@ -1051,7 +1072,7 @@ async fn lookup_tool_schema(config: &Config, token: &str, params: &Value) -> Val
         agent_tools_in_full(config, token),
         bot_tools(config, token),
     );
-    let mut all = vec![tool(), schema_tool()];
+    let mut all = vec![tool(), show_tool(), schema_tool()];
     all.extend(browser);
     all.extend(agents);
     all.extend(bots);
@@ -1075,6 +1096,7 @@ enum Route {
     Agents,
     Bots,
     Schema,
+    Show,
     ReadChat,
     Unknown,
 }
@@ -1115,6 +1137,8 @@ fn route(name: &str) -> Route {
         Route::Agents
     } else if is_bot_tool(name) {
         Route::Bots
+    } else if name == "show" {
+        Route::Show
     } else if name == "read_chat" {
         Route::ReadChat
     } else {
@@ -1188,7 +1212,7 @@ mod tests {
 
     /// Everything a top-level chat on a hosted daemon can be listed.
     fn everything() -> Vec<Value> {
-        let mut tools = vec![tool()];
+        let mut tools = vec![tool(), show_tool()];
         tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         tools.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1205,7 +1229,7 @@ mod tests {
     }
 
     fn compact_everything() -> Vec<Value> {
-        let mut tools = vec![tool()];
+        let mut tools = vec![tool(), show_tool()];
         tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         tools.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1322,7 +1346,7 @@ mod tests {
             ),
             Some(true),
         );
-        let mut worker_all = vec![tool()];
+        let mut worker_all = vec![tool(), show_tool()];
         worker_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         worker_all.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1335,7 +1359,7 @@ mod tests {
             true,
         ));
         let worker = cost(staged(worker_all, Gates::default()), Some(true));
-        let mut sideways_all = vec![tool()];
+        let mut sideways_all = vec![tool(), show_tool()];
         sideways_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         sideways_all.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1377,7 +1401,7 @@ mod tests {
         let bot_session = cost(bot_all, Some(true));
         // Pi lists everything in full and shows the model only the entry
         // tools (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js).
-        let mut in_full = vec![tool()];
+        let mut in_full = vec![tool(), show_tool()];
         in_full.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         in_full.extend(crate::team::full_listing(
             crate::supervisor::Offer {
@@ -1391,22 +1415,22 @@ mod tests {
         ));
         let on_demand_all = cost(in_full.clone(), Some(false));
         in_full.retain(|t| ON_DEMAND_ENTRY.contains(&t["name"].as_str().unwrap()));
-        assert_eq!(in_full.len(), 5);
+        assert_eq!(in_full.len(), 6);
         let on_demand = cost(in_full, Some(false));
         println!(
             "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
-        assert!(unstaged <= 1_433, "{unstaged}");
-        assert!(plain <= 558, "{plain}");
-        assert!(browsing <= 2_105, "{browsing}");
-        assert!(lead <= 558, "{lead}");
-        assert!(worker <= 292, "{worker}");
-        assert!(worker_sideways <= 625, "{worker_sideways}");
-        assert!(bot_session <= 1_545, "{bot_session}");
+        assert!(unstaged <= 1_527, "{unstaged}");
+        assert!(plain <= 645, "{plain}");
+        assert!(browsing <= 2_192, "{browsing}");
+        assert!(lead <= 645, "{lead}");
+        assert!(worker <= 379, "{worker}");
+        assert!(worker_sideways <= 712, "{worker_sideways}");
+        assert!(bot_session <= 1_632, "{bot_session}");
         assert!(compact_plugins_32 <= 1_890, "{compact_plugins_32}");
-        assert!(on_demand <= 1_270, "{on_demand}");
-        assert!(on_demand_all <= 2_816, "{on_demand_all}");
+        assert!(on_demand <= 1_364, "{on_demand}");
+        assert!(on_demand_all <= 2_910, "{on_demand_all}");
     }
 
     #[test]
@@ -1435,6 +1459,8 @@ mod tests {
             assert_eq!(route(bot_tool), Route::Bots, "{bot_tool}");
         }
         assert_eq!(route("read_chat"), Route::ReadChat);
+        assert_eq!(route("show"), Route::Show);
+        assert_eq!(route("notes__show"), Route::Plugin);
         assert_eq!(route(SCHEMA_TOOL), Route::Schema);
         assert_eq!(route("rm_rf"), Route::Unknown);
         // No built-in tool name carries `__`, so none is routed to plugins,

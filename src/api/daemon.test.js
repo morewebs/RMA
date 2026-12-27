@@ -14,6 +14,7 @@ import {
   parseSseFrame,
   sameDaemon,
   sessionGone,
+  BLOB_PART,
 } from './daemon.js'
 
 // ---- the resume cursor ----
@@ -819,6 +820,32 @@ test("a picture past another device's 16 MiB answer says so, with its status", a
     () => api.blob('c'.repeat(64), { session: 's1' }),
     (err) => err.status === 413 && /too large to bring over/.test(err.message),
   )
+})
+
+test('a large kept file comes in parts that join in order, and says how far it is', async () => {
+  const size = BLOB_PART * 2 + 5
+  const { seen, fetchImpl } = recording((url) => {
+    const { searchParams } = new URL(url)
+    const offset = Number(searchParams.get('offset'))
+    const length = Math.min(Number(searchParams.get('length')), size - offset)
+    return new Response(new Uint8Array(length).fill(offset / BLOB_PART + 1), { headers: { 'Content-Type': 'video/mp4' } })
+  })
+  const api = new DaemonApi('http://127.0.0.1:9', 'token', '', fetchImpl)
+  const heard = []
+  const file = await api.blob('d'.repeat(64), { session: 's1', mime: 'video/mp4', size, onPart: (part) => heard.push(part) })
+  assert.equal(file.size, size)
+  assert.equal(file.type, 'video/mp4')
+  assert.deepEqual(seen.map((r) => new URL(r.url).search), [0, 1, 2].map((n) => `?offset=${n * BLOB_PART}&length=${BLOB_PART}`))
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  assert.deepEqual([bytes[0], bytes[BLOB_PART], bytes[size - 1]], [1, 2, 3])
+  assert.equal(heard.length, 3)
+  assert.equal(heard.at(-1), 1)
+})
+
+test('a kept file that ends early is an error, not half a film', async () => {
+  const { fetchImpl } = recording(() => new Response(new Uint8Array(0)))
+  const api = new DaemonApi('http://127.0.0.1:9', 'token', '', fetchImpl)
+  await assert.rejects(api.blob('e'.repeat(64), { size: BLOB_PART + 1 }), /ended early/)
 })
 
 // ---- moving a chat ----

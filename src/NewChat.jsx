@@ -2335,7 +2335,7 @@ function NewChatPage({
         </BoxNotice>
       ))}
       {/* On a phone the headline says this. */}
-      <BoxNotice open={!phone && connection.state === 'connected' && !available.length}>
+      <BoxNotice open={!phone && connection.state === 'connected' && !targetOffline && Boolean(harnessList) && !available.length}>
         No App is installed on this computer yet, so a chat has nowhere to run. Install one from the App picker in this box.
       </BoxNotice>
       <BoxNotice open={Boolean(needsSignIn) && !accountsBlocked} actions={(signsInHere || providerAccounts) && (
@@ -2738,9 +2738,7 @@ function NewChatPage({
         </div>
         {/* The line under the box keeps its height, so these move nothing. */}
         <div className="cv-under">
-          {providerAccounts && accountState.loading ? (
-            <p className="cv-under-note" role="status">Checking App accounts…</p>
-          ) : usingApiKey && !accountsBlocked && (
+          {usingApiKey && !accountsBlocked && (
             <p className="cv-under-note">
               {harnessLabel(currentHarness)} is using an API key
               {signsInHere && <button type="button" className="nc-under-act" onClick={() => setSignInFor(currentHarness.id)}>Sign in</button>}

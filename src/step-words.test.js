@@ -108,3 +108,11 @@ test('a call without a result still runs while its turn goes on, and stopped onc
   assert.equal(groupSentence([read, agent], true), 'Read a.js, ran an agent, 1 still running')
   assert.equal(groupSentence([agent]), 'Ran an agent, 1 stopped')
 })
+
+test('showing, making a picture and working on an artifact read as what they are', () => {
+  assert.equal(stepLine(tool('mcp__openremote__show', { path: 'out/board.png' })), 'Showed board.png')
+  assert.equal(stepLine(tool('mcp__openremote__show', { screenshot: true }), true), 'Showing you something')
+  assert.equal(stepLine(tool('image_generation')), 'Made a picture')
+  assert.equal(stepLine(tool('mcp__openremote__artifact_create', { title: 'Notes' })), 'Made an artifact')
+  assert.equal(stepLine(tool('mcp__openremote__artifact_edit', { id: 'a' })), 'Changed an artifact')
+})

@@ -19,7 +19,7 @@ function objectUrl(api, image, session) {
   const key = pictureKey(api.prefix, session, image.blob)
   let url = urls.get(key)
   if (!url) {
-    url = api.blob(image.blob, { session, mime: image.mime }).then((bytes) => URL.createObjectURL(bytes))
+    url = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => URL.createObjectURL(bytes))
     // A picture that couldn't be fetched (its device offline) is asked
     // for again the next time it shows.
     url.catch(() => urls.delete(key))

@@ -45,6 +45,7 @@ test('Pi 1.0.0 and later shows the entry tools and loads the rest on demand', as
     assert.equal(openremote.exposure, 'deferred', pi);
     assert.deepEqual(openremote.toolExposure, {
       read_chat: 'direct',
+      show: 'direct',
       browser_tabs: 'direct',
       browser_tab_open: 'direct',
       agents_query: 'direct',

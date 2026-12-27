@@ -45,6 +45,7 @@ fn result(turn: u64, name: &str, id: &str, is_error: bool, output: Value) -> Eve
         call_id: Some(id.into()),
         parent_call_id: None,
         images: vec![],
+        shown: Vec::new(),
     }
 }
 
