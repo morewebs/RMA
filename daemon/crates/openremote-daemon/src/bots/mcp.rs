@@ -11,7 +11,7 @@
 
 use openremote_bots::{
     ArtifactBundle, ArtifactError, ArtifactKind, AuditEvent, BotConfig, BotError, BotVisibility,
-    BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, HandoffEnvelope,
+    BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, Goal, HandoffEnvelope,
     InitiatorKind, JsonPatchOp, MAX_HANDOFF_HOPS, MEMORY_PAGE_BYTES, MEMORY_READ_TOOL, MemoryMode,
     MemoryView, RoutineError, check_handoff_hop, may_replace_memory, memory_fingerprint,
     memory_page, normalize_handle, now_ms,
@@ -443,7 +443,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                         "instruction": { "type": "string" },
                         "cron_5": { "type": "string", "description": "5-field cron expression." },
                         "timezone": { "type": "string" },
-                        "target_session_id": { "type": "string" },
+                        "target_session_id": { "type": "string", "description": "A chat of yours it goes on in." },
                         "goal_id": { "type": "string" },
                         "enabled": { "type": "boolean" }
                     },
@@ -681,6 +681,49 @@ pub(crate) fn check_before_asking(
 
 fn chat_of(ctx: &BotMcpContext) -> Option<SessionId> {
     ctx.session_id.as_deref().and_then(SessionId::parse)
+}
+
+/// The chat a call names, only when it is one of the bot's own: what is sent
+/// to a chat runs with that chat's permission and in its folder.
+fn own_chat(
+    state: &BotsState,
+    ctx: &BotMcpContext,
+    tool: &str,
+    named: Option<String>,
+) -> Result<Option<String>, McpToolError> {
+    let Some(named) = named.filter(|named| !named.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let chat = SessionId::parse(named.trim());
+    let of = chat.and_then(|chat| state.runtime_bridge()?.bot_of_chat(&chat));
+    if of.as_ref() == Some(&ctx.bot_id) {
+        return Ok(chat.map(|chat| chat.to_string()));
+    }
+    Err(McpToolError::InvalidArgs {
+        tool: tool.to_string(),
+        detail: format!("'{named}' is not a chat of yours"),
+    })
+}
+
+/// A bot kept to its folder changes only the artifacts it made: another's may
+/// be what someone, or a bot without the limit, acts on.
+fn may_change(
+    state: &BotsState,
+    config: &BotConfig,
+    tool: &str,
+    artifact: &str,
+) -> Result<(), McpToolError> {
+    if !config.isolated_computer {
+        return Ok(());
+    }
+    let made_by = state.artifacts.get(artifact)?.meta.bot_id;
+    if made_by.as_ref() == Some(&config.id) {
+        return Ok(());
+    }
+    Err(McpToolError::InvalidArgs {
+        tool: tool.to_string(),
+        detail: "you are limited to your folder and to the artifacts you made".to_string(),
+    })
 }
 
 /// `MEMORY.md` is replaced whole, so only by a chat that knows all of it.
@@ -945,7 +988,10 @@ pub async fn dispatch_tool_async(
                 .unwrap_or_else(|| format!("handoff-{}", Uuid::new_v4().simple()));
 
             // The chat that calls is the one that hears the result.
-            let parent_session_id = ctx.session_id.clone().or(parsed.parent_session_id);
+            let parent_session_id = match &ctx.session_id {
+                Some(chat) => Some(chat.clone()),
+                None => own_chat(state, ctx, tool_name, parsed.parent_session_id)?,
+            };
             let parent = parent_session_id.as_deref().and_then(SessionId::parse);
 
             // Resolve target across active non-deleted Bots by id or normalized handle.
@@ -1153,6 +1199,13 @@ pub async fn dispatch_tool_async(
         "create_routine" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: CreateRoutineArgs = parse_args(tool_name, args)?;
+            let target = own_chat(state, ctx, tool_name, parsed.target_session_id)?;
+            if let Some(goal) = &parsed.goal_id {
+                let own = |g: &Goal| g.id == *goal && g.bot_id == ctx.bot_id;
+                if !state.routines.list_goals()?.iter().any(own) {
+                    return Err(McpToolError::Routine(RoutineError::NotFound(goal.clone())));
+                }
+            }
             let routine = state.routines.create_routine(
                 &ctx.bot_id,
                 owner_id,
@@ -1162,7 +1215,7 @@ pub async fn dispatch_tool_async(
                 parsed
                     .timezone
                     .unwrap_or_else(|| openremote_bots::local_zone().name().to_string()),
-                parsed.target_session_id,
+                target,
                 parsed.goal_id,
                 parsed.enabled.unwrap_or(true),
             )?;
@@ -1246,12 +1299,13 @@ pub async fn dispatch_tool_async(
         "artifact_create" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactCreateArgs = parse_args(tool_name, args)?;
+            let made_in = own_chat(state, ctx, tool_name, parsed.session_id)?;
             let bundle = state.artifacts.create(
                 parsed.kind,
                 parsed.title,
                 owner_id,
                 Some(ctx.bot_id.clone()),
-                parsed.session_id,
+                made_in,
                 parsed.content,
             )?;
             log_mcp_activity(
@@ -1278,6 +1332,7 @@ pub async fn dispatch_tool_async(
         "artifact_edit" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactEditArgs = parse_args(tool_name, args)?;
+            may_change(state, &config, tool_name, &parsed.artifact_id)?;
             let bundle = state.artifacts.edit(
                 &parsed.artifact_id,
                 parsed.if_version,
@@ -1298,6 +1353,7 @@ pub async fn dispatch_tool_async(
         "artifact_patch" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactPatchArgs = parse_args(tool_name, args)?;
+            may_change(state, &config, tool_name, &parsed.artifact_id)?;
             let bundle = state.artifacts.patch(
                 &parsed.artifact_id,
                 parsed.if_version,
@@ -1593,11 +1649,111 @@ mod tests {
         (tmp, state)
     }
 
+    /// What is sent to a chat runs with its permission, so a bot names only
+    /// its own: a routine in the owner's full-access chat was a way out.
+    #[tokio::test]
+    async fn a_bot_names_no_chat_and_no_goal_but_its_own() {
+        let (_tmp, state) = setup_state();
+        let ctx = BotMcpContext::interactive("review-bot");
+        let (own, others, nobodys) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let bridge = Arc::new(MockBridge {
+            handoffs: Mutex::new(Vec::new()),
+            chats: vec![(own, "review-bot"), (others, "sec-bot")],
+        });
+        let routine = |chat: &str| {
+            json!({ "name": "Run", "instruction": "Run it", "cron_5": "0 * * * *",
+                    "target_session_id": chat })
+        };
+        let page = |chat: &str| {
+            json!({ "kind": "document", "title": "Notes", "content": { "markdown": "Hi" },
+                    "session_id": chat })
+        };
+        // Nothing can say whose chat it is yet.
+        let early = routine(&own.to_string());
+        let early = dispatch_tool_async(&state, &ctx, "create_routine", early).await;
+        assert!(early.is_err());
+        state.set_runtime_bridge(Arc::clone(&bridge) as Arc<dyn BotRuntimeBridge>);
+
+        for chat in [others.to_string(), nobodys.to_string(), "../x".into()] {
+            for (tool, args) in [
+                ("create_routine", routine(&chat)),
+                ("artifact_create", page(&chat)),
+            ] {
+                let refused = dispatch_tool_async(&state, &ctx, tool, args).await;
+                let refused = refused.unwrap_err().to_string();
+                assert!(refused.contains("not a chat of yours"), "{tool}: {refused}");
+            }
+        }
+        assert!(state.routines.list_routines().unwrap().is_empty());
+        assert!(state.artifacts.list().unwrap().is_empty());
+        let made = dispatch_tool_async(&state, &ctx, "create_routine", routine(&own.to_string()));
+        assert_eq!(
+            made.await.unwrap()["routine"]["target_session_id"],
+            own.to_string()
+        );
+
+        let goals = &state.routines;
+        let theirs = goals
+            .create_goal(
+                "sec-bot", "local", "Audit", "Audit", None, false, false, None,
+            )
+            .unwrap();
+        let linked = json!({ "name": "Run", "instruction": "Run it", "cron_5": "0 * * * *",
+                             "goal_id": theirs.id });
+        let linked = dispatch_tool_async(&state, &ctx, "create_routine", linked).await;
+        assert!(matches!(
+            linked,
+            Err(McpToolError::Routine(RoutineError::NotFound(_)))
+        ));
+
+        // Kept to its folder, it changes only the artifacts it made.
+        let content = json!({ "markdown": "Hi" });
+        let kind = ArtifactKind::Document;
+        let made = |bot: &str| {
+            let bot = Some(bot.to_string());
+            let bundle = state
+                .artifacts
+                .create(kind, "Notes", "local", bot, None, content.clone());
+            bundle.unwrap().meta.id
+        };
+        let mut config = state.store.get_bot("review-bot").unwrap();
+        for (limited, by, may) in [
+            (false, "sec-bot", true),
+            (true, "sec-bot", false),
+            (true, "review-bot", true),
+        ] {
+            config.isolated_computer = limited;
+            let id = made(by);
+            assert_eq!(
+                may_change(&state, &config, "artifact_edit", &id).is_ok(),
+                may
+            );
+        }
+
+        // An answer is sent to the chat that asked, never to one it names.
+        let peer = BotConfig::new("sec-bot", "Security", "sec-scout", "claude").unwrap();
+        state.store.create_bot(&peer, "", "").unwrap();
+        let mut config = state.store.get_bot("review-bot").unwrap();
+        config.delegation_bot_ids.push("sec-bot".into());
+        state.store.save_bot(&config).unwrap();
+        let ask = json!({ "target_bot_id": "sec-bot", "message": "Look",
+                          "parent_session_id": others.to_string() });
+        let refused = dispatch_tool_async(&state, &ctx, "message_bot", ask).await;
+        assert!(refused.is_err());
+        assert!(bridge.handoffs.lock().unwrap().is_empty());
+    }
+
     struct MockBridge {
         handoffs: Mutex<Vec<HandoffDispatchRequest>>,
+        chats: Vec<(SessionId, &'static str)>,
     }
 
     impl BotRuntimeBridge for MockBridge {
+        fn bot_of_chat(&self, chat: &SessionId) -> Option<String> {
+            let of = self.chats.iter().find(|(id, _)| id == chat)?;
+            Some(of.1.to_string())
+        }
+
         fn execute_bot_handoff<'a>(
             &'a self,
             req: HandoffDispatchRequest,
@@ -1994,6 +2150,7 @@ mod tests {
 
         let bridge = Arc::new(MockBridge {
             handoffs: Mutex::new(Vec::new()),
+            chats: Vec::new(),
         });
         state.set_runtime_bridge(Arc::clone(&bridge) as Arc<dyn BotRuntimeBridge>);
 

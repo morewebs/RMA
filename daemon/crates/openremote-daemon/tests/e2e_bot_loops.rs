@@ -658,6 +658,29 @@ async fn what_a_check_finds_reaches_the_owner() {
     assert!(attention.raw.contains(&items[0].id), "{}", attention.raw);
 }
 
+/// A routine that names someone else's chat goes on in one of its bot's own: in
+/// the other it would have that chat's permission and folder.
+#[tokio::test]
+async fn a_routine_never_runs_in_a_chat_that_is_not_its_bots() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    make_bot(&daemon, "other-bot").await;
+    let dir = workspace(None);
+    let chat = bot_chat(&daemon, "other-bot", dir.path()).await;
+    // As an older RMA, or a chat that changed hands since, left it.
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *", "target_session_id": chat});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let id = made.body["routine"]["id"].as_str().unwrap().to_string();
+    let ran = run_routine(&daemon, &id).await;
+    assert_eq!(ran.body["dispatched"], true, "{}", ran.raw);
+    let place = ran.body["session_id"].as_str().unwrap();
+    assert_ne!(place, chat);
+    let went = call(&daemon, "GET", &format!("/sessions/{place}"), None).await;
+    assert_eq!(went.body["bot_id"], "ops-bot", "{}", went.raw);
+}
+
 /// A person's conversation with a bot needs no folder: it starts in the project
 /// the bot works in, else in the bot's own workspace, never in the home folder.
 #[tokio::test]

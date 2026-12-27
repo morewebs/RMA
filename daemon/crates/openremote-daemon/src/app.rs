@@ -348,6 +348,15 @@ async fn open_bot_session(
     Ok(session)
 }
 
+/// Whether a scheduled turn may go on in `chat`. What runs there has that
+/// chat's permission and folder, so it must be the bot's own chat, now as when
+/// the routine was made. A turn that only looks, or saves what it says as the
+/// memory, keeps to a chat of its own.
+fn may_go_on_in(app: &App, chat: &SessionId, req: &ScheduledTurnRequest) -> bool {
+    let own = |session: openremote_core::Session| session.bot_id.as_ref() == Some(&req.bot_id);
+    req.mode == BriefMode::Interactive && app.supervisor.session(chat).is_ok_and(own)
+}
+
 /// Sends a scheduled message to a chat: at once, or behind the turn it is in.
 async fn send_scheduled(app: &App, chat: &SessionId, text: &str) -> Result<(), SupervisorError> {
     let status = app.supervisor.session(chat)?.status;
@@ -523,6 +532,11 @@ impl BotRuntimeBridge for DaemonBotBridge {
         })
     }
 
+    fn bot_of_chat(&self, chat: &SessionId) -> Option<String> {
+        let app = self.app.upgrade()?;
+        app.supervisor.session(chat).ok()?.bot_id
+    }
+
     fn trigger_scheduled_turn<'a>(
         &'a self,
         req: ScheduledTurnRequest,
@@ -549,13 +563,11 @@ impl BotRuntimeBridge for DaemonBotBridge {
             };
             let mode_str = req.mode.as_str().to_string();
 
-            // An upkeep turn keeps to a chat of its own: what it says is saved
-            // as the memory.
             let upkeep = req.mode == BriefMode::MemoryUpkeep;
-            let target = req.target_session_id.as_deref().filter(|_| !upkeep);
+            let target = req.target_session_id.as_deref();
             let target = target
                 .and_then(SessionId::parse)
-                .filter(|chat| app.supervisor.session(chat).is_ok());
+                .filter(|chat| may_go_on_in(&app, chat, &req));
             let chat = match target {
                 Some(chat) => {
                     let _ = app.supervisor.set_session_brief_mode(&chat, Some(mode_str));
