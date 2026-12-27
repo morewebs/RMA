@@ -959,12 +959,79 @@ async fn kept_at(repo_root: &Path, sha: &str) -> Option<SystemTime> {
 fn real_place(repo_root: &Path, path: &str) -> PathBuf {
     let abs = repo_root.join(path);
     // The last part is what the path names, link or not.
-    for up in abs.ancestors().skip(1) {
-        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(up), abs.strip_prefix(up)) {
-            return real.join(rest);
+    match (abs.parent(), abs.file_name()) {
+        (Some(parent), Some(name)) => real_folder(parent).join(name),
+        _ => abs,
+    }
+}
+
+/// `dir` with its links followed, as far as it exists.
+fn real_folder(dir: &Path) -> PathBuf {
+    for up in dir.ancestors() {
+        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(up), dir.strip_prefix(up)) {
+            // Joining nothing would add a slash.
+            return match rest.as_os_str().is_empty() {
+                true => real,
+                false => real.join(rest),
+            };
         }
     }
-    abs
+    dir.to_path_buf()
+}
+
+/// The folder the junction `abs` leads to, there or not.
+fn end_of(abs: &Path) -> PathBuf {
+    std::fs::canonicalize(abs)
+        .or_else(|_| std::fs::read_link(abs).map(|to| real_folder(&to)))
+        .unwrap_or_else(|_| abs.to_path_buf())
+}
+
+/// The files in `folder`, by the rest of their path: the path and what it holds.
+fn inside<'a>(
+    files: &'a BTreeMap<String, Entry>,
+    folder: &str,
+) -> BTreeMap<String, (&'a str, &'a str)> {
+    let start = format!("{}/", folded(folder));
+    let within = files.iter().filter_map(|(path, (_, sha))| {
+        let rest = folded(path).strip_prefix(&start)?.to_string();
+        Some((rest, (path.as_str(), sha.as_str())))
+    });
+    within.collect()
+}
+
+/// Whether the snapshot with these `files` was taken with the junction `link`
+/// in place, whatever its times say: it has the same files at both ends. What
+/// an ignore rule names at one end is only at the other. A folder that was
+/// moved away has no such copy.
+async fn was_a_junction(
+    repo_root: &Path,
+    tree_sha: &str,
+    files: &BTreeMap<String, Entry>,
+    link: &str,
+) -> Result<bool, SnapshotError> {
+    let end = end_of(&repo_root.join(link));
+    let real_root = std::fs::canonicalize(repo_root)?;
+    let Ok(end) = end.strip_prefix(&real_root).map(slashed) else {
+        return Ok(false);
+    };
+    let (here, there) = (inside(files, link), inside(files, &end));
+    let mut shared = false;
+    let mut alone = Vec::new();
+    for (rest, (_, sha)) in &here {
+        match there.get(rest) {
+            Some((_, other)) if other == sha => shared = true,
+            Some(_) => return Ok(false),
+            None => alone.push(format!("{end}/{rest}")),
+        }
+    }
+    if !shared {
+        return Ok(false);
+    }
+    let only_there = there.keys().filter(|rest| !here.contains_key(*rest));
+    alone.extend(only_there.map(|rest| format!("{link}/{rest}")));
+    let asked: Vec<&str> = alone.iter().map(String::as_str).collect();
+    let covered = covered_by_rules(repo_root, tree_sha, files, &asked).await?;
+    Ok(covered.len() == asked.len())
 }
 
 /// Whether `path` is one of `links`, or behind one.
@@ -980,10 +1047,9 @@ struct Plan {
     changes: Vec<Change>,
     /// Junctions made since the snapshot. The link alone goes, first.
     links: Vec<String>,
+    /// Junctions that stay.
+    older: Vec<String>,
     left: BTreeSet<String>,
-    /// Folders an older junction leads to, which must not go with their
-    /// last file.
-    targets: HashSet<PathBuf>,
 }
 
 async fn plan(
@@ -1003,8 +1069,8 @@ async fn plan(
     let mut plan = Plan {
         changes,
         links: Vec::new(),
+        older: Vec::new(),
         left: left.into_iter().collect(),
-        targets: HashSet::new(),
     };
     if cfg!(windows) {
         settle_junctions(repo_root, current_sha, target_sha, &files, &mut plan).await?;
@@ -1049,9 +1115,14 @@ async fn settle_junctions(
         });
         // In a folder outside the project, a link is not the project's.
         let ours = real_place(repo_root, place).starts_with(&real_root);
-        match (since, times.ok().flatten()) {
-            (Some(since), Some(time)) if ours && time > since => made.push(place.to_string()),
-            _ => older.push(place.to_string()),
+        let newer = match (since, times.ok().flatten()) {
+            (Some(since), Some(time)) => time > since,
+            _ => false,
+        };
+        if ours && newer && !was_a_junction(repo_root, target_sha, files, place).await? {
+            made.push(place.to_string());
+        } else {
+            older.push(place.to_string());
         }
     }
 
@@ -1100,7 +1171,9 @@ async fn settle_junctions(
         let Some(real) = in_project(path).map(|real| folded(&real)) else {
             continue;
         };
-        let other = recorded.get(&real).is_some_and(|there| *there != entry);
+        // The mode is no difference: a commit has one that Windows can't, and
+        // git goes by it at one end only.
+        let other = recorded.get(&real).is_some_and(|there| there.1 != entry.1);
         if other || removed.contains(&real) {
             emptied.insert(link.clone());
         }
@@ -1140,8 +1213,7 @@ async fn settle_junctions(
         behind(&older, path).is_none()
             || !in_project(path).is_some_and(|real| removed.contains(&folded(&real)))
     });
-    let targets = older.iter().map(|link| repo_root.join(link));
-    plan.targets = targets.flat_map(std::fs::canonicalize).collect();
+    plan.older = older;
     Ok(())
 }
 
@@ -1447,6 +1519,17 @@ pub async fn restore_snapshot(
     // Parse and validate every path before removing or overwriting anything.
     let plan = plan(repo_root, &current_tree_sha, pre_turn_tree_sha).await?;
     refuse_to_lose(repo_root, &plan).await?;
+    // One that leads out of the project may lead where nothing can be made.
+    for link in &plan.older {
+        let end = end_of(&repo_root.join(link));
+        let one = std::slice::from_ref(link);
+        let writes = |change: &Change| {
+            change.action != DiffAction::Delete && behind(one, &change.path).is_some()
+        };
+        if !end.starts_with(real_folder(repo_root)) && plan.changes.iter().any(writes) {
+            std::fs::create_dir_all(end)?;
+        }
+    }
     let mut removed_paths = Vec::new();
     let mut to_checkout = Vec::new();
     let mut dirty_parents = BTreeSet::new();
@@ -1488,7 +1571,16 @@ pub async fn restore_snapshot(
 
     // Collapse empty directories before checkout so a path that switched from
     // directory back to regular file has no empty directory blocking it.
-    prune_empty_parents(repo_root, dirty_parents, &plan.targets);
+    let ends = plan.older.iter().map(|link| end_of(&repo_root.join(link)));
+    prune_empty_parents(repo_root, dirty_parents, &ends.collect());
+    // Git can't write through a junction whose folder the turn deleted.
+    to_checkout.sort_by_key(|path| behind(&plan.older, path).is_some());
+    for link in &plan.older {
+        let one = std::slice::from_ref(link);
+        if to_checkout.iter().any(|path| behind(one, path).is_some()) {
+            std::fs::create_dir_all(end_of(&repo_root.join(link)))?;
+        }
+    }
     checkout_paths_from_tree(repo_root, pre_turn_tree_sha, &to_checkout).await?;
 
     to_checkout.sort();
@@ -2737,6 +2829,86 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(root.join("moved/a.txt")).unwrap(), "a\n");
         assert!(is_junction(&root.join("real")));
+    }
+
+    /// Remade by an installer, or copied with the project: its times are
+    /// newer than the snapshot, which has the same files at both ends.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turning_back_keeps_a_junction_that_was_remade() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::write(root.join(".gitignore"), "/pkg/one/cache\n").unwrap();
+        fs::create_dir_all(root.join("pkg/one/cache")).unwrap();
+        fs::write(root.join("pkg/one/a.js"), "a\n").unwrap();
+        // Ignored at one end only.
+        fs::write(root.join("pkg/one/cache/c"), "c\n").unwrap();
+        junction(&root.join("link"), &root.join("pkg/one"));
+        let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+        let pre = pre.unwrap().tree_sha;
+        fs::remove_dir(root.join("link")).unwrap();
+        junction(&root.join("link"), &root.join("pkg/one"));
+        fs::write(root.join("pkg/one/a.js"), "edited\n").unwrap();
+        fs::write(root.join("pkg/one/new.js"), "new\n").unwrap();
+        let report = restored(restore_snapshot(root, None, &pre, None, false).await);
+        assert!(!report.removed_paths.contains(&"link".to_string()));
+        assert!(is_junction(&root.join("link")));
+        let a = fs::read_to_string(root.join("pkg/one/a.js")).unwrap();
+        assert_eq!(a, "a\n");
+        assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+    }
+
+    /// Git takes a program's mode from the commit at one end of a junction,
+    /// and at the other from Windows, which has none.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_program_behind_a_junction_stops_no_turning_back() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir(root.join("tools")).unwrap();
+        fs::write(root.join("tools/run.sh"), "run\n").unwrap();
+        run_git_sync(root, &["add", "--chmod=+x", "tools/run.sh"]);
+        run_git_sync(root, &["commit", "-m", "tool"]);
+        junction(&root.join("link"), &root.join("tools"));
+        let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+        let pre = pre.unwrap().tree_sha;
+        let modes = run_git_sync(root, &["ls-tree", "-r", &pre]);
+        assert!(modes.contains("100755") && modes.contains("link/run.sh"));
+        fs::write(root.join("tracked.txt"), "edited\n").unwrap();
+        restore_snapshot(root, None, &pre, None, false)
+            .await
+            .unwrap();
+        let tracked = fs::read_to_string(root.join("tracked.txt")).unwrap();
+        assert_eq!(tracked, "v1\n");
+    }
+
+    /// The link comes first by name, and leads nowhere until its folder is
+    /// back.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turning_back_fills_a_deleted_folder_a_junction_leads_to() {
+        for committed in [true, false] {
+            let repo = init_repo();
+            let root = repo.path();
+            fs::create_dir_all(root.join("zone/in")).unwrap();
+            fs::write(root.join("zone/a.txt"), "a\n").unwrap();
+            fs::write(root.join("zone/in/b.txt"), "b\n").unwrap();
+            if !committed {
+                // Then only the link's files are recorded.
+                fs::write(root.join(".gitignore"), "/zone\n").unwrap();
+            }
+            junction(&root.join("link"), &root.join("zone"));
+            let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+            let pre = pre.unwrap().tree_sha;
+            fs::remove_dir_all(root.join("zone")).unwrap();
+            restore_snapshot(root, None, &pre, None, false)
+                .await
+                .unwrap();
+            assert!(is_junction(&root.join("link")));
+            let b = fs::read_to_string(root.join("zone/in/b.txt")).unwrap();
+            assert_eq!(b, "b\n");
+            assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+        }
     }
 
     /// A junction that was there before the turn stays, whatever is new or
