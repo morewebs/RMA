@@ -248,8 +248,14 @@ impl Supervisor {
 
     /// Start a stopped chat's App because the user is writing to it. It is
     /// as stopped as it was for everyone else until the message comes, and
-    /// is stopped again when none does.
-    pub(crate) async fn wake(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+    /// is stopped again when none does. `slept`: RMA had ended the App by
+    /// itself ([`Self::sleeps`], read before the wake is noted), so it sleeps
+    /// again then, and the next message wakes it.
+    pub(crate) async fn wake(
+        self: &Arc<Self>,
+        id: &SessionId,
+        slept: bool,
+    ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let session = self.session(id)?;
         if session.status.is_alive() {
@@ -283,7 +289,6 @@ impl Supervisor {
         outlive_the_caller(async move {
             let _mark = mark;
             let _change = Moving::reserve(&id)?;
-            let slept = this.sleeps(&id);
             let session = this.start_again(&id, false).await?;
             this.sleep_unless_used(&id, session.next_turn, slept).await;
             Ok(session)
@@ -410,7 +415,7 @@ impl Supervisor {
     }
 
     /// Whether RMA ended the chat's App by itself, or is about to.
-    pub(super) fn sleeps(&self, id: &SessionId) -> bool {
+    pub(crate) fn sleeps(&self, id: &SessionId) -> bool {
         self.lifecycle.get().is_some_and(|tracker| {
             lock_recovering(tracker)
                 .get(*id)

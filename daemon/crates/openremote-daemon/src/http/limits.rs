@@ -95,6 +95,7 @@ pub(super) struct SwitchBody {
 pub(super) async fn put_limit_switch(
     State(app): State<Arc<App>>,
     AxumPath(from): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SwitchBody>,
 ) -> Response {
     let to = given(body.to);
@@ -108,9 +109,15 @@ pub(super) async fn put_limit_switch(
             }
         }
         limits
-            .change(|saved| match to {
-                Some(to) => saved.switches.insert(from, to),
-                None => saved.switches.remove(&from),
+            .change(|saved| {
+                saved.switches_from_peers.remove(&from);
+                if peer.is_some() && to.is_some() {
+                    saved.switches_from_peers.insert(from.clone());
+                }
+                match to {
+                    Some(to) => saved.switches.insert(from, to),
+                    None => saved.switches.remove(&from),
+                }
             })
             .map_err(not_saved)?;
         Ok(json!(limits.saved()))
@@ -158,6 +165,7 @@ fn not_saved(err: std::io::Error) -> PluginFailure {
 fn rule_from(
     app: &App,
     body: LimitRuleBody,
+    from_peer: bool,
 ) -> Result<(LimitRule, BTreeMap<String, String>), PluginFailure> {
     let refuse = |why: &str| (StatusCode::BAD_REQUEST, why.to_string());
     let saved = match &body.id {
@@ -246,6 +254,7 @@ fn rule_from(
         enabled: body
             .enabled
             .unwrap_or_else(|| saved.as_ref().is_none_or(|rule| rule.enabled)),
+        from_peer,
         created_at: saved.as_ref().map_or(now, |rule| rule.created_at),
         runs: saved.map(|rule| rule.runs).unwrap_or_default(),
         updated_at: now,
@@ -255,11 +264,12 @@ fn rule_from(
 
 pub(super) async fn save_limit_rule(
     State(app): State<Arc<App>>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<LimitRuleBody>,
 ) -> Response {
     let on = Arc::clone(&app);
     receipted_plain(&app, body.request_id.clone(), async move {
-        let (rule, values) = rule_from(&on, body)?;
+        let (rule, values) = rule_from(&on, body, peer.is_some())?;
         let there = on.limits.saved().rules;
         if there.len() >= MOST_RULES && !there.iter().any(|old| old.id == rule.id) {
             return Err((StatusCode::CONFLICT, "There are too many already.".into()));
@@ -292,7 +302,7 @@ pub(super) async fn test_limit_rule(
 ) -> Response {
     let on = Arc::clone(&app);
     receipted_plain(&app, body.request_id.clone(), async move {
-        let (rule, values) = rule_from(&on, body)?;
+        let (rule, values) = rule_from(&on, body, false)?;
         Ok(match request::send(&rule, values).await {
             Ok(status) => json!({"ok": (200..300).contains(&status), "status": status}),
             Err(why) => json!({"ok": false, "error": why}),

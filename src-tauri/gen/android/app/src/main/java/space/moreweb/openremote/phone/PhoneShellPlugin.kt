@@ -1,6 +1,7 @@
 package space.moreweb.openremote.phone
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
@@ -82,7 +83,10 @@ class FileArgs {
  * The page's half is src/phone/native.js.
  */
 @TauriPlugin
-class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
+class PhoneShellPlugin(first: Activity) : Plugin(first) {
+  // Android may build the activity again while the process lives on, for
+  // example after the font size changes. Tauri then keeps this plugin.
+  @Volatile private var activity = first as AppCompatActivity
   private var page: WebView? = null
   private var keyboardMoving = false
   private var keyboardHeld = false
@@ -98,7 +102,7 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   // The chat of a notification that was pressed, until the page asks.
   private var pressed: String? = null
 
-  private val lock = AppLock(activity as AppCompatActivity)
+  private var lock = AppLock(activity)
 
   private val density get() = activity.resources.displayMetrics.density
 
@@ -116,12 +120,36 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun load(webView: WebView) {
+    loaded = this
+    attach(webView)
+  }
+
+  /** Another activity took over, with a page of its own. */
+  private fun rebind(next: AppCompatActivity, webView: WebView) {
+    if (next === activity) return
+    lock.close()
+    back.remove()
+    back.isEnabled = false
+    activity = next
+    lock = AppLock(next)
+    keyboardMoving = false
+    keyboardHeld = false
+    keyboard = -1
+    edges = null
+    attach(webView)
+  }
+
+  private fun attach(webView: WebView) {
     page = webView
-    (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
+    val shown = activity
+    shown.onBackPressedDispatcher.addCallback(shown, back)
     lock.start()
-    activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
-      override fun onStart(owner: LifecycleOwner) = WorkService.stop(activity)
-      override fun onStop(owner: LifecycleOwner) = WorkService.follow(activity)
+    shown.lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) = WorkService.stop(shown)
+      override fun onStop(owner: LifecycleOwner) {
+        // Built again, it is back at once.
+        if (!shown.isChangingConfigurations) WorkService.follow(shown)
+      }
     })
     firstEdges()?.let { insets ->
       edges = insets
@@ -189,6 +217,8 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().apply { put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
       } catch (_: SecurityException) {
         invoke.reject("The other app did not let RMA read this file. Share it again.")
+      } catch (_: OutOfMemoryError) {
+        invoke.reject("This phone does not have enough free memory for this file. Share a smaller one.")
       } catch (error: Exception) {
         invoke.reject(error.message ?: "This file could not be read.")
       }
@@ -397,8 +427,16 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private companion object {
-    val BARS = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-    const val STEPS = 16
+  companion object {
+    private val BARS = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+    private const val STEPS = 16
+
+    @SuppressLint("StaticFieldLeak") // It lives as long as the process, and lets go of an old activity.
+    private var loaded: PhoneShellPlugin? = null
+
+    /** The activity has its page. The first one's plugin is not there yet, and hears of it in `load`. */
+    fun pageCreated(activity: AppCompatActivity, webView: WebView) {
+      loaded?.rebind(activity, webView)
+    }
   }
 }

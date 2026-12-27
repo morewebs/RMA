@@ -2,8 +2,10 @@ package space.moreweb.openremote
 
 import android.graphics.Color
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import space.moreweb.openremote.phone.PhoneShellPlugin
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -15,5 +17,10 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    PhoneShellPlugin.pageCreated(this, webView)
   }
 }

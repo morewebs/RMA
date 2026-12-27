@@ -6038,7 +6038,7 @@ async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
             tracker.set_busy(session_id, busy, now);
         }
         // Someone is still writing: an App woken for that stays up.
-        let _ = app.supervisor.wake(&session_id).await;
+        let _ = app.supervisor.wake(&session_id, false).await;
         return Json(json!({
             "session_id": session_id.to_string(),
             "state": if busy { "busy" } else { "running" },
@@ -6048,6 +6048,8 @@ async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
         .into_response();
     }
 
+    // Before `mark_wake`, which makes it awake.
+    let slept = app.supervisor.sleeps(&session_id);
     let wake_outcome = {
         let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
         if tracker.get(session_id).is_none() {
@@ -6078,7 +6080,7 @@ async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
         }))
         .into_response(),
         crate::lifecycle::WakeOutcome::ShouldSpawn { resume_id } => {
-            match app.supervisor.wake(&session_id).await {
+            match app.supervisor.wake(&session_id, slept).await {
                 Ok(resumed) => {
                     let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
                     tracker.register_running(

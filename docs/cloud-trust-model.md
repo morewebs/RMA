@@ -183,11 +183,11 @@ sessions.
 | `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
 | `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | learn the id of a private chat: a line that names one says `private` |
 | `GET /limits/rules` | Machine | list what is done by itself when an App hits a limit on this machine: each rule's App, folder, address, body, wait and message, its latest runs, and the App chosen for all limits of another | read a header's value, or learn the id of a private chat a rule went on with |
-| `POST /limits/rules` | Machine | create or change such a rule. This machine then sends the request the rule describes, also to an address on its own network, and writes the rule's message in the chat the limit stopped | read a header's value, or have a kept value sent to another scheme, host or port; reach a cloud metadata address; have a redirect followed |
+| `POST /limits/rules` | Machine | create or change such a rule. This machine then sends the request the rule describes, also to an address on its own network, and writes the rule's message in the chat the limit stopped | act on a private chat: a rule a peer created or changed is followed for synced chats only; read a header's value, or have a kept value sent to another scheme, host or port; reach a cloud metadata address; have a redirect followed |
 | `POST /limits/rules/test` | Machine | have this machine send a rule's request now, and learn its status | read the answer's body or headers, and everything the row above refuses |
 | `DELETE /limits/rules/{id}` | Machine | delete a limit rule and its header values | - |
 | `POST /limits/rules/{id}/enabled` | Machine | enable or disable a limit rule | - |
-| `PUT /limits/switches/{app}` | Machine | choose the App this machine's chats go on in when another App hits a limit, or none | choose another account of the same App |
+| `PUT /limits/switches/{app}` | Machine | choose the App this machine's chats go on in when another App hits a limit, or none | move a private chat: a switch a peer chose is for synced chats only; choose another account of the same App |
 | `GET /bots/{id}/automations` | Machine | list a bot's saved automations on this machine | - |
 | `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |

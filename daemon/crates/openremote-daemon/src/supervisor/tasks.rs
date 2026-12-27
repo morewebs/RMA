@@ -103,6 +103,12 @@ fn command_of(input: &Value) -> Option<String> {
 }
 
 impl TaskBoard {
+    fn is_waited_for(&self) -> bool {
+        self.tasks
+            .iter()
+            .any(|task| task.failed_at.is_none() && !task.held && !task.start.background)
+    }
+
     fn at(&self, id: &str) -> Option<usize> {
         self.tasks.iter().position(|task| {
             task.failed_at.is_none()
@@ -355,6 +361,14 @@ impl TaskBoard {
 }
 
 impl Supervisor {
+    /// Whether the chat's agent waits for a command it runs. One it left in
+    /// the background, such as a server, does not count.
+    pub(super) fn waits_for_command(&self, id: &SessionId) -> bool {
+        lock_recovering(&self.tasks)
+            .get(id)
+            .is_some_and(TaskBoard::is_waited_for)
+    }
+
     pub(super) fn note_tasks(&self, id: &SessionId, events: &[Event]) {
         let mut boards = lock_recovering(&self.tasks);
         for event in events {
@@ -492,6 +506,19 @@ mod tests {
 
     fn shell(board: &mut TaskBoard, call: &str, now: i64) {
         board.called(call, &json!({"command": "npm test"}), now);
+    }
+
+    #[test]
+    fn a_command_the_agent_waits_for_is_told_from_one_left_running() {
+        let mut board = TaskBoard::default();
+        assert!(!board.is_waited_for());
+        shell(&mut board, "c1", 0);
+        assert!(board.is_waited_for());
+        board.report(TaskReport::Left { id: "c1".into() }, 10);
+        assert!(!board.is_waited_for());
+        shell(&mut board, "c2", 20);
+        board.hold(30);
+        assert!(!board.is_waited_for(), "it waits for the user's answer");
     }
 
     fn background(id: &str, call: &str) -> TaskStart {

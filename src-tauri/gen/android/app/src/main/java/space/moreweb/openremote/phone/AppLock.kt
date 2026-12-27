@@ -68,13 +68,23 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
     activity.lifecycle.addObserver(this)
   }
 
+  /** The activity is gone, and nobody can answer its question any more. */
+  fun close() {
+    activity.lifecycle.removeObserver(this)
+    back.remove()
+    if (asking) answer(false)
+  }
+
   override fun onStart(owner: LifecycleOwner) {
     asked = false
     if (on && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > AWAY_MS) lock()
   }
 
   override fun onResume(owner: LifecycleOwner) {
-    if (cover != null && !asking && !asked) unlock()
+    if (cover == null) return
+    back.remove()
+    activity.onBackPressedDispatcher.addCallback(activity, back)
+    if (!asking && !asked) unlock()
   }
 
   override fun onStop(owner: LifecycleOwner) {
@@ -137,6 +147,9 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
     content.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     cover = draw().also { (activity.window.decorView as ViewGroup).addView(it) }
+    // The browser adds its own again later, and the newest is asked first.
+    back.remove()
+    activity.onBackPressedDispatcher.addCallback(activity, back)
     back.isEnabled = true
   }
 

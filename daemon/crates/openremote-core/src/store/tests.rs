@@ -236,6 +236,18 @@ fn a_run_is_stuck_when_its_chat_is_quiet_for_too_long_or_a_day_old() {
     assert_eq!((quiet[0].rule, quiet[0].run), (id, run));
     assert_eq!(quiet[0].chat, Some(chat_id));
     assert_eq!(quiet[0].why, "Stopped: nothing happened for 2 hours.");
+    assert_eq!(quiet[0].quiet, [chat_id]);
+
+    // RMA goes on with it when its App's limit is over.
+    let limited = store.state.sessions.get_mut(&chat_id).unwrap();
+    limited.limit = Some(
+        serde_json::from_value(serde_json::json!({
+            "harness": "claude", "since": 1, "next": {"at": 2, "text": "continue"}
+        }))
+        .unwrap(),
+    );
+    assert_eq!(why(&store, start + 121 * minute), None);
+    store.state.sessions.get_mut(&chat_id).unwrap().limit = None;
 
     // The computer slept for an hour of it.
     let slept = [(start + 30 * minute, start + 90 * minute)];
@@ -264,6 +276,7 @@ fn a_run_is_stuck_when_its_chat_is_quiet_for_too_long_or_a_day_old() {
     let day = start + 24 * 60 * minute + minute;
     store.state.sessions.get_mut(&chat_id).unwrap().updated_at = day;
     assert_eq!(why(&store, day).as_deref(), Some("Stopped after 24 hours."));
+    assert!(store.stuck_rule_runs(day, &[])[0].quiet.is_empty());
 
     // A run that has ended is not stuck.
     store.fail_rule_run(&id, run, "Stopped.").unwrap();

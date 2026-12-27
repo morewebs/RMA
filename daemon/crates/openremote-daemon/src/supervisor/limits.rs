@@ -9,7 +9,7 @@ use openremote_core::{ChatLimit, EventPayload, LimitNext, Session, SessionId, no
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Supervisor, SupervisorError, lock_recovering};
+use super::{Steered, Supervisor, SupervisorError, lock_recovering, permissions};
 use crate::limits::words::{self, Said};
 
 /// A shorter wait is a slowdown, not a limit.
@@ -322,6 +322,26 @@ impl Supervisor {
         })
     }
 
+    /// Whether this chat may go on in `to` with nobody looking: its permission
+    /// means the same or less there. A chat nobody chose one for needs an App
+    /// that has modes, because the others ask nothing.
+    pub(crate) fn permission_carries(&self, session: &Session, to: &str) -> bool {
+        let apps = self.harnesses();
+        let app = |id: &str| apps.iter().find(|app| app.id == id);
+        let Some(to) = app(to) else { return false };
+        // A ChatGPT plan chat's permission is RMA's choice, and stays behind.
+        let had = session
+            .permission_mode
+            .as_deref()
+            .filter(|_| !self.on_plan(session));
+        match had {
+            Some(_) => permissions::carried(had, app(&session.harness), to).is_some(),
+            None => {
+                !to.permission_modes.is_empty() && to.permission_modes.iter().all(|m| !m.native)
+            }
+        }
+    }
+
     /// When the chat's limit resets, if its plan says that nothing is left.
     pub(crate) async fn limit_still_there(&self, id: &SessionId) -> Option<i64> {
         let session = self.session(id).ok()?;
@@ -368,6 +388,52 @@ impl Supervisor {
         to: Option<&str>,
         untouched: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<bool, SupervisorError> {
+        let mut unanswered = None;
+        let went = self
+            .go_on_or_keep(id, text, to, untouched, &mut unanswered)
+            .await;
+        if let Some(written) = unanswered {
+            self.give_back(id, written).await;
+        }
+        went
+    }
+
+    /// Messages the App has not answered, when the chat does not go on after
+    /// all: they wait in the queue, or for the end of the turn that would not
+    /// stop.
+    async fn give_back(&self, id: &SessionId, written: Steered) {
+        if self.turn_running(id).unwrap_or(false) {
+            if let Ok(entry) = self.entry(id).await {
+                let mut process = lock_recovering(&entry.process);
+                process.pending_steers.get_or_insert(written);
+                return;
+            }
+        }
+        let order = self.order_of(id).await;
+        let _guard = match &order {
+            Some(order) => Some(order.lock().await),
+            None => None,
+        };
+        let kept = self.session(id).and_then(|session| {
+            let mut queue = session.queue;
+            queue.insert(0, written.into_queued());
+            self.emit_queue(id, queue, true)
+        });
+        if let Err(e) = kept {
+            eprintln!("chat {id}: a message could not be given back: {e}");
+        }
+    }
+
+    /// `unanswered` is what the App took and has not answered. It is left
+    /// there unless the chat went on with it.
+    async fn go_on_or_keep(
+        self: &Arc<Self>,
+        id: &SessionId,
+        text: &str,
+        to: Option<&str>,
+        untouched: &(dyn Fn() -> bool + Send + Sync),
+        unanswered: &mut Option<Steered>,
+    ) -> Result<bool, SupervisorError> {
         if !untouched() {
             return Ok(false);
         }
@@ -376,7 +442,6 @@ impl Supervisor {
             .limit
             .ok_or_else(|| SupervisorError::Conflict("This chat's limit is over.".into()))?;
         let mut held = limit.held_queue;
-        let mut unanswered = None;
         if self.turn_running(id)? {
             held |= !before.queue.is_empty() && !before.queue_paused;
             // Written while the App waited. The stop would start a turn for
@@ -384,7 +449,7 @@ impl Supervisor {
             let entry = self.entry(id).await?;
             {
                 let _order = entry.order.lock().await;
-                unanswered = lock_recovering(&entry.process).pending_steers.take();
+                *unanswered = lock_recovering(&entry.process).pending_steers.take();
             }
             self.interrupt(id).await?;
             let stopped = tokio::time::timeout(STOPS_IN, async {
@@ -406,7 +471,7 @@ impl Supervisor {
             self.set_next_app(id, None).await?;
             self.switch_harness(id, &before.harness, to, None).await?;
             // The other App reads them in the chat so far.
-            unanswered = None;
+            *unanswered = None;
         }
         if !untouched() {
             return Ok(false);
@@ -417,10 +482,11 @@ impl Supervisor {
         if !untouched() {
             return Ok(false);
         }
-        match unanswered {
+        match unanswered.as_ref() {
             Some(more) => {
                 let text = format!("{text}\n\n{}", more.text);
                 self.prompt_as(id, &text, None, &more.images).await?;
+                *unanswered = None;
             }
             None => self.prompt(id, text).await?,
         }

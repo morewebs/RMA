@@ -74,6 +74,10 @@ pub struct StuckRun {
     pub run: uuid::Uuid,
     pub chat: Option<SessionId>,
     pub why: String,
+    /// The chats in which nothing happened for too long. A command running in
+    /// one of them says nothing until it ends, so the run is not stuck then.
+    /// Empty when the run is over whatever it does.
+    pub quiet: Vec<SessionId>,
 }
 
 fn said_minutes(minutes: u32) -> String {
@@ -1518,9 +1522,26 @@ impl Store {
                     .map(|(from, to)| (to - since.max(*from)).max(0));
                 now - since - slept.sum::<i64>() >= i64::from(minutes) * 60_000
             };
+            let mut silent = Vec::new();
             let why = if past(run.started_at, RUN_LONGEST_MINUTES) {
                 format!("Stopped after {}.", said_minutes(RUN_LONGEST_MINUTES))
             } else if past(moved, quiet) {
+                let mut chats: Vec<&Session> = chat.into_iter().collect();
+                chats.extend(
+                    chat.iter()
+                        .flat_map(|chat| self.agents_below(&chat.id))
+                        .filter(|agent| agent.status.is_alive()),
+                );
+                // It goes on by itself when its App's limit is over.
+                let goes_on = |chat: &&Session| {
+                    chat.limit
+                        .as_ref()
+                        .is_some_and(|limit| limit.next.is_some())
+                };
+                if chats.iter().any(goes_on) {
+                    continue;
+                }
+                silent = chats.iter().map(|chat| chat.id).collect();
                 let waits = chat.is_some_and(|chat| chat.status == SessionStatus::Waiting);
                 let what = if waits {
                     "it waited for an answer"
@@ -1536,6 +1557,7 @@ impl Store {
                 run: run.id,
                 chat: chat.map(|chat| chat.id),
                 why,
+                quiet: silent,
             });
         }
         stuck

@@ -2711,6 +2711,9 @@ impl Supervisor {
     /// start. The run is recorded first: the stop would end it as interrupted.
     fn end_stuck_runs(self: &Arc<Self>, now: i64, asleep: &[(i64, i64)]) {
         for stuck in self.with_store(|s| s.stuck_rule_runs(now, asleep)) {
+            if stuck.quiet.iter().any(|chat| self.waits_for_command(chat)) {
+                continue;
+            }
             let recorded = self.with_store(|s| s.fail_rule_run(&stuck.rule, stuck.run, &stuck.why));
             if let Err(e) = recorded {
                 eprintln!("warning: automation {}: {e}", stuck.rule);

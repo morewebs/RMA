@@ -8,7 +8,7 @@
 //!
 //! RMA never goes from one account of an App to another by itself.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -17,7 +17,7 @@ use openremote_core::{LimitNext, Session, SessionId, now_ms};
 use serde::{Deserialize, Serialize};
 
 use crate::features::FeatureContext;
-use crate::supervisor::{Supervisor, lock_recovering};
+use crate::supervisor::{Supervisor, TaskState, lock_recovering};
 
 pub(crate) mod request;
 pub(crate) mod words;
@@ -76,6 +76,10 @@ pub(crate) struct LimitRule {
     pub wait_seconds: u32,
     pub text: String,
     pub enabled: bool,
+    /// Saved from another device, which does not learn of the chats that are
+    /// only on this computer: it leaves them alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_peer: bool,
     /// Newest first.
     #[serde(default)]
     pub runs: Vec<LimitRun>,
@@ -87,6 +91,7 @@ impl LimitRule {
     fn is_for(&self, session: &Session) -> bool {
         self.enabled
             && self.harness == session.harness
+            && (!self.from_peer || session.executor.is_some())
             && match (&self.workspace, &session.workspace) {
                 (None, _) => true,
                 (Some(folder), Some(chat)) => chat.starts_with(folder),
@@ -102,6 +107,21 @@ pub(crate) struct Saved {
     /// App to App: what "always do this" was chosen for.
     #[serde(default)]
     pub switches: BTreeMap<String, String>,
+    /// The switches chosen on another device. Like its rules, they leave the
+    /// chats alone that are only on this computer.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub switches_from_peers: BTreeSet<String>,
+}
+
+impl Saved {
+    /// The App the user chose for every limit of this chat's App.
+    fn switch_for(&self, session: &Session) -> Option<String> {
+        let app = &session.harness;
+        if self.switches_from_peers.contains(app) && session.executor.is_none() {
+            return None;
+        }
+        self.switches.get(app).cloned()
+    }
 }
 
 /// What RMA has done by itself in one chat since its user last acted.
@@ -111,7 +131,8 @@ struct Auto {
     acted: u64,
     tries: u32,
     moved: bool,
-    /// The turn, and how often its model answered with a limit.
+    /// The turn, and how often its model answered with a limit since it last
+    /// said something.
     retries: (u64, u32),
     /// The turn is still open, and the App tries again by itself.
     waiting: bool,
@@ -293,7 +314,10 @@ impl Limits {
     pub(crate) fn speaks(&self, chat: &SessionId) -> bool {
         lock_recovering(&self.chats)
             .get_mut(chat)
-            .is_some_and(|auto| std::mem::take(&mut auto.waiting))
+            .is_some_and(|auto| {
+                auto.retries.1 = 0;
+                std::mem::take(&mut auto.waiting)
+            })
     }
 
     /// A limit stopped the chat.
@@ -316,13 +340,15 @@ impl Limits {
         let (rule, target) = {
             let saved = lock_recovering(&self.saved);
             let rule = saved.rules.iter().find(|rule| rule.is_for(&session));
-            (rule.cloned(), saved.switches.get(&session.harness).cloned())
+            (rule.cloned(), saved.switch_for(&session))
         };
         if let Some(rule) = rule {
             return self.follow_rule(&supervisor, chat, rule).await;
         }
-        // A worker answers to its lead, which chose its App.
-        if let Some(target) = target.filter(|_| session.parent.is_none()) {
+        // A worker answers to its lead, which chose its App. An endpoint of
+        // the user's own has limits of its own.
+        let its_own = session.parent.is_none() && session.endpoint_id.is_none();
+        if let Some(target) = target.filter(|_| its_own) {
             self.always_switch(&supervisor, &session, &target).await;
         }
     }
@@ -493,28 +519,41 @@ impl Limits {
         if moved {
             return;
         }
-        // The chosen App first, then others the user has used.
+        let from = supervisor.app_name(&session.harness);
+        let name = supervisor.app_name(target);
+        // Only the App the user chose. Another one could cost them more, or
+        // ask them less.
         let apps = supervisor.apps_with_room(session).await;
-        let to = apps
-            .iter()
-            .filter(|app| !app.full && (app.used || app.id == target))
-            .min_by_key(|app| app.id != target);
+        let running = supervisor.running_tasks(&session.id, false).await;
+        let runs = running.is_ok_and(|t| t.iter().any(|t| t.state == TaskState::Running));
+        let to = match apps.into_iter().find(|app| app.id == target) {
+            None => Err(format!("{name} is not available here")),
+            Some(app) if app.full => Err(format!("{name} has nothing left either")),
+            Some(_) if !supervisor.permission_carries(session, target) => {
+                Err(format!("{name} does not have this chat's permission"))
+            }
+            Some(_) if runs => Err("a command still runs in it".into()),
+            Some(app) => Ok(app),
+        };
         // The numbers took a while.
         let still = self.auto(&session.id, |auto| {
             let still = auto.acted == acted;
-            auto.moved |= still && to.is_some();
+            auto.moved |= still && to.is_ok();
             still
         });
-        let from = supervisor.app_name(&session.harness);
-        let Some(to) = to else {
-            let text =
-                format!("{from}'s limit is reached, and no other App you use has room left.");
-            let _ = supervisor.append_note(&session.id, text);
-            return;
-        };
         if !still {
             return;
         }
+        let to = match to {
+            Ok(to) => to,
+            Err(why) => {
+                let text = format!(
+                    "{from}'s limit is reached. This chat did not go on in {name}, because {why}."
+                );
+                let _ = supervisor.append_note(&session.id, text);
+                return;
+            }
+        };
         let text = format!(
             "{from}'s limit is reached, so this chat goes on in {}. You chose this for every limit of {from}.",
             to.name
@@ -603,5 +642,39 @@ fn in_words(seconds: u32) -> String {
         1 => "1 second".into(),
         s if s < 120 || s % 60 != 0 => format!("{s} seconds"),
         s => format!("{} minutes", s / 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_another_device_chose_leaves_this_computers_own_chats_alone() {
+        let chat = |executor: Option<openremote_core::DeviceId>| -> Session {
+            serde_json::from_value(json!({
+                "id": SessionId::new(), "harness": "claude", "status": "idle",
+                "executor": executor, "created_at": 1, "updated_at": 1, "next_turn": 1,
+            }))
+            .expect("a chat")
+        };
+        let (private, synced) = (chat(None), chat(Some(openremote_core::DeviceId::new())));
+        let mut rule: LimitRule = serde_json::from_value(json!({
+            "id": "r", "name": "r", "harness": "claude", "method": "POST",
+            "url": "https://example.com", "wait_seconds": 1, "text": "continue",
+            "enabled": true, "created_at": 1, "updated_at": 1,
+        }))
+        .expect("a rule");
+        assert!(rule.is_for(&private) && rule.is_for(&synced));
+        rule.from_peer = true;
+        assert!(!rule.is_for(&private) && rule.is_for(&synced));
+
+        let mut saved = Saved::default();
+        saved.switches.insert("claude".into(), "codex".into());
+        assert_eq!(saved.switch_for(&private).as_deref(), Some("codex"));
+        saved.switches_from_peers.insert("claude".into());
+        assert_eq!(saved.switch_for(&private), None);
+        assert_eq!(saved.switch_for(&synced).as_deref(), Some("codex"));
     }
 }
