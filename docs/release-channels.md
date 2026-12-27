@@ -101,6 +101,17 @@ failure names the URL that answered badly and then the installer to use
 instead, and nothing is spawned: the launcher fails closed rather than
 starting something half-right.
 
+### Publishing the SDK
+
+`@morewebs/rma-sdk` lives in `packages/sdk` and has its own version. Bump
+`packages/sdk/package.json`, let CI pass on `main`, then publish it from an
+authenticated terminal:
+
+```sh
+cd packages/sdk
+npm publish
+```
+
 ### Publishing the launcher with a release
 
 The launcher names a release, it is not part of one, so it is published by

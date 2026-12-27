@@ -154,7 +154,9 @@ test('the startup message box stands where New chat and a chat have theirs', () 
   assert.match(css, /\.startup-composer \{\s*flex: none;\s*width: min\(740px, 100% - 72px\);\s*height: 98px;\s*margin-bottom: 32px;/)
   assert.match(css, /\.startup-heading \{\s*position: absolute;\s*inset: 0 0 var\(--startup-foot\);/)
   assert.match(css, /--startup-foot: 168px;/)
-  assert.match(read('src/newchat.css'), /--nc-rest: 168px;/)
+  // New chat's headline ends where the message box starts, whose resting height
+  // is that foot (the sum in the next test).
+  assert.match(read('src/newchat.css'), /\n\.nc-welcome \{\s*flex: 1 1 0;\s*min-height: 0;[^}]*align-items: flex-end;/)
   assert.match(css, /\.startup-workspace \{ --startup-foot: 178px; \}/)
   assert.match(read('src/newchat.css'), /\.is-phone \{ --nc-rest: 178px; \}/)
   assert.match(read('src/chatview.css'), /--cv-gutter: 28px;\s*--cv-measure: 740px;/)
