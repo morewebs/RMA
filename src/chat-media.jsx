@@ -380,11 +380,9 @@ function TextLines({ text, line }) {
 /** A page an agent wrote, kept from the console and from the network. The
  *  rule stands before the page's first byte, so nothing in it runs ahead. */
 // `still` is a small preview: it shows the top of the page and no scrollbar.
-// With `scripts` off the page is only drawn: its rule stops requests, but a
-// script has other ways to the web.
-function StrictPage({ html, title, className, still = false, scripts = true }) {
+function StrictPage({ html, title, className, still = false }) {
   const doc = useMemo(() => `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PAGE_STRICT_CSP}">${html}`, [html])
-  return <iframe className={className} title={title} sandbox={scripts ? PAGE_SANDBOX_ATTR : ''} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
+  return <iframe className={className} title={title} sandbox={PAGE_SANDBOX_ATTR} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
 }
 
 // ---- Links ----
@@ -407,20 +405,24 @@ function LinkLine({ card, chat }) {
 // These are something to look at. A document or a sheet is something to open.
 const LOOKED_AT = new Set(['page', 'slides', 'dashboard', 'diagram'])
 
-function ArtifactFace({ bundle, still, scripts }) {
+function ArtifactFace({ bundle, still }) {
   const { meta, content } = bundle
   const page = useMemo(() => (meta.kind === 'page' ? buildSandboxedPageSrcDoc(content, meta.title) : null), [meta, content])
-  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} still={still} scripts={scripts} />
+  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} still={still} />
   return <ArtifactView meta={meta} content={content} />
 }
 
 const GONE = 'No longer kept'
 
+// The chats that draw no page unasked, as their daemon last said: such a
+// page's tile takes no room while its answer is on the way.
+const quietChats = new Set()
+
 function ArtifactEntry({ card, chat, onArtifact }) {
   const { api, elsewhere } = useChatApi(chat)
   const entry = useRef(null)
   const near = useNear(entry)
-  const [{ bundle, scripts }, setFound] = useState({ bundle: null, scripts: false })
+  const [{ bundle, onClick }, setFound] = useState({ bundle: null, onClick: null })
   const [failed, setFailed] = useState(null)
   const [open, setOpen] = useState(false)
   const [asks, setAsks] = useState(0)
@@ -432,8 +434,12 @@ function ArtifactEntry({ card, chat, onArtifact }) {
     api.call('GET', `/artifacts/${encodeURIComponent(card.id)}?chat=${encodeURIComponent(chat.id)}`, null, { signal: asked.signal }).then(
       (answer) => {
         if (asked.signal.aborted) return
-        // The card is drawn unasked, so the chat's daemon says if its scripts may run.
-        setFound({ bundle: answer?.artifact ?? null, scripts: answer?.scripts_off === false })
+        // A page can reach the web once it is drawn, so the daemon says
+        // whether this one waits for a click.
+        const onClick = answer?.page_on_click !== false
+        if (onClick) quietChats.add(chat.id)
+        else quietChats.delete(chat.id)
+        setFound({ bundle: answer?.artifact ?? null, onClick })
         setFailed(answer?.artifact ? null : GONE)
       },
       (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? GONE : errorCopy(err)),
@@ -442,16 +448,18 @@ function ArtifactEntry({ card, chat, onArtifact }) {
     // A new version is a new look at the same artifact.
   }, [near, api, chat.id, card.id, card.version, asks])
   const title = bundle?.meta.title ?? card.title
+  const page = (bundle?.meta.kind ?? card.kind) === 'page'
+  const tile = LOOKED_AT.has(card.kind) && !failed && !(page && (onClick ?? quietChats.has(chat.id)))
   const kind = ARTIFACT_KINDS.find((row) => row.id === card.kind)?.label ?? 'Artifact'
   // The canvas works on this device's artifacts; another device's is read here.
   const openIt = () => (failed ? setAsks(asks + 1) : elsewhere || !onArtifact ? setOpen(true) : onArtifact(card))
   return (
     <div ref={entry}>
       <Line icon={SquaresFour} name={title} detail={failed ?? kind} caption={card.caption} onClick={openIt} disabled={gone}>
-        {LOOKED_AT.has(card.kind) && !failed && (
+        {tile && (
           <div className="cm-tiles" data-count={1}>
             <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>
-              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace key={scripts} bundle={bundle} scripts={scripts} still />}</span>
+              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} still />}</span>
             </button>
           </div>
         )}

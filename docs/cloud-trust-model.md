@@ -260,7 +260,7 @@ sessions.
 | `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas, or learn the id of a private chat |
 | `GET /artifacts` | Machine | list typed versioned artifacts on this machine | - |
 | `POST /artifacts` | Machine | create a strict typed artifact (document, slides, dashboard, sheet, diagram, page) | bypass schema validation |
-| `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content, and whether a chat it names may run a page's scripts in a card | - |
+| `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content, and whether a page is drawn only on a click, by the chat it names and the bot that made it | - |
 | `PATCH /artifacts/{id}` | Machine | update artifact metadata (such as title) | bypass version history on content |
 | `DELETE /artifacts/{id}` | Machine | delete an artifact on this machine | delete unrelated files on disk |
 | `PUT /artifacts/{id}/content` | Machine | replace an artifact's content with `if_version` optimistic locking | overwrite a newer version (409) or invalid schema |

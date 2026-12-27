@@ -535,7 +535,7 @@ fn a_private_chats_id_is_taken_out_of_the_words_of_a_log() {
 /// In a limited bot's chat the address comes back and nobody is asked. The
 /// address here is one RMA refuses to fetch, so an answer means no fetch.
 #[tokio::test]
-async fn a_limited_bots_chat_asks_no_site_and_draws_pages_without_scripts() {
+async fn a_limited_bots_chat_asks_no_site_and_draws_no_page_unasked() {
     use axum::body::to_bytes;
     use tower::ServiceExt;
 
@@ -570,20 +570,18 @@ async fn a_limited_bots_chat_asks_no_site_and_draws_pages_without_scripts() {
         id
     };
     let (free, kept) = (chat_of("free", false), chat_of("kept", true));
-    let page = app
-        .bots
-        .artifacts
-        .create(
+    let page_of = |bot: Option<&str>, chat: Option<&String>| {
+        let content = json!({"entry": "index.html", "files": {"index.html": "<p>x</p>"}});
+        let made = app.bots.artifacts.create(
             openremote_bots::ArtifactKind::Page,
-            "Page".into(),
-            "me".into(),
-            None,
-            None,
-            json!({"entry": "index.html", "files": {"index.html": "<p>x</p>"}}),
-        )
-        .unwrap()
-        .meta
-        .id;
+            "Page",
+            "me",
+            bot.map(String::from),
+            chat.cloned(),
+            content,
+        );
+        made.unwrap().meta.id
+    };
     let console = router(Arc::clone(&app));
     let get = |uri: String| {
         let asked = Request::builder()
@@ -608,11 +606,22 @@ async fn a_limited_bots_chat_asks_no_site_and_draws_pages_without_scripts() {
     let asked = get(format!("{link}&chat={free}")).await;
     assert_eq!(asked.0, StatusCode::BAD_GATEWAY);
 
-    for (chat, off) in [(&kept, true), (&free, false)] {
-        let (status, drawn) = get(format!("/artifacts/{page}?chat={chat}")).await;
+    let mine = page_of(None, None);
+    let gone = SessionId::new().to_string();
+    for (page, chat, on_click) in [
+        (&mine, Some(&kept), true),
+        (&mine, Some(&free), false),
+        (&mine, None, false),
+        (&page_of(Some("free"), Some(&free)), None, false),
+        // A list shows them too, in no chat at all.
+        (&page_of(Some("kept"), None), None, true),
+        (&page_of(None, Some(&kept)), None, true),
+        (&page_of(Some("free"), Some(&gone)), None, true),
+        (&page_of(Some("nobody"), None), None, true),
+    ] {
+        let asked = chat.map_or(String::new(), |chat| format!("?chat={chat}"));
+        let (status, shown) = get(format!("/artifacts/{page}{asked}")).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(drawn["scripts_off"], off);
+        assert_eq!(shown["page_on_click"], on_click, "{shown}");
     }
-    let opened = get(format!("/artifacts/{page}")).await.1;
-    assert!(opened.get("scripts_off").is_none());
 }

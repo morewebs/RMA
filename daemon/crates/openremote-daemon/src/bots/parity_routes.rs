@@ -2143,7 +2143,7 @@ async fn create_artifact(
 
 #[derive(Deserialize)]
 struct ArtifactQuery {
-    /// The chat that draws it as a card.
+    /// The chat that shows it.
     chat: Option<String>,
 }
 
@@ -2153,13 +2153,21 @@ async fn get_artifact(
     Query(query): Query<ArtifactQuery>,
 ) -> ApiResult<Json<Value>> {
     let bundle = state.artifacts.get(&id)?;
-    let mut answer = json!({ "artifact": bundle });
-    // A page's scripts can reach the web, and a card is drawn unasked.
-    if let Some(chat) = query.chat {
-        let bridge = state.runtime_bridge();
-        answer["scripts_off"] = json!(bridge.is_none_or(|b| b.keeps_off_the_web(&chat)));
-    }
-    Ok(Json(answer))
+    // A page reaches the web once it is drawn, whatever its sandbox: a hint
+    // to look a name up is enough. So one from a bot without internet waits
+    // for a click, wherever it is shown.
+    let bridge = state.runtime_bridge();
+    let quiet = |chat: &String| bridge.as_ref().is_none_or(|b| b.keeps_off_the_web(chat));
+    let limited = |bot: &String| {
+        let bot = state.store.get_bot(bot);
+        bot.map_or(true, |bot| bot.isolated_computer)
+    };
+    let on_click = query.chat.as_ref().is_some_and(quiet)
+        || bundle.meta.session_id.as_ref().is_some_and(quiet)
+        || bundle.meta.bot_id.as_ref().is_some_and(limited);
+    Ok(Json(
+        json!({ "artifact": bundle, "page_on_click": on_click }),
+    ))
 }
 
 #[derive(Deserialize)]

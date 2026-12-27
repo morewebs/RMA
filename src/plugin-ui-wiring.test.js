@@ -231,9 +231,17 @@ test('what a chat fetches or runs unasked is decided by its daemon, by the chat'
   }
   const media = read('chat-media.jsx')
   assert.match(media, /\/artifacts\/\$\{encodeURIComponent\(card\.id\)\}\?chat=\$\{encodeURIComponent\(chat\.id\)\}/)
-  assert.match(media, /scripts: answer\?\.scripts_off === false/)
-  assert.match(media, /sandbox=\{scripts \? PAGE_SANDBOX_ATTR : ''\}/)
-  assert.match(media, /<ArtifactFace key=\{scripts\} bundle=\{bundle\} scripts=\{scripts\} still \/>/)
+  // A page reaches the web by being drawn: where the daemon does not say it
+  // may be, there is no frame until a click.
+  assert.match(media, /const onClick = answer\?\.page_on_click !== false/)
+  assert.match(media, /const tile = [^\n]*!\(page && \(onClick \?\? quietChats\.has\(chat\.id\)\)\)\n/)
+  assert.match(media, /\{tile && \(/)
+  assert.equal((media.match(/ still \/>/g) ?? []).length, 1, 'one place draws an artifact unasked')
+  const panel = read('ArtifactPanel.jsx')
+  assert.match(panel, /setOnClick\(artRes\?\.page_on_click !== false\)/)
+  assert.ok(panel.indexOf('onClick && opened !== meta.id ?') < panel.indexOf('<PageRenderer '), 'asked before the frame')
+  // Chrome looks up the host of every link on an http: page.
+  for (const page of ['../index.html', '../web.html']) assert.match(read(page), /http-equiv="x-dns-prefetch-control" content="off"/)
 })
 
 test("a plugin's button shows whose it is, on the button", () => {
