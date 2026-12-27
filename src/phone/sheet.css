@@ -157,5 +157,5 @@ html [data-phone-page] { box-shadow: -12px 0 32px rgb(0 0 0 / 22%); }
 html [data-phone-page],
 html [data-phone-page] * { touch-action: pan-y; }
 
-html [data-phone-page] :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]),
-html [data-phone-page] :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]) * { touch-action: pan-x pan-y; }
+html [data-phone-page] :is(pre, .md-table-wrap, .bs-tabs, .am-tabs, .teams-tabs, .teams-filters, .bd-cols, [data-swipe-ignore]),
+html [data-phone-page] :is(pre, .md-table-wrap, .bs-tabs, .am-tabs, .teams-tabs, .teams-filters, .bd-cols, [data-swipe-ignore]) * { touch-action: pan-x pan-y; }

@@ -7,6 +7,8 @@
 // the user can also pick "This phone" to manage local Global JS plugins.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CaretDown } from '@phosphor-icons/react'
+import PickerMenu from './PickerMenu.jsx'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import { PluginProvider } from './plugins-host.jsx'
 import PluginSettings from './PluginSettings.jsx'
@@ -28,41 +30,34 @@ export function MobileMachineBar({
   localLabel = 'This phone',
   inline = false,
 }) {
+  const [opener, setOpener] = useState(null)
   const machines = useMemo(
     () => machinePickerItems(devices, thisDevice, { phone: true }).filter((m) => m.id),
     [devices, thisDevice],
   )
   if (!allowLocal && machines.length <= 1) return null
+  const items = [
+    ...(allowLocal ? [{ id: 'local', name: localLabel, online: true }] : []),
+    ...machines.map((m) => ({ id: m.id, name: m.name, online: m.online, veiled: true })),
+  ]
+  const chosen = items.find((item) => item.id === selectedId)
+  const dot = (item) => <span className={`mm-scope-dot${item.online ? ' online' : ''}`} aria-hidden="true" />
   return (
     <div className={`mm-scope-bar${inline ? ' mm-scope-bar--inline' : ''}`} role="region" aria-label="Target machine">
-      <span className="mm-scope-label">Machine</span>
-      <div className="mm-scope-pills" role="tablist" aria-label="Choose machine">
-        {allowLocal && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedId === 'local'}
-            className={`mm-scope-pill${selectedId === 'local' ? ' active' : ''}`}
-            onClick={() => onSelect?.('local')}
-          >
-            <span className="mm-scope-dot online" aria-hidden="true" />
-            {localLabel}
-          </button>
-        )}
-        {machines.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            role="tab"
-            aria-selected={selectedId === m.id}
-            className={`mm-scope-pill${selectedId === m.id ? ' active' : ''}`}
-            onClick={() => onSelect?.(m.id)}
-          >
-            <span className={`mm-scope-dot${m.online ? ' online' : ''}`} aria-hidden="true" />
-            <span className="pv">{m.name}</span>
-          </button>
-        ))}
-      </div>
+      <button type="button" className="mm-scope-pick" data-picker="scope-machine" aria-haspopup="listbox"
+        aria-expanded={Boolean(opener)} onClick={(event) => setOpener(opener ? null : event.currentTarget)}>
+        {chosen && dot(chosen)}
+        <span className={chosen?.veiled ? 'pv' : undefined}>{chosen?.name ?? 'Choose a machine'}</span>
+        <CaretDown size={12} aria-hidden="true" />
+      </button>
+      {opener && (
+        <PickerMenu label="Machine" portal hideSearch={items.length < 8} groups={null} opener={opener}
+          items={items.map(({ online, ...item }) => ({ ...item, detail: online ? 'Online' : 'Offline' }))}
+          renderIcon={(item) => dot(items.find((one) => one.id === item.id))}
+          selectedId={selectedId}
+          onChoose={(id) => { setOpener(null); onSelect?.(id) }}
+          onClose={() => setOpener(null)} />
+      )}
     </div>
   )
 }

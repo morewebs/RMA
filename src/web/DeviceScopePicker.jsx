@@ -15,7 +15,7 @@ export default function DeviceScopePicker({ scope, onSelect, onManage, missingSo
   return <div>
     <button type="button" className="side-tile sb-tool-tile rma-scope-shortcut" aria-label={'Chat scope: ' + name}
       aria-haspopup="listbox" aria-expanded={Boolean(opener)} onClick={(event) => setOpener(opener ? null : event.currentTarget)}>
-      <Desktop size={18} aria-hidden="true" /><span className={scope ? 'pv' : undefined}>{name}</span>
+      <Desktop size={18} aria-hidden="true" /><span className={`rma-scope-name${scope ? ' pv' : ''}`}>{name}</span>
       <CaretDown size={13} className="rma-scope-caret" aria-hidden="true" />
     </button>
     {opener && <PickerMenu label="Chat scope" selectedId={scope ?? 'all'} opener={opener}

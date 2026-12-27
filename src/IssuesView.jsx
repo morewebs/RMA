@@ -551,7 +551,7 @@ export default function IssuesView({
                         onClick={() => startChat(formatIssueChatPrompt(issue))}
                       >
                         <PaperPlaneTilt size={16} aria-hidden="true" />
-                        Start chat
+                        <span className="op-btn-label">Start chat</span>
                       </button>
                     </div>
                   </div>

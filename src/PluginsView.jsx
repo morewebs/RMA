@@ -8,6 +8,7 @@ import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CaretRight, MagnifyingGlass, Plus, PuzzlePiece } from '@phosphor-icons/react'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -126,6 +127,9 @@ export default function PluginsView() {
 
   return (
     <div className="panel pg-panel">
+      {tab === 'marketplaces'
+        ? <PhoneAction icon={Plus} label="Add marketplace" disabled={pluginCatalogPending} onClick={() => setAddingMarketplace(true)} />
+        : <PhoneAction icon={Plus} label="Install a plugin" onClick={() => setInstalling({ entry: null })} />}
       <header className="pg-head">
         <div className="pg-tabs" role="tablist" aria-label="Plugins" onKeyDown={onTabKey}>
           {TABS.map((t) => (
@@ -146,13 +150,13 @@ export default function PluginsView() {
           ))}
         </div>
         {tab === 'marketplaces' ? (
-          <button type="button" className="dv-act primary pg-install-action" disabled={pluginCatalogPending}
+          <button type="button" data-page-head="" className="dv-act primary pg-install-action" disabled={pluginCatalogPending}
             onClick={() => setAddingMarketplace(true)}>
             <Plus size={16} aria-hidden="true" />
             Add marketplace
           </button>
         ) : (
-          <button type="button" className="dv-act primary pg-install-action" onClick={() => setInstalling({ entry: null })}>
+          <button type="button" data-page-head="" className="dv-act primary pg-install-action" onClick={() => setInstalling({ entry: null })}>
             <Plus size={16} aria-hidden="true" />
             Install a plugin
           </button>

@@ -90,6 +90,10 @@
 .rma-scope-shortcut { width: 100%; text-align: start; }
 .rma-scope-shortcut span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rma-scope-shortcut .rma-scope-caret { margin-inline-start: auto; }
+/* On a phone it is a tile like its neighbours: an icon over one word. */
+.app-frame.is-mobile .rma-scope-shortcut { text-align: center; }
+.app-frame.is-mobile .rma-scope-shortcut span { flex: none; max-width: 100%; }
+.app-frame.is-mobile .rma-scope-shortcut .rma-scope-caret { display: none; }
 .rma-workspace-state { margin: auto; max-width: 34rem; padding: 20px 26px; text-align: start; align-self: center; }
 .rma-workspace-state h2 { font-size: clamp(20px, 4vw, 27px); letter-spacing: -.035em; margin: 0; }
 .rma-workspace-state p { color: var(--text-3); line-height: 1.5; margin-block: 8px 18px; }

@@ -38,8 +38,8 @@
 }
 
 /* What scrolls sideways itself keeps both directions. */
-.app-frame.is-mobile :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]),
-.app-frame.is-mobile :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]) * {
+.app-frame.is-mobile :is(pre, .md-table-wrap, .bs-tabs, .am-tabs, .teams-tabs, .teams-filters, .bd-cols, [data-swipe-ignore]),
+.app-frame.is-mobile :is(pre, .md-table-wrap, .bs-tabs, .am-tabs, .teams-tabs, .teams-filters, .bd-cols, [data-swipe-ignore]) * {
   touch-action: pan-x pan-y;
 }
 

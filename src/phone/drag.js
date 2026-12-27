@@ -4,7 +4,7 @@ const CLAIM = 8
 const BIAS = 1.2
 
 // Things that use a sideways drag themselves.
-const KEEPS_DRAG = 'input[type="range"], [role="slider"], [role="listbox"], [role="menu"], .mm-scope-bar, [data-swipe-ignore]'
+const KEEPS_DRAG = 'input[type="range"], [role="slider"], [role="listbox"], [role="menu"], [data-swipe-ignore]'
 
 /** Whether something between `target` and `root` can still scroll by `dx`. */
 export function scrollsSideways(target, root, dx) {

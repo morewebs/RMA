@@ -1,0 +1,400 @@
+/* Every page behind the drawer, on a phone. One page language for the shared
+   surfaces: content on the page with a 16px edge, plain rows, one line of
+   tabs, full-width fields. Only fields, buttons, chosen filters and layers
+   above the page have a fill. Desktop styles stay in each page's own sheet. */
+
+.is-mobile > .app-sheet {
+  --page-edge: 16px;
+}
+
+/* ---- the page's edge ---- */
+
+.is-mobile > .app-sheet :is(.op-page, .bs-page-view, .board, .automations, .machines, .pg-panel, .teams-panel) { scrollbar-gutter: auto; }
+
+.is-mobile > .app-sheet :is(.op-wrap, .bs-page, .bd-workspace, .am-workspace, .machines-content, .teams-content) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  padding: 8px var(--page-edge) 32px;
+}
+
+.is-mobile > .app-sheet .skills-plugins .op-page { padding-inline: 0; }
+.is-mobile > .app-sheet .skills-plugins-head { width: auto; margin: 0; padding: 0 var(--page-edge); border: 0; }
+.is-mobile > .app-sheet .pg-panel { padding-inline: var(--page-edge); }
+.is-mobile > .app-sheet .pg-head { padding-top: 0; }
+.is-mobile > .app-sheet .bs-page { gap: 8px; }
+
+/* A page that draws its own head still starts below the status bar. */
+.app-frame.is-mobile > .app-sheet:not(:has(> .ph)) > .app-body:has([data-own-head]) { padding-top: var(--safe-top); }
+
+/* ---- tabs: one line that slides ---- */
+
+.is-mobile > .app-sheet :is(.bs-tabs, .am-tabs, .op-tabs, .skills-plugins-head nav, .teams-tabs) {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 22px;
+  margin: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 0;
+  scrollbar-width: none;
+}
+
+.app-frame.is-mobile > .app-sheet :is(.bs-tabs, .am-tabs) { margin-inline: calc(-1 * var(--page-edge)); padding-inline: var(--page-edge); }
+.is-mobile > .app-sheet :is(.bs-tabs, .am-tabs, .op-tabs, .skills-plugins-head nav, .teams-tabs)::-webkit-scrollbar { display: none; }
+
+.is-mobile > .app-sheet :is(.bs-tab, .am-tabs button, .op-tab, .skills-plugins-head nav button, .teams-tabs > button) {
+  flex: none;
+  gap: 6px;
+  min-height: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-3);
+  font: 500 15px/20px var(--font-sans);
+  white-space: nowrap;
+}
+
+.is-mobile > .app-sheet :is(.bs-tab.is-on, .am-tabs button[aria-selected='true'], .op-tab.is-on, .skills-plugins-head nav button[aria-current], .teams-tabs > button[aria-selected='true']) {
+  background: linear-gradient(var(--text-1), var(--text-1)) bottom 6px left / 100% 2px no-repeat;
+  color: var(--text-1);
+}
+
+.app-frame.is-mobile > .app-sheet :is(.bs-tab, .am-tabs > button, .op-tab, .skills-plugins-head button, .teams-tabs > button)::before { content: none; }
+.is-mobile > .app-sheet .skills-plugins-head nav button > svg { display: none; }
+
+/* A count is a number beside its name. */
+.is-mobile > .app-sheet :is(.bs-count, .am-tab-count, .op-tab-count, .teams-count, .teams-tab-count, .am-review-filters button span, .teams-filters button span) {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  font: 400 13px/20px var(--font-sans);
+}
+
+/* ---- filters: words, the chosen one filled ---- */
+
+.is-mobile > .app-sheet :is(.bs-seg, .op-pills, .pg-tabs, .am-review-filters, .teams-filters) {
+  gap: 0;
+  max-width: 100%;
+  margin-left: -12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.is-mobile > .app-sheet :is(.bs-seg-btn, .op-pill, .pg-tab, .am-review-filters button, .teams-filters button) {
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-2);
+  font: 500 14px/20px var(--font-sans);
+}
+
+.is-mobile > .app-sheet :is(.bs-seg-btn.is-on, .op-pill.is-on, .pg-tab[aria-selected='true'], .am-review-filters button[aria-pressed='true'], .teams-filters button[aria-pressed='true']) {
+  background: var(--surface-field) content-box;
+  background-clip: border-box;
+  box-shadow: inset 0 0 0 4px var(--bg-app);
+  color: var(--text-1);
+}
+
+.is-mobile > .app-sheet :is(.bs-seg-btn, .op-pill, .pg-tab)::before { content: none; }
+
+/* ---- fields ---- */
+
+.is-mobile > .app-sheet :is(.op-search, .bs-search, .bd-search, .teams-search, .am-search) {
+  box-sizing: border-box;
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: none;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-field);
+}
+
+.is-mobile > .app-sheet .pg-search-input,
+.is-mobile > .app-sheet .am-search-input { height: 44px; min-height: 44px; border: 0; border-radius: 12px; background: var(--surface-field); font-size: 16px; }
+.is-mobile > .app-sheet :is(.op-search, .bs-search, .bd-search, .teams-search) input { min-height: 0; font-size: 16px; }
+
+.is-mobile > .app-sheet :is(.bs-input, .bs-textarea, .teams-field, .bd-field input, .bd-field textarea) {
+  flex: none;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-field);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.is-mobile > .app-sheet :is(.bs-input, .teams-field:not(textarea), .bd-field input) { height: 48px; }
+.is-mobile > .app-sheet .bs-input.bs-nl-input { flex: 1 0 100%; }
+
+/* ---- nothing sits in a box ---- */
+
+.is-mobile > .app-sheet :is(.bs-card, .bs-list, .bs-empty-box, .bs-standalone-canvas, .op-empty-box, .op-row-detail,
+  .machines-roster, .am-overview, .am-empty, .am-rule-detail, .bd-col, .bd-card, .bd-editor, .bd-empty-results,
+  .teams-offers, .teams-guide, .teams-blank, .teams-start, .teams-invite, .teams-setup, .teams-guide-editor,
+  .pg-installed-list, .pg-installed-detail, .pg-installed-empty, .pg-builtin-row, .pg-mkt-list) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.is-mobile > .app-sheet :is(.bs-list, .machines-roster, .pg-installed-list) { overflow: visible; }
+
+/* What went wrong is said in colour, on the page. */
+.is-mobile > .app-sheet :is(.bs-inline-error, .bs-toast, .op-error, .op-notice, .am-alert, .am-machine, .teams-problem, .teams-notice) {
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Labels are words. */
+.is-mobile > .app-sheet :is(.bs-badge, .op-chip, .pg-chip, .pg-badge-harness, .pg-badge-marketplace, .teams-pill, .teams-pill.is-you, .teams-standing, .machines-self-label) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  letter-spacing: 0;
+}
+
+/* Rows part by space, not by rules. */
+.is-mobile > .app-sheet :is(.bs-row, .op-list-item + .op-list-item, .machines-list > li + li, .am-rule, .am-rule:last-child, .am-run-row,
+  .teams-offers li + li, .pg-installed-item + .pg-installed-item, .pg-mkt-list li + li, .teams-setup li + li) { border: 0; }
+
+/* ---- buttons ---- */
+
+.is-mobile > .app-sheet :is(.bs-btn, .op-btn, .am-button, .bd-btn, .bd-mini-btn, .teams-btn, .pn-btn) {
+  min-height: 44px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  font: 500 14px/20px var(--font-sans);
+}
+
+.is-mobile > .app-sheet :is(.bs-btn, .op-btn, .am-button, .bd-mini-btn, .teams-btn, .pn-btn):not(.bs-btn--primary, .op-btn--primary, .am-button--primary, .is-primary) { background: var(--surface-control); }
+.is-mobile > .app-sheet :is(.bs-btn--danger, .op-btn--danger, .teams-btn.is-danger, .bd-mini-btn--danger) { color: var(--red); }
+
+/* What acts on one row is a word under it, in line with its text. */
+.is-mobile > .app-sheet :is(.bs-row-actions .bs-btn:not(.bs-btn--primary), .op-row-trailing .op-btn, .am-detail-actions .am-button, .am-run-actions .am-button, .bd-card-actions .bd-mini-btn, .bd-clear) {
+  padding: 0;
+  background: none;
+  color: var(--text-2);
+}
+
+.is-mobile > .app-sheet :is(.bs-row-actions .bs-btn--danger, .op-row-trailing .op-btn--danger, .bd-card-actions .bd-mini-btn--danger, .am-detail-actions .am-remove--armed) { color: var(--red); }
+
+/* ---- rows ---- */
+
+.is-mobile > .app-sheet .bs-row { flex-direction: column; align-items: stretch; gap: 0; padding: 12px 0 0; }
+.is-mobile > .app-sheet .bs-row--compact { flex-direction: row; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; }
+.is-mobile > .app-sheet .bs-row-actions { gap: 20px; }
+.is-mobile > .app-sheet .bs-row-actions:has(> .bs-btn--primary) { padding: 8px 0 4px; }
+.is-mobile > .app-sheet :is(.bs-row-title, .op-row-title, .am-name, .am-run-info > :first-child, .machines-name, .bd-card-title, .pg-panel .pn-name) { font-size: 16px; font-weight: 500; line-height: 22px; }
+.is-mobile > .app-sheet :is(.bs-row-sub, .bs-meta-line, .bs-caption, .op-meta-row, .op-row-desc, .op-hint, .am-rule-meta, .am-run-meta, .am-timing-last, .bd-card-meta, .bd-status, .pg-panel .pn-detail, .pg-sub) { font-size: 13px; line-height: 18px; }
+.is-mobile > .app-sheet :is(.bs-meta-line, .op-meta-row) > *,
+.is-mobile > .app-sheet .bs-mono { font-family: var(--font-sans); font-size: 13px; }
+.is-mobile > .app-sheet :is(.bs-section-head h2, .bs-section-head h3, .bs-label, .am-toolbar h2, .am-activity-head h2, .machines-directory h2, .bd-col-title h2, .bd-editor-head h2, .pn-section, .teams-section-head h3) { font: 600 16px/22px var(--font-sans); letter-spacing: 0; }
+
+/* ---- Memory ---- */
+
+.is-mobile > .app-sheet .bs-inline-form { flex-flow: row wrap; align-items: center; gap: 8px; }
+.is-mobile > .app-sheet .bs-inline-form .bs-btn--primary { margin-left: auto; min-width: 88px; }
+.is-mobile > .app-sheet .bs-status-slot:empty { display: none; }
+.is-mobile > .app-sheet .bs-section { gap: 12px; padding-top: 4px; }
+.is-mobile > .app-sheet .bs-section:has(.bs-import-step) { gap: 28px; }
+.is-mobile > .app-sheet .bs-toolbar { gap: 4px 8px; padding-top: 12px; }
+.is-mobile > .app-sheet .bs-toolbar .bs-search { order: -1; }
+.is-mobile > .app-sheet .bs-code-box { padding: 14px; border: 0; border-radius: 12px; font-size: 13px; line-height: 20px; }
+.is-mobile > .app-sheet .bs-empty-box { padding: 8px 0; font-size: 15px; line-height: 21px; }
+.is-mobile > .app-sheet .bs-empty-box > svg { display: none; }
+.is-mobile > .app-sheet .bs-empty-box p { font-size: 15px; }
+
+/* ---- Issues ---- */
+
+.is-mobile > .app-sheet .op-wrap { gap: 8px; }
+.is-mobile > .app-sheet .op-project { margin: 0; }
+.app-frame.is-mobile > .app-sheet .op-project .op-project-btn { padding: 0; background: none; color: var(--text-1); font-size: 15px; }
+.is-mobile > .app-sheet .op-toolbar { gap: 4px 8px; }
+.is-mobile > .app-sheet .op-toolbar .op-picker-anchor { margin-left: auto; }
+.is-mobile > .app-sheet .op-toolbar .op-picker-anchor .op-btn { padding: 0; background: none; }
+.is-mobile > .app-sheet .op-list { gap: 0; background: none; }
+.is-mobile > .app-sheet .op-row-main { flex-flow: row nowrap; align-items: center; gap: 4px; min-height: 64px; padding: 8px 0; }
+.is-mobile > .app-sheet .op-list-item:hover > .op-row-main { background: none; }
+.is-mobile > .app-sheet .op-row-main > .op-state-dot { align-self: flex-start; margin: 8px 8px 0 0; }
+.is-mobile > .app-sheet .op-icon-btn { width: 44px; height: 44px; }
+.is-mobile > .app-sheet .op-icon-btn > svg { width: 18px; height: 18px; }
+.is-mobile > .app-sheet .op-btn:has(> .op-btn-label) { width: 44px; margin-right: -12px; }
+.is-mobile > .app-sheet .op-btn > .op-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.is-mobile > .app-sheet .op-btn:has(> .op-btn-label) > svg { width: 20px; height: 20px; color: var(--text-1); }
+.is-mobile > .app-sheet .op-row-trailing { gap: 0; }
+.is-mobile > .app-sheet .op-row-main:has(> .op-disclosure + .op-row-trailing) { flex-wrap: wrap; padding-bottom: 0; }
+.is-mobile > .app-sheet .op-row-main > .op-disclosure { flex: 1 0 100%; min-height: 44px; }
+.is-mobile > .app-sheet .op-row-main > .op-disclosure + .op-row-trailing { gap: 20px; padding-left: 35px; }
+.is-mobile > .app-sheet .op-disclosure > :is(svg, .op-state-dot) { margin-top: 7px; }
+.is-mobile > .app-sheet .skills-plugins .op-disclosure > svg { margin-top: 0; }
+.is-mobile > .app-sheet .op-row-detail { margin: 4px 0 16px 35px; }
+.is-mobile > .app-sheet .skills-plugins .op-row-detail { margin-left: 0; }
+.is-mobile > .app-sheet .op-pr-grid { grid-template-columns: minmax(0, 1fr); }
+.is-mobile > .app-sheet .op-empty-box p { font-size: 15px; line-height: 21px; }
+
+/* ---- Machines ---- */
+
+.is-mobile > .app-sheet .machines-directory { margin: 0; }
+.is-mobile > .app-sheet .machines-directory-head { min-height: 44px; margin: 0; }
+.is-mobile > .app-sheet .machines-directory-head h2 { display: none; }
+.is-mobile > .app-sheet .machines-count { font-size: 13px; line-height: 18px; }
+.is-mobile > .app-sheet .machines-count-online { padding: 0; border: 0; }
+.is-mobile > .app-sheet .machines-row { min-height: 64px; padding-inline: 0; }
+.is-mobile > .app-sheet .machines-row-icon { width: 28px; height: 28px; border: 0; background: none; color: var(--text-2); }
+.is-mobile > .app-sheet .machines-row :is(.machines-kind, .machines-spec, .machines-spec *, .machines-status, .machines-self-label) { font: 400 13px/18px var(--font-sans); }
+
+/* ---- Board: the stages, one under the other ---- */
+
+.is-mobile > .app-sheet .bd-workspace { --board-gap: 12px; }
+.is-mobile > .app-sheet .bd-toolbar { flex-wrap: nowrap; gap: 8px; }
+.is-mobile > .app-sheet .bd-toolbar .bd-search { flex: 1 1 0; width: auto; }
+.is-mobile > .app-sheet .bd-toolbar .bd-picker-btn { max-width: 45%; padding: 0 4px; background: none; }
+.is-mobile > .app-sheet .bd-toolbar .bd-clear:disabled { display: none; }
+.is-mobile > .app-sheet .bd-activity { display: flex; gap: 0; margin-inline: -12px; border: 0; }
+.is-mobile > .app-sheet .bd-activity-filter { flex: 0 1 auto; flex-flow: row nowrap; gap: 5px; min-height: 44px; padding: 0 11px; border: 0; border-radius: 22px; background: none; font: 500 14px/20px var(--font-sans); white-space: nowrap; }
+.is-mobile > .app-sheet .bd-activity-filter[data-activity='attention'][data-has-items='true']:not([aria-pressed='true']) { background: none; }
+.is-mobile > .app-sheet .bd-activity-filter[aria-pressed='true'],
+.is-mobile > .app-sheet .bd-activity-filter[data-activity='attention'][aria-pressed='true'] { background: var(--surface-field); box-shadow: inset 0 0 0 4px var(--bg-app); }
+.is-mobile > .app-sheet .bd-activity-filter[data-activity='all'] .bd-activity-count { display: none; }
+.is-mobile > .app-sheet .bd-activity-count { font: 400 13px/20px var(--font-sans); }
+.is-mobile > .app-sheet .bd-columns { gap: 20px; }
+.is-mobile > .app-sheet .bd-col { min-height: 0; }
+.is-mobile > .app-sheet .bd-col-head { min-height: 44px; padding: 0; border: 0; }
+.is-mobile > .app-sheet .bd-col-head .bd-icon-btn { display: none; }
+.is-mobile > .app-sheet .bd-col-body { gap: 4px; padding: 0; }
+.is-mobile > .app-sheet .bd-empty { margin: 0; font-size: 14px; line-height: 20px; }
+.is-mobile > .app-sheet .bd-card-main { gap: 4px; min-height: 52px; padding: 8px 0; }
+.is-mobile > .app-sheet .bd-card-prompt { color: var(--text-2); font-size: 14px; line-height: 20px; }
+.is-mobile > .app-sheet .bd-move-btn { width: 44px; height: 44px; margin: 0 -12px 0 0; }
+.is-mobile > .app-sheet .bd-card-actions { gap: 0; margin-right: -12px; padding: 0; }
+.is-mobile > .app-sheet .bd-card-actions .bd-icon-btn { width: 44px; height: 44px; }
+.is-mobile > .app-sheet .bd-editor { gap: 12px; padding-bottom: 12px; }
+.is-mobile > .app-sheet .bd-editor-head .bd-icon-btn { display: none; }
+.is-mobile > .app-sheet .bd-field { color: var(--text-2); font-size: 13px; line-height: 18px; }
+.is-mobile > .app-sheet .bd-editor-pickers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.is-mobile > .app-sheet .bd-editor .bd-picker-btn { justify-content: flex-start; width: 100%; background: var(--surface-field); }
+.is-mobile > .app-sheet .bd-editor .bd-picker-btn > svg:last-child { margin-left: auto; }
+.is-mobile > .app-sheet .bd-editor .bd-picker-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-mobile > .app-sheet .bd-empty-results { padding: 8px 0; font-size: 15px; line-height: 21px; text-align: start; }
+
+/* ---- Automations ---- */
+
+.app-frame.is-mobile > .app-sheet .am-tabs { margin-bottom: 16px; }
+.is-mobile > .app-sheet .am-overview { display: block; }
+.is-mobile > .app-sheet .am-upcoming { padding: 0; }
+.is-mobile > .app-sheet :is(.am-upcoming-icon, .am-trigger-icon) { display: none; }
+.is-mobile > .app-sheet .am-upcoming-name { min-height: 28px; font-weight: 600; }
+.is-mobile > .app-sheet .am-totals { gap: 14px; margin-top: 2px; }
+.app-frame.is-mobile > .app-sheet .am-totals { justify-content: flex-start; margin-inline: 0; padding: 0; border: 0; }
+.app-frame.is-mobile > .app-sheet .am-totals > div:is(:first-child, :not(:first-child)) { display: flex; flex: none; flex-direction: row-reverse; align-items: baseline; gap: 5px; min-width: 0; padding: 0; border: 0; }
+.is-mobile > .app-sheet .am-columns { display: none; }
+.is-mobile > .app-sheet .am-totals :is(dt, dd) { color: var(--text-3); font: 400 13px/18px var(--font-sans); text-transform: lowercase; }
+.is-mobile > .app-sheet .am-toolbar { flex-flow: column; align-items: stretch; gap: 8px; margin: 24px 0 4px; }
+.is-mobile > .app-sheet .am-toolbar .am-search { flex: none; }
+.is-mobile > .app-sheet .am-rule { padding: 8px 0; }
+.is-mobile > .app-sheet .am-rule-main { gap: 0 12px; }
+.is-mobile > .app-sheet .am-rule-disclosure { grid-template-columns: minmax(0, 1fr); grid-column: 1 / -1; min-height: 48px; padding: 2px 0; }
+.is-mobile > .app-sheet .am-rule-caret { display: none; }
+.is-mobile > .app-sheet .am-rule-disclosure .am-name { text-decoration: none; }
+.is-mobile > .app-sheet .am-timing { margin: 0; }
+.is-mobile > .app-sheet .am-timing-main { font-size: 14px; line-height: 20px; }
+.is-mobile > .app-sheet :is(.am-rule-meta, .am-run-meta) > :not(:first-child) { padding: 0; border: 0; }
+.is-mobile > .app-sheet .am-rule-note { margin: 4px 0 0; font-size: 14px; line-height: 20px; }
+.is-mobile > .app-sheet .am-rule-detail { margin: 12px 0 4px; }
+.is-mobile > .app-sheet .am-detail-grid { grid-template-columns: minmax(0, 1fr); }
+.is-mobile > .app-sheet .am-rule-detail h3 { font-size: 13px; line-height: 18px; color: var(--text-3); font-weight: 500; }
+.is-mobile > .app-sheet :is(.am-task, .am-destination, .am-webhook p, .am-run-history > p) { font-size: 15px; line-height: 21px; }
+.is-mobile > .app-sheet .am-detail-actions { gap: 0 20px; }
+.is-mobile > .app-sheet .am-run-list--global .am-run-row { min-height: 64px; padding: 8px 0; }
+.is-mobile > .app-sheet .am-empty { justify-items: start; padding: 8px 0; text-align: start; }
+.is-mobile > .app-sheet .am-empty > svg { display: none; }
+.is-mobile > .app-sheet .am-empty p { font-size: 15px; line-height: 21px; }
+
+/* ---- Teams ---- */
+
+.is-mobile > .app-sheet .teams-offers { padding-bottom: 12px; }
+.is-mobile > .app-sheet .teams-tabbar { border: 0; }
+.is-mobile > .app-sheet .teams-filters { padding-right: 28px; }
+.is-mobile > .app-sheet .teams-colhead { padding-inline: 0; border: 0; }
+.is-mobile > .app-sheet .teams-domain-row { min-width: 0; border-radius: 12px; background: var(--surface-field); }
+.is-mobile > .app-sheet .teams-domain-row .teams-field { flex: 1; width: 0; min-width: 0; padding-left: 4px; background: none; }
+.is-mobile > .app-sheet .teams-domain-at { padding: 0 0 0 14px; border: 0; background: none; font-size: 16px; }
+.is-mobile > .app-sheet .teams-switcher-btn { padding-left: 0; }
+.is-mobile > .app-sheet .teams-guide { padding: 12px 0; }
+.is-mobile > .app-sheet .teams-guide-method { color: var(--text-2); }
+.is-mobile > .app-sheet .teams-guide-mark { border: 0; background: none; }
+.is-mobile > .app-sheet .teams-guide-foot { padding-top: 0; border: 0; }
+.is-mobile > .app-sheet .teams-row { border: 0; }
+.is-mobile > .app-sheet .teams-setting { border: 0; }
+.is-mobile > .app-sheet .teams-blank { align-items: flex-start; padding: 8px 0; text-align: start; }
+.is-mobile > .app-sheet .teams-blank-icon { display: none; }
+.is-mobile > .app-sheet .teams-blank p { font-size: 15px; line-height: 21px; }
+
+/* ---- Skills and Plugins ---- */
+
+.is-mobile > .app-sheet .pg-installed-jumps { display: none; }
+.is-mobile > .app-sheet .pg-installed-item { padding: 8px 0; }
+.is-mobile > .app-sheet .pg-installed-line { padding-inline: 0; }
+.is-mobile > .app-sheet .pg-installed-item > .pg-sub { padding-inline: 0; }
+.is-mobile > .app-sheet .pg-builtin-grid { gap: 0; }
+.is-mobile > .app-sheet .pg-builtin-row { min-height: 60px; }
+.is-mobile > .app-sheet .skill-empty { margin-top: 12vh; }
+.is-mobile > .app-sheet .skill-empty-mark { display: none; }
+
+/* ---- Artifacts: the artifact is the page ---- */
+
+.is-mobile > .app-sheet .bs-page--wide { flex: 1; min-height: 100%; padding-bottom: 0; }
+.is-mobile > .app-sheet .bs-standalone-canvas { flex: 1; min-height: 0; }
+.is-mobile > .app-sheet .bs-art-head { gap: 0; padding: 0; border: 0; }
+.is-mobile > .app-sheet .bs-art-title-group { flex: 1 1 100%; flex-wrap: nowrap; }
+.is-mobile > .app-sheet .bs-art-title-group > svg { display: none; }
+.is-mobile > .app-sheet .bs-art-title-group > .bs-btn { min-width: 0; padding: 0; background: none; font-size: 16px; font-weight: 600; }
+.is-mobile > .app-sheet .bs-art-title-group > .bs-btn > .pv { overflow: hidden; text-overflow: ellipsis; }
+.is-mobile > .app-sheet .bs-art-actions { flex-wrap: nowrap; gap: 20px; }
+.is-mobile > .app-sheet .bs-art-actions > .bs-btn { padding: 0; background: none; color: var(--text-2); }
+.is-mobile > .app-sheet .bs-art-content { padding: 12px 0 32px; }
+.is-mobile > .app-sheet .bs-doc-body { font-size: 16px; line-height: 25px; }
+.is-mobile > .app-sheet .bs-doc-outline { display: none; }
+
+/* ---- Bots: the same head as every page ---- */
+
+.is-mobile > .app-sheet .bp-list.is-screen { background: var(--bg-app); }
+.is-mobile > .app-sheet .is-screen .bp-list-head { gap: 8px; padding: 0 10px; }
+.is-mobile > .app-sheet .is-screen .bp-list-head h1 { font: 600 16px/22px var(--font-sans); letter-spacing: -.01em; }
+.is-mobile > .app-sheet .is-screen .bp-list-head .bp-icon { border-radius: 22px; color: var(--text-1); }
+.is-mobile > .app-sheet .is-screen .bp-list-head .bp-icon:first-child { background: var(--surface-field); }
+.is-mobile > .app-sheet .is-screen .bp-list-head .bp-icon > svg { width: 21px; height: 21px; }
+.is-mobile > .app-sheet .is-screen .bp-search { margin-inline: var(--page-edge); border: 0; border-radius: 12px; background: var(--surface-field); }
+
+/* ---- Bot routines ---- */
+
+.is-mobile > .app-sheet .rt-all { gap: 28px; }
+.is-mobile > .app-sheet .rt-bot { padding: 0; border: 0; }
+.is-mobile > .app-sheet .rt-bot h2 { font: 600 16px/22px var(--font-sans); }
+.is-mobile > .app-sheet .rt-bot li { min-height: 56px; }
+.is-mobile > .app-sheet .rt-bot li b { font-size: 16px; font-weight: 500; line-height: 22px; }
+.is-mobile > .app-sheet .rt-bot li small { font-size: 13px; line-height: 18px; }
+.is-mobile > .app-sheet .rt-findings li { flex-wrap: wrap; row-gap: 0; }
+.is-mobile > .app-sheet .rt-findings li > :is(span, button:not(.bp-icon)):first-child { flex: 1 0 100%; }

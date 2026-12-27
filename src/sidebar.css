@@ -1884,7 +1884,7 @@ button.chat-more {
 
 .app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile.on { background: var(--surface-selected); }
 .app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile::before { display: none; }
-.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile > :not(svg) { position: absolute; top: 6px; right: 6px; margin: 0; }
+.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile > :not(svg, .rma-scope-name) { position: absolute; top: 6px; right: 6px; margin: 0; }
 .app-frame.is-mobile .sb-start { margin-bottom: 8px; }
 
 .app-frame.is-mobile .sb-foot-new {

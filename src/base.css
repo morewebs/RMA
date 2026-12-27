@@ -12,6 +12,7 @@
 @import './phone-screen.css';
 @import './phone/phone.css';
 @import './phone/sheet.css';
+@import './phone/pages.css';
 
 :root {
   --space-1: 4px;

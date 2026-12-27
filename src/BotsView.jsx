@@ -508,7 +508,7 @@ export default function BotsView({
   )
 
   return (
-    <div className="bots-view bp-view">
+    <div className="bots-view bp-view" data-own-head="">
       {(!phone || !inTalk) && (phone || sidebarTarget) && list}
       {creating ? page('New bot', (
         <BotCreate key={`${place}:${template?.id ?? ''}`} existingIds={existingIds} apps={allHarnesses} machine={machine} template={template} phone={phone}
