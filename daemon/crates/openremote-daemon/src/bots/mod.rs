@@ -305,6 +305,11 @@ pub trait BotRuntimeBridge: Send + Sync {
         Ok(())
     }
 
+    /// The bot whose chat this is. None for any other chat, or none at all.
+    fn bot_of_chat(&self, _chat: &SessionId) -> Option<String> {
+        None
+    }
+
     /// Something a bot waits for may have come (`loops.rs`): look now, not
     /// at the next round. Returns at once.
     fn settle_waits(&self) {}
