@@ -20,6 +20,7 @@ use openremote_core::{
     TurnOutcome, now_ms, title_from,
 };
 use openremote_harness::{DriverEvent, ModelDescriptor};
+use openremote_machine::git::Links;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
@@ -4551,7 +4552,8 @@ const GIT_CHECKOUT: Duration = Duration::from_secs(50);
 
 fn git_budget(args: &[&std::ffi::OsStr]) -> Duration {
     let word = |at: usize| args.get(at).and_then(|arg| arg.to_str());
-    match (word(0), word(1)) {
+    let at = openremote_machine::git::subcommand(args);
+    match (word(at), word(at + 1)) {
         (Some("worktree"), Some("add")) => GIT_CHECKOUT,
         _ => GIT_BUDGET,
     }
@@ -4571,27 +4573,15 @@ async fn run_git_with(
     args: &[&std::ffi::OsStr],
     envs: &[(&str, &std::ffi::OsStr)],
 ) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args([
-        "--no-pager",
-        "--no-optional-locks",
-        "-c",
-        "core.fsmonitor=false",
-    ]);
+    let mut all = vec![std::ffi::OsStr::new("--no-optional-locks")];
     // A worktree under the data folder adds its own path to every file's:
     // deep repositories pass the old 260-character limit without this.
     #[cfg(windows)]
-    cmd.args(["-c", "core.longpaths=true"]);
-    cmd.args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-        .envs(envs.iter().copied())
-        .stdin(std::process::Stdio::null())
+    all.extend(["-c", "core.longpaths=true"].map(std::ffi::OsStr::new));
+    all.extend(args);
+    let cmd = openremote_machine::git::command("git", dir, &all);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.envs(envs.iter().copied())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -4653,6 +4643,11 @@ async fn run_git_str(dir: &Path, args: &[&str]) -> Result<String, String> {
     run_git_args(dir, &os_args).await
 }
 
+/// Git in a repository's main folder, which may be the repository itself.
+async fn run_git_in_main(main: &Path, args: &[&str]) -> Result<String, String> {
+    run_git_args(main, &openremote_machine::git::in_main(main, args)).await
+}
+
 async fn create_worker_worktree(
     data_dir: &Path,
     lead_ws: &Path,
@@ -4702,6 +4697,7 @@ async fn create_worker_worktree(
         wt_os,
         std::ffi::OsStr::new(&base_sha),
     ];
+    let args = openremote_machine::git::in_main(&place.main, &args);
     if let Err(e) = run_git_args(&place.main, &args).await {
         // Git keeps what it made when it fails late (a post-checkout hook
         // that fails, as Git LFS's does without git-lfs), and a checkout
@@ -4760,7 +4756,7 @@ async fn create_worker_worktree(
 
 /// Whether `repo` surely has no branch `name`.
 async fn branch_absent(repo: &Path, name: &str) -> bool {
-    run_git_str(
+    run_git_in_main(
         repo,
         &[
             "for-each-ref",
@@ -4787,7 +4783,7 @@ async fn take_back_worktree(
     if let Some((branch, base_sha)) = made {
         // Deleted only while it still points where it was made.
         let reference = format!("refs/heads/{branch}");
-        run_git_str(repo, &["update-ref", "-d", &reference, base_sha])
+        run_git_in_main(repo, &["update-ref", "-d", &reference, base_sha])
             .await
             .map_err(|e| format!("branch {branch} was kept ({})", one_line(&e, 200)))?;
     }
@@ -5146,10 +5142,15 @@ async fn scratch_index(ws: &Path) -> Option<ScratchIndex> {
         std::env::temp_dir().join(format!("rma-diff-{}.index", uuid::Uuid::new_v4().simple())),
     );
     std::fs::copy(&index, &scratch.0).ok()?;
-    let args = ["add", "--intent-to-add", "--", "."].map(std::ffi::OsStr::new);
-    run_git_with(ws, &args, &[("GIT_INDEX_FILE", scratch.0.as_os_str())])
-        .await
-        .ok()?;
+    let index = [("GIT_INDEX_FILE", scratch.0.as_os_str())];
+    let list = Links::LIST.iter().map(std::ffi::OsStr::new);
+    let listed = run_git_with(ws, &list.collect::<Vec<_>>(), &index).await;
+    // A repository inside this one is only recorded, never looked into.
+    let links = Links::read(ws, &listed.ok()?).ok()?;
+    for call in links.add(&["--intent-to-add"]) {
+        let call: Vec<_> = call.iter().map(std::ffi::OsStr::new).collect();
+        run_git_with(ws, &call, &index).await.ok()?;
+    }
     Some(scratch)
 }
 

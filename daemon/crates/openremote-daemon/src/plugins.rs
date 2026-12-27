@@ -2198,13 +2198,10 @@ async fn git(dir: &Path, args: &[&str]) -> Result<String, PluginError> {
     // configuration: the neutral arguments go first, before the
     // subcommand.
     let all = git_argv(args);
-    let output = tokio::process::Command::new("git")
-        .args(&all)
-        .current_dir(dir)
-        .stdin(std::process::Stdio::null())
-        // git asks for nothing: a private repo it has no stored
-        // credential for fails instead of waiting on a prompt.
-        .env("GIT_TERMINAL_PROMPT", "0")
+    // It asks for nothing: a private repo it has no stored credential for
+    // fails instead of waiting on a prompt.
+    let command = openremote_machine::git::command("git", dir, &all);
+    let output = tokio::process::Command::from(command)
         .output()
         .await
         .map_err(|e| {

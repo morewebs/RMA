@@ -14,6 +14,7 @@
 //! changes shape.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -25,6 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openremote_core::{Session, SessionId, SessionStatus};
+use openremote_machine::git::{Links, in_main};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -149,13 +151,10 @@ struct Output {
 
 /// `git <args>` in `dir`. A non-zero exit is an error carrying git's own
 /// words (stderr, or stdout when stderr says nothing).
-async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
+async fn git<A: AsRef<OsStr>>(dir: &Path, args: &[A], run: Run<'_>) -> Result<Output, String> {
+    let cmd = openremote_machine::git::command("git", dir, args);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.env("GCM_INTERACTIVE", "never")
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS", "")
         .env("LC_ALL", "C")
@@ -251,8 +250,32 @@ async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> 
     })
 }
 
-async fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
+async fn git_text<A: AsRef<OsStr>>(dir: &Path, args: &[A]) -> Result<String, String> {
     git(dir, args, Run::default()).await.map(|o| o.stdout)
+}
+
+/// `git add -A` at `top`, into `index` or the worktree's own, but a repository
+/// inside this one is only recorded, never looked into.
+async fn add_all(top: &Path, index: Option<&Path>) -> Result<(), String> {
+    /// Every file of a large repository, on a line each.
+    const MAX_LISTED: usize = 512 * 1024 * 1024;
+    let run = || Run {
+        envs: index
+            .map(|index| ("GIT_INDEX_FILE", index.as_os_str().to_owned()))
+            .into_iter()
+            .collect(),
+        timeout: Some(WRITE_TIMEOUT),
+        max_out: Some(MAX_LISTED),
+        ..Run::default()
+    };
+    let listed = git(top, Links::LIST, run()).await?;
+    if listed.truncated {
+        return Err("the repository has too many files".into());
+    }
+    for call in Links::read(top, &listed.stdout)?.add(&["-A"]) {
+        git(top, &call, run()).await?;
+    }
+    Ok(())
 }
 
 /// One mutating git operation per repository at a time: a commit and a push
@@ -824,16 +847,7 @@ pub async fn working_diff(data_dir: &Path, top: &Path) -> Result<(String, bool),
     }
     let env = || vec![("GIT_INDEX_FILE", tmp.clone().into_os_string())];
     let result = async {
-        git(
-            top,
-            &["add", "-A", "--", "."],
-            Run {
-                envs: env(),
-                timeout: Some(WRITE_TIMEOUT),
-                ..Run::default()
-            },
-        )
-        .await?;
+        add_all(top, Some(&tmp)).await?;
         let out = git(
             top,
             &[
@@ -944,11 +958,7 @@ async fn post_commit(
     if busy_under(&app, &top, None).is_some() {
         return json_error(StatusCode::CONFLICT, BUSY_HERE);
     }
-    let write = Run {
-        timeout: Some(WRITE_TIMEOUT),
-        ..Run::default()
-    };
-    if let Err(e) = git(&top, &["add", "-A", "--", "."], write).await {
+    if let Err(e) = add_all(&top, None).await {
         return json_error(StatusCode::BAD_GATEWAY, &e);
     }
     let staged = git_text(&top, &["diff", "--cached", "--name-only", "-z"]).await;
@@ -1216,7 +1226,8 @@ fn path_key(raw: &str) -> String {
 
 /// Whether git still lists `path` as one of the repository's worktrees.
 async fn registered(repo: &Path, path: &Path) -> Result<bool, String> {
-    let list = git_text(repo, &["worktree", "list", "--porcelain"]).await?;
+    let list = in_main(repo, &["worktree", "list", "--porcelain"]);
+    let list = git_text(repo, &list).await?;
     let want = path_key(&path.to_string_lossy());
     let canon = std::fs::canonicalize(path)
         .ok()
@@ -1389,7 +1400,7 @@ async fn post_remove_worktree(
             }
             last = git(
                 &wt.repo,
-                &["worktree", "remove", &path],
+                &in_main(&wt.repo, &["worktree", "remove", &path]),
                 Run {
                     timeout: Some(WRITE_TIMEOUT),
                     ..Run::default()
@@ -1424,12 +1435,15 @@ async fn post_remove_worktree(
     // and nowhere on this machine.
     let merged = git_text(
         &wt.repo,
-        &["merge-base", "--is-ancestor", &wt.branch, "HEAD"],
+        &in_main(
+            &wt.repo,
+            &["merge-base", "--is-ancestor", &wt.branch, "HEAD"],
+        ),
     )
     .await
     .is_ok();
     let deleted = merged
-        && git_text(&wt.repo, &["branch", "-d", &wt.branch])
+        && git_text(&wt.repo, &in_main(&wt.repo, &["branch", "-d", &wt.branch]))
             .await
             .is_ok();
     let branch_kept = (!deleted).then(|| {
