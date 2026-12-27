@@ -13,6 +13,7 @@ import { createMockReplies } from './replies.mjs'
 import { createMockOutside } from './outside.mjs'
 import { createMockSearch, searchChats } from './search.mjs'
 import { usageAccounts } from './usage.mjs'
+import { createMockMedia } from './media.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -93,7 +94,9 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage', 'media']
+
+const sampleMedia = await createMockMedia()
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -360,6 +363,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 1, input: { file_path: '/preview/rma/src/App.jsx', old_string: 'const greeting = "Hello"\nreturn greeting', new_string: 'const greeting = "Welcome back"\nreturn greeting' } })
         addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 1, output: 'Updated successfully', is_error: false })
       }
+      if (next === 'media' && chat.id === 'design-review') {
+        for (const event of sampleMedia.script()) addEvent(chat, event)
+        continue
+      }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual RMA UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
     for (const { id, asks } of saved?.chats ?? []) if (asks) askApproval(sessions.find((chat) => chat.id === id), asks)
@@ -593,6 +600,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/native-chats/search' && method === 'GET') {
         const { body: answer, status } = await mockSearch.answer(url.searchParams, { other: true })
         return reply(res, answer, status)
+      }
+      if (scenario === 'media' && method === 'GET') {
+        const answer = sampleMedia.answer(path, url.searchParams)
+        if (answer?.bytes) return res.writeHead(200, { 'Content-Type': answer.mime }).end(answer.bytes)
+        if (answer) return reply(res, answer.body ?? { error: answer.error }, answer.code)
       }
       if (scenario === 'outside') {
         if (path === '/__preview/outside' && method === 'POST') {

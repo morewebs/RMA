@@ -688,7 +688,7 @@ pub(super) async fn call_session_bot_tool(
 
             match crate::bots::mcp::dispatch_tool_async(&app.bots, &mcp_ctx, &body.name, args).await
             {
-                Ok(result) => {
+                Ok(mut result) => {
                     record_tool_audit(
                         &app,
                         "allowed",
@@ -717,6 +717,16 @@ pub(super) async fn call_session_bot_tool(
                             app.notify_data_changed("routines", Some(bot_id.clone()));
                         }
                         "artifact_create" | "artifact_edit" | "artifact_patch" => {
+                            if let Some(made) = result
+                                .pointer("/artifact/meta/id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| app.bots.artifacts.get(id).ok())
+                            {
+                                let card = media::artifact_card(&made.meta, None);
+                                // What the result is known by, so it draws
+                                // the card and no later one does.
+                                result["shown"] = json!(app.supervisor.shown().mark(chat, card));
+                            }
                             app.notify_data_changed("artifacts", Some(bot_id.clone()));
                         }
                         "ask_person" | "bot_ask_user" => {

@@ -16,6 +16,7 @@ import { decisionText } from './decision-text.js'
 import { chatQuestion, questionOutcome } from './chat-question.js'
 import { harnessLabel } from './harness-names.js'
 import { quietRail } from './quiet-rail.js'
+import { cardLine, cardsOf } from './chat-shown.js'
 import { chatTitle } from './shape.js'
 
 // One tool's input or output is capped: a chat that pasted a whole log should
@@ -157,8 +158,13 @@ export function chatMarkdown(chat, { harness = null, harnesses = null, conversat
       if (!body) continue
       out.push(`**${speaker}**`, '', body, '')
       wrote = true
-    } else if (item.kind === 'tool' && !conversationOnly) {
-      wrote = toolItem(item, out) || wrote
+    } else if (item.kind === 'tool') {
+      if (!conversationOnly) wrote = toolItem(item, out) || wrote
+      const cards = cardsOf(item)
+      if (cards.length) {
+        out.push(...cards.map(cardLine), '')
+        wrote = true
+      }
     } else if (item.kind === 'decision') {
       wrote = decisionItem(item, out) || wrote
     }

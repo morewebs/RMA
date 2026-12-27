@@ -906,6 +906,7 @@ async fn stop_drains_a_slow_backlog_before_settling() {
                         text: format!("tail {i}"),
                         origin: None,
                         images: Vec::new(),
+                        media: Vec::new(),
                     },
                 }],
             ) {
@@ -1401,6 +1402,7 @@ async fn recap_counts_the_local_publish_path_not_replicated_events() {
             text: "private fixture prompt".into(),
             origin: None,
             images: vec![],
+            media: Vec::new(),
         },
     };
     let tool = |turn| EventPayload::ToolStarted {
@@ -1418,6 +1420,7 @@ async fn recap_counts_the_local_publish_path_not_replicated_events() {
         output: serde_json::json!("sensitive output"),
         is_error: false,
         images: vec![],
+        shown: Vec::new(),
     };
     let finish = |turn| EventPayload::TurnCompleted {
         turn,

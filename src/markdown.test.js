@@ -268,3 +268,76 @@ test('each block takes the direction of its own words, and code stays left to ri
   assert.match(renderMarkdown('https://example.com را ببین'), /dir="ltr">https:\/\/example\.com<\/a>/)
   assert.equal(renderMarkdown('سلام', { live: true }), renderMarkdown('سلام'), 'the same while it is written')
 })
+
+const picture = (source) => ({ blob: 'b', mime: 'image/png', name: source, size: 1, source })
+
+test('a picture is a place its tile is drawn in, only where the page can fill it', () => {
+  const text = '![The board](out/board.png)'
+  assert.equal(renderMarkdown(text, { pictures: true, media: [picture('out/board.png')] }), '<p dir="auto"><span class="md-media" data-media="0"></span></p>')
+  assert.match(renderMarkdown(text, { pictures: true, media: [] }), /<span class="md-ref" title="out\/board\.png">The board<\/span>/, 'a file the daemon did not keep is its own words')
+  assert.doesNotMatch(renderMarkdown(text), /md-media/)
+  const web = renderMarkdown('![A chart](https://example.com/c.png)', { pictures: true })
+  assert.equal(web, '<p dir="auto"><span class="md-media" data-picture="https://example.com/c.png" data-alt="A chart"></span></p>')
+})
+
+test('a picture address cannot leave its attribute or carry another scheme', () => {
+  const rich = { pictures: true, files: true, sources: [] }
+  for (const address of ['javascript:alert(1)', 'data:image/svg+xml,x', 'vbscript:x']) {
+    const html = renderMarkdown(`![x](${address}) [y](${address})`, rich)
+    assert.doesNotMatch(html, /<a |<button|data-picture|data-media/, address)
+  }
+  const html = renderMarkdown('![a"b*c*](https://example.com/*x*_"onload=1.png)', rich)
+  assert.doesNotMatch(html, /<em>|<a |" ?onload/)
+  assert.doesNotMatch(html, /[\u0000-\u0003]/)
+})
+
+test('pictures on lines of their own leave no empty line between them', () => {
+  const html = renderMarkdown('![a](a.png)\n![b](b.png)\nWords\nmore', { pictures: true, media: [picture('a.png'), picture('b.png')] })
+  assert.equal(html, '<p dir="auto"><span class="md-media" data-media="0"></span>\n<span class="md-media" data-media="1"></span>\nWords<br />more</p>')
+})
+
+test('pictures arriving together take the grid they settle in', () => {
+  const html = renderMarkdown('![a](a.png)\n![b](b.png)', { live: true, pictures: true })
+  assert.match(html, /^<p class="cm-tiles" data-count="2">(<span class="md-media is-coming">.*?<\/span><\/span>){2}<\/p>$/)
+  assert.doesNotMatch(renderMarkdown('![a](a.png)\nwords', { live: true, pictures: true }), /cm-tiles/)
+})
+
+test('a picture in a link\'s words is words: a button has no place in a link', () => {
+  const html = renderMarkdown('[see ![the plan](https://a.com/p.png) here](https://b.com/)', { pictures: true })
+  assert.doesNotMatch(html, /data-picture/)
+  assert.match(html, /<a class="md-link" href="https:\/\/b\.com\/"[^>]*>see the plan here<\/a>/)
+})
+
+test('a long paragraph is joined in one pass', () => {
+  const text = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join('\n')
+  const started = performance.now()
+  assert.equal(renderMarkdown(text, { live: true, pictures: true }).match(/<br \/>/g).length, 4999)
+  assert.ok(performance.now() - started < 2000)
+})
+
+test('while a reply arrives a picture keeps room and a sound keeps only its words', () => {
+  assert.match(renderMarkdown('![a](a.png)', { live: true, pictures: true }), /md-media is-coming/)
+  assert.doesNotMatch(renderMarkdown('![a](a.mp3)', { live: true, pictures: true }), /is-coming/)
+})
+
+test('a file reference opens a preview only where there is a folder to read', () => {
+  assert.match(renderMarkdown('[the app](src/app.js:42)', { files: true }), /<span role="button" tabindex="0" class="md-ref" data-file="src\/app\.js:42"/)
+  assert.doesNotMatch(renderMarkdown('[the app](src/app.js:42)'), /role="button"/)
+})
+
+test('sources are numbered in reading order, a repeated page once', () => {
+  const sources = []
+  const html = renderMarkdown('See [one](https://a.com/x), [two](https://b.com/y), [again](https://www.a.com/x#part) and http://localhost:3000.', { sources })
+  assert.deepEqual(sources.map(({ number, site }) => [number, site]), [[1, 'a.com'], [2, 'b.com']])
+  assert.deepEqual([...html.matchAll(/data-cite="(\d+)"/g)].map((m) => m[1]), ['1', '2', '1'])
+  assert.match(html, /data-cite="1"><span class="md-cited">one<\/span><span class="md-cite" dir="ltr">1<\/span><\/a>/)
+  assert.doesNotMatch(html, /[\u0000-\u0003]/)
+})
+
+test('a link in code is not a source, nor is any while the reply arrives', () => {
+  const sources = []
+  renderMarkdown('`https://a.com/x`\n\n```\nhttps://b.com\n```', { sources })
+  assert.deepEqual(sources, [])
+  assert.doesNotMatch(renderMarkdown('[one](https://a.com/x)', { live: true, sources }), /data-cite/)
+  assert.deepEqual(sources, [])
+})

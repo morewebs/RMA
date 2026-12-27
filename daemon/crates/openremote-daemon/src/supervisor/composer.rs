@@ -257,6 +257,7 @@ impl Supervisor {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
             names.push("mcp__openremote__read_chat".into());
+            names.push("mcp__openremote__show".into());
             names.push(format!("mcp__openremote__{}", crate::mcp_chat::SCHEMA_TOOL));
             names.push(format!(
                 "mcp__openremote__{}",
@@ -1056,6 +1057,7 @@ mod tests {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
             names.push("mcp__openremote__read_chat".into());
+            names.push("mcp__openremote__show".into());
             names.push(format!("mcp__openremote__{}", crate::mcp_chat::SCHEMA_TOOL));
             names.push(format!(
                 "mcp__openremote__{}",

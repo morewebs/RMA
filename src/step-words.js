@@ -10,8 +10,9 @@ import { browserTool, isBrowserTool } from './browser-tools.js'
 import { commandSummary, isCommandRun } from './command-card.js'
 import { isFileChangeTool } from './file-change-card.js'
 import { isTeamTool } from './team.js'
+import { isArtifactTool, isShowTool } from './chat-shown.js'
 
-const READ = new Set(['read', 'read_file', 'readfile', 'view', 'view_file', 'open_file', 'cat'])
+const READ = new Set(['read', 'read_file', 'readfile', 'view', 'view_file', 'open_file', 'view_image', 'cat'])
 const SEARCH = new Set(['grep', 'search', 'search_files', 'codebase_search', 'rg', 'ripgrep', 'search_code', 'grep_search'])
 const LIST = new Set(['glob', 'find', 'find_files', 'ls', 'list', 'list_dir', 'list_files', 'list_directory', 'file_search'])
 const FETCH = new Set(['webfetch', 'web_fetch', 'fetch', 'read_url', 'fetch_url', 'read_url_content'])
@@ -48,6 +49,9 @@ export function stepKind(tool) {
   const bare = name.toLowerCase()
   if (isBrowserTool(name)) return { kind: 'browser', target: browserTool(name, input).label }
   if (isTeamTool(name)) return { kind: 'team' }
+  if (isShowTool(name)) return { kind: 'show', target: pathOf(input) ? baseName(pathOf(input)) : null }
+  if (isArtifactTool(name)) return { kind: 'artifact', made: isArtifactTool(name) === 'create' }
+  if (bare === 'image_generation') return { kind: 'image' }
   if (name.startsWith('mcp__')) {
     const [, server, ...rest] = name.split('__')
     return { kind: 'mcp', server: server || 'a server', target: rest.join('__') || null }
@@ -150,6 +154,9 @@ export function stepLine(tool, live = false) {
     case 'agent': return live ? 'Running an agent' : 'Ran an agent'
     case 'skill': return t ? `${live ? 'Loading' : 'Loaded'} the ${t} skill` : live ? 'Loading a skill' : 'Loaded a skill'
     case 'browser': return t
+    case 'show': return t ? `${live ? 'Showing' : 'Showed'} ${t}` : live ? 'Showing you something' : 'Showed you something'
+    case 'artifact': return step.made ? `${live ? 'Making' : 'Made'} an artifact` : `${live ? 'Changing' : 'Changed'} an artifact`
+    case 'image': return live ? 'Making a picture' : 'Made a picture'
     case 'team': return live ? 'Working with agents' : 'Worked with agents'
     case 'mcp': return `${live ? 'Using' : 'Used'} ${step.server}${step.target ? `: ${step.target.replace(/_/g, ' ')}` : ''}`
     default: return `${live ? 'Using' : 'Used'} ${t}`
@@ -160,7 +167,7 @@ export function stepLine(tool, live = false) {
 const HELD = {
   command: 'A command', read: 'A file', edit: 'A file change', write: 'A file change', search: 'A code search',
   list: 'A file listing', fetch: 'A page', web: 'A web search', plan: 'The plan', agent: 'An agent', skill: 'A skill',
-  team: 'Agents',
+  team: 'Agents', show: 'Something to show', image: 'A picture', artifact: 'An artifact',
 }
 
 /// One step's line while it has not run: it waits for a decision, or the
@@ -231,6 +238,9 @@ export function groupSentence(tools, atWork = false) {
       case 'skill': return count === 1 ? 'loaded a skill' : `loaded ${count} skills`
       case 'browser': return `used the browser${times(count)}`
       case 'team': return 'worked with agents'
+      case 'show': return 'showed you something'
+      case 'artifact': return count === 1 ? 'worked on an artifact' : `worked on artifacts ${count} times`
+      case 'image': return count === 1 ? 'made a picture' : `made ${count} pictures`
       case 'mcp': return `used ${step.server}${times(count)}`
       default: return `used ${step.target}${times(count)}`
     }

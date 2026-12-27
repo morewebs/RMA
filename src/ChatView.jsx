@@ -105,6 +105,8 @@ import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import { ChatImages, HeldPictures, chatImageDataUrl } from './chat-images.jsx'
+import { ShownCards, WorkTiles } from './chat-media.jsx'
+import RichReply from './RichReply.jsx'
 import { consoleError, errorCopy } from './error-copy.js'
 import { isTeamTool, teamTool, workersOf } from './team.js'
 import { requestBeside } from './team-placement.js'
@@ -221,12 +223,12 @@ function DevServerChips({ text, chatId }) {
   )
 }
 
-function MarkdownBody({ text, live = false, className, tail = '', messageId, copy = true }) {
+function MarkdownBody({ text, live = false, className, tail = '', messageId, copy = true, pictures = false }) {
   const cache = useRef({ text: null, live: false, html: '', at: 0 })
   let html = cache.current.html
   if ((cache.current.text !== text || cache.current.live !== live) &&
       (!live || shouldRenderLive(cache.current.at))) {
-    html = renderMarkdown(text, { live, copy })
+    html = renderMarkdown(text, { live, copy, pictures: live && pictures })
     cache.current = { text, live, html, at: Date.now() }
   }
   return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined} onClick={copy ? copyCode : undefined}
@@ -359,6 +361,7 @@ function WorkCluster({ items, active, atWork, chat }) {
           {items.map((item) => <WorkStepRow key={item.id} item={item} live={active || atWork} chat={chat} />)}
         </ol>}
       </MotionFold>
+      <WorkTiles items={items} chat={chat} />
     </div>
   )
 }
@@ -730,6 +733,8 @@ export default function ChatView({
   const [managingHarnesses, setManagingHarnesses] = useState(null)
   const [revertModal, setRevertModal] = useState(null)
   const [canvasOpen, setCanvasOpen] = useState(false)
+  // The artifact whose card opened the canvas; none opens it on the latest.
+  const [canvasArtifact, setCanvasArtifact] = useState(null)
   // The workers island is simply there, beside the conversation, while the
   // view has room for both. The header's button stands in for it only when it
   // was closed or there is no room; without room it opens over the chat.
@@ -743,6 +748,7 @@ export default function ChatView({
   const changesDock = !phone && !noChangesRoom && !canvasOpen
   useEffect(() => {
     if (canvasOpen) setChangesOpen(false)
+    else setCanvasArtifact(null)
   }, [canvasOpen])
   const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && changesOpen)
   const teamShown = teamDocks ? teamWanted : teamOver
@@ -1999,10 +2005,21 @@ export default function ChatView({
     </ComponentBoundary>
   )
 
+  // A paired phone gets a chat's words only, so there is nothing to fill in.
+  const replyBody = (item) => (paired
+    ? <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
+    : <RichReply item={item} chat={chat} className="cv-agent pv" />)
+
+  const openArtifact = (card) => {
+    setCanvasArtifact(card)
+    setCanvasOpen(true)
+  }
+
   const drawRailItem = (item) => {
     if (item.kind === 'work') {
       return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} atWork={atWork.has(item.id)} chat={chat} />
     }
+    if (item.kind === 'shown') return <ShownCards key={item.id} cards={item.cards} chat={chat} onArtifact={paired ? null : openArtifact} />
     if (item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
       // A turn can report usage for more than one thought block.
       // Show its reported total only on the current live row.
@@ -2023,6 +2040,7 @@ export default function ChatView({
             live
             className="cv-agent pv"
             tail='<span class="cv-caret" aria-hidden="true"></span>'
+            pictures={!paired}
           />
         </Reply>
       )
@@ -2118,14 +2136,14 @@ export default function ChatView({
       if (BESIDE && !elsewhere && devServersIn(item.text).length) {
         return (
           <Reply key={item.id} text={item.text}>
-            <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
+            {replyBody(item)}
             <DevServerChips text={item.text} chatId={chat.id} />
           </Reply>
         )
       }
       return (
         <Reply key={item.id} text={item.text}>
-          <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
+          {replyBody(item)}
         </Reply>
       )
     }
@@ -2787,10 +2805,15 @@ export default function ChatView({
         {!paired && <ChangesModal chat={chat} open={changesOpen} onOpen={setChangesOpen} dock={changesDock} />}
         {!paired && canvasOpen && (
           <ArtifactPanel
+            key={canvasArtifact ? `${canvasArtifact.id}@${canvasArtifact.version}` : 'latest'}
+            initialArtifactId={canvasArtifact?.id ?? null}
             open={canvasOpen}
             sessionId={chat.id}
             botId={activeBotId}
-            onClose={() => setCanvasOpen(false)}
+            onClose={() => {
+              setCanvasOpen(false)
+              setCanvasArtifact(null)
+            }}
             onSendToBot={(note) => {
               setText((draft) => (draft.trim() ? `${draft}\n\n${note}` : note))
               requestAnimationFrame(() => inputRef.current?.focus())

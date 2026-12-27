@@ -8,6 +8,7 @@ import { isFileChangeTool } from './file-change-card.js'
 import { repairMojibake } from './text-repair.js'
 import { canonical } from './status-words.js'
 import { chatQuestion } from './chat-question.js'
+import { cardPlacer, cardsOf, isArtifactTool, isShowTool } from './chat-shown.js'
 
 /// Codex names its shell tool after the protocol item it comes from. A person
 /// reads that step as the command it ran, never as the protocol's word.
@@ -121,19 +122,31 @@ function withApprovals(items) {
 /// stays in the thread; only its work folds. A run of tool calls, with the
 /// thinking between them, becomes one work group that reads as a sentence
 /// ("Read chatview.css, ran 2 commands") and opens to one row per step.
-/// Thinking with no tool beside it keeps its own row.
+/// Thinking with no tool beside it keeps its own row. What a step put in
+/// front of the user stands outside the group, right after it.
 export function workRail(items) {
   const out = []
   let run = []
+  const place = cardPlacer()
   const flush = () => {
     if (run.some((item) => item.kind === 'tool')) out.push({ kind: 'work', id: `work-${run[0].id}`, items: run })
     else out.push(...run)
     run = []
   }
   for (const item of withApprovals(withoutQuestionCalls(items))) {
-    if (item.kind === 'tool' || item.kind === 'reasoning' || item.kind === 'reasoning-stream') run.push(item)
-    else {
+    if (item.kind === 'tool' || item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
+      const cards = place(item)
+      // The card says all there is to say of a `show` that worked, or of an
+      // artifact made here.
+      if (!cards.length || !(isShowTool(item.name) || isArtifactTool(item.name))) run.push(item)
+      if (!cards.length) continue
       flush()
+      // Things shown one after another stand together.
+      if (out.at(-1)?.kind === 'shown') out.at(-1).cards.push(...cards)
+      else out.push({ kind: 'shown', id: `shown-${item.id}`, cards })
+    } else {
+      flush()
+      if (item.kind === 'message' && item.role === 'user') place(null)
       out.push(item)
     }
   }
@@ -169,7 +182,7 @@ export function quietRail(items, { status, lastIdlePromptId } = {}) {
     segment = []
   }
   for (const [index, item] of items.entries()) {
-    const background = item.kind === 'tool' || item.kind === 'reasoning'
+    const background = (item.kind === 'tool' && !cardsOf(item).length) || item.kind === 'reasoning'
       || (item.kind === 'message' && item.role === 'agent' && !item.images?.length)
     if (background) {
       if (!segment.length) canFold = index < lastPrompt || settled
