@@ -23,7 +23,7 @@ impl Pending {
     const KEPT: usize = 32;
 
     /// Hold `shown` for the result whose words will hold `mark`.
-    pub fn hold(&self, chat: SessionId, mark: String, shown: Shown) {
+    fn hold(&self, chat: SessionId, mark: String, shown: Shown) {
         let mut all = lock_recovering(&self.waiting);
         let waiting = all.entry(chat).or_default();
         if waiting.len() >= Self::KEPT {
@@ -32,7 +32,7 @@ impl Pending {
         waiting.push((mark, shown));
     }
 
-    /// Hold `shown` under a new mark, for a tool whose answer has none.
+    /// Hold `shown` under a new mark, to be put in the tool's answer.
     pub fn mark(&self, chat: SessionId, shown: Shown) -> String {
         let mark = format!("shown:{}", uuid::Uuid::new_v4().simple());
         self.hold(chat, mark.clone(), shown);
@@ -53,6 +53,12 @@ impl Pending {
             all.remove(chat);
         }
         taken.into_iter().collect()
+    }
+
+    /// A chat that is gone shows nothing more.
+    pub fn forget(&self, chat: &SessionId) {
+        lock_recovering(&self.waiting).remove(chat);
+        lock_recovering(&self.pictures).remove(chat);
     }
 
     pub fn note_picture(&self, chat: SessionId, picture: &ImageRef) {
@@ -88,12 +94,13 @@ mod tests {
     }
 
     #[test]
-    fn two_changes_to_one_artifact_are_matched_in_order() {
+    fn answers_that_arrive_out_of_order_keep_their_own_cards() {
         let pending = Pending::default();
         let chat = SessionId::new();
-        pending.hold(chat, "art-1".into(), link("https://one"));
-        pending.hold(chat, "art-1".into(), link("https://two"));
-        assert_eq!(pending.take(&chat, "id art-1"), [link("https://one")]);
-        assert_eq!(pending.take(&chat, "id art-1"), [link("https://two")]);
+        let one = pending.mark(chat, link("https://one"));
+        let two = pending.mark(chat, link("https://two"));
+        assert_eq!(pending.take(&chat, &two), [link("https://two")]);
+        pending.forget(&chat);
+        assert!(pending.take(&chat, &one).is_empty());
     }
 }

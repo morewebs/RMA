@@ -296,6 +296,25 @@ test('pictures on lines of their own leave no empty line between them', () => {
   assert.equal(html, '<p dir="auto"><span class="md-media" data-media="0"></span>\n<span class="md-media" data-media="1"></span>\nWords<br />more</p>')
 })
 
+test('pictures arriving together take the grid they settle in', () => {
+  const html = renderMarkdown('![a](a.png)\n![b](b.png)', { live: true, pictures: true })
+  assert.match(html, /^<p class="cm-tiles" data-count="2">(<span class="md-media is-coming">.*?<\/span><\/span>){2}<\/p>$/)
+  assert.doesNotMatch(renderMarkdown('![a](a.png)\nwords', { live: true, pictures: true }), /cm-tiles/)
+})
+
+test('a picture in a link\'s words is words: a button has no place in a link', () => {
+  const html = renderMarkdown('[see ![the plan](https://a.com/p.png) here](https://b.com/)', { pictures: true })
+  assert.doesNotMatch(html, /data-picture/)
+  assert.match(html, /<a class="md-link" href="https:\/\/b\.com\/"[^>]*>see the plan here<\/a>/)
+})
+
+test('a long paragraph is joined in one pass', () => {
+  const text = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join('\n')
+  const started = performance.now()
+  assert.equal(renderMarkdown(text, { live: true, pictures: true }).match(/<br \/>/g).length, 4999)
+  assert.ok(performance.now() - started < 2000)
+})
+
 test('while a reply arrives a picture keeps room and a sound keeps only its words', () => {
   assert.match(renderMarkdown('![a](a.png)', { live: true, pictures: true }), /md-media is-coming/)
   assert.doesNotMatch(renderMarkdown('![a](a.mp3)', { live: true, pictures: true }), /is-coming/)

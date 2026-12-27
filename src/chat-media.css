@@ -4,7 +4,7 @@
 .cm-shown { display: grid; }
 .cm-shown > :has(> .cm-tiles) + *, .cm-shown > * + :has(> .cm-tiles) { margin-top: 8px; }
 .md-media { display: block; margin: 8px 0; }
-.md-media[hidden], .cv-agent p:has(> .md-media[hidden]:only-child) { display: none; }
+.md-media[hidden] { display: none; }
 .cm-quiet { min-width: 0; overflow: hidden; color: var(--text-3); font: var(--type-ui) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
 .cm-caption { margin: 4px 0 0; color: var(--text-2); font: var(--type-ui) var(--font-sans); overflow-wrap: anywhere; }
 
@@ -37,11 +37,14 @@
 
 .cm-artifact-scale { display: block; width: 200%; height: 200%; overflow: hidden; transform: scale(0.5); transform-origin: 0 0; place-self: start; text-align: start; }
 .cm-artifact-scale :is(.bs-doc-outline, .bs-slide-nav, .bs-slide-notes, .bs-section-head) { display: none; }
+.cm-artifact-scale :is(.bs-card, .bs-slide-stage, .bs-svg-stage) { border: 0; background: none; box-shadow: none; }
 .cm-artifact-page { display: block; width: 100%; height: 100%; min-height: 60dvh; border: 0; background: #fff; }
 .cm-artifact-scale .cm-artifact-page { min-height: 0; }
 
 /* The room a local picture takes while the reply is still arriving. */
 .md-media.is-coming { max-width: 560px; aspect-ratio: 16 / 10; }
+.cm-tiles > .md-media.is-coming { margin: 0; aspect-ratio: 1; overflow: hidden; }
+.cm-tiles[data-count='2'] > .md-media.is-coming { aspect-ratio: 4 / 3; }
 .md-picture-words { color: var(--text-3); }
 
 /* ── a tile opened large ── */
@@ -53,8 +56,8 @@
 .cm-viewer-foot { display: flex; align-items: center; gap: 4px; font: var(--type-ui) var(--font-sans); font-variant-numeric: tabular-nums; }
 .cm-viewer-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-viewer-foot button { display: grid; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; place-items: center; cursor: pointer; }
-.cm-viewer-foot button:hover:not(:disabled) { background: rgb(255 255 255 / 14%); }
-.cm-viewer-foot button:disabled { opacity: 0.35; cursor: default; }
+.cm-viewer-foot button:hover:not([aria-disabled='true']) { background: rgb(255 255 255 / 14%); }
+.cm-viewer-foot button[aria-disabled='true'] { opacity: 0.35; cursor: default; }
 .cm-viewer-foot button:focus-visible { outline: 2px solid var(--focus-ring); }
 
 /* ── the preview a file opens ── */
@@ -104,6 +107,9 @@
   .cm-line-item, .cm-sources-head, .cm-sources-list li { min-height: var(--control-touch); }
   .cm-viewer-foot button { width: 44px; height: 44px; }
   .cv-agent button.md-ref { padding-block: 4px; }
+  /* Room for a finger, without moving the words around it. */
+  .cv-agent .md-link .md-cite { position: relative; }
+  .md-cite::after { content: ''; position: absolute; inset: -14px -6px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

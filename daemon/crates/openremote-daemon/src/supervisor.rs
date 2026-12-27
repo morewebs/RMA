@@ -493,6 +493,9 @@ pub struct ToolMoment {
     pub mode: Option<String>,
 }
 
+/// How long a reply waits for the files it names to be read and kept.
+const REPLY_MEDIA_WAIT: Duration = Duration::from_secs(20);
+
 /// What a Grok agent reads in place of a question nobody can answer there.
 /// Why a chat failed that was at work when RMA closed.
 const CLOSED_AT_WORK: &str = "RMA was closed while this chat was working. Send a message to go on.";
@@ -3727,11 +3730,14 @@ impl Supervisor {
         };
         let roots = self.places_of(&session);
         let (blobs, text, id) = (self.blobs(), text.to_string(), *id);
-        tokio::task::spawn_blocking(move || {
+        let read = tokio::task::spawn_blocking(move || {
             crate::media::of_reply(&blobs, id, &text, session.workspace.as_deref(), &roots)
-        })
-        .await
-        .unwrap_or_default()
+        });
+        // The reply waits for its files, but not for a disk that never answers.
+        match tokio::time::timeout(REPLY_MEDIA_WAIT, read).await {
+            Ok(Ok(media)) => media,
+            _ => Vec::new(),
+        }
     }
 
     /// A prompt's turn and message events, written under the session's

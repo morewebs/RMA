@@ -231,7 +231,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (221)
+    // Machine tier (220)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -244,8 +244,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // What a composer's / and @ menus offer for a chat on this machine.
     ("GET", "/commands", Tier::Machine),
     ("GET", "/files", Tier::Machine),
-    // What a reply points at: a file of the chat's folder, a page on the web.
-    ("GET", "/sessions/{id}/file", Tier::Machine),
+    // What a reply points at on the web.
     ("GET", "/link-preview", Tier::Machine),
     ("GET", "/link-picture", Tier::Machine),
     ("GET", "/acp/harnesses", Tier::Machine),
@@ -509,7 +508,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (37)
+    // Chat tier (43)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -544,6 +543,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/fork", Tier::Chat),
     // A chat's own git, where the chat runs.
     ("GET", "/sessions/{id}/git", Tier::Chat),
+    // A file of the chat's folder, for the preview its link opens.
+    ("GET", "/sessions/{id}/file", Tier::Chat),
     ("GET", "/sessions/{id}/git/diff", Tier::Chat),
     ("POST", "/sessions/{id}/git/commit", Tier::Chat),
     ("POST", "/sessions/{id}/git/push", Tier::Chat),

@@ -160,6 +160,20 @@ fn is_cloud_metadata_host(host_lower: &str) -> bool {
     )
 }
 
+/// The IPv4 address an IPv6 one stands for: mapped, compatible, or reached
+/// through a translator (NAT64) or a tunnel (6to4) on the network.
+fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let from = |high: u16, low: u16| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low));
+    let parts = v6.segments();
+    match parts {
+        [0, 0, 0, 0, 0, 0 | 0xffff, high, low]
+        | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
+        | [0x64, 0xff9b, 1, _, _, _, high, low]
+        | [0x2002, high, low, _, _, _, _, _] => Some(from(high, low)),
+        _ => None,
+    }
+}
+
 fn is_cloud_metadata_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -167,10 +181,7 @@ fn is_cloud_metadata_ip(ip: IpAddr) -> bool {
         }
         IpAddr::V6(v6) => {
             let ec2: Ipv6Addr = "fd00:ec2::254".parse().unwrap_or(Ipv6Addr::UNSPECIFIED);
-            v6 == ec2
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_cloud_metadata_ip(IpAddr::V4(v4)))
+            v6 == ec2 || embedded_v4(v6).is_some_and(|v4| is_cloud_metadata_ip(IpAddr::V4(v4)))
         }
     }
 }
@@ -192,9 +203,7 @@ fn is_private_or_loopback_ip(ip: IpAddr) -> bool {
                 || v6.is_multicast()
                 || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
                 || (v6.segments()[0] & 0xffc0) == 0xfe80 // Link-local fe80::/10
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_private_or_loopback_ip(IpAddr::V4(v4)))
+                || embedded_v4(v6).is_some_and(|v4| is_private_or_loopback_ip(IpAddr::V4(v4)))
         }
     }
 }

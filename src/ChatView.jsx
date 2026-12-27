@@ -748,6 +748,7 @@ export default function ChatView({
   const changesDock = !phone && !noChangesRoom && !canvasOpen
   useEffect(() => {
     if (canvasOpen) setChangesOpen(false)
+    else setCanvasArtifact(null)
   }, [canvasOpen])
   const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && changesOpen)
   const teamShown = teamDocks ? teamWanted : teamOver

@@ -77,16 +77,22 @@ export function addressesOf(tool) {
  * How the record knows an address, from the steps before the reply that
  * names it: 'opened', 'found', or null when nothing in the chat shows it.
  */
-export function trailOf(timeline, replyId, url) {
-  const address = sameAddress(url)
-  let trail = null
+export const trailOf = (timeline, replyId, url) => trailsOf(timeline, replyId, [url])[0]
+
+/** The same for several addresses, in one pass over the chat. */
+export function trailsOf(timeline, replyId, urls) {
+  const addresses = urls.map(sameAddress)
+  const trails = urls.map(() => null)
   for (const item of timeline ?? []) {
     if (item.id === replyId) break
     const said = addressesOf(item)
-    if (said?.opened.has(address)) return 'opened'
-    if (said?.found.has(address)) trail = 'found'
+    if (!said) continue
+    addresses.forEach((address, i) => {
+      if (said.opened.has(address)) trails[i] = 'opened'
+      else if (said.found.has(address)) trails[i] ??= 'found'
+    })
   }
-  return trail
+  return trails
 }
 
 export const TRAIL_WORDS = { opened: 'Opened in this chat', found: 'Found in this chat' }

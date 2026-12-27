@@ -25,6 +25,7 @@ const MAX_THUMB: usize = 1024 * 1024;
 const MAX_PICTURE: usize = 15 * 1024 * 1024;
 const MAX_HOPS: usize = 5;
 const MAX_CACHED: usize = 128;
+const MAX_CACHED_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Preview {
@@ -153,10 +154,15 @@ impl Previews {
             }
         }
         let mut kept = lock_recovering(&self.0);
-        if kept.len() >= MAX_CACHED {
+        kept.retain(|(key, _)| key != url);
+        kept.push_back((url.to_string(), preview.clone()));
+        let weight = |kept: &VecDeque<(String, Preview)>| -> usize {
+            let pictures = kept.iter().filter_map(|(_, known)| known.picture.as_ref());
+            pictures.map(String::len).sum()
+        };
+        while kept.len() > MAX_CACHED || (kept.len() > 1 && weight(&kept) > MAX_CACHED_BYTES) {
             kept.pop_front();
         }
-        kept.push_back((url.to_string(), preview.clone()));
         Ok(preview)
     }
 }
@@ -187,6 +193,7 @@ impl Said {
     fn read(page: &str) -> Self {
         let mut said = Said::default();
         let mut plain_title = None;
+        let mut titled = false;
         let mut plain_description = None;
         // Lowercased byte for byte, so places in one are places in the other.
         let lower = page.to_ascii_lowercase();
@@ -201,7 +208,10 @@ impl Said {
                 at = tag.find(&close).map_or(lower.len(), |end| open + end + 2);
             } else if tag.starts_with("<body") {
                 break;
-            } else if tag.starts_with("<title") && plain_title.is_none() {
+            } else if tag.starts_with("<title") && !titled {
+                // Only the first is read: a page of unclosed ones would be
+                // searched to its end for each.
+                titled = true;
                 let words = tag.find('>').and_then(|start| {
                     let end = tag[start..].find("</title")?;
                     Some(&page[open + start + 1..open + start + end])
@@ -291,7 +301,8 @@ fn attributes(raw: &str) -> (Vec<(String, String)>, usize) {
             i += 1;
         }
         found.push((name, raw[start..i].to_string()));
-        if quote.is_some() {
+        // A page can end before the quote does.
+        if quote.is_some() && i < bytes.len() {
             i += 1;
         }
     }
@@ -299,7 +310,12 @@ fn attributes(raw: &str) -> (Vec<(String, String)>, usize) {
 
 /// Words fit for a card: entities read, runs of space made one, held short.
 fn clean(raw: &str, most: usize) -> Option<String> {
-    let text = entities(raw);
+    // No entity is longer than ten letters: past this, nothing is kept.
+    let held = raw
+        .char_indices()
+        .nth(most * 12)
+        .map_or(raw, |(end, _)| &raw[..end]);
+    let text = entities(held);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut short: String = words
         .chars()
@@ -318,7 +334,8 @@ fn entities(raw: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let read = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+        let end = rest.bytes().take(11).position(|b| b == b';');
+        let read = end.and_then(|end| {
             let name = &rest[1..end];
             let c = match name {
                 "amp" => '&',
@@ -400,6 +417,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_page_made_to_be_slow_is_read_at_once() {
+        let started = std::time::Instant::now();
+        let flood = "&".repeat(MAX_PAGE);
+        Said::read(&format!("<meta name=description content=\"{flood}\">"));
+        Said::read(&"<title>".repeat(MAX_PAGE / 7));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     #[tokio::test]
     async fn this_computers_own_network_is_out_of_reach() {
         for url in [
@@ -409,6 +435,8 @@ mod tests {
             "http://169.254.169.254/latest/meta-data",
             "http://[::1]/",
             "http://[::ffff:127.0.0.1]/",
+            "http://[64:ff9b::a9fe:a9fe]/",
+            "http://[2002:7f00:1::]/",
             "http://2130706433/",
             "http://a:b@example.com/",
             "file:///etc/passwd",

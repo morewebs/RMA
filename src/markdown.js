@@ -99,7 +99,14 @@ const ENDS_IN_PLACE = /<span class="md-media[^<]*(?:<span class="md-picture-word
 
 /// A picture's place ends its own line; a break after it would draw an empty one.
 function joinLines(lines) {
-  return lines.reduce((said, line) => said + (ENDS_IN_PLACE.test(said) ? '\n' : '<br />') + line)
+  return lines.map((line, i) => (i === 0 ? '' : ENDS_IN_PLACE.test(lines[i - 1]) ? '\n' : '<br />') + line).join('')
+}
+
+/// Pictures still arriving, one to a line, take the grid they will settle in.
+const COMING = /^\s*<span class="md-media is-coming">/
+function paragraph(lines) {
+  const grid = lines.length > 1 && lines.every((line) => COMING.test(line) && ENDS_IN_PLACE.test(line))
+  return grid ? `<p class="cm-tiles" data-count="${Math.min(lines.length, 3)}">${lines.join('')}</p>` : `<p dir="auto">${joinLines(lines)}</p>`
 }
 
 /// A web link. In a settled reply it ends in a mark where its source's number
@@ -131,7 +138,7 @@ function numberSources(html, rich) {
     const number = numberOf(index)
     const site = escapeHtml(siteOf(rich.cited[Number(index)]))
     const said = label.toLowerCase().includes(site)
-    return `data-cite="${number}">${label}<span class="md-cite">${said ? '' : `<span class="md-cite-site">${site}</span>`}${number}</span>`
+    return `data-cite="${number}">${label}<span class="md-cite" dir="ltr">${said ? '' : `<span class="md-cite-site">${site}</span>`}${number}</span>`
   })
 }
 
@@ -161,13 +168,19 @@ function inline(text, rich = {}) {
   // is not one to style or link again.
   const kept = []
   const keep = (html) => `\u0003${kept.push(html) - 1}\u0003`
+  // What each picture's place says, for one that stands in a link's words:
+  // a button has no place inside a link.
+  const placed = new Map()
+  const asWords = (label) => label.replace(/\u0003(\d+)\u0003/g, (mark, i) => placed.get(Number(i)) ?? mark)
   if (rich.pictures) {
     out = out.replace(PICTURE, (match, alt, angled, bare, at) => {
       const address = angled ?? bare
       if (address.includes('\u0000')) return match
       const words = alt.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[Number(i)])
       const drawn = pictureHtml(match, words, address, rich, out, at)
-      return drawn.startsWith('<') ? keep(drawn) : drawn
+      if (!drawn.startsWith('<')) return drawn
+      placed.set(kept.length, words || address)
+      return keep(drawn)
     })
   }
   // Inline math: $…$ - only when the content actually looks like TeX (a
@@ -210,7 +223,8 @@ function inline(text, rich = {}) {
   // hover, and nothing here opens it, so no raw `[label](path)` shows.
   out = out.replace(
     /(?<!!)\[([^\]]+)\]\((?:&lt;([^\n]*?)&gt;|([^)\s]+))(?:\s+&quot;[^&]*&quot;)?\)/g,
-    (match, label, angled, bare) => {
+    (match, words, angled, bare) => {
+      const label = asWords(words)
       const address = angled ?? bare
       const href = safeHref(address)
       if (href != null) return keep(webLink(href, label, rich))
@@ -339,7 +353,7 @@ export function renderMarkdown(text, { live = false, copy = false, pictures = fa
   // patterns are anchored to column zero, so an echoed "# Title" prints as
   // literal text with its hash. Strip it once, at the input, rather than
   // teaching every pattern to expect it.
-  const src = String(text ?? '').replace(/^\uFEFF/, '').replace(/[\u0002\u0003]/g, '')
+  const src = String(text ?? '').replace(/^\uFEFF/, '').replace(/[\u0000-\u0003]/g, '')
   const lines = src.split('\n')
   const out = []
   let fence = null
@@ -360,7 +374,7 @@ export function renderMarkdown(text, { live = false, copy = false, pictures = fa
       if (buffer.length === 1 && /^\s*([-*_])(\s*\1){2,}\s*$/.test(buffer[0].raw ?? '')) {
         out.push('<hr class="md-hr" />')
       } else {
-        out.push(`<p dir="auto">${joinLines(buffer.map((l) => l.html))}</p>`)
+        out.push(paragraph(buffer.map((l) => l.html)))
       }
       buffer = []
     }

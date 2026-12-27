@@ -92,7 +92,7 @@ export function cardLine(card) {
  */
 export function fileAddress(raw) {
   const text = String(raw ?? '')
-  const match = /^(.*[^:\\/])(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(text)
+  const match = /^(.*?[^:\\/])(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(text)
   // `C:12` is a drive and a name, not a line.
   if (!match || /^[a-z]$/i.test(match[1])) return { path: text, line: null }
   return { path: match[1], line: Number(match[2] ?? match[3]) || null }

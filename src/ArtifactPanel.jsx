@@ -129,14 +129,14 @@ export function isFormulaCell(value) {
   return typeof value === 'string' && value.trimStart().startsWith('=')
 }
 
-export function sanitizeSvgSource(raw) {
-  let svg = String(raw ?? '')
-  svg = svg.replace(/<script\b[\s\S]*?<\/script>/gi, '')
-  svg = svg.replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
-  svg = svg.replace(/<(iframe|object|embed)\b[\s\S]*?(?:<\/\1>|\/?>)/gi, '')
-  svg = svg.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-  svg = svg.replace(/(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, '')
-  return svg.trim()
+/** An agent's SVG as the address of a picture. As a picture it can run no
+ *  script, load nothing and style nothing around it, whatever it holds. */
+export function svgPicture(raw) {
+  let svg = String(raw ?? '').trim()
+  // Inside a page an SVG may leave its namespace out; as a file it may not.
+  const tag = /<svg\b[^>]*>/i.exec(svg)?.[0]
+  if (tag && !/\sxmlns\s*=/.test(tag)) svg = svg.replace(tag, () => tag.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"'))
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
 export function extractMarkdownHeadings(markdown) {
@@ -316,14 +316,14 @@ function DocumentRenderer({ content, onPickAnchor }) {
 
   return (
     <div className="bs-art-doc">
-      {headings.length > 0 && (
+      {onPickAnchor && headings.length > 0 && (
         <nav className="bs-doc-outline" aria-label="Document sections">
           {headings.map((h, i) => (
             <button
               key={`${h.text}-${i}`}
               type="button"
               className={`bs-chip bs-doc-h${h.level}`}
-              onClick={() => onPickAnchor?.(`heading:${h.text}`)}
+              onClick={() => onPickAnchor(`heading:${h.text}`)}
               title="Anchor a comment to this section"
             >
               {h.text}
@@ -349,13 +349,15 @@ function SlidesRenderer({ content, onPickAnchor }) {
       <div className="bs-slide-stage">
         <div className="bs-slide-meta">
           <span className="bs-badge bs-badge--muted">{slide.layout ?? 'content'}</span>
-          <button
-            type="button"
-            className="bs-text-btn"
-            onClick={() => onPickAnchor?.(`slide:${safeIndex + 1}`)}
-          >
-            Slide {safeIndex + 1} / {slides.length}
-          </button>
+          {onPickAnchor ? (
+            <button
+              type="button"
+              className="bs-text-btn"
+              onClick={() => onPickAnchor(`slide:${safeIndex + 1}`)}
+            >
+              Slide {safeIndex + 1} / {slides.length}
+            </button>
+          ) : <span>Slide {safeIndex + 1} / {slides.length}</span>}
         </div>
         {slide.title && <h3 className="bs-slide-title pv">{slide.title}</h3>}
         {slide.subtitle && <p className="bs-slide-sub pv">{slide.subtitle}</p>}
@@ -462,13 +464,15 @@ function DashboardRenderer({ content, onPickAnchor }) {
             <article key={w.id ?? idx} className="bs-card bs-widget-card">
               <div className="bs-card-head">
                 <strong className="pv">{w.title ?? `Widget ${idx + 1}`}</strong>
-                <button
-                  type="button"
-                  className="bs-text-btn"
-                  onClick={() => onPickAnchor?.(`widget:${w.id ?? idx + 1}`)}
-                >
-                  Comment
-                </button>
+                {onPickAnchor && (
+                  <button
+                    type="button"
+                    className="bs-text-btn"
+                    onClick={() => onPickAnchor(`widget:${w.id ?? idx + 1}`)}
+                  >
+                    Comment
+                  </button>
+                )}
               </div>
               {w.value != null && <div className="bs-metric-value">{String(w.value)}</div>}
               {inferredChart && (
@@ -592,7 +596,7 @@ function DiagramRenderer({ content }) {
   const source = String(content?.source ?? '')
   const [showSource, setShowSource] = useState(fmt !== 'svg')
   const [copied, setCopied] = useState(false)
-  const sanitizedSvg = useMemo(() => (fmt === 'svg' ? sanitizeSvgSource(source) : ''), [fmt, source])
+  const picture = useMemo(() => (fmt === 'svg' ? svgPicture(source) : ''), [fmt, source])
 
   const copySource = async () => {
     try {
@@ -626,7 +630,7 @@ function DiagramRenderer({ content }) {
       </div>
 
       {fmt === 'svg' && !showSource ? (
-        <div className="bs-svg-stage" dangerouslySetInnerHTML={{ __html: sanitizedSvg }} />
+        <div className="bs-svg-stage"><img className="pv" src={picture} alt="Diagram" onError={() => setShowSource(true)} /></div>
       ) : (
         <pre className="bs-code-box pv">{source || 'Empty diagram source.'}</pre>
       )}
@@ -844,13 +848,14 @@ export default function ArtifactPanel({
       setArtifacts(ordered)
       setListed(true)
       setSelectedId((cur) => {
-        if (cur && ordered.some((a) => a.id === cur)) return cur
+        // One that was asked for by name may belong to another bot's list.
+        if (cur && (cur === initialArtifactId || ordered.some((a) => a.id === cur))) return cur
         return ordered[0]?.id ?? ''
       })
     } catch (err) {
       setError(errorCopy(err))
     }
-  }, [api, botId, sessionId])
+  }, [api, botId, sessionId, initialArtifactId])
 
   const loadArtifact = useCallback(
     async (id) => {

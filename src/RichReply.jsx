@@ -9,7 +9,8 @@ import { CaretRight } from '@phosphor-icons/react'
 import MotionFold from './MotionFold.jsx'
 import { renderMarkdown } from './markdown.js'
 import { copyCode } from './ReplyTools.jsx'
-import { TRAIL_WORDS, pathOf, trailOf } from './chat-sources.js'
+import { TRAIL_WORDS, pathOf, trailOf, trailsOf } from './chat-sources.js'
+import { isNativeChatId } from './state/native-chats.js'
 import { FilePreview, MediaEntries, WebPicture, useChatApi } from './chat-media.jsx'
 import LinkCard, { useLinkHover } from './link-card.jsx'
 
@@ -20,7 +21,8 @@ export default function RichReply({ item, chat, className }) {
   const [file, setFile] = useState(null)
   const hover = useLinkHover(body)
   const { api } = useChatApi(chat)
-  const files = Boolean(chat.workspace)
+  // A chat begun outside RMA has no folder the daemon serves files from.
+  const files = Boolean(chat.workspace) && !isNativeChatId(chat.id)
   const { html, sources } = useMemo(() => {
     const cited = []
     return { html: renderMarkdown(text, { copy: true, pictures: true, media, files, sources: cited }), sources: cited }
@@ -77,12 +79,21 @@ function groupSlots(body) {
     else groups.push({ slots: [slot] })
     last = kept ? slot : null
   }
-  for (const { slots } of groups) for (const slot of slots.slice(1)) slot.hidden = true
+  for (const { slots } of groups) {
+    for (const slot of slots.slice(1)) {
+      slot.hidden = true
+      // A paragraph that held nothing else gives up its room too.
+      const around = slot.closest('p')
+      if (around && !around.textContent.trim() && !around.querySelector('.md-media:not([hidden])')) around.hidden = true
+    }
+  }
   return groups
 }
 
-/** Whether nothing but space stands between two places. */
+/** Whether nothing but space stands between two places. Each cell of a table
+ *  and each point of a list keeps its own. */
 function touches(before, after) {
+  if (before.closest('td, th, li') !== after.closest('td, th, li')) return false
   const between = document.createRange()
   between.setStartAfter(before)
   between.setEndBefore(after)
@@ -96,7 +107,10 @@ function Sources({ sources, item, chat }) {
   // The steps before a settled reply are settled too, so the marks change
   // only when older history is loaded.
   const rows = useMemo(
-    () => sources.map((source) => ({ ...source, trail: trailOf(chat.timeline, item.id, source.url) })),
+    () => {
+      const trails = trailsOf(chat.timeline, item.id, sources.map((source) => source.url))
+      return sources.map((source, i) => ({ ...source, trail: trails[i] }))
+    },
     [sources, item.id, first],
   )
   const opened = rows.filter((row) => row.trail === 'opened').length

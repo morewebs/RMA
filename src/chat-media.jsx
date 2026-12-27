@@ -100,13 +100,16 @@ function Line({ icon: Icon, name, detail, caption, as: Tag = 'button', children 
       <Tag {...(Tag === 'button' ? { type: 'button' } : {})} className="cm-line-item" {...rest}>
         <Icon size={16} aria-hidden="true" />
         <span className="cm-name pv" dir="auto">{name}</span>
-        <span className="cm-quiet">{detail}</span>
+        <span className="cm-quiet" dir="auto">{detail}</span>
       </Tag>
       {children}
       {caption && <p className="cm-caption pv" dir="auto">{caption}</p>}
     </div>
   )
 }
+
+/// What takes the place of the line that was pressed takes the keyboard too.
+const takeFocus = (element) => element?.focus({ preventScroll: true })
 
 function SoundLine({ media, chat }) {
   const [wanted, setWanted] = useState(false)
@@ -115,7 +118,7 @@ function SoundLine({ media, chat }) {
   if (url && !broken) {
     return (
       <div className="cm-entry">
-        <audio className="cm-sound" src={url} controls autoPlay aria-label={labelOf(media)} onError={() => setBroken(true)} />
+        <audio ref={takeFocus} className="cm-sound" src={url} controls autoPlay aria-label={labelOf(media)} onError={() => setBroken(true)} />
         {media.caption && <p className="cm-caption pv" dir="auto">{media.caption}</p>}
       </div>
     )
@@ -214,9 +217,9 @@ function Viewer({ items, at, onStep, chat, onClose }) {
           <span className="cm-viewer-words pv" dir="auto">{media.caption || media.name}</span>
           {items.length > 1 && (
             <>
-              <button type="button" onClick={() => step(-1)} disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
+              <button type="button" onClick={() => step(-1)} aria-disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
               <span aria-live="polite">{at + 1} of {items.length}</span>
-              <button type="button" onClick={() => step(1)} disabled={at === items.length - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
+              <button type="button" onClick={() => step(1)} aria-disabled={at === items.length - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
             </>
           )}
           <button type="button" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
@@ -255,7 +258,7 @@ export function WebPicture({ url, alt, chat }) {
   if (picture) {
     return (
       <div className="cm-tiles" data-count={1}>
-        <a className="cm-tile" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
+        <a ref={takeFocus} className="cm-tile" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
           <img className="pv" src={picture} alt="" draggable={false} />
         </a>
       </div>
@@ -406,6 +409,8 @@ function ArtifactFace({ bundle }) {
   return <ArtifactView meta={meta} content={content} />
 }
 
+const GONE = 'No longer kept'
+
 function ArtifactEntry({ card, chat, onArtifact }) {
   const { api, elsewhere } = useChatApi(chat)
   const entry = useRef(null)
@@ -413,28 +418,30 @@ function ArtifactEntry({ card, chat, onArtifact }) {
   const [bundle, setBundle] = useState(null)
   const [failed, setFailed] = useState(null)
   const [open, setOpen] = useState(false)
+  const [asks, setAsks] = useState(0)
+  const gone = failed === GONE
   useEffect(() => {
     if (!near) return undefined
     const asked = new AbortController()
-    const gone = 'No longer kept'
+    setFailed(null)
     api.call('GET', `/artifacts/${encodeURIComponent(card.id)}`, null, { signal: asked.signal }).then(
       (answer) => {
         if (asked.signal.aborted) return
         setBundle(answer?.artifact ?? null)
-        setFailed(answer?.artifact ? null : gone)
+        setFailed(answer?.artifact ? null : GONE)
       },
-      (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? gone : errorCopy(err)),
+      (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? GONE : errorCopy(err)),
     )
     return () => asked.abort()
     // A new version is a new look at the same artifact.
-  }, [near, api, card.id, card.version])
+  }, [near, api, card.id, card.version, asks])
   const title = bundle?.meta.title ?? card.title
   const kind = ARTIFACT_KINDS.find((row) => row.id === card.kind)?.label ?? 'Artifact'
   // The canvas works on this device's artifacts; another device's is read here.
-  const openIt = () => (elsewhere || !onArtifact ? setOpen(true) : onArtifact(card))
+  const openIt = () => (failed ? setAsks(asks + 1) : elsewhere || !onArtifact ? setOpen(true) : onArtifact(card))
   return (
     <div ref={entry}>
-      <Line icon={SquaresFour} name={title} detail={failed ?? kind} caption={card.caption} onClick={openIt} disabled={Boolean(failed)}>
+      <Line icon={SquaresFour} name={title} detail={failed ?? kind} caption={card.caption} onClick={openIt} disabled={gone}>
         {LOOKED_AT.has(card.kind) && !failed && (
           <div className="cm-tiles" data-count={1}>
             <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>

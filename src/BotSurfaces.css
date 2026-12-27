@@ -1095,7 +1095,7 @@
   overflow: auto;
 }
 
-.bs-svg-stage svg {
+.bs-svg-stage img {
   max-width: 100%;
   height: auto;
 }

@@ -160,6 +160,10 @@ pub(super) async fn session_file(
         Ok(session) => session,
         Err(e) => return supervisor_error(e),
     };
+    // Another device's folder is not looked for on this disk.
+    if !crate::supervisor::lock_recovering(&app.store).executes_here(&session) {
+        return error(StatusCode::CONFLICT, "This chat runs on another device.");
+    }
     let Some(workspace) = session.workspace else {
         return error(StatusCode::NOT_FOUND, "This chat has no folder.");
     };

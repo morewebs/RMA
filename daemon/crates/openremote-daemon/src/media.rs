@@ -5,6 +5,7 @@
 //! Also the rules for which files of this computer may be read into a chat,
 //! and how a reply's own words point at them.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,6 +22,9 @@ pub const MAX_DOCUMENT_BYTES: u64 = 10 * MB;
 
 /// Local files one reply brings with it, at most.
 const MAX_PER_REPLY: usize = 12;
+
+/// Files one reply may have looked at, kept or not.
+const MAX_TRIED: usize = 40;
 
 /// What the files of one reply weigh together, at most.
 const MAX_REPLY_BYTES: u64 = 100 * MB;
@@ -116,15 +120,43 @@ fn words(bytes: &[u8], name: &str) -> Option<&'static str> {
     })
 }
 
+/// Open a file and nothing else. Opening a named pipe waits for its writer,
+/// so what is there is asked first, and on Unix the open itself never waits.
+fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    let not_a_file = || std::io::Error::other("it is not a file");
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(not_a_file());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(not_a_file()),
+    }
+}
+
+/// Whether a file starts as a picture, sound or film does, and weighs no more
+/// than `room`: asked before any of it is read whole.
+fn may_be_media(path: &Path, room: u64) -> bool {
+    let Ok(file) = open(path) else {
+        return false;
+    };
+    if file.metadata().map_or(true, |about| about.len() > room) {
+        return false;
+    }
+    let mut head = Vec::new();
+    file.take(4096).read_to_end(&mut head).is_ok() && sniff(&head, "").is_some_and(is_media)
+}
+
 /// Read a file whole, if it is one the chat can show. The answer to anything
 /// else is a sentence for the agent or the user.
 pub fn read(path: &Path) -> Result<Found, String> {
     let name = clean_name(&path.file_name().unwrap_or_default().to_string_lossy());
     let gone = |e: std::io::Error| format!("{name} can't be read: {e}");
-    let file = std::fs::File::open(path).map_err(gone)?;
-    if !file.metadata().map_err(gone)?.is_file() {
-        return Err(format!("{name} is not a file."));
-    }
+    let file = open(path).map_err(gone)?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -221,6 +253,15 @@ pub fn path_of(address: &str, workspace: Option<&Path>) -> Option<PathBuf> {
         }
     }
     if let Some(home) = rest.strip_prefix("~/").or_else(|| rest.strip_prefix("~\\")) {
+        // Joining a whole path would replace the home folder with it.
+        if home.starts_with(['/', '\\'])
+            || matches!(
+                Path::new(home).components().next(),
+                Some(Component::Prefix(_))
+            )
+        {
+            return None;
+        }
         let base = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
         return Some(PathBuf::from(base).join(home));
     }
@@ -304,9 +345,9 @@ fn guarded(path: &Path) -> bool {
             _ => None,
         })
         .collect();
-    // A colon in a name is a hidden stream of the file before it.
-    if parts.iter().any(|part| part.contains(':')) {
-        return cfg!(windows);
+    // On Windows a colon in a name is a hidden stream of the file before it.
+    if cfg!(windows) && parts.iter().any(|part| part.contains(':')) {
+        return true;
     }
     let Some(name) = parts.pop() else {
         return true;
@@ -370,12 +411,21 @@ pub fn within(
     // The chat's own RMA folder sits under a guarded name, so the places are
     // compared first and only what is below them is asked about secrets.
     let found = real(address, workspace)?;
-    let below = roots
+    // One place can hold another: a chat in the home folder holds its own RMA
+    // folder. What any of them allows is allowed.
+    let mut said = Err("That file is outside this chat's folder.".to_string());
+    for root in roots
         .iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())
-        .find_map(|root| found.strip_prefix(&root).ok().map(Path::to_path_buf))
-        .ok_or_else(|| "That file is outside this chat's folder.".to_string())?;
-    unguarded(&below).map(|()| found)
+    {
+        if let Ok(below) = found.strip_prefix(&root) {
+            said = unguarded(below);
+            if said.is_ok() {
+                break;
+            }
+        }
+    }
+    said.map(|()| found)
 }
 
 /// The pictures, sound and video of this computer that a reply names in its
@@ -390,16 +440,18 @@ pub fn of_reply(
 ) -> Vec<MediaRef> {
     let mut kept: Vec<MediaRef> = Vec::new();
     let mut room = MAX_REPLY_BYTES;
+    let mut tried = HashSet::new();
     for (label, address) in embeds(text) {
-        if kept.len() == MAX_PER_REPLY {
+        if kept.len() == MAX_PER_REPLY || tried.len() == MAX_TRIED {
             break;
         }
-        if kept.iter().any(|m| m.source.as_deref() == Some(address)) {
+        if !tried.insert(address) {
             continue;
         }
         let Some(found) = within(address, workspace, roots)
-            .and_then(|path| read(&path))
             .ok()
+            .filter(|path| may_be_media(path, room))
+            .and_then(|path| read(&path).ok())
             .filter(|found| is_media(found.mime))
         else {
             continue;
@@ -530,6 +582,10 @@ mod tests {
             "https://example.com/a.png",
             "javascript:alert(1)",
             "data:image/png;base64,AA",
+            r"~/\\evil\share\a.png",
+            "~///evil/share/a.png",
+            r"~\\\evil\share\a.png",
+            "~//etc/passwd",
             "",
         ] {
             assert_eq!(path_of(address, Some(work)), None, "{address}");
@@ -560,7 +616,7 @@ mod tests {
         let chat = SessionId::new();
         let text = "Here ![Chart](a%20b.png) and ![](<a b.png>)\n![no](../other/secret.png) \
                     ![no](link.png) ![no](.env.png) ![no](.git/x.png) ![no](notes.md) ![no](gone.png)";
-        let kept = of_reply(&blobs, chat, text, Some(&work), &[work.clone()]);
+        let kept = of_reply(&blobs, chat, text, Some(&work), std::slice::from_ref(&work));
         let sources: Vec<_> = kept.iter().map(|m| m.source.as_deref().unwrap()).collect();
         assert_eq!(sources, ["a%20b.png", "a b.png"]);
         assert_eq!(kept[0].caption.as_deref(), Some("Chart"));
@@ -587,6 +643,48 @@ mod tests {
             to_show("ok.txt", Some(dir.path()), &[]).unwrap().mime,
             "text/plain"
         );
+    }
+
+    #[test]
+    fn a_colon_in_a_folder_name_hides_no_secret() {
+        for path in ["/w/a:b/.env", "/w/a:b/.git/config", "/w/a:b/id_rsa"] {
+            assert!(guarded(Path::new(path)), "{path}");
+        }
+        assert_eq!(guarded(Path::new("/w/a:b/c.png")), cfg!(windows));
+    }
+
+    #[test]
+    fn a_folder_inside_another_place_keeps_its_own_leave() {
+        let home = tempfile::tempdir().unwrap();
+        let own = home.path().join(".openremote").join("chat");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("a.png"), PNG).unwrap();
+        let address = ".openremote/chat/a.png";
+        let roots = [home.path().to_path_buf(), own];
+        assert!(within(address, Some(home.path()), &roots).is_ok());
+        assert!(within(address, Some(home.path()), &roots[..1]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_turned_away_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("x.png");
+        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(read(&pipe).is_err());
+        assert!(!may_be_media(&pipe, MAX_BYTES));
+    }
+
+    #[test]
+    fn a_file_is_weighed_and_typed_before_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (picture, words) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        std::fs::write(&picture, PNG).unwrap();
+        std::fs::write(&words, "words").unwrap();
+        assert!(may_be_media(&picture, MAX_BYTES));
+        assert!(!may_be_media(&picture, 3));
+        assert!(!may_be_media(&words, MAX_BYTES));
     }
 
     #[test]

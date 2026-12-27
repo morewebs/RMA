@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addressesOf, isSource, pathOf, sameAddress, siteOf, trailOf } from './chat-sources.js'
+import { addressesOf, isSource, pathOf, sameAddress, siteOf, trailOf, trailsOf } from './chat-sources.js'
 
 const step = (id, name, input, result, more = {}) => ({ kind: 'tool', id, name, input, result, state: 'ok', ...more })
 const reply = { kind: 'message', id: 'reply', role: 'agent' }
@@ -41,6 +41,11 @@ test('a step that failed, has not finished, or came after the reply opened nothi
   assert.equal(trailOf([step('a', 'WebFetch', { url }, 'refused', { state: 'failed' }), reply], 'reply', url), null)
   assert.equal(trailOf([step('a', 'WebFetch', { url }, null), reply], 'reply', url), null)
   assert.equal(trailOf([reply, step('a', 'WebFetch', { url }, 'text')], 'reply', url), null)
+})
+
+test('several addresses are followed at once, each by its own record', () => {
+  const steps = [step('a', 'WebSearch', {}, 'https://a.com https://b.com'), step('b', 'WebFetch', { url: 'https://a.com' }, 'https://a.com again'), reply]
+  assert.deepEqual(trailsOf(steps, 'reply', ['https://a.com', 'https://b.com', 'https://c.com']), ['opened', 'found', null])
 })
 
 test('showing a link to the user is not reading it', () => {
