@@ -106,6 +106,7 @@ const ROWS = [
   row('appearance-theme', 'appearance', 'Color theme', 'Use light, dark or the device appearance.', ['system', 'light mode', 'dark mode', 'color scheme']),
   row('appearance-density', 'appearance', 'Density', 'How close rows sit in the sidebar, Board, Machines, Teams and lists.', ['compact density', 'spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
+  row('appearance-lock', 'appearance', 'App lock', 'Asks for your fingerprint, face or screen lock when you open RMA.', ['lock', 'biometric', 'fingerprint', 'face', 'unlock', 'pin', 'security', 'recent apps'], 'phone'),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
   row('appearance-sidebar-search', 'sidebar', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
   row('appearance-sidebar-tools', 'sidebar', 'Sidebar shortcuts', 'Choose and reorder the tools above Projects.', ['customize sidebar', 'navigation', 'hide tools', 'board', 'bots', 'skills', 'plugins', 'activity feed', 'automations', 'issues', 'machines']),

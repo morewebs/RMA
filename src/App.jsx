@@ -79,6 +79,7 @@ import { addAttachment } from './attachments.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
+import { shares } from './phone/shared.js'
 import { POPUP_VIEWS, onPopup, opensPopup, popupFor } from './popups.js'
 import { onAppRequest } from './app-requests.js'
 import { KeyboardProvider, useKeyboard, useShortcut } from './keyboard.jsx'
@@ -1148,6 +1149,20 @@ function Shell() {
     navigate('new')
     closeSidebarOverlay()
   }
+  // Something shared from another app goes to New chat's message box, which
+  // takes it as it opens (phone/shared.js).
+  const openForShare = useRef(null)
+  openForShare.current = () => {
+    setPopup(null)
+    focusPrimary()
+    navigate('new')
+    closeSidebarOverlay()
+  }
+  useEffect(() => {
+    if (!isMobile) return undefined
+    if (shares.waiting) openForShare.current()
+    return shares.onArrival(() => openForShare.current())
+  }, [])
   // A chat on a connected model, from the Models page: New chat opens with that
   // App and model already picked.
   const chatOnModel = (seed) => {

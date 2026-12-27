@@ -7,6 +7,7 @@
 import { hasTauri, isMobile } from '../platform.js'
 import { motionAllowed } from '../workspace-motion.js'
 import { backPreview } from './back-preview.js'
+import { shares } from './shared.js'
 
 // The keyboard moves on while its word reaches the page and the next frame.
 const FRAME = 16
@@ -108,7 +109,10 @@ export function installPhoneShell(doc = document, win = window) {
     backMove: backPreview.move,
     backCancel: backPreview.cancel,
     backDone: backPreview.done,
+    shared: shares.collect,
   }
+  // What was shared can also be what started the app.
+  shares.collect()
   doc.addEventListener('focusin', () => win.requestAnimationFrame(keyboard.reveal))
 
   const root = doc.documentElement

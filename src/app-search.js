@@ -1,3 +1,4 @@
+import { isIOS } from './platform.js'
 import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSettingGroups } from './settings-search.js'
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
 import { ACTIONS, tieRule } from './shortcuts.js'
@@ -70,7 +71,7 @@ export function searchSettingRows({ mobile = false, web = false, paired = false,
     .filter(({ key }) => !key.startsWith('keyboard-view-') || featureOn(key.slice('keyboard-view-'.length)))
     .filter(({ key, section, only, view }) => paired
       ? PAIRED_WEB_SETTINGS.has(key)
-      : (view || sections.has(section)) && (only !== 'desktop' || !(mobile || web)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
+      : (view || sections.has(section)) && (only !== 'desktop' || !(mobile || web)) && (only !== 'phone' || (mobile && !web && !isIOS)) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
     .map(({ key, section, label, detail, terms }) => ({
       key: `setting:${key}`,
       section: section === 'archived' && key !== section && !key.endsWith('-action') ? 'Archived chats' : 'Settings',

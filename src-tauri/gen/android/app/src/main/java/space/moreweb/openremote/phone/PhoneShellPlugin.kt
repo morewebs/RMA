@@ -1,8 +1,10 @@
 package space.moreweb.openremote.phone
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.animation.LinearInterpolator
@@ -21,8 +23,11 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.Locale
+import java.util.concurrent.Executors
 
 @InvokeArg
 class HapticArgs {
@@ -32,6 +37,17 @@ class HapticArgs {
 @InvokeArg
 class ThemeArgs {
   var dark: Boolean = true
+}
+
+@InvokeArg
+class LockArgs {
+  var on: Boolean = false
+}
+
+@InvokeArg
+class FileArgs {
+  var share: Int = 0
+  var index: Int = -1
 }
 
 /**
@@ -49,6 +65,14 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   private var keyboardHeld = false
   private var keyboard = -1
   private var edges: Insets? = null
+
+  // What Share brought. Both are touched only on `files`.
+  private val files = Executors.newSingleThreadExecutor()
+  private var waiting: Shared? = null
+  private var taken: Shared? = null
+  private var shares = 0
+
+  private val lock = AppLock(activity as AppCompatActivity)
 
   private val density get() = activity.resources.displayMetrics.density
 
@@ -68,6 +92,7 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   override fun load(webView: WebView) {
     page = webView
     (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
+    lock.start()
     firstEdges()?.let { insets ->
       edges = insets
       // The first frame already stands clear of the bars.
@@ -76,6 +101,62 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
     follow(activity.findViewById(android.R.id.content))
+    receive(activity.intent)
+  }
+
+  override fun onNewIntent(intent: Intent) = receive(intent)
+
+  private fun receive(intent: Intent?) {
+    if (intent == null || !Shared.carries(intent)) return
+    // Turned or rebuilt, the activity would hand the same share over again.
+    activity.intent = Intent(activity, activity.javaClass)
+    files.execute {
+      waiting = Shared.from(activity, intent) ?: return@execute
+      tell("shared()")
+    }
+  }
+
+  /** What waits, once. Its files are read one by one with `file`. */
+  @Command
+  fun shared(invoke: Invoke) {
+    files.execute {
+      val share = waiting
+      waiting = null
+      if (share == null) return@execute invoke.resolve(JSObject())
+      taken = share
+      shares += 1
+      val list = JSArray()
+      for (file in share.files) {
+        list.put(JSObject().apply {
+          put("name", file.name)
+          put("type", file.type)
+          put("size", file.size)
+        })
+      }
+      invoke.resolve(JSObject().apply {
+        put("id", shares)
+        put("text", share.text)
+        put("files", list)
+        put("left", share.left)
+      })
+    }
+  }
+
+  @Command
+  fun file(invoke: Invoke) {
+    val args = invoke.parseArgs(FileArgs::class.java)
+    files.execute {
+      val file = taken?.takeIf { args.share == shares }?.files?.getOrNull(args.index)
+      if (file == null) return@execute invoke.reject("This file is gone. Share it again.")
+      try {
+        val bytes = Shared.read(activity.contentResolver, file)
+        invoke.resolve(JSObject().apply { put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
+      } catch (_: SecurityException) {
+        invoke.reject("The other app did not let RMA read this file. Share it again.")
+      } catch (error: Exception) {
+        invoke.reject(error.message ?: "This file could not be read.")
+      }
+    }
   }
 
   override fun onWebViewHistoryChanged(webView: WebView) {
@@ -172,6 +253,24 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
     activity.runOnUiThread { page?.evaluateJavascript(script, null) }
   }
 
+  /** The app lock as it is: whether this phone can have one, and whether it is on. */
+  @Command
+  fun lock(invoke: Invoke) {
+    activity.runOnUiThread { invoke.resolve(lockNow()) }
+  }
+
+  /** Asks for the finger, face or code first, and answers with what is true after that. */
+  @Command
+  fun setLock(invoke: Invoke) {
+    val on = invoke.parseArgs(LockArgs::class.java).on
+    activity.runOnUiThread { lock.change(on) { invoke.resolve(lockNow()) } }
+  }
+
+  private fun lockNow() = JSObject().apply {
+    put("available", lock.available)
+    put("on", lock.on)
+  }
+
   @Command
   fun haptic(invoke: Invoke) {
     val kind = invoke.parseArgs(HapticArgs::class.java).kind
@@ -193,6 +292,7 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   fun theme(invoke: Invoke) {
     val dark = invoke.parseArgs(ThemeArgs::class.java).dark
     activity.runOnUiThread {
+      lock.theme(dark)
       activity.window?.let { window ->
         WindowInsetsControllerCompat(window, window.decorView).apply {
           isAppearanceLightStatusBars = !dark

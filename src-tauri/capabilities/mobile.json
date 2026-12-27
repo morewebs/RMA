@@ -37,6 +37,10 @@
     "allow-browser-download",
     "allow-browser-haptic",
     "allow-phone-haptic",
-    "allow-phone-theme"
+    "allow-phone-theme",
+    "allow-phone-shared",
+    "allow-phone-file",
+    "allow-phone-lock",
+    "allow-phone-set-lock"
   ]
 }

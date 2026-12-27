@@ -208,7 +208,7 @@ export default function SettingsView({
   }
 
   const searchable = useMemo(
-    () => index.filter((e) => (sectionIds.has(e.section) || e.view) && !absent.has(e.key) && (e.only !== 'desktop' || !(web || isMobile))),
+    () => index.filter((e) => (sectionIds.has(e.section) || e.view) && !absent.has(e.key) && (e.only !== 'desktop' || !(web || isMobile)) && (e.only !== 'phone' || (isMobile && !web))),
     [index, absent, sectionIds, web],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])

@@ -134,11 +134,11 @@ test('the phone shell is wired from the page to Kotlin', () => {
   const kotlin = read(`${native}gen/android/app/src/main/java/space/moreweb/openremote/phone/PhoneShellPlugin.kt`)
   const page = read('./native.js')
   const caps = JSON.parse(read(`${native}capabilities/mobile.json`)).permissions
-  for (const command of ['phone_haptic', 'phone_theme']) {
+  for (const command of ['phone_haptic', 'phone_theme', 'phone_shared', 'phone_file', 'phone_lock', 'phone_set_lock']) {
     assert.match(read(`${native}build.rs`), new RegExp(`"${command}"`))
     assert.match(read(`${native}src/mobile.rs`), new RegExp(`crate::phone_shell::${command}`))
     assert.match(read(`${native}src/phone_shell.rs`), new RegExp(`pub async fn ${command}\\(`))
-    assert.ok(caps.includes(`allow-${command.replace('_', '-')}`))
+    assert.ok(caps.includes(`allow-${command.replaceAll('_', '-')}`))
   }
   // Every call Kotlin makes has an answer on the page.
   const calls = [...kotlin.matchAll(/tell\("(\w+)\(/g)].map((match) => match[1])

@@ -36,6 +36,9 @@ test('settings link to their exact row and respect the shell that can display th
     assert.ok(offers({}, key), key)
     assert.ok(!offers({ mobile: true }, key) && !offers({ web: true }, key), key)
   }
+  // One that only a phone has is offered only there.
+  assert.ok(offers({ mobile: true }, 'appearance-lock'))
+  assert.ok(!offers({}, 'appearance-lock') && !offers({ web: true }, 'appearance-lock'))
   const [archived] = rankSearchRows('old kiosk test', searchSettingRows({
     archived: [{ id: 'old-1', title: 'Old kiosk test', harness: 'codex' }],
   }))

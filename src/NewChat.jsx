@@ -70,6 +70,7 @@ import { HelpModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
+import { useShares } from './phone/shared.js'
 import { hasUnsent, moveComposer, outbox } from './outbox.js'
 import { sendProblem } from './send-problem.js'
 import { showUnsent, takeUnsent, unsentAsked } from './unsent-notice.js'
@@ -1639,6 +1640,9 @@ function NewChatPage({
     releasePictures.current?.()
     releasePictures.current = setFocusedComposer(composerKey)
   }
+  // What another app shared into RMA. An App that reads no pictures says so at
+  // send, where another App is one tap away.
+  useShares(composerKey, focused, { insert: attach, onError: setError })
   // Paste, drop and the attach button; off where the app reads no pictures.
   const attachInput = useAttachInput(composerKey, {
     enabled: takesImages,

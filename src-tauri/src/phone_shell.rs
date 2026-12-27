@@ -21,23 +21,59 @@ pub fn init() -> TauriPlugin<Wry> {
         .build()
 }
 
-async fn ask(shell: &PhoneShell, command: &str, args: Value) -> Result<(), String> {
+async fn ask(shell: &PhoneShell, command: &str, args: Value) -> Result<Option<Value>, String> {
     shell
         .0
         .run_mobile_plugin_async::<Option<Value>>(command, args)
         .await
-        .map(drop)
         .map_err(|error| error.to_string())
 }
 
 /// `tick`, `confirm`, `success` or `warning` (src/haptics.js).
 #[tauri::command]
 pub async fn phone_haptic(shell: State<'_, PhoneShell>, kind: String) -> Result<(), String> {
-    ask(&shell, "haptic", json!({ "kind": kind })).await
+    ask(&shell, "haptic", json!({ "kind": kind }))
+        .await
+        .map(drop)
 }
 
 /// Whether the console shows its dark theme.
 #[tauri::command]
 pub async fn phone_theme(shell: State<'_, PhoneShell>, dark: bool) -> Result<(), String> {
-    ask(&shell, "theme", json!({ "dark": dark })).await
+    ask(&shell, "theme", json!({ "dark": dark }))
+        .await
+        .map(drop)
+}
+
+/// What another app handed over with Share, once: `{ id, text, files, left }`,
+/// or nothing (src/phone/shared.js).
+#[tauri::command]
+pub async fn phone_shared(shell: State<'_, PhoneShell>) -> Result<Option<Value>, String> {
+    ask(&shell, "shared", json!({})).await
+}
+
+/// One file of that share, as `{ data }` in base64.
+#[tauri::command]
+pub async fn phone_file(
+    shell: State<'_, PhoneShell>,
+    share: i32,
+    index: i32,
+) -> Result<Option<Value>, String> {
+    ask(&shell, "file", json!({ "share": share, "index": index })).await
+}
+
+/// The app lock (phone/AppLock.kt): `{ available, on }`.
+#[tauri::command]
+pub async fn phone_lock(shell: State<'_, PhoneShell>) -> Result<Option<Value>, String> {
+    ask(&shell, "lock", json!({})).await
+}
+
+/// Turns it on or off once the owner of the phone has confirmed, and answers
+/// with what is true then.
+#[tauri::command]
+pub async fn phone_set_lock(
+    shell: State<'_, PhoneShell>,
+    on: bool,
+) -> Result<Option<Value>, String> {
+    ask(&shell, "setLock", json!({ "on": on })).await
 }

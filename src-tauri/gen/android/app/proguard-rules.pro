@@ -36,6 +36,8 @@
 }
 -keep class space.moreweb.openremote.phone.HapticArgs { *; }
 -keep class space.moreweb.openremote.phone.ThemeArgs { *; }
+-keep class space.moreweb.openremote.phone.FileArgs { *; }
+-keep class space.moreweb.openremote.phone.LockArgs { *; }
 
 -keep class space.moreweb.openremote.NightlyUpdatePlugin {
   public <init>(...);

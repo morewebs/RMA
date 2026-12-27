@@ -75,6 +75,10 @@ pub fn run() {
             crate::mobile_browser::browser_haptic,
             crate::phone_shell::phone_haptic,
             crate::phone_shell::phone_theme,
+            crate::phone_shell::phone_shared,
+            crate::phone_shell::phone_file,
+            crate::phone_shell::phone_lock,
+            crate::phone_shell::phone_set_lock,
             // ---- feature commands ----
             // Shell feature blocks (docs/shell-features.md): each mobile or
             // all-platform feature appends its commands here, one per line, as

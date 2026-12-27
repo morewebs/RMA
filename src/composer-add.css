@@ -54,4 +54,8 @@
 .ca-document-preview h2 { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .nc-menu.ca-add-menu { animation: none; } }
 html[data-reduce-motion] .nc-menu.ca-add-menu { animation: none; }
-@media (hover: none) { .ca-document .ca-remove { width: 28px; height: 32px; } }
+/* Without a pointer the button is always there, so the words end before it. */
+@media (hover: none) {
+  .ca-chip.ca-document { padding-right: 38px; }
+  .ca-document .ca-remove { top: calc(50% - 16px); width: 28px; height: 32px; background: none; }
+}
