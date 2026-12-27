@@ -489,6 +489,7 @@ async fn the_memory_an_upkeep_turn_writes_is_saved() {
         target_session_id: None,
         max_steps: 1,
         run: RunOf::MemoryUpkeep,
+        due: None,
     };
     assert!(store.memory_upkeep_due("ops-bot").unwrap());
     bridge.trigger_scheduled_turn(request).await.unwrap();
@@ -557,6 +558,46 @@ async fn a_routines_run_ends_when_its_work_does() {
     assert_eq!(runs.body["runs"][0]["session_id"], chat);
 }
 
+/// An App takes a while to start. A routine that was turned off meanwhile ran
+/// all the same.
+#[tokio::test]
+async fn a_routine_turned_off_while_its_app_starts_does_not_run() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *"});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let bots = &daemon.app().bots;
+    let due = bots.routines.list_routines().unwrap().remove(0);
+    let request = ScheduledTurnRequest {
+        bot_id: "ops-bot".into(),
+        prompt: due.instruction.clone(),
+        mode: BriefMode::Interactive,
+        initiator_kind: InitiatorKind::Routine,
+        initiator_id: Some(due.id.clone()),
+        target_session_id: None,
+        max_steps: 100,
+        run: RunOf::Routine(due.id.clone()),
+        due: Some(Box::new(due.clone())),
+    };
+    let bridge = bots.runtime_bridge().unwrap();
+    // The request is made; what follows is known only once the App is up.
+    bots.routines.pause_routine(&due.id).unwrap();
+    let started = bridge.trigger_scheduled_turn(request.clone()).await;
+    assert!(started.is_err(), "{started:?}");
+    let chats = daemon.app().supervisor.sessions();
+    assert!(chats.is_empty(), "a chat nobody can use: {chats:?}");
+    assert!(!bots.routines.list_routines().unwrap()[0].running);
+
+    // By hand it runs, on or off.
+    let by_hand = ScheduledTurnRequest {
+        due: None,
+        ..request
+    };
+    assert!(bridge.trigger_scheduled_turn(by_hand).await.is_ok());
+}
+
 /// The turn a routine started can fail. That counts, so a routine that never
 /// works is paused in the end.
 #[tokio::test]
@@ -597,6 +638,7 @@ async fn what_a_check_finds_reaches_the_owner() {
         target_session_id: None,
         max_steps: 100,
         run: RunOf::CheckIn("chk-1".into()),
+        due: None,
     };
     let bridge = bots.runtime_bridge().unwrap();
     let chat = bridge.trigger_scheduled_turn(request).await.unwrap();

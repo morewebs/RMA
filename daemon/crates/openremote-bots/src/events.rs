@@ -30,6 +30,8 @@ pub const MAX_WAITING_EVENTS: usize = 20;
 pub const EVENT_CATCH_UP_MS: i64 = DAY_MS;
 /// Tries to start a run for the same events.
 pub const MAX_EVENT_TRIES: u32 = 5;
+/// The wait before the last of them.
+const LONGEST_RETRY_MS: i64 = 60_000 * 4_i64.pow(MAX_EVENT_TRIES - 2);
 
 const MAX_HANDLED: usize = 500;
 const MAX_PRESENT: usize = 2_000;
@@ -277,7 +279,9 @@ impl HeldReason {
             Self::SameThing => {
                 "It already ran 3 times today about the same thing, so another run about it was left out."
             }
-            Self::OwnWork => "What a routine opened itself did not start it.",
+            Self::OwnWork => {
+                "What you opened yourself, or a bot did with your account, does not start it."
+            }
             Self::CouldNotStart => {
                 "It could not start after 5 tries, so those events were left out."
             }
@@ -301,6 +305,9 @@ pub struct EventMemory {
     /// What it watches. None while it is off.
     #[serde(default)]
     watching: Option<String>,
+    /// Whose list it is, where that depends on who is signed in.
+    #[serde(default)]
+    account: Option<String>,
     /// What was there at the first look is known. Only then does it start.
     #[serde(default)]
     primed: bool,
@@ -340,6 +347,7 @@ pub struct EventMemory {
 impl EventMemory {
     /// The routine is on. What it did not watch before is watched from now.
     pub fn watch(&mut self, event: &RoutineEvent, now: i64) {
+        self.keep_to_clock(now);
         let print = event.print();
         if self.watching.as_deref() == Some(&print) {
             return;
@@ -349,6 +357,39 @@ impl EventMemory {
         self.since_ms = now;
         // These come to RMA by themselves: there is nothing older to pass over.
         self.primed = !event.kind.asks_github();
+    }
+
+    /// This account sees it. What another one had been shown says nothing about
+    /// what is new to this one, so it is watched from now.
+    pub fn seen_as(&mut self, account: &str, now: i64) {
+        if self.account.as_deref() == Some(account) {
+            return;
+        }
+        if self.primed {
+            let watching = self.watching.clone();
+            self.rest();
+            self.watching = watching;
+            self.since_ms = now;
+        }
+        self.account = Some(account.to_string());
+    }
+
+    /// The computer's clock may have been set back. What was noted by the old
+    /// one counts as of now, so it holds nothing up longer than it should.
+    fn keep_to_clock(&mut self, now: i64) {
+        self.since_ms = self.since_ms.min(now);
+        self.retry_at_ms = self.retry_at_ms.min(now + LONGEST_RETRY_MS);
+        for start in &mut self.starts {
+            start.at_ms = start.at_ms.min(now);
+        }
+        for handled in &mut self.handled {
+            handled.at_ms = handled.at_ms.min(now);
+        }
+        for one in &mut self.waiting {
+            let ahead = (one.at_ms - now).max(0);
+            one.at_ms -= ahead;
+            one.ready_at_ms -= ahead;
+        }
     }
 
     /// The routine is off. How often it started stays, so off and on again is
@@ -574,16 +615,34 @@ impl EventMemory {
         }
     }
 
+    /// The run was called off before it began: its events wait as they did.
+    pub fn called_off(&mut self) {
+        if let Some(batch) = self.starting.take() {
+            self.starts.pop();
+            self.put_back(batch);
+        }
+    }
+
+    fn put_back(&mut self, batch: EventBatch) {
+        self.left_out = self.left_out.saturating_add(batch.left_out);
+        let newer = std::mem::replace(&mut self.waiting, batch.events);
+        self.waiting.extend(newer);
+        while self.waiting.len() > MAX_WAITING_EVENTS {
+            self.waiting.remove(0);
+            self.left_out = self.left_out.saturating_add(1);
+        }
+    }
+
     /// The run did not start: its events wait for the next try, up to a limit.
     pub fn not_started(&mut self, now: i64) {
         let Some(batch) = self.starting.take() else {
             return;
         };
         self.starts.pop();
-        self.left_out = self.left_out.saturating_add(batch.left_out);
         self.tries += 1;
         if self.tries >= MAX_EVENT_TRIES {
             let lost = u32::try_from(batch.events.len()).unwrap_or(u32::MAX);
+            self.left_out = self.left_out.saturating_add(batch.left_out);
             self.left_out = self.left_out.saturating_add(lost);
             self.tries = 0;
             self.retry_at_ms = 0;
@@ -591,12 +650,7 @@ impl EventMemory {
             return;
         }
         self.retry_at_ms = now + 60_000 * 4_i64.pow(self.tries - 1);
-        let newer = std::mem::replace(&mut self.waiting, batch.events);
-        self.waiting.extend(newer);
-        while self.waiting.len() > MAX_WAITING_EVENTS {
-            self.waiting.remove(0);
-            self.left_out = self.left_out.saturating_add(1);
-        }
+        self.put_back(batch);
     }
 }
 
@@ -949,6 +1003,66 @@ mod tests {
         );
         assert_eq!(keys(&memory.next_batch(now).unwrap()), ["run:10:1"]);
         assert_eq!(memory.held.unwrap().why, HeldReason::SameThing);
+    }
+
+    #[test]
+    fn another_account_is_watched_from_now() {
+        let mut memory = EventMemory::default();
+        memory.watch(&event(EventKind::IssueAssigned), NOW);
+        memory.seen_as("ann", NOW);
+        memory.prime(&[], NOW);
+        memory.seen_as("ann", NOW);
+        assert!(memory.is_primed());
+        memory.offer_present(vec![about("one", "acme/app#1", NOW)], true, NOW);
+        assert!(memory.next_batch(NOW).is_some());
+        memory.started(NOW);
+        memory.offer_present(vec![seen("hers", NOW)], true, NOW);
+
+        memory.seen_as("bob", NOW + MINUTE);
+        assert!(memory.is_watching() && !memory.is_primed());
+        assert_eq!(memory.waiting(), 0, "what waited was for the other account");
+        assert_eq!(memory.starts.len(), 1, "the limits stay");
+        let his = vec![seen("old", NOW)];
+        memory.prime(&his, NOW + MINUTE);
+        assert_eq!(memory.offer_present(his, true, NOW + MINUTE), 0);
+    }
+
+    #[test]
+    fn a_clock_set_back_holds_nothing_up_for_long() {
+        let watched = event(EventKind::CheckFailed);
+        let ahead = NOW + 5 * DAY_MS;
+        let mut memory = EventMemory::default();
+        memory.watch(&watched, ahead);
+        memory.prime(&[], ahead);
+        for n in 0..MAX_EVENT_STARTS_PER_HOUR as i64 {
+            memory.offer(vec![seen(&format!("e{n}"), ahead)], ahead);
+            assert!(memory.next_batch(ahead).is_some());
+            memory.started(ahead);
+        }
+        memory.offer(vec![seen("late", ahead)], ahead);
+
+        memory.watch(&watched, NOW);
+        assert!(memory.next_batch(NOW).is_none());
+        assert_eq!(memory.held.unwrap().until_ms, Some(NOW + HOUR_MS));
+        assert_eq!(memory.offer(vec![seen("new", NOW)], NOW), 1);
+        let now = NOW + HOUR_MS;
+        memory.watch(&watched, now);
+        assert_eq!(keys(&memory.next_batch(now).unwrap()), ["late", "new"]);
+        // So does a wait for the next try.
+        memory.not_started(now + DAY_MS);
+        memory.watch(&watched, now);
+        assert!(memory.next_batch(now + LONGEST_RETRY_MS).is_some());
+    }
+
+    #[test]
+    fn a_run_called_off_costs_no_try_and_no_start() {
+        let mut memory = watching(&[]);
+        memory.offer(vec![seen("run:1:1", NOW)], NOW);
+        for _ in 0..2 * MAX_EVENT_STARTS_PER_DAY {
+            assert_eq!(keys(&memory.next_batch(NOW).unwrap()), ["run:1:1"]);
+            memory.called_off();
+        }
+        assert!(memory.starts.is_empty() && memory.held.is_none());
     }
 
     #[test]

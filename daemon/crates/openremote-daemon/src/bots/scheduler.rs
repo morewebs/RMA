@@ -413,15 +413,19 @@ async fn start(
 ) -> SchedulerTickReport {
     let mut report = SchedulerTickReport::default();
     match job {
-        Job::Routine(routine) => match start_routine(state, bridge.as_ref(), &routine).await {
-            Ok(_) => report.routines_dispatched = 1,
-            Err((_, alert)) => {
-                report.routines_failed = 1;
-                if alert == FatigueAlert::AutoPausedAtLimit {
-                    report.routines_auto_paused = 1;
+        Job::Routine(routine) => {
+            let nothing = EventBatch::by_hand(now);
+            match start_due(state, bridge.as_ref(), &routine, &nothing).await {
+                Some(Ok(_)) => report.routines_dispatched = 1,
+                Some(Err((_, alert))) => {
+                    report.routines_failed = 1;
+                    if alert == FatigueAlert::AutoPausedAtLimit {
+                        report.routines_auto_paused = 1;
+                    }
                 }
+                None => {}
             }
-        },
+        }
         Job::Own {
             bot,
             run,
@@ -478,26 +482,52 @@ struct Audited {
     target: String,
 }
 
-/// Start a run of a routine: its chat's id, or why there is none and what the
-/// failure led to. How the run ends is recorded when it does.
+/// Start a run of a routine by hand, on or off: its chat's id, or why there is
+/// none and what the failure led to. How the run ends is recorded when it does.
 pub(crate) async fn start_routine(
     state: &BotsState,
     bridge: &dyn BotRuntimeBridge,
     routine: &Routine,
 ) -> Result<String, (String, FatigueAlert)> {
-    // By hand or by the clock: nothing has happened.
-    start_for(state, bridge, routine, &EventBatch::by_hand(now_ms())).await
+    let req = turn_of(routine, &EventBatch::by_hand(now_ms()), None);
+    let started = bridge.trigger_scheduled_turn(req).await;
+    tell_start(state, routine, started)
 }
 
-/// As `start_routine`, for what happened. A routine without an event has no use
-/// for it. What others wrote goes into the prompt and nowhere else.
-pub(crate) async fn start_for(
+/// As `start_routine`, for a routine whose time has come or whose event has
+/// happened. `routine` may be a while old, and its App takes a while to start:
+/// `None` when it was turned off, changed or deleted meanwhile, which is no
+/// failure. One without an event has no use for `batch`.
+pub(crate) async fn start_due(
     state: &BotsState,
     bridge: &dyn BotRuntimeBridge,
     routine: &Routine,
     batch: &EventBatch,
-) -> Result<String, (String, FatigueAlert)> {
-    let bot = &routine.bot_id;
+) -> Option<Result<String, (String, FatigueAlert)>> {
+    if state.still_wants(routine) {
+        let req = turn_of(routine, batch, Some(Box::new(routine.clone())));
+        let started = bridge.trigger_scheduled_turn(req).await;
+        if started.is_ok() || state.still_wants(routine) {
+            return Some(tell_start(state, routine, started));
+        }
+        if let Err(e) = state.routines.call_off_run(&routine.id) {
+            eprintln!("warning: routine {}: {e}", routine.id);
+        }
+    }
+    let said = format!(
+        "Routine '{}' was not started: it was turned off, changed or deleted just then",
+        routine.name
+    );
+    note(state, &routine.bot_id, "routine.called_off", said);
+    None
+}
+
+/// The message of a run. What others wrote goes in it and nowhere else.
+fn turn_of(
+    routine: &Routine,
+    batch: &EventBatch,
+    due: Option<Box<Routine>>,
+) -> ScheduledTurnRequest {
     let (prompt, mode) = match &routine.event {
         None => (routine.instruction.clone(), BriefMode::Interactive),
         Some(event) => {
@@ -511,8 +541,8 @@ pub(crate) async fn start_for(
             (prompt, mode)
         }
     };
-    let req = ScheduledTurnRequest {
-        bot_id: bot.clone(),
+    ScheduledTurnRequest {
+        bot_id: routine.bot_id.clone(),
         prompt,
         mode,
         initiator_kind: InitiatorKind::Routine,
@@ -520,8 +550,16 @@ pub(crate) async fn start_for(
         target_session_id: routine.target_session_id.clone(),
         max_steps: MAX_UNATTENDED_STEPS,
         run: RunOf::Routine(routine.id.clone()),
-    };
-    let started = bridge.trigger_scheduled_turn(req).await;
+        due,
+    }
+}
+
+fn tell_start(
+    state: &BotsState,
+    routine: &Routine,
+    started: Result<String, String>,
+) -> Result<String, (String, FatigueAlert)> {
+    let bot = &routine.bot_id;
     let audited = match &started {
         Ok(session_id) => Audited {
             outcome: "allowed",
@@ -598,6 +636,7 @@ async fn start_own(
         target_session_id: None,
         max_steps: MAX_UNATTENDED_STEPS,
         run: run.clone(),
+        due: None,
     };
     let what = match run {
         RunOf::Automation(_) => format!("Automation '{name}'"),
@@ -659,6 +698,7 @@ async fn start_check_in(state: &BotsState, bridge: &dyn BotRuntimeBridge, check:
         target_session_id: None,
         max_steps: MAX_UNATTENDED_STEPS,
         run: RunOf::CheckIn(check.id.clone()),
+        due: None,
     };
     match bridge.trigger_scheduled_turn(req).await {
         Ok(session_id) => {
@@ -711,6 +751,7 @@ pub(crate) async fn sweep_for_chief(
             target_session_id: None,
             max_steps: MAX_UNATTENDED_STEPS,
             run: RunOf::ChiefSweep,
+            due: None,
         };
         match bridge.trigger_scheduled_turn(req).await {
             Ok(session_id) => started.push((bot.clone(), session_id)),
@@ -1220,6 +1261,46 @@ mod tests {
 
     /// A schedule fired only in a tick within its very minute: a slow start
     /// before it lost it for the day, and a restart in it fired it twice.
+    /// The routines that are due are read at once and started one after the
+    /// other, so one of them may be off, gone or another by its turn.
+    #[tokio::test]
+    async fn a_routine_stopped_after_it_came_due_does_not_start() {
+        for what in ["off", "gone", "changed"] {
+            let tmp = TempDir::new().unwrap();
+            let state = BotsState::new(tmp.path());
+            let bridge = Arc::new(RecordingBridge::new());
+            let cfg = BotConfig::new("ops-bot", "Ops", "ops", "claude").unwrap();
+            state.store.create_bot(&cfg, "# Ops", "").unwrap();
+            let (daily, zone) = ("0 9 * * *", "UTC");
+            let made = state.routines.create_routine(
+                "ops-bot", "local", "Look", "Look", daily, zone, None, None, true,
+            );
+            let id = made.unwrap().id;
+            let due = state.routines.list_routines().unwrap().remove(0);
+            match what {
+                "off" => drop(state.routines.pause_routine(&id).unwrap()),
+                "gone" => assert!(state.routines.delete_routine(&id).unwrap()),
+                _ => {
+                    let edit = openremote_bots::RoutineEdit {
+                        instruction: Some("Look twice".into()),
+                        ..Default::default()
+                    };
+                    state.routines.edit_row(&id, &edit).unwrap();
+                }
+            }
+            let of = Arc::clone(&bridge) as Arc<dyn BotRuntimeBridge>;
+            let job = Job::Routine(Box::new(due.clone()));
+            let report = start(&state, of, job, now_ms()).await;
+            assert_eq!(report.routines_dispatched + report.routines_failed, 0);
+            assert!(bridge.scheduled.lock().unwrap().is_empty(), "{what}");
+            assert!(state.routines.list_runs(&id).unwrap().is_empty());
+
+            // By hand it still runs, on or off.
+            let by_hand = start_routine(&state, bridge.as_ref(), &due).await;
+            assert!(by_hand.is_ok(), "{what}");
+        }
+    }
+
     #[tokio::test]
     async fn a_schedule_fires_once_however_the_ticks_fall() {
         let (tmp, state, _bridge) = a_bot(|b| b.look_around_cron = Some("30 9 * * *".into()));

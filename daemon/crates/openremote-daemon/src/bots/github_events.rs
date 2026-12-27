@@ -40,6 +40,12 @@ impl Source {
         Self { kind, repository }
     }
 
+    /// Who is signed in decides what is new here: it is their list, or what
+    /// they opened themselves does not count.
+    fn is_about_me(&self) -> bool {
+        self.kind != EventKind::CheckFailed
+    }
+
     fn path(&self, size: usize, page: usize) -> String {
         let repo = &self.repository;
         match self.kind {
@@ -68,6 +74,8 @@ pub(super) enum Trouble {
     Wait(i64),
     Offline,
     Unreadable,
+    /// Another account was signed in while RMA looked.
+    Switched,
 }
 
 impl Trouble {
@@ -90,17 +98,37 @@ impl Trouble {
             Self::Wait(_) => "GitHub asked RMA to wait. It looks again soon.",
             Self::Offline => "GitHub could not be reached. RMA tries again.",
             Self::Unreadable => "GitHub's answer could not be read. RMA tries again.",
+            Self::Switched => "Another GitHub account was signed in. RMA looks again.",
         }
+    }
+}
+
+/// A wait, by this computer's clock. Setting that back makes no wait longer.
+#[derive(Clone, Copy, Default)]
+struct Pause {
+    from: i64,
+    until: i64,
+}
+
+impl Pause {
+    fn goes_on(&mut self, now: i64) -> bool {
+        if now < self.from {
+            self.until -= self.from - now;
+            self.from = now;
+        }
+        now < self.until
     }
 }
 
 #[derive(Default)]
 struct List {
+    /// Who was signed in when it was read, where that matters.
+    me: Option<String>,
     etag: Option<String>,
     seen: Vec<Happening>,
     /// Read to its end.
     whole: bool,
-    next_at: i64,
+    pause: Pause,
     failures: u32,
     size: Option<usize>,
 }
@@ -110,6 +138,14 @@ struct List {
 pub(super) struct Sight {
     pub seen: Vec<Happening>,
     pub whole: bool,
+    /// Who is signed in, where that matters.
+    pub me: Option<String>,
+}
+
+struct Login {
+    name: String,
+    etag: Option<String>,
+    at: i64,
 }
 
 /// What RMA knows of GitHub between two looks. Not kept over a restart: the
@@ -117,10 +153,10 @@ pub(super) struct Sight {
 #[derive(Default)]
 pub(super) struct Watch {
     lists: HashMap<Source, List>,
-    /// Nothing is asked before then.
-    quiet_until: i64,
+    /// While it lasts, nothing is asked, for this reason.
+    quiet: Pause,
     quiet_for: Option<Trouble>,
-    login: Option<(String, i64)>,
+    login: Option<Login>,
 }
 
 impl Watch {
@@ -130,11 +166,11 @@ impl Watch {
     }
 
     /// Whether to look now. `new`: a routine has not seen this list yet.
-    pub fn is_due(&self, source: &Source, new: bool, now: i64) -> bool {
-        let list = self.lists.get(source);
-        let failing = list.is_some_and(|list| list.failures > 0);
-        let next = list.map_or(0, |list| list.next_at);
-        next <= now || (new && !failing)
+    pub fn is_due(&mut self, source: &Source, new: bool, now: i64) -> bool {
+        let Some(list) = self.lists.get_mut(source) else {
+            return true;
+        };
+        !list.pause.goes_on(now) || (new && list.failures == 0)
     }
 
     /// Asks for a list, or says why not. `None`: a passing trouble not worth
@@ -148,9 +184,9 @@ impl Watch {
         if let Some(trouble) = self.quiet(now) {
             return Err(Some(trouble));
         }
+        let read = self.read(gh, source, now).await;
         let list = self.lists.entry(source.clone()).or_default();
-        let size = list.size.unwrap_or(PAGE);
-        match read_list(gh, source, size, list.etag.as_deref(), now).await {
+        match read {
             Ok(read) => {
                 if let Some(new) = read.new {
                     list.etag = new.etag;
@@ -158,44 +194,86 @@ impl Watch {
                     list.whole = new.whole;
                 }
                 list.failures = 0;
-                list.next_at = now + EVERY_MS.max(read.ask_every_ms);
+                list.pause = Pause {
+                    from: now,
+                    until: now + EVERY_MS.max(read.ask_every_ms),
+                };
                 if let Some(until) = read.spent_until {
-                    self.be_quiet(until, Trouble::Wait(until));
+                    self.be_quiet(now, until, Trouble::Wait(until));
                 }
                 let list = &self.lists[source];
                 Ok(Sight {
                     seen: list.seen.clone(),
                     whole: list.whole,
+                    me: list.me.clone(),
                 })
             }
             Err(trouble) => {
                 list.failures += 1;
                 let slower = EVERY_MS << list.failures.min(4);
-                list.next_at = now + slower.min(SLOWEST_MS);
-                if trouble == Trouble::Unreadable {
-                    // A page too large to read whole.
-                    list.size = Some((size / 2).max(SMALLEST_PAGE));
-                }
+                list.pause = Pause {
+                    from: now,
+                    until: now + slower.min(SLOWEST_MS),
+                };
                 let failures = list.failures;
                 match trouble {
                     Trouble::NotInstalled | Trouble::SignedOut => {
-                        self.be_quiet(now + NO_ACCESS_MS, trouble);
+                        self.be_quiet(now, now + NO_ACCESS_MS, trouble);
                     }
-                    Trouble::Wait(until) => self.be_quiet(until, trouble),
+                    Trouble::Wait(until) => self.be_quiet(now, until, trouble),
                     _ => {}
                 }
-                let passing = matches!(trouble, Trouble::Offline | Trouble::Unreadable);
+                let passing = matches!(
+                    trouble,
+                    Trouble::Offline | Trouble::Unreadable | Trouble::Switched
+                );
                 Err((!passing || failures > 1).then_some(trouble))
             }
         }
     }
 
-    fn quiet(&self, now: i64) -> Option<Trouble> {
-        self.quiet_for.filter(|_| now < self.quiet_until)
+    /// The list, and for one that depends on it, the account it was read with:
+    /// asked before it and after it, since `gh` may be told to switch any time.
+    async fn read(
+        &mut self,
+        gh: &dyn GhRunner,
+        source: &Source,
+        now: i64,
+    ) -> Result<Read, Trouble> {
+        let me = match source.is_about_me() {
+            true => Some(self.login(gh, 0, now).await?),
+            false => None,
+        };
+        let list = self.lists.entry(source.clone()).or_default();
+        if list.me != me {
+            // Nothing the other account was told holds for this one.
+            *list = List {
+                me: me.clone(),
+                failures: list.failures,
+                size: list.size,
+                ..List::default()
+            };
+        }
+        let size = list.size.unwrap_or(PAGE);
+        let read = read_list(gh, source, size, list.etag.as_deref(), now).await;
+        if matches!(read, Err(Trouble::Unreadable)) {
+            // A page too large to read whole.
+            list.size = Some((size / 2).max(SMALLEST_PAGE));
+        }
+        let read = read?;
+        if me.is_some() && read.new.is_some() && Some(self.login(gh, 0, now).await?) != me {
+            return Err(Trouble::Switched);
+        }
+        Ok(read)
     }
 
-    fn be_quiet(&mut self, until: i64, why: Trouble) {
-        self.quiet_until = until;
+    fn quiet(&mut self, now: i64) -> Option<Trouble> {
+        let lasts = self.quiet.goes_on(now);
+        self.quiet_for.filter(|_| lasts)
+    }
+
+    fn be_quiet(&mut self, now: i64, until: i64, why: Trouble) {
+        self.quiet = Pause { from: now, until };
         self.quiet_for = Some(why);
     }
 
@@ -207,22 +285,34 @@ impl Watch {
         max_age_ms: i64,
         now: i64,
     ) -> Result<String, Trouble> {
-        if let Some((login, at)) = &self.login {
-            if now - at < max_age_ms {
-                return Ok(login.clone());
+        if let Some(login) = &self.login {
+            if (0..max_age_ms).contains(&(now - login.at)) {
+                return Ok(login.name.clone());
             }
         }
         if let Some(wait @ Trouble::Wait(_)) = self.quiet(now) {
             return Err(wait);
         }
-        self.login = None;
-        let reply = ask(gh, "user", None, now).await?;
-        let user: Value = serde_json::from_str(&reply.body).map_err(|_| Trouble::Unreadable)?;
-        let login = user["login"].as_str().ok_or(Trouble::Unreadable)?;
-        self.login = Some((login.to_string(), now));
-        self.quiet_until = 0;
+        let known = self.login.take();
+        let etag = known.as_ref().and_then(|login| login.etag.as_deref());
+        let reply = ask(gh, "user", etag, now).await?;
+        let login = match (reply.status, known) {
+            (304, Some(known)) => Login { at: now, ..known },
+            _ => {
+                let user: Value =
+                    serde_json::from_str(&reply.body).map_err(|_| Trouble::Unreadable)?;
+                let name = user["login"].as_str().ok_or(Trouble::Unreadable)?;
+                Login {
+                    name: name.to_string(),
+                    etag: reply.headers.get("etag").cloned(),
+                    at: now,
+                }
+            }
+        };
+        let name = login.name.clone();
+        self.login = Some(login);
         self.quiet_for = None;
-        Ok(login.to_string())
+        Ok(name)
     }
 }
 
@@ -505,6 +595,8 @@ pub(super) mod tests {
     /// A `gh` that gives these answers in turn, and none after them.
     #[derive(Default)]
     pub struct FakeGh {
+        /// Who is signed in. `None`: that is one of the answers too.
+        pub me: Mutex<Option<String>>,
         pub answers: Mutex<Vec<Result<GhCommandOutput, GithubError>>>,
         pub asked: Mutex<Vec<Vec<String>>>,
     }
@@ -539,7 +631,19 @@ pub(super) mod tests {
             invocation: GhInvocation,
         ) -> Pin<Box<dyn Future<Output = Result<GhCommandOutput, GithubError>> + Send + 'a>>
         {
+            let me = self.me.lock().unwrap().clone();
+            let me = me.filter(|_| invocation.args.last().is_some_and(|path| path == "user"));
             self.asked.lock().unwrap().push(invocation.args);
+            if let Some(me) = me {
+                return Box::pin(async move {
+                    Ok(GhCommandOutput {
+                        status_code: Some(0),
+                        stdout: format!("HTTP/2.0 200 OK\r\n\r\n{{\"login\":\"{me}\"}}"),
+                        stderr: String::new(),
+                        stdout_truncated: false,
+                    })
+                });
+            }
             let mut answers = self.answers.lock().unwrap();
             let next = match answers.is_empty() {
                 true => Err(GithubError::CommandFailed("no answer is left".into())),
@@ -607,6 +711,7 @@ pub(super) mod tests {
         let other = Source::new(EventKind::PrOpened, Some("acme/other"));
         assert!(watch.look(&gh, &other, until - 1).await.is_err());
         assert_eq!(gh.count(), 1, "nothing was asked meanwhile");
+        *gh.me.lock().unwrap() = Some("me".to_string());
         gh.answer("200 OK", &[], &json!([]));
         assert!(watch.look(&gh, &other, until).await.is_ok());
     }
@@ -624,6 +729,53 @@ pub(super) mod tests {
         assert!(watch.look(&gh, &checks(), NOW).await.is_ok());
         assert!(watch.look(&gh, &checks(), NOW + 899_000).await.is_err());
         assert_eq!(gh.count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_makes_no_wait_longer() {
+        const DAY: i64 = 24 * 60 * 60 * 1_000;
+        let gh = FakeGh::default();
+        gh.answer("200 OK", &[], &json!({ "workflow_runs": [] }));
+        let mut watch = Watch::default();
+        assert!(watch.look(&gh, &checks(), NOW + DAY).await.is_ok());
+        assert!(!watch.is_due(&checks(), false, NOW));
+        assert!(watch.is_due(&checks(), false, NOW + EVERY_MS));
+
+        gh.answer("403 Forbidden", &[("Retry-After", "600")], &json!({}));
+        assert!(watch.look(&gh, &checks(), NOW + DAY).await.is_err());
+        assert!(watch.look(&gh, &checks(), NOW).await.is_err());
+        assert_eq!(gh.count(), 2, "GitHub's own wait is kept");
+        gh.answer("200 OK", &[], &json!({ "workflow_runs": [] }));
+        assert!(watch.look(&gh, &checks(), NOW + 600_000).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_list_read_while_the_account_changed_is_read_again() {
+        let gh = FakeGh::default();
+        let mine = Source::new(EventKind::IssueAssigned, None);
+        let user = |name: &str| json!({ "login": name });
+        gh.answer("200 OK", &[], &user("ann"));
+        gh.answer("200 OK", &[("ETag", "\"his\"")], &json!([]));
+        gh.answer("200 OK", &[], &user("bob"));
+        let mut watch = Watch::default();
+        assert_eq!(watch.look(&gh, &mine, NOW).await.unwrap_err(), None);
+
+        gh.answer("200 OK", &[("ETag", "\"bob\"")], &user("bob"));
+        gh.answer("200 OK", &[("ETag", "\"list\"")], &json!([]));
+        gh.answer("304 Not Modified", &[], &Value::Null);
+        let later = NOW + 2 * EVERY_MS;
+        let sight = watch.look(&gh, &mine, later).await.unwrap();
+        assert_eq!(sight.me.as_deref(), Some("bob"));
+        // An unchanged list and an unchanged account cost no more than that.
+        gh.answer("304 Not Modified", &[], &Value::Null);
+        gh.answer("304 Not Modified", &[], &Value::Null);
+        let sight = watch.look(&gh, &mine, later + EVERY_MS).await.unwrap();
+        assert_eq!(sight.me.as_deref(), Some("bob"));
+        let asked = gh.asked.lock().unwrap();
+        let tags = |nth: usize| asked[nth].iter().any(|arg| arg.starts_with("If-None"));
+        assert_eq!(asked.len(), 8);
+        assert!(!tags(4), "the list of the other account is forgotten");
+        assert!(tags(5) && tags(6) && tags(7));
     }
 
     #[tokio::test]

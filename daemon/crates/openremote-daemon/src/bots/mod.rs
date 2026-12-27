@@ -254,6 +254,10 @@ pub struct ScheduledTurnRequest {
     pub target_session_id: Option<String>,
     pub max_steps: u32,
     pub run: RunOf,
+    /// The routine as it came due. It does not run when it is off, gone or
+    /// another by the time its App is ready. `None` for a run by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<Box<Routine>>,
 }
 
 /// Request dispatched through [`BotRuntimeBridge::trigger_webhook_turn`].
@@ -723,6 +727,16 @@ impl BotsState {
     pub(crate) fn is_running(&self, bot_id: &str, run: &RunOf) -> bool {
         let id = run.wait_id(bot_id);
         self.loops.waits().iter().any(|wait| wait.id == id)
+    }
+
+    /// Whether a routine that came due may still run: it and its bot are on,
+    /// and it is what it was then.
+    pub(crate) fn still_wants(&self, due: &Routine) -> bool {
+        let still = self.routines.is_still(due).unwrap_or_else(|e| {
+            eprintln!("warning: routine {}: {e}", due.id);
+            false
+        });
+        still && self.store.get_bot(&due.bot_id).is_ok_and(|b| b.is_active())
     }
 
     /// Record how a routine's run ended, and tell the owner when it keeps

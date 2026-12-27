@@ -38,11 +38,8 @@ const EVERY: Duration = Duration::from_secs(30);
 const QUIET_MS: i64 = 2 * 60 * 1_000;
 /// So many Apps are started at a time.
 const STARTS_AT_ONCE: usize = 4;
-/// GitHub's clock and this computer's may differ by this much.
-const CLOCKS_DIFFER_MS: i64 = 2 * 60 * 1_000;
-/// How old the answer to "who am I on GitHub" may be: for telling a routine's
-/// own work apart, and for the editor, where somebody may just have signed in.
-const LOGIN_MS: i64 = 6 * 60 * 60 * 1_000;
+/// How old the answer to "who am I on GitHub" may be for the editor, where
+/// somebody may just have signed in.
 const LOGIN_NOW_MS: i64 = 15 * 1_000;
 /// Somebody looks at the editor meanwhile, so a `gh` that hangs is not waited
 /// for longer than this.
@@ -259,38 +256,31 @@ async fn ask_github(state: &BotsState, on: &[Routine], now: i64) {
             continue;
         }
         let sight = watch.look(gh.as_ref(), &source, now).await;
-        let me = match (&sight, source.kind) {
-            (Ok(sight), EventKind::PrOpened | EventKind::IssueOpened) if !sight.seen.is_empty() => {
-                watch.login(gh.as_ref(), LOGIN_MS, now).await.ok()
-            }
-            _ => None,
-        };
         drop(watch);
-        let at_work = match &me {
-            Some(_) => times_at_work(state, now),
-            None => Vec::new(),
-        };
         for routine in routines {
             let told = state.events.store.with(&routine.id, |memory| match &sight {
                 Ok(sight) => {
+                    if let Some(me) = &sight.me {
+                        memory.seen_as(me, now);
+                    }
                     memory.checked_at_ms = Some(now);
                     memory.problem = None;
                     if !memory.is_primed() {
                         memory.prime(&sight.seen, now);
-                    } else if source.kind == EventKind::IssueAssigned {
-                        memory.offer_present(sight.seen.clone(), sight.whole, now);
                     } else {
+                        // Bots, and the bots they hand work to, use the same
+                        // account as the user. So nothing it opened counts.
                         let own = |one: &Happening| {
-                            let by_me = me.is_some() && one.facts.get("author") == me.as_ref();
-                            by_me
-                                && at_work
-                                    .iter()
-                                    .any(|(from, to)| (*from..=*to).contains(&one.at_ms))
+                            sight.me.is_some() && one.facts.get("author") == sight.me.as_ref()
                         };
                         let (own, others): (Vec<_>, Vec<_>) =
                             sight.seen.iter().cloned().partition(own);
                         memory.pass_over(&own, HeldReason::OwnWork, now);
-                        memory.offer(others, now);
+                        if source.kind == EventKind::IssueAssigned {
+                            memory.offer_present(others, sight.whole, now);
+                        } else {
+                            memory.offer(others, now);
+                        }
                     }
                 }
                 Err(Some(trouble)) => memory.problem = Some(trouble.words().to_string()),
@@ -301,23 +291,6 @@ async fn ask_github(state: &BotsState, on: &[Routine], now: i64) {
             }
         }
     }
-}
-
-/// When routines were at work in the last day, with room for clocks that
-/// differ. What the signed-in account opened then may be a routine's doing.
-fn times_at_work(state: &BotsState, now: i64) -> Vec<(i64, i64)> {
-    let since = now - openremote_bots::EVENT_CATCH_UP_MS - CLOCKS_DIFFER_MS;
-    let ended = state.routines.times_at_work(since).unwrap_or_default();
-    let waits = state.loops.waits();
-    let goes_on = waits
-        .iter()
-        .filter(|wait| wait.id.starts_with("run:"))
-        .map(|wait| (wait.since, now));
-    ended
-        .into_iter()
-        .chain(goes_on)
-        .map(|(from, to)| (from - CLOCKS_DIFFER_MS, to + CLOCKS_DIFFER_MS))
-        .collect()
 }
 
 async fn tend_address(state: &BotsState, door: &mut Option<Door>, on: &[Routine]) {
@@ -364,11 +337,13 @@ async fn start(
     let settled = if batch.events.is_empty() {
         store.with(&routine.id, EventMemory::nothing_to_start)
     } else {
-        let started = scheduler::start_for(state, bridge.as_ref(), &routine, &batch).await;
-        let went = started.is_ok();
-        let settled = store.with(&routine.id, |memory| match went {
-            true => memory.started(now),
-            false => memory.not_started(now),
+        let started = scheduler::start_due(state, bridge.as_ref(), &routine, &batch).await;
+        let went = matches!(started, Some(Ok(_)));
+        let settled = store.with(&routine.id, |memory| match started {
+            Some(Ok(_)) => memory.started(now),
+            Some(Err(_)) => memory.not_started(now),
+            // The next round sees what it is now, if it is still on.
+            None => memory.called_off(),
         });
         if went {
             return settled.is_ok();
@@ -553,8 +528,12 @@ mod tests {
 
     const MINUTE: i64 = 60_000;
 
+    type Meanwhile = StdMutex<Option<Box<dyn FnOnce() + Send>>>;
+
     #[derive(Default)]
     struct Bridge {
+        /// Done while the App starts.
+        meanwhile: Meanwhile,
         fails: StdMutex<bool>,
         started: StdMutex<Vec<ScheduledTurnRequest>>,
         chat: StdMutex<Option<bool>>,
@@ -573,6 +552,9 @@ mod tests {
             req: ScheduledTurnRequest,
         ) -> BoxFuture<'a, Result<String, String>> {
             Box::pin(async move {
+                if let Some(happens) = self.meanwhile.lock().unwrap().take() {
+                    happens();
+                }
                 if *self.fails.lock().unwrap() {
                     return Err("the App is not installed".to_string());
                 }
@@ -663,6 +645,14 @@ mod tests {
                 .answer("200 OK", &[], &json!({ "workflow_runs": runs }));
         }
 
+        fn sign_in(&self, name: Option<&str>) {
+            *self.gh.me.lock().unwrap() = name.map(str::to_string);
+        }
+
+        fn page(&self, rows: &[Value]) {
+            self.gh.answer("200 OK", &[], &json!(rows));
+        }
+
         async fn look(&self, now: i64) -> usize {
             look(&self.state, &mut None, now).await
         }
@@ -677,6 +667,32 @@ mod tests {
             let row = rows.into_iter().find(|row| row["id"] == id).unwrap();
             row["watch"].clone()
         }
+    }
+
+    /// A `gh` that is slow enough for something to happen meanwhile.
+    struct SlowGh {
+        gh: Arc<FakeGh>,
+        meanwhile: Meanwhile,
+    }
+
+    impl GhRunner for SlowGh {
+        fn run<'a>(
+            &'a self,
+            asked: GhInvocation,
+        ) -> BoxFuture<'a, Result<GhCommandOutput, GithubError>> {
+            if let Some(happens) = self.meanwhile.lock().unwrap().take() {
+                happens();
+            }
+            self.gh.run(asked)
+        }
+    }
+
+    fn issue(number: u64, author: &str, ms: i64) -> Value {
+        json!({
+            "number": number, "title": format!("Issue {number}"), "user": { "login": author },
+            "updated_at": at(ms), "created_at": at(ms), "head": { "ref": "b" },
+            "repository": { "full_name": "acme/app" }
+        })
     }
 
     /// A `gh` that never answers.
@@ -834,33 +850,158 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pull_request_of_a_routines_own_does_not_start_it() {
+    async fn nothing_the_signed_in_account_opened_starts_a_routine() {
+        for kind in [
+            EventKind::PrOpened,
+            EventKind::IssueOpened,
+            EventKind::IssueAssigned,
+        ] {
+            let set = Setting::new();
+            let id = set.routine(kind, false);
+            set.sign_in(Some("me"));
+            set.page(&[]);
+            assert_eq!(set.look(NOW).await, 0);
+            // No routine has ever run: a bot's chat may have opened it, or
+            // another bot that was handed the work.
+            let now = NOW + 2 * MINUTE;
+            set.page(&[issue(1, "me", now)]);
+            assert_eq!(set.look(now).await, 0, "{kind:?}");
+            let held = set.watch_of(&id)["held"]["text"].clone();
+            assert_eq!(held, HeldReason::OwnWork.words());
+            let now = now + 2 * MINUTE;
+            set.page(&[issue(2, "ann", now), issue(1, "me", now)]);
+            assert_eq!(set.look(now).await, 1, "{kind:?}");
+            let prompt = set.prompts().remove(0);
+            assert!(prompt.contains("Issue 2") && !prompt.contains("Issue 1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_until_rma_knows_who_is_signed_in() {
         let set = Setting::new();
-        let id = set.routine(EventKind::PrOpened, false);
-        let now = now_ms();
-        let pull = |number: u64, author: &str, ms: i64| {
-            json!({
-                "number": number, "title": "T", "user": { "login": author },
-                "head": { "ref": "b" }, "created_at": at(ms)
-            })
-        };
-        set.gh.answer("200 OK", &[], &json!([]));
-        set.look(now).await;
-        let ended = RoutineEnd {
-            outcome: RunOutcome::Succeeded,
-            steps: 1,
-            session_id: None,
-            error: None,
-            started_at: now - MINUTE,
-        };
-        set.state.finish_routine_run(&id, ended).unwrap();
-        let later = now + 3 * MINUTE;
-        let page = json!([pull(2, "ann", now), pull(1, "me", now)]);
-        set.gh.answer("200 OK", &[], &page);
-        set.gh.answer("200 OK", &[], &json!({ "login": "me" }));
-        assert_eq!(set.look(later).await, 1);
+        let _ = set.routine(EventKind::PrOpened, false);
+        set.sign_in(Some("me"));
+        set.page(&[]);
+        set.look(NOW).await;
+        // The list can be had, and the name cannot.
+        set.sign_in(None);
+        let now = NOW + 2 * MINUTE;
+        set.gh.answer("502 Bad Gateway", &[], &Value::Null);
+        set.page(&[issue(1, "me", now), issue(2, "ann", now)]);
+        assert_eq!(set.look(now).await, 0);
+        set.gh.answers.lock().unwrap().clear();
+        set.sign_in(Some("me"));
+        let later = now + 5 * MINUTE;
+        set.page(&[issue(1, "me", now), issue(2, "ann", now)]);
+        assert_eq!(set.look(later).await, 1, "what came meanwhile is not lost");
         let prompt = set.prompts().remove(0);
-        assert!(prompt.contains("ann") && !prompt.contains("\"me\""));
+        assert!(prompt.contains("Issue 2") && !prompt.contains("Issue 1"));
+    }
+
+    #[tokio::test]
+    async fn another_account_does_not_start_on_its_old_issues() {
+        let mut set = Setting::new();
+        let _ = set.routine(EventKind::IssueAssigned, false);
+        set.sign_in(Some("ann"));
+        set.page(&[]);
+        assert_eq!(set.look(NOW).await, 0);
+        let old: Vec<Value> = (1..=20).map(|n| issue(n, "cy", NOW - MINUTE)).collect();
+        // Also when the account changed while RMA was off.
+        for (round, name) in [(1, "bob"), (2, "dee")] {
+            if round == 2 {
+                set.restart();
+            }
+            let now = NOW + round * 10 * MINUTE;
+            set.sign_in(Some(name));
+            set.page(&old);
+            assert_eq!(set.look(now).await, 0, "{name}");
+            let mut more = old.clone();
+            more.push(issue(20 + u64::try_from(round).unwrap(), "cy", now));
+            set.page(&more);
+            assert_eq!(set.look(now + 2 * MINUTE).await, 1, "{name}");
+            assert_eq!(set.prompts().last().unwrap().matches("Issue ").count(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_routine_stopped_while_rma_looks_does_not_start() {
+        type Change = fn(&BotsState, &str);
+        let changes: [(&str, Change); 4] = [
+            ("off", |state, id| {
+                state.routines.pause_routine(id).unwrap();
+            }),
+            ("gone", |state, id| {
+                assert!(state.routines.delete_routine(id).unwrap());
+            }),
+            ("changed", |state, id| {
+                let edit = openremote_bots::RoutineEdit {
+                    instruction: Some("Only count them".into()),
+                    ..Default::default()
+                };
+                state.routines.edit_row(id, &edit).unwrap();
+            }),
+            ("its bot is off", |state, _| {
+                let mut bot = state.store.get_bot("ops-bot").unwrap();
+                bot.paused = true;
+                state.store.save_bot(&bot).unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            // While GitHub is asked, and while the App starts.
+            for late in [false, true] {
+                let set = Setting::new();
+                let id = set.routine(EventKind::CheckFailed, false);
+                set.failed(&[]);
+                set.look(NOW).await;
+                let now = NOW + 2 * MINUTE;
+                set.failed(&[(2, now)]);
+                let (state, of) = (set.state.clone(), id.clone());
+                let happens: Box<dyn FnOnce() + Send> = Box::new(move || change(&state, &of));
+                if late {
+                    *set.bridge.meanwhile.lock().unwrap() = Some(happens);
+                    // As the bridge says when it finds the routine changed.
+                    *set.bridge.fails.lock().unwrap() = true;
+                } else {
+                    set.state.events.set_gh(Arc::new(SlowGh {
+                        gh: Arc::clone(&set.gh),
+                        meanwhile: StdMutex::new(Some(happens)),
+                    }));
+                }
+                assert_eq!(set.look(now).await, 0, "{what}, {late}");
+                assert!(set.prompts().is_empty(), "{what}, {late}");
+                let runs = set.state.routines.list_runs(&id).unwrap();
+                assert!(runs.is_empty(), "{what}, {late}: no failure of its own");
+
+                *set.bridge.fails.lock().unwrap() = false;
+                let goes_on = usize::from(what == "changed");
+                assert_eq!(set.look(now + 1).await, goes_on, "{what}, {late}");
+                if goes_on == 1 {
+                    assert!(set.prompts()[0].starts_with("Only count them"));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fix_that_keeps_failing_runs_three_times_a_day() {
+        let set = Setting::new();
+        let id = set.routine(EventKind::CheckFailed, false);
+        set.failed(&[]);
+        set.look(NOW).await;
+        // Each run pushes to the branch, and its check fails again.
+        let mut started = Vec::new();
+        for n in 1..=40_i64 {
+            let now = NOW + n * 30 * MINUTE;
+            let failed = run(n.unsigned_abs(), 1, "failure", "fix-it", now);
+            let page = json!({ "workflow_runs": [failed] });
+            set.gh.answer("200 OK", &[], &page);
+            if set.look(now).await == 1 {
+                started.push(n);
+            }
+        }
+        assert_eq!(started, [1, 2, 3]);
+        let held = set.watch_of(&id)["held"]["text"].clone();
+        assert_eq!(held, HeldReason::SameThing.words());
     }
 
     #[tokio::test]

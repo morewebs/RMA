@@ -464,6 +464,18 @@ impl Routine {
         }
     }
 
+    /// Whether this is on and does and waits for what `before` did.
+    fn is_still(&self, before: &Self) -> bool {
+        self.enabled
+            && self.id == before.id
+            && self.bot_id == before.bot_id
+            && self.instruction == before.instruction
+            && self.target_session_id == before.target_session_id
+            && self.cron_5 == before.cron_5
+            && self.timezone == before.timezone
+            && self.event == before.event
+    }
+
     /// When this fires next after `after_ms`, on the clocks of its zone. What
     /// an event starts never does.
     fn next_after(&self, after_ms: i64) -> Result<i64, RoutineError> {
@@ -1469,16 +1481,6 @@ impl RoutinesStore {
         Ok(changed)
     }
 
-    /// When the runs that ended since `since_ms` began and ended. What was made
-    /// in between may be their own doing.
-    pub fn times_at_work(&self, since_ms: i64) -> Result<Vec<(i64, i64)>, RoutineError> {
-        let runs = self.load()?.runs.into_iter();
-        Ok(runs
-            .filter(|run| run.finished_at_ms >= since_ms)
-            .map(|run| (run.started_at_ms, run.finished_at_ms))
-            .collect())
-    }
-
     pub fn pause_routine(&self, id: &str) -> Result<Routine, RoutineError> {
         let _guard = self.lock();
         let mut state = self.load()?;
@@ -1692,6 +1694,37 @@ impl RoutinesStore {
         let mut state = self.load()?;
         if let Some(r) = state.routines.iter_mut().find(|r| r.id == routine_id) {
             r.running = true;
+            self.save(&state)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a routine that came due is still what it was then, and not off,
+    /// gone or another.
+    pub fn is_still(&self, due: &Routine) -> Result<bool, RoutineError> {
+        Ok(self.list_routines()?.iter().any(|r| r.is_still(due)))
+    }
+
+    /// As `start_run`, if the routine is still what it was when it came due.
+    /// One write: what was turned off before it does not begin.
+    pub fn start_run_of(&self, due: &Routine) -> Result<bool, RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let Some(r) = state.routines.iter_mut().find(|r| r.is_still(due)) else {
+            return Ok(false);
+        };
+        r.running = true;
+        self.save(&state)?;
+        Ok(true)
+    }
+
+    /// The run that was to begin did not, and that is nobody's failure.
+    pub fn call_off_run(&self, routine_id: &str) -> Result<(), RoutineError> {
+        let _guard = self.lock();
+        let mut state = self.load()?;
+        let of_it = |r: &&mut Routine| r.id == routine_id && r.running;
+        if let Some(r) = state.routines.iter_mut().find(of_it) {
+            r.running = false;
             self.save(&state)?;
         }
         Ok(())

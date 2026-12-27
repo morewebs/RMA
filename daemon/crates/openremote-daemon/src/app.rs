@@ -559,6 +559,11 @@ impl BotRuntimeBridge for DaemonBotBridge {
             let chat = match target {
                 Some(chat) => {
                     let _ = app.supervisor.set_session_brief_mode(&chat, Some(mode_str));
+                    let status = app.supervisor.session(&chat).map(|s| s.status);
+                    if matches!(status, Ok(SessionStatus::Stopped | SessionStatus::Failed)) {
+                        let woken = app.supervisor.resume(&chat).await;
+                        woken.map_err(|e| e.to_string())?;
+                    }
                     chat
                 }
                 None => {
@@ -589,8 +594,27 @@ impl BotRuntimeBridge for DaemonBotBridge {
             let starting = app.bots.loops.reserve(&wait.id);
             let noted = app.bots.loops.wait_for(wait.clone());
             noted.map_err(|e| e.to_string())?;
-            if let RunOf::Routine(id) = &req.run {
-                let _ = app.bots.routines.start_run(id);
+            // The App took a while to start. Nothing below waits for anything
+            // before the message is on its way.
+            let bot = app.bots.store.get_bot(&req.bot_id);
+            let goes = bot.is_ok_and(|bot| bot.is_active())
+                && match (&req.due, &req.run) {
+                    (Some(due), _) => app.bots.routines.start_run_of(due).unwrap_or(false),
+                    (None, RunOf::Routine(id)) => {
+                        let _ = app.bots.routines.start_run(id);
+                        true
+                    }
+                    _ => true,
+                };
+            if !goes {
+                app.bots.loops.done(&wait);
+                // A chat nothing was said in is of no use to anyone.
+                if target.is_none() {
+                    if let Err(e) = crate::sync::delete_private(&app, chat).await {
+                        eprintln!("warning: bot {}: an unused chat: {e}", req.bot_id);
+                    }
+                }
+                return Err("it was turned off, changed or deleted before it began".to_string());
             }
             let sent = send_scheduled(&app, &chat, &req.prompt).await;
             if let Err(e) = sent {
