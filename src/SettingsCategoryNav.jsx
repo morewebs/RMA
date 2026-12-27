@@ -1,5 +1,5 @@
 import { useLayoutEffect } from 'react'
-import { CaretLeft, CaretRight, GearSix } from '@phosphor-icons/react'
+import { ArrowLeft, CaretRight, GearSix } from '@phosphor-icons/react'
 
 /** Scrolls a rail by as little as shows its open page's button, and nothing around it. */
 export function showOpenPage(nav) {
@@ -89,7 +89,7 @@ export function SettingsCategoryHeader({
         onClick={backToDirectory}
         aria-label="Back to settings"
       >
-        <CaretLeft size={18} aria-hidden="true" />
+        <ArrowLeft size={22} aria-hidden="true" />
         {label}
       </button>
     </header>
