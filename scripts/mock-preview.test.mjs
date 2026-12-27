@@ -609,6 +609,21 @@ test('the bots scenario has chats of bots, a run on request and a log RMA made',
   assert.deepEqual(made.map(({ bot_id, started_by }) => [bot_id, started_by]), [['morning-repo-digest', 'routine']])
 })
 
+test('the bot-events scenario has event routines in every state', async t => {
+  const { api } = await fixture(t, { scenario: 'bot-events' })
+  const { rows } = await api.call('GET', '/routines')
+  const events = rows.filter(row => row.event)
+  assert.ok(events.some(row => row.watch?.problem) && events.some(row => row.watch?.held) && events.some(row => !row.enabled))
+  assert.ok(rows.some(row => row.kind === 'goal'))
+  const known = await api.call('GET', '/event-routines')
+  assert.equal(known.events.find(each => each.kind === 'check_failed').needs, 'gh_signed_out')
+  const event = { kind: 'chat_finished', only_tells: true }
+  const { routine } = await api.call('POST', '/event-routines', { bot_id: 'scout', name: 'N', instruction: 'I', event, replaces: 'goal-old' })
+  const after = (await api.call('GET', '/routines')).rows
+  assert.deepEqual(after.find(row => row.id === routine.id).event, event)
+  assert.ok(!after.some(row => row.id === 'goal-old'))
+})
+
 test('the first-bot scenario starts with no bots', async t => {
   const { api } = await fixture(t, { scenario: 'first-bot' })
   const { bots } = await api.call('GET', '/bots?include=full')

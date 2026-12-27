@@ -410,8 +410,13 @@ pub struct BotConfig {
     pub effort: Option<String>,
     #[serde(default)]
     pub visibility: BotVisibility,
+    /// The bot changes files only in its folder.
     #[serde(default)]
     pub isolated_computer: bool,
+    /// Its owner has chosen that since it holds. It was a setting before it
+    /// did anything, so one saved then is asked about once.
+    #[serde(default)]
+    pub folder_limit_answered: bool,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     #[serde(default)]
@@ -470,6 +475,7 @@ impl BotConfig {
             effort: None,
             visibility: BotVisibility::Private,
             isolated_computer: false,
+            folder_limit_answered: false,
             permission_mode: PermissionMode::AskForApproval,
             memory_mode: MemoryMode::Openremote,
             delegation_bot_ids: Vec::new(),

@@ -17,6 +17,7 @@
 mod chatgpt_plan;
 mod connection;
 pub mod driver;
+mod folder_limit;
 mod managed_account;
 pub mod resolve;
 mod tasks;

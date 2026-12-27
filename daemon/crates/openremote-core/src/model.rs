@@ -130,6 +130,10 @@ pub struct HarnessHonors {
     pub plugins: bool,
     pub tools: bool,
     pub attachments: bool,
+    /// Its commands and file edits can be kept to one folder on this
+    /// computer, by the system and not by its word.
+    #[serde(default)]
+    pub folder_limit: bool,
 }
 
 /// How a person signs an App's added account in.

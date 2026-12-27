@@ -12,6 +12,7 @@
 //! (`Tier::Chat`, documented in `docs/cloud-trust-model.md`).
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openremote_core::{Receipt, ReceiptStatus, Session, SessionId};
+use openremote_machine::git::Links;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
@@ -288,32 +290,28 @@ fn validate_relative_repo_path(rel: &str) -> Result<PathBuf, SnapshotError> {
     Ok(clean)
 }
 
-fn git_command(dir: &Path, index_file: Option<&Path>) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.current_dir(dir)
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.untrackedCache=false",
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            "core.safecrlf=false",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+fn git_command<A: AsRef<OsStr>>(
+    dir: &Path,
+    index_file: Option<&Path>,
+    args: &[A],
+) -> tokio::process::Command {
+    let mut all = [
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "core.safecrlf=false",
+    ]
+    .map(OsStr::new)
+    .to_vec();
+    all.extend(args.iter().map(|arg| -> &OsStr { arg.as_ref() }));
+    let cmd = openremote_machine::git::command("git", dir, &all);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // A snapshot given up on must not go on reading the project.
-        .kill_on_drop(true)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        // Clear ambient git overrides so a parent hook or shell environment
-        // cannot redirect reads/writes into a different repository or index.
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+        .kill_on_drop(true);
     if let Some(index) = index_file {
         cmd.env("GIT_INDEX_FILE", index);
     }
@@ -329,7 +327,7 @@ async fn run_git(
     index_file: Option<&Path>,
     args: &[&str],
 ) -> Result<std::process::Output, SnapshotError> {
-    let output = git_command(dir, index_file).args(args).output().await?;
+    let output = git_command(dir, index_file, args).output().await?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let detail = if stderr.is_empty() {
@@ -356,11 +354,10 @@ fn normalize_git_path(raw: &str) -> PathBuf {
 /// Resolve the top-level working tree directory for `dir`, or `Ok(None)` when
 /// `dir` is not inside a git working tree (or when `git` is not installed).
 pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotError> {
-    if !dir.is_dir() || crate::git_place::place(dir).is_none() {
+    let Some(root) = crate::git_place::root(dir).filter(|_| dir.is_dir()) else {
         return Ok(None);
-    }
-    let inside = match git_command(dir, None)
-        .args(["rev-parse", "--is-inside-work-tree"])
+    };
+    let inside = match git_command(&root, None, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .await
     {
@@ -371,8 +368,7 @@ pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotEr
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
         return Ok(None);
     }
-    let top = git_command(dir, None)
-        .args(["rev-parse", "--show-toplevel"])
+    let top = git_command(&root, None, &["rev-parse", "--show-toplevel"])
         .output()
         .await?;
     if !top.status.success() {
@@ -382,14 +378,17 @@ pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotEr
     if raw.is_empty() {
         return Ok(None);
     }
-    Ok(Some(normalize_git_path(&raw)))
+    let top = normalize_git_path(&raw);
+    // A repository's settings can put its files in another folder.
+    if std::fs::canonicalize(&top)? != std::fs::canonicalize(&root)? {
+        return Ok(None);
+    }
+    Ok(Some(top))
 }
 
 async fn has_head_tree(repo_root: &Path) -> Result<bool, SnapshotError> {
-    let out = git_command(repo_root, None)
-        .args(["rev-parse", "--verify", "-q", "HEAD^{tree}"])
-        .output()
-        .await?;
+    let args = ["rev-parse", "--verify", "-q", "HEAD^{tree}"];
+    let out = git_command(repo_root, None, &args).output().await?;
     Ok(out.status.success())
 }
 
@@ -442,6 +441,19 @@ async fn clear_stale_lock(index: &Path) {
     }
 }
 
+/// `git add -A`, but a repository inside this one is only recorded, never
+/// looked into.
+async fn add_all(repo_root: &Path, index_path: &Path) -> Result<(), SnapshotError> {
+    let index = Some(index_path);
+    let listed = run_git(repo_root, index, Links::LIST).await?;
+    let links = Links::read(repo_root, &String::from_utf8_lossy(&listed.stdout));
+    for call in links.map_err(SnapshotError::Git)?.add(&["-A"]) {
+        let call: Vec<&str> = call.iter().map(String::as_str).collect();
+        run_git(repo_root, index, &call).await?;
+    }
+    Ok(())
+}
+
 async fn capture_working_tree_with_index(
     repo_root: &Path,
     index_path: &Path,
@@ -455,7 +467,7 @@ async fn capture_working_tree_with_index(
     } else {
         run_git(repo_root, Some(index_path), &["read-tree", "--empty"]).await?;
     }
-    run_git(repo_root, Some(index_path), &["add", "-A", "--", "."]).await?;
+    add_all(repo_root, index_path).await?;
     write_tree(repo_root, index_path).await
 }
 
@@ -466,7 +478,7 @@ async fn capture_into_kept_index(
     index_path: &Path,
 ) -> Result<String, SnapshotError> {
     let index = Some(index_path);
-    run_git(repo_root, index, &["add", "-A", "--", "."]).await?;
+    add_all(repo_root, index_path).await?;
     // `add` leaves two things as the last snapshot had them: a file ignored
     // since then stays in, and an ignored file HEAD has gained since then
     // stays out. Seeding from HEAD, as a new index is, would settle both.
@@ -556,8 +568,7 @@ async fn run_git_with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<(), SnapshotError> {
-    let mut child = git_command(repo_root, Some(index_path))
-        .args(args)
+    let mut child = git_command(repo_root, Some(index_path), args)
         .stdin(Stdio::piped())
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -635,8 +646,7 @@ pub async fn pin_snapshot(
 
 async fn ensure_tree_exists(repo_root: &Path, sha: &str) -> Result<(), SnapshotError> {
     validate_sha(sha)?;
-    let out = git_command(repo_root, None)
-        .args(["cat-file", "-t", sha])
+    let out = git_command(repo_root, None, &["cat-file", "-t", sha])
         .output()
         .await?;
     if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "tree" {
@@ -1337,6 +1347,33 @@ mod tests {
         run_git_sync(tmp.path(), &["add", "."]);
         run_git_sync(tmp.path(), &["commit", "-m", "initial"]);
         tmp
+    }
+
+    /// A repository an agent made inside the project brings settings of its
+    /// own: a snapshot records its commit and starts nothing it names.
+    #[tokio::test]
+    async fn a_snapshot_starts_nothing_a_repository_inside_names() {
+        let repo = init_repo();
+        let root = resolve_repo_root(repo.path()).await.unwrap().unwrap();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        run_git_sync(&sub, &["init"]);
+        fs::write(sub.join("a.txt"), "one\n").unwrap();
+        run_git_sync(&sub, &["add", "."]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        run_git_sync(&sub, &[&who[..], &["commit", "-m", "one"]].concat());
+        let kept = repo.path().join(".git/kept-index");
+        let first = capture_working_tree(&root, Some(&kept)).await.unwrap();
+
+        let filter = "echo ran >> ran.log; cat";
+        run_git_sync(&sub, &["config", "filter.x.clean", filter]);
+        fs::write(sub.join(".gitattributes"), "*.txt filter=x\n").unwrap();
+        fs::write(sub.join("a.txt"), "two\n").unwrap();
+        let next = capture_working_tree(&root, Some(&kept)).await.unwrap();
+        assert_eq!(first, next);
+        assert!(!sub.join("ran.log").exists());
+        let listed = run_git_sync(&root, &["ls-tree", &next, "sub"]);
+        assert!(listed.starts_with("160000 commit"), "{listed}");
     }
 
     #[test]

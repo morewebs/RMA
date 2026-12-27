@@ -3,8 +3,29 @@
 
 use std::ptr;
 
-use windows_sys::Win32::System::Registry::{HKEY, RRF_RT_REG_SZ, RegGetValueW};
+use windows_sys::Win32::System::Registry::{HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
 pub(super) use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+/// A whole-number value.
+pub(super) fn number(root: HKEY, key: &str, name: &str) -> Option<u32> {
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let (key, name) = (wide(key), wide(name));
+    let mut value = 0u32;
+    let mut bytes = 4u32;
+    // SAFETY: the names end in a zero, and the value has the size passed.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            ptr::null_mut(),
+            (&raw mut value).cast(),
+            &mut bytes,
+        )
+    };
+    (status == 0).then_some(value)
+}
 
 /// A text value with its `%VARIABLES%` filled in.
 pub(super) fn text(root: HKEY, key: &str, name: &str) -> Option<String> {

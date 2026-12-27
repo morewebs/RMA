@@ -19,6 +19,7 @@ import PickerMenu from './PickerMenu.jsx'
 import RoutineEditor from './RoutineEditor.jsx'
 import RoutineList, { RoutineFindings, useRoutines } from './RoutineList.jsx'
 import Toggle from './Toggle.jsx'
+import { FOLDER_LIMIT, folderLimit, groupLimit } from './bot-folder-limit.js'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -71,11 +72,13 @@ function Editor({ value, label, placeholder, onSave }) {
   )
 }
 
-function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onConnect, onAutomations, onOpenChat }) {
+function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSuggestion, onDismissSuggestion, onAutomations, onOpenChat }) {
   const { config } = bot
   const [editing, setEditing] = useState(null)
   const automations = bot.automations ?? []
-  const suggestions = bot.suggestions ?? []
+  // Bots made from a template used to get a hint to connect services RMA does
+  // not read.
+  const suggestions = (bot.suggestions ?? []).filter((item) => item.action_kind !== 'connectors')
   const { active } = partitionBotThreads(bot.threads)
   return (
     <div className="bp-section">
@@ -112,9 +115,7 @@ function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSug
           {suggestions.map((item) => (
             <li key={item.id}>
               <span><b>{item.title}</b>{item.detail && <small>{item.detail}</small>}</span>
-              {item.action_kind === 'connectors'
-                ? <button type="button" className="bt-btn bt-btn--sm" onClick={onConnect}>Connect</button>
-                : <button type="button" className="bt-btn bt-btn--sm" onClick={() => onPromoteSuggestion(config.id, item.id)}>Add paused</button>}
+              <button type="button" className="bt-btn bt-btn--sm" onClick={() => onPromoteSuggestion(config.id, item.id)}>Add paused</button>
               <button type="button" className="bp-icon" aria-label={`Dismiss ${item.title}`} title="Dismiss" onClick={() => onDismissSuggestion(config.id, item.id)}>
                 <X size={12} aria-hidden="true" />
               </button>
@@ -123,7 +124,7 @@ function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSug
         </ul>
       </>}
       {onAutomations && <button type="button" className="bp-link" onClick={() => { routinesRequest.send(true); onAutomations() }}>See the routines of every bot</button>}
-      {editing && <RoutineEditor api={api} bot={bot} row={editing.id ? editing : null} onSaved={list.reload} onConnect={() => { setEditing(null); onConnect() }} onClose={() => setEditing(null)} />}
+      {editing && <RoutineEditor api={api} bot={bot} row={editing.id ? editing : null} onSaved={list.reload} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -224,7 +225,8 @@ export default function BotDetails({
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const server = config.backend && config.backend.kind !== 'local_app'
   const run = useBotRun(config, machine)
-  const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
+  const limit = folderLimit(config, harnesses.find((row) => row.id === config.harness_id), appName, server)
+  const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled && connectorSpec(entry.kind)?.delivers)
   const working = routines.rows.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
   const rules = (bot.guard_rules ?? []).length
   const project = projects.find((each) => each.folders?.includes(config.works_in))
@@ -326,7 +328,7 @@ export default function BotDetails({
           </div>
         </>}
         {section === 'routines' && <Routines bot={bot} api={api} list={routines} onSchedule={schedule} onToggleAutomation={onToggleAutomation}
-          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onConnect={() => onSection('connections')} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
+          onPromoteSuggestion={onPromoteSuggestion} onDismissSuggestion={onDismissSuggestion} onAutomations={onAutomations} onOpenChat={onOpenChat} />}
         {section === 'files' && <FilesSection chat={chat} onChanges={onChanges} onCanvas={onCanvas} />}
         {section === 'instructions' && <div className="bp-section is-tall">
           <p className="bp-hint">Who it is and how it should work. It reads this at the start of every conversation.</p>
@@ -339,7 +341,7 @@ export default function BotDetails({
         {section === 'memory/history' && <BotMemoryHistory bot={bot} onRestore={onUndoMemory} onDone={back} />}
         {section === 'connections' && <BotConnections bot={bot} allBots={allBots} onSave={onSave} onSection={onSection} />}
         {section === 'connections/who' && <BotAccess bot={bot} onSave={onSave} onDone={back} />}
-        {top === 'connections' && inner && inner !== 'who' && <BotConnection bot={bot} at={inner} vault={vault} onSave={onSave} onDone={back} />}
+        {top === 'connections' && inner && inner !== 'who' && <BotConnection bot={bot} at={inner} allBots={allBots} vault={vault} onSave={onSave} onDone={back} />}
         {section === 'app/server' && <BotServer bot={bot} vault={vault} onTest={onTestServer} onSave={onSave} onDone={back} />}
         {top === 'guard' && <BotGuard bot={bot} view={inner} onSection={onSection} {...guard} />}
         {section === 'works-in' && <div className="bp-section">
@@ -356,10 +358,10 @@ export default function BotDetails({
               items={[{ id: '', name: 'Its own folder' }, ...projects.filter((each) => each.folders?.[0]).map((each) => ({ id: each.folders[0], name: projectName(each) }))]}
               onChoose={(id) => { setPicker(null); void save({ config: { works_in: id || null } }) }} onClose={() => setPicker(null)} />
           )}
-          <div className="bp-switch">
-            <span>Run commands only in its own folder<small>RMA remembers this, but does not hold the bot to it yet.</small></span>
-            <Toggle checked={Boolean(config.isolated_computer)} label="Run commands only in its own folder" onChange={() => save({ config: { isolated_computer: !config.isolated_computer } })} />
-          </div>
+          {(limit.offer || limit.on) && <div className="bp-switch-row">
+            <span>{FOLDER_LIMIT}<small>{limit.detail}</small></span>
+            <Toggle checked={limit.on} label={FOLDER_LIMIT} onChange={() => save({ config: { isolated_computer: !limit.on, folder_limit_answered: true } })} />
+          </div>}
         </div>}
         {section === 'app' && <div className="bp-section">
           {server ? <>
@@ -374,6 +376,7 @@ export default function BotDetails({
           </> : <>
             <BotRunPickers run={run} value={config} onChange={(patch) => save({ config: patch })} />
             <BotRunNotice run={run} />
+            {limit.stops && <button type="button" className="bp-link" data-step="works-in" onClick={() => onSection('works-in')}>It won't run here while it is kept to its folder</button>}
             <p className="bp-hint">New conversations and routines use this. An open conversation keeps its own until you change it there.</p>
             <button type="button" className="bp-link" data-step="app/server" onClick={() => onSection('app/server')}>Use an agent on a server instead</button>
           </>}
@@ -387,6 +390,7 @@ export default function BotDetails({
 /// The same panel for a group: who is in it, and what was said before.
 export function GroupDetails({ group, members, earlier = [], runs = [], activeId = null, onClose, onOpenBot, onOpenChat, onDeleteGroup }) {
   const [armed, setArmed] = useState(null)
+  const limit = groupLimit(members)
   return (
     <>
       <header className="bp-panel-head">
@@ -402,6 +406,7 @@ export function GroupDetails({ group, members, earlier = [], runs = [], activeId
             </button>
           ))}
         </nav>
+        {limit && <p className="bp-hint">{limit}</p>}
         {(earlier.length > 0 || runs.length > 0) && <Earlier earlier={earlier} runs={runs} activeId={activeId} onOpenChat={onOpenChat} />}
         <div className="bp-nav bp-nav--end">
           <Armed id="group" armed={armed} setArmed={setArmed} icon={<Trash size={16} aria-hidden="true" />}

@@ -20,6 +20,7 @@ use openremote_core::{
     TurnOutcome, now_ms, title_from,
 };
 use openremote_harness::{DriverEvent, ModelDescriptor};
+use openremote_machine::git::Links;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
@@ -2610,6 +2611,12 @@ impl Supervisor {
                         unsaved.unreachable, unsaved.head
                     ));
                 }
+                if !unsaved.inside.is_empty() {
+                    notes.push(format!(
+                        "the Git repositories inside it went too: {}",
+                        one_line(&unsaved.inside.join(", "), 200)
+                    ));
+                }
             }
             Err(_) => notes.push("git could not read it, so whatever it held was discarded".into()),
         }
@@ -4551,7 +4558,8 @@ const GIT_CHECKOUT: Duration = Duration::from_secs(50);
 
 fn git_budget(args: &[&std::ffi::OsStr]) -> Duration {
     let word = |at: usize| args.get(at).and_then(|arg| arg.to_str());
-    match (word(0), word(1)) {
+    let at = openremote_machine::git::subcommand(args);
+    match (word(at), word(at + 1)) {
         (Some("worktree"), Some("add")) => GIT_CHECKOUT,
         _ => GIT_BUDGET,
     }
@@ -4571,27 +4579,15 @@ async fn run_git_with(
     args: &[&std::ffi::OsStr],
     envs: &[(&str, &std::ffi::OsStr)],
 ) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args([
-        "--no-pager",
-        "--no-optional-locks",
-        "-c",
-        "core.fsmonitor=false",
-    ]);
+    let mut all = vec![std::ffi::OsStr::new("--no-optional-locks")];
     // A worktree under the data folder adds its own path to every file's:
     // deep repositories pass the old 260-character limit without this.
     #[cfg(windows)]
-    cmd.args(["-c", "core.longpaths=true"]);
-    cmd.args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-        .envs(envs.iter().copied())
-        .stdin(std::process::Stdio::null())
+    all.extend(["-c", "core.longpaths=true"].map(std::ffi::OsStr::new));
+    all.extend(args);
+    let cmd = openremote_machine::git::command("git", dir, &all);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.envs(envs.iter().copied())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -4653,18 +4649,25 @@ async fn run_git_str(dir: &Path, args: &[&str]) -> Result<String, String> {
     run_git_args(dir, &os_args).await
 }
 
+/// Git in a repository's main folder, which may be the repository itself.
+async fn run_git_in_main(main: &Path, args: &[&str]) -> Result<String, String> {
+    run_git_args(main, &openremote_machine::git::in_main(main, args)).await
+}
+
 async fn create_worker_worktree(
     data_dir: &Path,
     lead_ws: &Path,
     branch: Option<&str>,
     base_branch: Option<&str>,
 ) -> Result<WorktreeCreated, String> {
-    let place = crate::git_place::place(lead_ws).ok_or_else(|| {
-        format!(
-            "Cannot create an isolated worktree: {} is not inside a git repository.",
-            lead_ws.display()
-        )
-    })?;
+    let place = crate::git_place::place(lead_ws)
+        .filter(|_| crate::git_place::root(lead_ws).is_some())
+        .ok_or_else(|| {
+            format!(
+                "Cannot create an isolated worktree: {} is not inside a git repository.",
+                lead_ws.display()
+            )
+        })?;
     let base_branch = base_branch.map(str::trim).filter(|s| !s.is_empty());
     let base_ref = match base_branch {
         Some(b) => validate_git_ref(b)?,
@@ -4673,7 +4676,7 @@ async fn create_worker_worktree(
     // The commit itself, also for a tag: the branch is made at it, and a
     // failed start takes the branch back only while it is still there.
     let base_sha = run_git_str(
-        lead_ws,
+        &place.root,
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )
     .await
@@ -4702,6 +4705,7 @@ async fn create_worker_worktree(
         wt_os,
         std::ffi::OsStr::new(&base_sha),
     ];
+    let args = openremote_machine::git::in_main(&place.main, &args);
     if let Err(e) = run_git_args(&place.main, &args).await {
         // Git keeps what it made when it fails late (a post-checkout hook
         // that fails, as Git LFS's does without git-lfs), and a checkout
@@ -4738,7 +4742,7 @@ async fn create_worker_worktree(
     // A worktree holds commits only: what the lead has not committed stays
     // behind, which a lead branching from its own HEAD may not expect.
     if base_branch.is_none() {
-        if let Ok(status) = run_git_str(lead_ws, &["status", "--porcelain"]).await {
+        if let Ok(status) = run_git_str(&place.root, &["status", "--porcelain"]).await {
             let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
             if changed > 0 {
                 notes.push(format!(
@@ -4760,7 +4764,7 @@ async fn create_worker_worktree(
 
 /// Whether `repo` surely has no branch `name`.
 async fn branch_absent(repo: &Path, name: &str) -> bool {
-    run_git_str(
+    run_git_in_main(
         repo,
         &[
             "for-each-ref",
@@ -4787,7 +4791,7 @@ async fn take_back_worktree(
     if let Some((branch, base_sha)) = made {
         // Deleted only while it still points where it was made.
         let reference = format!("refs/heads/{branch}");
-        run_git_str(repo, &["update-ref", "-d", &reference, base_sha])
+        run_git_in_main(repo, &["update-ref", "-d", &reference, base_sha])
             .await
             .map_err(|e| format!("branch {branch} was kept ({})", one_line(&e, 200)))?;
     }
@@ -4915,6 +4919,8 @@ pub enum CleanError {
         uncommitted: Option<usize>,
         /// Commits on a detached HEAD that no branch, tag or remote holds.
         unreachable: usize,
+        /// Repositories inside the worktree, which may hold unsaved work.
+        inside: Vec<String>,
     },
     Refused(String),
 }
@@ -4948,6 +4954,14 @@ impl CleanError {
         match self {
             CleanError::Unsaved { unreachable, .. } if *unreachable > 0 => Some(*unreachable),
             _ => None,
+        }
+    }
+
+    /// The repositories inside the worktree that stood in the way.
+    pub fn inside(&self) -> &[String] {
+        match self {
+            CleanError::Unsaved { inside, .. } => inside,
+            CleanError::Refused(_) => &[],
         }
     }
 }
@@ -4994,11 +5008,14 @@ struct Unsaved {
     head: String,
     /// The branch HEAD is on; none when it is detached.
     branch: Option<String>,
+    /// Repositories inside this one. RMA does not look into them, and a
+    /// submodule's own commits can go with the worktree.
+    inside: Vec<String>,
 }
 
 impl Unsaved {
     fn nothing(&self) -> bool {
-        self.uncommitted == 0 && self.unreachable == 0
+        self.uncommitted == 0 && self.unreachable == 0 && self.inside.is_empty()
     }
 }
 
@@ -5038,7 +5055,10 @@ async fn unsaved_work(top: &Path) -> Result<Unsaved, String> {
     )
     .await?;
     let branch = run_git_in_worktree(top, &["branch", "--show-current"]).await?;
+    let links = Links::read(top, &run_git_in_worktree(top, Links::LIST).await?)?;
+    let inside = links.filled(top).into_iter().map(String::from).collect();
     Ok(Unsaved {
+        inside,
         uncommitted: status.lines().filter(|l| !l.trim().is_empty()).count(),
         unreachable: unreachable
             .trim()
@@ -5073,11 +5093,17 @@ fn unsaved_refusal(
                 ),
                 uncommitted: None,
                 unreachable: 0,
+                inside: Vec::new(),
             });
         }
     };
     let (n, m, head) = (unsaved.uncommitted, unsaved.unreachable, &unsaved.head);
-    let message = if m == 0 {
+    let inside = one_line(&unsaved.inside.join(", "), 200);
+    let message = if n == 0 && m == 0 {
+        format!(
+            "\"{name}\" has other Git repositories inside its worktree ({inside}). They may hold unsaved work, and removing the worktree would remove them too. Commit and push what you need there first, then clean again with force.{then}"
+        )
+    } else if m == 0 {
         format!(
             "\"{name}\" has {n} uncommitted change(s) in its worktree, and removing it would discard them: {recorded} holds only what was committed. Commit them first, or clean again with force to discard them.{then}"
         )
@@ -5090,10 +5116,16 @@ fn unsaved_refusal(
             "\"{name}\" has {n} uncommitted change(s) and {m} commit(s) that no branch holds (HEAD is detached at {head}) in its worktree, and removing it would discard them. Commit them and put them on a branch first, or clean again with force to discard them.{then}"
         )
     };
+    let message = if inside.is_empty() || (n == 0 && m == 0) {
+        message
+    } else {
+        format!("{message} Other Git repositories inside it ({inside}) may hold unsaved work too.")
+    };
     Err(CleanError::Unsaved {
         message,
         uncommitted: Some(n),
         unreachable: m,
+        inside: unsaved.inside.clone(),
     })
 }
 
@@ -5146,10 +5178,15 @@ async fn scratch_index(ws: &Path) -> Option<ScratchIndex> {
         std::env::temp_dir().join(format!("rma-diff-{}.index", uuid::Uuid::new_v4().simple())),
     );
     std::fs::copy(&index, &scratch.0).ok()?;
-    let args = ["add", "--intent-to-add", "--", "."].map(std::ffi::OsStr::new);
-    run_git_with(ws, &args, &[("GIT_INDEX_FILE", scratch.0.as_os_str())])
-        .await
-        .ok()?;
+    let index = [("GIT_INDEX_FILE", scratch.0.as_os_str())];
+    let list = Links::LIST.iter().map(std::ffi::OsStr::new);
+    let listed = run_git_with(ws, &list.collect::<Vec<_>>(), &index).await;
+    // A repository inside this one is only recorded, never looked into.
+    let links = Links::read(ws, &listed.ok()?).ok()?;
+    for call in links.add(&["--intent-to-add"]) {
+        let call: Vec<_> = call.iter().map(std::ffi::OsStr::new).collect();
+        run_git_with(ws, &call, &index).await.ok()?;
+    }
     Some(scratch)
 }
 
@@ -5471,6 +5508,37 @@ Do the thing."
         assert_eq!(unsaved_work(&top).await.unwrap().uncommitted, 1);
         let summary = git_worktree_summary(&top, "HEAD", "").await.unwrap();
         assert!(summary.is_some_and(|s| s.contains("new.txt")));
+    }
+
+    /// Work in a submodule shows in no status RMA reads, and the submodule's
+    /// commits are kept with the worktree: it stays unless someone insists.
+    #[tokio::test]
+    async fn a_worktree_with_a_repository_inside_is_not_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, top) = a_repository_with_a_worktree(root.path());
+        let sub = top.join("lib");
+        std::fs::create_dir(&sub).unwrap();
+        git_sync(&sub, &["init", "-b", "main"]);
+        git_sync(&sub, &["config", "user.email", "test@example.com"]);
+        git_sync(&sub, &["config", "user.name", "Test"]);
+        std::fs::write(sub.join("a.txt"), "one\n").unwrap();
+        git_sync(&sub, &["add", "-A"]);
+        git_sync(&sub, &["commit", "-m", "lib"]);
+        git_sync(&top, &["add", "lib"]);
+        git_sync(&top, &["commit", "-m", "with lib"]);
+        std::fs::write(sub.join("a.txt"), "unsaved\n").unwrap();
+        let unsaved = unsaved_work(&top).await.unwrap();
+        assert_eq!((unsaved.uncommitted, unsaved.unreachable), (0, 0));
+        assert_eq!(unsaved.inside, ["lib"]);
+        assert!(!unsaved.nothing());
+        let refused = unsaved_refusal("Ada", "branch rma/w-1", &Ok(unsaved), false);
+        let refused = refused.err().unwrap();
+        assert!(refused.message().contains("may hold unsaved work"));
+        assert_eq!(refused.inside(), ["lib"]);
+        // A submodule nobody checked out is an empty folder.
+        std::fs::remove_dir_all(&sub).unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        assert!(unsaved_work(&top).await.unwrap().nothing());
     }
 
     /// A worktree whose own record is gone is not read as part of a

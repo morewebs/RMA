@@ -8,16 +8,16 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use openremote_bots::BriefMode;
-use openremote_core::{SessionId, SessionStatus, Store};
+use openremote_core::{EventPayload, SessionId, SessionStatus, Store};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::app_checks::{Checks, Found};
-use crate::bots::loops::{Hops, On, Wait};
+use crate::bots::loops::{self, Hops, On, Wait};
 use crate::bots::{
-    BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult, RunOf,
-    ScheduledTurnRequest, WebhookTurnRequest,
+    BotActivityEntry, BotRuntimeBridge, FinishedChat, HandoffDispatchRequest,
+    HandoffDispatchResult, RunOf, ScheduledTurnRequest, WebhookTurnRequest,
 };
 use crate::http;
 use crate::ledger::{Fresh, Kind, Sources};
@@ -350,6 +350,15 @@ async fn open_bot_session(
     Ok(session)
 }
 
+/// Whether a scheduled turn may go on in `chat`. What runs there has that
+/// chat's permission and folder, so it must be the bot's own chat, now as when
+/// the routine was made. A turn that only looks, or saves what it says as the
+/// memory, keeps to a chat of its own.
+fn may_go_on_in(app: &App, chat: &SessionId, req: &ScheduledTurnRequest) -> bool {
+    let own = |session: openremote_core::Session| session.bot_id.as_ref() == Some(&req.bot_id);
+    req.mode == BriefMode::Interactive && app.supervisor.session(chat).is_ok_and(own)
+}
+
 /// Sends a scheduled message to a chat: at once, or behind the turn it is in.
 async fn send_scheduled(app: &App, chat: &SessionId, text: &str) -> Result<(), SupervisorError> {
     let status = app.supervisor.session(chat)?.status;
@@ -525,6 +534,11 @@ impl BotRuntimeBridge for DaemonBotBridge {
         })
     }
 
+    fn bot_of_chat(&self, chat: &SessionId) -> Option<String> {
+        let app = self.app.upgrade()?;
+        app.supervisor.session(chat).ok()?.bot_id
+    }
+
     fn trigger_scheduled_turn<'a>(
         &'a self,
         req: ScheduledTurnRequest,
@@ -551,16 +565,19 @@ impl BotRuntimeBridge for DaemonBotBridge {
             };
             let mode_str = req.mode.as_str().to_string();
 
-            // An upkeep turn keeps to a chat of its own: what it says is saved
-            // as the memory.
             let upkeep = req.mode == BriefMode::MemoryUpkeep;
-            let target = req.target_session_id.as_deref().filter(|_| !upkeep);
+            let target = req.target_session_id.as_deref();
             let target = target
                 .and_then(SessionId::parse)
-                .filter(|chat| app.supervisor.session(chat).is_ok());
+                .filter(|chat| may_go_on_in(&app, chat, &req));
             let chat = match target {
                 Some(chat) => {
                     let _ = app.supervisor.set_session_brief_mode(&chat, Some(mode_str));
+                    let status = app.supervisor.session(&chat).map(|s| s.status);
+                    if matches!(status, Ok(SessionStatus::Stopped | SessionStatus::Failed)) {
+                        let woken = app.supervisor.resume(&chat).await;
+                        woken.map_err(|e| e.to_string())?;
+                    }
                     chat
                 }
                 None => {
@@ -591,8 +608,27 @@ impl BotRuntimeBridge for DaemonBotBridge {
             let starting = app.bots.loops.reserve(&wait.id);
             let noted = app.bots.loops.wait_for(wait.clone());
             noted.map_err(|e| e.to_string())?;
-            if let RunOf::Routine(id) = &req.run {
-                let _ = app.bots.routines.start_run(id);
+            // The App took a while to start. Nothing below waits for anything
+            // before the message is on its way.
+            let bot = app.bots.store.get_bot(&req.bot_id);
+            let goes = bot.is_ok_and(|bot| bot.is_active())
+                && match (&req.due, &req.run) {
+                    (Some(due), _) => app.bots.routines.start_run_of(due).unwrap_or(false),
+                    (None, RunOf::Routine(id)) => {
+                        let _ = app.bots.routines.start_run(id);
+                        true
+                    }
+                    _ => true,
+                };
+            if !goes {
+                app.bots.loops.done(&wait);
+                // A chat nothing was said in is of no use to anyone.
+                if target.is_none() {
+                    if let Err(e) = crate::sync::delete_private(&app, chat).await {
+                        eprintln!("warning: bot {}: an unused chat: {e}", req.bot_id);
+                    }
+                }
+                return Err("it was turned off, changed or deleted before it began".to_string());
             }
             let sent = send_scheduled(&app, &chat, &req.prompt).await;
             if let Err(e) = sent {
@@ -732,6 +768,62 @@ impl BotRuntimeBridge for DaemonBotBridge {
         app.map(|app| app.supervisor.heard_since_a_person(chat))
             .unwrap_or_default()
     }
+
+    fn finished_chat(&self, chat: &SessionId) -> Option<FinishedChat> {
+        let app = self.app.upgrade()?;
+        let supervisor = &app.supervisor;
+        let session = supervisor.session(chat).ok()?;
+        let on_its_own = session.bot_id.is_some()
+            || session.parent.is_some()
+            || session.rule_id.is_some()
+            || session.started_by.is_some();
+        if on_its_own || !supervisor.heard_since_a_person(chat).is_empty() {
+            return None;
+        }
+        let events = supervisor.turn_events(chat);
+        let turn = events.iter().rev().find_map(|event| match &event.payload {
+            EventPayload::MessageAdded { message } => Some(message.turn),
+            _ => None,
+        })?;
+        let quiet = matches!(session.status, SessionStatus::Idle | SessionStatus::Stopped);
+        let reply = loops::said_in(&events, turn).pop();
+        let folder = session.workspace.map(|folder| folder.display().to_string());
+        let facts = [
+            ("title", session.title),
+            ("app", Some(session.harness)),
+            ("folder", folder),
+            ("last_reply", reply),
+        ];
+        Some(FinishedChat {
+            at_rest: quiet && !supervisor.with_store(|s| s.goes_on(chat)),
+            turn,
+            facts: facts
+                .into_iter()
+                .filter_map(|(name, said)| Some((name.to_string(), cut_short(&said?))))
+                .collect(),
+        })
+    }
+
+    fn repositories<'a>(&'a self) -> BoxFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let Some(app) = self.app.upgrade() else {
+                return Vec::new();
+            };
+            let projects = app.supervisor.projects();
+            let folders = projects.into_iter().flat_map(|project| project.folders);
+            crate::chat_git::github_repositories(folders.collect()).await
+        })
+    }
+}
+
+/// So much of a chat's own words goes to a routine that waits for its end.
+fn cut_short(said: &str) -> String {
+    const MOST: usize = 4_000;
+    let mut short: String = said.chars().take(MOST).collect();
+    if short.len() < said.len() {
+        short.push_str(" [...]");
+    }
+    short
 }
 
 fn emit_data_changed(

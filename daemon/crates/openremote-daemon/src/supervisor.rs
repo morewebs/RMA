@@ -42,6 +42,7 @@ mod connections;
 mod context;
 mod dismissed;
 mod early;
+pub(crate) mod folder_limit;
 mod guards;
 mod next_app;
 pub(crate) mod outside;
@@ -3208,10 +3209,10 @@ impl Supervisor {
         endpoint: Option<openremote_harness::EndpointBinding>,
         account: Option<openremote_harness::AccountLaunch>,
         plan: Option<&crate::app_accounts::PlanLease>,
-    ) -> openremote_harness::SpawnOptions {
+    ) -> Result<openremote_harness::SpawnOptions, SupervisorError> {
         let (id, harness) = (&session.id, session.harness.as_str());
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
-        openremote_harness::SpawnOptions {
+        let opts = openremote_harness::SpawnOptions {
             cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
             model: session.model.clone(),
             endpoint,
@@ -3229,7 +3230,9 @@ impl Supervisor {
             codex_plan_token: plan.map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(id, depth),
             tool_hook: self.tool_hook_for(id, harness, plan.is_some()),
-        }
+            folder_limit: None,
+        };
+        self.limit_to_folder(session, opts)
     }
 
     /// Bring up the App of a new chat, which the chat takes with `hand_over`.
@@ -3251,7 +3254,10 @@ impl Supervisor {
             return Err((notes, lost));
         }
         let (endpoint, grant) = binding.map_or((None, None), |b| (Some(b.endpoint), b.grant));
-        let opts = self.start_options(session, endpoint, account, plan);
+        let opts = match self.start_options(session, endpoint, account, plan) {
+            Ok(opts) => opts,
+            Err(why) => return Err((notes, why)),
+        };
         match backend.spawn(opts.clone()).await {
             Ok((driver, rx)) => Ok(Up {
                 driver,
@@ -3261,7 +3267,7 @@ impl Supervisor {
                 opts,
                 grant,
             }),
-            Err(e) => Err((notes, e.into())),
+            Err(e) => Err((notes, folder_limit::start_failed(e))),
         }
     }
 
@@ -3311,6 +3317,7 @@ impl Supervisor {
                         let mut process = lock_recovering(&entry.process);
                         process.plan_generation = plan.map(|lease| lease.generation);
                         process.tool_hook = opts.tool_hook.is_some();
+                        process.folder_limited = opts.folder_limit.is_some();
                         process.grant = grant;
                         process.generation
                     };
@@ -5028,6 +5035,7 @@ impl Supervisor {
         let plan = plan?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let folder_limited = opts.folder_limit.is_some();
         let started = opts.account.clone();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
@@ -5036,7 +5044,7 @@ impl Supervisor {
                 // while the resolved files are gone is the same uninstall
                 // a create would see.
                 self.evict_harness_if_gone(&session.harness);
-                return Err(e.into());
+                return Err(folder_limit::start_failed(e));
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
@@ -5044,6 +5052,7 @@ impl Supervisor {
             let mut process = lock_recovering(&entry.process);
             process.plan_generation = plan.as_ref().map(|lease| lease.generation);
             process.tool_hook = tool_hook;
+            process.folder_limited = folder_limited;
             process.grant = grant;
             process.generation
         };
@@ -5097,8 +5106,8 @@ impl Supervisor {
             .transpose()?;
         let (endpoint, grant) = bound.map_or((None, None), |b| (Some(b.endpoint), b.grant));
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
-        Ok((
-            backend,
+        let opts = self.limit_to_folder(
+            session,
             openremote_harness::SpawnOptions {
                 cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
                 model: session.model.clone(),
@@ -5121,9 +5130,10 @@ impl Supervisor {
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
+                folder_limit: None,
             },
-            grant,
-        ))
+        )?;
+        Ok((backend, opts, grant))
     }
 
     /// Called under the session order lock before opening or dequeuing a turn.
@@ -5156,6 +5166,16 @@ impl Supervisor {
         } else {
             self.plan_lease(session.app_account_id.as_deref()).await?
         };
+        // The bot may have been given the limit, or let out of it, since this
+        // process started. Words can't join a turn that runs without it.
+        let limited = self.folder_limited(&session)?;
+        let limit_changed = lock_recovering(&entry.process).folder_limited != limited;
+        if busy && limited && limit_changed {
+            return Err(SupervisorError::Conflict(
+                "This bot is now limited to its folder. Queue the message, or stop the reply first."
+                    .into(),
+            ));
+        }
         // An added account that is signed out takes no more turns.
         if !busy && plan.is_none() {
             if let Some(why) = self.account_lost(&session).await {
@@ -5184,6 +5204,7 @@ impl Supervisor {
         // left a turn all the same: a reply is the proof. Grok starts a
         // process for each message and needs none.
         let tool_hook = (!busy
+            && !limited
             && !lock_recovering(&entry.process).tool_hook
             && (session.harness_session_ref.is_some() || session.next_turn == 0))
             .then(|| {
@@ -5202,6 +5223,7 @@ impl Supervisor {
         if lock_recovering(&entry.process).permission == session.permission_mode
             && !needs_rotation
             && !missed
+            && !limit_changed
             && tool_hook.is_none()
         {
             return Ok(());
@@ -5250,6 +5272,7 @@ impl Supervisor {
         let (backend, opts, grant) =
             self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let folder_limited = opts.folder_limit.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -5264,7 +5287,7 @@ impl Supervisor {
                     }],
                 )?;
                 self.settle_terminal_locked(id, false).await?;
-                return Err(error.into());
+                return Err(folder_limit::start_failed(error));
             }
         };
         let generation = Uuid::new_v4();
@@ -5276,6 +5299,7 @@ impl Supervisor {
             retry_told: None,
             plan_generation: new_plan_generation,
             tool_hook,
+            folder_limited,
             grant,
         };
         forget_live_settings(id);

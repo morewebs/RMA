@@ -489,6 +489,7 @@ async fn the_memory_an_upkeep_turn_writes_is_saved() {
         target_session_id: None,
         max_steps: 1,
         run: RunOf::MemoryUpkeep,
+        due: None,
     };
     assert!(store.memory_upkeep_due("ops-bot").unwrap());
     bridge.trigger_scheduled_turn(request).await.unwrap();
@@ -557,6 +558,46 @@ async fn a_routines_run_ends_when_its_work_does() {
     assert_eq!(runs.body["runs"][0]["session_id"], chat);
 }
 
+/// An App takes a while to start. A routine that was turned off meanwhile ran
+/// all the same.
+#[tokio::test]
+async fn a_routine_turned_off_while_its_app_starts_does_not_run() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *"});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let bots = &daemon.app().bots;
+    let due = bots.routines.list_routines().unwrap().remove(0);
+    let request = ScheduledTurnRequest {
+        bot_id: "ops-bot".into(),
+        prompt: due.instruction.clone(),
+        mode: BriefMode::Interactive,
+        initiator_kind: InitiatorKind::Routine,
+        initiator_id: Some(due.id.clone()),
+        target_session_id: None,
+        max_steps: 100,
+        run: RunOf::Routine(due.id.clone()),
+        due: Some(Box::new(due.clone())),
+    };
+    let bridge = bots.runtime_bridge().unwrap();
+    // The request is made; what follows is known only once the App is up.
+    bots.routines.pause_routine(&due.id).unwrap();
+    let started = bridge.trigger_scheduled_turn(request.clone()).await;
+    assert!(started.is_err(), "{started:?}");
+    let chats = daemon.app().supervisor.sessions();
+    assert!(chats.is_empty(), "a chat nobody can use: {chats:?}");
+    assert!(!bots.routines.list_routines().unwrap()[0].running);
+
+    // By hand it runs, on or off.
+    let by_hand = ScheduledTurnRequest {
+        due: None,
+        ..request
+    };
+    assert!(bridge.trigger_scheduled_turn(by_hand).await.is_ok());
+}
+
 /// The turn a routine started can fail. That counts, so a routine that never
 /// works is paused in the end.
 #[tokio::test]
@@ -597,6 +638,7 @@ async fn what_a_check_finds_reaches_the_owner() {
         target_session_id: None,
         max_steps: 100,
         run: RunOf::CheckIn("chk-1".into()),
+        due: None,
     };
     let bridge = bots.runtime_bridge().unwrap();
     let chat = bridge.trigger_scheduled_turn(request).await.unwrap();
@@ -614,6 +656,29 @@ async fn what_a_check_finds_reaches_the_owner() {
     assert!(!items[0].title.is_empty());
     let attention = call(&daemon, "GET", "/bots/attention", None).await;
     assert!(attention.raw.contains(&items[0].id), "{}", attention.raw);
+}
+
+/// A routine that names someone else's chat goes on in one of its bot's own: in
+/// the other it would have that chat's permission and folder.
+#[tokio::test]
+async fn a_routine_never_runs_in_a_chat_that_is_not_its_bots() {
+    let daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    make_bot(&daemon, "other-bot").await;
+    let dir = workspace(None);
+    let chat = bot_chat(&daemon, "other-bot", dir.path()).await;
+    // As an older RMA, or a chat that changed hands since, left it.
+    let body = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                      "cron_5": "0 9 * * *", "target_session_id": chat});
+    let made = call(&daemon, "POST", "/routines", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let id = made.body["routine"]["id"].as_str().unwrap().to_string();
+    let ran = run_routine(&daemon, &id).await;
+    assert_eq!(ran.body["dispatched"], true, "{}", ran.raw);
+    let place = ran.body["session_id"].as_str().unwrap();
+    assert_ne!(place, chat);
+    let went = call(&daemon, "GET", &format!("/sessions/{place}"), None).await;
+    assert_eq!(went.body["bot_id"], "ops-bot", "{}", went.raw);
 }
 
 /// A person's conversation with a bot needs no folder: it starts in the project
@@ -657,6 +722,35 @@ async fn a_bots_conversation_without_a_folder_starts_where_the_bot_works() {
     assert_eq!(cleared.status, 200, "{}", cleared.raw);
     let made = call(&daemon, "POST", "/sessions", Some(start())).await;
     assert_eq!(made.body["workspace"], json!(own), "{}", made.raw);
+}
+
+/// A limit that was on before it did anything is asked about until its owner
+/// chooses, whatever else is saved meanwhile.
+#[tokio::test]
+async fn the_folder_limit_is_answered_once() {
+    let daemon = start_daemon(&[]).await;
+    make_bot_on(&daemon, "ops-bot", "codex").await;
+    let bots = &daemon.app().bots.store;
+    let mut old = bots.get_bot("ops-bot").unwrap();
+    old.isolated_computer = true;
+    bots.save_bot(&old).unwrap();
+    let save = async |body: Value| {
+        let saved = call(&daemon, "PUT", "/bots/ops-bot", Some(body)).await;
+        assert_eq!(saved.status, 200, "{}", saved.raw);
+        let bot = daemon.app().bots.store.get_bot("ops-bot").unwrap();
+        (bot.isolated_computer, bot.folder_limit_answered)
+    };
+    // As a console that does not know the question saves the bot.
+    let unasked = json!({"name": "Ops", "isolated_computer": true});
+    assert_eq!(save(unasked.clone()).await, (true, false));
+    let kept = json!({"isolated_computer": true, "folder_limit_answered": true});
+    assert_eq!(save(kept).await, (true, true));
+    assert_eq!(save(unasked).await, (true, true));
+
+    old.folder_limit_answered = false;
+    bots.save_bot(&old).unwrap();
+    let off = json!({"isolated_computer": false});
+    assert_eq!(save(off).await, (false, true));
 }
 
 #[tokio::test]

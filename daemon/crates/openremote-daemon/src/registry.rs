@@ -367,6 +367,12 @@ impl Backend {
         &self,
         opts: SpawnOptions,
     ) -> Result<(SessionDriver, mpsc::Receiver<DriverEvent>), DriverError> {
+        // The one place every App starts from: only Codex can hold the limit.
+        if opts.folder_limit.is_some() && !matches!(self, Backend::Codex(_)) {
+            return Err(DriverError::Limited(
+                "This bot is limited to its folder, and this App can't do that. Choose Codex for it, or turn the limit off.".into(),
+            ));
+        }
         if let Some(endpoint) = opts.endpoint.as_ref() {
             // Each driver refuses a connection made for another App, and an ACP
             // App other than Kilo Code refuses them all.
@@ -656,6 +662,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             plugins: true,
             tools: true,
             attachments: true,
+            folder_limit: false,
         },
         "codex" => openremote_core::HarnessHonors {
             effort: true,
@@ -664,6 +671,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             plugins: false,
             tools: true,
             attachments: true,
+            folder_limit: codex_keeps_to_folder(version),
         },
         "grok" => openremote_core::HarnessHonors {
             effort: true,
@@ -672,6 +680,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             plugins: false,
             tools: false,
             attachments: true,
+            folder_limit: false,
         },
         "pi" => openremote_core::HarnessHonors {
             effort: true,
@@ -681,6 +690,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             plugins: false,
             tools: false,
             attachments: true,
+            folder_limit: false,
         },
         "opencode" => openremote_core::HarnessHonors {
             effort: true,
@@ -706,9 +716,18 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             plugins: false,
             tools: false,
             attachments: true,
+            folder_limit: false,
         },
         _ => openremote_core::HarnessHonors::default(),
     }
+}
+
+/// Whether to offer the folder limit for Codex here: the first version it was
+/// checked with, and on Windows a build that can isolate a process. Every
+/// limited start still tests it (`folder_limit.rs` in openremote-codex).
+fn codex_keeps_to_folder(version: Option<&str>) -> bool {
+    version.is_some_and(|version| version_at_least(version, (0, 179, 0)))
+        && openremote_machine::isolates_processes()
 }
 
 /// A plugin harness declares no honors object. Its models' own effort tiers

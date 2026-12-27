@@ -36,6 +36,10 @@ use tokio::task::JoinHandle;
 /// The MCP revision this server speaks when the client names none.
 const PROTOCOL: &str = "2025-06-18";
 
+/// For a bot that is limited to its folder.
+const BOT_INSTRUCTIONS: &str =
+    "RMA: this bot's memory, routines and artifacts, and chats the user @-mentions (read_chat).";
+
 /// What the server holds, for every App: one that keeps tools from the model
 /// until it searches for them has only this to go by. Sent with every
 /// request, so it stays one short line.
@@ -79,13 +83,17 @@ struct Config {
     staged: bool,
     /// List every tool with its full arguments (see `ON_DEMAND`).
     on_demand: bool,
+    /// The bot is limited to its folder: nothing that acts outside it.
+    bot_tools_only: bool,
     /// One client for every request to the daemon.
     http: openremote_cloud::https::Http,
 }
 
 impl Config {
     fn instructions(&self) -> String {
-        let said = if self.staged {
+        let said = if self.bot_tools_only {
+            BOT_INSTRUCTIONS
+        } else if self.staged {
             STAGED_INSTRUCTIONS
         } else {
             INSTRUCTIONS
@@ -199,6 +207,9 @@ fn parse(args: &[String]) -> Option<Config> {
         data_dir: PathBuf::from(value("--data-dir")?),
         staged: args.iter().any(|a| a == "--staged"),
         on_demand: std::env::var(ON_DEMAND).is_ok_and(|v| v == "1"),
+        bot_tools_only: args
+            .iter()
+            .any(|a| a == crate::supervisor::folder_limit::BOT_TOOLS_ONLY),
         http: openremote_cloud::https::Http::new(),
     })
 }
@@ -377,6 +388,11 @@ impl Server {
             bot_tools(config, token),
             gate,
         );
+        let kept = |tools: Vec<Value>| match config.bot_tools_only {
+            true => Vec::new(),
+            false => tools,
+        };
+        let (browser, agents, plugins) = (kept(browser), kept(agents), kept(plugins));
         if config.staged {
             let open = {
                 let mut seen = self.seen();
@@ -1007,6 +1023,15 @@ fn outlasted(name: &str, limit: std::time::Duration) -> Value {
 /// tool error the agent can read.
 async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let outside = matches!(
+        route(name),
+        Route::Plugin | Route::Browser | Route::Agents | Route::Unknown
+    );
+    if config.bot_tools_only && outside {
+        return failure(&format!(
+            "this bot is limited to its folder, so it can't use {name}"
+        ));
+    }
     match route(name) {
         Route::Plugin => return call_daemon(config, token, "plugins", params).await,
         Route::Browser => return browser_call(config, token, params).await,
@@ -1191,6 +1216,7 @@ mod tests {
             port: 4567,
             staged: true,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         assert_eq!(config.port(), 4567);
@@ -1519,6 +1545,7 @@ mod tests {
             data_dir: dir.path().to_path_buf(),
             staged: false,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         let limit = std::time::Duration::from_secs(1);
@@ -1576,11 +1603,40 @@ mod tests {
             data_dir: dir.path().to_path_buf(),
             staged: false,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         let tools = browser_tools(&config, "t").await;
         assert_eq!(names(&tools), ["browser_tabs"]);
         served.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_limited_bot_has_no_tool_that_acts_outside_its_folder() {
+        for (staged, on_demand) in [(false, false), (false, true), (true, false)] {
+            let (port, _) = a_daemon_that_lists().await;
+            let (mut server, _dir) = server_at(port, staged, on_demand);
+            server.config.bot_tools_only = true;
+            let listed = server.list().await;
+            for name in names(listed["tools"].as_array().unwrap()) {
+                assert!(
+                    matches!(route(name), Route::Bots | Route::Schema | Route::ReadChat),
+                    "{name}"
+                );
+            }
+            // Asked for by name, it is refused before the daemon hears of it.
+            for name in ["agents_act", "agents_spawn", "browser_click", "x__run", "y"] {
+                let answer = call(&server.config, "t", &json!({"name": name})).await;
+                assert_eq!(answer["isError"], true, "{name}");
+                let text = answer["content"][0]["text"].as_str().unwrap();
+                assert!(text.contains("limited to its folder"), "{text}");
+            }
+        }
+        let args = ["--session", "s", "--port", "1", "--data-dir", "d"];
+        let mut args: Vec<String> = args.map(String::from).to_vec();
+        assert!(!parse(&args).unwrap().bot_tools_only);
+        args.push(crate::supervisor::folder_limit::BOT_TOOLS_ONLY.into());
+        assert!(parse(&args).unwrap().bot_tools_only);
     }
 
     /// An App that loads tools on demand reads each in full from the list
@@ -1653,6 +1709,7 @@ mod tests {
                 data_dir: dir.path().to_path_buf(),
                 staged,
                 on_demand,
+                bot_tools_only: false,
                 http: openremote_cloud::https::Http::new(),
             },
             token: "t".into(),

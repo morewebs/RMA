@@ -4,8 +4,11 @@
 //! background routine/cron/webhook scheduler, SSRF-checked AG-UI client,
 //! Teach-a-Bot learning store, and immutable per-bot activity logs.
 
+pub(crate) mod address;
 pub mod agui;
 pub mod connectors;
+pub(crate) mod events;
+pub(crate) mod github_events;
 pub(crate) mod loops;
 pub mod mcp;
 pub(crate) mod memory_view;
@@ -24,8 +27,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use futures_util::future::BoxFuture;
 use openremote_bots::{
     ArtifactStore, BotBackend, BotError, BotStore, BriefMode, ConnectorKind, DemonstrationStep,
-    FATIGUE_FAILURE_LIMIT, FatigueAlert, GuardRule, InitiatorKind, MemoryStore, PolicyStore,
-    PreferencesStore, Routine, RoutineError, RoutinesStore, RunOutcome, now_ms,
+    EventsStore, FATIGUE_FAILURE_LIMIT, FatigueAlert, GuardRule, InitiatorKind, MemoryStore,
+    PolicyStore, PreferencesStore, Routine, RoutineError, RoutinesStore, RunOutcome, now_ms,
     redact_pii_and_tokens, sanitize_demonstration_step,
 };
 use openremote_core::{SessionId, fsx};
@@ -33,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use events::FinishedChat;
 pub use routes::router;
 use secrets::{
     FileSecretStore, SavedLoginStore, SecretRedactor, SecretStore, VaultCredentialStore,
@@ -250,6 +254,10 @@ pub struct ScheduledTurnRequest {
     pub target_session_id: Option<String>,
     pub max_steps: u32,
     pub run: RunOf,
+    /// The routine as it came due. It does not run when it is off, gone or
+    /// another by the time its App is ready. `None` for a run by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<Box<Routine>>,
 }
 
 /// Request dispatched through [`BotRuntimeBridge::trigger_webhook_turn`].
@@ -305,6 +313,11 @@ pub trait BotRuntimeBridge: Send + Sync {
         Ok(())
     }
 
+    /// The bot whose chat this is. None for any other chat, or none at all.
+    fn bot_of_chat(&self, _chat: &SessionId) -> Option<String> {
+        None
+    }
+
     /// Something a bot waits for may have come (`loops.rs`): look now, not
     /// at the next round. Returns at once.
     fn settle_waits(&self) {}
@@ -313,6 +326,17 @@ pub trait BotRuntimeBridge: Send + Sync {
     /// last did.
     fn heard_since_a_person(&self, _chat: &SessionId) -> Vec<SessionId> {
         Vec::new()
+    }
+
+    /// A chat after its last turn. None for one no person drives: a bot's, a
+    /// worker's, a rule's, or one an agent wrote to last.
+    fn finished_chat(&self, _chat: &SessionId) -> Option<FinishedChat> {
+        None
+    }
+
+    /// The GitHub repositories of this computer's projects, `owner/name`.
+    fn repositories<'a>(&'a self) -> BoxFuture<'a, Vec<String>> {
+        events::no_repositories()
     }
 }
 
@@ -649,6 +673,8 @@ pub struct BotsState {
     pub runtime_bridge: Arc<RwLock<Option<Arc<dyn BotRuntimeBridge>>>>,
     /// What the bots wait to hear.
     pub(crate) loops: loops::LoopStore,
+    /// What starts routines besides the clock.
+    pub(crate) events: Arc<events::Events>,
     /// How much of its bot's memory each chat has seen.
     pub(crate) memory_views: memory_view::MemoryViews,
     data_dir: PathBuf,
@@ -686,6 +712,7 @@ impl BotsState {
             redactor,
             runtime_bridge: Arc::new(RwLock::new(None)),
             loops: loops::LoopStore::in_data_dir(&dir),
+            events: Arc::new(events::Events::new(EventsStore::in_data_dir(&dir))),
             memory_views: memory_view::MemoryViews::in_data_dir(&dir),
             data_dir: dir,
             io_lock: Arc::new(Mutex::new(())),
@@ -705,6 +732,16 @@ impl BotsState {
     pub(crate) fn is_running(&self, bot_id: &str, run: &RunOf) -> bool {
         let id = run.wait_id(bot_id);
         self.loops.waits().iter().any(|wait| wait.id == id)
+    }
+
+    /// Whether a routine that came due may still run: it and its bot are on,
+    /// and it is what it was then.
+    pub(crate) fn still_wants(&self, due: &Routine) -> bool {
+        let still = self.routines.is_still(due).unwrap_or_else(|e| {
+            eprintln!("warning: routine {}: {e}", due.id);
+            false
+        });
+        still && self.store.get_bot(&due.bot_id).is_ok_and(|b| b.is_active())
     }
 
     /// Record how a routine's run ended, and tell the owner when it keeps

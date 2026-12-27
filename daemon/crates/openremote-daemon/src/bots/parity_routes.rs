@@ -25,9 +25,9 @@ use openremote_bots::{
     CheckInCadence, CheckInFeedback, CoverageMode, CredentialKind, CronSchedule, DemonstrationStep,
     ExactEditOp, FatigueAlert, GoalStatus, GuardRule, InitiatorKind, JsonPatchOp,
     MemoryReviewState, MemoryScope, MemorySourceKind, PolicyEvalContext, RoutineBand, RoutineEdit,
-    SemanticActionKind, build_ooxml_entries, constant_time_eq, cross_assistant_import_prompt,
-    curated_memory_source_options, local_zone, now_ms, parse_routine_sentence, sha256_hex,
-    slugify_bot_id, translate_boundary, validate_bot_id,
+    RoutineEvent, SemanticActionKind, build_ooxml_entries, constant_time_eq,
+    cross_assistant_import_prompt, curated_memory_source_options, local_zone, now_ms,
+    parse_routine_sentence, sha256_hex, slugify_bot_id, translate_boundary, validate_bot_id,
 };
 use openremote_core::SessionId;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -97,6 +97,7 @@ pub(super) fn routes() -> Router<BotsState> {
         .route("/routines/{id}/resume", post(resume_routine))
         .route("/routines/{id}/run", post(run_routine_now))
         .route("/routines/{id}/runs", get(list_routine_runs))
+        .merge(super::events::routes())
         .route("/goals", get(list_goals).post(create_goal))
         .route("/goals/{id}/pause", post(pause_goal))
         .route("/goals/{id}/resume", post(resume_goal))
@@ -1041,6 +1042,7 @@ async fn list_routines(
         routines.retain(|r| r.bot_id == *bid);
         rows.retain(|r| r.bot_id == *bid);
     }
+    let rows = super::events::with_watch(&state, rows);
     Ok(Json(json!({ "routines": routines, "rows": rows })))
 }
 
@@ -1150,6 +1152,8 @@ struct EditRoutineBody {
     #[serde(default)]
     trigger: Option<EditTriggerBody>,
     #[serde(default)]
+    event: Option<RoutineEvent>,
+    #[serde(default)]
     enabled: Option<bool>,
 }
 
@@ -1175,6 +1179,7 @@ async fn edit_routine(
             cadence: body.cadence,
             success_criteria: body.success_criteria,
             trigger: body.trigger.map(|t| (t.source, t.event)),
+            event: body.event,
             enabled: body.enabled,
         },
     )?;
@@ -1183,6 +1188,8 @@ async fn edit_routine(
         .list_merged()?
         .into_iter()
         .find(|row| row.id == id);
+    state.events.wake();
+    let row = super::events::with_watch(&state, row.into_iter().collect()).pop();
     Ok(Json(json!({ "row": row })))
 }
 
@@ -1194,6 +1201,8 @@ async fn delete_routine(
     if !removed {
         return Err(ApiError::not_found(format!("routine '{id}' not found")));
     }
+    super::address::forget_key(&state, &id);
+    state.events.wake();
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
@@ -1202,6 +1211,7 @@ async fn pause_routine(
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
     let routine = state.routines.pause_routine(&id)?;
+    state.events.wake();
     Ok(Json(json!({ "routine": routine })))
 }
 
@@ -1210,6 +1220,7 @@ async fn resume_routine(
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Json<Value>> {
     let routine = state.routines.resume_routine(&id)?;
+    state.events.wake();
     Ok(Json(json!({ "routine": routine })))
 }
 

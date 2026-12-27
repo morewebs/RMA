@@ -185,7 +185,8 @@ export default function TeamBar({
       setDiscard(null)
     } catch (err) {
       if (!force && err?.code === UNCOMMITTED) {
-        setDiscard({ session, changes: Number(err.body?.uncommitted) || 0 })
+        const inside = Array.isArray(err.body?.repositories) ? err.body.repositories : []
+        setDiscard({ session, changes: Number(err.body?.uncommitted) || 0, inside })
         reveal.current?.()
         return
       }

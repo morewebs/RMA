@@ -4,6 +4,8 @@ import {
   AGUI_FRAMEWORK_PRESETS,
   BOTS_STORAGE_KEY,
   CONNECTOR_KINDS,
+  CONNECTOR_SPECS,
+  refsOnlyUsedBy,
   GUARD_PRECEDENCE,
   MAX_HANDOFF_HOPS,
   MEMORY_MODES,
@@ -778,4 +780,23 @@ test('a question keeps the chat that asked, and an older one has none', () => {
   const asked = { id: 'q-1', question: 'Ship?', session_id: ' chat-1 ' }
   assert.equal(normalizeQuestion(asked, 'ops-bot').session_id, 'chat-1')
   assert.equal('session_id' in normalizeQuestion({ id: 'q-2', question: 'Ship?' }, 'ops-bot'), false)
+})
+
+test('only webhooks are read, and no template promises another service', () => {
+  assert.deepEqual(CONNECTOR_SPECS.filter((spec) => spec.delivers).map((spec) => spec.kind), ['webhook'])
+  for (const template of STARTER_TEMPLATES) assert.deepEqual(createBotFromTemplate(template).suggestions, [], template.id)
+  assert.equal(filterTemplates(STARTER_TEMPLATES, { query: 'telegram' }).length, 0)
+})
+
+test('deleting a connection takes its secrets, but not one that something else uses', () => {
+  const slack = { kind: 'slack', enabled: true, bot_token_ref: 'openremote/a', app_token_ref: 'openremote/b' }
+  const bots = [
+    { config: { id: 'one' }, connectors: { connectors: [{ kind: 'webhook', id: 'ci', signing_secret_ref: 'openremote/hook' }, slack] } },
+    { config: { id: 'two', backend: { auth_header_secret_ref: 'openremote/c' } }, connectors: { connectors: [] } },
+  ]
+  assert.deepEqual(refsOnlyUsedBy(bots, 'one', 1), ['openremote/a', 'openremote/b'])
+  bots[1].connectors.connectors.push({ kind: 'telegram', enabled: false, bot_token_ref: 'openremote/b' })
+  assert.deepEqual(refsOnlyUsedBy(bots, 'one', 1), ['openremote/a'])
+  bots[1].config.backend.auth_header_secret_ref = 'openremote/a'
+  assert.deepEqual(refsOnlyUsedBy(bots, 'one', 1), [])
 })

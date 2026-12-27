@@ -409,6 +409,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/routines/{id}/resume", Tier::Machine),
     ("POST", "/routines/{id}/run", Tier::Machine),
     ("GET", "/routines/{id}/runs", Tier::Machine),
+    ("GET", "/event-routines", Tier::Machine),
+    ("POST", "/event-routines", Tier::Machine),
     ("GET", "/goals", Tier::Machine),
     ("POST", "/goals", Tier::Machine),
     ("POST", "/goals/{id}/pause", Tier::Machine),
@@ -4150,11 +4152,11 @@ async fn patch_session_bot(
         Ok(s) => s,
         Err(err) => return supervisor_error(err),
     };
-    let migrated_routine_ids = match app
-        .bots
-        .routines
-        .migrate_session_routines(&session_id.to_string(), &new_bot_id)
-    {
+    let migrated_routine_ids = match app.bots.routines.migrate_session_routines(
+        &session_id.to_string(),
+        previous_bot_id.as_deref(),
+        &new_bot_id,
+    ) {
         Ok(ids) => ids,
         Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     };
@@ -6500,6 +6502,7 @@ mod bot_parity_http_tests {
                     && !path.contains("/callback-token")
                     && !path.starts_with("/bots/callbacks/")
                     && !path.contains("/webhooks/")
+                    && !path.contains("/event-routines/")
                     && *path != "/assistant-imports",
                 "{method} {path} must stay strictly local-only"
             );
@@ -6827,6 +6830,22 @@ mod bot_parity_http_tests {
                 true,
             )
             .unwrap();
+        // Another bot's routine that names this chat.
+        let foreign_rt = app
+            .bots
+            .routines
+            .create_routine(
+                "bot-c",
+                "local",
+                "Foreign routine",
+                "Check prices",
+                "0 11 * * *",
+                "UTC",
+                Some(idle_sid.to_string()),
+                None,
+                true,
+            )
+            .unwrap();
         let goal = app
             .bots
             .routines
@@ -6864,6 +6883,8 @@ mod bot_parity_http_tests {
 
         // Verify unbound routine & goal stayed on bot-a!
         let all_routines = app.bots.routines.list_routines().unwrap();
+        let foreign = all_routines.iter().find(|r| r.id == foreign_rt.id);
+        assert_eq!(foreign.unwrap().bot_id, "bot-c");
         assert_eq!(
             all_routines
                 .iter()
