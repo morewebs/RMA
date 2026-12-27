@@ -60,6 +60,7 @@ pub(crate) use early::Wanted;
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 pub use reading::ReadPage;
+pub(crate) use reading::work_in;
 use undelivered::{FORCE_STOP_WAIT, STOP_WAIT};
 mod team;
 mod tell;
@@ -6748,7 +6749,9 @@ impl Supervisor {
                         reason: None,
                     },
                 ]);
-                let limit_text = error_message.clone().filter(|_| failed && !steering);
+                let limit_text = (failed && !steering)
+                    .then(|| error_message.clone().or_else(|| self.last_words(id, turn)))
+                    .flatten();
                 let mut held = false;
                 // A failed turn explains itself: the harness's own message
                 // lands in the transcript as a note.

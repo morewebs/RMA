@@ -15,7 +15,7 @@
 .lr-field::placeholder { color: var(--text-3); }
 
 .lr-fields { display: grid; gap: 8px; }
-.af-trigger-row + .lr-fields { margin-top: 10px; }
+.af-trigger-row ~ .lr-fields { margin-top: 10px; }
 .lr-address { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 7px; }
 .lr-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 30px; align-items: center; gap: 7px; }
 .lr-body { min-height: 58px; }

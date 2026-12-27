@@ -16,7 +16,11 @@ use crate::limits::words::{self, Said};
 const LONG_WAIT_MS: u64 = 60_000;
 /// So many short waits for one answer are a limit too.
 const SHORT_WAITS: u32 = 3;
+/// The longest message of an App about its own limit, in bytes.
+const LAST_WORDS: usize = 400;
 const STOPS_IN: Duration = Duration::from_secs(30);
+/// How long a lead agent's list of Apps waits for their limits.
+const LEAD_WAITS: Duration = Duration::from_secs(8);
 
 /// An App a stopped chat could go on in.
 #[derive(Clone, Serialize)]
@@ -71,6 +75,23 @@ pub(crate) fn room_in(row: &Value, model: Option<&str>, now: i64) -> Room {
     room
 }
 
+/// What a lead agent reads about an App's limit. A wait, not a clock time:
+/// a model does not know what time it is.
+fn room_words(room: Room, now: i64) -> String {
+    let Some(left) = room.left else {
+        return "unknown".into();
+    };
+    let wait = room.reset.filter(|reset| *reset > now).map(|reset| {
+        let minutes = ((reset - now) as u64).div_ceil(60_000);
+        match minutes {
+            0..60 => format!(", resets in {minutes}m"),
+            60..2880 => format!(", resets in {}h", minutes.div_ceil(60)),
+            _ => format!(", resets in {}d", minutes.div_ceil(1440)),
+        }
+    });
+    format!("{left}% left{}", wait.unwrap_or_default())
+}
+
 impl Supervisor {
     pub(crate) fn set_limits(&self, limits: &Arc<crate::limits::Limits>) {
         let _ = self.limits.set(Arc::downgrade(limits));
@@ -109,6 +130,18 @@ impl Supervisor {
     }
 
     // ---- noticing ----
+
+    /// What a failed turn said last, for an App that gives no error with it:
+    /// Claude Code says that its limit is reached as a message of its own.
+    /// A longer text is an answer that may only be about limits.
+    pub(super) fn last_words(&self, id: &SessionId, turn: u64) -> Option<String> {
+        let events = self
+            .with_store(|store| store.events_after(id, None))
+            .unwrap_or_default();
+        super::reading::last_reply(&events, Some(turn))
+            .map(|(_, text)| text)
+            .filter(|text| text.len() <= LAST_WORDS)
+    }
 
     /// A turn failed with these words. `held`: messages were waiting behind it.
     pub(super) fn failed_at_limit(self: &Arc<Self>, id: &SessionId, text: &str, held: bool) {
@@ -372,26 +405,13 @@ impl Supervisor {
                     .filter(own)
                     .filter_map(|c| c.last_prompt_at)
                     .max();
-                let row = usage["accounts"].as_array().and_then(|rows| {
-                    rows.iter()
-                        .find(|row| row["app"] == app.id.as_str() && row["id"].is_null())
-                });
-                let room = row.map_or(Room::default(), |row| room_in(row, None, now));
-                // An App that tells nobody its numbers has still told a chat.
-                let told = chats
-                    .iter()
-                    .filter_map(|chat| chat.limit.as_ref())
-                    .filter(|l| l.harness == app.id && l.app_account_id.is_none())
-                    .filter_map(|l| l.reset)
-                    .filter(|reset| *reset > now)
-                    .max();
-                let full = room.left == Some(0) || (room.left.is_none() && told.is_some());
+                let room = room_among(&usage, &chats, &app.id, None, now);
                 let app = AppRoom {
                     id: app.id,
                     name: app.name,
                     left: room.left,
-                    reset: room.reset.or(told),
-                    full,
+                    reset: room.reset,
+                    full: room.left == Some(0),
                     used: last.is_some(),
                 };
                 (last.unwrap_or(0), app)
@@ -399,6 +419,55 @@ impl Supervisor {
             .collect();
         apps.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
         apps.into_iter().map(|(_, app)| app).collect()
+    }
+
+    /// The limit of each App with the account a worker would use there, in a
+    /// lead agent's words. A slow check says "unknown" and is ready next time.
+    pub(super) async fn limits_in_words(
+        self: &Arc<Self>,
+        apps: &[(&str, Option<&str>)],
+    ) -> Vec<String> {
+        let this = Arc::clone(self);
+        let check = tokio::spawn(async move { this.app_usage(true, false).await });
+        let usage = match tokio::time::timeout(LEAD_WAITS, check).await {
+            Ok(Ok(usage)) => usage,
+            _ => Value::Null,
+        };
+        let chats = self.sessions();
+        let now = now_ms();
+        apps.iter()
+            .map(|(app, account)| room_words(room_among(&usage, &chats, app, *account, now), now))
+            .collect()
+    }
+}
+
+/// What is left on one account of an App: by the plan's numbers, else by what
+/// the App told a chat it stopped.
+fn room_among(
+    usage: &Value,
+    chats: &[Session],
+    app: &str,
+    account: Option<&str>,
+    now: i64,
+) -> Room {
+    let row = usage["accounts"].as_array().and_then(|rows| {
+        rows.iter()
+            .find(|row| row["app"] == app && row["id"].as_str() == account)
+    });
+    let room = row.map_or(Room::default(), |row| room_in(row, None, now));
+    if room.left.is_some() {
+        return room;
+    }
+    let told = chats
+        .iter()
+        .filter_map(|chat| chat.limit.as_ref())
+        .filter(|l| l.harness == app && l.app_account_id.as_deref() == account)
+        .filter_map(|l| l.reset)
+        .filter(|reset| *reset > now)
+        .max();
+    Room {
+        left: told.map(|_| 0),
+        reset: told,
     }
 }
 
@@ -430,5 +499,41 @@ mod tests {
         let old = row(json!([{"left": 0, "reset": 500}]));
         assert_eq!(room_in(&old, None, 1000).left, Some(100));
         assert_eq!(room_in(&row(json!([])), None, 1000), Room::default());
+    }
+
+    #[test]
+    fn a_lead_reads_the_share_left_and_how_long_until_the_reset() {
+        let words = |left, reset| room_words(Room { left, reset }, 1_000);
+        assert_eq!(words(None, None), "unknown");
+        assert_eq!(words(Some(40), None), "40% left");
+        assert_eq!(words(Some(40), Some(900)), "40% left");
+        assert_eq!(
+            words(Some(0), Some(1_000 + 90_000)),
+            "0% left, resets in 2m"
+        );
+        assert_eq!(
+            words(Some(12), Some(1_000 + 3 * 3_600_000)),
+            "12% left, resets in 3h"
+        );
+        assert_eq!(
+            words(Some(12), Some(1_000 + 5 * 86_400_000)),
+            "12% left, resets in 5d"
+        );
+    }
+
+    #[test]
+    fn an_account_is_read_by_its_own_row() {
+        let usage = json!({"accounts": [
+            {"app": "codex", "id": null, "windows": [{"left": 60, "reset": 9000}]},
+            {"app": "codex", "id": "work", "windows": [{"left": 5, "reset": 9000}]},
+        ]});
+        let left = |app, account| room_among(&usage, &[], app, account, 1_000).left;
+        assert_eq!(left("codex", None), Some(60));
+        assert_eq!(left("codex", Some("work")), Some(5));
+        assert_eq!(left("grok", None), None);
+        assert_eq!(
+            room_among(&Value::Null, &[], "codex", None, 1),
+            Room::default()
+        );
     }
 }

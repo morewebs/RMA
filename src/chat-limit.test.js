@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { firstWithRoom, laterLabel, limitClock, limitLine, roomWords } from './chat-limit.js'
+import { accountRoom, firstWithRoom, laterLabel, limitClock, limitLine, roomWords } from './chat-limit.js'
 
 const NOW = new Date(2026, 0, 5, 12, 0).getTime()
 const at = (day, hour) => new Date(2026, 0, day, hour, 0).getTime()
@@ -31,6 +31,14 @@ test('the App used last that has room is offered first', () => {
   assert.equal(firstWithRoom(apps.slice(0, 2)).id, 'new')
   assert.equal(firstWithRoom(apps.slice(0, 1)), null)
   assert.equal(firstWithRoom(undefined), null)
+})
+
+test('a row of the limits is told by its tightest limit for every model', () => {
+  const windows = [{ left: 60, group: null, reset: null }, { left: 12, group: null, reset: null }, { left: 1, group: 'Opus', reset: null }]
+  assert.equal(accountRoom({ windows }, NOW), '12% left')
+  assert.equal(accountRoom({ windows: windows.slice(2) }, NOW), null)
+  assert.equal(accountRoom({ windows: [{ left: 0, group: null, reset: null }] }, NOW), 'Full')
+  assert.equal(accountRoom(undefined, NOW), null)
 })
 
 test('an App says what is left of it, and nothing when that is not known', () => {

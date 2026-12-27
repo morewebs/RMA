@@ -66,7 +66,7 @@ export default function AutomationStarter({ onClose, onDraft, limits = false }) 
           </button>
 
           {limits && (
-            <button type="button" className="am-starter-row" onClick={() => onDraft({ trigger: { kind: 'limit' } })}>
+            <button type="button" className="am-starter-row am-starter-marked" onClick={() => onDraft({ trigger: { kind: 'limit' } })}>
               <HourglassMedium size={19} aria-hidden="true" />
               <span><strong>When an App hits a limit</strong><small>Send a request, wait, and let the chat go on.</small></span>
               <ArrowRight size={16} aria-hidden="true" />

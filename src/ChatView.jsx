@@ -68,6 +68,7 @@ import { jumpStart, newestWords, stillFollows } from './latest.js'
 import { typedEffort } from './effort-picker.js'
 import { useComposerCursor } from './useComposerCursor.js'
 import PickerMenu from './PickerMenu.jsx'
+import { renderRoom, useAppRoom } from './use-app-room.jsx'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
@@ -1606,6 +1607,7 @@ export default function ChatView({
         : chatRun({ app: id, account: appAccountId }))
     })
   }
+  const roomOf = useAppRoom(apiFor, chatExecutor, !paired && reachable && ['harness', 'app-account'].includes(picker?.kind))
   // An App with accounts of its own asks which one takes over. The App menu
   // stays open while the machine answers, and an App without any just switches.
   const planHere = hasTauri && !isMobile && !web && !elsewhere
@@ -2682,7 +2684,9 @@ export default function ChatView({
                 {compactControls && <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />}
               </button>
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
-                items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), tag: appTag(app.id), disabled: app.id !== runApp && !appSwitch.allowed }))}
+                items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), tag: appTag(app.id), disabled: app.id !== runApp && !appSwitch.allowed,
+                  room: roomOf(app.id, app.id === runApp ? (changesApp ? nextAccountId : chat.appAccountId) ?? null : null) }))}
+                renderTrailing={renderRoom}
                 groups={null} selectedId={runApp} leaving={pickerLeaving} onClose={leaveApps} opener={picker.opener}
                 note={picker.checking ? `Checking ${harnessLabel(picker.checking, availableApps)} accounts…` : appError ?? (appsOnExecutor ? appSwitch.note : null)}
                 renderIcon={app => <HarnessMark harness={app.id} size={16} />}
@@ -2697,7 +2701,8 @@ export default function ChatView({
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
               {picker?.kind === 'app-account' && <PickerMenu label={`${harnessLabel(picker.app, availableApps)} account`} portal place="above" hideSearch
-                items={picker.choice.items} selectedId={picker.rechosen ? picker.choice.selected.id : null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
+                items={picker.choice.items.map((item) => ({ ...item, room: roomOf(picker.app, pickedAccountId(item.id)) }))} renderTrailing={renderRoom}
+                selectedId={picker.rechosen ? picker.choice.selected.id : null} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
                 note={`Choose which ${harnessLabel(picker.app, availableApps)} sign-in this chat goes on with.`}
                 onChoose={id => { if (!pickerLeaving) chooseAppAccount(id) }}
               />}

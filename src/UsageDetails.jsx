@@ -16,7 +16,14 @@ export function useAppUsage(apiFor, target, { enabled = true, open = true, revis
   const [now, setNow] = useState(Date.now)
   const check = useRef(null)
   const latest = useRef(null)
+  const asked = useRef(target)
   useEffect(() => {
+    // Another computer's limits say nothing about this one.
+    if (asked.current !== target) {
+      asked.current = target
+      latest.current = null
+      setRows(null)
+    }
     if (!enabled) return undefined
     const controller = new AbortController()
     const { signal } = controller

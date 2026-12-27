@@ -47,8 +47,12 @@ conversation. The first plain message includes a marked excerpt of earlier
 messages and tool names, budgeted at 40,000 bytes. It keeps the message that
 began the chat (up to 6,000 bytes of it) and the newest messages, cuts between
 messages, and says how many it left out. A message with more than eight tool
-calls gets them as counts. The new message is not shortened. Earlier
-attachments, tool inputs, outputs and approvals are not part of the excerpt.
+calls gets them as counts. For the messages it left out it names, in at most
+2,000 of those bytes, the files that were changed and the commands that failed
+and did not work later (a command by its program or the agent's own words for
+it, never its arguments). The new message is not shortened. Earlier
+attachments, other tool inputs, outputs and approvals are not part of the
+excerpt.
 Choosing an App does not start a turn or send the excerpt.
 
 An App that takes a prompt on its command line gets less, because Windows caps
@@ -224,7 +228,9 @@ actions no longer ask the model to repeat a natural-language label for a
 target: the engine only uses its ref. Old calls that include a label still work.
 
 **Tool results start small.** `agents_harnesses` lists available Apps and
-their worker permissions without fetching model catalogs. Pass a single
+their worker permissions without fetching model catalogs. Each App's line also
+says how much of its tightest plan limit is left and when that resets, or
+"unknown". Pass a single
 `harness` for that App's model and effort catalog. A worker runs with the
 permission set for its App in Settings, else with its lead chat's, else with
 the App's default. A worker's first brief

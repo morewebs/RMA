@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RECENT_MS, createSignalTracker, signalRows } from './signals.js'
+import { RECENT_MS, createSignalTracker, nextReset, signalRows } from './signals.js'
 
 const T = 1_000_000_000
 const row = (over = {}) => ({ id: 'a', status: 'working', attention: null, title: 'Chat', harness: 'claude', updatedAt: T, ...over })
@@ -80,6 +80,67 @@ test('a finish that is old news (a computer waking) is dropped', () => {
   const t = createSignalTracker({ now: () => T + RECENT_MS * 2 })
   t.observe([row()])
   assert.deepEqual(t.observe([row({ status: 'idle' })]), [])
+})
+
+const limit = (over = {}) => ({ harness: 'claude', since: T, reset: null, ...over })
+
+test('a turn a limit stopped is limited, not failed or finished', () => {
+  const t = tracker()
+  t.observe([row(), row({ id: 'b' })])
+  const both = t.observe([row({ status: 'failed', limit: limit() }), row({ id: 'b', status: 'idle', limit: limit() })])
+  assert.deepEqual(kinds(both), ['limited', 'limited'])
+  assert.match(both[0].line, /limit is reached/)
+  assert.deepEqual(t.observe([row({ status: 'failed', limit: limit() }), row({ id: 'b', status: 'idle', limit: limit() })]), [])
+})
+
+test('a limit that arrives after the failure takes the failure back', () => {
+  const t = tracker()
+  t.observe([row()])
+  const [failed] = t.observe([row({ status: 'failed' })])
+  const later = t.observe([row({ status: 'failed', limit: limit() })])
+  assert.deepEqual(kinds(later), [`settle ${failed.key}`, 'limited'])
+})
+
+test('a turn that got past its limit is finished once the limit goes', () => {
+  const t = tracker()
+  t.observe([row()])
+  assert.deepEqual(kinds(t.observe([row({ limit: limit() })])), ['limited'])
+  assert.deepEqual(t.observe([row({ status: 'idle', limit: limit() })]), [])
+  assert.deepEqual(t.observe([row({ status: 'idle', limit: limit() })]), [])
+  assert.deepEqual(kinds(t.observe([row({ status: 'idle' })])), ['finished'])
+  assert.deepEqual(t.observe([row({ status: 'idle' })]), [])
+})
+
+test('a reset is told once for all the chats it stopped', () => {
+  let at = T
+  const t = createSignalTracker({ now: () => at })
+  const rows = [row({ status: 'failed', limit: limit({ reset: T + 1000 }) }), row({ id: 'b', status: 'failed', limit: limit({ reset: T + 1500 }) })]
+  t.observe(rows)
+  assert.equal(nextReset(rows, T), T + 1000)
+  at = T + 2000
+  assert.equal(nextReset(rows, at), null)
+  const told = t.observe(rows)
+  assert.deepEqual(kinds(told), ['limited'])
+  assert.match(told[0].line, /has reset/)
+  assert.deepEqual(t.observe(rows), [])
+})
+
+test('a reset is no news on the first look, unknown, long ago, or for a chat that goes on by itself', () => {
+  const past = [row({ status: 'failed', limit: limit({ since: T - 10, reset: T - 5 }) })]
+  const t = tracker()
+  t.observe(past)
+  assert.deepEqual(t.observe(past), [])
+  let at = T
+  const other = createSignalTracker({ now: () => at })
+  const rows = [
+    row({ status: 'failed', limit: limit() }),
+    row({ id: 'b', status: 'failed', limit: limit({ reset: T + 5, next: { at: T + 5 } }) }),
+    row({ id: 'c', status: 'failed', child: true, limit: limit({ reset: T + 5 }) }),
+  ]
+  other.observe(rows)
+  at = T + 10
+  assert.deepEqual(other.observe(rows), [])
+  assert.equal(nextReset(rows.slice(0, 2), T), null)
 })
 
 test('reset makes the next picture the first again', () => {
