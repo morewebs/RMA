@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { DotsThree, PuzzlePiece } from '@phosphor-icons/react'
 import BotsBadge from './BotsBadge.jsx'
+import { usePhoneLayout } from './phone-layout.js'
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
 import { TOOL_ICONS } from './sidebar-tool-icons.js'
@@ -12,6 +13,9 @@ const ICONS = {
   ...FEATURE_ICONS,
 }
 
+// Two tools share a row on a phone, so a long name has a short one.
+const PHONE_NAMES = { issues: 'Issues & PRs', skills: 'Plugins' }
+
 /** A destination's icon, for the menu behind More. */
 export function ToolIcon({ id }) {
   const Icon = ICONS[id] ?? PuzzlePiece
@@ -22,6 +26,7 @@ export default function SidebarTools({
   active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, web = false, children,
   label = 'Workspace tools', more = [], moreOpen = false, onMore = null,
 }) {
+  const phone = usePhoneLayout()
   if (paired) return children
   const current = active === 'plugins' ? 'skills' : active
   const browser = isMobile ? 'browser' : 'browser pane'
@@ -42,7 +47,7 @@ export default function SidebarTools({
             title={toggle ? `${browserOpen ? 'Close' : 'Open'} ${browser}` : undefined}
             onClick={toggle ? onBrowser : () => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
-            {SHORTCUTS[id]}
+            {phone ? <span className="sb-tool-name">{PHONE_NAMES[id] ?? SHORTCUTS[id]}</span> : SHORTCUTS[id]}
             {id === 'skills' && <UpdateBadge />}
             {id === 'bots' && <BotsBadge />}
           </button>

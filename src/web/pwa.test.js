@@ -229,7 +229,7 @@ test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy co
 
   const css = read('src/web/web-shell.css')
   assert.match(read('src/palette.css'), /--safe-bottom: env\(safe-area-inset-bottom/)
-  assert.match(css, /--keyboard-height/)
+  assert.match(read('src/phone/phone.css'), /--keyboard-height/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\]/)
 
