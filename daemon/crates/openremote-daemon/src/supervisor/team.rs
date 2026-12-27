@@ -1020,7 +1020,7 @@ impl Supervisor {
 
     /// `agents_harnesses`: what a worker can run on.
     pub async fn team_harnesses(
-        &self,
+        self: &Arc<Self>,
         caller: &SessionId,
         model_catalog_for: Option<&str>,
     ) -> Result<String, String> {
@@ -1032,8 +1032,13 @@ impl Supervisor {
             Some(id) => vec![self.worker_harness(id, &settings, &lead)?],
             None => self.worker_harnesses(&settings, &lead),
         };
-        for harness in harnesses {
-            let mut line = format!("- {} ({})", harness.id, harness.name);
+        let asked: Vec<_> = harnesses
+            .iter()
+            .map(|h| (h.id.as_str(), worker_account(&lead, &h.id)))
+            .collect();
+        let limits = self.limits_in_words(&asked).await;
+        for (harness, limit) in harnesses.iter().zip(limits) {
+            let mut line = format!("- {} ({}), limit: {limit}", harness.id, harness.name);
             if model_catalog_for.is_some() {
                 let account = worker_account(&lead, &harness.id);
                 let models = self.team_models_on(&harness.id, account).await;
@@ -1056,12 +1061,12 @@ impl Supervisor {
                     _ => line.push_str("\n  models: it picks its own default"),
                 }
             }
-            match self.worker_permission(&harness, &settings) {
+            match self.worker_permission(harness, &settings) {
                 Some(word) => line.push_str(&format!(
                     "\n  permission: workers run with \"{word}\", as the user set; you cannot change it"
                 )),
                 None => line.push_str(&match (
-                    self.leads_permission(&lead, &harness),
+                    self.leads_permission(&lead, harness),
                     harness.default_permission.as_deref(),
                 ) {
                     (Some(word), _) => format!(

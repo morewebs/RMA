@@ -513,6 +513,7 @@ async fn discovery_and_unsolicited_reports_are_compact_but_details_remain_availa
         "{catalog}"
     );
     assert!(!catalog.contains("models:"), "{catalog}");
+    assert!(catalog.contains(", limit: "), "{catalog}");
     let (error, catalog) = tool(
         &daemon,
         &lead,

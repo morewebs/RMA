@@ -4,6 +4,7 @@ import { ArrowRight, CaretDown, DotsThree, DotsThreeVertical, GitBranch, PencilS
 import ChatSendActions from './ChatSendActions.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import PickerMenu from './PickerMenu.jsx'
+import { renderRoom, useAppRoom } from './use-app-room.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { rememberComposer } from './workspace-motion.js'
 import { usePrivacyMode } from './privacy.js'
@@ -2163,6 +2164,8 @@ function NewChatPage({
     </>
   )
 
+  const roomOf = useAppRoom(apiFor, target,
+    !paired && !targetOffline && connection.state === 'connected' && (picker?.kind === 'harness' || accountPickerOpen))
   const appTrigger = (
     <button
       type="button"
@@ -2191,8 +2194,12 @@ function NewChatPage({
           place="above"
           searchPlaceholder="Search apps"
           leaving={harnessLeaving}
-          items={available.map((h) => ({ id: h.id, name: h.name, tag: appTag(h.id) }))}
+          items={available.map((h) => ({
+            id: h.id, name: h.name, tag: appTag(h.id),
+            room: roomOf(h.id, h.id === currentHarness?.id && providerAccounts ? pickedAccountId(chosenAccount.selected?.id) : null),
+          }))}
           renderIcon={(h) => <HarnessMark harness={h.id} size={16} />}
+          renderTrailing={renderRoom}
           groups={null}
           selectedId={currentHarness?.id ?? ''}
           onChoose={(id) => {
@@ -2274,7 +2281,9 @@ function NewChatPage({
           hideSearch={chosenAccount.choices.length < 6}
           items={chosenAccount.choices.map(({ id, label, auth_kind }) => ({
             id, name: label, veiled: true, detail: auth_kind === CHATGPT_PLAN ? 'ChatGPT plan' : null,
+            room: roomOf(currentHarness?.id, pickedAccountId(id)),
           }))}
+          renderTrailing={renderRoom}
           selectedId={chosenAccount.selected?.id ?? ''}
           opener={picker.opener}
           onChoose={(id) => {

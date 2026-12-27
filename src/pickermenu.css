@@ -330,6 +330,10 @@
   white-space: nowrap;
 }
 
+.nc-item-room ~ .nc-check {
+  margin-left: 0;
+}
+
 .nc-footer-toggle {
   display: flex;
   align-items: flex-start;

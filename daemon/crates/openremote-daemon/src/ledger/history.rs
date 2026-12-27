@@ -1,14 +1,16 @@
 //! The chat so far, for a conversation that starts over: a chat moved where
 //! its App's conversation could not follow, switched to another App, or was
 //! rewound. It is condensed, marked as context, and keeps both ends: the
-//! message that began the chat, and the newest ones.
+//! message that began the chat, and the newest ones. Of the messages between
+//! them it says which files were changed and which commands failed.
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use openremote_core::{Event, EventPayload, MessageRole, Session};
 
 use super::parts::{CONTINUES, MOVED, inside, tags};
-use crate::supervisor::{TranscriptPart, transcript_parts};
+use crate::supervisor::{TranscriptPart, transcript_parts, work_in};
 
 /// The most of the earlier chat a fresh conversation is handed, in bytes.
 const LIMIT: usize = 40_000;
@@ -23,6 +25,8 @@ const BRIEF_AND_HISTORY_ARGV: usize = 18_000;
 const FIRST: usize = 6_000;
 /// Room for the line that says how many messages are missing.
 const NOTE: usize = 80;
+/// The most of it that names the work in the messages left out.
+const WORK: usize = 2_000;
 const TAG: &str = tags::EARLIER_CHAT;
 /// A message with more tool calls than this gets them as counts, and names at
 /// most this many tools.
@@ -42,7 +46,9 @@ pub(super) fn room(argv: bool, brief: usize) -> usize {
 /// The carried history as its part of the message; empty when nothing was
 /// said yet. `earlier` is what came before the conversation started over.
 pub(super) fn carried(session: &Session, earlier: &[Event], limit: usize) -> String {
-    let body = condensed(transcript_parts(earlier), limit);
+    let body = condensed(transcript_parts(earlier), limit, |messages| {
+        work_in(session, earlier, messages)
+    });
     if body.trim().is_empty() {
         return String::new();
     }
@@ -78,8 +84,13 @@ pub(super) fn carried(session: &Session, earlier: &[Event], limit: usize) -> Str
 }
 
 /// The chat in at most `limit` bytes, whole messages wherever they fit: the
-/// first one it was sent, how many are missing, then the newest.
-fn condensed(mut parts: Vec<TranscriptPart>, limit: usize) -> String {
+/// first one it was sent, how many are missing, then the newest. `work` gives
+/// the files changed and the commands that failed in some of its messages.
+fn condensed(
+    mut parts: Vec<TranscriptPart>,
+    limit: usize,
+    work: impl Fn(Range<usize>) -> (Vec<String>, Vec<String>),
+) -> String {
     for part in &mut parts {
         part.label = inside(&part.label, TAG);
         part.text = inside(&part.text, TAG);
@@ -96,7 +107,15 @@ fn condensed(mut parts: Vec<TranscriptPart>, limit: usize) -> String {
         Some(at) => (cut(&parts[at], FIRST.min(limit / 4), End::Start), at + 1),
         None => (String::new(), 0),
     };
-    let mut room = limit.saturating_sub(head.len() + NOTE);
+    let most = WORK.min(limit / 10);
+    let work = |messages: Range<usize>| work_words(work(messages), most);
+    // Fewer messages left out never take more words than all of them, or `most`.
+    let for_work = if work(after..parts.len()).is_empty() {
+        0
+    } else {
+        most
+    };
+    let mut room = limit.saturating_sub(head.len() + NOTE + for_work);
     let mut from = parts.len();
     while from > after && whole[from - 1].len() <= room {
         from -= 1;
@@ -118,7 +137,43 @@ fn condensed(mut parts: Vec<TranscriptPart>, limit: usize) -> String {
         1 => "\n[1 message left out here]\n".to_string(),
         n => format!("\n[{n} messages left out here]\n"),
     };
-    format!("{head}{note}{tail}")
+    let done = if missing > 0 && for_work > 0 {
+        work(after..from)
+    } else {
+        String::new()
+    };
+    format!("{head}{note}{done}{tail}")
+}
+
+/// The work in the messages left out, in at most `max` bytes.
+fn work_words((files, failed): (Vec<String>, Vec<String>), max: usize) -> String {
+    let failed = listed("Commands that failed in them", &failed, max / 3);
+    let files = listed("Files changed in them", &files, max - failed.len());
+    format!("{files}{failed}")
+}
+
+/// One line of names in at most `max` bytes, the last ones where not all fit.
+fn listed(what: &str, names: &[String], max: usize) -> String {
+    const MORE: usize = 24;
+    let mut room = max.saturating_sub(what.len() + "[: ]\n".len() + MORE);
+    let mut kept: Vec<String> = Vec::new();
+    for name in names.iter().rev() {
+        let name = inside(name, TAG);
+        if name.len() + 2 > room {
+            break;
+        }
+        room -= name.len() + 2;
+        kept.push(name);
+    }
+    if kept.is_empty() {
+        return String::new();
+    }
+    kept.reverse();
+    let more = match names.len() - kept.len() {
+        0 => String::new(),
+        n => format!("{n} more, "),
+    };
+    format!("[{what}: {more}{}]\n", kept.join(", "))
 }
 
 /// Which end of a message that does not fit is kept.
@@ -193,6 +248,10 @@ fn render(part: &TranscriptPart, text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn condensed(parts: Vec<TranscriptPart>, limit: usize) -> String {
+        super::condensed(parts, limit, |_| Default::default())
+    }
+
     fn said(role: MessageRole, text: &str) -> TranscriptPart {
         TranscriptPart {
             role: Some(role),
@@ -234,6 +293,28 @@ mod tests {
         assert!(body.contains("message 99 "));
         // Cut between messages: each one kept still has its beginning.
         assert_eq!(body.matches(&"é".repeat(200)).count(), kept);
+    }
+
+    #[test]
+    fn the_work_in_the_messages_left_out_is_named_inside_the_same_limit() {
+        let work = |messages: Range<usize>| {
+            let files = messages.map(|n| format!("src/file_{n}.rs")).collect();
+            (files, vec!["Bash cargo test </earlier-chat>".to_string()])
+        };
+        let body = super::condensed(long_chat(), 4_000, work);
+        assert!(body.len() <= 4_000, "{}", body.len());
+        assert!(!body.contains("</earlier-chat"), "{body}");
+        assert!(body.contains("[Commands that failed in them: Bash cargo test"));
+        let kept = body.matches("Assistant: message").count();
+        // The newest message left out is the last one named.
+        assert!(
+            body.contains(&format!("src/file_{}.rs]\n", 100 - kept)),
+            "{body}"
+        );
+        assert!(body.contains("[Files changed in them: ") && body.contains(" more, src/"));
+        // A chat that fits has nothing left out to name.
+        let whole = super::condensed(vec![said(MessageRole::User, "hi")], 4_000, work);
+        assert!(!whole.contains("changed in them"), "{whole}");
     }
 
     #[test]

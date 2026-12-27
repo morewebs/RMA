@@ -79,7 +79,12 @@ looking, focused }`.
 
 `NotifyWatcher` reads the chat list in each main window: a new approval or
 question (`key` is `request:<decision id>`, settled when it leaves), a turn
-that finished, and a failure. A chat's live stream counts only once it has
+that finished, a failure, and `limited`: an App's plan limit stopped a chat (in
+place of its failure), or that limit has reset (once for all the chats it
+stopped, and not for one that goes on by itself). A turn's end waits 0.6 s, so
+that a limit right behind it takes its place. While a chat works, the limits of its
+computer are read every five minutes, and one that falls below 10% is told once
+(`low-limits.js`). A chat's live stream counts only once it has
 caught up with the list, so a transcript replaying old turns says nothing.
 Nothing from the first list after connecting,
 nothing older than ten minutes, no finishes from workers (their lead reports),

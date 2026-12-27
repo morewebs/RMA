@@ -1,5 +1,7 @@
 // What a chat stopped by its App's limit says, and where it can go on.
 
+import { tightestLimit } from './app-usage.js'
+
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 
@@ -15,22 +17,22 @@ export function limitClock(at, now = Date.now()) {
 }
 
 /** `at` goes after a clock time and "on" before a day. */
-const when = (at, now) => (new Date(at).toDateString() === new Date(now).toDateString() ? `at ${limitClock(at, now)}` : `on ${limitClock(at, now)}`)
+export const limitWhen = (at, now = Date.now()) => (new Date(at).toDateString() === new Date(now).toDateString() ? `at ${limitClock(at, now)}` : `on ${limitClock(at, now)}`)
 
 /** The line over the message box. */
 export function limitLine(limit, appName, now = Date.now()) {
   if (!limit) return ''
   const { reset, next } = limit
   const reached = `${appName}’s limit is reached.`
-  if (next) return `${reached} This chat goes on ${next.at - now < MINUTE ? 'in a moment' : when(next.at, now)}.`
+  if (next) return `${reached} This chat goes on ${next.at - now < MINUTE ? 'in a moment' : limitWhen(next.at, now)}.`
   if (!reset) return `${reached} It did not say when it resets.`
-  return reset <= now ? `${appName}’s limit has reset.` : `${reached} It resets ${when(reset, now)}.`
+  return reset <= now ? `${appName}’s limit has reset.` : `${reached} It resets ${limitWhen(reset, now)}.`
 }
 
 /** What the button that waits for the reset says, or null when nobody knows the time. */
 export function laterLabel(limit, now = Date.now()) {
   if (!limit?.reset || limit.next) return null
-  return limit.reset <= now ? 'Continue' : `Continue ${when(limit.reset, now)}`
+  return limit.reset <= now ? 'Continue' : `Continue ${limitWhen(limit.reset, now)}`
 }
 
 /** The App to offer first: the last one used that has room. They come newest used first. */
@@ -41,6 +43,12 @@ export function firstWithRoom(apps) {
 
 /** What an App's row says about its limit. Null: nothing is known. */
 export function roomWords(app, now = Date.now()) {
-  if (app.full) return app.reset > now ? `Full, resets ${when(app.reset, now)}` : 'Full'
+  if (app.full) return app.reset > now ? `Full, resets ${limitWhen(app.reset, now)}` : 'Full'
   return Number.isFinite(app.left) ? `${app.left}% left` : null
+}
+
+/** The same for a row of `usageView`. Limits of some models only say nothing about the App. */
+export function accountRoom(account, now = Date.now()) {
+  const tightest = tightestLimit((account?.windows ?? []).filter((w) => w.group === null))
+  return tightest && roomWords({ left: tightest.left, reset: tightest.reset, full: tightest.left <= 0 }, now)
 }

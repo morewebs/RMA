@@ -6,6 +6,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
 import { firstWithRoom, laterLabel, limitLine, roomWords } from './chat-limit.js'
 import { errorCopy } from './error-copy.js'
+import { renderRoom } from './use-app-room.jsx'
 
 // The line opens with its buttons in it. It does not wait longer than this for them.
 const PATIENCE_MS = 1500
@@ -138,7 +139,7 @@ export default function LimitNotice({ chat, api, appName, canSwitch, onGoOn, onP
           items={apps.map((app) => ({ id: app.id, name: harnessLabel(app), disabled: app.full, room: roomWords(app, now) }))}
           groups={null} selectedId={known?.always ?? ''} onClose={() => setMenu(null)} onChoose={choose}
           renderIcon={(app) => <HarnessMark harness={app.id} size={16} />}
-          renderTrailing={(app) => app.room && <span className="nc-item-room">{app.room}</span>}
+          renderTrailing={renderRoom}
           footer={
             <label className="nc-footer-toggle">
               <input type="checkbox" checked={remember} onChange={toggleRemember} />

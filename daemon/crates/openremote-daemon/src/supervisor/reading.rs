@@ -219,6 +219,61 @@ pub(super) fn edited_files(chat: &Session, events: &[Event]) -> Vec<String> {
     files
 }
 
+/// What the agent did in some of a chat's messages (numbered from 0, as
+/// `parts_by` splits them): the files it edited, and the commands that failed
+/// there and did not work later either.
+pub(crate) fn work_in(
+    chat: &Session,
+    events: &[Event],
+    messages: std::ops::Range<usize>,
+) -> (Vec<String>, Vec<String>) {
+    let workspace = chat.workspace.as_deref();
+    let failures = failed_calls(events);
+    let (mut from, mut to) = (events.len(), events.len());
+    let mut count = 0;
+    let mut commands: Vec<(usize, String, bool)> = Vec::new();
+    for (at, event) in events.iter().enumerate() {
+        let command = match &event.payload {
+            EventPayload::MessageAdded { .. } => None,
+            EventPayload::ToolStarted {
+                name,
+                input,
+                call_id,
+                ..
+            } => Some((name, input, call_id)),
+            _ => continue,
+        };
+        // Calls before any message are a part of their own.
+        if command.is_none() || count == 0 {
+            if count == messages.start {
+                from = at;
+            }
+            if count == messages.end {
+                to = at;
+            }
+            count += 1;
+        }
+        let ran = command
+            .filter(|(_, input, _)| input.get("command").is_some() || input.get("cmd").is_some());
+        if let Some((name, input, id)) = ran {
+            let failed = id.as_deref().is_some_and(|id| failures.contains(id));
+            commands.push((at, tool_line(name, input, workspace, false), failed));
+        }
+    }
+    let there = from..to.max(from);
+    let mut last: HashMap<&str, bool> = HashMap::new();
+    for (_, line, failed) in &commands {
+        last.insert(line, *failed);
+    }
+    let mut failed: Vec<String> = Vec::new();
+    for (at, line, bad) in &commands {
+        if *bad && there.contains(at) && last[line.as_str()] && !failed.contains(line) {
+            failed.push(line.clone());
+        }
+    }
+    (edited_files(chat, &events[there]), failed)
+}
+
 fn failed_calls(events: &[Event]) -> HashSet<&str> {
     events
         .iter()
@@ -472,6 +527,58 @@ mod tests {
 
     fn ask(tail: Option<usize>, before: Option<usize>) -> ReadPage {
         ReadPage { tail, before }
+    }
+
+    #[test]
+    fn the_work_of_some_messages_is_their_edits_and_what_never_worked() {
+        let mut chat = super::super::tests::session(openremote_core::SessionStatus::Idle);
+        chat.workspace = Some("/work/app".into());
+        let id = chat.id;
+        let mut events: Vec<Event> = Vec::new();
+        let mut add = |payload: Value| {
+            let mut event = payload;
+            event["seq"] = json!(events.len() + 1);
+            event["session_id"] = json!(id);
+            events.push(serde_json::from_value(event).expect("an event"));
+        };
+        let said = |text: &str| json!({"type": "message.added", "message": {"id": text, "role": "assistant", "text": text, "turn": 1}});
+        let call = |n: &str, name: &str, input: Value| json!({"type": "tool.started", "turn": 1, "name": name, "input": input, "call_id": n});
+        let result = |n: &str, bad: bool| json!({"type": "tool.result", "turn": 1, "name": "Bash", "output": "", "is_error": bad, "call_id": n});
+        add(said("zero"));
+        add(call(
+            "0",
+            "Edit",
+            json!({"file_path": "/work/app/before.rs"}),
+        ));
+        add(said("one"));
+        add(call(
+            "1",
+            "Edit",
+            json!({"file_path": "/work/app/src/a.rs"}),
+        ));
+        add(call(
+            "2",
+            "Bash",
+            json!({"command": "cargo test --token abc"}),
+        ));
+        add(result("2", true));
+        add(call("3", "Bash", json!({"command": "npm test"})));
+        add(result("3", true));
+        add(said("two"));
+        add(call("4", "Bash", json!({"command": "npm test"})));
+        add(result("4", false));
+        add(call(
+            "5",
+            "Edit",
+            json!({"file_path": "/work/app/after.rs"}),
+        ));
+
+        let (files, failed) = work_in(&chat, &events, 1..2);
+        assert_eq!(files, ["src/a.rs"]);
+        assert_eq!(failed, ["Bash cargo test"]);
+        let (files, failed) = work_in(&chat, &events, 2..3);
+        assert_eq!((files, failed.len()), (vec!["after.rs".to_string()], 0));
+        assert_eq!(work_in(&chat, &events, 3..3), (vec![], vec![]));
     }
 
     #[test]

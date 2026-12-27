@@ -19,7 +19,7 @@ fn supervisor() -> Arc<Supervisor> {
     supervisor
 }
 
-fn session(status: SessionStatus) -> Session {
+pub(super) fn session(status: SessionStatus) -> Session {
     Session {
         app_account_id: None,
         id: SessionId::new(),
