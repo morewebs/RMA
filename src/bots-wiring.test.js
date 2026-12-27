@@ -192,6 +192,12 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   const view = source('BotsView.jsx')
   // A bot limited before the limit did anything is asked about, also in a group.
   assert.match(view, /\(bot \? \[bot\] : crew\?\.members \?\? NO_ROWS\)\.map[\s\S]*limitNotice\([\s\S]*onKeep=\{\(\) => answer\(true\)\} onTurnOff=\{\(\) => answer\(false\)\}/)
+  // Text on the page, not a card.
+  const notice = source('BotQuestions.jsx').split('export function FolderLimitNotice')[1].split('export default')[0]
+  assert.doesNotMatch(notice, /bp-card|bt-reply-chip/)
+  const rules = ['bots.css', 'bots-place.css', 'bot-panel.css'].flatMap((file) => source(file).match(/^\s*\.bp-once[^\n]*/gm) ?? [])
+  assert.ok(rules.length > 0)
+  for (const rule of rules) assert.doesNotMatch(rule, /border|background|box-shadow|padding/)
   assert.match(view, /isolated_computer, folder_limit_answered: true/)
   assert.match(details, /groupLimit\(members\)/)
   assert.match(view, /client\.undoMemory\(id, now, \{ snapshotId \}\)/)

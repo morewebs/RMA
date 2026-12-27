@@ -43,15 +43,13 @@ function Card({ title, copy = null, meta, replies, placeholder, onReply, onDismi
 /// then the limit applies.
 export function FolderLimitNotice({ title, copy, onKeep, onTurnOff }) {
   return (
-    <div className="bp-cards" role="region" aria-label="Folder limit">
-      <article className="bp-card">
-        <div className="bp-card-head"><strong className="pv">{title}</strong></div>
-        <p className="pv">{copy}</p>
-        <div className="bp-card-replies">
-          <button type="button" className="bt-reply-chip" onClick={onKeep}>Keep the limit</button>
-          <button type="button" className="bt-reply-chip" onClick={onTurnOff}>Turn it off</button>
-        </div>
-      </article>
+    <div className="bp-once" role="region" aria-label="Folder limit">
+      <strong className="pv">{title}</strong>
+      <p className="pv">{copy}</p>
+      <div>
+        <button type="button" className="bt-btn bt-btn--sm" onClick={onKeep}>Keep the limit</button>
+        <button type="button" className="bt-btn bt-btn--sm" onClick={onTurnOff}>Turn it off</button>
+      </div>
     </div>
   )
 }

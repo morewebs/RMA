@@ -276,6 +276,12 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-card form:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .bp-card input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; outline: 0; background: none; color: var(--text-1); font: inherit; }
 
+/* What a bot's owner has to know once: text on the page, above the composer. */
+.bp-once { display: grid; gap: 4px; width: 100%; max-width: var(--cv-measure); margin: 0 auto 16px; font: 400 var(--type-label) var(--font-sans); }
+.bp-once strong { color: var(--text-1); font-weight: 500; overflow-wrap: anywhere; }
+.bp-once p { margin: 0; color: var(--text-2); text-wrap: pretty; }
+.bp-once div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
 /* ---- the panel ---- */
 
 .bp-panel { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-left: 0 solid var(--line); background: var(--surface-rail); }
@@ -474,7 +480,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
   .bp-panel-body { padding: 0 12px calc(20px + env(safe-area-inset-bottom)); font-size: 15px; }
   .bp-nav button { min-height: 48px; }
   .bp-items li, .bp-items li > button:first-child { min-height: 54px; }
-  .bp-section .bt-btn, .bp-fresh .bt-btn { min-height: 40px; }
+  .bp-section .bt-btn, .bp-fresh .bt-btn, .bp-once .bt-btn { min-height: 40px; }
   .bp-editor textarea, .bp-card input, .bp-group-form input { font-size: 16px; }
   .bp-screen { padding: 20px 20px calc(28px + env(safe-area-inset-bottom)); }
   .bp-create { justify-content: flex-start; }
