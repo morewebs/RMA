@@ -54,9 +54,15 @@ pub(crate) const SHORT_TOOLS: &[&str] = &[
 ];
 /// Arguments a tool of `SHORT_TOOLS` takes without listing them.
 const UNLISTED_ARGUMENTS: &[(&str, &str)] = &[
+    // RMA fills in the chat itself.
+    ("artifact_create", "session_id"),
     ("manage_memory", "content"),
     ("manage_memory", "interactive_person"),
 ];
+/// What `artifact_create` takes as content, listed with every request: enough
+/// to be right the first time, since a refused call sends it all again. The
+/// refusal has the rest (`ArtifactKind::shape`).
+const CONTENT_BY_KIND: &str = "document {markdown}, slides {slides: [{layout: title|content, title, body, bullets}]}, dashboard {datasets: {name: [row]}, widgets: [{title, kind: chart|table, dataset}]}, sheet {sheets: [{name, columns, rows}]}, diagram {format: mermaid|svg, source}, page {files: {index.html}}";
 const NON_ENUMERATING_DELEGATION_MSG: &str =
     "Target bot is unavailable or not granted for delegation";
 
@@ -424,9 +430,11 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     }
 
     if gates.enable_routines {
+        // `list_routines` answers for it. A call by its name still works.
+        tools.retain(|tool| tool["name"] != "bot_schedule_list");
         tools.push(json!({
             "name": "list_routines",
-            "description": "List your routines, goals and check-ins.",
+            "description": "List your routines, goals, check-ins and automations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -452,7 +460,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
             }));
             tools.push(json!({
                 "name": "complete_goal",
-                "description": "Complete one of your goals. Pauses routines made only for it. Also ends a routine of yours that says when it ends.",
+                "description": "Complete a goal of yours, or a routine that says when it ends. Pauses routines made only for the goal.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -496,13 +504,10 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "kind": {
-                            "type": "string",
-                            "enum": ["document", "slides", "dashboard", "sheet", "diagram", "page"]
-                        },
+                        // Its choices are said once, with what each holds.
+                        "kind": { "type": "string" },
                         "title": { "type": "string" },
-                        "content": { "type": "object" },
-                        "session_id": { "type": "string" }
+                        "content": { "type": "object", "description": CONTENT_BY_KIND }
                     },
                     "required": ["kind", "title", "content"]
                 }
@@ -1252,7 +1257,24 @@ pub async fn dispatch_tool_async(
                 }
                 rows.push(row);
             }
-            Ok(json!({ "routines": rows }))
+            let mut listed = json!({ "routines": rows });
+            let automations = state.store.read_automations(&ctx.bot_id)?;
+            if !automations.is_empty() {
+                listed["automations"] = json!(automations);
+            }
+            for (key, cron) in [
+                ("look_around_cron", json!(config.look_around_cron)),
+                ("memory_upkeep_cron", json!(config.memory_upkeep_cron)),
+            ] {
+                if !cron.is_null() {
+                    listed[key] = cron;
+                }
+            }
+            // Nothing of this runs while the bot is off or paused.
+            if !config.enabled || config.paused {
+                listed["paused"] = json!(true);
+            }
+            Ok(listed)
         }
         "complete_goal" => {
             require_write(tool_name, ctx.mode, constraints)?;
@@ -1851,7 +1873,7 @@ mod tests {
             assert!(names.contains(&expected), "missing staged tool {expected}");
         }
         // The old names still work, and are not listed beside the new ones.
-        for old in ["bot_ask_user", "bot_handoff"] {
+        for old in ["bot_ask_user", "bot_handoff", "bot_schedule_list"] {
             assert!(!names.contains(&old), "{old} is listed twice");
         }
         for tool in &staged {
@@ -2311,6 +2333,8 @@ mod tests {
         let row = rows.iter().find(|row| row["id"] == rt_id.as_str()).unwrap();
         assert_eq!(row["cron_5"], "0 * * * *");
         assert_eq!(row["goal_id"], goal.id.as_str());
+        // One answer has all that is scheduled.
+        assert_eq!(listed["automations"].as_array().unwrap().len(), 1);
 
         let completed =
             dispatch_tool_async(&state, &ctx, "complete_goal", json!({ "goal_id": goal.id }))
@@ -2446,5 +2470,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed_arts["artifacts"].as_array().unwrap().len(), 2);
+
+        // A page's text on its own is a page. Anything unclear is refused
+        // with what the kind takes.
+        for content in [json!("<h1>Moon</h1>"), json!({ "html": "<h1>Moon</h1>" })] {
+            let page = dispatch_tool_async(
+                &state,
+                &ctx,
+                "artifact_create",
+                json!({ "kind": "page", "title": "Moon", "content": content }),
+            )
+            .await
+            .unwrap();
+            let read = dispatch_tool_async(
+                &state,
+                &ctx,
+                "artifact_read",
+                json!({ "artifact_id": page["artifact"]["meta"]["id"] }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                read["artifact"]["content"]["files"]["index.html"],
+                "<h1>Moon</h1>"
+            );
+        }
+        let refused = dispatch_tool_async(
+            &state,
+            &ctx,
+            "artifact_create",
+            json!({ "kind": "sheet", "title": "Costs", "content": { "rows": [] } }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("{sheets: [{name, columns"), "{refused}");
     }
 }

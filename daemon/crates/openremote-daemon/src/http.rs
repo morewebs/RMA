@@ -3098,16 +3098,32 @@ async fn get_mentioned_chat(
 /// `mcp_chat`): every browser tool once the chat has the browser in play,
 /// and the tools that manage workers once it has some. Both only ever turn
 /// on. The server reads them after each tool call, so a gate the user opens
-/// reaches a running chat then. Local only, like the tools themselves.
+/// reaches a running chat then. `short` says that this chat's App sends every
+/// listed tool with every request, so the browser's are listed in short.
+/// Local only, like the tools themselves.
 async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
     let (team, sideways) = app.supervisor.team_gates(&chat);
+    let browser = app.browser_in_play(&chat);
     let mut gates = json!({
-        "browser": app.browser_in_play(&chat),
+        "browser": browser,
         "team": team,
     });
+    if browser
+        && app
+            .supervisor
+            .session(&chat)
+            // Not before the App's version is found, soon after a start: a
+            // chat keeps the short list once it has it.
+            .is_ok_and(|session| {
+                app.supervisor.harness_version(&session.harness).is_some()
+                    && !app.plugin_runtime.loads_tools_on_demand(&session)
+            })
+    {
+        gates["short"] = json!(true);
+    }
     if sideways {
         gates["sideways"] = json!(true);
     }
