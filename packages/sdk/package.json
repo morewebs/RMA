@@ -20,6 +20,26 @@
   "engines": {
     "node": ">=18"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/morewebs/RMA.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/morewebs/RMA/tree/main/packages/sdk",
+  "bugs": {
+    "url": "https://github.com/morewebs/RMA/issues"
+  },
+  "keywords": [
+    "rma",
+    "claude-code",
+    "codex",
+    "opencode",
+    "coding-agents",
+    "sse"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test index.test.mjs"
   }
