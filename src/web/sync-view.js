@@ -9,7 +9,8 @@
 /// What a summary row may say about a chat, beside its place in the log. What
 /// it is: its App, title and folder, and who or what started it. And its
 /// state: its status, what waits on a person (`attention`, null when nothing
-/// does, read at `attention_head`), the lead that started it (`parent`), and
+/// does, read at `attention_head`), the plan limit that stopped it (`limit`,
+/// null when none did), the lead that started it (`parent`), and
 /// the two times the sidebar sorts by, when it was created and when the user
 /// last wrote in it.
 /// A daemon that sends them keeps every row current on each poll; an older
@@ -28,6 +29,8 @@ export function liveFields(session) {
   if (session?.attention === null || (session?.attention && typeof session.attention === 'object')) {
     out.attention = session.attention
   }
+  // Null is an answer here too: no limit stops the chat, or none does any more.
+  if (session?.limit === null || (session?.limit && typeof session.limit === 'object')) out.limit = session.limit
   if (Number.isSafeInteger(session?.attention_head)) out.attention_head = session.attention_head
   if (session?.parent && typeof session.parent === 'object') out.parent = session.parent
   if (session?.created_at > 0) out.created_at = session.created_at
@@ -306,7 +309,8 @@ export function syncedSession(row, events = [], base = null) {
       // device that predates teams carries no parent, and must not take the
       // chat out of its team.
       const parent = payload.session.parent ?? session?.parent
-      session = { ...(session ?? {}), ...payload.session }
+      // The limit is left out once it is over.
+      session = { ...(session ?? {}), limit: null, ...payload.session }
       if (parent) session.parent = parent
     } else if (payload?.type === 'session.status_changed' && typeof payload.status === 'string') {
       session = { ...(session ?? {}), status: payload.status, last_error: payload.reason ?? null }
@@ -323,6 +327,7 @@ export function syncedSession(row, events = [], base = null) {
     harness: session?.harness ?? null,
     workspace: session?.workspace ?? null,
     title: session?.title ?? null,
+    limit: session?.limit ?? null,
     ...liveFields(row),
     ...lastPrompt(session, row),
   }

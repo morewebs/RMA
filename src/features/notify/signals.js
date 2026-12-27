@@ -34,7 +34,7 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
       archived: Boolean(archived?.has(session.id)),
       // A worker reports to its lead, and the lead's finish is the news.
       child: Boolean(session.parent?.chat),
-      limit: session.limit ?? null,
+      limit: (current ? live.limit : session.limit) ?? null,
       turnEnd: (current ? live.timeline?.at(-1)?.turnEnd : null) ?? null,
     }
   })

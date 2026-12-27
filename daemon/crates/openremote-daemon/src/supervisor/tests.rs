@@ -144,11 +144,11 @@ async fn a_run_nothing_happens_in_is_stopped_and_frees_its_rule() {
         .with_store(|s| s.attach_rule_chat(&rule, run, id))
         .unwrap();
 
-    supervisor.end_stuck_runs(now_ms() + 60_000);
+    supervisor.end_stuck_runs(now_ms() + 60_000, &[]);
     let running = |s: &mut Store| rule_has_running(s.rule(&rule).unwrap());
     assert!(supervisor.with_store(running), "still within its time");
 
-    supervisor.end_stuck_runs(now_ms() + 3 * 60 * 60_000);
+    supervisor.end_stuck_runs(now_ms() + 3 * 60 * 60_000, &[]);
     let ended = supervisor.with_store(|s| s.rule(&rule).unwrap().runs[0].clone());
     assert_eq!(ended.status, openremote_core::AutomationRunStatus::Failed);
     assert_eq!(
@@ -162,6 +162,16 @@ async fn a_run_nothing_happens_in_is_stopped_and_frees_its_rule() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("the chat was not stopped");
+}
+
+#[test]
+fn a_look_that_comes_much_too_late_means_the_computer_slept() {
+    let mut asleep = Vec::new();
+    note_sleep(&mut asleep, 0, 9_000_000, 30_000);
+    note_sleep(&mut asleep, 1_000_000, 1_031_000, 30_000);
+    assert!(asleep.is_empty(), "the first look, and one on time");
+    note_sleep(&mut asleep, 1_000_000, 9_000_000, 30_000);
+    assert_eq!(asleep, [(1_030_000, 9_000_000)]);
 }
 
 fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> AutomationRule {

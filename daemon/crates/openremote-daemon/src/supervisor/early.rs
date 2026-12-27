@@ -45,7 +45,12 @@ struct Awake {
     process: Uuid,
     turn: u64,
     until: Instant,
+    /// RMA had put the chat to sleep. Unused, it sleeps on.
+    slept: bool,
 }
+
+/// An App that takes longer to go is not waited for.
+const FALLS_ASLEEP_IN: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct EarlyStarts {
@@ -278,8 +283,9 @@ impl Supervisor {
         outlive_the_caller(async move {
             let _mark = mark;
             let _change = Moving::reserve(&id)?;
+            let slept = this.sleeps(&id);
             let session = this.start_again(&id, false).await?;
-            this.sleep_unless_used(&id, session.next_turn).await;
+            this.sleep_unless_used(&id, session.next_turn, slept).await;
             Ok(session)
         })
         .await
@@ -308,7 +314,7 @@ impl Supervisor {
         }
     }
 
-    async fn sleep_unless_used(self: &Arc<Self>, id: &SessionId, turn: u64) {
+    async fn sleep_unless_used(self: &Arc<Self>, id: &SessionId, turn: u64, slept: bool) {
         let Ok(entry) = self.entry(id).await else {
             return;
         };
@@ -317,6 +323,7 @@ impl Supervisor {
             process,
             turn,
             until: Instant::now() + KEPT,
+            slept,
         };
         lock_recovering(&self.early.awake).insert(*id, awake);
         let (this, id) = (Arc::downgrade(self), *id);
@@ -359,6 +366,10 @@ impl Supervisor {
             SessionStatus::Idle | SessionStatus::Starting
         ) && session.next_turn == unused.turn;
         if quiet && self.is_current_process(id, unused.process).await {
+            // Its next message has to wake it again.
+            if let Some(tracker) = self.lifecycle.get().filter(|_| unused.slept) {
+                lock_recovering(tracker).mark_sleeping(*id, None, now_ms());
+            }
             // Not a wish: nobody asked for it to stop.
             let _ = self.stop_driver(id, StopFor::Restart).await;
         }
@@ -398,15 +409,35 @@ impl Supervisor {
         self.stop_driver(id, StopFor::Idle).await
     }
 
-    /// RMA ended this App by itself, so whoever writes to the chat need not
-    /// know. One a person stopped stays stopped.
-    pub(super) async fn wake_if_asleep(&self, id: &SessionId) -> Result<(), SupervisorError> {
-        let asleep = self.lifecycle.get().is_some_and(|tracker| {
+    /// Whether RMA ended the chat's App by itself, or is about to.
+    pub(super) fn sleeps(&self, id: &SessionId) -> bool {
+        self.lifecycle.get().is_some_and(|tracker| {
             lock_recovering(tracker)
                 .get(*id)
                 .is_some_and(|chat| chat.state == crate::lifecycle::SleepState::Sleeping)
+        })
+    }
+
+    /// RMA ended this App by itself, so whoever writes to the chat need not
+    /// know. One a person stopped stays stopped.
+    pub(super) async fn wake_if_asleep(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        if !self.sleeps(id) {
+            return Ok(());
+        }
+        // Its App may be on its way out: the next one starts when it is gone.
+        let gone = tokio::time::timeout(FALLS_ASLEEP_IN, async {
+            while self
+                .entry(id)
+                .await
+                .is_ok_and(|entry| entry.stopping.load(AtomicOrdering::SeqCst))
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
         });
-        if !asleep || self.session(id)?.status.is_alive() {
+        if gone.await.is_err() {
+            return Err(SupervisorError::Conflict("The chat is stopping.".into()));
+        }
+        if self.session(id)?.status.is_alive() {
             return Ok(());
         }
         match self.this.upgrade() {

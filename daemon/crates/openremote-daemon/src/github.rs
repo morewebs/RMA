@@ -1139,7 +1139,7 @@ pub fn validate_repo(repo: &str) -> Result<String, GithubError> {
             "repo must be in owner/name form".into(),
         ));
     };
-    if name.contains('/') || !is_repo_segment(owner) || !is_repo_segment(name) {
+    if name.contains('/') || !is_owner(owner) || !is_repo_segment(name) {
         return Err(GithubError::InvalidInput(
             "repo contains invalid owner or repository characters".into(),
         ));
@@ -1147,10 +1147,14 @@ pub fn validate_repo(repo: &str) -> Result<String, GithubError> {
     Ok(trimmed.to_owned())
 }
 
+fn is_owner(owner: &str) -> bool {
+    is_repo_segment(owner) && !owner.starts_with('.')
+}
+
+/// A repository's name may start with a dot, as `.github` does.
 fn is_repo_segment(segment: &str) -> bool {
     if segment.is_empty()
         || segment.starts_with('-')
-        || segment.starts_with('.')
         || segment.ends_with('.')
         || segment.contains("..")
     {
@@ -1427,7 +1431,7 @@ fn pr_place(url: &str) -> Option<PrPlace> {
         && host
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
-    (is_host && is_repo_segment(owner) && is_repo_segment(name)).then(|| PrPlace {
+    (is_host && is_owner(owner) && is_repo_segment(name)).then(|| PrPlace {
         host: host.to_owned(),
         owner: owner.to_owned(),
         name: name.to_owned(),
@@ -1618,6 +1622,9 @@ mod tests {
         );
         assert!(validate_repo("--evil/repo").is_err());
         assert!(validate_repo("owner/..").is_err());
+        assert!(validate_repo("owner/.").is_err());
+        assert!(validate_repo("owner/.github").is_ok());
+        assert!(validate_repo(".owner/app").is_err());
         assert!(validate_repo("owner/a/b").is_err());
         assert!(validate_repo("just-one-part").is_err());
 
@@ -1773,6 +1780,7 @@ mod tests {
     #[test]
     fn a_pull_requests_address_is_read_only_when_it_is_one() {
         assert!(pr_place("https://github.com/acme/app/pull/7").is_some());
+        assert!(pr_place("https://github.com/acme/.github/pull/7").is_some());
         for bad in [
             "http://github.com/a/b/pull/1",
             "https:///a/b",

@@ -239,6 +239,20 @@ pub(super) fn rule_has_running(rule: &AutomationRule) -> bool {
         .is_some_and(|run| run.status == openremote_core::AutomationRunStatus::Running)
 }
 
+/// A look at the clock that comes this much too late: the computer slept.
+const SLEPT_MS: i64 = 60_000;
+/// Longer than a run's day can take with the nights in between.
+const SLEEP_KEPT_MS: i64 = 14 * 24 * 60 * 60_000;
+
+/// Notes when the computer slept, from and to. Nothing could happen then.
+pub(super) fn note_sleep(asleep: &mut Vec<(i64, i64)>, last_look: i64, now: i64, tick: i64) {
+    let from = last_look + tick;
+    if last_look != 0 && now - from >= SLEPT_MS {
+        asleep.push((from, now));
+        asleep.retain(|(_, to)| now - to < SLEEP_KEPT_MS);
+    }
+}
+
 /// Drops arming entries from days other than `today` (the `YYYY-MM-DD`
 /// prefix of the day-minute key). An entry from an earlier day can never
 /// match again - the engine arms per day - so it is garbage the moment

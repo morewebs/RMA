@@ -183,6 +183,11 @@ test('a live stream that has caught up answers before the next list', () => {
   const live = { status: 'idle', foldedSeq: 22, foldedAt: T + 10, timeline: [{ turnEnd: 'interrupted' }] }
   const [fresh] = signalRows({ sessions: [session], chats: { a: live }, devices: [] })
   assert.deepEqual([fresh.status, fresh.turnEnd], ['idle', 'interrupted'])
+  // So does its limit, which the list may not know yet or still have.
+  const limited = signalRows({ sessions: [session], chats: { a: { ...live, limit: limit() } }, devices: [] })
+  assert.deepEqual(limited[0].limit, limit())
+  const over = signalRows({ sessions: [{ ...session, limit: limit() }], chats: { a: { ...live, limit: null } }, devices: [] })
+  assert.equal(over[0].limit, null)
   // A list from before the daemon sent a head is compared by time instead.
   const { attention_head: _, ...older } = session
   assert.equal(signalRows({ sessions: [older], chats: { a: live }, devices: [] })[0].status, 'idle')

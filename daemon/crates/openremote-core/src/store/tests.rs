@@ -230,12 +230,18 @@ fn a_run_is_stuck_when_its_chat_is_quiet_for_too_long_or_a_day_old() {
 
     let minute = 60_000;
     let start = crate::now_ms();
-    let why = |store: &Store, at: i64| store.stuck_rule_runs(at).pop().map(|run| run.why);
+    let why = |store: &Store, at: i64| store.stuck_rule_runs(at, &[]).pop().map(|run| run.why);
     assert_eq!(why(&store, start + 119 * minute), None);
-    let quiet = store.stuck_rule_runs(start + 121 * minute);
+    let quiet = store.stuck_rule_runs(start + 121 * minute, &[]);
     assert_eq!((quiet[0].rule, quiet[0].run), (id, run));
     assert_eq!(quiet[0].chat, Some(chat_id));
     assert_eq!(quiet[0].why, "Stopped: nothing happened for 2 hours.");
+
+    // The computer slept for an hour of it.
+    let slept = [(start + 30 * minute, start + 90 * minute)];
+    let awake = |at: i64| store.stuck_rule_runs(at, &slept).len();
+    assert_eq!(awake(start + 179 * minute), 0);
+    assert_eq!(awake(start + 181 * minute), 1);
 
     // The rule says how long. A chat that still works is left alone.
     let mut rule = store.rule(&id).unwrap().clone();

@@ -3096,14 +3096,16 @@ impl Supervisor {
         let end = match event {
             // A turn cut short to make way for a steered message: the
             // worker goes on with it, and that turn's end is the report.
-            // One cut short by a stop is reported by the stop.
+            // So does one RMA continues after a limit. One cut short by a
+            // stop is reported by the stop.
             DriverEvent::TurnCompleted {
                 coarse: TurnOutcome::Interrupted,
                 ..
             } if stopping
                 || lock_recovering(&self.steer_next)
                     .get(id)
-                    .is_some_and(|steered| steered.turn == turn) =>
+                    .is_some_and(|steered| steered.turn == turn)
+                || self.ends_turn_to_go_on(id, turn) =>
             {
                 None
             }

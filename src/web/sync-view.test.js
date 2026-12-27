@@ -421,6 +421,22 @@ test('a cached row folds the events after the ones it was read from', () => {
   assert.equal(folded.harness, 'claude')
 })
 
+test('a limit goes from a row when it is over, by the log and by the summary', () => {
+  const limit = { harness: 'claude', since: 5, reset: 90 }
+  const update = (seq, more) => logged(seq, 'session.updated', { session: { id: 'w1', harness: 'claude', status: 'idle', ...more } })
+  const row = { id: 'w1', executor: 'm1', head: 2, updatedAt: 10 }
+  const stopped = syncedSession(row, [created(0, 'working'), update(1, { limit })])
+  assert.deepEqual(stopped.limit, limit)
+  assert.equal(syncedSession(row, [update(2, {})], stopped).limit, null, 'the daemon leaves it out once it is over')
+
+  const said = summaryRow({ id: 'w1', executor: 'm1', head: 3, updated_at: 20, status: 'failed', limit })
+  assert.deepEqual(refreshedSession(syncedSession(row), said).limit, limit)
+  const over = summaryRow({ id: 'w1', executor: 'm1', head: 4, updated_at: 30, status: 'idle', limit: null })
+  assert.equal(refreshedSession(stopped, over).limit, null)
+  const older = summaryRow({ id: 'w1', executor: 'm1', head: 4, updated_at: 30 })
+  assert.deepEqual(refreshedSession(stopped, older).limit, limit, 'an older daemon says nothing about it')
+})
+
 test('the rows whose log moved on are read again, newest first and a few at a time', () => {
   const rows = [
     { id: 'a', executor: 'm1', head: 10, updatedAt: 30 },

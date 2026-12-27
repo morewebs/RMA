@@ -23,7 +23,7 @@ test('loading, read failure, empty rules, and no matches are separate', () => {
   assert.match(view, /const loading = !automationsAnswered && !automationsError/)
   assert.match(view, /loading \? <LoadingIndicator/)
   assert.match(view, /Could not load rules\. RMA will retry\./)
-  assert.match(view, /rules\.length === 0 \? \(\s*<div className="am-empty">/)
+  assert.match(view, /rules\.length === 0 \? !hasLimits && \(\s*<div className="am-empty">/)
   assert.match(view, /ruleEmptyLine\(query\)/)
 })
 

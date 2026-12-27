@@ -61,6 +61,7 @@ use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 pub use reading::ReadPage;
 pub(crate) use reading::work_in;
+pub(crate) use tasks::TaskState;
 use undelivered::{FORCE_STOP_WAIT, STOP_WAIT};
 mod team;
 mod tell;
@@ -2654,17 +2655,19 @@ impl Supervisor {
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(tick_ms));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut last_look = 0;
+            let mut asleep = Vec::new();
             loop {
                 tick.tick().await;
                 let now_minute = current_local_minute();
                 let now = now_ms();
                 let since = Since { last_look, now };
+                note_sleep(&mut asleep, last_look, now, tick_ms as i64);
                 last_look = now;
                 let zone = openremote_bots::local_zone();
                 if let Err(e) = supervisor.with_store(|s| s.settle_rule_runs(now)) {
                     eprintln!("warning: automation runs: {e}");
                 }
-                supervisor.end_stuck_runs(now);
+                supervisor.end_stuck_runs(now, &asleep);
                 let due: Vec<AutomationRule> = supervisor
                     .with_store(|s| {
                         s.rules()
@@ -2706,8 +2709,8 @@ impl Supervisor {
 
     /// End the runs that take too long, so that the rule's next one can
     /// start. The run is recorded first: the stop would end it as interrupted.
-    fn end_stuck_runs(self: &Arc<Self>, now: i64) {
-        for stuck in self.with_store(|s| s.stuck_rule_runs(now)) {
+    fn end_stuck_runs(self: &Arc<Self>, now: i64, asleep: &[(i64, i64)]) {
+        for stuck in self.with_store(|s| s.stuck_rule_runs(now, asleep)) {
             let recorded = self.with_store(|s| s.fail_rule_run(&stuck.rule, stuck.run, &stuck.why));
             if let Err(e) = recorded {
                 eprintln!("warning: automation {}: {e}", stuck.rule);
@@ -3554,6 +3557,11 @@ impl Supervisor {
         self.settle_next_app(id).await?;
         let entry = self.entry(id).await?;
         let order = entry.order.lock().await;
+        // It began to fall asleep just now.
+        if entry.stopping.load(AtomicOrdering::SeqCst) && self.sleeps(id) {
+            drop(order);
+            return Box::pin(self.prompt_as(id, text, origin, images)).await;
+        }
         if lock_recovering(&self.steer_next).contains_key(id) {
             return Err(SupervisorError::Conflict(
                 "A message is already waiting for this turn to stop.".into(),
@@ -5806,6 +5814,7 @@ impl Supervisor {
                 return Err(SupervisorError::Conflict(why));
             }
         }
+        self.wake_if_asleep(id).await?;
         {
             let order = self.order_of(id).await;
             let _guard = match &order {
@@ -5923,6 +5932,11 @@ impl Supervisor {
         }
         let order = entry.order.lock().await;
         if entry.stopping.load(AtomicOrdering::SeqCst) {
+            // One that falls asleep has no turn to steer: it is woken.
+            if self.sleeps(id) {
+                drop(order);
+                return self.prompt_as(id, text, origin, images).await;
+            }
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
         }
         let (per_prompt, steers_mid_turn) = {

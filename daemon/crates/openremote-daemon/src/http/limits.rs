@@ -61,13 +61,13 @@ pub(super) async fn post_session_limit(
         None,
         |sid| async move {
             // This is what the user wants now, whatever was planned.
-            limits.user_acted(&sid);
+            let acted = limits.user_acted(&sid);
             sup.set_limit_next(&sid, None);
             match body.action {
                 LimitAction::Switch => {
                     let to = given(body.app)
                         .ok_or_else(|| SupervisorError::Conflict("Name an App.".into()))?;
-                    sup.go_on(&sid, GO_ON, Some(&to)).await?;
+                    sup.go_on(&sid, GO_ON, Some(&to), acted).await?;
                 }
                 LimitAction::Later => limits
                     .go_on_at_reset(&sid)
@@ -315,6 +315,9 @@ pub(super) async fn set_limit_rule_enabled(
                 Some(json!(rule))
             })
             .map_err(not_saved)?;
+        if !body.enabled {
+            limits.forget_waits(&id);
+        }
         changed.ok_or((StatusCode::NOT_FOUND, "This automation is gone.".into()))
     })
     .await
@@ -330,6 +333,7 @@ pub(super) async fn remove_limit_rule(
         limits
             .change(|saved| saved.rules.retain(|rule| rule.id != id))
             .map_err(not_saved)?;
+        limits.forget_waits(&id);
         limits
             .keep_headers(&id, &BTreeMap::new())
             .map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))?;

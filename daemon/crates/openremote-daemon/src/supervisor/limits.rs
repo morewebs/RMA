@@ -9,7 +9,7 @@ use openremote_core::{ChatLimit, EventPayload, LimitNext, Session, SessionId, no
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Supervisor, SupervisorError};
+use super::{Supervisor, SupervisorError, lock_recovering};
 use crate::limits::words::{self, Said};
 
 /// A shorter wait is a slowdown, not a limit.
@@ -21,6 +21,12 @@ const LAST_WORDS: usize = 400;
 const STOPS_IN: Duration = Duration::from_secs(30);
 /// How long a lead agent's list of Apps waits for their limits.
 const LEAD_WAITS: Duration = Duration::from_secs(8);
+
+tokio::task_local! {
+    /// Set while RMA itself stops, moves and writes to a chat to go on with
+    /// it. What the user does meanwhile runs elsewhere, and counts.
+    static GOING_ON: ();
+}
 
 /// An App a stopped chat could go on in.
 #[derive(Clone, Serialize)]
@@ -190,8 +196,12 @@ impl Supervisor {
                 return;
             };
             let room = this.room_of(&session, true).await;
-            // Whatever began in the meantime is not what failed.
-            if room.left == Some(0) && this.current_turn(&id) == turn {
+            // Whatever began in the meantime is not what failed, and another
+            // App or account is not what was measured.
+            let same = this.session(&id).is_ok_and(|now| {
+                now.harness == session.harness && now.app_account_id == session.app_account_id
+            });
+            if room.left == Some(0) && same && this.current_turn(&id) == turn {
                 this.limited(&id, room.reset, held);
             }
         });
@@ -259,12 +269,19 @@ impl Supervisor {
 
     /// The user wrote to the chat or stopped it: they come first.
     pub(super) fn user_acted(&self, id: &SessionId) {
-        if self
-            .chat_limits()
-            .is_some_and(|limits| limits.user_acted(id))
-        {
+        if GOING_ON.try_with(|()| ()).is_ok() {
+            return;
+        }
+        if let Some(limits) = self.chat_limits() {
+            limits.user_acted(id);
             self.set_limit_next(id, None);
         }
+    }
+
+    /// The chat's turn was cut short. Whether RMA did that to go on with it.
+    pub(super) fn ends_turn_to_go_on(&self, id: &SessionId, turn: u64) -> bool {
+        self.chat_limits()
+            .is_some_and(|limits| limits.ends_turn(id, turn))
     }
 
     // ---- going on ----
@@ -313,25 +330,62 @@ impl Supervisor {
     }
 
     /// Goes on with a chat its limit stopped, in another App when one is
-    /// named. A turn that still waits for its model is stopped first.
+    /// named. A turn that still waits for its model is stopped first. False
+    /// when the user has done something since `acted` was read
+    /// ([`crate::limits::Limits::acted`]): that comes first.
     pub(crate) async fn go_on(
         self: &Arc<Self>,
         id: &SessionId,
         text: &str,
         to: Option<&str>,
-    ) -> Result<(), SupervisorError> {
+        acted: u64,
+    ) -> Result<bool, SupervisorError> {
         self.ensure_here(id)?;
         let limits = self
             .chat_limits()
             .ok_or_else(|| SupervisorError::Conflict("RMA is closing.".into()))?;
-        let _ours = limits.ours(id);
+        let place = limits.place_of(id);
+        let _one = place.lock().await;
+        let turn = self.current_turn(id);
+        let ending = limits.ending(id, turn);
+        let untouched = || limits.acted(id) == acted;
+        let went = GOING_ON
+            .scope((), self.go_on_now(id, text, to, &untouched))
+            .await;
+        let ended = ending.turn_ended();
+        drop(ending);
+        // Its lead was not told of the end, because the worker was to go on.
+        if ended && !matches!(went, Ok(true)) && !self.turn_running(id)? {
+            self.team_held_turn_interrupted(id, turn).await;
+        }
+        went
+    }
+
+    async fn go_on_now(
+        self: &Arc<Self>,
+        id: &SessionId,
+        text: &str,
+        to: Option<&str>,
+        untouched: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<bool, SupervisorError> {
+        if !untouched() {
+            return Ok(false);
+        }
         let before = self.session(id)?;
         let limit = before
             .limit
             .ok_or_else(|| SupervisorError::Conflict("This chat's limit is over.".into()))?;
         let mut held = limit.held_queue;
+        let mut unanswered = None;
         if self.turn_running(id)? {
             held |= !before.queue.is_empty() && !before.queue_paused;
+            // Written while the App waited. The stop would start a turn for
+            // them in the App whose limit is reached.
+            let entry = self.entry(id).await?;
+            {
+                let _order = entry.order.lock().await;
+                unanswered = lock_recovering(&entry.process).pending_steers.take();
+            }
             self.interrupt(id).await?;
             let stopped = tokio::time::timeout(STOPS_IN, async {
                 while self.turn_running(id).unwrap_or(false) {
@@ -344,22 +398,39 @@ impl Supervisor {
                 ));
             }
         }
+        if !untouched() {
+            return Ok(false);
+        }
         if let Some(to) = to {
             // This is the newer pick.
             self.set_next_app(id, None).await?;
             self.switch_harness(id, &before.harness, to, None).await?;
+            // The other App reads them in the chat so far.
+            unanswered = None;
+        }
+        if !untouched() {
+            return Ok(false);
         }
         if !self.session(id)?.status.is_alive() {
             self.resume(id).await?;
         }
-        self.prompt(id, text).await?;
+        if !untouched() {
+            return Ok(false);
+        }
+        match unanswered {
+            Some(more) => {
+                let text = format!("{text}\n\n{}", more.text);
+                self.prompt_as(id, &text, None, &more.images).await?;
+            }
+            None => self.prompt(id, text).await?,
+        }
         if held {
             // Behind the message above, in the order they were written.
             if let Err(e) = self.queue_resume(id).await {
                 eprintln!("chat {id}: its queue stays held: {e}");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     // ---- which App has room ----
@@ -388,6 +459,7 @@ impl Supervisor {
         }
         let usage = self.app_usage(true, false).await;
         let chats = self.sessions();
+        let told = self.limits_here();
         let now = now_ms();
         let mut apps: Vec<(i64, AppRoom)> = self
             .harnesses()
@@ -405,7 +477,7 @@ impl Supervisor {
                     .filter(own)
                     .filter_map(|c| c.last_prompt_at)
                     .max();
-                let room = room_among(&usage, &chats, &app.id, None, now);
+                let room = room_among(&usage, &told, &app.id, None, now);
                 let app = AppRoom {
                     id: app.id,
                     name: app.name,
@@ -433,11 +505,25 @@ impl Supervisor {
             Ok(Ok(usage)) => usage,
             _ => Value::Null,
         };
-        let chats = self.sessions();
+        let told = self.limits_here();
         let now = now_ms();
         apps.iter()
-            .map(|(app, account)| room_words(room_among(&usage, &chats, app, *account, now), now))
+            .map(|(app, account)| room_words(room_among(&usage, &told, app, *account, now), now))
             .collect()
+    }
+
+    /// The limits of this computer's own sign-ins that stopped a chat. A
+    /// synced chat ran into another computer's, and one on an endpoint of the
+    /// user's own into that endpoint's.
+    fn limits_here(&self) -> Vec<ChatLimit> {
+        self.with_store(|store| {
+            store
+                .sessions()
+                .into_iter()
+                .filter(|chat| chat.endpoint_id.is_none() && store.executes_here(chat))
+                .filter_map(|chat| chat.limit.clone())
+                .collect()
+        })
     }
 }
 
@@ -445,7 +531,7 @@ impl Supervisor {
 /// the App told a chat it stopped.
 fn room_among(
     usage: &Value,
-    chats: &[Session],
+    told: &[ChatLimit],
     app: &str,
     account: Option<&str>,
     now: i64,
@@ -458,9 +544,8 @@ fn room_among(
     if room.left.is_some() {
         return room;
     }
-    let told = chats
+    let told = told
         .iter()
-        .filter_map(|chat| chat.limit.as_ref())
         .filter(|l| l.harness == app && l.app_account_id.as_deref() == account)
         .filter_map(|l| l.reset)
         .filter(|reset| *reset > now)
@@ -535,5 +620,16 @@ mod tests {
             room_among(&Value::Null, &[], "codex", None, 1),
             Room::default()
         );
+        // Without the plan's numbers, what the App told a chat counts.
+        let told = [ChatLimit {
+            harness: "grok".into(),
+            app_account_id: None,
+            reset: Some(9000),
+            since: 1,
+            held_queue: false,
+            next: None,
+        }];
+        let room = |now| room_among(&usage, &told, "grok", None, now).left;
+        assert_eq!((room(1_000), room(9_000)), (Some(0), None));
     }
 }

@@ -107,8 +107,6 @@ pub(crate) struct Saved {
 /// What RMA has done by itself in one chat since its user last acted.
 #[derive(Default)]
 struct Auto {
-    /// RMA is the one stopping, starting and writing to the chat right now.
-    ours: u32,
     /// Moves when the user acts, so that what was under way finds out.
     acted: u64,
     tries: u32,
@@ -124,6 +122,10 @@ pub(crate) struct Limits {
     supervisor: Weak<Supervisor>,
     saved: Mutex<Saved>,
     chats: Mutex<HashMap<SessionId, Auto>>,
+    /// One at a time goes on with a chat.
+    places: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    /// The turns RMA ends to go on, and whether they have ended.
+    ending: Mutex<HashMap<SessionId, (u64, bool)>>,
     look_now: tokio::sync::Notify,
     running: OnceLock<tokio::task::AbortHandle>,
 }
@@ -136,12 +138,19 @@ impl Drop for Limits {
     }
 }
 
-/// While it lives, what happens to the chat is RMA's doing, not the user's.
-pub(crate) struct Ours<'a>(&'a Limits, SessionId);
+/// While it lives, the end of the chat's turn is no news: RMA goes on.
+pub(crate) struct Ending<'a>(&'a Limits, SessionId);
 
-impl Drop for Ours<'_> {
+impl Ending<'_> {
+    pub(crate) fn turn_ended(&self) -> bool {
+        let ending = lock_recovering(&self.0.ending);
+        ending.get(&self.1).is_some_and(|(_, ended)| *ended)
+    }
+}
+
+impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        self.0.auto(&self.1, |auto| auto.ours -= 1);
+        lock_recovering(&self.0.ending).remove(&self.1);
     }
 }
 
@@ -163,6 +172,8 @@ impl Limits {
             supervisor,
             saved: Mutex::new(saved),
             chats: Mutex::default(),
+            places: Mutex::default(),
+            ending: Mutex::default(),
             look_now: tokio::sync::Notify::new(),
             running: OnceLock::new(),
         }
@@ -197,9 +208,13 @@ impl Limits {
         for (chat, next) in supervisor.limits_waiting() {
             if next.at > now {
                 wait = wait.min(next.at - now);
-            } else if let Some(next) = supervisor.take_limit_next(&chat) {
+                continue;
+            }
+            // Read first: whoever acts from here on comes first.
+            let acted = self.acted(&chat);
+            if let Some(next) = supervisor.take_limit_next(&chat) {
                 let this = Arc::clone(self);
-                tokio::spawn(async move { this.time_is_up(chat, next).await });
+                tokio::spawn(async move { this.time_is_up(chat, next, acted).await });
             }
         }
         Duration::from_millis(wait.max(20) as u64)
@@ -209,30 +224,45 @@ impl Limits {
         change(lock_recovering(&self.chats).entry(*chat).or_default())
     }
 
-    pub(crate) fn ours(&self, chat: &SessionId) -> Ours<'_> {
-        self.auto(chat, |auto| auto.ours += 1);
-        Ours(self, *chat)
+    /// Another number than before: the user has acted since.
+    pub(crate) fn acted(&self, chat: &SessionId) -> u64 {
+        self.auto(chat, |auto| auto.acted)
+    }
+
+    pub(crate) fn place_of(&self, chat: &SessionId) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(lock_recovering(&self.places).entry(*chat).or_default())
+    }
+
+    pub(crate) fn ending(&self, chat: &SessionId, turn: u64) -> Ending<'_> {
+        lock_recovering(&self.ending).insert(*chat, (turn, false));
+        Ending(self, *chat)
+    }
+
+    /// The chat's turn was cut short. Whether RMA did that to go on.
+    pub(crate) fn ends_turn(&self, chat: &SessionId, turn: u64) -> bool {
+        match lock_recovering(&self.ending).get_mut(chat) {
+            Some((ours, ended)) if *ours == turn => {
+                *ended = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     // ---- what the supervisor says ----
 
-    /// The user wrote to the chat or stopped it. True when that ends what RMA
-    /// was about to do.
-    pub(crate) fn user_acted(&self, chat: &SessionId) -> bool {
-        let mut chats = lock_recovering(&self.chats);
-        let Some(auto) = chats.get_mut(chat) else {
-            return true;
-        };
-        if auto.ours > 0 {
-            return false;
-        }
-        *auto = Auto {
-            acted: auto.acted + 1,
-            retries: auto.retries,
-            waiting: auto.waiting,
-            ..Auto::default()
-        };
-        true
+    /// The user wrote to the chat, stopped it, or chose how it goes on. That
+    /// ends what RMA was about to do. Answers what [`Self::acted`] is now.
+    pub(crate) fn user_acted(&self, chat: &SessionId) -> u64 {
+        self.auto(chat, |auto| {
+            *auto = Auto {
+                acted: auto.acted + 1,
+                retries: auto.retries,
+                waiting: auto.waiting,
+                ..Auto::default()
+            };
+            auto.acted
+        })
     }
 
     /// A turn completed.
@@ -344,7 +374,7 @@ impl Limits {
             text: rule.text.clone(),
             rule: Some(rule.id.clone()),
         };
-        let untouched = self.auto(&chat, |auto| auto.acted == acted);
+        let untouched = self.acted(&chat) == acted && self.is_on(&rule.id);
         if !untouched || !supervisor.set_limit_next(&chat, Some(next)) {
             self.note_run(&rule.id, run(LimitRunState::Dropped, Some(status), None));
             return;
@@ -362,25 +392,27 @@ impl Limits {
     }
 
     /// The wait before a message is over, or the limit has reset.
-    async fn time_is_up(self: Arc<Self>, chat: SessionId, next: LimitNext) {
+    async fn time_is_up(self: Arc<Self>, chat: SessionId, next: LimitNext, acted: u64) {
         let Some(supervisor) = self.supervisor.upgrade() else {
             return;
         };
+        if next.rule.as_ref().is_some_and(|rule| !self.is_on(rule)) {
+            return self.dropped(&chat, &next);
+        }
         if next.rule.is_none() {
-            let acted = self.auto(&chat, |auto| auto.acted);
             if let Some(later) = supervisor.limit_still_there(&chat).await {
-                if self.auto(&chat, |auto| auto.acted == acted) {
+                if self.acted(&chat) == acted {
                     let at = later + AFTER_RESET;
                     supervisor.set_limit_next(&chat, Some(LimitNext { at, ..next }));
                 }
                 return;
             }
-            // The user did something else in the meantime.
-            if !self.auto(&chat, |auto| auto.acted == acted) {
-                return;
-            }
         }
-        let went = supervisor.go_on(&chat, &next.text, None).await;
+        let went = supervisor.go_on(&chat, &next.text, None, acted).await;
+        if let Ok(false) = went {
+            // The user did something else in the meantime.
+            return self.dropped(&chat, &next);
+        }
         if let Err(why) = &went {
             let _ =
                 supervisor.append_note(&chat, format!("RMA could not continue this chat: {why}"));
@@ -394,6 +426,24 @@ impl Limits {
     pub(crate) fn dropped(&self, chat: &SessionId, next: &LimitNext) {
         if let Some(rule) = &next.rule {
             self.change_run(rule, chat, |run| run.state = LimitRunState::Dropped);
+        }
+    }
+
+    fn is_on(&self, rule: &str) -> bool {
+        let saved = lock_recovering(&self.saved);
+        saved.rules.iter().any(|r| r.id == rule && r.enabled)
+    }
+
+    /// The rule was turned off or removed: the chats that wait for it stay as
+    /// they are.
+    pub(crate) fn forget_waits(&self, rule: &str) {
+        let Some(supervisor) = self.supervisor.upgrade() else {
+            return;
+        };
+        for (chat, next) in supervisor.limits_waiting() {
+            if next.rule.as_deref() == Some(rule) {
+                supervisor.set_limit_next(&chat, None);
+            }
         }
     }
 
@@ -470,7 +520,10 @@ impl Limits {
             to.name
         );
         let _ = supervisor.append_note(&session.id, text);
-        if let Err(why) = supervisor.go_on(&session.id, GO_ON, Some(&to.id)).await {
+        let went = supervisor
+            .go_on(&session.id, GO_ON, Some(&to.id), acted)
+            .await;
+        if let Err(why) = went {
             let text = format!("RMA could not continue in {}: {why}", to.name);
             let _ = supervisor.append_note(&session.id, text);
         }

@@ -11,7 +11,7 @@ use openremote_core::{EventPayload, SessionId, SessionStatus, now_ms};
 
 use crate::app::App;
 use crate::lifecycle::IdlePolicy;
-use crate::supervisor::lock_recovering;
+use crate::supervisor::{TaskState, lock_recovering};
 
 const EVERY: Duration = Duration::from_secs(60);
 
@@ -66,7 +66,7 @@ impl App {
         }
         let in_background = self.supervisor.running_tasks(chat, false).await;
         self.supervisor.is_at_rest(chat)
-            && in_background.is_ok_and(|tasks| tasks.is_empty())
+            && in_background.is_ok_and(|tasks| tasks.iter().all(|t| t.state != TaskState::Running))
             && !self.supervisor.turn_events(chat).iter().any(|event| {
                 matches!(&event.payload, EventPayload::ToolStarted { name, .. }
                     if ALARMS.contains(&name.as_str()))

@@ -232,6 +232,29 @@ async fn whoever_stops_the_chat_during_the_wait_comes_first() {
 }
 
 #[tokio::test]
+async fn a_rule_turned_off_during_the_wait_does_nothing_more() {
+    let (daemon, ws, hook) = (
+        start_daemon(&[]).await,
+        workspace(Some("limit-v2")),
+        hook(200).await,
+    );
+    let made = rule(&daemon, &hook.url, 3).await;
+    let id = chat(&daemon, "opencode", &ws).await;
+    say(&daemon, &id, "p1", "build it").await;
+    until(&daemon, &id, "waited", |s| !s["limit"]["next"].is_null()).await;
+    let path = format!("/limits/rules/{}/enabled", made["id"].as_str().unwrap());
+    post(
+        &daemon,
+        &path,
+        json!({"request_id": "off", "enabled": false}),
+    )
+    .await;
+    until_run(&daemon, "dropped").await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(continues(&ws), 0);
+}
+
+#[tokio::test]
 async fn a_kept_header_never_goes_to_another_address() {
     let (daemon, first, other) = (start_daemon(&[]).await, hook(200).await, hook(200).await);
     let made = rule(&daemon, &first.url, 0).await;

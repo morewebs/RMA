@@ -136,6 +136,10 @@ pub struct SessionSummary {
     pub workspace: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<SessionStatus>,
+    /// The plan limit that stopped it. None is said, not left out: a list that
+    /// had one drops it.
+    #[serde(default)]
+    pub limit: Option<crate::ChatLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1489,8 +1493,9 @@ impl Store {
 
     /// The runs that have gone on for too long, and why: nothing happened in
     /// the chat or its agents for as long as the rule allows, or the run is a
-    /// day old. One that waits for an answer nobody gives is quiet too.
-    pub fn stuck_rule_runs(&self, now: i64) -> Vec<StuckRun> {
+    /// day old. One that waits for an answer nobody gives is quiet too. The
+    /// times the computer was `asleep` (from, to) do not count.
+    pub fn stuck_rule_runs(&self, now: i64, asleep: &[(i64, i64)]) -> Vec<StuckRun> {
         let mut stuck = Vec::new();
         for rule in self.state.rules.values() {
             let Some(run) = rule.runs.first() else {
@@ -1507,7 +1512,12 @@ impl Store {
                     .fold(chat.updated_at.max(run.started_at), i64::max)
             });
             let quiet = rule.quiet_minutes.unwrap_or(RUN_QUIET_MINUTES);
-            let past = |since: i64, minutes: u32| now - since >= i64::from(minutes) * 60_000;
+            let past = |since: i64, minutes: u32| {
+                let slept = asleep
+                    .iter()
+                    .map(|(from, to)| (to - since.max(*from)).max(0));
+                now - since - slept.sum::<i64>() >= i64::from(minutes) * 60_000
+            };
             let why = if past(run.started_at, RUN_LONGEST_MINUTES) {
                 format!("Stopped after {}.", said_minutes(RUN_LONGEST_MINUTES))
             } else if past(moved, quiet) {
@@ -2391,6 +2401,7 @@ impl Store {
                     title: s.title.clone(),
                     workspace: s.workspace.clone(),
                     status: Some(s.status),
+                    limit: s.limit.clone(),
                     parent: s.parent.clone(),
                     participant_bot_ids: s.participant_bot_ids.clone(),
                     brief_mode: s.brief_mode.clone(),

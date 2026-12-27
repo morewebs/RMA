@@ -59,6 +59,14 @@ async fn a_chat_nobody_uses_sleeps_and_its_next_message_wakes_it() {
     // Whoever writes need not know that it slept.
     say(&daemon, &id, "p2").await;
     until_count(&daemon, &events, "turn.completed", 2).await;
+
+    // The same for one that is put in the queue.
+    until_status(&daemon, &id, "stopped").await;
+    let path = format!("/sessions/{id}/queue");
+    let body = json!({"request_id": "q1", "text": "hello again"});
+    let sent = call(&daemon, "POST", &path, Some(body)).await;
+    assert!(sent.status < 300, "raw: {}", sent.raw);
+    until_count(&daemon, &events, "turn.completed", 3).await;
 }
 
 #[tokio::test]

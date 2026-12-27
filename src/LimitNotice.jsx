@@ -19,6 +19,9 @@ export default function LimitNotice({ chat, api, appName, canSwitch, onGoOn, onP
   const since = limit?.since ?? null
   const [answer, setAnswer] = useState(null)
   const [waited, setWaited] = useState(false)
+  // The line opened before the list of Apps came. Its buttons then keep their
+  // places, whatever the list says.
+  const early = useRef(false)
   const [menu, setMenu] = useState(null)
   const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -28,20 +31,25 @@ export default function LimitNotice({ chat, api, appName, canSwitch, onGoOn, onP
     try {
       const found = await api.chatLimit(chat.id, { signal })
       if (signal?.aborted) return
-      setAnswer({ since, apps: Array.isArray(found?.apps) ? found.apps : [], always: found?.always ?? null })
+      const apps = Array.isArray(found?.apps) ? found.apps : []
+      setAnswer((had) => ({ since, apps, always: found?.always ?? null, late: had?.since === since ? had.late : early.current }))
     } catch {
       // Without the list the line still says when the limit resets.
-      if (!signal?.aborted) setAnswer((had) => (had?.since === since ? had : { since, apps: [], always: null }))
+      if (!signal?.aborted) setAnswer((had) => (had?.since === since ? had : { since, apps: [], always: null, late: early.current }))
     }
   }, [api, chat.id, since])
 
   useEffect(() => {
     setMenu(null)
     setWaited(false)
+    early.current = false
     if (since === null) return undefined
     const controller = new AbortController()
     if (api) void read(controller.signal)
-    const timer = setTimeout(() => setWaited(true), api ? PATIENCE_MS : 0)
+    const timer = setTimeout(() => {
+      early.current = true
+      setWaited(true)
+    }, api ? PATIENCE_MS : 0)
     return () => {
       controller.abort()
       clearTimeout(timer)
@@ -63,7 +71,8 @@ export default function LimitNotice({ chat, api, appName, canSwitch, onGoOn, onP
   const line = limitLine(limit, appName, now)
   const later = laterLabel(limit, now)
   const apps = canSwitch && !next ? known?.apps ?? [] : []
-  const first = firstWithRoom(apps)
+  const late = canSwitch && !next && (known ? known.late : waited)
+  const first = late ? null : firstWithRoom(apps)
   const act = async (action, app = null) => {
     if (busy) return
     setBusy(true)
@@ -103,15 +112,15 @@ export default function LimitNotice({ chat, api, appName, canSwitch, onGoOn, onP
 
   const buttons = !api ? null : next ? (
     <button type="button" className="cv-notice-act" disabled={busy} onClick={() => act('cancel')}>Cancel</button>
-  ) : (first || apps.length > 0 || later) && (
+  ) : (first || apps.length > 0 || late || later) && (
     <>
       {first && (
         <button type="button" className="cv-notice-act" disabled={busy} onClick={() => act('switch', first.id)}>
           Continue in {harnessLabel(first)}
         </button>
       )}
-      {apps.length > 0 && (
-        <button type="button" className={`cv-notice-act${first ? ' cv-notice-more' : ''}`} disabled={busy}
+      {(apps.length > 0 || late) && (
+        <button type="button" className={`cv-notice-act${first ? ' cv-notice-more' : ''}`} disabled={busy || !apps.length}
           aria-label={first ? 'Choose another App' : undefined} title="Choose another App"
           aria-haspopup="listbox" aria-expanded={Boolean(menu)} data-picker="limit"
           onClick={(event) => {
