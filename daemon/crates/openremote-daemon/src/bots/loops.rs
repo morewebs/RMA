@@ -720,6 +720,7 @@ mod tests {
                 text: text.into(),
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             },
         }
     }

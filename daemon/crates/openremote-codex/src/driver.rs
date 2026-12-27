@@ -2011,6 +2011,12 @@ fn chat_event(
                     input: subagent_input(item),
                     parent_call_id: None,
                 }),
+                "imageView" | "imageGeneration" | "webSearch" => Some(DriverEvent::ToolStarted {
+                    tool_use_id: item_id(item),
+                    name: own_tool_name(item).into(),
+                    input: own_tool_input(item),
+                    parent_call_id: None,
+                }),
                 // Codex's own reasoning item, on models that emit them -
                 // its words, surfaced dim, never mixed into the reply.
                 "reasoning" => item
@@ -2063,6 +2069,7 @@ fn chat_event(
                     images: Vec::new(),
                     parent_call_id: None,
                 }),
+                "imageView" | "imageGeneration" | "webSearch" => Some(own_tool_result(item)),
                 // The subagent is under way; its work follows.
                 "subAgentActivity" if starts_subagent(item) => Some(DriverEvent::ToolResult {
                     tool_use_id: item_id(item),
@@ -2077,6 +2084,137 @@ fn chat_event(
         }
         _ => None,
     }
+}
+
+/// The tool Codex makes pictures with. What it makes is for the user.
+pub const IMAGE_TOOL: &str = "image_generation";
+
+/// Codex's built-in tools that have items of their own, by the names its
+/// model calls them.
+fn own_tool_name(item: &Value) -> &'static str {
+    match item.get("type").and_then(Value::as_str) {
+        Some("imageView") => "view_image",
+        Some("imageGeneration") => IMAGE_TOOL,
+        _ => "web_search",
+    }
+}
+
+fn own_tool_input(item: &Value) -> Value {
+    let given = |key: &str| {
+        item.get(key)
+            .filter(|v| v.as_str().is_some_and(|text| !text.is_empty()))
+            .cloned()
+    };
+    input_of([
+        ("path", given("path")),
+        ("query", given("query")),
+        ("prompt", given("revisedPrompt")),
+    ])
+}
+
+/// A finished built-in tool: the picture looked at or made, or what a search
+/// asked and found.
+fn own_tool_result(item: &Value) -> DriverEvent {
+    let word = |key: &str| item.get(key).and_then(Value::as_str);
+    let (text, images) = match item.get("type").and_then(Value::as_str) {
+        Some("imageView") => (
+            word("path").unwrap_or_default().to_string(),
+            word("path").and_then(picture_at).into_iter().collect(),
+        ),
+        Some("imageGeneration") => {
+            // The bytes ride the item, or only the file it was saved as.
+            let picture = word("result")
+                .filter(|data| !data.is_empty())
+                .map(|data| openremote_harness::Image {
+                    mime: "image/png".into(),
+                    data: data.to_string(),
+                    path: None,
+                })
+                .or_else(|| word("savedPath").and_then(picture_at));
+            let failure = item
+                .pointer("/failure/message")
+                .and_then(Value::as_str)
+                .or_else(|| word("savedPath"));
+            (
+                failure.unwrap_or_default().to_string(),
+                picture.into_iter().collect(),
+            )
+        }
+        _ => (search_words(item), Vec::new()),
+    };
+    DriverEvent::ToolResult {
+        tool_use_id: item_id(item),
+        name: own_tool_name(item).into(),
+        text,
+        is_error: item.get("failure").is_some_and(|why| !why.is_null())
+            || word("status") == Some("failed"),
+        images,
+        parent_call_id: None,
+    }
+}
+
+/// The largest picture file read for a card; the daemon drops larger ones.
+const MAX_PICTURE_FILE: u64 = 25 * 1024 * 1024;
+
+fn picture_at(path: &str) -> Option<openremote_harness::Image> {
+    use base64::Engine;
+    // Asking about a share would send its machine the user's sign-in.
+    if path.starts_with("\\\\") || path.starts_with("//") {
+        return None;
+    }
+    let about = std::fs::metadata(path).ok()?;
+    if !about.is_file() || about.len() > MAX_PICTURE_FILE {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(openremote_harness::Image {
+        // The daemon types a picture by its bytes.
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        path: None,
+    })
+}
+
+/// A web search in words: what was asked or opened, then each address found.
+/// `Opened` marks a page Codex went to, as against one a search only listed.
+fn search_words(item: &Value) -> String {
+    let action = item.get("action").unwrap_or(&Value::Null);
+    let word = |of: &Value, key: &str| {
+        of.get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(String::from)
+    };
+    let mut lines = Vec::new();
+    match action.get("type").and_then(Value::as_str) {
+        Some("openPage" | "findInPage") => {
+            lines.extend(word(action, "url").map(|url| format!("Opened {url}")));
+            lines.extend(word(action, "pattern").map(|what| format!("Looked for {what}")));
+        }
+        _ => {
+            let asked = action.get("queries").and_then(Value::as_array);
+            let asked: Vec<&str> = asked
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if asked.is_empty() {
+                lines.extend(word(action, "query").or_else(|| word(item, "query")));
+            }
+            lines.extend(asked.into_iter().map(String::from));
+        }
+    }
+    let results = item.get("results").and_then(Value::as_array);
+    for found in results.into_iter().flatten().take(20) {
+        let Some(url) = word(found, "url") else {
+            continue;
+        };
+        lines.push(match word(found, "title") {
+            Some(title) => format!("{title} - {url}"),
+            None => url,
+        });
+    }
+    lines.join("\n")
 }
 
 /// The tool that starts a subagent, by the name Codex's model calls it.
@@ -2673,6 +2811,70 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].mime, "image/png");
         assert_eq!(images[0].data, "iVBORw0K");
+    }
+
+    #[test]
+    fn a_picture_codex_made_or_looked_at_is_a_step_with_the_picture() {
+        let made = json!({
+            "type": "imageGeneration", "id": "ig-1", "status": "completed",
+            "revisedPrompt": "a small boat", "result": "iVBORw0K"
+        });
+        assert_eq!(own_tool_input(&made), json!({"prompt": "a small boat"}));
+        let DriverEvent::ToolResult {
+            tool_use_id,
+            name,
+            is_error,
+            images,
+            ..
+        } = own_tool_result(&made)
+        else {
+            panic!("a tool result");
+        };
+        assert_eq!(
+            (tool_use_id.as_str(), name.as_str()),
+            ("ig-1", "image_generation")
+        );
+        assert!(!is_error);
+        assert_eq!(images[0].data, "iVBORw0K");
+
+        // A file that is gone is a step without a picture, not a failure.
+        let gone = json!({"type": "imageView", "id": "iv-1", "path": "/no/such/picture.png"});
+        let DriverEvent::ToolResult {
+            name,
+            is_error,
+            images,
+            ..
+        } = own_tool_result(&gone)
+        else {
+            panic!("a tool result");
+        };
+        assert_eq!(name, "view_image");
+        assert!(!is_error);
+        assert!(images.is_empty());
+    }
+
+    #[test]
+    fn a_share_is_never_asked_for_a_picture() {
+        assert!(picture_at("\\\\host\\share\\a.png").is_none());
+        assert!(picture_at("//host/share/a.png").is_none());
+    }
+
+    #[test]
+    fn a_web_search_tells_opened_pages_from_found_ones() {
+        let searched = json!({
+            "type": "webSearch", "id": "ws-1", "query": "tides",
+            "action": {"type": "search", "queries": ["tide tables", "tides today"]},
+            "results": [{"title": "Tides", "url": "https://example.com/t"}, {"url": "https://example.org"}]
+        });
+        assert_eq!(
+            search_words(&searched),
+            "tide tables\ntides today\nTides - https://example.com/t\nhttps://example.org"
+        );
+        let opened = json!({
+            "type": "webSearch", "id": "ws-2", "query": "",
+            "action": {"type": "openPage", "url": "https://example.com/t"}
+        });
+        assert_eq!(search_words(&opened), "Opened https://example.com/t");
     }
 
     #[test]

@@ -1148,6 +1148,7 @@ mod tests {
                 text: "private words".into(),
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             },
         };
         {

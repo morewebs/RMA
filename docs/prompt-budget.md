@@ -110,6 +110,9 @@ is started with `--staged` for Claude Code only
 
 - `read_chat`, always. A mention arrives in the very message that needs the
   tool, so a list change sent then would race the model's first request.
+- `show`, always: the one way an agent puts a picture, sound, video, page,
+  document or artifact in the chat. It has one line of description and costs
+  about 86 tokens.
 - `browser_tabs` and `browser_tab_open`, always (`browser::tools::ENTRY`), so
   an agent finds the browser on its own. The rest of the browser tools once
   the chat has the browser in play: its agent called a real browser tool
@@ -152,7 +155,7 @@ listed everything from the start, at the shorter sizes below.
 
 **Pi 1.0.0 and later loads RMA's tools on demand.** RMA's extension
 (`openremote-pi/src/mcp-extension.js`) registers RMA's server as deferred.
-The model is shown `read_chat`, `browser_tabs`, `browser_tab_open`,
+The model is shown `read_chat`, `show`, `browser_tabs`, `browser_tab_open`,
 `agents_query`, `agents_act` and `agents_report`, and in a bot's chat
 `ask_person`, `message_bot`, `bot_memory_append` and `bot_memory_read`
 (`ENTRY_TOOLS`), whichever the chat is offered, and finds the rest with Pi's own tool search, one extra

@@ -73,6 +73,8 @@ pub struct App {
     pub(crate) outside_search: crate::chat_search::ChatSearch,
     /// @ file suggestions, a few seconds' listing per workspace.
     pub files: crate::files::FileIndex,
+    /// What the pages behind links say they are.
+    pub previews: crate::link_preview::Previews,
     /// The built-in browser: the app's tabs, the agents' tools, and the
     /// browser's own data (bookmarks, history, settings).
     pub browser: crate::browser::BrowserService,
@@ -895,6 +897,7 @@ impl App {
             plugins,
             marketplaces,
             files: crate::files::FileIndex::default(),
+            previews: Default::default(),
             store,
             supervisor,
             cloud,

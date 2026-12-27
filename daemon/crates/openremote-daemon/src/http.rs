@@ -26,6 +26,7 @@ mod endpoints;
 mod history;
 mod local;
 mod mcp_servers;
+mod media;
 mod native_chats;
 mod projects;
 
@@ -34,6 +35,7 @@ use endpoints::*;
 use history::*;
 use local::*;
 use mcp_servers::*;
+use media::{link_picture, link_preview, session_file, show};
 use projects::*;
 
 pub fn router(app: Arc<App>) -> Router {
@@ -229,7 +231,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (217)
+    // Machine tier (221)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -242,6 +244,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // What a composer's / and @ menus offer for a chat on this machine.
     ("GET", "/commands", Tier::Machine),
     ("GET", "/files", Tier::Machine),
+    // What a reply points at: a file of the chat's folder, a page on the web.
+    ("GET", "/sessions/{id}/file", Tier::Machine),
+    ("GET", "/link-preview", Tier::Machine),
+    ("GET", "/link-picture", Tier::Machine),
     ("GET", "/acp/harnesses", Tier::Machine),
     ("PUT", "/acp/harnesses", Tier::Machine),
     ("POST", "/harnesses/{id}/signin", Tier::Machine),
@@ -821,6 +827,10 @@ fn api_routes() -> Router<Arc<App>> {
         )
         .route("/sessions/{id}/bots/tools", get(get_session_bot_tools))
         .route("/sessions/{id}/bots/call", post(call_session_bot_tool))
+        .route("/sessions/{id}/show/call", post(show))
+        .route("/sessions/{id}/file", get(session_file))
+        .route("/link-preview", get(link_preview))
+        .route("/link-picture", get(link_picture))
         .route("/diagnostics", get(get_diagnostics))
         .route("/state/backup", post(post_state_backup))
         .route("/sessions/{id}/title", post(post_title))
@@ -5046,6 +5056,7 @@ async fn post_assistant_imports(
                 text,
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             });
         }
         let msg_count = messages.len();
@@ -5317,8 +5328,21 @@ fn message_body_limit() -> axum::extract::DefaultBodyLimit {
 
 /// A picture from the blob store, for this device's console: an `<img>`
 /// can't send the token, so the console fetches it into an object URL.
-async fn get_blob(State(app): State<Arc<App>>, AxumPath(sha): AxumPath<String>) -> Response {
-    blob_response(&app, sha, None).await
+async fn get_blob(
+    State(app): State<Arc<App>>,
+    AxumPath(sha): AxumPath<String>,
+    Query(part): Query<BlobPart>,
+) -> Response {
+    blob_response(&app, sha, None, part).await
+}
+
+/// Which stretch of a blob is asked for: all of it unless `length` is given.
+#[derive(Deserialize, Clone, Copy)]
+struct BlobPart {
+    #[serde(default)]
+    offset: u64,
+    #[serde(default)]
+    length: Option<u64>,
 }
 
 /// One chat's picture - how another device showing a synced chat asks the
@@ -5326,14 +5350,20 @@ async fn get_blob(State(app): State<Arc<App>>, AxumPath(sha): AxumPath<String>) 
 async fn get_session_blob(
     State(app): State<Arc<App>>,
     AxumPath((id, sha)): AxumPath<(String, String)>,
+    Query(part): Query<BlobPart>,
 ) -> Response {
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::NOT_FOUND, "no such chat");
     };
-    blob_response(&app, sha, Some(chat)).await
+    blob_response(&app, sha, Some(chat), part).await
 }
 
-async fn blob_response(app: &App, sha: String, chat: Option<SessionId>) -> Response {
+async fn blob_response(
+    app: &App,
+    sha: String,
+    chat: Option<SessionId>,
+    part: BlobPart,
+) -> Response {
     let blobs = app.supervisor.blobs();
     let found = tokio::task::spawn_blocking(move || {
         if !openremote_core::blobs::Blobs::is_name(&sha) {
@@ -5342,7 +5372,12 @@ async fn blob_response(app: &App, sha: String, chat: Option<SessionId>) -> Respo
         if chat.is_some_and(|chat| !blobs.held_by(&sha, chat)) {
             return Ok(None);
         }
-        blobs.get(&sha)
+        match part.length {
+            Some(length) => Ok(blobs
+                .get_part(&sha, part.offset, length)?
+                .map(|(mime, bytes, _)| (mime, bytes))),
+            None => blobs.get(&sha),
+        }
     })
     .await;
     match found {
@@ -6430,6 +6465,7 @@ mod bot_parity_http_tests {
                     text: (*text).to_string(),
                     origin: None,
                     images: Vec::new(),
+                    media: Vec::new(),
                 },
             });
         }

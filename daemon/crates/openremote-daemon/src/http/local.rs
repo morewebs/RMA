@@ -717,6 +717,19 @@ pub(super) async fn call_session_bot_tool(
                             app.notify_data_changed("routines", Some(bot_id.clone()));
                         }
                         "artifact_create" | "artifact_edit" | "artifact_patch" => {
+                            // The words name the artifact, so its id is the
+                            // mark the result is known by.
+                            if let Some(made) = result
+                                .pointer("/artifact/meta/id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| app.bots.artifacts.get(id).ok())
+                            {
+                                app.supervisor.shown().hold(
+                                    chat,
+                                    made.meta.id.clone(),
+                                    media::artifact_card(&made.meta, None),
+                                );
+                            }
                             app.notify_data_changed("artifacts", Some(bot_id.clone()));
                         }
                         "ask_person" | "bot_ask_user" => {

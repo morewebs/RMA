@@ -425,6 +425,8 @@ pub struct Supervisor {
     /// The chats' pictures: what the user attached, what tools answered
     /// with. A chat's go when the chat does (the store releases them).
     blobs: Arc<openremote_core::blobs::Blobs>,
+    /// What agents asked to show, until the App reports the call.
+    shown: crate::shown::Pending,
 }
 
 /// Whether plugins hear of the tool calls in an App's chats. Codex on a
@@ -723,6 +725,7 @@ impl Supervisor {
             leaving: AtomicBool::new(false),
             sending_on: Default::default(),
             replaced: Default::default(),
+            shown: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
@@ -3677,6 +3680,60 @@ impl Supervisor {
         Arc::clone(&self.blobs)
     }
 
+    pub fn shown(&self) -> &crate::shown::Pending {
+        &self.shown
+    }
+
+    /// The folders a chat's replies may load pictures and sound from: its
+    /// own, the one RMA keeps for it, and where programs put passing files.
+    pub fn places_of(&self, session: &Session) -> Vec<std::path::PathBuf> {
+        let own = self.with_store(|s| openremote_core::store::session_dir(s.dir(), &session.id));
+        session
+            .workspace
+            .iter()
+            .cloned()
+            .chain([own, std::env::temp_dir()])
+            .collect()
+    }
+
+    /// A picture an App made for the user, as a card of its own.
+    fn made_picture(&self, made: &ImageRef) -> openremote_core::Shown {
+        let size = self
+            .blobs
+            .get_part(&made.blob, 0, 0)
+            .ok()
+            .flatten()
+            .map_or(0, |(_, _, size)| size);
+        let kind = openremote_core::blobs::extension(&made.mime);
+        openremote_core::Shown::Media {
+            media: openremote_core::MediaRef {
+                blob: made.blob.clone(),
+                mime: made.mime.clone(),
+                name: format!("picture.{kind}"),
+                size,
+                caption: None,
+                source: None,
+            },
+        }
+    }
+
+    /// The local pictures, sound and video a reply names, kept beside it.
+    async fn media_of_reply(&self, id: &SessionId, text: &str) -> Vec<openremote_core::MediaRef> {
+        if !text.contains("![") {
+            return Vec::new();
+        }
+        let Ok(session) = self.session(id) else {
+            return Vec::new();
+        };
+        let roots = self.places_of(&session);
+        let (blobs, text, id) = (self.blobs(), text.to_string(), *id);
+        tokio::task::spawn_blocking(move || {
+            crate::media::of_reply(&blobs, id, &text, session.workspace.as_deref(), &roots)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// A prompt's turn and message events, written under the session's
     /// order lock the caller holds - so taking a message off the queue
     /// and opening its turn is one step no other prompt can split.
@@ -3738,6 +3795,7 @@ impl Supervisor {
                 text: text.to_string(),
                 origin: origin.cloned(),
                 images: images.to_vec(),
+                media: Vec::new(),
             },
         };
         let payloads = if steering {
@@ -6369,6 +6427,7 @@ impl Supervisor {
             }
             DriverEvent::AssistantText { text } => {
                 let turn = self.current_turn(id);
+                let media = self.media_of_reply(id, &text).await;
                 self.emit_all(
                     id,
                     vec![EventPayload::MessageAdded {
@@ -6379,6 +6438,7 @@ impl Supervisor {
                             text,
                             origin: None,
                             images: Vec::new(),
+                            media,
                         },
                     }],
                 )?;
@@ -6435,8 +6495,15 @@ impl Supervisor {
                 // A screenshot's bytes go to the blob store; the event
                 // only names it.
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
+                if let Some(newest) = images.last() {
+                    self.shown.note_picture(*id, newest);
+                }
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
+                let mut shown = self.shown.take(id, &text);
+                if name == openremote_codex::IMAGE_TOOL {
+                    shown.extend(images.iter().map(|made| self.made_picture(made)));
+                }
                 let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
@@ -6446,6 +6513,7 @@ impl Supervisor {
                         output: Value::String(text),
                         is_error,
                         images,
+                        shown,
                         call_id: call_id_of(tool_use_id),
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],

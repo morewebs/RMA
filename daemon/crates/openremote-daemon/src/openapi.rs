@@ -1198,6 +1198,40 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/sessions/{id}/file": {
+            "parameters": [
+                path_id_param("id", "Session UUID"),
+                {"in": "query", "name": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "get": {
+                "operationId": "readSessionFile",
+                "summary": "Read one file inside the chat's folder, for a preview",
+                "responses": {
+                    "200": {"description": "The file", "content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}},
+                    "404": json_response("No such file in the chat's folder", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/link-preview": {
+            "parameters": [{"in": "query", "name": "url", "required": true, "schema": {"type": "string"}}],
+            "get": {
+                "operationId": "previewLink",
+                "summary": "Fetch a public web page's title, description and site name",
+                "responses": {
+                    "200": json_response("What the page says about itself", json!({"type": "object"}))
+                }
+            }
+        },
+        "/link-picture": {
+            "parameters": [{"in": "query", "name": "url", "required": true, "schema": {"type": "string"}}],
+            "get": {
+                "operationId": "fetchLinkPicture",
+                "summary": "Fetch a public web picture",
+                "responses": {
+                    "200": {"description": "The picture", "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}
+                }
+            }
+        },
         "/sessions/{id}/prompts": {
             "parameters": [path_id_param("id", "Session UUID")],
             "post": {
