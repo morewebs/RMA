@@ -33,8 +33,9 @@ import androidx.lifecycle.LifecycleOwner
  * browser's tabs too.
  */
 class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserver {
-  private val kept = activity.getSharedPreferences("phone-shell", Context.MODE_PRIVATE)
+  private val kept = activity.getSharedPreferences(KEPT, Context.MODE_PRIVATE)
   private var cover: View? = null
+  private var focused: View? = null
   private var leftAt = 0L
   private var asking = false
   // Asked since RMA was last opened. Someone who closed the question gets the
@@ -130,6 +131,7 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
     if (cover != null) return
     val content = activity.findViewById<ViewGroup>(android.R.id.content)
     activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(content.windowToken, 0)
+    focused = content.findFocus()
     content.clearFocus()
     // Neither a keyboard nor a screen reader reaches what is covered.
     content.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -145,7 +147,10 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
     activity.findViewById<ViewGroup>(android.R.id.content).apply {
       descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+      // The page counts as looked at only while it has the focus.
+      (focused ?: this).requestFocus()
     }
+    focused = null
     gone.isClickable = false
     gone.animate().alpha(0f).setDuration(120).withEndAction { (gone.parent as? ViewGroup)?.removeView(gone) }
   }
@@ -197,10 +202,13 @@ class AppLock(private val activity: AppCompatActivity) : DefaultLifecycleObserve
     }
   }
 
-  private companion object {
-    const val ON = "lock"
-    const val DARK = "dark"
+  companion object {
+    fun isOn(context: Context) = context.getSharedPreferences(KEPT, Context.MODE_PRIVATE).getBoolean(ON, false)
+
+    private const val KEPT = "phone-shell"
+    private const val ON = "lock"
+    private const val DARK = "dark"
     // Long enough to copy something from another app and come back.
-    const val AWAY_MS = 60_000L
+    private const val AWAY_MS = 60_000L
   }
 }

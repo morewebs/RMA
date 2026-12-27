@@ -37,10 +37,20 @@ const MAX_TERM = 40
 const ICON = /^[A-Z][A-Za-z0-9]*$/
 const EM_DASH = /\u2014/
 
+/** The desktop app, the phone app, or either of them. */
+export const ROW_PLACES = ['desktop', 'phone', 'app']
+
+/** Whether a console draws a row that is `only` for some place. An iPhone has none of the phone's yet. */
+export const drawnHere = (only, { mobile = false, web = false, ios = false } = {}) => {
+  if (!only) return true
+  if (web || ios) return false
+  return only === 'app' || (only === 'phone') === mobile
+}
+
 /**
- * One searchable row, in the shape settings-search.js indexes. `only` is
- * 'desktop' for a row its page draws only in the desktop app: no search offers
- * it anywhere else.
+ * One searchable row, in the shape settings-search.js indexes. `only` is one
+ * of ROW_PLACES for a row its page draws only there: no search offers it
+ * anywhere else.
  */
 export const row = (key, section, label, detail, terms, only) => ({ key, section, label, detail, terms, ...(only && { only }) })
 
@@ -150,7 +160,7 @@ export function settingsProblems({ folder, settings, hasSettings, hasSettingsVie
       else if (saysHarness(entry.label)) problems.push(at('`label` says harness; on screen it is an App'))
       if (!text(entry.detail, MAX_DETAIL)) problems.push(at(`\`detail\` must be 1 to ${MAX_DETAIL} characters with no em dash`))
       else if (saysHarness(entry.detail)) problems.push(at('`detail` says harness; on screen it is an App'))
-      if (Object.hasOwn(entry, 'only') && entry.only !== 'desktop') problems.push(at('`only` may only be "desktop"'))
+      if (Object.hasOwn(entry, 'only') && !ROW_PLACES.includes(entry.only)) problems.push(at('`only` may only be "desktop", "phone" or "app"'))
       if (!terms(entry.terms)) problems.push(at(`\`terms\` must be a list of search words, each 1 to ${MAX_TERM} characters`))
     })
   } else if (Object.hasOwn(settings, 'rows')) {

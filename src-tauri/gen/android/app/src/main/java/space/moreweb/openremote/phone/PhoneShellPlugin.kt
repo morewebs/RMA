@@ -1,9 +1,11 @@
 package space.moreweb.openremote.phone
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
+import android.provider.Settings
 import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -17,6 +19,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
@@ -26,6 +30,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -42,6 +47,24 @@ class ThemeArgs {
 @InvokeArg
 class LockArgs {
   var on: Boolean = false
+}
+
+@InvokeArg
+class NoticeArgs {
+  var key: String = ""
+  var title: String = ""
+  var body: String = ""
+  var chat: String = ""
+  var urgent: Boolean = false
+}
+
+@InvokeArg
+class WorkArgs {
+  var title: String = ""
+  var text: String = ""
+  var count: Int = 0
+  var since: Long = 0
+  var chat: String = ""
 }
 
 @InvokeArg
@@ -72,6 +95,9 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   private var taken: Shared? = null
   private var shares = 0
 
+  // The chat of a notification that was pressed, until the page asks.
+  private var pressed: String? = null
+
   private val lock = AppLock(activity as AppCompatActivity)
 
   private val density get() = activity.resources.displayMetrics.density
@@ -93,6 +119,10 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
     page = webView
     (activity as AppCompatActivity).onBackPressedDispatcher.addCallback(activity, back)
     lock.start()
+    activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) = WorkService.stop(activity)
+      override fun onStop(owner: LifecycleOwner) = WorkService.follow(activity)
+    })
     firstEdges()?.let { insets ->
       edges = insets
       // The first frame already stands clear of the bars.
@@ -107,7 +137,13 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
   override fun onNewIntent(intent: Intent) = receive(intent)
 
   private fun receive(intent: Intent?) {
-    if (intent == null || !Shared.carries(intent)) return
+    if (intent == null) return
+    if (intent.action == Notices.OPEN && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+      pressed = intent.getStringExtra(Notices.CHAT)?.takeIf { it.isNotEmpty() }
+      activity.intent = Intent(activity, activity.javaClass)
+      return tell("pressed()")
+    }
+    if (!Shared.carries(intent)) return
     // Turned or rebuilt, the activity would hand the same share over again.
     activity.intent = Intent(activity, activity.javaClass)
     files.execute {
@@ -251,6 +287,59 @@ class PhoneShellPlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun run(script: String) {
     activity.runOnUiThread { page?.evaluateJavascript(script, null) }
+  }
+
+  /** Whose notification was pressed, once: `{ chat }`. */
+  @Command
+  fun pressed(invoke: Invoke) {
+    activity.runOnUiThread {
+      invoke.resolve(JSObject().apply { pressed?.let { put("chat", it) } })
+      pressed = null
+    }
+  }
+
+  @Command
+  fun notice(invoke: Invoke) {
+    Notices.show(activity, invoke.parseArgs(NoticeArgs::class.java))
+    invoke.resolve()
+  }
+
+  @Command
+  fun clearNotice(invoke: Invoke) {
+    Notices.clear(activity, invoke.parseArgs(NoticeArgs::class.java).key)
+    invoke.resolve()
+  }
+
+  /** The chats at work. A count of 0 is none. It shows only while RMA is away. */
+  @Command
+  fun work(invoke: Invoke) {
+    val args = invoke.parseArgs(WorkArgs::class.java)
+    activity.runOnUiThread {
+      Notices.work = if (args.count > 0) Work(args.title, args.text, args.count, args.since, args.chat) else null
+      WorkService.changed(activity)
+      invoke.resolve()
+    }
+  }
+
+  /** Whether Android lets RMA notify, after asking the person where it may still ask. */
+  @Command
+  fun askNotices(invoke: Invoke) {
+    fun answer() = invoke.resolve(JSObject().apply { put("allowed", Notices.allowed(activity)) })
+    activity.runOnUiThread {
+      if (!Notices.mayAsk(activity)) return@runOnUiThread answer()
+      PluginManager.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { answer() }
+    }
+  }
+
+  /** Android's own page for RMA's notifications, once it no longer asks. */
+  @Command
+  fun noticeSettings(invoke: Invoke) {
+    activity.runOnUiThread {
+      activity.startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+      )
+      invoke.resolve()
+    }
   }
 
   /** The app lock as it is: whether this phone can have one, and whether it is on. */

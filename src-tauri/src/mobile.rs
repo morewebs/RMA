@@ -79,6 +79,12 @@ pub fn run() {
             crate::phone_shell::phone_file,
             crate::phone_shell::phone_lock,
             crate::phone_shell::phone_set_lock,
+            crate::phone_shell::phone_pressed,
+            crate::phone_shell::phone_notice,
+            crate::phone_shell::phone_clear_notice,
+            crate::phone_shell::phone_work,
+            crate::phone_shell::phone_ask_notices,
+            crate::phone_shell::phone_notice_settings,
             // ---- feature commands ----
             // Shell feature blocks (docs/shell-features.md): each mobile or
             // all-platform feature appends its commands here, one per line, as

@@ -41,6 +41,12 @@
     "allow-phone-shared",
     "allow-phone-file",
     "allow-phone-lock",
-    "allow-phone-set-lock"
+    "allow-phone-set-lock",
+    "allow-phone-pressed",
+    "allow-phone-notice",
+    "allow-phone-clear-notice",
+    "allow-phone-work",
+    "allow-phone-ask-notices",
+    "allow-phone-notice-settings"
   ]
 }

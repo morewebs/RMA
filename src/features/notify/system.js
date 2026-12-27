@@ -1,12 +1,14 @@
 // The system's own notifications: what tells a person who is in another app.
-// Only the desktop's main window sends them (src-tauri/.../system_notify.rs).
+// The desktop's main window sends them (src-tauri/.../system_notify.rs), and
+// the Android app (src/phone/notices.js).
 // Pressing one opens its chat on Windows; on a Mac and Linux it only tells.
 
 import { isPopoutChatWindow } from '../../chat-windows.js'
 import { harnessName } from '../../harness-names.js'
-import { hasTauri, isMobile } from '../../platform.js'
+import { notices } from '../../phone/notices.js'
+import { hasTauri, isIOS, isMobile } from '../../platform.js'
 
-export const systemAvailable = hasTauri && !isMobile && !isPopoutChatWindow()
+export const systemAvailable = hasTauri && !isIOS && !isPopoutChatWindow()
 
 async function call(command, args) {
   const { invoke } = await import('@tauri-apps/api/core')
@@ -20,7 +22,9 @@ export function systemWords(said, hideNames) {
   return { title: payload.harness ? harnessName(payload.harness) : 'RMA', body: said.heading }
 }
 
-export const showSystem = ({ key, title, body, chat = null }) => call('system_notify_show', { key, title, body, chat })
+export const showSystem = ({ key, title, body, chat = null, urgent = false }) => (isMobile
+  ? notices.show({ key, title, body, chat, urgent })
+  : call('system_notify_show', { key, title, body, chat }))
 
 export function systemChannel(hideNames) {
   let count = 0
@@ -29,14 +33,16 @@ export function systemChannel(hideNames) {
       ...systemWords(said, hideNames()),
       key: said.key ?? `${said.kind}:${count += 1}`,
       chat: said.payload.chatId ?? null,
+      urgent: said.urgent,
     }),
-    retract: (key) => { call('system_notify_clear', { key }).catch(() => {}) },
+    retract: (key) => { (isMobile ? notices.clear(key) : call('system_notify_clear', { key })).catch(() => {}) },
   }
 }
 
 /** Hears a notification being pressed. Answers how to stop. */
 export function onSystemOpen(open) {
   if (!systemAvailable) return () => {}
+  if (isMobile) return notices.onOpen(open)
   let gone = false
   let stop = null
   import('@tauri-apps/api/event')

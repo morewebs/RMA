@@ -77,3 +77,60 @@ pub async fn phone_set_lock(
 ) -> Result<Option<Value>, String> {
     ask(&shell, "setLock", json!({ "on": on })).await
 }
+
+/// The chat whose notification was pressed, once: `{ chat }`.
+#[tauri::command]
+pub async fn phone_pressed(shell: State<'_, PhoneShell>) -> Result<Option<Value>, String> {
+    ask(&shell, "pressed", json!({})).await
+}
+
+/// Shows one notification. `key` names the event, so it can be taken back.
+#[tauri::command]
+pub async fn phone_notice(
+    shell: State<'_, PhoneShell>,
+    key: String,
+    title: String,
+    body: String,
+    chat: Option<String>,
+    urgent: bool,
+) -> Result<(), String> {
+    let args = json!({
+        "key": key, "title": title, "body": body,
+        "chat": chat.unwrap_or_default(), "urgent": urgent,
+    });
+    ask(&shell, "notice", args).await.map(drop)
+}
+
+#[tauri::command]
+pub async fn phone_clear_notice(shell: State<'_, PhoneShell>, key: String) -> Result<(), String> {
+    ask(&shell, "clearNotice", json!({ "key": key }))
+        .await
+        .map(drop)
+}
+
+/// The chats at work, for the notification that stays while RMA is away
+/// (phone/WorkService.kt). A `count` of 0 is none.
+#[tauri::command]
+pub async fn phone_work(
+    shell: State<'_, PhoneShell>,
+    title: String,
+    text: String,
+    count: i32,
+    since: i64,
+    chat: String,
+) -> Result<(), String> {
+    let args =
+        json!({ "title": title, "text": text, "count": count, "since": since, "chat": chat });
+    ask(&shell, "work", args).await.map(drop)
+}
+
+/// Asks to notify where Android still lets it: `{ allowed }`.
+#[tauri::command]
+pub async fn phone_ask_notices(shell: State<'_, PhoneShell>) -> Result<Option<Value>, String> {
+    ask(&shell, "askNotices", json!({})).await
+}
+
+#[tauri::command]
+pub async fn phone_notice_settings(shell: State<'_, PhoneShell>) -> Result<(), String> {
+    ask(&shell, "noticeSettings", json!({})).await.map(drop)
+}

@@ -7,6 +7,7 @@ import { useAnchoredPicker } from '../../use-anchored-picker.js'
 import { KINDS } from './kinds.js'
 import { notifyStore } from './notify.js'
 import { quietTimes } from './prefs.js'
+import { notices } from '../../phone/notices.js'
 import { showSystem, systemAvailable } from './system.js'
 import { errorCopy } from '../../error-copy.js'
 import { useBuiltInOwned } from '../built-in-host.jsx'
@@ -42,6 +43,10 @@ function NotifySettings() {
   const test = async () => {
     setNotice('')
     try {
+      if (isMobile && !await notices.allow()) {
+        await notices.openSettings()
+        return
+      }
       await showSystem({ key: 'test', title: t('This is what a notification looks like'), body: t('RMA sends one when it is not in front.') })
       setNotice(t('Sent. Nothing showed? Your system may be blocking RMA or have Do Not Disturb on.'))
     } catch (error) {
@@ -56,7 +61,7 @@ function NotifySettings() {
       all: <span data-stg="notify-cards"><Toggle label={t(cardsRow.label)} checked={prefs.cards} onChange={() => kept(notifyStore.setCards(!prefs.cards))} /></span>,
     },
     systemAvailable && {
-      id: 'os', name: t('Desktop'), on: prefs.system,
+      id: 'os', name: isMobile ? t('Phone') : t('Desktop'), on: prefs.system,
       all: <span data-stg="notify-system"><Toggle label={t(systemRow.label)} checked={prefs.system} onChange={() => kept(notifyStore.setSystem(!prefs.system))} /></span>,
     },
     !isMobile && { id: 'sound', name: t('Sound'), all: <SoundsSwitch onKept={kept} /> },
@@ -99,8 +104,10 @@ function NotifySettings() {
         {systemAvailable && (
           <div className="pn-row">
             <div>
-              <div className="pn-name">{t('Try a desktop notification')}</div>
-              <div className="pn-detail">{t('Your system shows these when RMA is not in front.')}</div>
+              <div className="pn-name">{isMobile ? t('Try a notification') : t('Try a desktop notification')}</div>
+              <div className="pn-detail">{isMobile
+                ? t('Android shows these when RMA is not in front, and the progress of a chat you opened here.')
+                : t('Your system shows these when RMA is not in front.')}</div>
             </div>
             <button type="button" className="pn-btn" disabled={!prefs.system} onClick={test}>{t('Send a test')}</button>
           </div>

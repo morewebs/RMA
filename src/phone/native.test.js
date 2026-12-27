@@ -134,7 +134,8 @@ test('the phone shell is wired from the page to Kotlin', () => {
   const kotlin = read(`${native}gen/android/app/src/main/java/space/moreweb/openremote/phone/PhoneShellPlugin.kt`)
   const page = read('./native.js')
   const caps = JSON.parse(read(`${native}capabilities/mobile.json`)).permissions
-  for (const command of ['phone_haptic', 'phone_theme', 'phone_shared', 'phone_file', 'phone_lock', 'phone_set_lock']) {
+  for (const command of ['phone_haptic', 'phone_theme', 'phone_shared', 'phone_file', 'phone_lock', 'phone_set_lock',
+    'phone_pressed', 'phone_notice', 'phone_clear_notice', 'phone_work', 'phone_ask_notices', 'phone_notice_settings']) {
     assert.match(read(`${native}build.rs`), new RegExp(`"${command}"`))
     assert.match(read(`${native}src/mobile.rs`), new RegExp(`crate::phone_shell::${command}`))
     assert.match(read(`${native}src/phone_shell.rs`), new RegExp(`pub async fn ${command}\\(`))

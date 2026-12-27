@@ -6,9 +6,12 @@ import { useEffect, useRef } from 'react'
 import { harnessName } from '../../harness-names.js'
 import { useConsole } from '../../state/console.jsx'
 import { BEAT_MS } from './looking.js'
-import { notify, presence, setChatOpener, settle } from './notify.js'
+import { followWork } from '../../phone/notices.js'
+import { isMobile } from '../../platform.js'
+import { loadPrefs } from '../../settings.js'
+import { notify, notifyStore, presence, setChatOpener, settle } from './notify.js'
 import { createSignalTracker, signalRows } from './signals.js'
-import { onSystemOpen } from './system.js'
+import { onSystemOpen, systemAvailable } from './system.js'
 
 // Long enough to read. The request itself stays in "Needs you".
 const REQUEST_CARD_MS = 10_000
@@ -47,11 +50,15 @@ export default function NotifyWatcher({ visible, onOpenChat, marked = false }) {
   const open = useRef(onOpenChat)
   open.current = onOpenChat
   useEffect(() => setChatOpener((id) => open.current(id)), [])
-  useEffect(() => onSystemOpen((id) => open.current(id)), [])
+  // A phone may be started by the press, before it knows its chats.
+  const ready = !isMobile || sessionsAnswered
+  useEffect(() => (ready ? onSystemOpen((id) => open.current(id)) : undefined), [ready])
 
   const tracker = useRef(null)
   tracker.current ??= createSignalTracker()
   const source = useRef(api)
+  const live = useRef(null)
+  if (isMobile && systemAvailable) live.current ??= followWork(() => notifyStore.read().system)
 
   useEffect(() => {
     // Another daemon, or one that has not listed its chats yet: what it says
@@ -75,7 +82,9 @@ export default function NotifyWatcher({ visible, onOpenChat, marked = false }) {
         ...(request && counted.current && { sticky: false, duration: REQUEST_CARD_MS }),
       })
     }
-  }, [api, sessions, sessionsAnswered, chats, archived, devices, thisDevice])
+    // After the news, which needs RMA awake: with no chat at work it may sleep.
+    live.current?.update({ rows, chats, visible: visible ? visible.split(',') : [], hideNames: loadPrefs().privacy_mode })
+  }, [api, sessions, sessionsAnswered, chats, archived, devices, thisDevice, visible])
 
   return null
 }

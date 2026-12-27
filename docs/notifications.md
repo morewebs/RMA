@@ -106,6 +106,14 @@ already played, and one that is answered is taken back. On Windows pressing one
 brings RMA forward on the chat; on a Mac and Linux it only tells. In privacy
 mode the App's name stands in for the chat's title.
 
+On Android the same channel goes to `phone/Notices.kt`, and pressing one opens
+its chat. While a chat that was opened on the phone works and RMA is not in
+front, `phone/WorkService.kt` keeps RMA connected and shows one notification
+with the chat's step and its time (`src/phone/live-work.js`). It ends when the
+chat does, when the person comes back or closes it, and after Android's six
+hours a day. Without a chat at work nothing runs, so news then waits until RMA
+is opened. With the app lock on, a notification names no chat.
+
 ## The stack
 
 `src/toasts.js` is the queue (four on screen, twenty waiting, requests first),

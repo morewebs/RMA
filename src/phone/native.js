@@ -7,6 +7,7 @@
 import { hasTauri, isMobile } from '../platform.js'
 import { motionAllowed } from '../workspace-motion.js'
 import { backPreview } from './back-preview.js'
+import { notices } from './notices.js'
 import { shares } from './shared.js'
 
 // The keyboard moves on while its word reaches the page and the next frame.
@@ -110,6 +111,7 @@ export function installPhoneShell(doc = document, win = window) {
     backCancel: backPreview.cancel,
     backDone: backPreview.done,
     shared: shares.collect,
+    pressed: notices.collect,
   }
   // What was shared can also be what started the app.
   shares.collect()

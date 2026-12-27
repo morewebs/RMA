@@ -19,7 +19,8 @@ import { useBack } from './use-back.js'
 import { dismissSurface } from './surface-motion.js'
 import { useEscLayer } from './esc-layer.js'
 import { useConsole } from './state/console.jsx'
-import { isMobile } from './platform.js'
+import { drawnHere } from './features/settings-registry.js'
+import { isIOS, isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { archivedSessions } from './archive.js'
 import { SettingsShell } from './settings-pages/shell.js'
@@ -208,7 +209,7 @@ export default function SettingsView({
   }
 
   const searchable = useMemo(
-    () => index.filter((e) => (sectionIds.has(e.section) || e.view) && !absent.has(e.key) && (e.only !== 'desktop' || !(web || isMobile)) && (e.only !== 'phone' || (isMobile && !web))),
+    () => index.filter((e) => (sectionIds.has(e.section) || e.view) && !absent.has(e.key) && drawnHere(e.only, { mobile: isMobile, web, ios: isIOS })),
     [index, absent, sectionIds, web],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])

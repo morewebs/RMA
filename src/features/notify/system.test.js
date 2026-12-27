@@ -13,9 +13,9 @@ test('a notification says what the card says, and privacy mode keeps the chat ou
   assert.deepEqual(systemWords(focus, true), { title: 'Back to work', body: '25 minutes' }, 'nothing of the person in it')
 })
 
-test('only the desktop main window sends them, and pressing one opens its chat', () => {
+test('only the desktop main window and the Android app send them, and pressing one opens its chat', () => {
   assert.match(read('./notify.js'), /if \(systemAvailable\) bus\.registerChannel\('os'/)
-  assert.match(read('./system.js'), /systemAvailable = hasTauri && !isMobile && !isPopoutChatWindow\(\)/)
+  assert.match(read('./system.js'), /systemAvailable = hasTauri && !isIOS && !isPopoutChatWindow\(\)/)
   assert.match(read('./NotifyWatcher.jsx'), /onSystemOpen\(\(id\) => open\.current\(id\)\)/)
   assert.match(read('../../../src-tauri/src/features/system_notify.rs'), /"system-notify-open"/)
 })

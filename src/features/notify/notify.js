@@ -2,6 +2,7 @@
 // notify('service', { title, body }), and docs/notifications.md has the rest.
 
 import { toastStore } from '../../toasts.js'
+import { isMobile } from '../../platform.js'
 import { loadPrefs } from '../../settings.js'
 import { playCue, soundStore, soundsPrimed } from '../sounds/sounds.js'
 import { createNotifyBus } from './bus.js'
@@ -20,7 +21,8 @@ const storage = (() => {
   }
 })()
 
-const isFocused = () => Boolean(doc && !doc.hidden && doc.hasFocus())
+// A phone shows one app: what is on screen is in front, whatever has the keyboard.
+const isFocused = () => Boolean(doc && !doc.hidden && (isMobile || doc.hasFocus()))
 
 moveSoundSwitches(storage, soundStore)
 export const notifyStore = createNotifyStore({ storage, events: win })

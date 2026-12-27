@@ -32,13 +32,15 @@ test('settings link to their exact row and respect the shell that can display th
   assert.ok(searchSettingRows({ browser: true }).some(({ run }) => run.setting.key === 'browser-search'))
   // A row its page draws only in the desktop app is offered only there.
   const offers = (shell, key) => searchSettingRows(shell).some(({ run }) => run.setting.key === key)
-  for (const key of ['startup-launch', 'notify-system', 'models-connect', 'daemon-restart']) {
+  for (const key of ['startup-launch', 'models-connect', 'daemon-restart']) {
     assert.ok(offers({}, key), key)
     assert.ok(!offers({ mobile: true }, key) && !offers({ web: true }, key), key)
   }
   // One that only a phone has is offered only there.
   assert.ok(offers({ mobile: true }, 'appearance-lock'))
   assert.ok(!offers({}, 'appearance-lock') && !offers({ web: true }, 'appearance-lock'))
+  // One the desktop and the phone app share is not in a browser.
+  assert.ok(offers({}, 'notify-system') && offers({ mobile: true }, 'notify-system') && !offers({ web: true }, 'notify-system'))
   const [archived] = rankSearchRows('old kiosk test', searchSettingRows({
     archived: [{ id: 'old-1', title: 'Old kiosk test', harness: 'codex' }],
   }))
