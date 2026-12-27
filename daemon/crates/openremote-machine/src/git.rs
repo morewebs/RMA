@@ -503,10 +503,12 @@ mod tests {
         let (program, mark) = planted(tmp.path());
         let dir = tmp.path().join("work");
         repository(&dir);
-        plain(&dir, &["config", "filter.lfs.clean", &program]);
+        // Not named `lfs`: a computer with Git LFS has `filter.lfs.process` in
+        // its own settings, which git runs instead of any `clean`.
+        plain(&dir, &["config", "filter.mine.clean", &program]);
         plain(&dir, &["config", "user.name", "t"]);
         plain(&dir, &["config", "user.email", "t@example.com"]);
-        fs::write(dir.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        fs::write(dir.join(".gitattributes"), "*.bin filter=mine\n").unwrap();
         fs::write(dir.join("a.bin"), "big\n").unwrap();
         stage(&dir);
         assert!(mark.exists(), "the filter did not run");
@@ -522,6 +524,33 @@ mod tests {
         }
         run(&dir, &["commit", "-m", "two"]).unwrap();
         assert!(mark.exists(), "the hook did not run");
+    }
+
+    /// Through its own long-running filter, both ways.
+    #[test]
+    fn git_lfs_still_works() {
+        let lfs = Command::new("git").args(["lfs", "version"]).output();
+        if !lfs.is_ok_and(|said| said.status.success()) {
+            // GitHub's computers have it.
+            assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "no Git LFS");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        repository(&dir);
+        plain(&dir, &["lfs", "install", "--local"]);
+        plain(&dir, &["config", "user.name", "t"]);
+        plain(&dir, &["config", "user.email", "t@example.com"]);
+        fs::write(dir.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+        fs::write(dir.join("a.bin"), "big\n").unwrap();
+        stage(&dir);
+        run(&dir, &["commit", "-m", "two"]).unwrap();
+        let kept = run(&dir, &["show", "HEAD:a.bin"]).unwrap();
+        assert!(kept.starts_with("version https://git-lfs"), "{kept}");
+        assert_eq!(run(&dir, &["status", "--porcelain"]).unwrap(), "");
+        fs::remove_file(dir.join("a.bin")).unwrap();
+        run(&dir, &["checkout", "--", "a.bin"]).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.bin")).unwrap(), "big\n");
     }
 
     /// A person's hook gets the answers it gets when they run git themselves.
