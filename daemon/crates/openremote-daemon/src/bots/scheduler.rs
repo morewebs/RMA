@@ -192,7 +192,7 @@ async fn keep_time(state: &BotsState, every: Duration) {
 
 /// Something to start now.
 enum Job {
-    Routine(Routine),
+    Routine(Box<Routine>),
     /// One of a bot's own schedules. The name is an automation's.
     Own {
         bot: Box<BotConfig>,
@@ -289,7 +289,7 @@ fn due_routines(state: &BotsState, active: &[BotConfig], now: i64) -> Vec<Job> {
     }
     let due = found.due.into_iter();
     due.filter(|r| active.contains(r.bot_id.as_str()))
-        .map(Job::Routine)
+        .map(|routine| Job::Routine(Box::new(routine)))
         .collect()
 }
 
