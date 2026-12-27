@@ -178,7 +178,7 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /Confirm reset memory/)
   // The folder limit shows where it is held, and where it is on so it can be turned off.
   assert.match(details, /\(limit\.offer \|\| limit\.on\) && <div className="bp-switch-row">/)
-  assert.match(details, /isolated_computer: !limit\.on/)
+  assert.match(details, /isolated_computer: !limit\.on, folder_limit_answered: true/)
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /onSaveGuardRules/)
@@ -190,6 +190,10 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(guard, /Files and commands inside its App follow its permission/)
 
   const view = source('BotsView.jsx')
+  // A bot limited before the limit did anything is asked about, also in a group.
+  assert.match(view, /\(bot \? \[bot\] : crew\?\.members \?\? NO_ROWS\)\.map[\s\S]*limitNotice\([\s\S]*onKeep=\{\(\) => answer\(true\)\} onTurnOff=\{\(\) => answer\(false\)\}/)
+  assert.match(view, /isolated_computer, folder_limit_answered: true/)
+  assert.match(details, /groupLimit\(members\)/)
   assert.match(view, /client\.undoMemory\(id, now, \{ snapshotId \}\)/)
   assert.match(view, /list: client\.listSecretRefs, set: client\.setSecret, remove: client\.deleteSecret/)
   assert.match(view, /client\.testConnection/)

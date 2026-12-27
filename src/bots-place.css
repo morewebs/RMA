@@ -269,7 +269,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-card { display: grid; gap: 8px; padding: 12px 12px 10px 14px; border: 1px solid color-mix(in srgb, var(--attention) 38%, transparent); border-radius: var(--radius-panel); background: var(--surface-card); }
 .bp-card-head { display: flex; align-items: flex-start; gap: 8px; }
 .bp-card-head strong { flex: 1; min-width: 0; padding-top: 4px; font: 500 var(--type-label) var(--font-sans); overflow-wrap: anywhere; }
-.bp-card p { margin: 0; color: var(--text-2); }
+.bp-card p { margin: 0; color: var(--text-2); font: 400 var(--type-label) var(--font-sans); text-wrap: pretty; }
 .bp-card .bp-card-meta { color: var(--text-3); font-size: 12px; }
 .bp-card-replies { display: flex; flex-wrap: wrap; gap: 6px; }
 .bp-card form { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; border-radius: var(--radius-control); background: var(--surface-control); }

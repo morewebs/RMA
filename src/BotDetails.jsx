@@ -19,7 +19,7 @@ import PickerMenu from './PickerMenu.jsx'
 import RoutineEditor from './RoutineEditor.jsx'
 import RoutineList, { RoutineFindings, useRoutines } from './RoutineList.jsx'
 import Toggle from './Toggle.jsx'
-import { FOLDER_LIMIT, folderLimit } from './bot-folder-limit.js'
+import { FOLDER_LIMIT, folderLimit, groupLimit } from './bot-folder-limit.js'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -360,7 +360,7 @@ export default function BotDetails({
           )}
           {(limit.offer || limit.on) && <div className="bp-switch-row">
             <span>{FOLDER_LIMIT}<small>{limit.detail}</small></span>
-            <Toggle checked={limit.on} label={FOLDER_LIMIT} onChange={() => save({ config: { isolated_computer: !limit.on } })} />
+            <Toggle checked={limit.on} label={FOLDER_LIMIT} onChange={() => save({ config: { isolated_computer: !limit.on, folder_limit_answered: true } })} />
           </div>}
         </div>}
         {section === 'app' && <div className="bp-section">
@@ -390,6 +390,7 @@ export default function BotDetails({
 /// The same panel for a group: who is in it, and what was said before.
 export function GroupDetails({ group, members, earlier = [], runs = [], activeId = null, onClose, onOpenBot, onOpenChat, onDeleteGroup }) {
   const [armed, setArmed] = useState(null)
+  const limit = groupLimit(members)
   return (
     <>
       <header className="bp-panel-head">
@@ -405,6 +406,7 @@ export function GroupDetails({ group, members, earlier = [], runs = [], activeId
             </button>
           ))}
         </nav>
+        {limit && <p className="bp-hint">{limit}</p>}
         {(earlier.length > 0 || runs.length > 0) && <Earlier earlier={earlier} runs={runs} activeId={activeId} onOpenChat={onOpenChat} />}
         <div className="bp-nav bp-nav--end">
           <Armed id="group" armed={armed} setArmed={setArmed} icon={<Trash size={16} aria-hidden="true" />}

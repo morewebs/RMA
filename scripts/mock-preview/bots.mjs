@@ -40,9 +40,10 @@ export function botsScenario({ session, now }) {
     status: 'open', created_at: now - 50 * MINUTE,
   }]
   const digest = bot('morning-repo-digest', { id: 'morning-repo-digest', name: 'Morning Digest' }, { created_at: now - 20 * DAY })
-  const notes = bot('release-notes-drafter', { id: 'release-notes-drafter', name: 'Release Notes' }, { created_at: now - 12 * DAY, harness_id: 'codex' })
+  const notes = bot('release-notes-drafter', { id: 'release-notes-drafter', name: 'Release Notes' }, { created_at: now - 12 * DAY, harness_id: 'codex', isolated_computer: true })
+  // Its folder limit was on before it did anything, and so was the planner's.
   const triage = bot('issue-triager', { id: 'issue-triager', name: 'Issue Triager' }, { created_at: now - 9 * DAY, paused: true })
-  const planner = bot(null, { id: 'planner', name: 'Trip planner with a rather long name' }, { avatar: '@05:07', created_at: now - 3 * DAY })
+  const planner = bot(null, { id: 'planner', name: 'Trip planner with a rather long name' }, { avatar: '@05:07', created_at: now - 3 * DAY, isolated_computer: true })
   const bots = [scout, reviewer, digest, notes, triage, planner]
   const groups = [{ id: 'release-crew', name: 'Release crew', bot_ids: ['pr-reviewer', 'release-notes-drafter'], note: '', created_at: now - 5 * DAY }]
 

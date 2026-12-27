@@ -39,6 +39,23 @@ function Card({ title, copy = null, meta, replies, placeholder, onReply, onDismi
   )
 }
 
+/// Asked once of a bot whose folder limit was on before it did anything. Until
+/// then the limit applies.
+export function FolderLimitNotice({ title, copy, onKeep, onTurnOff }) {
+  return (
+    <div className="bp-cards" role="region" aria-label="Folder limit">
+      <article className="bp-card">
+        <div className="bp-card-head"><strong className="pv">{title}</strong></div>
+        <p className="pv">{copy}</p>
+        <div className="bp-card-replies">
+          <button type="button" className="bt-reply-chip" onClick={onKeep}>Keep the limit</button>
+          <button type="button" className="bt-reply-chip" onClick={onTurnOff}>Turn it off</button>
+        </div>
+      </article>
+    </div>
+  )
+}
+
 export default function BotQuestions({ bot, onRespondQuestion, onDismissQuestion, onReplyThread, onCloseThread }) {
   const questions = openBotQuestions(bot)
   const { needsYou } = partitionBotThreads(bot?.threads)
