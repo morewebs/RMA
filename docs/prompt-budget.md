@@ -110,7 +110,7 @@ is started with `--staged` for Claude Code only
 
 - `read_chat`, always. A mention arrives in the very message that needs the
   tool, so a list change sent then would race the model's first request.
-- `show`, always: the one way an agent puts a picture, sound, video, page,
+- `show`, always, but for a bot limited to its folder: the one way an agent puts a picture, sound, video, page,
   document or artifact in the chat. It has one line of description and costs
   about 86 tokens.
 - `browser_tabs` and `browser_tab_open`, always (`browser::tools::ENTRY`), so
@@ -463,13 +463,13 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | Team lead (has workers, no browser) | 3,725 | 1,250 | 633 | 1,502 |
 | Worker (reports up, no browser) | - | 431 | 372 | - |
 | Worker with sibling messaging | - | 621 | 699 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 1,620 | 2,424 |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,630 | 2,434 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 The compact columns are what the test printed on GitHub on 2026-12-27. The
 classic column and the last bot figure were computed
 from the source, counted as the test counts. The bot row is every tool such a chat lists: the 633 of a plain chat
-and 987 for the bot's own 15 and `rma_tool_schema`. Before its
+and 997 for the bot's own 15 and `rma_tool_schema`. Before its
 long tools were listed in short and the wording was tightened, it was 2,246.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,337

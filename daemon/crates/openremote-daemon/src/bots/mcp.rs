@@ -460,7 +460,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
             }));
             tools.push(json!({
                 "name": "complete_goal",
-                "description": "Complete one of your goals. Pauses routines made only for it. Also ends a routine of yours that says when it ends.",
+                "description": "Complete a goal of yours, or a routine that says when it ends. Pauses routines made only for the goal.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
