@@ -3113,7 +3113,12 @@ async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
         && app
             .supervisor
             .session(&chat)
-            .is_ok_and(|session| !app.plugin_runtime.loads_tools_on_demand(&session))
+            // Not before the App's version is found, soon after a start: a
+            // chat keeps the short list once it has it.
+            .is_ok_and(|session| {
+                app.supervisor.harness_version(&session.harness).is_some()
+                    && !app.plugin_runtime.loads_tools_on_demand(&session)
+            })
     {
         gates["short"] = json!(true);
     }

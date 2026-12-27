@@ -467,7 +467,7 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 The compact columns are what the test printed on GitHub on 2026-12-27. The
-classic column, the bot row and the row where every tool is sent were computed
+classic column and the last bot figure were computed
 from the source, counted as the test counts. The bot row is every tool such a chat lists: the 633 of a plain chat
 and 987 for the bot's own 15 and `rma_tool_schema`. Before its
 long tools were listed in short and the wording was tightened, it was 2,246.
