@@ -46,10 +46,15 @@ export default function RichReply({ item, chat, className }) {
     }
     void copyCode(event)
   }
+  const onKeyDown = (event) => {
+    if ((event.key !== 'Enter' && event.key !== ' ') || !event.target.dataset?.file) return
+    event.preventDefault()
+    setFile(event.target.dataset.file)
+  }
 
   return (
     <>
-      <p ref={body} className={className} data-search-message={id} tabIndex={-1} onClick={onClick} {...hover.on}
+      <p ref={body} className={className} data-search-message={id} tabIndex={-1} onClick={onClick} onKeyDown={onKeyDown} {...hover.on}
         dangerouslySetInnerHTML={{ __html: html }} />
       {groups.map(({ slots }, i) => createPortal(
         slots[0].dataset.picture != null
@@ -58,7 +63,7 @@ export default function RichReply({ item, chat, className }) {
         slots[0],
         `slot-${i}`,
       ))}
-      {sources.length > 1 && <Sources sources={sources} item={item} chat={chat} />}
+      {sources.length > 0 && <Sources sources={sources} item={item} chat={chat} />}
       {hover.link && (
         <LinkCard key={hover.link.href} hover={hover} api={api} trail={trailOf(chat.timeline, id, hover.link.href)} />
       )}
@@ -113,11 +118,12 @@ function Sources({ sources, item, chat }) {
     },
     [sources, item.id, first],
   )
-  const opened = rows.filter((row) => row.trail === 'opened').length
+  const sites = [...new Set(rows.map((row) => row.site))].join(', ')
   return (
     <section className="cm-sources" aria-label="Sources">
       <button type="button" className="cm-sources-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{rows.length} sources{opened > 0 && `, ${opened} opened in this chat`}</span>
+        <span>{rows.length === 1 ? 'Source' : 'Sources'}</span>
+        <span className="cm-sources-sites" dir="ltr">{sites}</span>
         <CaretRight size={12} aria-hidden="true" />
       </button>
       <MotionFold open={open}>

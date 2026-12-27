@@ -321,3 +321,10 @@ test('on the phone, the scope filter and the small buttons are 44 px targets lik
   const css = source('BotSurfaces.css')
   assert.match(css, /\.is-mobile :is\(\.bs-seg-btn, \.bs-btn--sm\) \{\s*min-height: 44px;/)
 })
+
+test('on the phone an artifact is a screen of its own that back closes, comments first', () => {
+  const panel = source('ArtifactPanel.jsx')
+  assert.match(panel, /const screen = phone && !standalone && open/)
+  assert.match(panel, /useBack\(screen, onClose\)\s*useBack\(screen && commentsOpen, closeComments\)/)
+  assert.match(source('BotSurfaces.css'), /\.bs-art-content:has\(> \.bs-art-page\) \{ padding: 0; \}/)
+})

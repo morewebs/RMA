@@ -321,8 +321,8 @@ test('while a reply arrives a picture keeps room and a sound keeps only its word
 })
 
 test('a file reference opens a preview only where there is a folder to read', () => {
-  assert.match(renderMarkdown('[the app](src/app.js:42)', { files: true }), /<button type="button" class="md-ref" data-file="src\/app\.js:42"/)
-  assert.doesNotMatch(renderMarkdown('[the app](src/app.js:42)'), /<button/)
+  assert.match(renderMarkdown('[the app](src/app.js:42)', { files: true }), /<span role="button" tabindex="0" class="md-ref" data-file="src\/app\.js:42"/)
+  assert.doesNotMatch(renderMarkdown('[the app](src/app.js:42)'), /role="button"/)
 })
 
 test('sources are numbered in reading order, a repeated page once', () => {
@@ -330,6 +330,7 @@ test('sources are numbered in reading order, a repeated page once', () => {
   const html = renderMarkdown('See [one](https://a.com/x), [two](https://b.com/y), [again](https://www.a.com/x#part) and http://localhost:3000.', { sources })
   assert.deepEqual(sources.map(({ number, site }) => [number, site]), [[1, 'a.com'], [2, 'b.com']])
   assert.deepEqual([...html.matchAll(/data-cite="(\d+)"/g)].map((m) => m[1]), ['1', '2', '1'])
+  assert.match(html, /data-cite="1"><span class="md-cited">one<\/span><span class="md-cite" dir="ltr">1<\/span><\/a>/)
   assert.doesNotMatch(html, /[\u0000-\u0003]/)
 })
 

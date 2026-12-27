@@ -14,6 +14,7 @@ import {
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import { usePhoneLayout } from './phone-layout.js'
 import LinkCard, { useLinkHover } from './link-card.jsx'
 import { BLOB_PART } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
@@ -317,12 +318,13 @@ function PreviewDialog({ title, detail, line = null, load, onClose }) {
 }
 
 function Dialog({ title, detail = null, onClose, children }) {
+  const phone = usePhoneLayout()
   const panelRef = useRef(null)
   useDialog(panelRef, onClose)
   useBack(true, onClose)
   return createPortal(
     <div className="dv-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="dv-modal ca-document-preview cm-preview" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${title}`}>
+      <div className="dv-modal cm-preview" data-phone-screen={phone ? '' : undefined} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${title}`}>
         <div className="dv-modal-head">
           <h2 className="dv-modal-title pv" title={detail ?? undefined}>{title}</h2>
           <button type="button" className="dv-modal-close" onClick={onClose} aria-label="Close preview"><X size={18} /></button>
@@ -377,9 +379,10 @@ function TextLines({ text, line }) {
 
 /** A page an agent wrote, kept from the console and from the network. The
  *  rule stands before the page's first byte, so nothing in it runs ahead. */
-function StrictPage({ html, title, className }) {
+// `still` is a small preview: it shows the top of the page and no scrollbar.
+function StrictPage({ html, title, className, still = false }) {
   const doc = useMemo(() => `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PAGE_STRICT_CSP}">${html}`, [html])
-  return <iframe className={className} title={title} sandbox={PAGE_SANDBOX_ATTR} referrerPolicy="no-referrer" srcDoc={doc} />
+  return <iframe className={className} title={title} sandbox={PAGE_SANDBOX_ATTR} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
 }
 
 // ---- Links ----
@@ -402,10 +405,10 @@ function LinkLine({ card, chat }) {
 // These are something to look at. A document or a sheet is something to open.
 const LOOKED_AT = new Set(['page', 'slides', 'dashboard', 'diagram'])
 
-function ArtifactFace({ bundle }) {
+function ArtifactFace({ bundle, still }) {
   const { meta, content } = bundle
   const page = useMemo(() => (meta.kind === 'page' ? buildSandboxedPageSrcDoc(content, meta.title) : null), [meta, content])
-  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} />
+  if (page != null) return <StrictPage className="cm-artifact-page" html={page} title={meta.title} still={still} />
   return <ArtifactView meta={meta} content={content} />
 }
 
@@ -445,7 +448,7 @@ function ArtifactEntry({ card, chat, onArtifact }) {
         {LOOKED_AT.has(card.kind) && !failed && (
           <div className="cm-tiles" data-count={1}>
             <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>
-              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} />}</span>
+              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} still />}</span>
             </button>
           </div>
         )}

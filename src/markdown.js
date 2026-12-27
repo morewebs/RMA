@@ -121,8 +121,8 @@ function webLink(href, label, rich, dir = '') {
   return link(mark, ` data-cite="${mark}"`)
 }
 
-/// Give each source its number, in the order the reply names them. A link
-/// whose words already say the site gets the number alone.
+/// Give each source its number, in the order the reply names them. The words
+/// have a span of their own, so the underline stops where they do.
 function numberSources(html, rich) {
   const numbers = new Map()
   const numberOf = (index) => {
@@ -136,9 +136,7 @@ function numberSources(html, rich) {
   }
   return html.replace(/data-cite="\u0002(\d+)\u0002">([^\u0002]*)\u0002\d+\u0002/g, (_, index, label) => {
     const number = numberOf(index)
-    const site = escapeHtml(siteOf(rich.cited[Number(index)]))
-    const said = label.toLowerCase().includes(site)
-    return `data-cite="${number}">${label}<span class="md-cite" dir="ltr">${said ? '' : `<span class="md-cite-site">${site}</span>`}${number}</span>`
+    return `data-cite="${number}"><span class="md-cited">${label}</span><span class="md-cite" dir="ltr">${number}</span>`
   })
 }
 
@@ -233,7 +231,9 @@ function inline(text, rich = {}) {
       const path = filePath(address) ?? (isPathAddress(address) ? address : null)
       if (!path) return match
       if (rich.files && !path.startsWith('#')) {
-        return keep(`<button type="button" class="md-ref" data-file="${path}" title="${path}">${label}</button>`)
+        // Not a <button>: that is one block, and these words wrap with the
+        // sentence they are in.
+        return keep(`<span role="button" tabindex="0" class="md-ref" data-file="${path}" title="${path}">${label}</span>`)
       }
       return keep(`<span class="md-ref" title="${path}">${label}</span>`)
     },
