@@ -100,12 +100,12 @@ export default function SlashMenu({ id, rows, active, query, onPick, onPoint, on
 /// The same rows as a phone's sheet, for the / button. Nothing is written in
 /// the message until a command is picked.
 export function SlashSheet({ rows, onPick, onEffort, onClose }) {
-  const ref = useRef(null)
+  const panelRef = useRef(null)
   useBack(true, onClose)
-  usePhoneSheet(ref, onClose, true)
-  useDialog(ref, onClose)
+  usePhoneSheet(panelRef, onClose, true)
+  useDialog(panelRef, onClose)
   return createPortal((
-    <div className="sm-sheet" ref={ref} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1}>
+    <div className="sm-sheet" ref={panelRef} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1}>
       {rows.map((row, index) => row.note ? <p key={row.key} className="sm-note">{row.detail}</p> : (
         <Fragment key={row.key}>
           {row.group !== rows[index - 1]?.group && <div className="sm-group" role="presentation">{row.group}</div>}
