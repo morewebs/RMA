@@ -143,6 +143,8 @@ pub const SCENARIOS: &[&str] = &[
     "signed-out",
     "in-use",
     "no-hook",
+    "deaf-hook",
+    "unknown-ask",
 ];
 
 /// One whole Messages request over plain HTTP, and the text of its answer.
