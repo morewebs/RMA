@@ -30,6 +30,7 @@ import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
 import { staleWatch, startPolling } from './poll.js'
+import { outdates } from './presence.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
@@ -141,6 +142,8 @@ export function WebConsoleProvider({
   const readAhead = useRef(null)
   const projectsHere = useRef(false)
   projectsHere.current = projectsAnswered
+  const devicesRef = useRef(devices)
+  devicesRef.current = devices
   const chatsRef = useRef(chats)
   chatsRef.current = chats
   const archivedRef = useRef(archived)
@@ -478,8 +481,16 @@ export function WebConsoleProvider({
   }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope, readSummaries, gate, settleList])
 
   useEffect(() => {
-    return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
-  }, [refreshDevices])
+    const poll = startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 })
+    // A computer that comes back shows at once instead of at the next poll.
+    const quiet = peer?.onPresence?.((event) => {
+      if (outdates(devicesRef.current, event)) poll.nudge()
+    })
+    return () => {
+      quiet?.()
+      poll.stop()
+    }
+  }, [refreshDevices, peer])
 
   useEffect(() => {
     if (!devicesAnswered) return
