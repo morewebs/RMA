@@ -96,11 +96,14 @@ async fn chat(daemon: &TestDaemon, ws: &tempfile::TempDir) -> String {
 }
 
 async fn chat_in(daemon: &TestDaemon, ws: &tempfile::TempDir, app: &str) -> String {
+    // One request id for each chat: a repeated one answers with the first.
+    let folder = ws.path().file_name().unwrap().to_string_lossy();
+    let request = format!("{app}-chat-{folder}");
     let created = call(
         daemon,
         "POST",
         "/sessions",
-        Some(json!({"request_id": format!("{app}-chat"), "harness": app, "workspace": ws.path()})),
+        Some(json!({"request_id": request, "harness": app, "workspace": ws.path()})),
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.raw);
