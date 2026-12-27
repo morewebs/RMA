@@ -59,7 +59,8 @@ export default function SidebarFooter({
         />
         <div className="sb-foot-tools">
           {!paired && <AppUsage chat={chat} onMetrics={() => onSelect('metrics')} />}
-          {!web && (
+          {/* On a phone this would only be about the phone in hand. */}
+          {!web && !onNewChat && (
             <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
           )}
           <Shortcut

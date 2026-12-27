@@ -13,8 +13,8 @@ const ICONS = {
   ...FEATURE_ICONS,
 }
 
-// Two tools share a row on a phone, so a long name has a short one.
-const PHONE_NAMES = { issues: 'Issues & PRs', skills: 'Plugins' }
+// Three tools share a row on a phone, each with its name on one line.
+const PHONE_NAMES = { issues: 'Issues', skills: 'Plugins' }
 
 /** A destination's icon, for the menu behind More. */
 export function ToolIcon({ id }) {
@@ -42,12 +42,13 @@ export default function SidebarTools({
         const selected = toggle ? browserOpen : current === id
         return (
           <button key={id} type="button" className={`side-tile sb-tool-tile${selected ? ' on' : ''}`}
+            aria-label={phone && PHONE_NAMES[id] ? SHORTCUTS[id] : undefined}
             aria-current={!toggle && selected ? 'page' : undefined}
             aria-pressed={toggle ? !!browserOpen : undefined}
             title={toggle ? `${browserOpen ? 'Close' : 'Open'} ${browser}` : undefined}
             onClick={toggle ? onBrowser : () => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
-            {phone ? <span className="sb-tool-name">{PHONE_NAMES[id] ?? SHORTCUTS[id]}</span> : SHORTCUTS[id]}
+            {(phone && PHONE_NAMES[id]) || SHORTCUTS[id]}
             {id === 'skills' && <UpdateBadge />}
             {id === 'bots' && <BotsBadge />}
           </button>

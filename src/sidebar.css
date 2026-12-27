@@ -1852,23 +1852,40 @@ button.chat-more {
 
 .app-frame.is-mobile .sb-search-launch svg { width: 18px; height: 18px; }
 
-/* The tools stand two by two: every one stays in sight, and the chats start
-   above the middle of the screen. */
-.app-frame.is-mobile .sb-tools {
+/* Each tool is a tile, three to a row: its icon, and its name on one line. */
+.app-frame.is-mobile .sb-list .sb-tools {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.app-frame.is-mobile .sb-tools > .machines-reveal.closed { display: none; }
+.app-frame.is-mobile .sb-list .sb-tools > .machines-reveal.closed { display: none; }
+.app-frame.is-mobile .sb-list .sb-tools > .machines-reveal { display: flex; }
+.app-frame.is-mobile .sb-list .sb-tools .machines-clip { display: flex; flex: 1; min-width: 0; overflow: visible; }
 
-.app-frame.is-mobile .sb-tools .sb-tool-tile { gap: 8px; padding-inline: 8px 4px; font-size: 14.5px; }
-.app-frame.is-mobile .sb-tool-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile {
+  position: relative;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 64px;
+  padding: 11px 2px 9px;
+  overflow: visible;
+  border-radius: 16px;
+  background: var(--surface-field);
+  font-size: 12.5px;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile.on { background: var(--surface-selected); }
+.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile::before { display: none; }
+.app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile > :not(svg) { position: absolute; top: 6px; right: 6px; margin: 0; }
 .app-frame.is-mobile .sb-start { margin-bottom: 8px; }
-@media (max-width: 350px) {
-  .app-frame.is-mobile .sb-tools .sb-tool-tile { gap: 6px; padding-inline: 6px 0; font-size: 13px; }
-  .app-frame.is-mobile .sb-tools .sb-tool-tile svg { width: 20px; height: 20px; }
-}
 
 .app-frame.is-mobile .sb-foot-new {
   display: grid;
