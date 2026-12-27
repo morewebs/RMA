@@ -3427,6 +3427,7 @@ dependencies = [
  "openremote-grok",
  "openremote-harness",
  "openremote-machine",
+ "openremote-muse",
  "openremote-opencode",
  "openremote-pi",
  "openremote-recap",
@@ -3510,6 +3511,17 @@ dependencies = [
  "tokio",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "openremote-muse"
+version = "0.4.0"
+dependencies = [
+ "openremote-core",
+ "openremote-harness",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
