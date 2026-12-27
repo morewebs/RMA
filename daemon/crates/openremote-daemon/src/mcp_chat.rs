@@ -435,7 +435,15 @@ impl Server {
         let mut seen = self.seen();
         seen.open = seen.open.with(now);
         let open = seen.open;
-        if seen.listed.is_some_and(|was| was != open) {
+        // How long the list says things is no news: a chat that has them in
+        // full keeps them until it lists again for a new tool.
+        let news = |was: Gates| {
+            was != Gates {
+                short: was.short,
+                ..open
+            }
+        };
+        if seen.listed.is_some_and(news) {
             seen.listed = Some(open);
             return Some(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
         }

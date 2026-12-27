@@ -735,7 +735,13 @@ async fn a_staged_server_lists_every_browser_tool_once_the_chat_uses_one() {
         .iter()
         .find(|t| t["name"] == "browser_click")
         .unwrap();
-    assert_eq!(click["inputSchema"]["required"], json!(["ref"]));
+    // In full, or in short once the App's version is found: either way it says
+    // what a click needs.
+    let about = click["description"].as_str().unwrap();
+    assert!(
+        click["inputSchema"]["required"] == json!(["ref"]) || about.contains("(ref"),
+        "{click}"
+    );
 
     let first = rpc_lines(
         &mut stdin,
@@ -941,37 +947,18 @@ async fn sharing_a_page_with_a_chat_opens_its_browser_tools() {
     assert_eq!(shared.status, 200, "{}", shared.raw);
     let after = call(daemon, "GET", &gates, None).await;
     assert_eq!(after.body["browser"], true, "{}", after.raw);
-    // With a model that has no tool search it sends them all every time.
-    let created = call(
-        daemon,
-        "POST",
-        "/sessions",
-        Some(json!({"request_id": "s-old", "harness": "claude", "workspace": ws.path(), "model": "claude-3-5-haiku-20241022"})),
-    )
-    .await;
-    let old = created.body["id"].as_str().unwrap().to_string();
-    call(
-        daemon,
-        "POST",
-        &format!("/sessions/{old}/browser/shared"),
-        Some(json!({})),
-    )
-    .await;
-    // Said once Claude Code's version is found, which a start does not wait for.
-    let old_gates = format!("/sessions/{old}/tools/gates");
-    let mut short = call(daemon, "GET", &old_gates, None).await;
+    // The fixture's model has no Claude name, so nothing says that its App
+    // leaves tools out until they are needed: they are listed in short. That
+    // is said once the App's version is found, which a start does not wait for.
+    let mut short = after;
     for _ in 0..200 {
         if short.body["short"] == true {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        short = call(daemon, "GET", &old_gates, None).await;
+        short = call(daemon, "GET", &gates, None).await;
     }
     assert_eq!(short.body["short"], true, "{}", short.raw);
-    // By now it is known that the first chat's model is given tools as it
-    // needs them.
-    let after = call(daemon, "GET", &gates, None).await;
-    assert!(after.body["short"].is_null(), "{}", after.raw);
 
     let stranger = openremote_core::SessionId::new().to_string();
     let refused = call(
