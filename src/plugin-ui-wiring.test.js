@@ -234,7 +234,7 @@ test('what a chat fetches or runs unasked is decided by its daemon, by the chat'
   // A page reaches the web by being drawn: where the daemon does not say it
   // may be, there is no frame until a click.
   assert.match(media, /const onClick = answer\?\.page_on_click !== false/)
-  assert.match(media, /const tile = [^\n]*!\(page && \(onClick \?\? quietChats\.has\(chat\.id\)\)\)\n/)
+  assert.match(media, /const tile = [^\n]*!\(page && \(onClick \?\? quietChats\.has\(chat\.id\)\)\)\r?\n/)
   assert.match(media, /\{tile && \(/)
   assert.equal((media.match(/ still \/>/g) ?? []).length, 1, 'one place draws an artifact unasked')
   const panel = read('ArtifactPanel.jsx')

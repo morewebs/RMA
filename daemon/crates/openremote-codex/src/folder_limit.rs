@@ -474,7 +474,9 @@ mod tests {
         let all = std::fs::read_dir(dir.join("vendor")).is_ok();
         let itself = nested_git(&dir.join("vendor"), 100, 2);
         assert_eq!(itself.is_err(), !all);
-        closed.map(|(name, _)| set(name, 0o755));
+        for (name, _) in closed {
+            set(name, 0o755);
+        }
         let expected = if all {
             ["a/names only/.git", "vendor/.git"]
         } else {

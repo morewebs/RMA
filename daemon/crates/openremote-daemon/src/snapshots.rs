@@ -2743,10 +2743,12 @@ mod tests {
 
     #[cfg(windows)]
     fn junction(link: &Path, to: &Path) {
+        // cmd takes a forward slash in a path for the start of a switch.
+        let plain = |path: &Path| path.components().collect::<PathBuf>();
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(to)
+            .arg(plain(link))
+            .arg(plain(to))
             .output()
             .unwrap();
         assert!(made.status.success());
