@@ -75,7 +75,8 @@ fn quoted(path: &Path) -> String {
 /// The git data of the repositories inside `folder`, as paths from it: a
 /// repository's settings and hooks name programs. Only near the top, so that a
 /// large folder does not hold up the start. One it can't look through that far
-/// is refused: a repository left out would be open to the bot.
+/// is refused: a repository left out would be open to the bot. A folder that
+/// can't be opened is named itself, so that a command can't open it either.
 fn nested_git(
     folder: &Path,
     most_folders: usize,
@@ -92,23 +93,47 @@ fn nested_git(
                 "it is too large to look through for other Git repositories",
             ));
         }
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
+        // Some folders give their names, but nothing behind them.
+        let entries = std::fs::metadata(dir.join("."))
+            .and_then(|_| std::fs::read_dir(&dir))
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>());
+        let entries = match entries {
+            Ok(entries) => entries,
+            // The chat's folder is gone: Codex says so when it starts there.
+            Err(err) if depth == 0 && err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) if depth == 0 => return Err(unfit("RMA can't open it")),
+            Err(_) => {
+                found.push(from.trim_end_matches('/').to_string());
                 continue;
+            }
+        };
+        for entry in entries {
+            // Not knowing what it is counts as a folder.
+            let folder = entry.file_type().map_or(true, |kind| kind.is_dir());
+            let name = match entry.file_name().into_string() {
+                Ok(name) => name,
+                // Codex could not be told its name.
+                Err(name) if folder && depth < DEEPEST => {
+                    return Err(unfit(&format!(
+                        "the name of its folder {from}{} is not valid text",
+                        name.to_string_lossy()
+                    )));
+                }
+                Err(_) => continue,
             };
             let path = format!("{from}{name}");
             if name == ".git" {
                 if depth > 0 {
                     found.push(path);
                 }
-            } else if depth < DEEPEST && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            } else if depth < DEEPEST && folder {
                 ahead.push_back((entry.path(), format!("{path}/"), depth + 1));
             }
         }
     }
     if found.len() > most_found {
         return Err(unfit(&format!(
-            "it holds more than {most_found} other Git repositories"
+            "it holds more than {most_found} other Git repositories, or folders RMA can't open"
         )));
     }
     found.sort();
@@ -425,6 +450,56 @@ mod tests {
             assert!(refused.contains(why), "{refused}");
             assert!(refused.contains("Choose another folder"), "{refused}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Otherwise a command could open one and change a repository in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_only_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rma-closed-{}", uuid::Uuid::new_v4()));
+        let set = |name: &str, mode: u32| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir.join(name), mode).unwrap();
+        };
+        let closed = [("vendor", 0o000), ("a/names only", 0o444)];
+        for (name, mode) in closed {
+            std::fs::create_dir_all(dir.join(name).join(".git")).unwrap();
+            set(name, mode);
+        }
+        let found = nested_git(&dir, 100, 2);
+        let over = nested_git(&dir, 100, 1);
+        // An administrator opens every folder, and sees the repository.
+        let all = std::fs::read_dir(dir.join("vendor")).is_ok();
+        let itself = nested_git(&dir.join("vendor"), 100, 2);
+        assert_eq!(itself.is_err(), !all);
+        closed.map(|(name, _)| set(name, 0o755));
+        let expected = if all {
+            ["a/names only/.git", "vendor/.git"]
+        } else {
+            ["a/names only", "vendor"]
+        };
+        assert_eq!(found.unwrap(), expected);
+        assert!(over.unwrap_err().to_string().contains("can't open"));
+        assert!(nested_git(&dir.join("gone"), 100, 2).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only Linux has such names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_whose_name_is_not_text_ends_the_start() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("rma-named-{}", uuid::Uuid::new_v4()));
+        let odd = |name: &[u8]| dir.join("a").join(std::ffi::OsStr::from_bytes(name));
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(odd(b"file\xff"), "x").unwrap();
+        assert!(nested_git(&dir, 100, 1).unwrap().is_empty());
+        std::fs::create_dir(odd(b"folder\xff")).unwrap();
+        let refused = nested_git(&dir, 100, 1).unwrap_err().to_string();
+        assert!(refused.contains("a/folder"), "{refused}");
+        assert!(refused.contains("Choose another folder"), "{refused}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
