@@ -266,6 +266,15 @@ export async function listTurnSnapshots(api, sessionId, { signal = null } = {}) 
   }
 }
 
+/** What a revert says of the new files it left: the ignore rules it put back
+ *  cover them. */
+export function leftWords(paths) {
+  if (!paths?.length) return ''
+  return paths.length === 1
+    ? ` ${paths[0]} stayed: it is ignored again.`
+    : ` ${paths.length} files stayed, ${paths[0]} among them: they are ignored again.`
+}
+
 /**
  * `POST /sessions/{id}/turns/{turn_id}/revert`
  *

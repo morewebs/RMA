@@ -11,7 +11,7 @@
 //! and are peer-accessible only through the explicit `PEER_ROUTES` allowlist
 //! (`Tier::Chat`, documented in `docs/cloud-trust-model.md`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -65,13 +65,17 @@ pub enum SnapshotError {
     #[error("refusing unsafe repository path: {0}")]
     UnsafePath(String),
     #[error(
-        "turning this back would delete or replace {0} for good, since no snapshot holds it - move it somewhere else, then try again"
+        "turning this back would delete or replace {0} for good, since no snapshot holds a copy - move what you want to keep somewhere else, then try again"
     )]
     WouldLose(String),
     #[error(
-        "{0} is a link to another folder, and turning this back would delete files there - remove the link, then try again"
+        "turning this back would delete or overwrite {0} in another folder, through a link that may be older than this turn - move what is new or changed there somewhere else, leave the link as it is, then try again"
     )]
     ThroughLink(String),
+    #[error(
+        "turning this back would empty or change a folder that {0} links to - put that folder back in the link's place, then try again"
+    )]
+    LinkedAway(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("git command failed: {0}")]
@@ -101,6 +105,9 @@ pub struct RestoreReport {
     pub pre_turn_tree_sha: String,
     pub restored_paths: Vec<String>,
     pub removed_paths: Vec<String>,
+    /// New since the snapshot, and not deleted: the ignore rules now back in
+    /// place cover them.
+    pub left_paths: Vec<String>,
     pub already_clean: bool,
 }
 
@@ -576,23 +583,48 @@ async fn run_git_with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<(), SnapshotError> {
-    let mut child = git_command(repo_root, Some(index_path), args)
-        .stdin(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input).await?;
-        stdin.shutdown().await?;
-    }
-    let output = child.wait_with_output().await?;
+    let output = feed_git(repo_root, index_path, args, input).await?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(SnapshotError::Git(if stderr.is_empty() {
-            format!("git {} exited with {}", args.join(" "), output.status)
-        } else {
-            stderr
-        }));
+        return Err(failed(args, &output));
     }
     Ok(())
+}
+
+/// What git answered to `input`. It is read while the rest is still written,
+/// or a long answer would stop both.
+async fn feed_git(
+    dir: &Path,
+    index_path: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<std::process::Output, SnapshotError> {
+    let mut child = git_command(dir, Some(index_path), args)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    let write = async {
+        if let Some(mut stdin) = stdin {
+            stdin.write_all(input).await?;
+            stdin.shutdown().await?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    let (wrote, output) = tokio::join!(write, child.wait_with_output());
+    let output = output?;
+    // A git that gave up says why better than the pipe it closed.
+    if output.status.success() {
+        wrote?;
+    }
+    Ok(output)
+}
+
+fn failed(args: &[&str], output: &std::process::Output) -> SnapshotError {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    SnapshotError::Git(if stderr.is_empty() {
+        format!("git {} exited with {}", args.join(" "), output.status)
+    } else {
+        stderr
+    })
 }
 
 async fn write_tree(repo_root: &Path, index_path: &Path) -> Result<String, SnapshotError> {
@@ -785,24 +817,378 @@ async fn diff_tree_actions(
     Ok(items)
 }
 
+/// A file of a tree: its mode and what it holds.
+type Entry = (String, String);
+
+/// Every file of the tree `sha`, by its path.
+async fn files_of(repo_root: &Path, sha: &str) -> Result<BTreeMap<String, Entry>, SnapshotError> {
+    let out = run_git(
+        repo_root,
+        None,
+        &["ls-tree", "-r", "-z", validate_sha(sha)?],
+    )
+    .await?;
+    let mut files = BTreeMap::new();
+    for line in nul_separated(&out.stdout) {
+        let line = String::from_utf8_lossy(line);
+        // `<mode> <type> <sha>`, a tab, then the path.
+        let Some((of, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut of = of.split(' ');
+        if let (Some(mode), Some(_), Some(sha)) = (of.next(), of.next(), of.next()) {
+            files.insert(path.to_string(), (mode.to_string(), sha.to_string()));
+        }
+    }
+    Ok(files)
+}
+
+/// Those of `paths` that the ignore rules of the tree with these `files`
+/// cover, along with this computer's own. A turn that edits or deletes a
+/// `.gitignore` makes files new that were there all along, unrecorded.
+async fn covered_by_rules(
+    repo_root: &Path,
+    tree_sha: &str,
+    files: &BTreeMap<String, Entry>,
+    paths: &[&str],
+) -> Result<HashSet<String>, SnapshotError> {
+    if paths.is_empty() {
+        return Ok(HashSet::new());
+    }
+    // The rules alone in a folder of their own: git reads them from disk.
+    let temp = TempIndex::new()?;
+    let rules = temp.dir.join("rules");
+    openremote_core::fsx::create_private_dir(&rules)?;
+    let mut wanted = Vec::new();
+    for (path, (mode, _)) in files {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if mode.starts_with("100") && folded(name) == ".gitignore" {
+            wanted.extend_from_slice(path.as_bytes());
+            wanted.push(0);
+        }
+    }
+    run_git(repo_root, Some(temp.path()), &["read-tree", tree_sha]).await?;
+    let found = run_git(repo_root, None, &["rev-parse", "--absolute-git-dir"]).await?;
+    let found = String::from_utf8_lossy(&found.stdout);
+    let git_dir = format!("--git-dir={}", found.trim_end_matches(['\r', '\n']));
+    let work_tree = format!("--work-tree={}", rules.display());
+    let there = [git_dir.as_str(), work_tree.as_str()];
+    let write = [&there[..], &["checkout-index", "-f", "--stdin", "-z"]].concat();
+    run_git_with_input(&rules, temp.path(), &write, &wanted).await?;
+
+    let mut asked = Vec::new();
+    for path in paths {
+        // Or a name that starts with a colon would be read as a pattern.
+        asked.extend_from_slice(b"./");
+        asked.extend_from_slice(path.as_bytes());
+        asked.push(0);
+    }
+    let check = [&there[..], &["check-ignore", "--no-index", "--stdin", "-z"]].concat();
+    let out = feed_git(&rules, temp.path(), &check, &asked).await?;
+    // 1: none of them is ignored.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return Err(failed(&check, &out));
+    }
+    let covered = nul_separated(&out.stdout).map(String::from_utf8_lossy);
+    Ok(covered
+        .map(|path| path.strip_prefix("./").unwrap_or(&path).to_string())
+        .collect())
+}
+
+/// Whether `abs` is a junction, which git on Windows takes for a folder. A
+/// symbolic link is one entry to git, everywhere.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn is_junction(abs: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+    /// FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT: open a
+    /// folder, and the link itself.
+    const THE_LINK: u32 = 0x0200_0000 | 0x0020_0000;
+    const MOUNT_POINT: u32 = 0xA000_0003;
+    if !abs.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
+        return false;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let Ok(link) = options.access_mode(0).custom_flags(THE_LINK).open(abs) else {
+        return false;
+    };
+    let mut info = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    // SAFETY: the handle is the open link's own, and `info` is a buffer of
+    // exactly the size passed for the class asked for.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            link.as_raw_handle() as _,
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    ok != 0 && info.ReparseTag == MOUNT_POINT
+}
+
+#[cfg(not(windows))]
+fn is_junction(_: &Path) -> bool {
+    false
+}
+
+/// When the snapshot `sha` was kept: the last time, if more than once.
+async fn kept_at(repo_root: &Path, sha: &str) -> Option<SystemTime> {
+    let list = [
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        REF_PREFIX,
+    ];
+    let out = run_git(repo_root, None, &list).await.ok()?;
+    let common_dir = resolve_git_common_dir(repo_root).await.ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().split_once(' '))
+        .filter(|(object, _)| *object == sha)
+        .filter_map(|(_, name)| ref_timestamp(&common_dir, name))
+        .max()
+}
+
+/// Where `path` of the repository really is, as far as it exists.
+fn real_place(repo_root: &Path, path: &str) -> PathBuf {
+    let abs = repo_root.join(path);
+    // The last part is what the path names, link or not.
+    for up in abs.ancestors().skip(1) {
+        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(up), abs.strip_prefix(up)) {
+            return real.join(rest);
+        }
+    }
+    abs
+}
+
+/// Whether `path` is one of `links`, or behind one.
+fn behind<'a>(links: &'a [String], path: &str) -> Option<&'a String> {
+    links.iter().find(|link| {
+        path.strip_prefix(link.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// What a restore does, settled before anything changes.
+struct Plan {
+    changes: Vec<Change>,
+    /// Junctions made since the snapshot. The link alone goes, first.
+    links: Vec<String>,
+    left: BTreeSet<String>,
+    /// Folders an older junction leads to, which must not go with their
+    /// last file.
+    targets: HashSet<PathBuf>,
+}
+
+async fn plan(
+    repo_root: &Path,
+    current_sha: &str,
+    target_sha: &str,
+) -> Result<Plan, SnapshotError> {
+    let mut changes = diff_tree_actions(repo_root, current_sha, target_sha).await?;
+    let files = files_of(repo_root, target_sha).await?;
+    let new: Vec<&str> = changes
+        .iter()
+        .filter(|change| change.action == DiffAction::Delete)
+        .map(|change| change.path.as_str())
+        .collect();
+    let left = covered_by_rules(repo_root, target_sha, &files, &new).await?;
+    changes.retain(|change| change.action != DiffAction::Delete || !left.contains(&change.path));
+    let mut plan = Plan {
+        changes,
+        links: Vec::new(),
+        left: left.into_iter().collect(),
+        targets: HashSet::new(),
+    };
+    if cfg!(windows) {
+        settle_junctions(repo_root, current_sha, target_sha, &files, &mut plan).await?;
+    }
+    Ok(plan)
+}
+
+/// Git lists the files behind a junction as the project's own, so a restore
+/// could delete them where they really are.
+///
+/// One made since the snapshot goes, as a link, and what the snapshot has in
+/// its place is written back. An older one stays. Behind it only a file the
+/// restore deletes in the project anyway may go, and nothing may change that
+/// the snapshot has at the other end.
+async fn settle_junctions(
+    repo_root: &Path,
+    current_sha: &str,
+    target_sha: &str,
+    files: &BTreeMap<String, Entry>,
+    plan: &mut Plan,
+) -> Result<(), SnapshotError> {
+    let current = files_of(repo_root, current_sha).await?;
+    // A folder comes before what is in it.
+    let mut places = BTreeSet::new();
+    let changed = plan.changes.iter().map(|change| change.path.as_str());
+    for path in current.keys().map(String::as_str).chain(changed) {
+        let ends = path.match_indices('/').map(|(at, _)| at);
+        places.extend(ends.map(move |at| &path[..at]));
+    }
+    places.extend(plan.changes.iter().map(|change| change.path.as_str()));
+    let real_root = std::fs::canonicalize(repo_root)?;
+    let since = kept_at(repo_root, target_sha).await;
+    let (mut made, mut older) = (Vec::<String>::new(), Vec::<String>::new());
+    for place in places {
+        let abs = repo_root.join(place);
+        if behind(&made, place).is_some() || !is_junction(&abs) {
+            continue;
+        }
+        let times = abs.symlink_metadata().map(|meta| {
+            let times = [meta.created().ok(), meta.modified().ok()];
+            times.into_iter().flatten().max()
+        });
+        // In a folder outside the project, a link is not the project's.
+        let ours = real_place(repo_root, place).starts_with(&real_root);
+        match (since, times.ok().flatten()) {
+            (Some(since), Some(time)) if ours && time > since => made.push(place.to_string()),
+            _ => older.push(place.to_string()),
+        }
+    }
+
+    let (made, unneeded): (Vec<String>, Vec<String>) = made.into_iter().partition(|link| {
+        let one = std::slice::from_ref(link);
+        files.keys().any(|path| behind(one, path).is_some())
+            || plan
+                .changes
+                .iter()
+                .any(|change| behind(one, &change.path).is_some())
+    });
+    older.extend(unneeded);
+    plan.changes
+        .retain(|change| behind(&made, &change.path).is_none());
+    plan.left.retain(|path| behind(&made, path).is_none());
+    for (path, (mode, sha)) in files {
+        if behind(&made, path).is_some() {
+            plan.changes.push(Change {
+                action: DiffAction::Add,
+                path: path.clone(),
+                rel: validate_relative_repo_path(path)?,
+                mode: mode.clone(),
+                sha: sha.clone(),
+            });
+        }
+    }
+    plan.links = made;
+    if older.is_empty() {
+        return Ok(());
+    }
+
+    let in_project = |path: &str| {
+        let real = real_place(repo_root, path);
+        real.strip_prefix(&real_root).ok().map(slashed)
+    };
+    let removed = deleted(&plan.changes);
+    let recorded: BTreeMap<String, &Entry> = files
+        .iter()
+        .map(|(path, entry)| (folded(path), entry))
+        .collect();
+    let mut emptied = BTreeSet::new();
+    for (path, entry) in files {
+        let Some(link) = behind(&older, path) else {
+            continue;
+        };
+        let Some(real) = in_project(path).map(|real| folded(&real)) else {
+            continue;
+        };
+        let other = recorded.get(&real).is_some_and(|there| *there != entry);
+        if other || removed.contains(&real) {
+            emptied.insert(link.clone());
+        }
+    }
+    if !emptied.is_empty() {
+        let links: Vec<String> = emptied.into_iter().collect();
+        return Err(SnapshotError::LinkedAway(links.join(" and ")));
+    }
+
+    let covered: HashSet<String> = plan.left.iter().map(|path| folded(path)).collect();
+    let mut through = BTreeSet::new();
+    let mut also_left = BTreeSet::new();
+    for change in &plan.changes {
+        if change.action == DiffAction::Add || behind(&older, &change.path).is_none() {
+            continue;
+        }
+        let real = in_project(&change.path).map(|real| folded(&real));
+        let deletes = change.action == DiffAction::Delete;
+        match real {
+            Some(real) if !deletes || removed.contains(&real) => {}
+            Some(real) if covered.contains(&real) => {
+                also_left.insert(change.path.clone());
+            }
+            _ => {
+                through.insert(change.path.clone());
+            }
+        }
+    }
+    if !through.is_empty() {
+        return Err(SnapshotError::ThroughLink(gathered(&through)));
+    }
+    plan.changes
+        .retain(|change| !also_left.contains(&change.path));
+    plan.left.extend(also_left);
+    // Its own rule covers the link, not the file that goes at the other end.
+    plan.left.retain(|path| {
+        behind(&older, path).is_none()
+            || !in_project(path).is_some_and(|real| removed.contains(&folded(&real)))
+    });
+    let targets = older.iter().map(|link| repo_root.join(link));
+    plan.targets = targets.flat_map(std::fs::canonicalize).collect();
+    Ok(())
+}
+
+/// The paths `changes` delete, as [`folded`] has them.
+fn deleted(changes: &[Change]) -> HashSet<String> {
+    let deletes = changes
+        .iter()
+        .filter(|change| change.action == DiffAction::Delete);
+    deletes.map(|change| folded(&change.path)).collect()
+}
+
+/// `paths` in few words: the one there is, or how many and in which folder.
+fn gathered(paths: &BTreeSet<String>) -> String {
+    let (Some(first), Some(last)) = (paths.first(), paths.last()) else {
+        return String::new();
+    };
+    if paths.len() == 1 {
+        return first.clone();
+    }
+    // Sorted, so what the first and the last share, all of them do.
+    let parts = first.split('/').zip(last.split('/'));
+    let shared: Vec<&str> = parts.take_while(|(a, b)| a == b).map(|(a, _)| a).collect();
+    if shared.is_empty() {
+        format!("{} files, {first} among them,", paths.len())
+    } else {
+        format!("{} files in {}", paths.len(), shared.join("/"))
+    }
+}
+
 /// Ends a restore that would delete or overwrite what no snapshot holds: git
 /// clears whatever is in the way of a path it writes back, with all that is in
 /// it. Only what the restore removes itself, and has recorded, may go.
-async fn refuse_to_lose(repo_root: &Path, changes: &[Change]) -> Result<(), SnapshotError> {
-    let lose = |path: &str| Err(SnapshotError::WouldLose(path.to_string()));
-    let removed: HashSet<String> = changes
-        .iter()
-        .filter(|change| change.action == DiffAction::Delete)
-        .map(|change| folded(&change.path))
-        .collect();
+async fn refuse_to_lose(repo_root: &Path, plan: &Plan) -> Result<(), SnapshotError> {
+    let mut removed = deleted(&plan.changes);
+    removed.extend(plan.links.iter().map(|link| folded(link)));
+    let mut lost = BTreeSet::new();
+    let mut through = BTreeSet::new();
     // Files git left out of the snapshot, where one is to be written.
     let mut unrecorded = Vec::new();
     // Folders on the way that are ones, or are not there.
     let mut clear = HashSet::new();
-    for change in changes {
+    'changes: for change in &plan.changes {
         let deletes = change.action == DiffAction::Delete;
         if deletes || change.action == DiffAction::Add {
-            for up in change.rel.ancestors().skip(1) {
+            let ups: Vec<&Path> = change.rel.ancestors().skip(1).collect();
+            // From the top: what is behind a link says nothing of the project.
+            for up in ups.into_iter().rev() {
                 if up.as_os_str().is_empty() || clear.contains(up) {
                     continue;
                 }
@@ -813,14 +1199,21 @@ async fn refuse_to_lose(repo_root: &Path, changes: &[Change]) -> Result<(), Snap
                     continue;
                 };
                 let up = slashed(up);
-                // Git on Windows takes a junction for a folder. What is in it
-                // is somewhere else, and was not made by this turn.
-                let junction = cfg!(windows) && kind.is_symlink() && abs.is_dir();
-                if deletes && kind.is_symlink() {
-                    return Err(SnapshotError::ThroughLink(up));
+                // It goes first, and then nothing is in the way below it.
+                if removed.contains(&folded(&up)) {
+                    continue 'changes;
                 }
-                if !deletes && !junction && !removed.contains(&folded(&up)) {
-                    return lose(&up);
+                // An older one, which the plan has looked behind.
+                if is_junction(&abs) {
+                    continue;
+                }
+                if !deletes {
+                    lost.insert(up);
+                    continue 'changes;
+                }
+                if kind.is_symlink() {
+                    through.insert(change.path.clone());
+                    continue 'changes;
                 }
             }
         }
@@ -834,21 +1227,24 @@ async fn refuse_to_lose(repo_root: &Path, changes: &[Change]) -> Result<(), Snap
         if meta.is_dir() {
             // Git leaves the folder of a repository inside as it is.
             if change.mode != GITLINK {
-                if let Some(path) = unaccounted(&abs, &change.path, &removed) {
-                    return lose(&path);
-                }
+                unaccounted(&abs, &change.path, &removed, &mut lost);
             }
         } else if change.action == DiffAction::Add && !removed.contains(&folded(&change.path)) {
             if change.mode == GITLINK {
-                return lose(&change.path);
+                lost.insert(change.path.clone());
+            } else {
+                unrecorded.push(change);
             }
-            unrecorded.push(change);
         }
     }
-    match first_different(repo_root, &unrecorded).await? {
-        Some(path) => lose(&path),
-        None => Ok(()),
+    lost.extend(different(repo_root, &unrecorded).await?);
+    if !lost.is_empty() {
+        return Err(SnapshotError::WouldLose(gathered(&lost)));
     }
+    if !through.is_empty() {
+        return Err(SnapshotError::ThroughLink(gathered(&through)));
+    }
+    Ok(())
 }
 
 /// `path` for comparing with another, where the disk ignores case.
@@ -866,21 +1262,24 @@ fn slashed(rel: &Path) -> String {
     parts.collect::<Vec<_>>().join("/")
 }
 
-/// Something in the folder `abs`, which is `path` in the repository, that is
-/// not among the files `removed` from it: a file, a link, or a repository.
-fn unaccounted(abs: &Path, path: &str, removed: &HashSet<String>) -> Option<String> {
+/// Adds to `lost` what the folder `abs`, which is `path` in the repository,
+/// holds besides the files `removed` from it: a file, a link, or a repository.
+fn unaccounted(abs: &Path, path: &str, removed: &HashSet<String>, lost: &mut BTreeSet<String>) {
     let mut ahead = vec![(abs.to_path_buf(), path.to_string())];
     while let Some((dir, path)) = ahead.pop() {
         if dir.join(".git").symlink_metadata().is_ok() {
-            return Some(format!("{path}/.git"));
+            lost.insert(format!("{path}/.git"));
+            continue;
         }
         // One that can't be read may hold anything.
         let Ok(entries) = std::fs::read_dir(&dir) else {
-            return Some(path);
+            lost.insert(path);
+            continue;
         };
         for entry in entries {
             let Ok(entry) = entry else {
-                return Some(path);
+                lost.insert(path.clone());
+                continue;
             };
             let name = entry.file_name();
             let inside = format!("{path}/{}", name.to_string_lossy());
@@ -888,21 +1287,17 @@ fn unaccounted(abs: &Path, path: &str, removed: &HashSet<String>) -> Option<Stri
             if is_dir {
                 ahead.push((entry.path(), inside));
             } else if name.to_str().is_none() || !removed.contains(&folded(&inside)) {
-                return Some(inside);
+                lost.insert(inside);
             }
         }
     }
-    None
 }
 
-/// The first of `changes` whose file on disk is not already the one to be
-/// written, as git compares them.
-async fn first_different(
-    repo_root: &Path,
-    changes: &[&Change],
-) -> Result<Option<String>, SnapshotError> {
+/// Those of `changes` whose file on disk is not already the one to be written,
+/// as git compares them.
+async fn different(repo_root: &Path, changes: &[&Change]) -> Result<Vec<String>, SnapshotError> {
     if changes.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let temp = TempIndex::new()?;
     let mut entries = Vec::new();
@@ -919,8 +1314,8 @@ async fn first_different(
         .await?;
     let differ = ["diff-files", "--name-only", "-z"];
     let out = run_git(repo_root, Some(temp.path()), &differ).await?;
-    let first = nul_separated(&out.stdout).next();
-    Ok(first.map(|path| String::from_utf8_lossy(path).into_owned()))
+    let paths = nul_separated(&out.stdout).map(String::from_utf8_lossy);
+    Ok(paths.map(std::borrow::Cow::into_owned).collect())
 }
 
 fn remove_working_entry(abs: &Path) -> Result<bool, SnapshotError> {
@@ -947,15 +1342,22 @@ fn remove_working_entry(abs: &Path) -> Result<bool, SnapshotError> {
 }
 
 /// Remove empty directories left behind by removed files, stopping strictly
-/// below `repo_root` and leaving directories holding ignored files intact.
-fn prune_empty_parents(repo_root: &Path, dirs: BTreeSet<PathBuf>) {
+/// below `repo_root` and leaving directories holding ignored files intact. A
+/// link stays, and so does a folder in `targets`, which a link leads to.
+fn prune_empty_parents(repo_root: &Path, dirs: BTreeSet<PathBuf>, targets: &HashSet<PathBuf>) {
     // Deepest paths first so nested empty directories collapse in one pass.
     let mut ordered: Vec<PathBuf> = dirs.into_iter().collect();
     ordered.sort_by_key(|a| std::cmp::Reverse(a.components().count()));
     for start in ordered {
         let mut cursor = start.as_path();
         while cursor != repo_root && cursor.starts_with(repo_root) {
-            if std::fs::remove_dir(cursor).is_err() {
+            // Windows removes a junction as if it were an empty folder.
+            let link = cursor
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_symlink());
+            let target = !targets.is_empty()
+                && std::fs::canonicalize(cursor).is_ok_and(|real| targets.contains(&real));
+            if link || target || std::fs::remove_dir(cursor).is_err() {
                 break;
             }
             let Some(parent) = cursor.parent() else {
@@ -1001,7 +1403,8 @@ async fn checkout_paths_from_tree(
 /// empty parent directories are pruned; `.gitignore`d files and the user's real
 /// `.git/index` are left untouched. When writing a path back would delete
 /// something no snapshot holds, nothing is changed, whatever `force` says
-/// ([`SnapshotError::WouldLose`]). `kept` is the index to read the working
+/// ([`SnapshotError::WouldLose`]). A new file that the restored ignore rules
+/// cover is left where it is. `kept` is the index to read the working
 /// tree with, as in [`capture_working_tree`].
 pub async fn restore_snapshot(
     repo_root: &Path,
@@ -1036,20 +1439,28 @@ pub async fn restore_snapshot(
             pre_turn_tree_sha: pre_turn_tree_sha.to_string(),
             restored_paths: Vec::new(),
             removed_paths: Vec::new(),
+            left_paths: Vec::new(),
             already_clean: true,
         }));
     }
 
     // Parse and validate every path before removing or overwriting anything.
-    let changes = diff_tree_actions(repo_root, &current_tree_sha, pre_turn_tree_sha).await?;
-    refuse_to_lose(repo_root, &changes).await?;
+    let plan = plan(repo_root, &current_tree_sha, pre_turn_tree_sha).await?;
+    refuse_to_lose(repo_root, &plan).await?;
     let mut removed_paths = Vec::new();
     let mut to_checkout = Vec::new();
     let mut dirty_parents = BTreeSet::new();
+    for link in plan.links {
+        let abs = repo_root.join(&link);
+        if is_junction(&abs) && remove_working_entry(&abs)? {
+            dirty_parents.extend(abs.parent().map(Path::to_path_buf));
+            removed_paths.push(link);
+        }
+    }
 
     for Change {
         action, path, rel, ..
-    } in changes
+    } in plan.changes
     {
         match action {
             DiffAction::Delete => {
@@ -1077,7 +1488,7 @@ pub async fn restore_snapshot(
 
     // Collapse empty directories before checkout so a path that switched from
     // directory back to regular file has no empty directory blocking it.
-    prune_empty_parents(repo_root, dirty_parents);
+    prune_empty_parents(repo_root, dirty_parents, &plan.targets);
     checkout_paths_from_tree(repo_root, pre_turn_tree_sha, &to_checkout).await?;
 
     to_checkout.sort();
@@ -1086,6 +1497,7 @@ pub async fn restore_snapshot(
         pre_turn_tree_sha: pre_turn_tree_sha.to_string(),
         restored_paths: to_checkout,
         removed_paths,
+        left_paths: plan.left.into_iter().collect(),
         already_clean: false,
     }))
 }
@@ -1237,7 +1649,9 @@ fn map_snapshot_error(err: SnapshotError) -> Response {
     let status = match &err {
         SnapshotError::InvalidRef { .. } | SnapshotError::InvalidSha(_) => StatusCode::BAD_REQUEST,
         SnapshotError::MissingTree(_) => StatusCode::NOT_FOUND,
-        SnapshotError::WouldLose(_) | SnapshotError::ThroughLink(_) => StatusCode::CONFLICT,
+        SnapshotError::WouldLose(_)
+        | SnapshotError::ThroughLink(_)
+        | SnapshotError::LinkedAway(_) => StatusCode::CONFLICT,
         SnapshotError::UnsafePath(_) => StatusCode::UNPROCESSABLE_ENTITY,
         SnapshotError::Io(_) | SnapshotError::Git(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -1331,6 +1745,7 @@ async fn revert_turn(
                 "pre_turn_tree_sha": report.pre_turn_tree_sha,
                 "restored_paths": report.restored_paths,
                 "removed_paths": report.removed_paths,
+                "left_paths": report.left_paths,
                 "already_clean": report.already_clean,
                 "rewound": rewound,
                 "removed_events": removed_events,
@@ -2149,31 +2564,228 @@ mod tests {
         assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
     }
 
+    fn restored(done: Result<RestoreOutcome, SnapshotError>) -> RestoreReport {
+        match done {
+            Ok(RestoreOutcome::Restored(report)) => report,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The refusal counts what is in the way, so nobody moves one a time.
+    #[tokio::test]
+    async fn turning_back_names_all_that_is_in_the_way_at_once() {
+        let of = |paths: &[&str]| gathered(&paths.iter().map(ToString::to_string).collect());
+        assert_eq!(of(&["a/b.txt"]), "a/b.txt");
+        assert_eq!(of(&["a/b/1", "a/b/2", "a/c"]), "3 files in a");
+        assert_eq!(of(&["ab/1", "ac/1"]), "2 files, ab/1 among them,");
+
+        let repo = init_repo();
+        let root = repo.path();
+        fs::write(root.join("thing"), "a file\n").unwrap();
+        let pre = capture_working_tree(root, None).await.unwrap();
+        fs::remove_file(root.join("thing")).unwrap();
+        fs::create_dir_all(root.join("thing/in")).unwrap();
+        for name in ["a.log", "b.log", "in/c.log"] {
+            fs::write(root.join("thing").join(name), "kept\n").unwrap();
+        }
+        match restore_snapshot(root, None, &pre, None, true).await {
+            Err(SnapshotError::WouldLose(paths)) => assert_eq!(paths, "3 files in thing"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Without its `.gitignore`, what was ignored all along looks new.
+    #[tokio::test]
+    async fn turning_back_leaves_what_the_restored_rules_ignore() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        fs::create_dir_all(root.join("app")).unwrap();
+        fs::write(root.join("app/.gitignore"), ".env\n").unwrap();
+        let ignored = [":odd.log", "app/.env", "node_modules/x/a.js"];
+        // Windows has no such name.
+        let ignored = if cfg!(windows) {
+            &ignored[1..]
+        } else {
+            &ignored[..]
+        };
+        for path in ignored {
+            fs::write(root.join(path), "mine\n").unwrap();
+        }
+        let pre = capture_working_tree(root, None).await.unwrap();
+
+        fs::remove_file(root.join(".gitignore")).unwrap();
+        fs::write(root.join("app/.gitignore"), "# none\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        fs::write(root.join("app/new.env"), "new\n").unwrap();
+        let report = restored(restore_snapshot(root, None, &pre, None, false).await);
+        assert_eq!(report.left_paths, ignored);
+        assert_eq!(report.removed_paths, ["app/new.env", "new.txt"]);
+        for path in ignored {
+            assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "mine\n");
+        }
+        assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+    }
+
+    /// The link goes, so what is behind it is in nobody's way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn turning_back_puts_a_folder_back_where_the_turn_linked_it_away() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir_all(root.join("deep/in")).unwrap();
+        fs::write(root.join("deep/x.txt"), "x\n").unwrap();
+        fs::write(root.join("deep/in/y.txt"), "y\n").unwrap();
+        let pre = capture_working_tree(root, None).await.unwrap();
+        fs::rename(root.join("deep"), root.join("moved")).unwrap();
+        std::os::unix::fs::symlink("moved", root.join("deep")).unwrap();
+        fs::write(root.join("moved/x.txt"), "edited\n").unwrap();
+        restore_snapshot(root, None, &pre, None, false)
+            .await
+            .unwrap();
+        assert!(root.join("deep").symlink_metadata().unwrap().is_dir());
+        assert_eq!(fs::read_to_string(root.join("deep/x.txt")).unwrap(), "x\n");
+        assert!(!root.join("moved").exists());
+        assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, to: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(to)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+    }
+
     /// Git on Windows takes what is behind a junction for the project's own.
+    /// One the turn made goes, and nothing behind it.
     #[cfg(windows)]
     #[tokio::test]
-    async fn turning_back_deletes_nothing_behind_a_junction() {
+    async fn turning_back_removes_the_turns_junction_and_nothing_behind_it() {
         let elsewhere = tempfile::tempdir().unwrap();
         let precious = elsewhere.path().join("precious.txt");
         fs::write(&precious, "mine\n").unwrap();
-        for name in ["linked", "thing"] {
+        // A new name, a file's, and a folder's that had the same file.
+        for name in ["linked", "thing", "deep"] {
             let repo = init_repo();
             let root = repo.path();
             fs::write(root.join("thing"), "a file\n").unwrap();
-            let pre = capture_working_tree(root, None).await.unwrap();
-            fs::remove_file(root.join("thing")).unwrap();
-            let made = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(root.join(name))
-                .arg(elsewhere.path())
-                .output()
-                .unwrap();
-            assert!(made.status.success());
+            fs::create_dir(root.join("deep")).unwrap();
+            fs::write(root.join("deep/precious.txt"), "the project's\n").unwrap();
+            let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+            let pre = pre.unwrap().tree_sha;
+            let _ = fs::remove_file(root.join(name));
+            let _ = fs::remove_dir_all(root.join(name));
+            junction(&root.join(name), elsewhere.path());
+            let report = restored(restore_snapshot(root, None, &pre, None, true).await);
+            assert_eq!(report.removed_paths, [name]);
+            assert_eq!(fs::read_to_string(&precious).unwrap(), "mine\n");
+            assert!(!is_junction(&root.join(name)));
+            assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+        }
+    }
+
+    /// The moved copy is the only one, and the junction shows it twice.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turning_back_fills_a_folder_the_turn_swapped_for_a_junction() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir_all(root.join("real/in")).unwrap();
+        fs::write(root.join("real/a.txt"), "a\n").unwrap();
+        fs::write(root.join("real/in/b.txt"), "b\n").unwrap();
+        fs::write(root.join("real/c.log"), "ignored\n").unwrap();
+        let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+        let pre = pre.unwrap().tree_sha;
+        fs::rename(root.join("real"), root.join("moved")).unwrap();
+        junction(&root.join("real"), &root.join("moved"));
+        fs::write(root.join("moved/a.txt"), "edited\n").unwrap();
+        restore_snapshot(root, None, &pre, None, false)
+            .await
+            .unwrap();
+        assert!(root.join("real").symlink_metadata().unwrap().is_dir());
+        let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+        assert_eq!(read("real/a.txt"), "a\n");
+        assert_eq!(read("real/in/b.txt"), "b\n");
+        assert_eq!(read("moved/c.log"), "ignored\n");
+        assert!(!root.join("moved/a.txt").exists());
+        assert_eq!(capture_working_tree(root, None).await.unwrap(), pre);
+    }
+
+    /// The same swap with a junction that is older: it may not go, and
+    /// emptying the folder behind it would empty what the snapshot has.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turning_back_empties_nothing_behind_an_older_junction() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir(root.join("real")).unwrap();
+        fs::create_dir(root.join("moved")).unwrap();
+        fs::write(root.join("real/a.txt"), "a\n").unwrap();
+        junction(&root.join("spare"), &root.join("moved"));
+        let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+        let pre = pre.unwrap().tree_sha;
+        fs::rename(root.join("real/a.txt"), root.join("moved/a.txt")).unwrap();
+        fs::remove_dir(root.join("real")).unwrap();
+        fs::rename(root.join("spare"), root.join("real")).unwrap();
+        match restore_snapshot(root, None, &pre, None, true).await {
+            Err(SnapshotError::LinkedAway(link)) => assert_eq!(link, "real"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read_to_string(root.join("moved/a.txt")).unwrap(), "a\n");
+        assert!(is_junction(&root.join("real")));
+    }
+
+    /// A junction that was there before the turn stays, whatever is new or
+    /// changed behind it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turning_back_keeps_an_older_junction() {
+        let repo = init_repo();
+        let root = repo.path();
+        fs::create_dir_all(root.join("skills/one")).unwrap();
+        fs::write(root.join("skills/one/a.md"), "a\n").unwrap();
+        fs::create_dir(root.join("skills/empty")).unwrap();
+        junction(&root.join("link"), &root.join("skills/one"));
+        junction(&root.join("bare"), &root.join("skills/empty"));
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::write(elsewhere.path().join("old.txt"), "old\n").unwrap();
+        junction(&root.join("away"), elsewhere.path());
+        let pre = capture_snapshot(root, "chat", "1-pre").await.unwrap();
+        let pre = pre.unwrap().tree_sha;
+
+        fs::write(root.join("link/new.md"), "new\n").unwrap();
+        fs::write(root.join("link/a.md"), "edited\n").unwrap();
+        fs::write(root.join("bare/new.md"), "new\n").unwrap();
+        restore_snapshot(root, None, &pre, None, false)
+            .await
+            .unwrap();
+        assert!(!root.join("skills/one/new.md").exists());
+        let a = fs::read_to_string(root.join("skills/one/a.md")).unwrap();
+        assert_eq!(a, "a\n");
+        for link in ["link", "bare", "away"] {
+            assert!(is_junction(&root.join(link)), "{link}");
+            assert!(root.join(link).is_dir(), "{link}");
+        }
+
+        for (name, had) in [("new.txt", None), ("old.txt", Some("old\n"))] {
+            let file = elsewhere.path().join(name);
+            fs::write(&file, "the turn's\n").unwrap();
             match restore_snapshot(root, None, &pre, None, true).await {
-                Err(SnapshotError::ThroughLink(path)) => assert_eq!(path, name),
+                Err(SnapshotError::ThroughLink(path)) => assert_eq!(path, format!("away/{name}")),
                 other => panic!("{name}: {other:?}"),
             }
-            assert_eq!(fs::read_to_string(&precious).unwrap(), "mine\n");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "the turn's\n");
+            // The way out the refusal names.
+            fs::remove_file(&file).unwrap();
+            restore_snapshot(root, None, &pre, None, true)
+                .await
+                .unwrap();
+            assert_eq!(fs::read_to_string(&file).ok().as_deref(), had);
+            assert!(is_junction(&root.join("away")));
         }
     }
 
