@@ -3,6 +3,9 @@
 
 .rt-items small.is-error { color: var(--red); }
 .rt-items li[data-band='off_or_done'] b { color: var(--text-2); }
+/* What an event routine waits for, did and held back does not fit one line. */
+.rt-items li[data-event] small { white-space: normal; text-wrap: pretty; }
+.rt-items li[data-event] > button:first-child { padding-block: 6px; }
 .rt-findings li { align-items: flex-start; padding-block: 8px; }
 .bp-items.rt-findings b { white-space: normal; }
 .rt-findings .bp-icon[aria-pressed='true'], .rt-findings .bp-icon[aria-pressed='true'] svg { color: var(--text-accent); }
@@ -40,7 +43,7 @@
 /* ---- the editor ---- */
 
 /* One height for every choice in it: the part that changes is at the end. */
-.dv-modal.bt-modal.rt-editor { width: min(540px, calc(100vw - 28px)); height: min(88dvh, 740px); font: 400 var(--type-ui) var(--font-sans); }
+.dv-modal.bt-modal.rt-editor { width: min(540px, calc(100vw - 28px)); height: min(88dvh, 820px); font: 400 var(--type-ui) var(--font-sans); }
 .rt-editor:focus-visible { outline: none; }
 .rt-form { display: grid; align-content: start; }
 .rt-form > * { min-width: 0; }
@@ -52,7 +55,17 @@
 .rt-starters button { min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text-2); font: 400 12px/16px var(--font-sans); cursor: pointer; }
 .rt-starters button:hover { background: var(--surface-hover); color: var(--text-1); }
 .rt-heard { min-height: 28px; margin: 0; color: var(--text-2); font-size: 12px; line-height: 28px; }
-.rt-heard .bp-link { margin-left: 4px; font-size: inherit; }
+.rt-event { display: grid; gap: 6px 10px; min-width: 0; }
+@media (min-width: 640px) {
+  .rt-event[data-pair] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rt-event[data-pair] > .rt-event-note { grid-column: 1 / -1; }
+}
+/* Two lines are kept for it, so what it says never moves what is below. */
+.rt-event-note, .bp-form-field > .rt-event-note { min-height: 34px; margin: 0; color: var(--text-2); font-size: 12px; line-height: 17px; text-wrap: pretty; }
+.rt-event-note.is-needed { color: var(--attention); }
+.rt-event-note .bp-link { margin-left: 6px; font-size: inherit; }
+.rt-address { display: flex; align-items: center; gap: 6px; }
+.rt-address input { flex: 1; min-width: 0; text-overflow: ellipsis; }
 .rt-form .bp-choice { box-sizing: border-box; width: 100%; }
 .rt-form .bt-schedule[data-fixed] .bt-schedule-editor { margin: 0; padding: 0; border: 0; }
 .rt-foot { flex-wrap: wrap; padding-top: 12px; }
@@ -64,6 +77,9 @@
   .rt-coverage > div { grid-template-columns: minmax(0, 1fr) 160px; }
   .rt-items .bp-icon, .rt-findings .bp-icon { width: 40px; height: 40px; }
   .rt-heard { min-height: 36px; line-height: 18px; }
+  .rt-event { gap: 14px; }
+  .rt-event > .rt-event-note { margin-top: -8px; }
+  .rt-event-note .bp-link { min-height: 32px; }
   .rt-foot > span:empty { display: none; }
   .rt-foot > .bt-btn--primary { flex: 1; }
 }

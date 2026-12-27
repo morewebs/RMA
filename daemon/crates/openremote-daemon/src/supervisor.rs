@@ -42,6 +42,7 @@ mod connections;
 mod context;
 mod dismissed;
 mod early;
+pub(crate) mod folder_limit;
 mod guards;
 mod next_app;
 pub(crate) mod outside;
@@ -426,6 +427,8 @@ pub struct Supervisor {
     /// The chats' pictures: what the user attached, what tools answered
     /// with. A chat's go when the chat does (the store releases them).
     blobs: Arc<openremote_core::blobs::Blobs>,
+    /// What agents asked to show, until the App reports the call.
+    shown: crate::shown::Pending,
 }
 
 /// Whether plugins hear of the tool calls in an App's chats. Codex on a
@@ -495,6 +498,9 @@ pub struct ToolMoment {
     #[serde(default)]
     pub mode: Option<String>,
 }
+
+/// How long a reply waits for the files it names to be read and kept.
+const REPLY_MEDIA_WAIT: Duration = Duration::from_secs(20);
 
 /// What a Grok agent reads in place of a question nobody can answer there.
 /// Why a chat failed that was at work when RMA closed.
@@ -728,6 +734,7 @@ impl Supervisor {
             leaving: AtomicBool::new(false),
             sending_on: Default::default(),
             replaced: Default::default(),
+            shown: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
@@ -3240,10 +3247,10 @@ impl Supervisor {
         endpoint: Option<openremote_harness::EndpointBinding>,
         account: Option<openremote_harness::AccountLaunch>,
         plan: Option<&crate::app_accounts::PlanLease>,
-    ) -> openremote_harness::SpawnOptions {
+    ) -> Result<openremote_harness::SpawnOptions, SupervisorError> {
         let (id, harness) = (&session.id, session.harness.as_str());
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
-        openremote_harness::SpawnOptions {
+        let opts = openremote_harness::SpawnOptions {
             cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
             model: session.model.clone(),
             endpoint,
@@ -3261,7 +3268,9 @@ impl Supervisor {
             codex_plan_token: plan.map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(id, depth),
             tool_hook: self.tool_hook_for(id, harness, plan.is_some()),
-        }
+            folder_limit: None,
+        };
+        self.limit_to_folder(session, opts)
     }
 
     /// Bring up the App of a new chat, which the chat takes with `hand_over`.
@@ -3283,7 +3292,10 @@ impl Supervisor {
             return Err((notes, lost));
         }
         let (endpoint, grant) = binding.map_or((None, None), |b| (Some(b.endpoint), b.grant));
-        let opts = self.start_options(session, endpoint, account, plan);
+        let opts = match self.start_options(session, endpoint, account, plan) {
+            Ok(opts) => opts,
+            Err(why) => return Err((notes, why)),
+        };
         match backend.spawn(opts.clone()).await {
             Ok((driver, rx)) => Ok(Up {
                 driver,
@@ -3293,7 +3305,7 @@ impl Supervisor {
                 opts,
                 grant,
             }),
-            Err(e) => Err((notes, e.into())),
+            Err(e) => Err((notes, folder_limit::start_failed(e))),
         }
     }
 
@@ -3343,6 +3355,7 @@ impl Supervisor {
                         let mut process = lock_recovering(&entry.process);
                         process.plan_generation = plan.map(|lease| lease.generation);
                         process.tool_hook = opts.tool_hook.is_some();
+                        process.folder_limited = opts.folder_limit.is_some();
                         process.grant = grant;
                         process.generation
                     };
@@ -3715,6 +3728,63 @@ impl Supervisor {
         Arc::clone(&self.blobs)
     }
 
+    pub fn shown(&self) -> &crate::shown::Pending {
+        &self.shown
+    }
+
+    /// The folders a chat's replies may load pictures and sound from: its
+    /// own, the one RMA keeps for it, and where programs put passing files.
+    pub fn places_of(&self, session: &Session) -> Vec<std::path::PathBuf> {
+        let own = self.with_store(|s| openremote_core::store::session_dir(s.dir(), &session.id));
+        session
+            .workspace
+            .iter()
+            .cloned()
+            .chain([own, std::env::temp_dir()])
+            .collect()
+    }
+
+    /// A picture an App made for the user, as a card of its own.
+    fn made_picture(&self, made: &ImageRef) -> openremote_core::Shown {
+        let size = self
+            .blobs
+            .get_part(&made.blob, 0, 0)
+            .ok()
+            .flatten()
+            .map_or(0, |(_, _, size)| size);
+        let kind = openremote_core::blobs::extension(&made.mime);
+        openremote_core::Shown::Media {
+            media: openremote_core::MediaRef {
+                blob: made.blob.clone(),
+                mime: made.mime.clone(),
+                name: format!("picture.{kind}"),
+                size,
+                caption: None,
+                source: None,
+            },
+        }
+    }
+
+    /// The local pictures, sound and video a reply names, kept beside it.
+    async fn media_of_reply(&self, id: &SessionId, text: &str) -> Vec<openremote_core::MediaRef> {
+        if !text.contains("![") {
+            return Vec::new();
+        }
+        let Ok(session) = self.session(id) else {
+            return Vec::new();
+        };
+        let roots = self.places_of(&session);
+        let (blobs, text, id) = (self.blobs(), text.to_string(), *id);
+        let read = tokio::task::spawn_blocking(move || {
+            crate::media::of_reply(&blobs, id, &text, session.workspace.as_deref(), &roots)
+        });
+        // The reply waits for its files, but not for a disk that never answers.
+        match tokio::time::timeout(REPLY_MEDIA_WAIT, read).await {
+            Ok(Ok(media)) => media,
+            _ => Vec::new(),
+        }
+    }
+
     /// A prompt's turn and message events, written under the session's
     /// order lock the caller holds - so taking a message off the queue
     /// and opening its turn is one step no other prompt can split.
@@ -3776,6 +3846,7 @@ impl Supervisor {
                 text: text.to_string(),
                 origin: origin.cloned(),
                 images: images.to_vec(),
+                media: Vec::new(),
             },
         };
         let payloads = if steering {
@@ -5002,6 +5073,7 @@ impl Supervisor {
         let plan = plan?;
         let (backend, opts, grant) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let folder_limited = opts.folder_limit.is_some();
         let started = opts.account.clone();
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
@@ -5010,7 +5082,7 @@ impl Supervisor {
                 // while the resolved files are gone is the same uninstall
                 // a create would see.
                 self.evict_harness_if_gone(&session.harness);
-                return Err(e.into());
+                return Err(folder_limit::start_failed(e));
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
@@ -5018,6 +5090,7 @@ impl Supervisor {
             let mut process = lock_recovering(&entry.process);
             process.plan_generation = plan.as_ref().map(|lease| lease.generation);
             process.tool_hook = tool_hook;
+            process.folder_limited = folder_limited;
             process.grant = grant;
             process.generation
         };
@@ -5071,8 +5144,8 @@ impl Supervisor {
             .transpose()?;
         let (endpoint, grant) = bound.map_or((None, None), |b| (Some(b.endpoint), b.grant));
         let depth = session.parent.as_ref().map_or(0, |p| p.depth);
-        Ok((
-            backend,
+        let opts = self.limit_to_folder(
+            session,
             openremote_harness::SpawnOptions {
                 cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
                 model: session.model.clone(),
@@ -5095,9 +5168,10 @@ impl Supervisor {
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
+                folder_limit: None,
             },
-            grant,
-        ))
+        )?;
+        Ok((backend, opts, grant))
     }
 
     /// Called under the session order lock before opening or dequeuing a turn.
@@ -5130,6 +5204,16 @@ impl Supervisor {
         } else {
             self.plan_lease(session.app_account_id.as_deref()).await?
         };
+        // The bot may have been given the limit, or let out of it, since this
+        // process started. Words can't join a turn that runs without it.
+        let limited = self.folder_limited(&session)?;
+        let limit_changed = lock_recovering(&entry.process).folder_limited != limited;
+        if busy && limited && limit_changed {
+            return Err(SupervisorError::Conflict(
+                "This bot is now limited to its folder. Queue the message, or stop the reply first."
+                    .into(),
+            ));
+        }
         // An added account that is signed out takes no more turns.
         if !busy && plan.is_none() {
             if let Some(why) = self.account_lost(&session).await {
@@ -5158,6 +5242,7 @@ impl Supervisor {
         // left a turn all the same: a reply is the proof. Grok starts a
         // process for each message and needs none.
         let tool_hook = (!busy
+            && !limited
             && !lock_recovering(&entry.process).tool_hook
             && (session.harness_session_ref.is_some() || session.next_turn == 0))
             .then(|| {
@@ -5176,6 +5261,7 @@ impl Supervisor {
         if lock_recovering(&entry.process).permission == session.permission_mode
             && !needs_rotation
             && !missed
+            && !limit_changed
             && tool_hook.is_none()
         {
             return Ok(());
@@ -5224,6 +5310,7 @@ impl Supervisor {
         let (backend, opts, grant) =
             self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
+        let folder_limited = opts.folder_limit.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -5238,7 +5325,7 @@ impl Supervisor {
                     }],
                 )?;
                 self.settle_terminal_locked(id, false).await?;
-                return Err(error.into());
+                return Err(folder_limit::start_failed(error));
             }
         };
         let generation = Uuid::new_v4();
@@ -5250,6 +5337,7 @@ impl Supervisor {
             retry_told: None,
             plan_generation: new_plan_generation,
             tool_hook,
+            folder_limited,
             grant,
         };
         forget_live_settings(id);
@@ -6407,6 +6495,7 @@ impl Supervisor {
             }
             DriverEvent::AssistantText { text } => {
                 let turn = self.current_turn(id);
+                let media = self.media_of_reply(id, &text).await;
                 self.emit_all(
                     id,
                     vec![EventPayload::MessageAdded {
@@ -6417,6 +6506,7 @@ impl Supervisor {
                             text,
                             origin: None,
                             images: Vec::new(),
+                            media,
                         },
                     }],
                 )?;
@@ -6473,8 +6563,15 @@ impl Supervisor {
                 // A screenshot's bytes go to the blob store; the event
                 // only names it.
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
+                if let Some(newest) = images.last() {
+                    self.shown.note_picture(*id, newest);
+                }
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
+                let mut shown = self.shown.take(id, &text);
+                if name == openremote_codex::IMAGE_TOOL {
+                    shown.extend(images.iter().map(|made| self.made_picture(made)));
+                }
                 let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
@@ -6484,6 +6581,7 @@ impl Supervisor {
                         output: Value::String(text),
                         is_error,
                         images,
+                        shown,
                         call_id: call_id_of(tool_use_id),
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],

@@ -849,6 +849,42 @@ fn bot_parity_paths() -> Value {
                 }
             }
         },
+        "/event-routines": {
+            "get": {
+                "operationId": "listRoutineEvents",
+                "summary": "List what can start a routine besides the clock, what each needs, and the GitHub repositories of this computer's projects",
+                "responses": {
+                    "200": json_response("Events and repositories", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createEventRoutine",
+                "summary": "Create a routine that starts when something happens",
+                "responses": {
+                    "201": json_response("Created routine", json!({ "type": "object" })),
+                    "400": json_response("An event that is not known or lacks its repository", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/event-routines/{id}/address": {
+            "parameters": [path_id_param("id", "Routine id")],
+            "get": {
+                "operationId": "getRoutineAddress",
+                "summary": "Read the web address that starts a routine, its secret included (this computer only)",
+                "responses": {
+                    "200": json_response("The address", json!({ "type": "object" })),
+                    "404": json_response("Routine without an address", ref_schema("ErrorResponse"))
+                }
+            },
+            "post": {
+                "operationId": "renewRoutineAddress",
+                "summary": "Make a new web address for a routine and end the old one (this computer only)",
+                "responses": {
+                    "200": json_response("The new address", json!({ "type": "object" })),
+                    "404": json_response("Routine without an address", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/goals": {
             "get": {
                 "operationId": "listGoals",
@@ -1195,6 +1231,40 @@ fn session_paths() -> Value {
                 "responses": {
                     "200": json_response("Deleted", json!({ "type": "object" })),
                     "404": json_response("Chat not found", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/file": {
+            "parameters": [
+                path_id_param("id", "Session UUID"),
+                {"in": "query", "name": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "get": {
+                "operationId": "readSessionFile",
+                "summary": "Read one file inside the chat's folder, for a preview",
+                "responses": {
+                    "200": {"description": "The file", "content": {"*/*": {"schema": {"type": "string", "format": "binary"}}}},
+                    "404": json_response("No such file in the chat's folder", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/link-preview": {
+            "parameters": [{"in": "query", "name": "url", "required": true, "schema": {"type": "string"}}],
+            "get": {
+                "operationId": "previewLink",
+                "summary": "Fetch a public web page's title, description and site name",
+                "responses": {
+                    "200": json_response("What the page says about itself", json!({"type": "object"}))
+                }
+            }
+        },
+        "/link-picture": {
+            "parameters": [{"in": "query", "name": "url", "required": true, "schema": {"type": "string"}}],
+            "get": {
+                "operationId": "fetchLinkPicture",
+                "summary": "Fetch a public web picture",
+                "responses": {
+                    "200": {"description": "The picture", "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}
                 }
             }
         },

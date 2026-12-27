@@ -1533,6 +1533,7 @@ mod tests {
             codex_plan_token: None,
             extra_env: Vec::new(),
             tool_hook: None,
+            folder_limit: None,
         };
         let argv = build_argv(&opts).expect("argv builds");
         let joined = argv

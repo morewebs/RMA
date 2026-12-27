@@ -35,8 +35,8 @@ export default function BotRoutines({ onOpenChat, adding = false, onAdding }) {
   const bots = useMemo(() => (workspace?.bots ?? []).filter((bot) => bot.config.deleted_at == null), [workspace])
   const groups = useMemo(() => routinesByBot(list.rows, bots), [list.rows, bots])
   const nameOf = (id) => bots.find((bot) => bot.config.id === id)?.config.name ?? id
-  const openBot = (id, section = 'routines') => {
-    botPanelRequest.send({ bot: id, section })
+  const openBot = (id) => {
+    botPanelRequest.send({ bot: id, section: 'routines' })
     onOpenChat?.(botsView(id))
   }
   const switchImported = async (bot, id) => {
@@ -88,8 +88,7 @@ export default function BotRoutines({ onOpenChat, adding = false, onAdding }) {
       ))}
       {bots.length > 0 && <RoundUp api={api} bots={bots} onSwept={list.reload} />}
       {(adding || editing) && workspace && (
-        <RoutineEditor api={api} bot={editing ? bots.find((bot) => bot.config.id === editing.bot_id) ?? null : null} bots={bots} row={editing} onSaved={list.reload}
-          onConnect={(id) => { close(); openBot(id, 'connections') }} onClose={close} />
+        <RoutineEditor api={api} bot={editing ? bots.find((bot) => bot.config.id === editing.bot_id) ?? null : null} bots={bots} row={editing} onSaved={list.reload} onClose={close} />
       )}
     </div>
   )

@@ -14,8 +14,10 @@
 //! browser's two entry tools until the chat uses the browser, then all of
 //! them; `agents_spawn` until the chat has workers, then the tools that
 //! manage them. What is listed only ever grows, so a tool the chat has used
-//! is never taken away. Without `--staged` everything is listed at once,
-//! the browser's and plugins' tools in short. Where the App itself loads a
+//! is never taken away. The browser's are in full where Claude Code itself
+//! keeps a tool from the model until it is needed, and in short where it sends
+//! them all. Without `--staged` everything is listed at once, the browser's
+//! and plugins' tools in short. Where the App itself loads a
 //! tool only when it is needed (`OPENREMOTE_MCP_ON_DEMAND=1`), everything is
 //! listed at once and in full.
 
@@ -34,10 +36,14 @@ use tokio::task::JoinHandle;
 /// The MCP revision this server speaks when the client names none.
 const PROTOCOL: &str = "2025-06-18";
 
+/// For a bot that is limited to its folder.
+const BOT_INSTRUCTIONS: &str =
+    "RMA: this bot's memory, routines and artifacts, and chats the user @-mentions (read_chat).";
+
 /// What the server holds, for every App: one that keeps tools from the model
 /// until it searches for them has only this to go by. Sent with every
 /// request, so it stays one short line.
-const INSTRUCTIONS: &str = "RMA: the user's browser (browser_*), chats they @-mention (read_chat), worker agents (agents_*), plugins.";
+const INSTRUCTIONS: &str = "RMA: the user's browser (browser_*), chats they @-mention (read_chat), showing them files (show), worker agents (agents_*), plugins.";
 /// What a staged server says in its place: Claude Code names every listed tool
 /// to the model, also the ones it defers, but not that more can come.
 const STAGED_INSTRUCTIONS: &str =
@@ -48,6 +54,7 @@ const STAGED_INSTRUCTIONS: &str =
 /// request pays for.
 const ON_DEMAND_ENTRY: &[&str] = &[
     "read_chat",
+    "show",
     "browser_tabs",
     "browser_tab_open",
     "agents_query",
@@ -76,13 +83,17 @@ struct Config {
     staged: bool,
     /// List every tool with its full arguments (see `ON_DEMAND`).
     on_demand: bool,
+    /// The bot is limited to its folder: nothing that acts outside it.
+    bot_tools_only: bool,
     /// One client for every request to the daemon.
     http: openremote_cloud::https::Http,
 }
 
 impl Config {
     fn instructions(&self) -> String {
-        let said = if self.staged {
+        let said = if self.bot_tools_only {
+            BOT_INSTRUCTIONS
+        } else if self.staged {
             STAGED_INSTRUCTIONS
         } else {
             INSTRUCTIONS
@@ -121,6 +132,9 @@ struct Gates {
     team: bool,
     /// List and message siblings, without the child management tools.
     sideways: bool,
+    /// The browser's tools in short: the App sends all it is listed with
+    /// every request.
+    short: bool,
 }
 
 impl Gates {
@@ -129,6 +143,7 @@ impl Gates {
             browser: self.browser || other.browser,
             team: self.team || other.team,
             sideways: self.sideways || other.sideways,
+            short: self.short || other.short,
         }
     }
 
@@ -192,6 +207,9 @@ fn parse(args: &[String]) -> Option<Config> {
         data_dir: PathBuf::from(value("--data-dir")?),
         staged: args.iter().any(|a| a == "--staged"),
         on_demand: std::env::var(ON_DEMAND).is_ok_and(|v| v == "1"),
+        bot_tools_only: args
+            .iter()
+            .any(|a| a == crate::supervisor::folder_limit::BOT_TOOLS_ONLY),
         http: openremote_cloud::https::Http::new(),
     })
 }
@@ -356,6 +374,11 @@ impl Server {
     async fn list(&self) -> Value {
         let (config, token) = (&self.config, self.token.as_str());
         let mut tools = vec![tool()];
+        // A bot limited to its folder puts no file or address of its choice
+        // in the chat.
+        if !config.bot_tools_only {
+            tools.push(show_tool());
+        }
         let gate = async {
             if config.staged {
                 gates(config, token).await
@@ -370,21 +393,31 @@ impl Server {
             bot_tools(config, token),
             gate,
         );
+        let kept = |tools: Vec<Value>| match config.bot_tools_only {
+            true => Vec::new(),
+            false => tools,
+        };
+        let (browser, agents, plugins) = (kept(browser), kept(agents), kept(plugins));
         if config.staged {
-            tools.extend(browser);
-            tools.extend(agents);
-            tools.extend(plugins);
-            let (bots, compressed) = compact_bot_tools(bots);
-            tools.extend(bots);
-            if compressed {
-                tools.push(schema_tool());
-            }
             let open = {
                 let mut seen = self.seen();
                 seen.open = seen.open.with(current);
                 seen.listed = Some(seen.open);
                 seen.open
             };
+            let (browser, short_browser) = if open.browser && open.short {
+                compact_browser_tools(browser)
+            } else {
+                (browser, false)
+            };
+            tools.extend(browser);
+            tools.extend(agents);
+            tools.extend(plugins);
+            let (bots, short_bots) = compact_bot_tools(bots);
+            tools.extend(bots);
+            if short_browser || short_bots {
+                tools.push(schema_tool());
+            }
             tools = staged(tools, open);
         } else if config.on_demand {
             tools.extend(browser);
@@ -423,7 +456,15 @@ impl Server {
         let mut seen = self.seen();
         seen.open = seen.open.with(now);
         let open = seen.open;
-        if seen.listed.is_some_and(|was| was != open) {
+        // How long the list says things is no news: a chat that has them in
+        // full keeps them until it lists again for a new tool.
+        let news = |was: Gates| {
+            was != Gates {
+                short: was.short,
+                ..open
+            }
+        };
+        if seen.listed.is_some_and(news) {
             seen.listed = Some(open);
             return Some(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
         }
@@ -569,6 +610,7 @@ fn parse_gates(body: &Value) -> Gates {
         browser: body.get("browser").and_then(Value::as_bool) == Some(true),
         team: body.get("team").and_then(Value::as_bool) == Some(true),
         sideways: body.get("sideways").and_then(Value::as_bool) == Some(true),
+        short: body.get("short").and_then(Value::as_bool) == Some(true),
     }
 }
 
@@ -619,6 +661,10 @@ fn choices(prop: &Value) -> String {
     }
     if prop["items"]["properties"].is_object() {
         return format!(": [{}]", shape(&prop["items"]));
+    }
+    // An object's own fields, where its tool says them in words.
+    if let (Some("object"), Some(said)) = (prop["type"].as_str(), prop["description"].as_str()) {
+        return format!(": {said}");
     }
     String::new()
 }
@@ -721,6 +767,25 @@ fn tool() -> Value {
                 "before": {"type": "integer"}
             },
             "required": ["chat"],
+        },
+    })
+}
+
+/// Listed from the start beside `read_chat`: an agent that has just made
+/// something should know it can put it in front of the user.
+fn show_tool() -> Value {
+    json!({
+        "name": "show",
+        "description": "Show the user one thing in the chat: a file (picture, audio, video, PDF, HTML, text), link, artifact or your last screenshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "url": {"type": "string"},
+                "artifact": {"type": "string"},
+                "screenshot": {"type": "boolean"},
+                "caption": {"type": "string"}
+            },
         },
     })
 }
@@ -963,11 +1028,21 @@ fn outlasted(name: &str, limit: std::time::Duration) -> Value {
 /// tool error the agent can read.
 async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let outside = matches!(
+        route(name),
+        Route::Plugin | Route::Browser | Route::Agents | Route::Show | Route::Unknown
+    );
+    if config.bot_tools_only && outside {
+        return failure(&format!(
+            "this bot is limited to its folder, so it can't use {name}"
+        ));
+    }
     match route(name) {
         Route::Plugin => return call_daemon(config, token, "plugins", params).await,
         Route::Browser => return browser_call(config, token, params).await,
         Route::Agents => return agents_call(config, token, params).await,
         Route::Bots => return call_daemon(config, token, "bots", params).await,
+        Route::Show => return call_daemon(config, token, "show", params).await,
         Route::Schema => return lookup_tool_schema(config, token, params).await,
         Route::ReadChat => {}
         Route::Unknown => return failure(&format!("there is no tool named {name}")),
@@ -1026,7 +1101,7 @@ async fn lookup_tool_schema(config: &Config, token: &str, params: &Value) -> Val
         agent_tools_in_full(config, token),
         bot_tools(config, token),
     );
-    let mut all = vec![tool(), schema_tool()];
+    let mut all = vec![tool(), show_tool(), schema_tool()];
     all.extend(browser);
     all.extend(agents);
     all.extend(bots);
@@ -1050,6 +1125,7 @@ enum Route {
     Agents,
     Bots,
     Schema,
+    Show,
     ReadChat,
     Unknown,
 }
@@ -1090,6 +1166,8 @@ fn route(name: &str) -> Route {
         Route::Agents
     } else if is_bot_tool(name) {
         Route::Bots
+    } else if name == "show" {
+        Route::Show
     } else if name == "read_chat" {
         Route::ReadChat
     } else {
@@ -1143,6 +1221,7 @@ mod tests {
             port: 4567,
             staged: true,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         assert_eq!(config.port(), 4567);
@@ -1162,7 +1241,7 @@ mod tests {
 
     /// Everything a top-level chat on a hosted daemon can be listed.
     fn everything() -> Vec<Value> {
-        let mut tools = vec![tool()];
+        let mut tools = vec![tool(), show_tool()];
         tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         tools.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1179,7 +1258,7 @@ mod tests {
     }
 
     fn compact_everything() -> Vec<Value> {
-        let mut tools = vec![tool()];
+        let mut tools = vec![tool(), show_tool()];
         tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         tools.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1286,6 +1365,18 @@ mod tests {
             ),
             Some(true),
         );
+        // Claude Code where it sends every tool it is listed.
+        let browsing_short = cost(
+            staged(
+                unstaged_compact(all.clone()),
+                Gates {
+                    browser: true,
+                    short: true,
+                    ..Gates::default()
+                },
+            ),
+            Some(true),
+        );
         let lead = cost(
             staged(
                 all.clone(),
@@ -1296,7 +1387,7 @@ mod tests {
             ),
             Some(true),
         );
-        let mut worker_all = vec![tool()];
+        let mut worker_all = vec![tool(), show_tool()];
         worker_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         worker_all.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1309,7 +1400,7 @@ mod tests {
             true,
         ));
         let worker = cost(staged(worker_all, Gates::default()), Some(true));
-        let mut sideways_all = vec![tool()];
+        let mut sideways_all = vec![tool(), show_tool()];
         sideways_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         sideways_all.extend(crate::team::listing_for(
             crate::supervisor::Offer {
@@ -1351,7 +1442,7 @@ mod tests {
         let bot_session = cost(bot_all, Some(true));
         // Pi lists everything in full and shows the model only the entry
         // tools (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js).
-        let mut in_full = vec![tool()];
+        let mut in_full = vec![tool(), show_tool()];
         in_full.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
         in_full.extend(crate::team::full_listing(
             crate::supervisor::Offer {
@@ -1365,22 +1456,23 @@ mod tests {
         ));
         let on_demand_all = cost(in_full.clone(), Some(false));
         in_full.retain(|t| ON_DEMAND_ENTRY.contains(&t["name"].as_str().unwrap()));
-        assert_eq!(in_full.len(), 5);
+        assert_eq!(in_full.len(), 6);
         let on_demand = cost(in_full, Some(false));
         println!(
-            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
+            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} browsing_short={browsing_short} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
-        assert!(unstaged <= 1_433, "{unstaged}");
-        assert!(plain <= 558, "{plain}");
-        assert!(browsing <= 2_105, "{browsing}");
-        assert!(lead <= 558, "{lead}");
-        assert!(worker <= 292, "{worker}");
-        assert!(worker_sideways <= 625, "{worker_sideways}");
-        assert!(bot_session <= 1_545, "{bot_session}");
+        assert!(unstaged <= 1_527, "{unstaged}");
+        assert!(plain <= 645, "{plain}");
+        assert!(browsing <= 2_192, "{browsing}");
+        assert!(browsing_short <= 1_512, "{browsing_short}");
+        assert!(lead <= 645, "{lead}");
+        assert!(worker <= 379, "{worker}");
+        assert!(worker_sideways <= 712, "{worker_sideways}");
+        assert!(bot_session <= 1_662, "{bot_session}");
         assert!(compact_plugins_32 <= 1_890, "{compact_plugins_32}");
-        assert!(on_demand <= 1_270, "{on_demand}");
-        assert!(on_demand_all <= 2_816, "{on_demand_all}");
+        assert!(on_demand <= 1_364, "{on_demand}");
+        assert!(on_demand_all <= 2_910, "{on_demand_all}");
     }
 
     #[test]
@@ -1409,6 +1501,8 @@ mod tests {
             assert_eq!(route(bot_tool), Route::Bots, "{bot_tool}");
         }
         assert_eq!(route("read_chat"), Route::ReadChat);
+        assert_eq!(route("show"), Route::Show);
+        assert_eq!(route("notes__show"), Route::Plugin);
         assert_eq!(route(SCHEMA_TOOL), Route::Schema);
         assert_eq!(route("rm_rf"), Route::Unknown);
         // No built-in tool name carries `__`, so none is routed to plugins,
@@ -1456,6 +1550,7 @@ mod tests {
             data_dir: dir.path().to_path_buf(),
             staged: false,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         let limit = std::time::Duration::from_secs(1);
@@ -1513,11 +1608,47 @@ mod tests {
             data_dir: dir.path().to_path_buf(),
             staged: false,
             on_demand: false,
+            bot_tools_only: false,
             http: openremote_cloud::https::Http::new(),
         };
         let tools = browser_tools(&config, "t").await;
         assert_eq!(names(&tools), ["browser_tabs"]);
         served.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_limited_bot_has_no_tool_that_acts_outside_its_folder() {
+        for (staged, on_demand) in [(false, false), (false, true), (true, false)] {
+            let (port, _) = a_daemon_that_lists().await;
+            let (mut server, _dir) = server_at(port, staged, on_demand);
+            server.config.bot_tools_only = true;
+            let listed = server.list().await;
+            for name in names(listed["tools"].as_array().unwrap()) {
+                assert!(
+                    matches!(route(name), Route::Bots | Route::Schema | Route::ReadChat),
+                    "{name}"
+                );
+            }
+            // Asked for by name, it is refused before the daemon hears of it.
+            for name in [
+                "agents_act",
+                "agents_spawn",
+                "browser_click",
+                "show",
+                "x__run",
+                "y",
+            ] {
+                let answer = call(&server.config, "t", &json!({"name": name})).await;
+                assert_eq!(answer["isError"], true, "{name}");
+                let text = answer["content"][0]["text"].as_str().unwrap();
+                assert!(text.contains("limited to its folder"), "{text}");
+            }
+        }
+        let args = ["--session", "s", "--port", "1", "--data-dir", "d"];
+        let mut args: Vec<String> = args.map(String::from).to_vec();
+        assert!(!parse(&args).unwrap().bot_tools_only);
+        args.push(crate::supervisor::folder_limit::BOT_TOOLS_ONLY.into());
+        assert!(parse(&args).unwrap().bot_tools_only);
     }
 
     /// An App that loads tools on demand reads each in full from the list
@@ -1546,6 +1677,29 @@ mod tests {
         }
     }
 
+    /// A staged chat is listed the browser in full, and in short where the
+    /// daemon says that its App sends every tool with every request.
+    #[tokio::test]
+    async fn a_staged_chat_is_listed_the_browser_in_short_where_every_tool_is_sent() {
+        for short in [false, true] {
+            let (port, _) = a_daemon_that_lists().await;
+            let (server, _dir) = server_at(port, true, false);
+            server.seen().open = Gates {
+                browser: true,
+                short,
+                ..Gates::default()
+            };
+            let listed = server.list().await;
+            let tools = listed["tools"].as_array().unwrap();
+            let named = |name: &str| tools.iter().filter(|t| t["name"] == name).count();
+            // The bot tools of this daemon are in short either way.
+            assert_eq!(named(SCHEMA_TOOL), 1);
+            assert_eq!(named("browser_click"), 1);
+            let click = tools.iter().find(|t| t["name"] == "browser_click").unwrap();
+            assert_eq!(click["inputSchema"]["properties"].is_null(), short);
+        }
+    }
+
     #[test]
     fn a_short_description_is_the_first_sentence_whole() {
         assert_eq!(
@@ -1567,6 +1721,7 @@ mod tests {
                 data_dir: dir.path().to_path_buf(),
                 staged,
                 on_demand,
+                bot_tools_only: false,
                 http: openremote_cloud::https::Http::new(),
             },
             token: "t".into(),
@@ -1858,7 +2013,18 @@ mod tests {
             about("artifact_edit")
                 .ends_with("(artifact_id, if_version, edits: [{old_text, new_text}])")
         );
-        assert!(about("artifact_create").contains("kind: document|slides|"));
+        // A refused call sends the whole content again: every kind is listed
+        // with what it holds.
+        for kind in [
+            "document",
+            "slides",
+            "dashboard",
+            "sheet",
+            "diagram",
+            "page",
+        ] {
+            assert!(about("artifact_create").contains(&format!("{kind} {{")));
+        }
         // Without the owner's words a fact they asked for waits for a review.
         assert!(about("manage_memory").contains("unless user_message quotes their request"));
         assert!(!compact_bot_tools(Vec::new()).1);

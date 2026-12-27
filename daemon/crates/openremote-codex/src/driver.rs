@@ -151,6 +151,8 @@ struct Shared {
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
     chatgpt_plan: bool,
+    /// The chat is kept to its folder: nothing may be let out of it.
+    folder_limited: bool,
     chat: ChatState,
 }
 
@@ -254,13 +256,18 @@ impl Driver {
         if let Some(hook) = opts
             .tool_hook
             .as_ref()
-            .filter(|_| opts.codex_plan_token.is_none())
+            .filter(|_| opts.codex_plan_token.is_none() && opts.folder_limit.is_none())
         {
             argv.extend(
                 crate::tool_hook::overrides(hook)
                     .into_iter()
                     .map(Into::into),
             );
+        }
+        let folder_limit = crate::folder_limit::of(&opts).cloned();
+        if let Some(limit) = &folder_limit {
+            let words = crate::folder_limit::overrides(limit, &opts)?;
+            argv.extend(words.into_iter().map(Into::into));
         }
         argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
 
@@ -315,6 +322,7 @@ impl Driver {
             pending: PendingCalls::new(),
             managed_account,
             chatgpt_plan,
+            folder_limited: folder_limit.is_some(),
             chat: ChatState::default(),
         });
         tokio::spawn(read_stdout(
@@ -374,6 +382,12 @@ impl Driver {
                     )
                     .await?;
                 chatgpt_plan::verify_config(&config)?;
+            } else if folder_limit.is_some() {
+                let cwd = opts.cwd.to_string_lossy();
+                let config = driver
+                    .call_within("config/read", json!({"cwd": cwd}), CONFIG_READ_TIMEOUT)
+                    .await?;
+                crate::folder_limit::turn_off_the_rest(&mut params, &config, &opts)?;
             } else if asks_before_every_tool(opts.permission_mode.as_deref()) {
                 // An older Codex without `config/read` starts the thread as
                 // it always did.
@@ -388,7 +402,14 @@ impl Driver {
             if !thread_id.is_empty() {
                 shared.chat.threads.lock().unwrap().own = Some(thread_id.clone());
             }
+            if let Some(limit) = &folder_limit {
+                driver.probe_folder_limit(limit, &opts.cwd).await?;
+            }
+            let asked = params.clone();
             let result = race_child_death(&shared, method, driver.call(method, params)).await?;
+            if let Some(limit) = &folder_limit {
+                crate::folder_limit::verify(&result, &asked, limit, &opts.cwd)?;
+            }
             if chatgpt_plan && result["modelProvider"] != chatgpt_plan::PROVIDER {
                 return Err(DriverError::Harness(
                     "Codex did not select the ChatGPT plan provider".into(),
@@ -438,6 +459,30 @@ impl Driver {
             return Err(splice_tail(e, &tail));
         }
         Ok((driver, rx))
+    }
+
+    /// Runs a command that must fail under the limit and one that must not,
+    /// before the App is given anything to do.
+    async fn probe_folder_limit(
+        &mut self,
+        limit: &openremote_harness::FolderLimit,
+        cwd: &std::path::Path,
+    ) -> Result<(), DriverError> {
+        use crate::folder_limit::{Probe, cannot};
+        let probe = Probe::new(limit, cwd)?;
+        let refused = |e: DriverError| match e {
+            DriverError::Harness(why) => cannot(why.trim_end_matches('.')),
+            other => other,
+        };
+        let outside = self
+            .call("command/exec", Probe::call(&probe.outside, cwd))
+            .await
+            .map_err(refused)?;
+        let inside = self
+            .call("command/exec", Probe::call(&probe.inside, cwd))
+            .await
+            .map_err(refused)?;
+        probe.verdict(&outside, &inside)
     }
 
     /// Send one user message as a turn. If a turn is already running, the
@@ -1070,6 +1115,7 @@ fn splice_tail(error: DriverError, tail: &str) -> DriverError {
     }
     let message = match error {
         DriverError::Protocol(message) => message,
+        limited @ DriverError::Limited(_) => return limited,
         other => other.to_string(),
     };
     DriverError::Protocol(format!("{message}; {tail}"))
@@ -1287,6 +1333,9 @@ fn thread_params(opts: &SpawnOptions) -> Value {
     if config.as_object().is_some_and(|c| !c.is_empty()) {
         params["config"] = config;
     }
+    if opts.folder_limit.is_some() {
+        crate::folder_limit::limit_thread(&mut params, opts);
+    }
     params
 }
 
@@ -1348,6 +1397,11 @@ async fn read_stdout(
                     code: CANNOT_ANSWER,
                     message: "Tools are unavailable in the Codex ChatGPT plan preview".into(),
                 }
+            } else if shared.folder_limited && leaves_the_folder(&method) {
+                Incoming::Refuse {
+                    code: CANNOT_ANSWER,
+                    message: "This bot is limited to its folder".into(),
+                }
             } else {
                 server_request(&method, &params, &request_id)
             };
@@ -1392,6 +1446,13 @@ async fn read_stdout(
         }
     }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
+}
+
+/// The requests whose yes runs a command or an edit outside the sandbox. A
+/// limited chat's Codex is told not to make them, and gets no yes if it does.
+fn leaves_the_folder(method: &str) -> bool {
+    method.ends_with("/requestApproval")
+        || matches!(method, "execCommandApproval" | "applyPatchApproval")
 }
 
 /// What Codex asks of the host, by the reader's reckoning.
@@ -2011,6 +2072,12 @@ fn chat_event(
                     input: subagent_input(item),
                     parent_call_id: None,
                 }),
+                "imageView" | "imageGeneration" | "webSearch" => Some(DriverEvent::ToolStarted {
+                    tool_use_id: item_id(item),
+                    name: own_tool_name(item).into(),
+                    input: own_tool_input(item),
+                    parent_call_id: None,
+                }),
                 // Codex's own reasoning item, on models that emit them -
                 // its words, surfaced dim, never mixed into the reply.
                 "reasoning" => item
@@ -2063,6 +2130,7 @@ fn chat_event(
                     images: Vec::new(),
                     parent_call_id: None,
                 }),
+                "imageView" | "imageGeneration" | "webSearch" => Some(own_tool_result(item)),
                 // The subagent is under way; its work follows.
                 "subAgentActivity" if starts_subagent(item) => Some(DriverEvent::ToolResult {
                     tool_use_id: item_id(item),
@@ -2077,6 +2145,137 @@ fn chat_event(
         }
         _ => None,
     }
+}
+
+/// The tool Codex makes pictures with. What it makes is for the user.
+pub const IMAGE_TOOL: &str = "image_generation";
+
+/// Codex's built-in tools that have items of their own, by the names its
+/// model calls them.
+fn own_tool_name(item: &Value) -> &'static str {
+    match item.get("type").and_then(Value::as_str) {
+        Some("imageView") => "view_image",
+        Some("imageGeneration") => IMAGE_TOOL,
+        _ => "web_search",
+    }
+}
+
+fn own_tool_input(item: &Value) -> Value {
+    let given = |key: &str| {
+        item.get(key)
+            .filter(|v| v.as_str().is_some_and(|text| !text.is_empty()))
+            .cloned()
+    };
+    input_of([
+        ("path", given("path")),
+        ("query", given("query")),
+        ("prompt", given("revisedPrompt")),
+    ])
+}
+
+/// A finished built-in tool: the picture looked at or made, or what a search
+/// asked and found.
+fn own_tool_result(item: &Value) -> DriverEvent {
+    let word = |key: &str| item.get(key).and_then(Value::as_str);
+    let (text, images) = match item.get("type").and_then(Value::as_str) {
+        Some("imageView") => (
+            word("path").unwrap_or_default().to_string(),
+            word("path").and_then(picture_at).into_iter().collect(),
+        ),
+        Some("imageGeneration") => {
+            // The bytes ride the item, or only the file it was saved as.
+            let picture = word("result")
+                .filter(|data| !data.is_empty())
+                .map(|data| openremote_harness::Image {
+                    mime: "image/png".into(),
+                    data: data.to_string(),
+                    path: None,
+                })
+                .or_else(|| word("savedPath").and_then(picture_at));
+            let failure = item
+                .pointer("/failure/message")
+                .and_then(Value::as_str)
+                .or_else(|| word("savedPath"));
+            (
+                failure.unwrap_or_default().to_string(),
+                picture.into_iter().collect(),
+            )
+        }
+        _ => (search_words(item), Vec::new()),
+    };
+    DriverEvent::ToolResult {
+        tool_use_id: item_id(item),
+        name: own_tool_name(item).into(),
+        text,
+        is_error: item.get("failure").is_some_and(|why| !why.is_null())
+            || word("status") == Some("failed"),
+        images,
+        parent_call_id: None,
+    }
+}
+
+/// The largest picture file read for a card; the daemon drops larger ones.
+const MAX_PICTURE_FILE: u64 = 25 * 1024 * 1024;
+
+fn picture_at(path: &str) -> Option<openremote_harness::Image> {
+    use base64::Engine;
+    // Asking about a share would send its machine the user's sign-in.
+    if path.starts_with("\\\\") || path.starts_with("//") {
+        return None;
+    }
+    let about = std::fs::metadata(path).ok()?;
+    if !about.is_file() || about.len() > MAX_PICTURE_FILE {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(openremote_harness::Image {
+        // The daemon types a picture by its bytes.
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        path: None,
+    })
+}
+
+/// A web search in words: what was asked or opened, then each address found.
+/// `Opened` marks a page Codex went to, as against one a search only listed.
+fn search_words(item: &Value) -> String {
+    let action = item.get("action").unwrap_or(&Value::Null);
+    let word = |of: &Value, key: &str| {
+        of.get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(String::from)
+    };
+    let mut lines = Vec::new();
+    match action.get("type").and_then(Value::as_str) {
+        Some("openPage" | "findInPage") => {
+            lines.extend(word(action, "url").map(|url| format!("Opened {url}")));
+            lines.extend(word(action, "pattern").map(|what| format!("Looked for {what}")));
+        }
+        _ => {
+            let asked = action.get("queries").and_then(Value::as_array);
+            let asked: Vec<&str> = asked
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if asked.is_empty() {
+                lines.extend(word(action, "query").or_else(|| word(item, "query")));
+            }
+            lines.extend(asked.into_iter().map(String::from));
+        }
+    }
+    let results = item.get("results").and_then(Value::as_array);
+    for found in results.into_iter().flatten().take(20) {
+        let Some(url) = word(found, "url") else {
+            continue;
+        };
+        lines.push(match word(found, "title") {
+            Some(title) => format!("{title} - {url}"),
+            None => url,
+        });
+    }
+    lines.join("\n")
 }
 
 /// The tool that starts a subagent, by the name Codex's model calls it.
@@ -2676,6 +2875,70 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_codex_made_or_looked_at_is_a_step_with_the_picture() {
+        let made = json!({
+            "type": "imageGeneration", "id": "ig-1", "status": "completed",
+            "revisedPrompt": "a small boat", "result": "iVBORw0K"
+        });
+        assert_eq!(own_tool_input(&made), json!({"prompt": "a small boat"}));
+        let DriverEvent::ToolResult {
+            tool_use_id,
+            name,
+            is_error,
+            images,
+            ..
+        } = own_tool_result(&made)
+        else {
+            panic!("a tool result");
+        };
+        assert_eq!(
+            (tool_use_id.as_str(), name.as_str()),
+            ("ig-1", "image_generation")
+        );
+        assert!(!is_error);
+        assert_eq!(images[0].data, "iVBORw0K");
+
+        // A file that is gone is a step without a picture, not a failure.
+        let gone = json!({"type": "imageView", "id": "iv-1", "path": "/no/such/picture.png"});
+        let DriverEvent::ToolResult {
+            name,
+            is_error,
+            images,
+            ..
+        } = own_tool_result(&gone)
+        else {
+            panic!("a tool result");
+        };
+        assert_eq!(name, "view_image");
+        assert!(!is_error);
+        assert!(images.is_empty());
+    }
+
+    #[test]
+    fn a_share_is_never_asked_for_a_picture() {
+        assert!(picture_at("\\\\host\\share\\a.png").is_none());
+        assert!(picture_at("//host/share/a.png").is_none());
+    }
+
+    #[test]
+    fn a_web_search_tells_opened_pages_from_found_ones() {
+        let searched = json!({
+            "type": "webSearch", "id": "ws-1", "query": "tides",
+            "action": {"type": "search", "queries": ["tide tables", "tides today"]},
+            "results": [{"title": "Tides", "url": "https://example.com/t"}, {"url": "https://example.org"}]
+        });
+        assert_eq!(
+            search_words(&searched),
+            "tide tables\ntides today\nTides - https://example.com/t\nhttps://example.org"
+        );
+        let opened = json!({
+            "type": "webSearch", "id": "ws-2", "query": "",
+            "action": {"type": "openPage", "url": "https://example.com/t"}
+        });
+        assert_eq!(search_words(&opened), "Opened https://example.com/t");
+    }
+
+    #[test]
     fn a_failed_or_flagged_mcp_call_is_an_error_with_its_words() {
         let failed = json!({
             "type": "mcpToolCall", "id": "c", "server": "s", "tool": "t",
@@ -2768,6 +3031,60 @@ mod tests {
             assert!(!params.to_string().contains("fake-token-for-tests"));
             opts.resume = Some("saved-thread".into());
         }
+    }
+
+    #[test]
+    fn a_limited_chat_is_limited_on_every_start_and_in_every_mode() {
+        let modes = [
+            None,
+            Some("manual"),
+            Some("accept_edits"),
+            Some("plan"),
+            Some("auto"),
+            Some("bypass_permissions"),
+            Some("never"),
+            Some("on-failure"),
+        ];
+        for mode in modes {
+            for (resume, fork, expected) in [
+                (None, false, "thread/start"),
+                (Some("t"), false, "thread/resume"),
+                (Some("t"), true, "thread/fork"),
+            ] {
+                let (method, params, _) = thread_request(&SpawnOptions {
+                    cwd: PathBuf::from("/w"),
+                    permission_mode: mode.map(String::from),
+                    resume: resume.map(String::from),
+                    fork,
+                    folder_limit: Some(openremote_harness::FolderLimit {
+                        tmp: PathBuf::from("/tmp-of-chat"),
+                        unreadable: vec![],
+                    }),
+                    ..Default::default()
+                });
+                assert_eq!(method, expected);
+                assert!(params.get("sandbox").is_none(), "{mode:?}");
+                assert_eq!(params["permissions"], "rma-folder", "{mode:?}");
+                let policy = &params["approvalPolicy"];
+                assert!(
+                    policy == "never"
+                        || ["sandbox_approval", "rules", "request_permissions"]
+                            .iter()
+                            .all(|ask| policy["granular"][ask] == json!(false)),
+                    "{mode:?}: {policy}"
+                );
+            }
+        }
+        for asks in [
+            "item/commandExecution/requestApproval",
+            "item/fileChange/requestApproval",
+            "item/permissions/requestApproval",
+            "execCommandApproval",
+        ] {
+            assert!(leaves_the_folder(asks), "{asks}");
+        }
+        assert!(!leaves_the_folder("mcpServer/elicitation/request"));
+        assert!(!leaves_the_folder("item/tool/requestUserInput"));
     }
 
     #[test]

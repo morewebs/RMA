@@ -130,6 +130,10 @@ pub struct HarnessHonors {
     pub plugins: bool,
     pub tools: bool,
     pub attachments: bool,
+    /// Its commands and file edits can be kept to one folder on this
+    /// computer, by the system and not by its word.
+    #[serde(default)]
+    pub folder_limit: bool,
 }
 
 /// How a person signs an App's added account in.
@@ -1443,6 +1447,59 @@ pub struct ChatMessage {
     /// chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageRef>,
+    /// The local pictures, sound and video a reply names in its own words
+    /// (`![chart](out/chart.png)`), kept when the reply settled. `source` is
+    /// the address as the reply wrote it, so the reader finds its place.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<MediaRef>,
+}
+
+/// Something kept to be seen, heard or read in the chat: a picture, a sound,
+/// a video, a document. Named by hash like [`ImageRef`], with what a card
+/// needs to draw itself before the bytes arrive.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct MediaRef {
+    pub blob: String,
+    pub mime: String,
+    /// The file's own name, for the card and a saved copy.
+    pub name: String,
+    /// The size in bytes: a reader on another device fetches in parts and
+    /// needs to know when it has them all.
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// The path or address it came from, as it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// What a tool call put in front of the user, as its own card in the chat.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Shown {
+    Media {
+        #[serde(flatten)]
+        media: MediaRef,
+    },
+    Link {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+    },
+    Artifact {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u64>,
+        title: String,
+        /// `document`, `slides`, `page` and so on.
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+    },
+    /// A kind a newer version writes: the event still reads, and the card is
+    /// left out.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A picture as an event names it: the sha256 its bytes are kept under in

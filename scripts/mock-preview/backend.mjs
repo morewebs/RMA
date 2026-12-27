@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { APP_ACCOUNTS, CHAT_APPS, Refusal, createMockModels } from './models.mjs'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
-import { botsScenario, createMockBots } from './bots.mjs'
+import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, githubAnswer } from './github.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockRules, rulesScenario } from './rules.mjs'
@@ -13,6 +13,7 @@ import { createMockReplies } from './replies.mjs'
 import { createMockOutside } from './outside.mjs'
 import { createMockSearch, searchChats } from './search.mjs'
 import { usageAccounts } from './usage.mjs'
+import { createMockMedia } from './media.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -62,7 +63,7 @@ const previewApp = ([id, name]) => ({
   ...(APP_ACCOUNTS[id] ? { app_accounts: APP_ACCOUNTS[id] } : {}),
   ...(id === 'codex' ? { sign_in_methods: ['device_code', 'browser_oauth', 'chatgpt_plan'] } : {}),
   custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
-  honors: { attachments: true, effort: true, model: true },
+  honors: { attachments: true, effort: true, model: true, folder_limit: id === 'codex' },
   fast_supported: id === 'claude',
   // The daemon's own rows (canonical_permission_modes in openremote-core).
   permission_modes: [{ w: 'manual', l: 'Manual' }, { w: 'accept_edits', l: 'Accept edits' }, { w: 'plan', l: 'Plan' },
@@ -94,7 +95,9 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage', 'media']
+
+const sampleMedia = await createMockMedia()
 
 // Dictation as it is in this checkout, so its real page runs in the preview.
 const DICTATION = new URL('../../examples/plugins/dictation/', import.meta.url)
@@ -320,8 +323,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       ]
     }
     // What people have with their bots today, and the lists it must leave.
-    const bots = ['bots', 'search'].includes(next) ? botsScenario({ session, now }) : null
+    const bots = ['bots', 'bot-events', 'search'].includes(next) ? botsScenario({ session, now }) : null
     if (bots) {
+      if (next === 'bot-events') Object.assign(bots, { routines: eventRoutines({ now }), ghNeeds: 'gh_signed_out' })
       if (next === 'search') bots.chats.push(...searchChats({ session, now }))
       mockBots.reset(bots)
       projects = bots.projects
@@ -359,6 +363,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         addEvent(chat, { type: 'tool.result', name: 'write', turn: 1, output: 'Created file successfully: hello.md', is_error: false })
         addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 1, input: { file_path: '/preview/rma/src/App.jsx', old_string: 'const greeting = "Hello"\nreturn greeting', new_string: 'const greeting = "Welcome back"\nreturn greeting' } })
         addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 1, output: 'Updated successfully', is_error: false })
+      }
+      if (next === 'media' && chat.id === 'design-review') {
+        for (const event of sampleMedia.script()) addEvent(chat, event)
+        continue
       }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual RMA UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
@@ -601,6 +609,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const { body: answer, status } = await mockSearch.answer(url.searchParams, { other: true })
         return reply(res, answer, status)
       }
+      if (scenario === 'media' && method === 'GET') {
+        const answer = sampleMedia.answer(path, url.searchParams)
+        if (answer?.bytes) return res.writeHead(200, { 'Content-Type': answer.mime }).end(answer.bytes)
+        if (answer) return reply(res, answer.body ?? { error: answer.error }, answer.code)
+      }
       if (scenario === 'outside') {
         if (path === '/__preview/outside' && method === 'POST') {
           mockOutside.set(body.open !== false)
@@ -617,12 +630,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/rma', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
       })
       // The Apps' own history: a bot's chat RMA has already, and one from a terminal.
-      if (['bots', 'search'].includes(scenario) && path === '/native-chats') {
+      if (['bots', 'bot-events', 'search'].includes(scenario) && path === '/native-chats') {
         const row = (letter, title, more) => ({ id: letter.repeat(32), source_id: 'preview', app: 'claude', title, cwd: '/preview/rma', updated_at: Date.now() - 3_600_000, archived: false, conflict: false, generation: letter, running: false, ...more })
         return reply(res, { epoch: 'preview', revision: 1, sources: [], total: 2, next: null,
           rows: [row('b', 'Compare the two map libraries', { managed: true }), row('c', 'Asked in a terminal')] })
       }
-      if (['island', 'bots', 'search'].includes(scenario) && path === '/native-chats/stream') {
+      if (['island', 'bots', 'bot-events', 'search'].includes(scenario) && path === '/native-chats/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
         res.write('data: {"epoch":"preview","rev":1}\n\n')
         return undefined
@@ -738,7 +751,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const { body: answer, status } = await mockSearch.answer(url.searchParams)
         return reply(res, answer, status)
       }
-      if (['showcase', 'bots', 'first-bot', 'search'].includes(scenario)) {
+      if (['showcase', 'bots', 'bot-events', 'first-bot', 'search'].includes(scenario)) {
         const answer = mockBots.handle(method, path, body)
         if (answer) return reply(res, answer.body, answer.status)
       }
@@ -1083,7 +1096,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots', 'automations'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots', 'bot-events', 'automations'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })

@@ -17,6 +17,7 @@
 mod chatgpt_plan;
 mod connection;
 pub mod driver;
+mod folder_limit;
 mod managed_account;
 pub mod resolve;
 mod tasks;
@@ -24,7 +25,7 @@ mod tool_hook;
 
 use std::path::Path;
 
-pub use driver::{Driver, commands, models, models_on};
+pub use driver::{Driver, IMAGE_TOOL, commands, models, models_on};
 pub use managed_account::{
     configure_managed_account, managed_identity, managed_identity_from_auth,
 };

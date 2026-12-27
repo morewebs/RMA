@@ -1095,7 +1095,7 @@
   overflow: auto;
 }
 
-.bs-svg-stage svg {
+.bs-svg-stage img {
   max-width: 100%;
   height: auto;
 }
@@ -1113,12 +1113,26 @@
 }
 
 .bs-page-iframe {
+  flex: 1;
   width: 100%;
   min-height: 360px;
-  border: 1px solid var(--border, var(--line));
-  border-radius: var(--radius-control);
-  background: var(--bg-app);
+  border: 0;
+  background: #fff;
 }
+
+/* A page has a background of its own, so it takes the canvas edge to edge. */
+.bs-art-content:has(> .bs-art-page) { padding: 0; }
+.bs-art-page { flex: 1; min-height: 0; }
+
+/* On a phone the artifact is a screen, one slim header over it. */
+.dv-modal.bs-art-screen { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.bs-art-screen-head { flex: none; align-items: center; padding: 4px 4px 4px 16px; }
+.bs-art-screen-head > .dv-modal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-art-screen-head > .dv-modal-close > svg { width: var(--icon-navigation); height: var(--icon-navigation); }
+.bs-art-screen .bs-page-iframe { min-height: 0; }
+.bs-art-screen[data-comments] .bs-art-content { display: none; }
+.bs-art-screen .bs-comments-panel { flex: 1; max-height: none; border-top: 0; background: none; }
+.bs-art-screen .bs-comments-panel > .bs-section-head { display: none; }
 
 .bs-cap-log {
   padding: 8px 10px;

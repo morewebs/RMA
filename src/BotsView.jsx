@@ -14,13 +14,14 @@ import BotFace from './BotFace.jsx'
 import BotGroups from './BotGroups.jsx'
 import BotImport from './BotImport.jsx'
 import BotList, { GroupFace } from './BotList.jsx'
-import BotQuestions from './BotQuestions.jsx'
+import BotQuestions, { FolderLimitNotice } from './BotQuestions.jsx'
 import BotTemplateGallery from './BotTemplateGallery.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import {
   OWN_MACHINE, botScreen, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey, isBackgroundRun,
   isGroupKey, landingBot, movedOrder, neighbourBot, onMachine, orderBots, parseBotsView, placesOf, runTitle, runWord, screenView, sessionsById,
 } from './bot-chats.js'
+import { limitNotice } from './bot-folder-limit.js'
 import { botsOn, rememberBots } from './bot-names.js'
 import { changesRun, chatPermission } from './bot-run.js'
 import { startersFor } from './bot-starters.js'
@@ -412,13 +413,20 @@ export default function BotsView({
   const face = crew ? <GroupFace bots={crew.members} /> : <BotFace botId={key ?? ''} avatar={bot?.config.avatar ?? lost?.avatar} dim={deleted || bot?.config.paused} />
   const status = exists ? statusOf(key, bot ? { questions: countNeedsYou(bot), paused: bot.config.paused || !bot.config.enabled } : {}) : null
   const online = machines.find((each) => each.id === machine)?.online !== false
-  const cards = bot && (
+  // In a group, one limited bot limits all of it.
+  const limits = (bot ? [bot] : crew?.members ?? NO_ROWS).map(({ config }) => {
+    const notice = limitNotice(config, allHarnesses.find((app) => app.id === config.harness_id), harnessLabel(config.harness_id, allHarnesses) || config.harness_id, Boolean(config.backend && config.backend.kind !== 'local_app'), Boolean(crew))
+    const answer = (isolated_computer) => mutateBot(config.id, (bundle) => ({ ...bundle, config: { ...bundle.config, isolated_computer, folder_limit_answered: true } }))
+    return notice && <FolderLimitNotice key={config.id} {...notice} onKeep={() => answer(true)} onTurnOff={() => answer(false)} />
+  }).filter(Boolean)
+  const questions = bot && (
     <BotQuestions bot={bot}
       onRespondQuestion={(id, question, reply) => change((now) => client.respondQuestion(id, question, reply, now))}
       onDismissQuestion={(id, question) => change((now) => client.dismissQuestion(id, question, now))}
       onReplyThread={(id, thread, text) => mutateBot(id, (bundle) => replyToBotThread(bundle, thread, text))}
       onCloseThread={(id, thread) => mutateBot(id, (bundle) => closeBotThread(bundle, thread))} />
   )
+  const cards = (bot || limits.length > 0) && <>{limits}{questions}</>
   const startFresh = () => {
     keep(place, { chats: { [key]: { fresh: true } } })
     if (route.chat) onNavigate(botsView(key), { replace: true })

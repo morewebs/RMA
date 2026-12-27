@@ -14,6 +14,7 @@
 //! changes shape.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -25,6 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openremote_core::{Session, SessionId, SessionStatus};
+use openremote_machine::git::{Links, in_main};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -149,13 +151,10 @@ struct Output {
 
 /// `git <args>` in `dir`. A non-zero exit is an error carrying git's own
 /// words (stderr, or stdout when stderr says nothing).
-async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
+async fn git<A: AsRef<OsStr>>(dir: &Path, args: &[A], run: Run<'_>) -> Result<Output, String> {
+    let cmd = openremote_machine::git::command("git", dir, args);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.env("GCM_INTERACTIVE", "never")
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS", "")
         .env("LC_ALL", "C")
@@ -251,8 +250,32 @@ async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> 
     })
 }
 
-async fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
+async fn git_text<A: AsRef<OsStr>>(dir: &Path, args: &[A]) -> Result<String, String> {
     git(dir, args, Run::default()).await.map(|o| o.stdout)
+}
+
+/// `git add -A` at `top`, into `index` or the worktree's own, but a repository
+/// inside this one is only recorded, never looked into.
+async fn add_all(top: &Path, index: Option<&Path>) -> Result<(), String> {
+    /// Every file of a large repository, on a line each.
+    const MAX_LISTED: usize = 512 * 1024 * 1024;
+    let run = || Run {
+        envs: index
+            .map(|index| ("GIT_INDEX_FILE", index.as_os_str().to_owned()))
+            .into_iter()
+            .collect(),
+        timeout: Some(WRITE_TIMEOUT),
+        max_out: Some(MAX_LISTED),
+        ..Run::default()
+    };
+    let listed = git(top, Links::LIST, run()).await?;
+    if listed.truncated {
+        return Err("the repository has too many files".into());
+    }
+    for call in Links::read(top, &listed.stdout)?.add(&["-A"]) {
+        git(top, &call, run()).await?;
+    }
+    Ok(())
 }
 
 /// One mutating git operation per repository at a time: a commit and a push
@@ -311,13 +334,15 @@ pub struct Created {
 
 /// Make a new worktree on a new branch from the commit `folder` is at.
 pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, String> {
-    let place = crate::git_place::place(folder).ok_or_else(|| {
-        format!(
-            "{} is not in a git repository, so a chat there can't have a worktree of its own",
-            folder.display()
-        )
-    })?;
-    let base_sha = git_text(folder, &["rev-parse", "--verify", "HEAD"])
+    let place = crate::git_place::place(folder)
+        .filter(|_| crate::git_place::root(folder).is_some())
+        .ok_or_else(|| {
+            format!(
+                "{} is not in a git repository, so a chat there can't have a worktree of its own",
+                folder.display()
+            )
+        })?;
+    let base_sha = git_text(&place.root, &["rev-parse", "--verify", "HEAD"])
         .await
         .map_err(|_| {
             "this repository has no commit yet, so there is nothing to start a worktree from"
@@ -336,7 +361,7 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
     let gate = repo_gate(&place.main);
     let _gate = gate.lock().await;
     git(
-        folder,
+        &place.root,
         &["worktree", "add", "-b", &branch, &path_text, &base_sha],
         Run {
             timeout: Some(WRITE_TIMEOUT),
@@ -364,7 +389,7 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
         }
         None => path.clone(),
     };
-    if let Ok(status) = git_text(folder, &["status", "--porcelain"]).await {
+    if let Ok(status) = git_text(&place.root, &["status", "--porcelain"]).await {
         let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
         if changed > 0 {
             notes.push(format!(
@@ -395,8 +420,8 @@ pub async fn discard_worktree(wt: &ChatWorktree) {
     let _gate = gate.lock().await;
     let path = wt.path.to_string_lossy().into_owned();
     if git(
-        &wt.origin,
-        &["worktree", "remove", &path],
+        &wt.repo,
+        &in_main(&wt.repo, &["worktree", "remove", &path]),
         Run {
             timeout: Some(WRITE_TIMEOUT),
             ..Run::default()
@@ -405,7 +430,8 @@ pub async fn discard_worktree(wt: &ChatWorktree) {
     .await
     .is_ok()
     {
-        let _ = git_text(&wt.origin, &["branch", "-d", &wt.branch]).await;
+        let branch = in_main(&wt.repo, &["branch", "-d", &wt.branch]);
+        let _ = git_text(&wt.repo, &branch).await;
     }
 }
 
@@ -615,6 +641,44 @@ pub fn is_github(url: &str) -> bool {
     lower.contains("github.com/") || lower.contains("github.com:")
 }
 
+/// `owner/name` of a remote on github.com.
+fn github_name(url: &str) -> Option<String> {
+    const HOST: &str = "github.com";
+    let url = safe_url(url);
+    let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+    let rest = rest.strip_prefix("git@").unwrap_or(rest);
+    let host = rest.get(..HOST.len())?;
+    let path = rest[HOST.len()..].strip_prefix(['/', ':'])?;
+    let path = path.trim_end_matches('/');
+    let name = path.strip_suffix(".git").unwrap_or(path);
+    let known = host.eq_ignore_ascii_case(HOST) && openremote_bots::is_repository(name);
+    known.then(|| name.to_string())
+}
+
+/// The GitHub repositories these folders are copies of, in their order.
+pub(crate) async fn github_repositories(folders: Vec<PathBuf>) -> Vec<String> {
+    use futures_util::StreamExt as _;
+    const MOST_FOLDERS: usize = 60;
+    const AT_ONCE: usize = 8;
+    let remotes = futures_util::stream::iter(folders.into_iter().take(MOST_FOLDERS))
+        .map(|folder| async move { git_text(&folder, &["remote", "-v"]).await })
+        .buffered(AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+    let mut names: Vec<String> = Vec::new();
+    // A folder that is no repository has none.
+    for line in remotes.iter().flatten().flat_map(|said| said.lines()) {
+        let url = line.split_whitespace().nth(1);
+        let Some(name) = url.and_then(github_name) else {
+            continue;
+        };
+        if !names.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 #[derive(Serialize)]
 struct Commit {
     sha: String,
@@ -786,16 +850,7 @@ pub async fn working_diff(data_dir: &Path, top: &Path) -> Result<(String, bool),
     }
     let env = || vec![("GIT_INDEX_FILE", tmp.clone().into_os_string())];
     let result = async {
-        git(
-            top,
-            &["add", "-A", "--", "."],
-            Run {
-                envs: env(),
-                timeout: Some(WRITE_TIMEOUT),
-                ..Run::default()
-            },
-        )
-        .await?;
+        add_all(top, Some(&tmp)).await?;
         let out = git(
             top,
             &[
@@ -906,11 +961,7 @@ async fn post_commit(
     if busy_under(&app, &top, None).is_some() {
         return json_error(StatusCode::CONFLICT, BUSY_HERE);
     }
-    let write = Run {
-        timeout: Some(WRITE_TIMEOUT),
-        ..Run::default()
-    };
-    if let Err(e) = git(&top, &["add", "-A", "--", "."], write).await {
+    if let Err(e) = add_all(&top, None).await {
         return json_error(StatusCode::BAD_GATEWAY, &e);
     }
     let staged = git_text(&top, &["diff", "--cached", "--name-only", "-z"]).await;
@@ -1178,7 +1229,8 @@ fn path_key(raw: &str) -> String {
 
 /// Whether git still lists `path` as one of the repository's worktrees.
 async fn registered(repo: &Path, path: &Path) -> Result<bool, String> {
-    let list = git_text(repo, &["worktree", "list", "--porcelain"]).await?;
+    let list = in_main(repo, &["worktree", "list", "--porcelain"]);
+    let list = git_text(repo, &list).await?;
     let want = path_key(&path.to_string_lossy());
     let canon = std::fs::canonicalize(path)
         .ok()
@@ -1200,6 +1252,18 @@ async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Valu
         return Ok(Some(json!({
             "code": "uncommitted",
             "error": format!("the worktree has {changed} uncommitted change(s) - commit them, or discard them, first"),
+        })));
+    }
+    // The status above says nothing of what changed inside these.
+    let links = Links::read(wt, &git_text(wt, Links::LIST).await?)?;
+    let inside = links.filled(wt);
+    if !inside.is_empty() {
+        return Ok(Some(json!({
+            "code": "repositories",
+            "error": format!(
+                "the worktree has other git repositories inside it ({}), and they may hold unsaved work - save what you need there, then remove the worktree yourself with git worktree remove --force",
+                inside.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+            ),
         })));
     }
     let git_dir = PathBuf::from(
@@ -1351,7 +1415,7 @@ async fn post_remove_worktree(
             }
             last = git(
                 &wt.repo,
-                &["worktree", "remove", &path],
+                &in_main(&wt.repo, &["worktree", "remove", &path]),
                 Run {
                     timeout: Some(WRITE_TIMEOUT),
                     ..Run::default()
@@ -1386,12 +1450,15 @@ async fn post_remove_worktree(
     // and nowhere on this machine.
     let merged = git_text(
         &wt.repo,
-        &["merge-base", "--is-ancestor", &wt.branch, "HEAD"],
+        &in_main(
+            &wt.repo,
+            &["merge-base", "--is-ancestor", &wt.branch, "HEAD"],
+        ),
     )
     .await
     .is_ok();
     let deleted = merged
-        && git_text(&wt.repo, &["branch", "-d", &wt.branch])
+        && git_text(&wt.repo, &in_main(&wt.repo, &["branch", "-d", &wt.branch]))
             .await
             .is_ok();
     let branch_kept = (!deleted).then(|| {
@@ -1440,6 +1507,28 @@ pub fn routes() -> Router<Arc<App>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remote_on_github_names_its_repository() {
+        for url in [
+            "https://github.com/acme/app.git",
+            "https://me:token@github.com/acme/app",
+            "git@github.com:acme/app.git",
+            "ssh://git@github.com/acme/app.git",
+            "https://GitHub.com/acme/app/",
+        ] {
+            assert_eq!(github_name(url).as_deref(), Some("acme/app"), "{url}");
+        }
+        for url in [
+            "https://gitlab.com/acme/app.git",
+            "https://github.com.evil.example/acme/app",
+            "https://github.com/acme",
+            "../app",
+            "",
+        ] {
+            assert_eq!(github_name(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn porcelain_v2_reads_the_branch_line_and_every_kind_of_file() {
@@ -1618,6 +1707,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_subfolder_that_looks_like_a_repository_gets_no_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let src = repo.join("src");
+        sh(&src, &["init", "-q", "--bare", "."]).await;
+        let data = tmp.path().join("data");
+        let err = create_worktree(&data, &src).await.err().unwrap();
+        assert!(err.contains("not in a git repository"), "{err}");
+        assert!(create_worktree(&data, &repo).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_with_a_repository_inside_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let made = create_worktree(&tmp.path().join("data"), &repo)
+            .await
+            .unwrap();
+        let wt = made.record.path.clone();
+        assert_eq!(removal_blocker(&wt, true).await.unwrap(), None);
+        let sub = wt.join("lib");
+        std::fs::create_dir(&sub).unwrap();
+        sh(&sub, &["init", "-q", "-b", "main"]).await;
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "lib"];
+        sh(&sub, &[&who[..], &commit].concat()).await;
+        sh(&wt, &["add", "lib"]).await;
+        sh(&wt, &["commit", "-q", "-m", "with lib"]).await;
+        let blocked = removal_blocker(&wt, true).await.unwrap().unwrap();
+        assert_eq!(blocked["code"], "repositories");
+        assert!(blocked["error"].as_str().unwrap().contains("(lib)"));
+    }
+
+    #[tokio::test]
     async fn the_diff_shows_untracked_files_and_leaves_the_staging_area_as_it_was() {
         let tmp = tempfile::tempdir().unwrap();
         let (repo, _) = a_repo(tmp.path()).await;
@@ -1655,7 +1778,9 @@ mod tests {
         sh(&wt, &["commit", "-q", "-m", "second"]).await;
         let pushed = push(&wt).await.unwrap();
         assert_eq!(pushed["branch"], made.record.branch.as_str());
-        let remote_head = sh(&bare, &["rev-parse", &made.record.branch]).await;
+        // It has no `.git`, so it is named.
+        let remote_head = ["--git-dir=.", "rev-parse", &made.record.branch];
+        let remote_head = sh(&bare, &remote_head).await;
         assert_eq!(remote_head, sh(&wt, &["rev-parse", "HEAD"]).await);
         let raw = git_text(&wt, &["status", "--porcelain=v2", "--branch", "-z"])
             .await

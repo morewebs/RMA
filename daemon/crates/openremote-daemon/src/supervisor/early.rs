@@ -186,7 +186,8 @@ impl Supervisor {
             let endpoint = binding.map(|b| b.endpoint.clone());
             let opts = self.start_options(&now.session, endpoint, now.account.clone(), None);
             let shared = binding.is_some_and(|b| b.grant.is_some());
-            shared == up.grant.is_some() && same_start(&opts, &up.opts, shared)
+            shared == up.grant.is_some()
+                && opts.is_ok_and(|opts| same_start(&opts, &up.opts, shared))
         });
         let alive = up.still_there();
         let Some(now) = now.filter(|_| alive) else {

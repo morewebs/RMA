@@ -5,7 +5,6 @@ import {
   STARTER_TEMPLATES,
   TEMPLATE_CATEGORIES,
   categoryLabel,
-  connectorLabel,
   filterTemplates,
 } from './bots.js'
 
@@ -47,7 +46,6 @@ export default function BotTemplateGallery({
       ) : (
         <ul className="bt-template-list">
           {visible.map((template) => {
-            const connectors = (template.recommended_connectors ?? []).map(connectorLabel)
             return (
               <li key={template.id}>
                 <button type="button" className="bt-template" onClick={() => onUseTemplate(template)}>
@@ -55,7 +53,6 @@ export default function BotTemplateGallery({
                   <span className="bt-template-copy">
                     <strong>{template.name}</strong>
                     <span>{template.summary}</span>
-                    {connectors.length > 0 && <small>Works with {connectors.join(', ')}</small>}
                   </span>
                   <CaretRight size={16} className="bt-template-arrow" aria-hidden="true" />
                 </button>

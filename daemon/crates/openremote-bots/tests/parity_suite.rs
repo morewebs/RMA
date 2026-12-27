@@ -989,3 +989,224 @@ fn turning_a_routine_back_on_by_an_edit_keeps_the_cap() {
         Err(RoutineError::EnabledCapReached(_))
     ));
 }
+
+fn on_failed_checks(only_tells: bool) -> RoutineEvent {
+    RoutineEvent {
+        kind: EventKind::CheckFailed,
+        repository: Some("acme/app".into()),
+        only_tells,
+        until: None,
+    }
+}
+
+fn new_event_routine(event: RoutineEvent, replaces: Option<String>) -> NewEventRoutine {
+    NewEventRoutine {
+        bot_id: "bot-a".into(),
+        owner_id: "me".into(),
+        name: "Failed checks".into(),
+        instruction: "Find out why".into(),
+        event,
+        enabled: true,
+        replaces,
+    }
+}
+
+#[test]
+fn an_event_routine_is_a_routine_without_a_time() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let made = store
+        .create_event_routine(new_event_routine(on_failed_checks(true), None))
+        .unwrap();
+    let row = store.list_merged().unwrap().remove(0);
+    assert_eq!(row.kind, "routine");
+    assert_eq!(row.band, RoutineBand::EventOrManual);
+    assert_eq!(row.starts, "When a check fails in acme/app");
+    assert_eq!(row.does, "Only tell you");
+    assert_eq!(row.next_fire_at_ms, None);
+
+    // The clock never starts it.
+    store.refresh_next_fires(i64::MAX - 1).unwrap();
+    let due = store.collect_due(i64::MAX - 1, |_| false).unwrap();
+    assert!(due.due.is_empty() && due.missed.is_empty());
+
+    store.pause_routine(&made.id).unwrap();
+    assert!(store.resume_routine(&made.id).unwrap().enabled);
+
+    // To the clock and back, in place.
+    let clock = RoutineEdit {
+        cron_5: Some("0 9 * * *".into()),
+        timezone: Some("UTC".into()),
+        ..Default::default()
+    };
+    store.edit_row(&made.id, &clock).unwrap();
+    assert_eq!(store.list_routines().unwrap()[0].event, None);
+    let event = RoutineEdit {
+        event: Some(on_failed_checks(false)),
+        ..Default::default()
+    };
+    store.edit_row(&made.id, &event).unwrap();
+    let saved = store.list_routines().unwrap().remove(0);
+    assert_eq!(saved.event, Some(on_failed_checks(false)));
+    assert!(saved.cron_5.is_empty());
+
+    let mut nowhere = on_failed_checks(false);
+    nowhere.repository = Some("acme/app/../../user".into());
+    assert!(matches!(
+        store.create_event_routine(new_event_routine(nowhere, None)),
+        Err(RoutineError::InvalidInput(_))
+    ));
+}
+
+/// Only telling is done in a chat of its own, never in one that may do more.
+#[test]
+fn a_routine_that_comes_to_only_tell_leaves_the_chat_it_went_on_in() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let chat = Some("chat-1".to_string());
+    let made = store
+        .create_routine(
+            "bot-a",
+            "me",
+            "Checks",
+            "Look",
+            "0 9 * * *",
+            "UTC",
+            chat,
+            None,
+            true,
+        )
+        .unwrap();
+    for (only_tells, target) in [(false, Some("chat-1")), (true, None)] {
+        let edit = RoutineEdit {
+            event: Some(on_failed_checks(only_tells)),
+            ..Default::default()
+        };
+        store.edit_row(&made.id, &edit).unwrap();
+        let saved = store.list_routines().unwrap().remove(0);
+        assert_eq!(saved.target_session_id.as_deref(), target);
+    }
+}
+
+#[test]
+fn a_routine_saved_before_events_worked_is_kept_off_until_it_is_finished() {
+    let tmp = TempDir::new().unwrap();
+    let state = serde_json::json!({ "goals": [
+        {
+            "id": "goal-1", "bot_id": "bot-a", "owner_id": "me", "title": "Failed checks",
+            "instruction": "Find out why", "status": "active", "created_at_ms": 1,
+            "triggers": [{ "id": "trg-1", "source": "github", "event": "check_run.failed" }]
+        },
+        {
+            "id": "goal-2", "bot_id": "bot-a", "owner_id": "me", "title": "Messages",
+            "instruction": "Read them", "status": "active", "created_at_ms": 1,
+            "triggers": [{ "id": "trg-2", "source": "slack", "event": "message.posted" }]
+        },
+        {
+            "id": "goal-3", "bot_id": "bot-a", "owner_id": "me", "title": "No event",
+            "instruction": "Go on", "status": "active", "created_at_ms": 1
+        }
+    ] });
+    std::fs::write(tmp.path().join("routines-state.json"), state.to_string()).unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    assert_eq!(store.set_aside_old_events().unwrap(), 2);
+    assert_eq!(store.set_aside_old_events().unwrap(), 0);
+
+    let rows = store.list_merged().unwrap();
+    let row = |id: &str| rows.iter().find(|row| row.id == id).unwrap();
+    assert!(!row("goal-1").enabled && !row("goal-2").enabled && row("goal-3").enabled);
+    assert_eq!(
+        row("goal-1").event.as_ref().map(|event| event.kind),
+        Some(EventKind::CheckFailed)
+    );
+    assert_eq!(row("goal-2").event, None);
+    assert!(row("goal-1").note.is_some() && row("goal-3").note.is_none());
+
+    // Neither a switch nor an edit starts it as it is.
+    assert!(matches!(
+        store.set_goal_status("goal-1", GoalStatus::Active),
+        Err(RoutineError::InvalidInput(_))
+    ));
+    let on = RoutineEdit {
+        enabled: Some(true),
+        ..Default::default()
+    };
+    assert!(store.edit_row("goal-1", &on).is_err());
+
+    let made = store
+        .create_event_routine(new_event_routine(
+            on_failed_checks(false),
+            Some("goal-1".into()),
+        ))
+        .unwrap();
+    let rows = store.list_merged().unwrap();
+    assert!(rows.iter().any(|row| row.id == made.id && row.enabled));
+    assert!(!rows.iter().any(|row| row.id == "goal-1"));
+
+    // An older console still saves one the old way.
+    let old = store.add_goal_trigger("goal-3", "github", "push", None);
+    assert_eq!(old.unwrap().status, GoalStatus::Paused);
+}
+
+#[test]
+fn an_event_an_older_rma_dropped_turns_the_routine_off() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let made = store
+        .create_event_routine(new_event_routine(on_failed_checks(false), None))
+        .unwrap();
+    let path = tmp.path().join("routines-state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    state["routines"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("event");
+    std::fs::write(&path, state.to_string()).unwrap();
+
+    assert_eq!(store.set_aside_old_events().unwrap(), 1);
+    let row = store.list_merged().unwrap().remove(0);
+    assert!(!row.enabled && row.note.is_some());
+    assert!(store.resume_routine(&made.id).is_err());
+}
+
+#[test]
+fn finds_nobody_reads_pause_the_event_routine_too() {
+    let tmp = TempDir::new().unwrap();
+    let store = RoutinesStore::in_data_dir(tmp.path());
+    let made = store
+        .create_event_routine(new_event_routine(on_failed_checks(true), None))
+        .unwrap();
+    for _ in 0..PROACTIVITY_AUTO_PAUSE_IGNORED {
+        store
+            .record_check_in_item("bot-a", Some(made.id.clone()), "me", "A find", "More")
+            .unwrap();
+    }
+    let row = store.list_merged().unwrap().remove(0);
+    assert!(!row.enabled && row.note.is_some());
+}
+
+#[test]
+fn a_sentence_that_starts_on_an_event_says_which() {
+    let read =
+        |said: &str| parse_routine_sentence(said, Some("bot-a"), "UTC", &["slack".into()], &[]);
+    let RoutineReadOutcome::Ready { draft } = read("When a check fails on GitHub, find out why")
+    else {
+        panic!("not ready");
+    };
+    assert_eq!(draft.starts, "event");
+    assert_eq!(draft.does, "act");
+    assert_eq!(draft.event, Some(EventKind::CheckFailed));
+    let RoutineReadOutcome::Ready { draft } = read("Let me know when a check fails") else {
+        panic!("not ready");
+    };
+    assert_eq!((&*draft.starts, &*draft.does), ("event", "only_tell"));
+    assert!(matches!(
+        read("When the moon rises, howl"),
+        RoutineReadOutcome::NeedsMore { missing, .. } if missing == "event"
+    ));
+    let RoutineReadOutcome::Ready { draft } = read("Every day at 9am comment on new issues") else {
+        panic!("not ready");
+    };
+    assert_eq!(draft.starts, "schedule");
+}

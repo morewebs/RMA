@@ -1,0 +1,122 @@
+/* What an agent puts in the conversation. Content sits on the page: files,
+   sounds and links are lines, pictures and films are tiles, nothing is boxed. */
+
+.cm-shown { display: grid; }
+.cm-shown > :has(> .cm-tiles) + *, .cm-shown > * + :has(> .cm-tiles) { margin-top: 8px; }
+.md-media { display: block; margin: 8px 0; }
+.md-media[hidden] { display: none; }
+.cm-quiet { min-width: 0; overflow: hidden; color: var(--text-3); font: var(--type-ui) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.cm-caption { margin: 4px 0 0; color: var(--text-2); font: var(--type-ui) var(--font-sans); overflow-wrap: anywhere; }
+
+/* ── one line ── */
+.cm-line-item { display: flex; width: 100%; min-height: var(--control-compact); align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text-2); text-align: start; text-decoration: none; cursor: pointer; }
+.cm-line-item:disabled { cursor: default; }
+.cm-line-item > svg { flex: none; }
+.cm-name { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-1); font: 500 var(--type-label) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+/* One size along the line: weight and colour tell the name from its detail. */
+.cm-line-item > .cm-quiet { flex: 1 1 0; min-width: 6ch; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.cm-line-item:hover:not(:disabled) .cm-name { text-decoration: underline; text-underline-offset: 0.16em; }
+.cm-line-item + .cm-caption { margin: 0 0 0 24px; }
+.cm-line-item + .cm-tiles { margin-top: 4px; }
+.cm-sound { display: block; width: 100%; max-width: 420px; height: 40px; }
+
+/* ── tiles ── */
+.cm-tiles { display: grid; gap: 4px; }
+.cm-tiles[data-count='1'] { max-width: 560px; }
+.cm-tiles[data-count='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cm-tiles[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cv-work > .cm-tiles { margin-top: 6px; }
+.cm-tile { position: relative; display: grid; aspect-ratio: 1; overflow: hidden; padding: 0; border: 0; border-radius: var(--radius-compact); background: none; place-items: center; cursor: pointer; }
+.cm-tiles[data-count='1'] > .cm-tile { aspect-ratio: 16 / 10; }
+.cm-tiles[data-count='2'] > .cm-tile { aspect-ratio: 4 / 3; }
+.cm-tile > :is(img, video) { display: block; width: 100%; height: 100%; min-height: 0; grid-area: 1 / 1; object-fit: cover; object-position: top; }
+.cm-tile > img[data-small] { object-fit: scale-down; object-position: 0 0; }
+.cm-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.cm-tile-mark { z-index: 1; grid-area: 1 / 1; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 60%)); }
+/* Its shade is what makes the count readable over the picture. */
+.cm-tile-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 55%); color: #fff; font: 500 var(--type-title) var(--font-sans); }
+
+.cm-artifact-scale { display: block; width: 200%; height: 200%; overflow: hidden; transform: scale(0.5); transform-origin: 0 0; place-self: start; text-align: start; }
+.cm-artifact-scale :is(.bs-doc-outline, .bs-slide-nav, .bs-slide-notes, .bs-section-head) { display: none; }
+.cm-artifact-scale :is(.bs-card, .bs-slide-stage, .bs-svg-stage) { border: 0; background: none; box-shadow: none; }
+.cm-artifact-page { display: block; width: 100%; height: 100%; min-height: 60dvh; border: 0; background: #fff; }
+.cm-artifact-scale .cm-artifact-page { min-height: 0; }
+
+/* The room a local picture takes while the reply is still arriving. */
+.md-media.is-coming { max-width: 560px; aspect-ratio: 16 / 10; }
+.cm-tiles > .md-media.is-coming { margin: 0; aspect-ratio: 1; overflow: hidden; }
+.cm-tiles[data-count='2'] > .md-media.is-coming { aspect-ratio: 4 / 3; }
+.md-picture-words { color: var(--text-3); }
+
+/* ── a tile opened large ── */
+.cm-viewer { display: grid; width: min(92vw, 1600px); height: min(92dvh, 1200px); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; color: #fff; }
+.cm-viewer:focus { outline: none; }
+.dv-modal-backdrop.cm-viewer-back { padding: 12px; background: rgb(0 0 0 / 86%); }
+.cm-viewer-stage { display: grid; min-height: 0; place-items: center; }
+.cm-viewer-stage > :is(img, video) { display: block; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.cm-viewer-foot { display: flex; align-items: center; gap: 4px; font: var(--type-ui) var(--font-sans); font-variant-numeric: tabular-nums; }
+.cm-viewer-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-viewer-foot button { display: grid; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; place-items: center; cursor: pointer; }
+.cm-viewer-foot button:hover:not([aria-disabled='true']) { background: rgb(255 255 255 / 14%); }
+.cm-viewer-foot button[aria-disabled='true'] { opacity: 0.35; cursor: default; }
+.cm-viewer-foot button:focus-visible { outline: 2px solid var(--focus-ring); }
+
+/* ── the preview a file opens ── */
+.dv-modal.cm-preview { display: flex; width: min(860px, calc(100vw - 32px)); height: min(80dvh, 900px); flex-direction: column; overflow: hidden; }
+.cm-preview .dv-modal-head { flex: none; gap: 12px; }
+.cm-preview-body { flex: 1; min-height: 0; margin-top: 14px; overflow: auto; }
+.cm-preview .cm-preview-note { margin: 0 0 10px; color: var(--text-3); font: var(--type-ui) var(--font-sans); }
+.cm-preview-picture { display: block; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; }
+.cm-preview-page { display: block; width: 100%; height: 100%; border: 0; border-radius: var(--radius-control); background: #fff; }
+.cm-preview-words { overflow-wrap: anywhere; }
+.cm-preview .cm-lines { width: max-content; min-width: 100%; max-height: none; margin: 0; padding: 0; overflow: visible; border-radius: 0; background: none; white-space: pre; }
+.cm-line { display: block; }
+.cm-line::before { content: attr(data-line); display: inline-block; width: calc(var(--cm-digits, 3) * 1ch); margin-right: 16px; color: var(--text-3); text-align: right; user-select: none; }
+.cm-line[aria-current] { background: var(--surface-selected); }
+
+/* ── file references and citations ── */
+/* A file that opens reads as the links beside it do. */
+.cv-agent .md-ref[data-file] { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 0.16em; overflow-wrap: anywhere; cursor: pointer; }
+.cv-agent .md-ref[data-file]:hover { color: var(--text-accent); text-decoration-color: currentColor; }
+
+/* A source's number stands above the line, as in print, and does not make the
+   line taller. It is not part of the words, so a selection leaves it out. */
+.cv-agent .md-link[data-cite] { text-decoration: none; }
+.md-cited { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 0.16em; }
+.md-link:hover > .md-cited { text-decoration-color: currentColor; }
+.md-cite { position: relative; top: -0.45em; margin-inline-start: 2px; color: var(--text-2); font: 500 11px/0 var(--font-sans); font-variant-numeric: tabular-nums; user-select: none; }
+.md-link:hover > .md-cite { color: var(--text-1); }
+
+.cm-hover { position: fixed; z-index: 90; display: grid; width: 320px; max-width: calc(100vw - 16px); max-height: 360px; overflow: hidden; gap: 2px; padding: 12px; border: 1px solid var(--line); border-radius: var(--menu-radius); background: var(--surface-menu); box-shadow: 0 12px 32px rgb(0 0 0 / 28%); color: var(--text-2); font: var(--type-ui) var(--font-sans); text-decoration: none; }
+.cm-hover img { width: calc(100% + 24px); height: 150px; margin: -12px -12px 8px; object-fit: cover; }
+.cm-hover-title { display: -webkit-box; overflow: hidden; color: var(--text-1); font: 500 var(--type-label) var(--font-sans); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cm-hover-words { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.cm-quiet[data-trail='opened'] { color: var(--text-1); }
+
+.cm-sources { margin-top: 6px; font: var(--type-ui) var(--font-sans); }
+.cm-sources-head { display: flex; max-width: 100%; min-height: var(--control-compact); align-items: center; gap: 6px; padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: var(--text-3); cursor: pointer; }
+.cm-sources-head > svg { flex: none; }
+.cm-sources-sites { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.cm-sources-head:hover, .cm-sources-head[aria-expanded='true'] { color: var(--text-1); }
+.cm-sources-head[aria-expanded='true'] > svg { rotate: 90deg; }
+.cm-sources-list { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
+.cm-sources-list li { display: flex; min-height: 28px; align-items: center; gap: 10px; }
+.cm-sources-number { flex: none; min-width: 2ch; color: var(--text-3); font-variant-numeric: tabular-nums; text-align: end; }
+.cm-sources-list a { display: flex; flex: 1; min-width: 0; gap: 8px; color: var(--text-2); text-decoration: none; }
+.cm-sources-list a strong { flex: none; max-width: 60%; overflow: hidden; color: var(--text-1); font-weight: 500; text-overflow: ellipsis; }
+.cm-sources-list a span { min-width: 0; overflow: hidden; color: var(--text-3); text-overflow: ellipsis; white-space: nowrap; }
+.cm-sources-list a:hover strong { text-decoration: underline; }
+.cm-sources-list .cm-quiet { flex: none; }
+
+@media (hover: none), (pointer: coarse) {
+  .cm-line-item, .cm-sources-head, .cm-sources-list li { min-height: var(--control-touch); }
+  .cm-viewer-foot button { width: 44px; height: 44px; }
+  /* Room for a finger, without moving the words around it. */
+  .md-cite::after { content: ''; position: absolute; inset: -14px -6px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cm-tile > :is(img, video) { animation: ui-settle var(--motion-view) var(--motion-out); }
+  html:not([data-reduce-motion]) .cm-hover { animation: ui-settle var(--motion-menu) var(--motion-out); }
+  html:not([data-reduce-motion]) .cm-sources-head > svg { transition: rotate var(--motion-feedback) var(--motion-out); }
+}

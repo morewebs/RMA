@@ -211,8 +211,7 @@ impl GuestHost {
                             event = json!({"seq": event["seq"], "type": "note.added", "text": "A large entry is available on the computer."});
                         }
                     }
-                    if let Some(message) = event["message"].as_object_mut() { message.remove("images"); }
-                    if let Some(event) = event.as_object_mut() { event.remove("images"); }
+                    without_files(&mut event);
                     Some(event)
                 });
                 return answer(200, json!({ "events": bounded(events), "head": head }));
@@ -343,6 +342,18 @@ impl GuestHost {
     }
 }
 
+/// A guest gets a chat's words, not the pictures, files and cards in it.
+fn without_files(event: &mut Value) {
+    if let Some(message) = event.get_mut("message").and_then(Value::as_object_mut) {
+        message.remove("images");
+        message.remove("media");
+    }
+    if let Some(event) = event.as_object_mut() {
+        event.remove("images");
+        event.remove("shown");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,6 +381,25 @@ mod tests {
         assert!(rows[0]["icon_data_url"].is_string());
         assert!(rows[1].get("icon_data_url").is_none());
         assert!(rows[2]["icon_data_url"].is_string());
+    }
+
+    #[test]
+    fn a_guest_gets_no_pictures_files_or_cards() {
+        let mut said = json!({"seq": 1, "type": "message.added", "message": {
+            "text": "Here.", "images": [{"blob": "a"}], "media": [{"blob": "b", "name": "plan.pdf"}]}});
+        without_files(&mut said);
+        assert_eq!(
+            said,
+            json!({"seq": 1, "type": "message.added", "message": {"text": "Here."}})
+        );
+        let mut step = json!({"seq": 2, "type": "tool.result", "text": "ok",
+            "images": [{"blob": "a"}], "shown": [{"type": "link", "url": "https://example.com"}]});
+        without_files(&mut step);
+        assert_eq!(step, json!({"seq": 2, "type": "tool.result", "text": "ok"}));
+        // One with no message does not gain an empty one.
+        let mut other = json!({"seq": 3, "type": "turn.ended"});
+        without_files(&mut other);
+        assert_eq!(other, json!({"seq": 3, "type": "turn.ended"}));
     }
 
     #[test]

@@ -57,6 +57,9 @@ fn turn_ended(app: &Weak<App>, chat: SessionId, outcome: TurnOutcome) {
             tokio::time::sleep(Duration::from_millis(grace)).await;
         }
         if let Some(app) = app.upgrade() {
+            if outcome == TurnOutcome::Completed {
+                super::events::chat_finished(&app.bots, &chat);
+            }
             app.settle_chat(&chat, outcome).await;
         }
     });
@@ -448,9 +451,17 @@ impl App {
                 error: why,
                 started_at: wait.since,
             };
-            if let Err(e) = self.bots.finish_routine_run(id, end) {
-                eprintln!("warning: bot {bot}: routine {id}: {e}");
+            match self.bots.finish_routine_run(id, end) {
+                Ok((routine, _)) => {
+                    let tells = routine.event.is_some_and(|event| event.only_tells);
+                    if tells && went_well {
+                        self.keep_finding(bot, Some(id.clone()), said);
+                    }
+                }
+                Err(e) => eprintln!("warning: bot {bot}: routine {id}: {e}"),
             }
+            // What came during the run starts the next one.
+            self.bots.events.wake();
             self.notify_data_changed("routines", Some(bot.clone()));
             return;
         }
@@ -473,18 +484,7 @@ impl App {
             RunOf::CheckIn(id) => Some(id.clone()),
             _ => None,
         };
-        let found = loops::finding(said);
-        if let Some((title, summary)) = &found {
-            let owner = self.bots.store.get_bot(bot).ok().and_then(|b| b.owner_id);
-            let owner = owner.unwrap_or_else(|| "local".to_string());
-            let kept = self
-                .bots
-                .routines
-                .record_check_in_item(bot, check, owner, title, summary);
-            if let Err(e) = kept {
-                eprintln!("warning: bot {bot}: what a check found: {e}");
-            }
-        }
+        let found = self.keep_finding(bot, check, said);
         if *of == RunOf::ChiefSweep {
             let (title, reason, disposition) = match &found {
                 Some((title, _)) => (
@@ -507,6 +507,27 @@ impl App {
             }
         }
         self.notify_data_changed("routines", Some(bot.clone()));
+    }
+
+    /// Keeps what a run that only looks found, if it found something.
+    fn keep_finding(
+        &self,
+        bot: &str,
+        check: Option<String>,
+        said: &str,
+    ) -> Option<(String, String)> {
+        let found = loops::finding(said)?;
+        let owner = self.bots.store.get_bot(bot).ok().and_then(|b| b.owner_id);
+        let owner = owner.unwrap_or_else(|| "local".to_string());
+        let (title, summary) = &found;
+        let kept = self
+            .bots
+            .routines
+            .record_check_in_item(bot, check, owner, title, summary);
+        if let Err(e) = kept {
+            eprintln!("warning: bot {bot}: what a check found: {e}");
+        }
+        Some(found)
     }
 
     fn note(&self, bot_id: &str, action: &str, summary: impl FnOnce() -> String) {

@@ -220,6 +220,7 @@ fn only_a_chat_that_failed_before_a_word_was_said_is_forgotten() {
                 text: text.into(),
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             };
             store
                 .append(id, EventPayload::MessageAdded { message })
@@ -837,6 +838,7 @@ fn events_round_trip_through_the_log() {
                     text: "hi".into(),
                     origin: None,
                     images: Vec::new(),
+                    media: Vec::new(),
                 },
             },
         )
@@ -1068,6 +1070,7 @@ fn user_message(turn: u64, text: &str) -> EventPayload {
             text: text.into(),
             origin: None,
             images: Vec::new(),
+            media: Vec::new(),
         },
     }
 }
@@ -2269,6 +2272,7 @@ fn chat_message(id: &str, turn: u64, role: MessageRole, text: &str) -> crate::Ch
         text: text.into(),
         origin: None,
         images: Vec::new(),
+        media: Vec::new(),
     }
 }
 

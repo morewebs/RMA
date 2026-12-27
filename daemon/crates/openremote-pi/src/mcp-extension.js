@@ -11,6 +11,7 @@ const SETUP = Symbol.for("rma.mcp.setup");
 // `rma_tool_schema` explains a tool that is listed in short.
 const ENTRY_TOOLS = [
   "read_chat",
+  "show",
   "browser_tabs",
   "browser_tab_open",
   "agents_query",

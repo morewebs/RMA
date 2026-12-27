@@ -318,3 +318,20 @@ test('a group whose last item is live thinking is still running', () => {
   assert.equal(workIsLive([read], true), false)
   assert.equal(workIsLive([{ ...read, result: null }], false), false)
 })
+
+test('what a step showed stands after the work before it, and neighbours stand together', () => {
+  const card = (blob) => ({ type: 'media', blob, mime: 'image/png', name: blob })
+  const done = (id, name, shown) => ({ kind: 'tool', id, name, result: 'ok', state: 'ok', turn: 1, ...(shown ? { shown } : {}) })
+  const rail = workRail([
+    prompt, done('a', 'Read'), done('b', 'mcp__openremote__show', [card('1')]), done('c', 'mcp__openremote__show', [card('2')]),
+    done('d', 'image_generation', [card('3')]), done('e', 'Read'), { kind: 'message', id: 'reply', role: 'agent' },
+  ])
+  // The picture maker keeps its step, so its card starts a group of its own.
+  assert.deepEqual(rail.map((item) => (item.kind === 'work' ? item.items.map((step) => step.id) : item.cards?.map((c) => c.blob) ?? item.id)),
+    ['prompt', ['a'], ['1', '2'], ['d'], ['3'], ['e'], 'reply'])
+})
+
+test('a show that failed stays a step of the work', () => {
+  const rail = workRail([prompt, { kind: 'tool', id: 'a', name: 'mcp__openremote__show', result: 'No such file', state: 'failed', shown: [] }])
+  assert.deepEqual(rail.map((item) => item.kind), ['message', 'work'])
+})

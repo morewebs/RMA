@@ -11,7 +11,7 @@
 
 use openremote_bots::{
     ArtifactBundle, ArtifactError, ArtifactKind, AuditEvent, BotConfig, BotError, BotVisibility,
-    BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, HandoffEnvelope,
+    BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, Goal, HandoffEnvelope,
     InitiatorKind, JsonPatchOp, MAX_HANDOFF_HOPS, MEMORY_PAGE_BYTES, MEMORY_READ_TOOL, MemoryMode,
     MemoryView, RoutineError, check_handoff_hop, may_replace_memory, memory_fingerprint,
     memory_page, normalize_handle, now_ms,
@@ -54,9 +54,15 @@ pub(crate) const SHORT_TOOLS: &[&str] = &[
 ];
 /// Arguments a tool of `SHORT_TOOLS` takes without listing them.
 const UNLISTED_ARGUMENTS: &[(&str, &str)] = &[
+    // RMA fills in the chat itself.
+    ("artifact_create", "session_id"),
     ("manage_memory", "content"),
     ("manage_memory", "interactive_person"),
 ];
+/// What `artifact_create` takes as content, listed with every request: enough
+/// to be right the first time, since a refused call sends it all again. The
+/// refusal has the rest (`ArtifactKind::shape`).
+const CONTENT_BY_KIND: &str = "document {markdown}, slides {slides: [{layout: title|content, title, body, bullets}]}, dashboard {datasets: {name: [row]}, widgets: [{title, kind: chart|table, dataset}]}, sheet {sheets: [{name, columns, rows}]}, diagram {format: mermaid|svg, source}, page {files: {index.html}}";
 const NON_ENUMERATING_DELEGATION_MSG: &str =
     "Target bot is unavailable or not granted for delegation";
 
@@ -424,9 +430,11 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     }
 
     if gates.enable_routines {
+        // `list_routines` answers for it. A call by its name still works.
+        tools.retain(|tool| tool["name"] != "bot_schedule_list");
         tools.push(json!({
             "name": "list_routines",
-            "description": "List your routines, goals and check-ins.",
+            "description": "List your routines, goals, check-ins and automations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -443,7 +451,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                         "instruction": { "type": "string" },
                         "cron_5": { "type": "string", "description": "5-field cron expression." },
                         "timezone": { "type": "string" },
-                        "target_session_id": { "type": "string" },
+                        "target_session_id": { "type": "string", "description": "A chat of yours it goes on in." },
                         "goal_id": { "type": "string" },
                         "enabled": { "type": "boolean" }
                     },
@@ -452,7 +460,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
             }));
             tools.push(json!({
                 "name": "complete_goal",
-                "description": "Complete one of your goals. Pauses routines made only for it.",
+                "description": "Complete a goal of yours, or a routine that says when it ends. Pauses routines made only for the goal.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -496,13 +504,10 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "kind": {
-                            "type": "string",
-                            "enum": ["document", "slides", "dashboard", "sheet", "diagram", "page"]
-                        },
+                        // Its choices are said once, with what each holds.
+                        "kind": { "type": "string" },
                         "title": { "type": "string" },
-                        "content": { "type": "object" },
-                        "session_id": { "type": "string" }
+                        "content": { "type": "object", "description": CONTENT_BY_KIND }
                     },
                     "required": ["kind", "title", "content"]
                 }
@@ -681,6 +686,49 @@ pub(crate) fn check_before_asking(
 
 fn chat_of(ctx: &BotMcpContext) -> Option<SessionId> {
     ctx.session_id.as_deref().and_then(SessionId::parse)
+}
+
+/// The chat a call names, only when it is one of the bot's own: what is sent
+/// to a chat runs with that chat's permission and in its folder.
+fn own_chat(
+    state: &BotsState,
+    ctx: &BotMcpContext,
+    tool: &str,
+    named: Option<String>,
+) -> Result<Option<String>, McpToolError> {
+    let Some(named) = named.filter(|named| !named.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let chat = SessionId::parse(named.trim());
+    let of = chat.and_then(|chat| state.runtime_bridge()?.bot_of_chat(&chat));
+    if of.as_ref() == Some(&ctx.bot_id) {
+        return Ok(chat.map(|chat| chat.to_string()));
+    }
+    Err(McpToolError::InvalidArgs {
+        tool: tool.to_string(),
+        detail: format!("'{named}' is not a chat of yours"),
+    })
+}
+
+/// A bot kept to its folder changes only the artifacts it made: another's may
+/// be what someone, or a bot without the limit, acts on.
+fn may_change(
+    state: &BotsState,
+    config: &BotConfig,
+    tool: &str,
+    artifact: &str,
+) -> Result<(), McpToolError> {
+    if !config.isolated_computer {
+        return Ok(());
+    }
+    let made_by = state.artifacts.get(artifact)?.meta.bot_id;
+    if made_by.as_ref() == Some(&config.id) {
+        return Ok(());
+    }
+    Err(McpToolError::InvalidArgs {
+        tool: tool.to_string(),
+        detail: "you are limited to your folder and to the artifacts you made".to_string(),
+    })
 }
 
 /// `MEMORY.md` is replaced whole, so only by a chat that knows all of it.
@@ -945,7 +993,10 @@ pub async fn dispatch_tool_async(
                 .unwrap_or_else(|| format!("handoff-{}", Uuid::new_v4().simple()));
 
             // The chat that calls is the one that hears the result.
-            let parent_session_id = ctx.session_id.clone().or(parsed.parent_session_id);
+            let parent_session_id = match &ctx.session_id {
+                Some(chat) => Some(chat.clone()),
+                None => own_chat(state, ctx, tool_name, parsed.parent_session_id)?,
+            };
             let parent = parent_session_id.as_deref().and_then(SessionId::parse);
 
             // Resolve target across active non-deleted Bots by id or normalized handle.
@@ -999,6 +1050,14 @@ pub async fn dispatch_tool_async(
                     NON_ENUMERATING_DELEGATION_MSG.to_string(),
                 ));
             };
+
+            // Work it hands on would otherwise be done without its limit.
+            if config.isolated_computer && !target.isolated_computer {
+                return Err(McpToolError::DelegationRefused(format!(
+                    "you are limited to your folder and @{} is not, so you can't hand it work",
+                    target.handle
+                )));
+            }
 
             // How far down a line of handoffs this chat is was written when
             // it was handed its work. The call may only say it is further.
@@ -1145,6 +1204,13 @@ pub async fn dispatch_tool_async(
         "create_routine" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: CreateRoutineArgs = parse_args(tool_name, args)?;
+            let target = own_chat(state, ctx, tool_name, parsed.target_session_id)?;
+            if let Some(goal) = &parsed.goal_id {
+                let own = |g: &Goal| g.id == *goal && g.bot_id == ctx.bot_id;
+                if !state.routines.list_goals()?.iter().any(own) {
+                    return Err(McpToolError::Routine(RoutineError::NotFound(goal.clone())));
+                }
+            }
             let routine = state.routines.create_routine(
                 &ctx.bot_id,
                 owner_id,
@@ -1154,7 +1220,7 @@ pub async fn dispatch_tool_async(
                 parsed
                     .timezone
                     .unwrap_or_else(|| openremote_bots::local_zone().name().to_string()),
-                parsed.target_session_id,
+                target,
                 parsed.goal_id,
                 parsed.enabled.unwrap_or(true),
             )?;
@@ -1191,12 +1257,40 @@ pub async fn dispatch_tool_async(
                 }
                 rows.push(row);
             }
-            Ok(json!({ "routines": rows }))
+            let mut listed = json!({ "routines": rows });
+            let automations = state.store.read_automations(&ctx.bot_id)?;
+            if !automations.is_empty() {
+                listed["automations"] = json!(automations);
+            }
+            for (key, cron) in [
+                ("look_around_cron", json!(config.look_around_cron)),
+                ("memory_upkeep_cron", json!(config.memory_upkeep_cron)),
+            ] {
+                if !cron.is_null() {
+                    listed[key] = cron;
+                }
+            }
+            // Nothing of this runs while the bot is off or paused.
+            if !config.enabled || config.paused {
+                listed["paused"] = json!(true);
+            }
+            Ok(listed)
         }
         "complete_goal" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: CompleteGoalArgs = parse_args(tool_name, args)?;
-            // Enforce self-scoping: a Bot can only complete its own goal.
+            // Enforce self-scoping: a Bot can only complete its own goal, or a
+            // routine of its own that has an end.
+            let ends = state.routines.list_routines()?.into_iter().any(|r| {
+                let has_end = r.event.is_some_and(|event| event.until.is_some());
+                r.id == parsed.goal_id && r.bot_id == ctx.bot_id && has_end
+            });
+            if ends {
+                let routine = state.routines.complete_routine(&parsed.goal_id)?;
+                let said = format!("Ended routine '{}'", routine.id);
+                log_mcp_activity(state, ctx, "mcp.complete_goal", said)?;
+                return Ok(json!({ "ok": true, "routine": routine }));
+            }
             let owns_goal = state
                 .routines
                 .list_goals()?
@@ -1227,12 +1321,13 @@ pub async fn dispatch_tool_async(
         "artifact_create" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactCreateArgs = parse_args(tool_name, args)?;
+            let made_in = own_chat(state, ctx, tool_name, parsed.session_id)?;
             let bundle = state.artifacts.create(
                 parsed.kind,
                 parsed.title,
                 owner_id,
                 Some(ctx.bot_id.clone()),
-                parsed.session_id,
+                made_in,
                 parsed.content,
             )?;
             log_mcp_activity(
@@ -1259,6 +1354,7 @@ pub async fn dispatch_tool_async(
         "artifact_edit" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactEditArgs = parse_args(tool_name, args)?;
+            may_change(state, &config, tool_name, &parsed.artifact_id)?;
             let bundle = state.artifacts.edit(
                 &parsed.artifact_id,
                 parsed.if_version,
@@ -1279,6 +1375,7 @@ pub async fn dispatch_tool_async(
         "artifact_patch" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: ArtifactPatchArgs = parse_args(tool_name, args)?;
+            may_change(state, &config, tool_name, &parsed.artifact_id)?;
             let bundle = state.artifacts.patch(
                 &parsed.artifact_id,
                 parsed.if_version,
@@ -1574,11 +1671,111 @@ mod tests {
         (tmp, state)
     }
 
+    /// What is sent to a chat runs with its permission, so a bot names only
+    /// its own: a routine in the owner's full-access chat was a way out.
+    #[tokio::test]
+    async fn a_bot_names_no_chat_and_no_goal_but_its_own() {
+        let (_tmp, state) = setup_state();
+        let ctx = BotMcpContext::interactive("review-bot");
+        let (own, others, nobodys) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let bridge = Arc::new(MockBridge {
+            handoffs: Mutex::new(Vec::new()),
+            chats: vec![(own, "review-bot"), (others, "sec-bot")],
+        });
+        let routine = |chat: &str| {
+            json!({ "name": "Run", "instruction": "Run it", "cron_5": "0 * * * *",
+                    "target_session_id": chat })
+        };
+        let page = |chat: &str| {
+            json!({ "kind": "document", "title": "Notes", "content": { "markdown": "Hi" },
+                    "session_id": chat })
+        };
+        // Nothing can say whose chat it is yet.
+        let early = routine(&own.to_string());
+        let early = dispatch_tool_async(&state, &ctx, "create_routine", early).await;
+        assert!(early.is_err());
+        state.set_runtime_bridge(Arc::clone(&bridge) as Arc<dyn BotRuntimeBridge>);
+
+        for chat in [others.to_string(), nobodys.to_string(), "../x".into()] {
+            for (tool, args) in [
+                ("create_routine", routine(&chat)),
+                ("artifact_create", page(&chat)),
+            ] {
+                let refused = dispatch_tool_async(&state, &ctx, tool, args).await;
+                let refused = refused.unwrap_err().to_string();
+                assert!(refused.contains("not a chat of yours"), "{tool}: {refused}");
+            }
+        }
+        assert!(state.routines.list_routines().unwrap().is_empty());
+        assert!(state.artifacts.list().unwrap().is_empty());
+        let made = dispatch_tool_async(&state, &ctx, "create_routine", routine(&own.to_string()));
+        assert_eq!(
+            made.await.unwrap()["routine"]["target_session_id"],
+            own.to_string()
+        );
+
+        let goals = &state.routines;
+        let theirs = goals
+            .create_goal(
+                "sec-bot", "local", "Audit", "Audit", None, false, false, None,
+            )
+            .unwrap();
+        let linked = json!({ "name": "Run", "instruction": "Run it", "cron_5": "0 * * * *",
+                             "goal_id": theirs.id });
+        let linked = dispatch_tool_async(&state, &ctx, "create_routine", linked).await;
+        assert!(matches!(
+            linked,
+            Err(McpToolError::Routine(RoutineError::NotFound(_)))
+        ));
+
+        // Kept to its folder, it changes only the artifacts it made.
+        let content = json!({ "markdown": "Hi" });
+        let kind = ArtifactKind::Document;
+        let made = |bot: &str| {
+            let bot = Some(bot.to_string());
+            let bundle = state
+                .artifacts
+                .create(kind, "Notes", "local", bot, None, content.clone());
+            bundle.unwrap().meta.id
+        };
+        let mut config = state.store.get_bot("review-bot").unwrap();
+        for (limited, by, may) in [
+            (false, "sec-bot", true),
+            (true, "sec-bot", false),
+            (true, "review-bot", true),
+        ] {
+            config.isolated_computer = limited;
+            let id = made(by);
+            assert_eq!(
+                may_change(&state, &config, "artifact_edit", &id).is_ok(),
+                may
+            );
+        }
+
+        // An answer is sent to the chat that asked, never to one it names.
+        let peer = BotConfig::new("sec-bot", "Security", "sec-scout", "claude").unwrap();
+        state.store.create_bot(&peer, "", "").unwrap();
+        let mut config = state.store.get_bot("review-bot").unwrap();
+        config.delegation_bot_ids.push("sec-bot".into());
+        state.store.save_bot(&config).unwrap();
+        let ask = json!({ "target_bot_id": "sec-bot", "message": "Look",
+                          "parent_session_id": others.to_string() });
+        let refused = dispatch_tool_async(&state, &ctx, "message_bot", ask).await;
+        assert!(refused.is_err());
+        assert!(bridge.handoffs.lock().unwrap().is_empty());
+    }
+
     struct MockBridge {
         handoffs: Mutex<Vec<HandoffDispatchRequest>>,
+        chats: Vec<(SessionId, &'static str)>,
     }
 
     impl BotRuntimeBridge for MockBridge {
+        fn bot_of_chat(&self, chat: &SessionId) -> Option<String> {
+            let of = self.chats.iter().find(|(id, _)| id == chat)?;
+            Some(of.1.to_string())
+        }
+
         fn execute_bot_handoff<'a>(
             &'a self,
             req: HandoffDispatchRequest,
@@ -1676,7 +1873,7 @@ mod tests {
             assert!(names.contains(&expected), "missing staged tool {expected}");
         }
         // The old names still work, and are not listed beside the new ones.
-        for old in ["bot_ask_user", "bot_handoff"] {
+        for old in ["bot_ask_user", "bot_handoff", "bot_schedule_list"] {
             assert!(!names.contains(&old), "{old} is listed twice");
         }
         for tool in &staged {
@@ -1975,6 +2172,7 @@ mod tests {
 
         let bridge = Arc::new(MockBridge {
             handoffs: Mutex::new(Vec::new()),
+            chats: Vec::new(),
         });
         state.set_runtime_bridge(Arc::clone(&bridge) as Arc<dyn BotRuntimeBridge>);
 
@@ -2018,6 +2216,23 @@ mod tests {
         assert_eq!(handed["dispatched"], true);
         assert_eq!(handed["session_id"], "sess-sec-bot");
         assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
+
+        // A bot kept to its folder hands nothing to one that is not.
+        cfg.isolated_computer = true;
+        state.store.save_bot(&cfg).unwrap();
+        let ask = json!({ "target_bot_id": "sec-bot", "message": "Write it for me" });
+        let refused = dispatch_tool_async(&state, &ctx, "message_bot", ask.clone()).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("limited to your folder"), "{refused}");
+        assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
+        let mut peer = state.store.get_bot("sec-bot").unwrap();
+        peer.isolated_computer = true;
+        state.store.save_bot(&peer).unwrap();
+        let both = dispatch_tool_async(&state, &ctx, "message_bot", ask).await;
+        assert_eq!(both.unwrap()["dispatched"], true);
+        bridge.handoffs.lock().unwrap().pop();
+        cfg.isolated_computer = false;
+        state.store.save_bot(&cfg).unwrap();
 
         // A chat that was handed its work is as far down the line as it was
         // told, whatever its model says, and cannot name another chat.
@@ -2118,12 +2333,48 @@ mod tests {
         let row = rows.iter().find(|row| row["id"] == rt_id.as_str()).unwrap();
         assert_eq!(row["cron_5"], "0 * * * *");
         assert_eq!(row["goal_id"], goal.id.as_str());
+        // One answer has all that is scheduled.
+        assert_eq!(listed["automations"].as_array().unwrap().len(), 1);
 
         let completed =
             dispatch_tool_async(&state, &ctx, "complete_goal", json!({ "goal_id": goal.id }))
                 .await
                 .unwrap();
         assert_eq!(completed["disabled_routines"], json!([rt_id]));
+
+        // A routine that says when it ends is ended the same way, one that
+        // does not say so is no goal.
+        let event = |until: Option<&str>| {
+            state
+                .routines
+                .create_event_routine(openremote_bots::NewEventRoutine {
+                    bot_id: "review-bot".into(),
+                    owner_id: "local".into(),
+                    name: "Checks".into(),
+                    instruction: "Fix it".into(),
+                    event: openremote_bots::RoutineEvent {
+                        kind: openremote_bots::EventKind::ChatFinished,
+                        repository: None,
+                        only_tells: false,
+                        until: until.map(str::to_string),
+                    },
+                    enabled: true,
+                    replaces: None,
+                })
+                .unwrap()
+                .id
+        };
+        let (ends, stays) = (event(Some("three green runs")), event(None));
+        let end = |id: &str| json!({ "goal_id": id });
+        let ended = dispatch_tool_async(&state, &ctx, "complete_goal", end(&ends))
+            .await
+            .unwrap();
+        assert_eq!(ended["routine"]["enabled"], false);
+        assert!(
+            dispatch_tool_async(&state, &ctx, "complete_goal", end(&stays))
+                .await
+                .is_err()
+        );
 
         // 6. Artifacts create, read, edit, patch, list.
         let created = dispatch_tool_async(
@@ -2219,5 +2470,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listed_arts["artifacts"].as_array().unwrap().len(), 2);
+
+        // A page's text on its own is a page. Anything unclear is refused
+        // with what the kind takes.
+        for content in [json!("<h1>Moon</h1>"), json!({ "html": "<h1>Moon</h1>" })] {
+            let page = dispatch_tool_async(
+                &state,
+                &ctx,
+                "artifact_create",
+                json!({ "kind": "page", "title": "Moon", "content": content }),
+            )
+            .await
+            .unwrap();
+            let read = dispatch_tool_async(
+                &state,
+                &ctx,
+                "artifact_read",
+                json!({ "artifact_id": page["artifact"]["meta"]["id"] }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                read["artifact"]["content"]["files"]["index.html"],
+                "<h1>Moon</h1>"
+            );
+        }
+        let refused = dispatch_tool_async(
+            &state,
+            &ctx,
+            "artifact_create",
+            json!({ "kind": "sheet", "title": "Costs", "content": { "rows": [] } }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("{sheets: [{name, columns"), "{refused}");
     }
 }

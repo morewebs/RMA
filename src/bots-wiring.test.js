@@ -161,6 +161,11 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(connections, /type="password"/)
   assert.match(connections, /vault\.set\(entry\[key\], secrets\[key\]\)/)
   assert.match(connections, /vault\.remove\(/)
+  // Only what the daemon reads is offered; a dead one can only be deleted.
+  assert.match(connections, /const PLACES = CONNECTOR_SPECS\.filter\(\(spec\) => spec\.delivers\)/)
+  assert.match(connections, /'Not working yet'/)
+  assert.match(connections, /const refs = refsOnlyUsedBy\(allBots, bot\.config\.id, at\)[\s\S]*for \(const ref of refs\) await vault\.remove\(ref\)\s+await onSave/)
+  assert.doesNotMatch(source('BotTemplateGallery.jsx'), /recommended_connectors|Works with/)
 
   const questions = source('BotQuestions.jsx')
   assert.match(questions, /onRespondQuestion/)
@@ -171,7 +176,9 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /onToggleHide/)
   assert.match(details, /onResetMemory/)
   assert.match(details, /Confirm reset memory/)
-  assert.match(details, /isolated_computer: !config\.isolated_computer/)
+  // The folder limit shows where it is held, and where it is on so it can be turned off.
+  assert.match(details, /\(limit\.offer \|\| limit\.on\) && <div className="bp-switch-row">/)
+  assert.match(details, /isolated_computer: !limit\.on, folder_limit_answered: true/)
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /onSaveGuardRules/)
@@ -183,6 +190,16 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(guard, /Files and commands inside its App follow its permission/)
 
   const view = source('BotsView.jsx')
+  // A bot limited before the limit did anything is asked about, also in a group.
+  assert.match(view, /\(bot \? \[bot\] : crew\?\.members \?\? NO_ROWS\)\.map[\s\S]*limitNotice\([\s\S]*onKeep=\{\(\) => answer\(true\)\} onTurnOff=\{\(\) => answer\(false\)\}/)
+  // Text on the page, not a card.
+  const notice = source('BotQuestions.jsx').split('export function FolderLimitNotice')[1].split('export default')[0]
+  assert.doesNotMatch(notice, /bp-card|bt-reply-chip/)
+  const rules = ['bots.css', 'bots-place.css', 'bot-panel.css'].flatMap((file) => source(file).match(/^\s*\.bp-once[^\n]*/gm) ?? [])
+  assert.ok(rules.length > 0)
+  for (const rule of rules) assert.doesNotMatch(rule, /border|background|box-shadow|padding/)
+  assert.match(view, /isolated_computer, folder_limit_answered: true/)
+  assert.match(details, /groupLimit\(members\)/)
   assert.match(view, /client\.undoMemory\(id, now, \{ snapshotId \}\)/)
   assert.match(view, /list: client\.listSecretRefs, set: client\.setSecret, remove: client\.deleteSecret/)
   assert.match(view, /client\.testConnection/)
@@ -218,7 +235,7 @@ test('routines have one list and one editor, in the panel and in Automations', (
     assert.match(place, /<RoutineFindings /)
   }
   // Each leads to the other: the bot's own routines, and every bot's.
-  assert.match(all, /botPanelRequest\.send\(\{ bot: id, section \}\)/)
+  assert.match(all, /botPanelRequest\.send\(\{ bot: id, section: 'routines' \}\)/)
   assert.match(source('BotsView.jsx'), /botPanelRequest\.follow\(show\)/)
   assert.match(panel, /routinesRequest\.send\(true\); onAutomations\(\)/)
   assert.match(source('AutomationsView.jsx'), /routinesRequest\.follow\(show\)/)

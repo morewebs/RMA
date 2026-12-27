@@ -128,6 +128,7 @@ impl Fixture {
             text: text.into(),
             origin: None,
             images: Vec::new(),
+            media: Vec::new(),
         };
         let mut store = self.store.lock().unwrap();
         store

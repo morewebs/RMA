@@ -40,6 +40,13 @@ const INSTALL_TIMEOUT_MS = 601000
 // call's budget, still bounded.
 const UPLOAD_TIMEOUT_MS = 60000
 
+// How much of a kept file is asked for at once: half of what another device
+// may answer with, so a part always fits.
+export const BLOB_PART = 8 * 1024 * 1024
+
+// The daemon gives a page five seconds and its picture five more.
+const LINK_TIMEOUT_MS = 15000
+
 // A stop waits for the chat's last words to land: the daemon bounds that
 // by its drain (10 s) plus the driver's shutdown (5 s), and a lead's stop
 // then waits for its branch the same way, as does a team stop for the
@@ -794,29 +801,69 @@ export class DaemonApi {
   // into an object URL. `session` asks through the chat's own route, the one
   // another device answers for a synced chat it runs (aim the client there
   // with device(id) first). A 413 there is the 16 MiB answer cap.
-  async blob(sha, { session = null, mime = null } = {}) {
+  // `size`, where the caller knows it, fetches a large one in parts that each
+  // fit under that cap; `onPart` hears how far along it is, from 0 to 1.
+  async blob(sha, { session = null, mime = null, size = null, signal = null, onPart = null } = {}) {
     const path = session ? `/sessions/${seg(session)}/blobs/${seg(sha)}` : `/blobs/${seg(sha)}`
-    const linked = linkAbort({ timeoutMs: UPLOAD_TIMEOUT_MS })
+    if (!(size > BLOB_PART)) {
+      const bytes = await this.bytes(path, { signal })
+      return mime && bytes.type !== mime ? new Blob([bytes], { type: mime }) : bytes
+    }
+    const parts = []
+    let got = 0
+    while (got < size) {
+      const part = await this.bytes(`${path}?offset=${got}&length=${BLOB_PART}`, { signal })
+      if (!part.size) throw new Error('The file ended early')
+      parts.push(part)
+      got += part.size
+      onPart?.(Math.min(got / size, 1))
+    }
+    return new Blob(parts, { type: mime ?? parts[0].type })
+  }
+
+  // The bytes a route answers with, as a Blob; a refusal is thrown in the
+  // daemon's own words where it gave some.
+  async bytes(path, { signal = null } = {}) {
+    const linked = linkAbort({ timeoutMs: UPLOAD_TIMEOUT_MS, signal })
     let response
     let bytes
+    let said = null
     try {
       response = await this.fetch(`${this.url}${this.prefix}${path}`, {
         headers: { Authorization: `Bearer ${this.token}` },
         signal: linked.signal ?? undefined,
       })
       if (response.ok) bytes = await response.blob()
+      else said = await response.json?.().then((body) => body?.error, () => null)
     } catch (err) {
+      if (signal?.aborted) throw err
       if (linked.timedOut || err?.name === 'TimeoutError' || err?.name === 'AbortError') throw timedOut()
       throw err
     } finally {
       linked.detach()
     }
     if (!response.ok) {
-      const error = new Error(response.status === 413 ? PICTURE_TOO_LARGE_TO_FETCH : `HTTP ${response.status}`)
+      const error = new Error(response.status === 413 ? PICTURE_TOO_LARGE_TO_FETCH : said || `HTTP ${response.status}`)
       error.status = response.status
       throw error
     }
-    return mime && bytes.type !== mime ? new Blob([bytes], { type: mime }) : bytes
+    return bytes
+  }
+
+  // A file of a chat's folder, for the preview its link opens.
+  sessionFile(id, path, { signal = null } = {}) {
+    return this.bytes(`/sessions/${seg(id)}/file?path=${encodeURIComponent(path)}`, { signal })
+  }
+
+  // What the page behind a link says it is. The daemon fetches the page, so
+  // the console itself never contacts the site.
+  linkPreview(url, { signal = null } = {}) {
+    return this.call('GET', `/link-preview?url=${encodeURIComponent(url)}`, null, { signal, timeoutMs: LINK_TIMEOUT_MS })
+  }
+
+  // A picture on the web a reply names, fetched by the daemon likewise.
+  linkPicture(url, { signal = null } = {}) {
+    return this.bytes(`/link-picture?url=${encodeURIComponent(url)}`, { signal })
   }
 
   // Move a chat into one of its machine's projects, named by id, or out of

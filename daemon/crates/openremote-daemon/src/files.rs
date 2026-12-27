@@ -87,12 +87,9 @@ fn list(root: &Path) -> (Vec<FileEntry>, bool) {
 /// `git ls-files`: tracked, plus untracked-but-not-ignored. None when this
 /// is not a repository or git is missing.
 fn git_files(root: &Path) -> Option<Vec<String>> {
-    let mut command = std::process::Command::new("git");
-    command
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    let args = ["ls-files", "-co", "--exclude-standard", "-z"];
+    let mut command = openremote_machine::git::command("git", root, &args);
+    command.stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -269,6 +266,26 @@ mod tests {
             list.iter()
                 .any(|e| e.path == "src/state" && e.kind == "dir")
         );
+    }
+
+    /// An agent can fill its folder with what git takes for a repository,
+    /// whose settings name a program: listing the files ran it.
+    #[test]
+    fn listing_a_folder_starts_nothing_the_folder_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            let made = git.args(args).current_dir(tmp.path()).status();
+            assert!(made.unwrap().success(), "{args:?}");
+        };
+        git(&["init", "-q", "--bare", "."]);
+        git(&["config", "core.bare", "false"]);
+        git(&["config", "core.worktree", "."]);
+        git(&["config", "core.fsmonitor", "echo ran > ran; echo"]);
+        std::fs::write(tmp.path().join("a.txt"), "a").unwrap();
+        let (files, _) = list(tmp.path());
+        assert!(files.iter().any(|file| file.path == "a.txt"));
+        assert!(!tmp.path().join("ran").exists());
     }
 
     #[test]

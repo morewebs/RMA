@@ -170,7 +170,7 @@ function TryIt({ bot, onCheck }) {
         <PanelField label="Tool"><input type="text" value={form.tool} placeholder="bash" autoComplete="off" spellCheck={false} onChange={(event) => change({ tool: event.target.value })} /></PanelField>
         <PanelField label="Website"><input type="text" value={form.host} placeholder="api.stripe.com" autoComplete="off" spellCheck={false} onChange={(event) => change({ host: event.target.value })} /></PanelField>
       </PanelFold>
-      <div className="bp-switch"><span>In a routine, with nobody there</span><Toggle checked={form.alone} label="In a routine, with nobody there" onChange={() => change({ alone: !form.alone })} /></div>
+      <div className="bp-switch-row"><span>In a routine, with nobody there</span><Toggle checked={form.alone} label="In a routine, with nobody there" onChange={() => change({ alone: !form.alone })} /></div>
       <div className="bp-form-foot">
         <span role={saving.error ? 'alert' : undefined}>{saving.error}</span>
         <button type="submit" className="bt-btn bt-btn--sm bt-btn--primary" disabled={!form.tool.trim() || saving.busy}>{saving.busy ? 'Checking…' : 'Try it'}</button>

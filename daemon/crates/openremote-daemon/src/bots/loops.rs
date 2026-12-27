@@ -531,7 +531,7 @@ fn why_failed(events: &[Event], end: usize) -> Option<String> {
 
 /// Everything the agent said in a turn, in order. Some Apps give their words
 /// only as fragments.
-pub(super) fn said_in(events: &[Event], turn: u64) -> Vec<String> {
+pub(crate) fn said_in(events: &[Event], turn: u64) -> Vec<String> {
     let mut messages = Vec::new();
     let mut fragments = String::new();
     for event in events {
@@ -720,6 +720,7 @@ mod tests {
                 text: text.into(),
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             },
         }
     }

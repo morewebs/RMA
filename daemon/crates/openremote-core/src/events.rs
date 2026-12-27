@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::DecisionId;
 use crate::model::{
-    ChatMessage, Decision, ImageRef, QueuedMessage, Session, SessionStatus, TurnOutcome,
+    ChatMessage, Decision, ImageRef, QueuedMessage, Session, SessionStatus, Shown, TurnOutcome,
 };
 
 /// One append-only session event. The console renders only from these.
@@ -109,6 +109,11 @@ pub enum EventPayload {
         /// were kept have none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImageRef>,
+        /// What this call put in front of the user, drawn as cards of their
+        /// own in the chat. Set by the daemon alone, never read out of the
+        /// tool's words.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shown: Vec<Shown>,
         /// The id of the call this answers, as on its `tool.started`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call_id: Option<String>,
@@ -297,6 +302,7 @@ mod tests {
             output: serde_json::json!("ok"),
             is_error: false,
             images: vec![],
+            shown: vec![],
             call_id: None,
             parent_call_id: None,
         };
@@ -312,5 +318,25 @@ mod tests {
             serde_json::to_value(&old).unwrap(),
             serde_json::to_value(&bare).unwrap()
         );
+    }
+
+    #[test]
+    fn what_a_call_showed_rides_its_result_and_an_unknown_kind_still_reads() {
+        let old: EventPayload = serde_json::from_value(serde_json::json!({
+            "type": "tool.result", "turn": 1, "name": "show", "output": "ok", "is_error": false,
+            "shown": [
+                {"type": "media", "blob": "ab", "mime": "audio/mpeg", "name": "a.mp3", "size": 9},
+                {"type": "hologram", "depth": 3},
+            ],
+        }))
+        .unwrap();
+        let EventPayload::ToolResult { shown, .. } = &old else {
+            panic!("a tool result");
+        };
+        assert!(matches!(&shown[0], Shown::Media { media } if media.name == "a.mp3"));
+        assert_eq!(shown[1], Shown::Unknown);
+        let wire = serde_json::to_value(&old).unwrap();
+        assert_eq!(wire["shown"][0]["type"], "media");
+        assert_eq!(wire["shown"][0]["blob"], "ab");
     }
 }

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -39,11 +39,26 @@ pub fn extension(mime: &str) -> &'static str {
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
         "image/webp" => "webp",
+        "audio/mpeg" => "mp3",
+        "audio/wav" => "wav",
+        "audio/ogg" => "ogg",
+        "audio/mp4" => "m4a",
+        "audio/flac" => "flac",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        "application/pdf" => "pdf",
+        "text/html" => "html",
+        "text/markdown" => "md",
+        "text/plain" => "txt",
         _ => "bin",
     }
 }
 
-const EXTENSIONS: &[&str] = &["png", "jpg", "gif", "webp", "bin"];
+/// Every name [`extension`] can answer: what a release has to clear.
+const EXTENSIONS: &[&str] = &[
+    "png", "jpg", "gif", "webp", "mp3", "wav", "ogg", "m4a", "flac", "mp4", "webm", "pdf", "html",
+    "md", "txt", "bin",
+];
 
 impl Blobs {
     /// The blob store of the daemon whose data folder is `data_dir`.
@@ -120,12 +135,39 @@ impl Blobs {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        let mime = self
-            .note(sha)
+        Ok(Some((self.mime(sha), bytes)))
+    }
+
+    /// A stretch of a blob: its type, at most `length` bytes from `offset`,
+    /// and the whole size. Another device's answer has a size cap, so what is
+    /// larger is read in parts. Past the end there is nothing, not an error.
+    pub fn get_part(
+        &self,
+        sha: &str,
+        offset: u64,
+        length: u64,
+    ) -> io::Result<Option<(String, Vec<u8>, u64)>> {
+        Self::checked(sha)?;
+        let mut file = match fs::File::open(self.dir.join(sha)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let size = file.metadata()?.len();
+        let mut bytes = Vec::new();
+        if offset < size {
+            file.seek(io::SeekFrom::Start(offset))?;
+            file.take(length).read_to_end(&mut bytes)?;
+        }
+        Ok(Some((self.mime(sha), bytes, size)))
+    }
+
+    /// The type a blob was kept as.
+    fn mime(&self, sha: &str) -> String {
+        self.note(sha)
             .map(|n| n.mime)
             .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-        Ok(Some((mime, bytes)))
+            .unwrap_or_else(|| "application/octet-stream".to_string())
     }
 
     /// Whether `owner` keeps this picture - what lets a request about one
@@ -249,6 +291,42 @@ mod tests {
         assert_eq!(blobs.release(b).unwrap(), 1);
         assert_eq!(blobs.get(SHA).unwrap(), None);
         assert!(!named.exists(), "the named copy goes with the picture");
+    }
+
+    #[test]
+    fn a_blob_is_read_in_parts_that_join_to_the_whole() {
+        let blobs = Blobs::new(&tempdir());
+        blobs
+            .put(SHA, "video/mp4", b"0123456789", SessionId::new())
+            .unwrap();
+        let part = |offset| blobs.get_part(SHA, offset, 4).unwrap().unwrap();
+        assert_eq!(part(0), ("video/mp4".into(), b"0123".to_vec(), 10));
+        assert_eq!(part(8).1, b"89");
+        assert_eq!(part(10).1, b"");
+        assert_eq!(part(u64::MAX).1, b"");
+        assert!(blobs.get_part("../token", 0, 4).is_err());
+        assert_eq!(blobs.get_part(&SHA.replace('a', "b"), 0, 4).unwrap(), None);
+    }
+
+    #[test]
+    fn a_release_clears_a_named_copy_of_every_kind() {
+        for mime in [
+            "audio/mpeg",
+            "audio/wav",
+            "audio/ogg",
+            "audio/mp4",
+            "audio/flac",
+            "video/mp4",
+            "video/webm",
+            "application/pdf",
+            "text/html",
+            "text/markdown",
+            "text/plain",
+            "image/webp",
+            "application/x-unknown",
+        ] {
+            assert!(EXTENSIONS.contains(&extension(mime)), "{mime}");
+        }
     }
 
     #[test]

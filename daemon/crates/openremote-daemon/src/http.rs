@@ -26,6 +26,7 @@ mod endpoints;
 mod history;
 mod local;
 mod mcp_servers;
+mod media;
 mod native_chats;
 mod projects;
 
@@ -34,6 +35,7 @@ use endpoints::*;
 use history::*;
 use local::*;
 use mcp_servers::*;
+use media::{link_picture, link_preview, session_file, show};
 use projects::*;
 
 pub fn router(app: Arc<App>) -> Router {
@@ -229,7 +231,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (217)
+    // Machine tier (220)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -242,6 +244,9 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // What a composer's / and @ menus offer for a chat on this machine.
     ("GET", "/commands", Tier::Machine),
     ("GET", "/files", Tier::Machine),
+    // What a reply points at on the web.
+    ("GET", "/link-preview", Tier::Machine),
+    ("GET", "/link-picture", Tier::Machine),
     ("GET", "/acp/harnesses", Tier::Machine),
     ("PUT", "/acp/harnesses", Tier::Machine),
     ("POST", "/harnesses/{id}/signin", Tier::Machine),
@@ -404,6 +409,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/routines/{id}/resume", Tier::Machine),
     ("POST", "/routines/{id}/run", Tier::Machine),
     ("GET", "/routines/{id}/runs", Tier::Machine),
+    ("GET", "/event-routines", Tier::Machine),
+    ("POST", "/event-routines", Tier::Machine),
     ("GET", "/goals", Tier::Machine),
     ("POST", "/goals", Tier::Machine),
     ("POST", "/goals/{id}/pause", Tier::Machine),
@@ -503,7 +510,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (37)
+    // Chat tier (43)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -538,6 +545,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/fork", Tier::Chat),
     // A chat's own git, where the chat runs.
     ("GET", "/sessions/{id}/git", Tier::Chat),
+    // A file of the chat's folder, for the preview its link opens.
+    ("GET", "/sessions/{id}/file", Tier::Chat),
     ("GET", "/sessions/{id}/git/diff", Tier::Chat),
     ("POST", "/sessions/{id}/git/commit", Tier::Chat),
     ("POST", "/sessions/{id}/git/push", Tier::Chat),
@@ -821,6 +830,10 @@ fn api_routes() -> Router<Arc<App>> {
         )
         .route("/sessions/{id}/bots/tools", get(get_session_bot_tools))
         .route("/sessions/{id}/bots/call", post(call_session_bot_tool))
+        .route("/sessions/{id}/show/call", post(show))
+        .route("/sessions/{id}/file", get(session_file))
+        .route("/link-preview", get(link_preview))
+        .route("/link-picture", get(link_picture))
         .route("/diagnostics", get(get_diagnostics))
         .route("/state/backup", post(post_state_backup))
         .route("/sessions/{id}/title", post(post_title))
@@ -3091,16 +3104,32 @@ async fn get_mentioned_chat(
 /// `mcp_chat`): every browser tool once the chat has the browser in play,
 /// and the tools that manage workers once it has some. Both only ever turn
 /// on. The server reads them after each tool call, so a gate the user opens
-/// reaches a running chat then. Local only, like the tools themselves.
+/// reaches a running chat then. `short` says that this chat's App sends every
+/// listed tool with every request, so the browser's are listed in short.
+/// Local only, like the tools themselves.
 async fn get_tool_gates(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
     let (team, sideways) = app.supervisor.team_gates(&chat);
+    let browser = app.browser_in_play(&chat);
     let mut gates = json!({
-        "browser": app.browser_in_play(&chat),
+        "browser": browser,
         "team": team,
     });
+    if browser
+        && app
+            .supervisor
+            .session(&chat)
+            // Not before the App's version is found, soon after a start: a
+            // chat keeps the short list once it has it.
+            .is_ok_and(|session| {
+                app.supervisor.harness_version(&session.harness).is_some()
+                    && !app.plugin_runtime.loads_tools_on_demand(&session)
+            })
+    {
+        gates["short"] = json!(true);
+    }
     if sideways {
         gates["sideways"] = json!(true);
     }
@@ -4129,11 +4158,11 @@ async fn patch_session_bot(
         Ok(s) => s,
         Err(err) => return supervisor_error(err),
     };
-    let migrated_routine_ids = match app
-        .bots
-        .routines
-        .migrate_session_routines(&session_id.to_string(), &new_bot_id)
-    {
+    let migrated_routine_ids = match app.bots.routines.migrate_session_routines(
+        &session_id.to_string(),
+        previous_bot_id.as_deref(),
+        &new_bot_id,
+    ) {
         Ok(ids) => ids,
         Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     };
@@ -5052,6 +5081,7 @@ async fn post_assistant_imports(
                 text,
                 origin: None,
                 images: Vec::new(),
+                media: Vec::new(),
             });
         }
         let msg_count = messages.len();
@@ -5323,8 +5353,21 @@ fn message_body_limit() -> axum::extract::DefaultBodyLimit {
 
 /// A picture from the blob store, for this device's console: an `<img>`
 /// can't send the token, so the console fetches it into an object URL.
-async fn get_blob(State(app): State<Arc<App>>, AxumPath(sha): AxumPath<String>) -> Response {
-    blob_response(&app, sha, None).await
+async fn get_blob(
+    State(app): State<Arc<App>>,
+    AxumPath(sha): AxumPath<String>,
+    Query(part): Query<BlobPart>,
+) -> Response {
+    blob_response(&app, sha, None, part).await
+}
+
+/// Which stretch of a blob is asked for: all of it unless `length` is given.
+#[derive(Deserialize, Clone, Copy)]
+struct BlobPart {
+    #[serde(default)]
+    offset: u64,
+    #[serde(default)]
+    length: Option<u64>,
 }
 
 /// One chat's picture - how another device showing a synced chat asks the
@@ -5332,14 +5375,20 @@ async fn get_blob(State(app): State<Arc<App>>, AxumPath(sha): AxumPath<String>) 
 async fn get_session_blob(
     State(app): State<Arc<App>>,
     AxumPath((id, sha)): AxumPath<(String, String)>,
+    Query(part): Query<BlobPart>,
 ) -> Response {
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::NOT_FOUND, "no such chat");
     };
-    blob_response(&app, sha, Some(chat)).await
+    blob_response(&app, sha, Some(chat), part).await
 }
 
-async fn blob_response(app: &App, sha: String, chat: Option<SessionId>) -> Response {
+async fn blob_response(
+    app: &App,
+    sha: String,
+    chat: Option<SessionId>,
+    part: BlobPart,
+) -> Response {
     let blobs = app.supervisor.blobs();
     let found = tokio::task::spawn_blocking(move || {
         if !openremote_core::blobs::Blobs::is_name(&sha) {
@@ -5348,7 +5397,12 @@ async fn blob_response(app: &App, sha: String, chat: Option<SessionId>) -> Respo
         if chat.is_some_and(|chat| !blobs.held_by(&sha, chat)) {
             return Ok(None);
         }
-        blobs.get(&sha)
+        match part.length {
+            Some(length) => Ok(blobs
+                .get_part(&sha, part.offset, length)?
+                .map(|(mime, bytes, _)| (mime, bytes))),
+            None => blobs.get(&sha),
+        }
     })
     .await;
     match found {
@@ -6436,6 +6490,7 @@ mod bot_parity_http_tests {
                     text: (*text).to_string(),
                     origin: None,
                     images: Vec::new(),
+                    media: Vec::new(),
                 },
             });
         }
@@ -6453,6 +6508,7 @@ mod bot_parity_http_tests {
                     && !path.contains("/callback-token")
                     && !path.starts_with("/bots/callbacks/")
                     && !path.contains("/webhooks/")
+                    && !path.contains("/event-routines/")
                     && *path != "/assistant-imports",
                 "{method} {path} must stay strictly local-only"
             );
@@ -6780,6 +6836,22 @@ mod bot_parity_http_tests {
                 true,
             )
             .unwrap();
+        // Another bot's routine that names this chat.
+        let foreign_rt = app
+            .bots
+            .routines
+            .create_routine(
+                "bot-c",
+                "local",
+                "Foreign routine",
+                "Check prices",
+                "0 11 * * *",
+                "UTC",
+                Some(idle_sid.to_string()),
+                None,
+                true,
+            )
+            .unwrap();
         let goal = app
             .bots
             .routines
@@ -6817,6 +6889,8 @@ mod bot_parity_http_tests {
 
         // Verify unbound routine & goal stayed on bot-a!
         let all_routines = app.bots.routines.list_routines().unwrap();
+        let foreign = all_routines.iter().find(|r| r.id == foreign_rt.id);
+        assert_eq!(foreign.unwrap().bot_id, "bot-c");
         assert_eq!(
             all_routines
                 .iter()

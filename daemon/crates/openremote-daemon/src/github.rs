@@ -127,6 +127,11 @@ impl GhRunner for SystemGhRunner {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
+            // It runs git in that folder.
+            let cwd = invocation.cwd.clone();
+            let settings = move || openremote_machine::git::environment("git", cwd.as_deref());
+            let settings = tokio::task::spawn_blocking(settings).await;
+            cmd.envs(settings.map_err(std::io::Error::other)?);
             if let Some(cwd) = &invocation.cwd {
                 cmd.current_dir(cwd);
             }
@@ -157,33 +162,34 @@ impl GhRunner for SystemGhRunner {
                 .take()
                 .ok_or_else(|| GithubError::CommandFailed("stderr pipe unavailable".into()))?;
 
-            let stdout_task = tokio::spawn(read_bounded_bytes(stdout_pipe, MAX_GH_STDOUT_BYTES));
-            let stderr_task = tokio::spawn(read_bounded_bytes(stderr_pipe, MAX_GH_STDERR_BYTES));
+            let mut stdout_task =
+                tokio::spawn(read_bounded_bytes(stdout_pipe, MAX_GH_STDOUT_BYTES));
+            let mut stderr_task =
+                tokio::spawn(read_bounded_bytes(stderr_pipe, MAX_GH_STDERR_BYTES));
 
-            let status = match tokio::time::timeout(invocation.timeout, child.wait()).await {
-                Ok(Ok(status)) => status,
-                Ok(Err(err)) => {
-                    openremote_harness::kill_tree(&mut child).await;
-                    let _ = child.wait().await;
-                    stdout_task.abort();
-                    stderr_task.abort();
-                    return Err(GithubError::Io(err));
-                }
-                Err(_) => {
+            // One deadline for `gh` and for what it printed: a process it
+            // leaves behind can hold the pipes open long after it has ended.
+            let finished = tokio::time::timeout(invocation.timeout, async {
+                let status = child.wait().await?;
+                let gone = |_| std::io::Error::other("the output reader stopped");
+                let stdout = (&mut stdout_task).await.map_err(gone)??;
+                let stderr = (&mut stderr_task).await.map_err(gone)??;
+                Ok::<_, std::io::Error>((status, stdout, stderr))
+            })
+            .await;
+            let (status, (stdout_bytes, stdout_truncated), (stderr_bytes, _)) = match finished {
+                Ok(Ok(finished)) => finished,
+                failed => {
                     openremote_harness::kill_tree(&mut child).await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                     stdout_task.abort();
                     stderr_task.abort();
-                    return Err(GithubError::Timeout(invocation.timeout.as_secs()));
+                    return Err(match failed {
+                        Ok(Err(err)) => GithubError::Io(err),
+                        _ => GithubError::Timeout(invocation.timeout.as_secs()),
+                    });
                 }
             };
-
-            let (stdout_bytes, stdout_truncated) = stdout_task
-                .await
-                .map_err(|_| GithubError::CommandFailed("stdout reader aborted".into()))??;
-            let (stderr_bytes, _) = stderr_task
-                .await
-                .map_err(|_| GithubError::CommandFailed("stderr reader aborted".into()))??;
 
             Ok(GhCommandOutput {
                 status_code: status.code(),

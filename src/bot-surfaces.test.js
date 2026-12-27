@@ -140,7 +140,7 @@ test('ArtifactPanel page iframe enforces sandbox="allow-scripts" (no allow-same-
     PAGE_STRICT_CSP,
     isSafePageFrameProps,
     buildSandboxedPageSrcDoc,
-    sanitizeSvgSource,
+    svgPicture,
   } = await loadPureExports('ArtifactPanel.jsx')
 
   assert.equal(PAGE_SANDBOX_ATTR, 'allow-scripts')
@@ -162,12 +162,11 @@ test('ArtifactPanel page iframe enforces sandbox="allow-scripts" (no allow-same-
   assert.equal(isSafePageFrameProps({ sandbox: 'allow-same-origin', srcDoc }), false)
   assert.equal(isSafePageFrameProps({ sandbox: 'allow-scripts', srcDoc: '<html><body>no csp</body></html>' }), false)
 
-  // SVG sanitizer strips script tags, foreignObject, and inline event handlers.
-  const cleaned = sanitizeSvgSource(
-    '<svg onload="alert(1)"><script>evil()</script><rect width="10" height="10" onclick="x()"/><foreignObject><div>bad</div></foreignObject></svg>',
-  )
-  assert.doesNotMatch(cleaned, /<script|onload|onclick|foreignObject/i)
-  assert.match(cleaned, /<rect width="10" height="10"/)
+  // An SVG is only ever a picture: nothing in it is put in the console's page.
+  const picture = svgPicture('<svg viewBox="0 0 1 1"><rect width="10"/></svg>')
+  assert.equal(decodeURIComponent(picture), 'data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="10"/></svg>')
+  assert.doesNotMatch(svgPicture('<svg xmlns="http://www.w3.org/2000/svg"><img src="x"onerror="alert(1)"></svg>'), /[<>"]/)
+  assert.doesNotMatch(source('ArtifactPanel.jsx'), /__html: (?!html )/)
 })
 
 // ---- 4. ApprovalCard pure helpers ----
@@ -321,4 +320,11 @@ test('existing views cleanly integrate BotRoutines, MemoryView, ArtifactPanel, A
 test('on the phone, the scope filter and the small buttons are 44 px targets like the rest of the phone', () => {
   const css = source('BotSurfaces.css')
   assert.match(css, /\.is-mobile :is\(\.bs-seg-btn, \.bs-btn--sm\) \{\s*min-height: 44px;/)
+})
+
+test('on the phone an artifact is a screen of its own that back closes, comments first', () => {
+  const panel = source('ArtifactPanel.jsx')
+  assert.match(panel, /const screen = phone && !standalone && open/)
+  assert.match(panel, /useBack\(screen, onClose\)\s*useBack\(screen && commentsOpen, closeComments\)/)
+  assert.match(source('BotSurfaces.css'), /\.bs-art-content:has\(> \.bs-art-page\) \{ padding: 0; \}/)
 })

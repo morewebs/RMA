@@ -531,6 +531,8 @@ export function foldEvent(chat, event) {
         // sent with its brief or report - as the blob store names them
         // ({ blob, mime }); the bytes are fetched when the message shows.
         images: Array.isArray(message.images) ? message.images : [],
+        // The local pictures, sound and video a reply names in its words.
+        media: Array.isArray(message.media) ? message.media : [],
       }
       if (previewIndex >= 0) {
         const preview = chat.timeline[previewIndex]
@@ -582,6 +584,7 @@ export function foldEvent(chat, event) {
         state: 'ok',
         result: null,
         images: [],
+        shown: [],
         // When the step began, for the live line's timer. A replayed chat
         // keeps the daemon's own time, so the timer is right after a reload.
         startedAt: Number.isFinite(event.at) ? event.at : null,
@@ -681,6 +684,8 @@ export function foldEvent(chat, event) {
         // What the tool answered with besides words (an agent's
         // screenshot of a page), named in the blob store.
         target.images = Array.isArray(payload.images) ? payload.images : []
+        // What it put in front of the user, as cards of their own.
+        target.shown = Array.isArray(payload.shown) ? payload.shown : []
       }
       break
     }
