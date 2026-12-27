@@ -13,6 +13,7 @@ import { aroundMenu } from './chat-menu.js'
 import { canCopyChat } from './chat-markdown.js'
 import { useKeyLabel } from './keyboard.jsx'
 import { PaneSlotContext } from './pane-chrome.js'
+import { usePhoneHeader } from './phone/PhoneHeader.jsx'
 import { isMobile } from './platform.js'
 import { usePrivacyMode } from './privacy.js'
 import { chatTitle } from './shape.js'
@@ -53,6 +54,7 @@ export default function ChatHeader({
   tools = null, toolsSlot = null, stacked = false,
 }) {
   const paneSlot = useContext(PaneSlotContext)
+  const phoneHeader = usePhoneHeader()
   const privacy = usePrivacyMode()
   // Where the menu is open: { anchor } or { x, y }, and the opener's own rows.
   const [menuAt, setMenuAt] = useState(null)
@@ -192,6 +194,22 @@ export default function ChatHeader({
       </button>
     </div>
   )
+
+  // A phone has one header, and the chat on screen fills it in.
+  if (stacked && phoneHeader) {
+    return <>
+      {createPortal((
+        <div className="ph-chat">
+          <button type="button" className="ph-chat-name pv" dir="auto" aria-haspopup="menu" aria-label={`${title}, chat actions`}
+            onClick={(event) => openMenu({ anchor: event.currentTarget })}>{title}</button>
+          {meta}
+        </div>
+      ), phoneHeader.title)}
+      {createPortal(actionButtons, phoneHeader.actions)}
+      {activeNotices.length > 0 && <div className="ch ch--notices-only">{noticeRows}</div>}
+      {overlays}
+    </>
+  }
 
   if (inPane) {
     return <>

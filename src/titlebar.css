@@ -24,7 +24,7 @@
   cursor: pointer;
 }
 
-.titlebar:not(.is-mobile) .tb-toggle > svg {
+.titlebar .tb-toggle > svg {
   width: var(--icon-action);
   height: var(--icon-action);
   flex: none;
@@ -141,56 +141,6 @@
 }
 
 /* The Android app: a touch-height bar, the name beside the drawer's toggle. */
-.titlebar.is-mobile {
-  display: flex;
-  height: 52px;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 0 8px;
-  background: var(--bg-app);
-  border-bottom: 0;
-}
-
-.titlebar.is-mobile .tb-toggle {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: 50%;
-}
-
-/* Sideways, the bar is no taller than its 44 px targets. */
-@media (orientation: landscape) and (max-height: 500px) {
-  .titlebar.is-mobile { height: 44px; }
-}
-
-/* The mark sits at the label's side of the hit target, on the same line
-   as the capitals, not floating in the middle of the button. */
-.titlebar.is-mobile .tb-toggle:first-child {
-  place-items: center;
-  width: 44px;
-  padding-right: 0;
-}
-
-.titlebar.is-mobile .tb-toggle:hover {
-  background: transparent;
-}
-
-.titlebar.is-mobile .tb-title {
-  flex: 1;
-  padding-left: 6px;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  color: var(--text-1);
-}
-
-.titlebar.is-mobile .tb-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-
 /* macOS: the system's traffic lights sit over the bar's left end */
 .titlebar.is-mac .tb-left {
   padding-left: 76px;
@@ -198,15 +148,15 @@
 
 /* The browser preview can be narrower than the native window's minimum. */
 @media (max-width: 480px) {
-  .titlebar:not(.is-mobile) {
+  .titlebar {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  .titlebar:not(.is-mobile) .tb-title {
+  .titlebar .tb-title {
     justify-content: center;
   }
 
-  .titlebar:not(.is-mobile) .tb-toggle {
+  .titlebar .tb-toggle {
     width: var(--control-standard);
   }
 }

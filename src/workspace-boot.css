@@ -350,9 +350,9 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
 @media (max-width: 639px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px) {
   .startup-workspace { --startup-foot: 178px; }
   .startup-sidebar { display: none; }
-  html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(56px + env(safe-area-inset-top)); }
+  html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(56px + var(--safe-top)); }
   html[data-boot='phone'] .startup-workspace { --startup-bar: 52px; }
-  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: env(safe-area-inset-top) 8px 0; background: var(--surface-canvas, #191919); }
+  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: var(--safe-top) 8px 0; background: var(--surface-canvas, #191919); }
   html[data-boot='phone'] .startup-bar { padding-top: 0; }
   html:not([data-boot='desktop']) :is(.startup-bar-left, .startup-bar-right) { gap: 0; padding: 0; }
   html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-about),
@@ -365,7 +365,7 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   .startup-phone-about svg { width: 21px; height: 21px; }
   html[data-boot='phone'] .startup-phone-about svg { width: 18px; height: 18px; }
   html:not([data-boot='desktop']) .startup-brand { margin: 0; padding-left: 6px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: inherit; }
-  html[data-boot='web'] .startup-home { padding-bottom: env(safe-area-inset-bottom); }
+  html[data-boot='web'] .startup-home { padding-bottom: var(--safe-bottom); }
   .startup-heading { flex-wrap: wrap; align-content: center; padding: 0 16px; font-weight: 500; letter-spacing: -.035em; }
   .startup-heading > * { min-height: 44px; }
   .startup-heading .startup-place { line-height: 44px; }
@@ -394,7 +394,7 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   html:is([data-boot-pane='chat'], [data-boot-bots='talk']) .startup-notice { top: calc(var(--startup-bar) + 68px); }
   /* Bots is one screen at a time: its list, or one conversation. A phone
      gives it the whole height, with no bar of the app's own. */
-  html[data-boot-pane='bots']:not([data-boot='desktop']) .startup-workspace { --startup-bar: env(safe-area-inset-top, 0px); }
+  html[data-boot-pane='bots']:not([data-boot='desktop']) .startup-workspace { --startup-bar: var(--safe-top); }
   html[data-boot-pane='bots']:not([data-boot='desktop']) .startup-bar { visibility: hidden; padding: 0; }
   html:is([data-boot-bots='land'], [data-boot-bots='list']) .startup-sidebar { display: flex; flex: 1; }
   html:is([data-boot-bots='land'], [data-boot-bots='list']) .startup-pane { display: none; }

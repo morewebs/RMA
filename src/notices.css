@@ -340,7 +340,7 @@
     max-inline-size: none;
     max-block-size: 75dvh;
     margin: 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--safe-bottom);
     border-radius: var(--radius) var(--radius) 0 0;
   }
 }

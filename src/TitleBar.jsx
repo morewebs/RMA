@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Globe, Info, Layout, SidebarSimple } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Layout, SidebarSimple } from '@phosphor-icons/react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AboutModal from './AboutModal.jsx'
 import InfoBadge from './InfoBadge.jsx'
 import { BuiltInIndicators } from './features/built-in-host.jsx'
 import NeedsYouMark from './features/notify/NeedsYouMark.jsx'
 import { useConsole } from './state/console.jsx'
-import { isMobile } from './platform.js'
 import { isMac, useHint } from './keyboard.jsx'
 import './titlebar.css'
 
@@ -21,20 +20,10 @@ const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 // macOS draws its own traffic lights over the bar's left end (the overlay
 // titlebar, tauri.macos.conf.json), so the bar leaves them room and has
 // no caption buttons of its own there.
-const MAC = isMac && !isMobile
+const MAC = isMac
 
 // Back and Forward are drawn alike.
 const ARROW = { size: 16, weight: 'bold' }
-
-// Two bars, not three: the shorter menu mark, drawn a little heavier than
-// a hairline hamburger so it reads as a control at the phone's bar size.
-function MenuGlyph() {
-  return (
-    <svg className="tb-menu" width="20" height="14" viewBox="0 0 18 14" aria-hidden="true">
-      <path d="M1.2 4.2h15.6M1.2 9.8h15.6" />
-    </svg>
-  )
-}
 
 function CaptionGlyph({ kind }) {
   return (
@@ -61,8 +50,6 @@ export default function TitleBar({
   canForward,
   onSplit,
   workspaceLayoutOpen = false,
-  onBrowser,
-  browserOn = false,
   chatsInView = '',
 }) {
   const { api, capabilities } = useConsole()
@@ -71,7 +58,7 @@ export default function TitleBar({
   const [about, setAbout] = useState(false)
 
   useEffect(() => {
-    if (!hasTauri || isMobile) return
+    if (!hasTauri) return
     const win = getCurrentWindow()
     let disposed = false
     const sync = async () => {
@@ -93,47 +80,6 @@ export default function TitleBar({
 
   const action = (method) => () => {
     if (hasTauri) getCurrentWindow()[method]()
-  }
-
-  // A phone has no window to drag, size or close, and its own back button:
-  // the bar keeps the drawer's toggle, the name, and About.
-  if (isMobile) {
-    return (
-      <header className="titlebar is-mobile">
-        {onToggleSidebar && (
-          <button
-            className="tb-toggle"
-            onClick={onToggleSidebar}
-            title={hintSidebar(sidebarOpen ? 'Close the sidebar' : 'Open the sidebar')}
-            aria-label={sidebarOpen ? 'Close the sidebar' : 'Open the sidebar'}
-          >
-            <MenuGlyph />
-          </button>
-        )}
-        <div className="tb-title">RMA</div>
-        <NeedsYouMark visible={chatsInView} />
-        {onBrowser && (
-          <button
-            className="tb-toggle"
-            onClick={onBrowser}
-            title="Browser"
-            aria-label="Browser"
-            aria-pressed={browserOn}
-          >
-            <Globe size={22} />
-          </button>
-        )}
-        <button
-          className="tb-toggle"
-          onClick={() => setAbout(true)}
-          title="About RMA"
-          aria-label="About RMA"
-        >
-          <Info weight="duotone" size={18} />
-        </button>
-        {about && <AboutModal onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} api={api} />}
-      </header>
-    )
   }
 
   return (

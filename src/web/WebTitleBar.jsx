@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Info, Layout, List, Plus, SidebarSimple } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Info, Layout, SidebarSimple } from '@phosphor-icons/react'
 import AboutModal from '../AboutModal.jsx'
 import NeedsYouMark from '../features/notify/NeedsYouMark.jsx'
 import { useConsole } from '../state/console.jsx'
@@ -14,8 +14,6 @@ export default function WebTitleBar({
   onForward,
   canBack,
   canForward,
-  phone = false,
-  onNewChat,
   onSplit = null,
   workspaceLayoutOpen = false,
   chatsInView = '',
@@ -23,28 +21,6 @@ export default function WebTitleBar({
   const { api, capabilities } = useConsole()
   const [about, setAbout] = useState(false)
   const sidebarLabel = sidebarOpen ? 'Collapse the sidebar' : 'Expand the sidebar'
-  if (phone) {
-    return (
-      <header className="web-titlebar web-titlebar--phone">
-        <button type="button" className="web-tb-toggle" onClick={onToggleSidebar}
-          aria-label={sidebarLabel} aria-expanded={sidebarOpen}>
-          <List size={23} />
-        </button>
-        <div className="web-tb-title">RMA</div>
-        <NeedsYouMark visible={chatsInView} />
-        {canBack && <button type="button" className="web-tb-toggle" onClick={onBack} aria-label="Back">
-          <ArrowLeft size={21} />
-        </button>}
-        <button type="button" className="web-tb-toggle" onClick={onNewChat} aria-label="New chat">
-          <Plus size={23} />
-        </button>
-        <button type="button" className="web-tb-toggle" onClick={() => setAbout(true)} aria-label="About RMA">
-          <Info size={21} />
-        </button>
-        {about && <AboutModal api={api} onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />}
-      </header>
-    )
-  }
   return (
     <header className="web-titlebar">
       <div className="web-tb-left">

@@ -9,10 +9,10 @@
   min-height: 100dvh;
   height: 100dvh;
   padding:
-    max(24px, env(safe-area-inset-top))
-    max(24px, env(safe-area-inset-right))
-    calc(max(24px, env(safe-area-inset-bottom)) + 4vh)
-    max(24px, env(safe-area-inset-left));
+    max(24px, var(--safe-top))
+    max(24px, var(--safe-right))
+    calc(max(24px, var(--safe-bottom)) + 4vh)
+    max(24px, var(--safe-left));
   background: var(--surface-canvas, #191919);
   color: var(--text-primary, #f2f2f2);
   font-family: var(--font-sans, 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif);

@@ -78,6 +78,7 @@ import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
+import { useComposerRoom } from './phone/use-composer-room.js'
 import { findDevServers } from './devservers.js'
 import { isBrowsing, requestBrowser } from './browser-placement.js'
 import { usePrivacyMode } from './privacy.js'
@@ -640,6 +641,7 @@ export default function ChatView({
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
+  useComposerRoom(viewRef, phone)
   const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
   const compactControls = phone || narrowComposer
   const {
@@ -1643,7 +1645,8 @@ export default function ChatView({
     keepLatest()
     const ro = new ResizeObserver(keepLatest)
     ro.observe(el)
-    if (threadRef.current) ro.observe(threadRef.current)
+    // Its padding too: on a phone that is the room the message box takes.
+    if (threadRef.current) ro.observe(threadRef.current, { box: 'border-box' })
     return () => ro.disconnect()
   }, [chat.id])
 

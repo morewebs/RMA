@@ -10,7 +10,7 @@
   flex-direction: column;
   height: 100dvh;
   overflow: auto;
-  padding: 0 max(5vw, 16px) max(20px, env(safe-area-inset-bottom));
+  padding: 0 max(5vw, 16px) max(20px, var(--safe-bottom));
   color-scheme: dark;
   color: var(--entry-cloud);
   background: linear-gradient(#080e1c80, #080e1c00 30%), url('../assets/summit.webp') center bottom / cover no-repeat var(--entry-night);
@@ -25,7 +25,7 @@
   width: min(72rem, 100%);
   min-height: 80px;
   margin-inline: auto;
-  padding-block-start: env(safe-area-inset-top);
+  padding-block-start: var(--safe-top);
 }
 .rma-entry-brand, .rma-entry-link {
   display: inline-flex;

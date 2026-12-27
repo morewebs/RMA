@@ -56,10 +56,10 @@
   height: var(--rn-viewport-height, 100dvh);
   box-sizing: border-box;
   align-items: end;
-  padding: max(8px, env(safe-area-inset-top))
-    max(12px, env(safe-area-inset-right))
-    max(8px, env(safe-area-inset-bottom))
-    max(12px, env(safe-area-inset-left));
+  padding: max(8px, var(--safe-top))
+    max(12px, var(--safe-right))
+    max(8px, var(--safe-bottom))
+    max(12px, var(--safe-left));
 }
 
 [data-rename-sheet] .dv-modal {

@@ -94,8 +94,8 @@
   inset: 0;
   z-index: 90;
   background: var(--bg-app);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    max(env(safe-area-inset-bottom), var(--vv-keyboard-offset, 0px)) env(safe-area-inset-left);
+  padding: var(--safe-top) var(--safe-right)
+    max(var(--safe-bottom), var(--keyboard-height, 0px)) var(--safe-left);
 }
 
 .vp-screen {

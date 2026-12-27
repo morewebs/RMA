@@ -52,7 +52,8 @@ import { searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-se
 import { useSearchWorkspace } from './use-search-workspace.js'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from '@phosphor-icons/react'
 import { pushBack, replaceViewHash, useBack, usePhoneHistory } from './use-back.js'
-import { useMobileDrawer } from './use-mobile-drawer.js'
+import { usePhoneDrawer } from './phone/use-phone-drawer.js'
+import PhoneHeader, { PhoneHeaderProvider } from './phone/PhoneHeader.jsx'
 import SplitArea from './SplitArea.jsx'
 import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
@@ -1853,7 +1854,10 @@ function Shell() {
       || connection.state === 'error' || (hasTauri && connection.state === 'new')))
   )
   const workspaceReady = onboarded && !showDaemonScreen && !manualConnect
-  const drawerSwipe = useMobileDrawer(isMobile && workspaceReady && !popup && !browserOpen, sidebarOpen, setSidebarOpen)
+  const frameRef = useRef(null)
+  const drawerSwipe = usePhoneDrawer(frameRef, {
+    enabled: isMobile && workspaceReady, swipe: !popup && !browserOpen, open: sidebarOpen, setOpen: setSidebarOpen,
+  })
   // On a phone the list of bots is the first screen of Bots, not a drawer.
   const botsOnPhone = isMobile && workspaceReady && isBotsView(view) && Boolean(activeMobileMachine)
   const showBotSidebar = isBotsView(view) && !isMobile && !narrow
@@ -1951,32 +1955,37 @@ function Shell() {
 
   const body = () => (
     <div
-      className={`app-frame${isMobile ? ' is-mobile' : narrow ? ' is-narrow' : ''}${isMobile && workspaceReady && sidebarOpen ? ' drawer-open' : ''}`}
+      ref={frameRef}
+      className={`app-frame${isMobile ? ' is-mobile' : narrow ? ' is-narrow' : ''}`}
       {...drawerSwipe}
     >
-      {/* On a phone the sidebar stays put. The sheet - bar and page
+      {/* On a phone the sidebar stays put. The sheet - header and page
           together - slides right to reveal it. */}
       {isMobile && sidebar}
       <div className="app-sheet">
-      {isMobile && workspaceReady && sidebarOpen && (
-        <div
-          className="sb-backdrop"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
+      {isMobile && workspaceReady && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
       {/* The frameless window has no OS chrome - the titlebar (drag,
           minimize, maximize, close) renders on every screen, onboarding
           included. */}
-      {!botsOnPhone && <TitleBar
-        onBrowser={workspaceReady && canBrowse ? toggleBrowser : undefined}
-        browserOn={browserOpen}
+      {isMobile && workspaceReady && !botsOnPhone && (
+        <PhoneHeader
+          title={paneLabel({ view: null })}
+          menuOpen={sidebarOpen}
+          onMenu={() => setSidebarOpen((v) => !v)}
+          onBrowser={canBrowse && view === 'new' ? toggleBrowser : undefined}
+          browserOn={browserOpen}
+          onNewChat={isChatView(view) ? () => navigate('new') : undefined}
+          chatsInView={popup ? '' : watchKey}
+        />
+      )}
+      {!isMobile && <TitleBar
         sidebarOpen={sidebarOpen}
         onToggleSidebar={workspaceReady ? () => setSidebarOpen((v) => !v) : undefined}
         onBack={goBack}
         onForward={goForward}
         canBack={workspaceReady && hIndex > 0}
         canForward={workspaceReady && hIndex < history.length - 1}
-        onSplit={workspaceReady && !isMobile ? openWorkspaceLayout : undefined}
+        onSplit={workspaceReady ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
         chatsInView={popup ? '' : watchKey}
       />}
@@ -2016,7 +2025,7 @@ function Shell() {
           <Onboarding onDone={finishOnboarding} />
         </div>
       ) : (
-        <div className="app-body">
+        <div className="app-body" inert={isMobile && sidebarOpen}>
           {!isMobile && narrow && sidebarOpen && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
           {!isMobile && sidebar}
           <main className="main" onContextMenu={onMainContextMenu}>
@@ -2251,7 +2260,7 @@ function Shell() {
 
   return (
     <PhoneLayoutContext.Provider value={isMobile || narrow}>
-      {body()}
+      <PhoneHeaderProvider>{body()}</PhoneHeaderProvider>
     </PhoneLayoutContext.Provider>
   )
 }

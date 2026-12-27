@@ -79,7 +79,8 @@ import { useSearchWorkspace } from '../use-search-workspace.js'
 import { loadPrefs } from '../settings.js'
 import { PhoneLayoutContext, useNarrowWeb } from '../phone-layout.js'
 import { replaceViewHash, useBack, usePhoneHistory } from '../use-back.js'
-import { useMobileDrawer } from '../use-mobile-drawer.js'
+import { usePhoneDrawer } from '../phone/use-phone-drawer.js'
+import PhoneHeader, { PhoneHeaderProvider } from '../phone/PhoneHeader.jsx'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
@@ -338,10 +339,10 @@ function Shell({
   workspaceRef.current = { layout, view, chats, sessions }
 
   const frameRef = useRef(null)
-  const drawerSwipe = useMobileDrawer(phone, sidebarOpen, setSidebarOpen)
+  const drawerSwipe = usePhoneDrawer(frameRef, { enabled: phone, swipe: !popup, open: sidebarOpen, setOpen: setSidebarOpen })
   const closeDrawer = useCallback(() => {
     setSidebarOpen(false)
-    frameRef.current?.querySelector('.web-titlebar button')?.focus({ preventScroll: true })
+    frameRef.current?.querySelector('.ph button')?.focus({ preventScroll: true })
   }, [setSidebarOpen])
   useBack(phone && sidebarOpen, closeDrawer)
 
@@ -1347,32 +1348,40 @@ function Shell({
   const recentChatIds = [...new Set(history.slice().reverse().filter(isChatView))]
 
   return (
-    <PhoneLayoutContext.Provider value={phone}>
+    <PhoneLayoutContext.Provider value={phone}><PhoneHeaderProvider>
       <div className="web-shell web-shell--ready">
         <div
           ref={frameRef}
-          className={`app-frame${phone ? ' is-mobile' : ''}${phone && sidebarOpen ? ' drawer-open' : ''}`}
+          className={`app-frame${phone ? ' is-mobile' : ''}`}
           {...drawerSwipe}
         >
           {phone && sidebar}
           <div className="app-sheet">
-            {phone && sidebarOpen && (
+            {phone && (
               <button
                 className="sb-backdrop web-drawer-close"
                 type="button"
                 aria-label="Close chat sidebar"
+                inert={!sidebarOpen}
                 onClick={closeDrawer}
               />
             )}
-            {!(phone && isBotsView(view)) && <WebTitleBar
-              phone={phone}
+            {phone && !isBotsView(view) && (
+              <PhoneHeader
+                title={paneLabel({ view: null })}
+                menuOpen={sidebarOpen}
+                onMenu={() => setSidebarOpen((current) => !current)}
+                onNewChat={isChatView(view) ? () => select('new') : undefined}
+                chatsInView={popup ? '' : watchKey}
+              />
+            )}
+            {!phone && <WebTitleBar
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((current) => !current)}
               onBack={back}
               onForward={forward}
               canBack={index > 0}
               canForward={index < history.length - 1}
-              onNewChat={() => select('new')}
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
               chatsInView={popup ? '' : watchKey}
@@ -1592,7 +1601,7 @@ function Shell({
           )}
         </div>
       </div>
-    </PhoneLayoutContext.Provider>
+    </PhoneHeaderProvider></PhoneLayoutContext.Provider>
   )
 }
 

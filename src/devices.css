@@ -581,13 +581,13 @@
 
   .dv-modal-backdrop {
     align-items: flex-end;
-    padding: 16px 12px max(12px, env(safe-area-inset-bottom));
+    padding: 16px 12px max(12px, var(--safe-bottom));
   }
 
   .dv-modal,
   .dv-devmodal {
     width: 100%;
-    max-height: calc(100dvh - 32px - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 32px - var(--safe-bottom));
     border-radius: 20px;
   }
 

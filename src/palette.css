@@ -1,6 +1,16 @@
 /* Shared by the boot document and the mounted workspaces. Dark stays the
    default for existing installs. Color roles never change the layout. */
 :root {
+  /* What the system covers at each edge. The phone app's native shell sets
+     these on the page; a browser answers for itself. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --keyboard-height: 0px;
+}
+
+:root {
   color-scheme: dark;
   --surface-canvas: #191919;
   --surface-scrim: rgb(0 0 0 / 58%);
