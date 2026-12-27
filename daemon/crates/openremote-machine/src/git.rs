@@ -8,14 +8,15 @@
 //! pushes, merges or checks out.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Settings every call has. They win over the repository's own.
 ///
 /// `safe.bareRepository`: a folder that only looks like a repository, with a
 /// `config` of its own, is not one. A repository without a `.git` has to be
-/// named: see [`in_main`].
+/// named: see [`in_main`]. Git before 2.38 does not know the setting, so
+/// [`root`] looks for such a folder too.
 pub const SETTINGS: &[(&str, &str)] = &[
     ("core.fsmonitor", "false"),
     ("safe.bareRepository", "explicit"),
@@ -33,8 +34,65 @@ const ELSEWHERE: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
+/// Names no repository and no folder.
+const NOWHERE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };
+
+/// The top of the repository git finds from `dir`: the first folder up whose
+/// `.git` git accepts. `None` when there is none, or when a folder on the way
+/// looks like a repository itself, which git may take instead.
+pub fn root(dir: &Path) -> Option<PathBuf> {
+    // Git climbs the real folders, not the links that led here.
+    let dir = std::fs::canonicalize(dir).ok()?;
+    for at in dir.ancestors() {
+        let there = |name: &str| at.join(name).symlink_metadata().is_ok();
+        let head = at.join("HEAD").symlink_metadata();
+        let head = head.is_ok_and(|meta| !meta.is_dir());
+        if head && (there("refs") || there("commondir")) {
+            return None;
+        }
+        let git = at.join(".git");
+        // A file leads to the repository, or git stops there.
+        if git.is_file() || is_repository(&git) {
+            return Some(at.to_path_buf());
+        }
+    }
+    None
+}
+
+/// Whether git takes `git` for a repository. It climbs on when it does not.
+fn is_repository(git: &Path) -> bool {
+    let small = |name: &str| {
+        let path = git.join(name);
+        let small = path.metadata().is_ok_and(|meta| meta.len() < 4096);
+        small.then(|| std::fs::read_to_string(path).ok())?
+    };
+    let head = git.join("HEAD");
+    let head = match std::fs::read_link(&head) {
+        Ok(to) => to.starts_with("refs"),
+        Err(_) => small("HEAD").is_some_and(|head| {
+            let id = head.trim();
+            let id = matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
+            id || head
+                .strip_prefix("ref:")
+                .is_some_and(|to| to.trim_start().starts_with("refs/"))
+        }),
+    };
+    let common = match small("commondir") {
+        Some(common) => git.join(common.trim()),
+        None => git.to_path_buf(),
+    };
+    head && common.join("refs").is_dir() && common.join("objects").is_dir()
+}
+
+/// Whether `args`, the options of git itself, name the repository.
+fn is_named(args: &[&OsStr]) -> bool {
+    let named = |arg: &&OsStr| arg.to_str().is_some_and(|arg| arg.starts_with("--git-dir"));
+    args.iter().any(named)
+}
+
 /// `program <args>` in `dir`: nobody to ask, no pager, and nothing the folder
-/// names started. `args` may begin with options of git itself.
+/// names started. `args` may begin with options of git itself. Where [`root`]
+/// finds no repository, git finds none either.
 pub fn command<A: AsRef<OsStr>>(
     program: impl AsRef<OsStr>,
     dir: impl AsRef<Path>,
@@ -54,7 +112,7 @@ pub fn command<A: AsRef<OsStr>>(
         _ => false,
     };
     if !hooks {
-        command.args(["-c", "core.hooksPath=/dev/null"]);
+        command.arg("-c").arg(format!("core.hooksPath={NOWHERE}"));
     }
     let split = args.len().min(at + 1);
     command.args(&args[..split]);
@@ -80,6 +138,10 @@ pub fn command<A: AsRef<OsStr>>(
     for name in ELSEWHERE {
         command.env_remove(name);
     }
+    let makes_one = matches!(word(at), "init" | "clone");
+    if !makes_one && !is_named(&args[..split]) && root(dir.as_ref()).is_none() {
+        command.env("GIT_DIR", NOWHERE);
+    }
     command
 }
 
@@ -91,9 +153,11 @@ pub fn environment(git: impl AsRef<OsStr>, dir: Option<&Path>) -> Vec<(String, S
         .iter()
         .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect();
-    let top = dir.and_then(|dir| dir.ancestors().find(|at| at.join(".git").exists()));
+    let here = || std::env::current_dir().ok();
+    let top = dir.map(Path::to_path_buf).or_else(here);
+    let top = top.and_then(|dir| root(&dir));
     for from in [["--file", ".gitmodules"], ["--blob", ":.gitmodules"]] {
-        let Some(top) = top else { break };
+        let Some(top) = &top else { break };
         let args = [&["config"][..], &from[..], &["--name-only", "--list", "-z"]].concat();
         let said = command(&git, top, &args).output();
         let said = said.map(|said| said.stdout).unwrap_or_default();
@@ -107,6 +171,9 @@ pub fn environment(git: impl AsRef<OsStr>, dir: Option<&Path>) -> Vec<(String, S
         "GIT_CONFIG_COUNT".to_string(),
         (set + settings.len()).to_string(),
     )];
+    if top.is_none() {
+        variables.push(("GIT_DIR".to_string(), NOWHERE.to_string()));
+    }
     for (at, (key, value)) in settings.into_iter().enumerate() {
         variables.push((format!("GIT_CONFIG_KEY_{}", set + at), key));
         variables.push((format!("GIT_CONFIG_VALUE_{}", set + at), value));
@@ -283,6 +350,50 @@ mod tests {
             assert!(run(&dir, args).is_err(), "{args:?}");
         }
         assert!(!mark.exists());
+    }
+
+    /// Git before 2.38 would take the folder for a repository, so what RMA
+    /// tells git must not depend on its version.
+    #[test]
+    fn git_is_sent_nowhere_when_a_folder_on_the_way_looks_like_a_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("top");
+        repository(&top);
+        let inside = top.join("a/b");
+        fs::create_dir_all(&inside).unwrap();
+        let nowhere = |dir: &Path, args: &[&str]| {
+            let set = |(name, value): (&OsStr, Option<&OsStr>)| {
+                name == "GIT_DIR" && value == Some(OsStr::new(NOWHERE))
+            };
+            command("git", dir, args).get_envs().any(set)
+        };
+        let real = fs::canonicalize(&top).unwrap();
+        for dir in [&top, &inside] {
+            assert_eq!(root(dir), Some(real.clone()));
+            assert!(!nowhere(dir, &["status"]));
+            run(dir, &["status"]).unwrap();
+        }
+        // A `.git` git does not accept: it climbs on.
+        fs::create_dir(inside.join(".git")).unwrap();
+        fs::write(inside.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(root(&inside), Some(real));
+
+        plain(&top, &["init", "-q", "--bare", "a"]);
+        for dir in [&top.join("a"), &inside] {
+            assert_eq!(root(dir), None);
+            assert!(nowhere(dir, &["status"]));
+            assert!(run(dir, &["status"]).is_err());
+            let said = environment("git", Some(dir));
+            assert!(said.contains(&("GIT_DIR".to_string(), NOWHERE.to_string())));
+        }
+        // Named, or about to be made.
+        assert!(!nowhere(&top.join("a"), &["--git-dir=.", "status"]));
+        assert!(!nowhere(tmp.path(), &["init"]));
+        run(&top.join("a"), &["--git-dir=.", "rev-parse", "--git-dir"]).unwrap();
+        // Nothing around it is in the way, and no repository is needed.
+        run(&top, &["status"]).unwrap();
+        let at = top.to_string_lossy().into_owned();
+        run(&top.join("a"), &["ls-remote", "--", &at, "HEAD"]).unwrap();
     }
 
     #[test]

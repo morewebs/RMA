@@ -354,10 +354,10 @@ fn normalize_git_path(raw: &str) -> PathBuf {
 /// Resolve the top-level working tree directory for `dir`, or `Ok(None)` when
 /// `dir` is not inside a git working tree (or when `git` is not installed).
 pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotError> {
-    if !dir.is_dir() || crate::git_place::place(dir).is_none() {
+    let Some(root) = crate::git_place::root(dir).filter(|_| dir.is_dir()) else {
         return Ok(None);
-    }
-    let inside = match git_command(dir, None, &["rev-parse", "--is-inside-work-tree"])
+    };
+    let inside = match git_command(&root, None, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .await
     {
@@ -368,7 +368,7 @@ pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotEr
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
         return Ok(None);
     }
-    let top = git_command(dir, None, &["rev-parse", "--show-toplevel"])
+    let top = git_command(&root, None, &["rev-parse", "--show-toplevel"])
         .output()
         .await?;
     if !top.status.success() {
@@ -378,7 +378,12 @@ pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotEr
     if raw.is_empty() {
         return Ok(None);
     }
-    Ok(Some(normalize_git_path(&raw)))
+    let top = normalize_git_path(&raw);
+    // A repository's settings can put its files in another folder.
+    if std::fs::canonicalize(&top)? != std::fs::canonicalize(&root)? {
+        return Ok(None);
+    }
+    Ok(Some(top))
 }
 
 async fn has_head_tree(repo_root: &Path) -> Result<bool, SnapshotError> {

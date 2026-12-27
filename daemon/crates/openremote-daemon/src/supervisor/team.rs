@@ -4654,12 +4654,14 @@ async fn create_worker_worktree(
     branch: Option<&str>,
     base_branch: Option<&str>,
 ) -> Result<WorktreeCreated, String> {
-    let place = crate::git_place::place(lead_ws).ok_or_else(|| {
-        format!(
-            "Cannot create an isolated worktree: {} is not inside a git repository.",
-            lead_ws.display()
-        )
-    })?;
+    let place = crate::git_place::place(lead_ws)
+        .filter(|_| crate::git_place::root(lead_ws).is_some())
+        .ok_or_else(|| {
+            format!(
+                "Cannot create an isolated worktree: {} is not inside a git repository.",
+                lead_ws.display()
+            )
+        })?;
     let base_branch = base_branch.map(str::trim).filter(|s| !s.is_empty());
     let base_ref = match base_branch {
         Some(b) => validate_git_ref(b)?,
@@ -4668,7 +4670,7 @@ async fn create_worker_worktree(
     // The commit itself, also for a tag: the branch is made at it, and a
     // failed start takes the branch back only while it is still there.
     let base_sha = run_git_str(
-        lead_ws,
+        &place.root,
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )
     .await
@@ -4734,7 +4736,7 @@ async fn create_worker_worktree(
     // A worktree holds commits only: what the lead has not committed stays
     // behind, which a lead branching from its own HEAD may not expect.
     if base_branch.is_none() {
-        if let Ok(status) = run_git_str(lead_ws, &["status", "--porcelain"]).await {
+        if let Ok(status) = run_git_str(&place.root, &["status", "--porcelain"]).await {
             let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
             if changed > 0 {
                 notes.push(format!(

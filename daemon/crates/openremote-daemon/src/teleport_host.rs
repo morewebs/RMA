@@ -133,21 +133,26 @@ fn normalize_git_path(raw: &str) -> PathBuf {
 }
 
 async fn resolve_repo_root(dir: &Path) -> Result<PathBuf, TeleportHostError> {
-    if !dir.is_dir() {
-        return Err(TeleportHostError::NotAGitRepo(dir.to_path_buf()));
-    }
-    let inside = git_command(dir, &["rev-parse", "--is-inside-work-tree"])
+    let refused = || TeleportHostError::NotAGitRepo(dir.to_path_buf());
+    let root = crate::git_place::root(dir).filter(|_| dir.is_dir());
+    let root = root.ok_or_else(refused)?;
+    let inside = git_command(&root, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .await?;
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
-        return Err(TeleportHostError::NotAGitRepo(dir.to_path_buf()));
+        return Err(refused());
     }
-    let top = run_git(dir, &["rev-parse", "--show-toplevel"]).await?;
+    let top = run_git(&root, &["rev-parse", "--show-toplevel"]).await?;
     let raw = String::from_utf8_lossy(&top.stdout).trim().to_string();
     if raw.is_empty() {
-        return Err(TeleportHostError::NotAGitRepo(dir.to_path_buf()));
+        return Err(refused());
     }
-    Ok(normalize_git_path(&raw))
+    let top = normalize_git_path(&raw);
+    // A repository's settings can put its files in another folder.
+    if std::fs::canonicalize(&top)? != std::fs::canonicalize(&root)? {
+        return Err(refused());
+    }
+    Ok(top)
 }
 
 /// Validate a branch name before passing it to `git checkout -b` or `git worktree add -b`.

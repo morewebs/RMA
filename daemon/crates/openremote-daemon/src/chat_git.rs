@@ -334,13 +334,15 @@ pub struct Created {
 
 /// Make a new worktree on a new branch from the commit `folder` is at.
 pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, String> {
-    let place = crate::git_place::place(folder).ok_or_else(|| {
-        format!(
-            "{} is not in a git repository, so a chat there can't have a worktree of its own",
-            folder.display()
-        )
-    })?;
-    let base_sha = git_text(folder, &["rev-parse", "--verify", "HEAD"])
+    let place = crate::git_place::place(folder)
+        .filter(|_| crate::git_place::root(folder).is_some())
+        .ok_or_else(|| {
+            format!(
+                "{} is not in a git repository, so a chat there can't have a worktree of its own",
+                folder.display()
+            )
+        })?;
+    let base_sha = git_text(&place.root, &["rev-parse", "--verify", "HEAD"])
         .await
         .map_err(|_| {
             "this repository has no commit yet, so there is nothing to start a worktree from"
@@ -359,7 +361,7 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
     let gate = repo_gate(&place.main);
     let _gate = gate.lock().await;
     git(
-        folder,
+        &place.root,
         &["worktree", "add", "-b", &branch, &path_text, &base_sha],
         Run {
             timeout: Some(WRITE_TIMEOUT),
@@ -387,7 +389,7 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
         }
         None => path.clone(),
     };
-    if let Ok(status) = git_text(folder, &["status", "--porcelain"]).await {
+    if let Ok(status) = git_text(&place.root, &["status", "--porcelain"]).await {
         let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
         if changed > 0 {
             notes.push(format!(
@@ -418,8 +420,8 @@ pub async fn discard_worktree(wt: &ChatWorktree) {
     let _gate = gate.lock().await;
     let path = wt.path.to_string_lossy().into_owned();
     if git(
-        &wt.origin,
-        &["worktree", "remove", &path],
+        &wt.repo,
+        &in_main(&wt.repo, &["worktree", "remove", &path]),
         Run {
             timeout: Some(WRITE_TIMEOUT),
             ..Run::default()
@@ -428,7 +430,8 @@ pub async fn discard_worktree(wt: &ChatWorktree) {
     .await
     .is_ok()
     {
-        let _ = git_text(&wt.origin, &["branch", "-d", &wt.branch]).await;
+        let branch = in_main(&wt.repo, &["branch", "-d", &wt.branch]);
+        let _ = git_text(&wt.repo, &branch).await;
     }
 }
 
@@ -1692,6 +1695,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_subfolder_that_looks_like_a_repository_gets_no_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let src = repo.join("src");
+        sh(&src, &["init", "-q", "--bare", "."]).await;
+        let data = tmp.path().join("data");
+        let err = create_worktree(&data, &src).await.err().unwrap();
+        assert!(err.contains("not in a git repository"), "{err}");
+        assert!(create_worktree(&data, &repo).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn the_diff_shows_untracked_files_and_leaves_the_staging_area_as_it_was() {
         let tmp = tempfile::tempdir().unwrap();
         let (repo, _) = a_repo(tmp.path()).await;
@@ -1729,7 +1744,9 @@ mod tests {
         sh(&wt, &["commit", "-q", "-m", "second"]).await;
         let pushed = push(&wt).await.unwrap();
         assert_eq!(pushed["branch"], made.record.branch.as_str());
-        let remote_head = sh(&bare, &["rev-parse", &made.record.branch]).await;
+        // It has no `.git`, so it is named.
+        let remote_head = ["--git-dir=.", "rev-parse", &made.record.branch];
+        let remote_head = sh(&bare, &remote_head).await;
         assert_eq!(remote_head, sh(&wt, &["rev-parse", "HEAD"]).await);
         let raw = git_text(&wt, &["status", "--porcelain=v2", "--branch", "-z"])
             .await

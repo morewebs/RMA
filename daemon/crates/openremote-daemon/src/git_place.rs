@@ -86,6 +86,15 @@ pub fn place(path: &Path) -> Option<Place> {
     None
 }
 
+/// The top folder of the repository `path` is in, for starting git there. None
+/// when git would find another one from `path`, or from that folder.
+pub fn root(path: &Path) -> Option<PathBuf> {
+    let found = place(path)?.root;
+    let real = std::fs::canonicalize(&found).ok()?;
+    let same = |from: &Path| openremote_machine::git::root(from).as_ref() == Some(&real);
+    (same(path) && same(&found)).then_some(found)
+}
+
 fn head(gitdir: &Path, root: &Path, main: PathBuf, worktree: bool) -> Option<Place> {
     let text = read_small(&gitdir.join("HEAD"))?;
     let text = text.trim();
@@ -199,6 +208,31 @@ mod tests {
         assert_eq!(place(&repo), None);
         std::fs::write(repo.join(".git").join("HEAD"), "x".repeat(10_000)).unwrap();
         assert_eq!(place(&repo), None);
+    }
+
+    #[test]
+    fn git_is_started_only_where_it_finds_the_same_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("r");
+        let make = |git: &Path| {
+            std::fs::create_dir_all(git.join("refs")).unwrap();
+            std::fs::create_dir_all(git.join("objects")).unwrap();
+            std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        };
+        make(&repo.join(".git"));
+        let sub = repo.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(root(&sub), Some(repo.clone()));
+        // Git would climb past this one.
+        std::fs::create_dir(sub.join(".git")).unwrap();
+        std::fs::write(sub.join(".git").join("HEAD"), "ref: refs/heads/x\n").unwrap();
+        assert_eq!(root(&sub), None);
+        std::fs::remove_dir_all(sub.join(".git")).unwrap();
+        // An older git would stop at this one.
+        make(&repo.join("a"));
+        assert!(place(&sub).is_some());
+        assert_eq!(root(&sub), None);
+        assert_eq!(root(&repo), Some(repo));
     }
 
     #[test]
