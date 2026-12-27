@@ -11,6 +11,27 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-27: Muse Code
+
+`openremote-muse` drives `muse serve` over the protocol Meta publishes (MSP 1.4).
+Unit tests and the `fixture-agent` e2e suite cover it against a stand-in. **It has
+not been tried with the real program or a real account**, so RMA marks it Beta.
+
+| Item | Now |
+|---|---|
+| What works against the stand-in | Streamed replies and thinking, tool steps, file changes, subagents, Stop, steering, resume, `/compact`, `/goal`, pictures, models and effort in a running chat, approvals and questions with Muse's own choices, MCP servers, skills, plan limits, several accounts. |
+| Permission modes | Manual, Plan, Auto and Bypass. In no mode does Muse ask before it edits ordinary files in the project folder. The picker says so, and Accept edits is not offered. |
+| Requests RMA does not know | Shown to the person. Never allowed by RMA. |
+| Trust | Every chat starts with `--trust-workspace`, because Muse starts RMA's tools only in a trusted folder. The folder's own skills, rules and hooks load without Muse's question. It holds for that process and is not saved. |
+| Plugins that watch tools | RMA passes its hook as `-c hooks.<event>=<JSON>`. Meta does not document that value's form. If Muse does not start with it, RMA starts Muse without it and says so in the chat. A plugin can stop a tool and change what goes in, but Muse takes no words in place of a tool's result. |
+| Moving a chat to another folder | Muse's `session/resume` takes no folder. The chat goes on in a new Muse conversation that is given the chat so far. |
+| Pictures a tool returns | Muse sends their details, not the picture, so the chat shows none. |
+| To-do list | Read from Muse's to-do tool. `session/todoListChanged` is not shown. |
+| Updates | Versions are compared without the build (`-R...`), so a new build of the same version is not offered. |
+| Not included | Voice, video and 3D creation, and computer use. A connection from Settings > Models can't be used in Muse Code. |
+
+---
+
 ## Status on 2026-12-25
 
 Unit tests and the `fixture-agent` e2e suites cover these. What was also seen
@@ -30,7 +51,7 @@ against a real App is said so.
 
 | Item | Now |
 |---|---|
-| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex, Claude Code, Grok, Pi, OpenCode, Antigravity and the ACP driver read it. Claude Code also gets a `--settings` that blanks every other way to sign in, because a project's settings can name one. The ACP driver takes one only for an App RMA knows by its ID, command and arguments: an ACP App the person added refuses, under any ID. A plugin's driver is started on one when its manifest declares `accounts`, whose commands also sign it in and out, and refuses otherwise. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch, with no other switch. An adapter can ask the App who is signed in (`status`) and have it sign out (`sign_out`), through the App's own program (`app_accounts/program.rs`), which also covers ACP Apps and Freehand in WSL. Codex, Grok, Pi, OpenCode and Kilo Code also list the models of one account (`models`); an OpenCode account is held to the `openai` provider. Copilot, Cursor and Kilo Code run on a key that RMA keeps, and replacing it stops the chats on the old one. A Kilo Code account runs on a provider of RMA's own, `rma-kilo-<account>`, and the ACP driver turns its model names into Kilo's. What each App does, and its limits: [App accounts](app-accounts.md). |
+| Added accounts | `SpawnOptions.account` (`AccountLaunch`) carries what an added account changes at launch: its home, arguments, environment, one secret, and variables to remove. Codex, Claude Code, Grok, Pi, OpenCode, Antigravity, Muse Code and the ACP driver read it. Claude Code also gets a `--settings` that blanks every other way to sign in, because a project's settings can name one. The ACP driver takes one only for an App RMA knows by its ID, command and arguments: an ACP App the person added refuses, under any ID. A plugin's driver is started on one when its manifest declares `accounts`, whose commands also sign it in and out, and refuses otherwise. Every other driver calls `refuse_account()` before it starts anything, so a chat bound to an account never runs on another sign-in. An App is turned on by an adapter in `openremote-daemon/src/app_accounts/apps` and a driver that applies the launch, with no other switch. An adapter can ask the App who is signed in (`status`) and have it sign out (`sign_out`), through the App's own program (`app_accounts/program.rs`), which also covers ACP Apps and Freehand in WSL. Codex, Grok, Pi, OpenCode, Kilo Code and Muse Code also list the models of one account (`models`); an OpenCode account is held to the `openai` provider. Copilot, Cursor and Kilo Code run on a key that RMA keeps, and replacing it stops the chats on the old one. A Kilo Code account runs on a provider of RMA's own, `rma-kilo-<account>`, and the ACP driver turns its model names into Kilo's. What each App does, and its limits: [App accounts](app-accounts.md). |
 
 ---
 

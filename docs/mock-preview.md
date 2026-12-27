@@ -21,7 +21,7 @@ when the mock process restarts. UI preferences remain in the preview origin's
 browser storage.
 
 Use `usage` for App limits of every shape: two Antigravity accounts that report
-different limits, Claude Code, Codex with credits, Grok, a long account name and an
+different limits, Claude Code, Codex with credits, Grok, Muse Code, a long account name and an
 account that could not be checked. `POST {"kind": "low"}` to `/__mock/__preview/usage`
 for limits that ran out, `"older"` for a daemon that sends labels alone, `"none"`
 for no accounts, and `"usage"` to put it right.
@@ -114,6 +114,7 @@ name one. Each App stands for one way of signing in, as in the real app
 | OpenCode | A page only |
 | Grok Build | The console says that the App opens its page itself. Nothing opens |
 | Kilo Code | A key, with an optional organization ID. The key is dropped at once |
+| Muse Code | A page with a code, and a field that takes an API key instead. The key is dropped at once |
 | Freehand | None: its installed version is too old, and the console says so |
 
 The sign-in button opens the preview's own page, never a provider's. A sign-in
@@ -128,7 +129,7 @@ eight seconds.
   client report** is on the account that is signed out, and **Check the old
   billing export** is on one that was deleted.
 
-Codex, Grok Build, Pi and OpenCode list the models of the account you picked.
+Codex, Grok Build, Pi, OpenCode and Muse Code list the models of the account you picked.
 For the others the console says that the list comes from the existing sign-in,
 as it does in the app.
 

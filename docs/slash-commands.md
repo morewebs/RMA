@@ -68,6 +68,7 @@ menu: **custom** (a command file of the user's or the project's), **plugin**,
 | pi | prompt templates in `~/.pi/agent/prompts` and `.pi/prompts`; skills as `/skill:<name>`; extension commands (`pi.registerCommand`) | rpc `get_commands` | sent as text; pi expands templates and runs extensions |
 | grok | `.grok/skills|commands`, `.claude/skills|commands`, `.agents/skills|commands`, `.cursor/skills`, in the folder, the repo and the home folder | not listed before a chat yet (see "Not done yet") | sent as text; headless grok runs skills, `commands/*.md` and `/workflow` |
 | Antigravity | `.agents/skills`, `~/.gemini/config/skills`, plugins; workflows in `.agents/workflows` (deprecated) | not listed before a chat yet | sent as text; print mode expands skills and custom commands |
+| Muse Code | the skills Muse finds in the folder, for the user and in its plugins; plugin skills as `<plugin>:<name>` | `skill/list` on a short-lived `muse serve` | the driver sends a skill part for the `/name` that names one, with the words after it |
 | Freebuff (a plugin App) | skills as `/skill:<name>` from `.agents/skills` or `.claude/skills` | its plugin does not declare `"commands": true`, so none | sent as typed into its terminal |
 
 ## Hot reload
@@ -460,6 +461,57 @@ turn, refuses its interactive ones, and expands skills and custom commands.
 | /teamwork-preview |  |  | Preview feature | Refused | only works in the App's own terminal window |
 | /login |  |  | Sign in | OpenRemote | Settings > Apps |
 | /logout |  |  | Sign out | OpenRemote | Settings > Apps |
+
+## Muse Code
+
+Muse's terminal parses its own commands, and `muse serve` passes a `/` message to
+the model as words, so none runs when sent as text. A skill does: the driver
+sends `/name` as a skill part when Muse lists a skill by that name. The rows are
+from Meta's docs and changelog. None was run against the real program.
+
+| Command | Aliases | Arguments | What it does | Here | How |
+|---|---|---|---|---|---|
+| /help |  |  | List every command | OpenRemote | /help dialog |
+| /new | /clear |  | Start a new chat | OpenRemote | new chat, same App and folder |
+| /resume |  |  | Resume a stopped chat | OpenRemote | resume a stopped chat |
+| /resume-claude |  |  | Continue a Claude Code session | Refused | is how the terminal picks a saved conversation; OpenRemote keeps each one as a chat in the sidebar |
+| /resume-codex |  |  | Continue a Codex session | Refused | is how the terminal picks a saved conversation; OpenRemote keeps each one as a chat in the sidebar |
+| /fork |  |  | Fork the session | Refused | is how the terminal picks a saved conversation; OpenRemote keeps each one as a chat in the sidebar |
+| /side | /btw |  | Side chat | Refused | opens a side chat in the terminal; ask it as a message, or in a new chat |
+| /rewind |  |  | Go back to an earlier message | Refused | only works in the App's own terminal window |
+| /delete |  |  | Delete the session | Refused | is done on the chat in OpenRemote's sidebar |
+| /name | /rename | [name] | Name the session | OpenRemote | rename the chat |
+| /compact |  |  | Summarize the conversation to free context | App's own call | `session/compact` |
+| /goal |  | [objective\|pause\|resume\|clear] | Set, show or clear a long-running goal | App's own call | `goal/set\|pause\|resume\|clear`; with nothing after it, the goal Muse last reported |
+| /init |  |  | Write an AGENTS.md for this project | App's own call | OpenRemote's AGENTS.md prompt |
+| /loop |  |  | Repeat a prompt on a schedule | Refused | runs only in the terminal; use an automation in OpenRemote |
+| /model | /models |  | Choose the model | OpenRemote | model picker |
+| /effort |  | [level] | Reasoning effort | OpenRemote | effort picker |
+| /permissions |  |  | Choose what Muse Code may do | OpenRemote | permission picker |
+| /status |  |  | Show this chat's App, model and settings | OpenRemote | this chat's App, model and settings |
+| /usage |  |  | Usage and limits | OpenRemote | this chat's App, model and settings |
+| /context |  |  | Context breakdown | Refused | is shown in the chat's context meter |
+| /copy |  |  | Copy the last answer | OpenRemote | copy the last answer |
+| /export |  |  | Export the conversation | OpenRemote | export the chat |
+| /mcp |  |  | MCP servers | OpenRemote | Settings > MCP servers |
+| /plugins | /plugin |  | Plugins | OpenRemote | Plugins view |
+| /skills |  |  | List skills | OpenRemote | /help dialog |
+| /tasks |  |  | Background tasks | Refused | is shown in the chat while a task runs |
+| /subagents |  |  | Subagents | Refused | is shown in the chat while they work |
+| /workflows |  |  | Workflows | Refused | only works in the App's own terminal window |
+| /stop |  |  | Stop the chat | OpenRemote | stop the chat |
+| /exit | /quit |  | Stop the chat | OpenRemote | stop the chat |
+| /login |  |  | Sign in | OpenRemote | Settings > Apps |
+| /logout |  |  | Sign out | OpenRemote | Settings > Apps |
+| /upgrade |  |  | Change the plan | Refused | changes the App's account or billing; do that from the App's own sign-in in Settings > Apps |
+| /settings |  |  | Settings | Refused | opens the App's own settings screen in its terminal |
+| /theme |  |  | Theme | Refused | only works in the App's own terminal window |
+| /hud |  |  | Status bar | Refused | only works in the App's own terminal window |
+| /vim |  |  | Vim keys | Refused | only works in the App's own terminal window |
+| /voice |  |  | Voice | Refused | only works in the App's own terminal window |
+| /cua |  |  | Computer use | Refused | only works in the App's own terminal window |
+| /onboarding |  |  | Welcome screen | Refused | only works in the App's own terminal window |
+| /feedback | /bug |  | Send feedback | Refused | only works in the App's own terminal window |
 
 ## Freebuff
 

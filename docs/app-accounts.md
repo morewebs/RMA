@@ -21,7 +21,8 @@ account belongs to. Two accounts of one App can't have the same name.
 computers. The sign-in pages of Pi, OpenCode and Freehand end on an address that
 only the App's own computer can open, so the browser shows an error. Copy that
 address and paste it into RMA, which hands it to the App. RMA takes only the
-address the App is waiting for.
+address the App is waiting for. A Muse Code API key can be pasted only in RMA on
+the computer that runs Muse Code. From another device, use its page and code.
 
 **Pick one.** A new chat, an App switch, a bot and an automation can each name an
 account. **App's own sign-in** is the login the App already has on the computer.
@@ -86,6 +87,7 @@ code can't choose accounts.
 | **Cursor Agent** | An API key you paste | `CURSOR_API_KEY`, `CURSOR_CONFIG_DIR` | Can't be checked | The App's own | Not shown |
 | **Kilo Code** | An API key you paste, and an organization ID if you use one | `KILO_API_KEY`, `KILO_DB`, a provider of RMA's own | Can't be checked | Own list | Not shown |
 | **Antigravity** | A Google page, and the code it shows | `--gemini_dir` | Checked if Antigravity names an email | The App's own | Not shown |
+| **Muse Code** | A code on Meta's page, or an API key you paste on that computer | `XDG_CONFIG_HOME` | Checked if the login names an email, which a key does not | Own list | Shown |
 | **Freebuff** (plugin) | A page | `FREEBUFF_CONFIG_DIR` | Checked | The App's own | Not shown |
 | **Other plugin Apps** | What the plugin's driver offers | The variable its manifest names | What the plugin reports | The App's own | Not shown |
 
@@ -144,6 +146,18 @@ An App that is not in this table has its own sign-in only.
   MCP servers. An organization's managed settings go before the account's, so RMA
   can't replace a provider set there. A new chat without a model of its own starts
   on Kilo's Auto Free.
+- **Muse Code** keeps an added account's login in a file in the account's folder,
+  because the system's keychain holds one Muse login for everybody. Your skills,
+  agents, rules, `AGENTS.md` and settings come along, without the settings that
+  name a provider, an address or a way to sign in. So an account always uses
+  Meta's own service. An account that you signed in to in the browser can't be
+  changed to an API key: add a second account for the key. Muse finds its folder
+  through `XDG_CONFIG_HOME`, and the commands Muse runs see that variable too. A
+  program that keeps its settings there, such as `git` or `gh`, does not find
+  your usual ones in a chat on an added account. For subscribers, Muse turns
+  Contributor mode on by itself, which lets Meta use what you send. RMA does not
+  change it: your saved choice comes along, and you change it in Muse's own
+  `/settings`.
 - **Freebuff** runs on Windows only. A new account starts with a copy of your
   Freebuff settings, without the connection to a model key of your own.
 
@@ -181,7 +195,9 @@ An adapter says:
 - **`custody`**: `Staged` when the App signs in to a temporary folder and only a
   checked login is saved, `InPlace` when it signs in to the account's own folder
   and nothing is moved, `Key` when RMA keeps a key.
-- **`login`**: the command, or the exchange, that signs in.
+- **`login`**: the command, or the exchange, that signs in. `Login::Muse` signs in
+  over the App's own protocol. Its view sets `takes_key` while a key may be pasted,
+  and a request from another device neither sees that nor can send one.
 - **`prepare`**: which of the person's files are linked, copied or merged into the
   account. It runs before every start and never brings a credential. **`brought`**
   names what it puts there, so that deleting the account can take it out.
