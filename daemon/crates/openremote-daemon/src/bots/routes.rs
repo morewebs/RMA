@@ -259,6 +259,8 @@ struct CreateBotRequest {
     #[serde(default)]
     isolated_computer: Option<bool>,
     #[serde(default)]
+    folder_limit_answered: Option<bool>,
+    #[serde(default)]
     permission_mode: Option<PermissionMode>,
     #[serde(default)]
     memory_mode: Option<MemoryMode>,
@@ -321,6 +323,8 @@ struct UpdateBotRequest {
     visibility: Option<BotVisibility>,
     #[serde(default)]
     isolated_computer: Option<bool>,
+    #[serde(default)]
+    folder_limit_answered: Option<bool>,
     #[serde(default)]
     permission_mode: Option<PermissionMode>,
     #[serde(default)]
@@ -637,6 +641,10 @@ async fn create_bot(
             rec.config.isolated_computer = isolated;
             updated = true;
         }
+        if let Some(answered) = req.folder_limit_answered {
+            rec.config.folder_limit_answered = answered;
+            updated = true;
+        }
         if let Some(permission_mode) = req.permission_mode {
             rec.config.permission_mode = permission_mode;
             updated = true;
@@ -702,6 +710,7 @@ async fn create_bot(
         if let Some(isolated) = req.isolated_computer {
             config.isolated_computer = isolated;
         }
+        config.folder_limit_answered = req.folder_limit_answered.unwrap_or(false);
         if let Some(pm) = req.permission_mode {
             config.permission_mode = pm;
         }
@@ -905,8 +914,11 @@ async fn update_bot(
         cfg.visibility = visibility;
     }
     if let Some(isolated) = req.isolated_computer {
+        // Choosing either way is an answer, and an answer is never taken back.
+        cfg.folder_limit_answered |= isolated != cfg.isolated_computer;
         cfg.isolated_computer = isolated;
     }
+    cfg.folder_limit_answered |= req.folder_limit_answered.unwrap_or(false);
     if let Some(pm) = req.permission_mode {
         cfg.permission_mode = pm;
     }

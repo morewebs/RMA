@@ -724,6 +724,35 @@ async fn a_bots_conversation_without_a_folder_starts_where_the_bot_works() {
     assert_eq!(made.body["workspace"], json!(own), "{}", made.raw);
 }
 
+/// A limit that was on before it did anything is asked about until its owner
+/// chooses, whatever else is saved meanwhile.
+#[tokio::test]
+async fn the_folder_limit_is_answered_once() {
+    let daemon = start_daemon(&[]).await;
+    make_bot_on(&daemon, "ops-bot", "codex").await;
+    let bots = &daemon.app().bots.store;
+    let mut old = bots.get_bot("ops-bot").unwrap();
+    old.isolated_computer = true;
+    bots.save_bot(&old).unwrap();
+    let save = async |body: Value| {
+        let saved = call(&daemon, "PUT", "/bots/ops-bot", Some(body)).await;
+        assert_eq!(saved.status, 200, "{}", saved.raw);
+        let bot = daemon.app().bots.store.get_bot("ops-bot").unwrap();
+        (bot.isolated_computer, bot.folder_limit_answered)
+    };
+    // As a console that does not know the question saves the bot.
+    let unasked = json!({"name": "Ops", "isolated_computer": true});
+    assert_eq!(save(unasked.clone()).await, (true, false));
+    let kept = json!({"isolated_computer": true, "folder_limit_answered": true});
+    assert_eq!(save(kept).await, (true, true));
+    assert_eq!(save(unasked).await, (true, true));
+
+    old.folder_limit_answered = false;
+    bots.save_bot(&old).unwrap();
+    let off = json!({"isolated_computer": false});
+    assert_eq!(save(off).await, (false, true));
+}
+
 #[tokio::test]
 async fn a_webhook_is_delivered_whether_or_not_its_body_can_be_saved() {
     let daemon = start_daemon(&[]).await;
