@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
 
 use super::address::{self, Door};
-use super::github_events::{Source, Watch};
+use super::github_events::{Source, Trouble, Watch};
 use super::routes::{ApiError, ApiResult};
 use super::{BotRuntimeBridge, BotsState, RunOf, scheduler};
 use crate::github::{GhRunner, SystemGhRunner};
@@ -44,6 +44,9 @@ const CLOCKS_DIFFER_MS: i64 = 2 * 60 * 1_000;
 /// own work apart, and for the editor, where somebody may just have signed in.
 const LOGIN_MS: i64 = 6 * 60 * 60 * 1_000;
 const LOGIN_NOW_MS: i64 = 15 * 1_000;
+/// Somebody looks at the editor meanwhile, so a `gh` that hangs is not waited
+/// for longer than this.
+const LOGIN_WAIT: Duration = Duration::from_secs(5);
 
 /// A chat a person started, after its last turn.
 pub struct FinishedChat {
@@ -438,10 +441,20 @@ pub(super) fn with_watch(state: &BotsState, rows: Vec<MergedRoutineRow>) -> Vec<
 /// What can start a routine on this computer, and what is missing for it.
 async fn list_events(State(state): State<BotsState>) -> Json<Value> {
     let gh = state.events.gh();
-    let me = {
+    // The loop may be asking GitHub, so its turn is waited for no longer than
+    // the answer.
+    let me = tokio::time::timeout(LOGIN_WAIT, async {
         let mut watch = state.events.watch.lock().await;
         watch.login(gh.as_ref(), LOGIN_NOW_MS, now_ms()).await
+    });
+    let repositories = async {
+        match state.runtime_bridge() {
+            Some(bridge) => bridge.repositories().await,
+            None => Vec::new(),
+        }
     };
+    let (me, repositories) = tokio::join!(me, repositories);
+    let me = me.unwrap_or(Err(Trouble::Offline));
     let needs = me.as_ref().err().map(|trouble| trouble.code());
     let events: Vec<Value> = EventKind::ALL
         .into_iter()
@@ -450,10 +463,6 @@ async fn list_events(State(state): State<BotsState>) -> Json<Value> {
             json!({ "kind": kind, "ready": needs.is_none(), "needs": needs })
         })
         .collect();
-    let repositories = match state.runtime_bridge() {
-        Some(bridge) => bridge.repositories().await,
-        None => Vec::new(),
-    };
     Json(json!({ "events": events, "repositories": repositories }))
 }
 
@@ -534,13 +543,13 @@ mod tests {
     use openremote_bots::{BotConfig, BriefMode, RunOutcome, UNTRUSTED_PAYLOAD_TAG};
     use tempfile::TempDir;
 
-    use super::super::github_events::Trouble;
     use super::super::github_events::tests::{FakeGh, NOW, at, run};
     use super::*;
     use crate::bots::{
         HandoffDispatchRequest, HandoffDispatchResult, RoutineEnd, ScheduledTurnRequest,
         WebhookTurnRequest,
     };
+    use crate::github::{GhCommandOutput, GhInvocation, GithubError};
 
     const MINUTE: i64 = 60_000;
 
@@ -667,6 +676,32 @@ mod tests {
             let rows = with_watch(&self.state, self.state.routines.list_merged().unwrap());
             let row = rows.into_iter().find(|row| row["id"] == id).unwrap();
             row["watch"].clone()
+        }
+    }
+
+    /// A `gh` that never answers.
+    struct StuckGh;
+
+    impl GhRunner for StuckGh {
+        fn run<'a>(
+            &'a self,
+            _: GhInvocation,
+        ) -> BoxFuture<'a, Result<GhCommandOutput, GithubError>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_editor_does_not_wait_for_a_stuck_gh() {
+        let set = Setting::new();
+        set.state.events.set_gh(Arc::new(StuckGh));
+        let asked = tokio::time::Instant::now();
+        let Json(known) = list_events(State(set.state.clone())).await;
+        assert!(asked.elapsed() < 2 * LOGIN_WAIT);
+        for event in known["events"].as_array().unwrap() {
+            let kind: EventKind = serde_json::from_value(event["kind"].clone()).unwrap();
+            let needs = kind.asks_github().then_some("github_unreachable");
+            assert_eq!(event["needs"].as_str(), needs, "{kind:?}");
         }
     }
 
