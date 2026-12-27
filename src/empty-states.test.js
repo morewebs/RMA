@@ -14,11 +14,11 @@ test('New chat says there is nothing to run a task on, and where the installer i
   const newchat = source('NewChat.jsx')
   // Only while the daemon is answering: an empty list from a starting daemon
   // is "not yet", not "nothing installed".
-  assert.match(newchat, /connection\.state === 'connected' && !available\.length/)
+  assert.match(newchat, /connection\.state === 'connected' && !targetOffline && Boolean\(harnessList\) && !available\.length/)
   assert.match(newchat, /No App is installed on this computer yet, so a chat has nowhere to run\./)
   assert.match(newchat, /Install one from the App picker in this box/)
   // One calm line, no second control: the picker in the box is the way in.
-  const row = newchat.match(/<BoxNotice open=\{!phone && connection\.state === 'connected' && !available\.length\}>([\s\S]*?)<\/BoxNotice>/)
+  const row = newchat.match(/<BoxNotice open=\{!phone && connection\.state === 'connected' && !targetOffline && Boolean\(harnessList\) && !available\.length\}>([\s\S]*?)<\/BoxNotice>/)
   assert.ok(row, 'the empty state has its own line')
   assert.doesNotMatch(row[1], /</, 'the paragraph contains only text')
 })

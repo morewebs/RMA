@@ -25,11 +25,13 @@ import wasmUrl from '../peer/openremote-webpeer.wasm?url'
 // wait never settled on the deployed site and left the page on its "checking"
 // step for ever (measured 2026-10-31, the first production load).
 import * as peerModule from '../peer/index.js'
+import { createPresence } from './presence.js'
 
 function adapt(mod) {
   if (!mod || typeof mod.createWebPeer !== 'function') return null
   let session = null
   let opening = null
+  const presence = createPresence()
   // The registry base this page keeps is the API root (`.../v1/openremote`);
   // the peer module wants the gateway itself and appends the path.
   const gateway = (api) => String(api ?? '').replace(/\/v1\/openremote\/?$/, '').replace(/\/+$/, '')
@@ -38,7 +40,7 @@ function adapt(mod) {
       if (session) return { id: session.device.deviceId, name: session.device.name ?? name ?? 'Web console' }
       if (!opening) {
         opening = mod
-          .createWebPeer({ api: gateway(api), token: accessToken, wasmUrl, name: name ?? 'Web console' })
+          .createWebPeer({ api: gateway(api), token: accessToken, wasmUrl, name: name ?? 'Web console', events: presence.events })
           .then((opened) => {
             session = opened
             return opened
@@ -58,7 +60,11 @@ function adapt(mod) {
     },
     knowDevices(devices) {
       session?.knowDevices?.(devices)
+      const link = session?.peer
+      if (link) void presence.keepOpen(() => link.connect())
     },
+    /// Calls `listener` with what the relay says; answers how to stop.
+    onPresence: presence.subscribe,
     close() {
       session?.close()
       session = null
