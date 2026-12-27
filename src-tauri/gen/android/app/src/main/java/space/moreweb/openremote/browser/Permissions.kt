@@ -85,8 +85,7 @@ class Permissions(private val browser: Browser) {
     }
     try {
       PluginManager.requestPermissions(missing.toTypedArray()) { results ->
-        // A kind is usable when the phone allows the app any of what it needs
-        // (approximate location is enough for a site asking where you are).
+        // A kind is usable when the phone allows the app any of what it needs.
         val usable = ask.kinds.filter { kind ->
           val needs = ANDROID[kind].orEmpty()
           needs.isEmpty() || needs.any {
@@ -148,7 +147,7 @@ class Permissions(private val browser: Browser) {
     private val ANDROID = mapOf(
       "camera" to listOf(Manifest.permission.CAMERA),
       "microphone" to listOf(Manifest.permission.RECORD_AUDIO),
-      "geolocation" to listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+      "geolocation" to listOf(Manifest.permission.ACCESS_COARSE_LOCATION),
     )
 
     private val WORDS = mapOf(
