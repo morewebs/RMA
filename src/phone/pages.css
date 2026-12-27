@@ -398,3 +398,42 @@
 .is-mobile > .app-sheet .rt-bot li small { font-size: 13px; line-height: 18px; }
 .is-mobile > .app-sheet .rt-findings li { flex-wrap: wrap; row-gap: 0; }
 .is-mobile > .app-sheet .rt-findings li > :is(span, button:not(.bp-icon)):first-child { flex: 1 0 100%; }
+
+/* A bot's own pages keep the page head: a round button, a name, no rule. */
+.app-frame.is-mobile > .app-sheet .bp-head { gap: 8px; padding: 0 10px; border: 0; }
+.app-frame.is-mobile > .app-sheet .bp-head > .bp-icon:first-child { border-radius: 22px; background: var(--surface-field); color: var(--text-1); }
+.app-frame.is-mobile > .app-sheet .bp-head > .bp-icon:first-child > svg { width: 21px; height: 21px; }
+.app-frame.is-mobile > .app-sheet .bp-nav { border: 0; }
+.app-frame.is-mobile > .app-sheet :is(.bp-pick, .bp-create-name input) { height: 48px; min-height: 48px; border: 0; border-radius: 12px; background: var(--surface-field); font-size: 16px; }
+.app-frame.is-mobile > .app-sheet .bp-create-form .bp-primary { height: 48px; border-radius: 24px; font-size: 16px; }
+
+/* ---- the forms that fill the screen ---- */
+
+/* They are drawn beside the app, not in it. */
+body:has(.app-frame.is-mobile) .dv-modal :is(.bp-pick, .bp-form-field input, .bp-form-field textarea, .am-starter-section textarea) {
+  min-height: 48px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-field);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+body:has(.app-frame.is-mobile) .dv-modal .am-modal-head { border: 0; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-row { padding-inline: 0; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-row > span { font-size: 16px; line-height: 22px; }
+body:has(.app-frame.is-mobile) .dv-modal :is(.am-starter-row small, .am-modal-head p) { font-size: 14px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-blank { border: 0; background: none; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-section h3 { font-size: 16px; line-height: 22px; font-weight: 600; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-section h3 > svg:first-child { display: none; }
+body:has(.app-frame.is-mobile) .dv-modal .am-starter-section textarea { min-height: 72px; }
+
+/* An example is a word to tap. */
+body:has(.app-frame.is-mobile) .dv-modal .rt-starters { gap: 0 20px; }
+body:has(.app-frame.is-mobile) .dv-modal .rt-starters button { padding: 0; border: 0; font-size: 14px; line-height: 20px; }
+body:has(.app-frame.is-mobile) .dv-modal .bt-schedule { padding: 0; background: none; }
+body:has(.app-frame.is-mobile) .dv-modal .bt-schedule-days button { min-height: 44px; }
+body:has(.app-frame.is-mobile) .dv-modal .rt-foot .bt-btn { min-height: 48px; border-radius: 24px; font-size: 16px; }
+body:has(.app-frame.is-mobile) .dv-modal .machine-paths li { border: 0; }
+body:has(.app-frame.is-mobile) .dv-modal .machine-paths button { min-height: 48px; border: 0; border-radius: 12px; background: var(--surface-control); }
