@@ -670,8 +670,8 @@ mod tests {
     fn a_named_pipe_is_turned_away_without_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let pipe = dir.path().join("x.png");
-        let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
         assert!(read(&pipe).is_err());
         assert!(!may_be_media(&pipe, MAX_BYTES));
     }
