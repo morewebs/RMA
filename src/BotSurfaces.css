@@ -611,6 +611,12 @@
   font-size: 13px;
 }
 
+.bs-art-unopened {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
 .bs-empty-box p,
 .bs-empty-line {
   margin: 0;

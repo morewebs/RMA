@@ -100,6 +100,13 @@ test('a held-back clean says what would be lost and what the branch keeps', () =
     'Add mul has other Git repositories in its folder (lib, docs). They may hold unsaved work, and cleaning deletes them.',
   )
   assert.match(discardCopy({ session, changes: 1, inside: ['lib'] }), /committed\. Other Git repositories in its folder \(lib\) go too\.$/)
+  // Commits on no branch, on their own and beside the rest.
+  assert.equal(discardCopy({ session, commits: 1 }), 'Add mul has 1 commit that is on no branch. Cleaning deletes it for good.')
+  assert.equal(
+    discardCopy({ session, changes: 2, commits: 3, inside: ['lib'] }),
+    'Add mul has 2 changes it never committed, and 3 commits that are on no branch. Cleaning deletes them all for good. Other Git repositories in its folder (lib) go too.',
+  )
+  assert.match(discardCopy({ session, commits: 2, inside: ['lib'] }), /^Add mul has 2 commits that are on no branch\..*\(lib\) go too\.$/)
 })
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
@@ -160,6 +167,8 @@ test('the question about a held-back clean unfolds under the rows and takes the 
   assert.match(view, /<button ref=\{keepButton\} type="button" className="cv-team-btn" onClick=\{keep\}>\s*Keep the worktree/)
   assert.match(view, /asker\.current = event\.currentTarget\s+clean\(session, false\)/)
   assert.match(view, /if \(asker\.current\?\.isConnected\) asker\.current\.focus\(/)
+  // All that would go is in the question.
+  assert.match(view, /setDiscard\(\{[^}]*commits: Number\(err\.body\?\.unreachable\) \|\| 0, inside \}\)/)
   // Only the second answer forces the clean.
   assert.equal(view.match(/clean\([^)]*, true\)/g)?.length, 1)
   assert.match(view, /onClick=\{\(\) => clean\(discard\.session, true\)\}\s*>\s*<Trash size=\{13\} \/>\s*Discard and clean/)

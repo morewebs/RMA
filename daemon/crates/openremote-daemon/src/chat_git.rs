@@ -1261,8 +1261,9 @@ async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Valu
         return Ok(Some(json!({
             "code": "repositories",
             "error": format!(
-                "the worktree has other git repositories inside it ({}), and they may hold unsaved work - save what you need there, then remove the worktree yourself with git worktree remove --force",
-                inside.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+                "the worktree has other git repositories inside it ({}), and they may hold unsaved work - save what you need there, then remove the worktree yourself with git worktree remove --force \"{}\"",
+                inside.iter().take(5).copied().collect::<Vec<_>>().join(", "),
+                wt.display()
             ),
         })));
     }
@@ -1737,7 +1738,9 @@ mod tests {
         sh(&wt, &["commit", "-q", "-m", "with lib"]).await;
         let blocked = removal_blocker(&wt, true).await.unwrap().unwrap();
         assert_eq!(blocked["code"], "repositories");
-        assert!(blocked["error"].as_str().unwrap().contains("(lib)"));
+        let said = blocked["error"].as_str().unwrap();
+        assert!(said.contains("(lib)"), "{said}");
+        assert!(said.contains(&wt.display().to_string()), "{said}");
     }
 
     #[tokio::test]

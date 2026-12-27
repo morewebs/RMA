@@ -812,6 +812,10 @@ export default function ArtifactPanel({
   // Whether the list has answered at all: until it has, an empty list is unknown.
   const [listed, setListed] = useState(false)
   const [selectedId, setSelectedId] = useState(initialArtifactId ?? '')
+  // The one the user opened themselves. A page picked for them may have to
+  // wait for that: once it is drawn it can reach the web.
+  const [opened, setOpened] = useState(initialArtifactId ?? '')
+  const [onClick, setOnClick] = useState(true)
   const [bundle, setBundle] = useState(null)
   const [versions, setVersions] = useState([])
   const [loading, setLoading] = useState(false)
@@ -884,10 +888,11 @@ export default function ArtifactPanel({
       setError(null)
       try {
         const [artRes, verRes] = await Promise.all([
-          api.call('GET', `/artifacts/${encodeURIComponent(id)}`),
+          api.call('GET', `/artifacts/${encodeURIComponent(id)}${sessionId ? `?chat=${encodeURIComponent(sessionId)}` : ''}`),
           api.call('GET', `/artifacts/${encodeURIComponent(id)}/versions`),
         ])
         const loaded = artRes?.artifact ?? null
+        setOnClick(artRes?.page_on_click !== false)
         setBundle(loaded)
         setVersions(
           Array.isArray(verRes?.versions)
@@ -902,7 +907,7 @@ export default function ArtifactPanel({
         setLoading(false)
       }
     },
-    [api],
+    [api, sessionId],
   )
 
   useEffect(() => {
@@ -1099,6 +1104,7 @@ export default function ArtifactPanel({
       selectedId={selectedId}
       opener={picker.opener}
       onChoose={(id) => {
+        setOpened(id)
         setSelectedId(id)
         setPicker(null)
       }}
@@ -1388,6 +1394,11 @@ export default function ArtifactPanel({
           />
         ) : meta.kind === 'diagram' ? (
           <DiagramRenderer content={bundle.content} />
+        ) : onClick && opened !== meta.id ? (
+          <div className="bs-art-unopened">
+            <p className="bs-empty-line">This page can use the internet once it is open.</p>
+            <button type="button" className="bs-btn" onClick={() => setOpened(meta.id)}>Open page</button>
+          </div>
         ) : (
           <PageRenderer artifactId={meta.id} title={meta.title} content={bundle.content} />
         )}

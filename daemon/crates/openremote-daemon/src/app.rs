@@ -539,6 +539,12 @@ impl BotRuntimeBridge for DaemonBotBridge {
         app.supervisor.session(chat).ok()?.bot_id
     }
 
+    fn keeps_off_the_web(&self, chat: &str) -> bool {
+        self.app
+            .upgrade()
+            .is_none_or(|app| app.supervisor.keeps_off_the_web(Some(chat)))
+    }
+
     fn trigger_scheduled_turn<'a>(
         &'a self,
         req: ScheduledTurnRequest,

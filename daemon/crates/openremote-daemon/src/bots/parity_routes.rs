@@ -2141,12 +2141,33 @@ async fn create_artifact(
     Ok((StatusCode::CREATED, Json(json!({ "artifact": bundle }))))
 }
 
+#[derive(Deserialize)]
+struct ArtifactQuery {
+    /// The chat that shows it.
+    chat: Option<String>,
+}
+
 async fn get_artifact(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<ArtifactQuery>,
 ) -> ApiResult<Json<Value>> {
     let bundle = state.artifacts.get(&id)?;
-    Ok(Json(json!({ "artifact": bundle })))
+    // A page reaches the web once it is drawn, whatever its sandbox: a hint
+    // to look a name up is enough. So one from a bot without internet waits
+    // for a click, wherever it is shown.
+    let bridge = state.runtime_bridge();
+    let quiet = |chat: &String| bridge.as_ref().is_none_or(|b| b.keeps_off_the_web(chat));
+    let limited = |bot: &String| {
+        let bot = state.store.get_bot(bot);
+        bot.map_or(true, |bot| bot.isolated_computer)
+    };
+    let on_click = query.chat.as_ref().is_some_and(quiet)
+        || bundle.meta.session_id.as_ref().is_some_and(quiet)
+        || bundle.meta.bot_id.as_ref().is_some_and(limited);
+    Ok(Json(
+        json!({ "artifact": bundle, "page_on_click": on_click }),
+    ))
 }
 
 #[derive(Deserialize)]

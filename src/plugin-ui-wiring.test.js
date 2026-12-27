@@ -223,6 +223,27 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   assert.doesNotMatch(read('plugin-calls.js'), /createObjectURL|new Blob/)
 })
 
+test('what a chat fetches or runs unasked is decided by its daemon, by the chat', () => {
+  assert.match(read('api/daemon.js'), /linkPreview\(url, chat, [\s\S]{0,120}&chat=\$\{encodeURIComponent\(chat\)\}/)
+  assert.match(read('link-card.jsx'), /api\.linkPreview\(link\.href, chat\.id, /)
+  for (const file of ['RichReply.jsx', 'chat-media.jsx']) {
+    for (const [card] of read(file).matchAll(/<LinkCard [^>]*>/g)) assert.match(card, / chat=\{chat\}/, file)
+  }
+  const media = read('chat-media.jsx')
+  assert.match(media, /\/artifacts\/\$\{encodeURIComponent\(card\.id\)\}\?chat=\$\{encodeURIComponent\(chat\.id\)\}/)
+  // A page reaches the web by being drawn: where the daemon does not say it
+  // may be, there is no frame until a click.
+  assert.match(media, /const onClick = answer\?\.page_on_click !== false/)
+  assert.match(media, /const tile = [^\n]*!\(page && \(onClick \?\? quietChats\.has\(chat\.id\)\)\)\n/)
+  assert.match(media, /\{tile && \(/)
+  assert.equal((media.match(/ still \/>/g) ?? []).length, 1, 'one place draws an artifact unasked')
+  const panel = read('ArtifactPanel.jsx')
+  assert.match(panel, /setOnClick\(artRes\?\.page_on_click !== false\)/)
+  assert.ok(panel.indexOf('onClick && opened !== meta.id ?') < panel.indexOf('<PageRenderer '), 'asked before the frame')
+  // Chrome looks up the host of every link on an http: page.
+  for (const page of ['../index.html', '../web.html']) assert.match(read(page), /http-equiv="x-dns-prefetch-control" content="off"/)
+})
+
 test("a plugin's button shows whose it is, on the button", () => {
   const buttons = read('PluginComposerButtons.jsx')
   assert.match(buttons, /<span className="plg-input-badge" aria-hidden="true">\s*\n\s*\{pluginInitial\(pluginName\)\}/)

@@ -66,19 +66,19 @@ export function useLinkHover(body) {
   }
 }
 
-export default function LinkCard({ hover, api, trail = null }) {
+export default function LinkCard({ hover, api, chat, trail = null }) {
   const { link, keep, leave, close } = hover
   const [state, setState] = useState({ page: null, failed: null })
   const card = useRef(null)
   useEscLayer(true, close)
   useEffect(() => {
     const asked = new AbortController()
-    api.linkPreview(link.href, { signal: asked.signal }).then(
+    api.linkPreview(link.href, chat.id, { signal: asked.signal }).then(
       (page) => !asked.signal.aborted && setState({ page, failed: null }),
       (err) => !asked.signal.aborted && setState({ page: null, failed: errorCopy(err) }),
     )
     return () => asked.abort()
-  }, [api, link.href])
+  }, [api, chat.id, link.href])
   useEffect(() => {
     const outside = (event) => { if (!card.current?.contains(event.target)) close() }
     document.addEventListener('pointerdown', outside)

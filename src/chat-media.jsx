@@ -395,7 +395,7 @@ function LinkLine({ card, chat }) {
     <div ref={row} {...hover.on}>
       <Line as="a" icon={Globe} name={siteOf(card.url)} detail={<span dir="ltr">{pathOf(card.url)}</span>} caption={card.caption}
         href={card.url} target="_blank" rel="noopener noreferrer" data-cite="" />
-      {hover.link && <LinkCard hover={hover} api={api} />}
+      {hover.link && <LinkCard hover={hover} api={api} chat={chat} />}
     </div>
   )
 }
@@ -414,11 +414,15 @@ function ArtifactFace({ bundle, still }) {
 
 const GONE = 'No longer kept'
 
+// The chats that draw no page unasked, as their daemon last said: such a
+// page's tile takes no room while its answer is on the way.
+const quietChats = new Set()
+
 function ArtifactEntry({ card, chat, onArtifact }) {
   const { api, elsewhere } = useChatApi(chat)
   const entry = useRef(null)
   const near = useNear(entry)
-  const [bundle, setBundle] = useState(null)
+  const [{ bundle, onClick }, setFound] = useState({ bundle: null, onClick: null })
   const [failed, setFailed] = useState(null)
   const [open, setOpen] = useState(false)
   const [asks, setAsks] = useState(0)
@@ -427,25 +431,32 @@ function ArtifactEntry({ card, chat, onArtifact }) {
     if (!near) return undefined
     const asked = new AbortController()
     setFailed(null)
-    api.call('GET', `/artifacts/${encodeURIComponent(card.id)}`, null, { signal: asked.signal }).then(
+    api.call('GET', `/artifacts/${encodeURIComponent(card.id)}?chat=${encodeURIComponent(chat.id)}`, null, { signal: asked.signal }).then(
       (answer) => {
         if (asked.signal.aborted) return
-        setBundle(answer?.artifact ?? null)
+        // A page can reach the web once it is drawn, so the daemon says
+        // whether this one waits for a click.
+        const onClick = answer?.page_on_click !== false
+        if (onClick) quietChats.add(chat.id)
+        else quietChats.delete(chat.id)
+        setFound({ bundle: answer?.artifact ?? null, onClick })
         setFailed(answer?.artifact ? null : GONE)
       },
       (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? GONE : errorCopy(err)),
     )
     return () => asked.abort()
     // A new version is a new look at the same artifact.
-  }, [near, api, card.id, card.version, asks])
+  }, [near, api, chat.id, card.id, card.version, asks])
   const title = bundle?.meta.title ?? card.title
+  const page = (bundle?.meta.kind ?? card.kind) === 'page'
+  const tile = LOOKED_AT.has(card.kind) && !failed && !(page && (onClick ?? quietChats.has(chat.id)))
   const kind = ARTIFACT_KINDS.find((row) => row.id === card.kind)?.label ?? 'Artifact'
   // The canvas works on this device's artifacts; another device's is read here.
   const openIt = () => (failed ? setAsks(asks + 1) : elsewhere || !onArtifact ? setOpen(true) : onArtifact(card))
   return (
     <div ref={entry}>
       <Line icon={SquaresFour} name={title} detail={failed ?? kind} caption={card.caption} onClick={openIt} disabled={gone}>
-        {LOOKED_AT.has(card.kind) && !failed && (
+        {tile && (
           <div className="cm-tiles" data-count={1}>
             <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>
               <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} still />}</span>

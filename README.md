@@ -80,6 +80,8 @@ Open RMA, pick a coding App you already use, open a project, and start a chat. N
 
 Standalone native binaries ship with every release. `rma-cli` scripts and controls your RMA daemon. `rma-mcp` is a local stdio MCP server, so an MCP client on the same computer can drive your chats and approvals.
 
+RMA is [listed on Glama](https://glama.ai/mcp/servers/morewebs/RMA), where you can browse the tools `rma-mcp` offers and check its quality score.
+
 | Binary | Linux x86_64 | macOS universal | Windows x64 |
 | :--- | :--- | :--- | :--- |
 | `rma-cli` | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-linux-x86_64) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-macos-universal) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-windows-x64.exe) |

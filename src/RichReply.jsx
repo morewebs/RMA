@@ -65,7 +65,7 @@ export default function RichReply({ item, chat, className }) {
       ))}
       {sources.length > 0 && <Sources sources={sources} item={item} chat={chat} />}
       {hover.link && (
-        <LinkCard key={hover.link.href} hover={hover} api={api} trail={trailOf(chat.timeline, id, hover.link.href)} />
+        <LinkCard key={hover.link.href} hover={hover} api={api} chat={chat} trail={trailOf(chat.timeline, id, hover.link.href)} />
       )}
       {file && <FilePreview address={file} chat={chat} onClose={() => setFile(null)} />}
     </>

@@ -87,7 +87,7 @@ sessions.
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |
 | `GET /files` | Machine | enumerate file and folder names under a folder it names, or under this computer's home folder by default: paths only, ranked for a query, truncated | read file contents; the walk lists names |
-| `GET /link-preview` | Machine | have this machine fetch a public web page's title, description and site name, up to 512 KB of HTML in 5 seconds and its picture in 5 more | reach a private, loopback or link-local address: the address is checked, pinned, and checked again at each redirect (`link_preview.rs`). No cookies or sign-in are sent and only the read words come back |
+| `GET /link-preview` | Machine | have this machine fetch a public web page's title, description and site name, up to 512 KB of HTML in 5 seconds and its picture in 5 more, for a link in a chat it names | fetch anything for a chat whose bot is limited to its folder, or one this machine doesn't run: only the address comes back; reach a private, loopback or link-local address: the address is checked, pinned, and checked again at each redirect (`link_preview.rs`). No cookies or sign-in are sent and only the read words come back |
 | `GET /link-picture` | Machine | have this machine fetch a public web picture for the chat, with the same address checks | reach a private address, or get anything whose bytes are not a picture |
 | `GET /acp/harnesses` | Machine | list custom ACP harness configurations on this machine | read local secrets outside the ACP config |
 | `PUT /acp/harnesses` | Machine | save custom ACP harness configurations and re-probe them on this machine | overwrite reserved built-in harness IDs |
@@ -260,7 +260,7 @@ sessions.
 | `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas, or learn the id of a private chat |
 | `GET /artifacts` | Machine | list typed versioned artifacts on this machine | - |
 | `POST /artifacts` | Machine | create a strict typed artifact (document, slides, dashboard, sheet, diagram, page) | bypass schema validation |
-| `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content | - |
+| `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content, and whether a page is drawn only on a click, by the chat it names and the bot that made it | - |
 | `PATCH /artifacts/{id}` | Machine | update artifact metadata (such as title) | bypass version history on content |
 | `DELETE /artifacts/{id}` | Machine | delete an artifact on this machine | delete unrelated files on disk |
 | `PUT /artifacts/{id}/content` | Machine | replace an artifact's content with `if_version` optimistic locking | overwrite a newer version (409) or invalid schema |

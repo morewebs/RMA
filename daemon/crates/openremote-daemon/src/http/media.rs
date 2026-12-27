@@ -185,11 +185,25 @@ pub(super) struct LinkQuery {
     url: String,
 }
 
+#[derive(Deserialize)]
+pub(super) struct PreviewQuery {
+    url: String,
+    /// The chat the link stands in.
+    chat: Option<String>,
+}
+
+/// Asked for by a pointer passing over a link, so a chat whose bot has no
+/// internet gets the address back and the site is never asked.
 pub(super) async fn link_preview(
     State(app): State<Arc<App>>,
-    Query(query): Query<LinkQuery>,
+    Query(query): Query<PreviewQuery>,
 ) -> Response {
-    match app.previews.of(&query.url).await {
+    let preview = if app.supervisor.keeps_off_the_web(query.chat.as_deref()) {
+        crate::link_preview::Preview::unasked(&query.url)
+    } else {
+        app.previews.of(&query.url).await
+    };
+    match preview {
         Ok(preview) => Json(preview).into_response(),
         Err(why) => error(StatusCode::BAD_GATEWAY, &why),
     }

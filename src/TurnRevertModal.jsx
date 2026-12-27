@@ -19,6 +19,7 @@ import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import {
   REVERT_MODES,
   canRevertTurn,
+  leftWords,
   listTurnSnapshots,
   promptPreviewForTurn,
   revertTurn,
@@ -253,6 +254,7 @@ export default function TurnRevertModal({
                   } and removed ${report.removed_paths?.length ?? 0} untracked ${
                     (report.removed_paths?.length ?? 0) === 1 ? 'file' : 'files'
                   }.`}
+              {leftWords(report.left_paths)}
               {report.rewound
                 ? ` Rewound ${report.removed_events ?? 0} transcript ${
                     (report.removed_events ?? 0) === 1 ? 'event' : 'events'

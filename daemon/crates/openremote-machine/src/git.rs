@@ -8,6 +8,7 @@
 //! pushes, merges or checks out.
 
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -42,50 +43,99 @@ const ELSEWHERE: &[&str] = &[
 const NOWHERE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };
 
 /// The top of the repository git finds from `dir`: the first folder up whose
-/// `.git` git accepts. `None` when there is none, or when a folder on the way
+/// `.git` git accepts. `None` when there is none, or when a folder before it
 /// looks like a repository itself, which git may take instead.
 pub fn root(dir: &Path) -> Option<PathBuf> {
     // Git climbs the real folders, not the links that led here.
     let dir = std::fs::canonicalize(dir).ok()?;
     for at in dir.ancestors() {
+        let git = at.join(".git");
+        // Git looks here first. A file leads to the repository, or git stops.
+        if git.is_file() || is_repository(&git)? {
+            return Some(at.to_path_buf());
+        }
         let there = |name: &str| at.join(name).symlink_metadata().is_ok();
         let head = at.join("HEAD").symlink_metadata();
         let head = head.is_ok_and(|meta| !meta.is_dir());
         if head && (there("refs") || there("commondir")) {
             return None;
         }
-        let git = at.join(".git");
-        // A file leads to the repository, or git stops there.
-        if git.is_file() || is_repository(&git) {
-            return Some(at.to_path_buf());
-        }
     }
     None
 }
 
-/// Whether git takes `git` for a repository. It climbs on when it does not.
-fn is_repository(git: &Path) -> bool {
-    let small = |name: &str| {
-        let path = git.join(name);
-        let small = path.metadata().is_ok_and(|meta| meta.len() < 4096);
-        small.then(|| std::fs::read_to_string(path).ok())?
-    };
+/// Whether git takes `git` for a repository, by git's own rules
+/// (`is_git_directory`). It climbs on when it does not. `None` when it would
+/// give up there, or can't be foretold.
+fn is_repository(git: &Path) -> Option<bool> {
     let head = git.join("HEAD");
-    let head = match std::fs::read_link(&head) {
-        Ok(to) => to.starts_with("refs"),
-        Err(_) => small("HEAD").is_some_and(|head| {
-            let id = head.trim();
-            let id = matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
-            id || head
-                .strip_prefix("ref:")
-                .is_some_and(|to| to.trim_start().starts_with("refs/"))
-        }),
+    let accepted = match std::fs::read_link(&head) {
+        Ok(to) => {
+            let to = to.to_string_lossy().into_owned();
+            let to = if cfg!(windows) {
+                to.replace('\\', "/")
+            } else {
+                to
+            };
+            to.starts_with("refs/")
+        }
+        Err(_) => match head.metadata() {
+            Ok(meta) if meta.is_file() => names_a_commit(&head),
+            // Opening a pipe would wait for ever.
+            Ok(_) => return None,
+            Err(_) => false,
+        },
     };
-    let common = match small("commondir") {
-        Some(common) => git.join(common.trim()),
-        None => git.to_path_buf(),
+    if !accepted {
+        return Some(false);
+    }
+    let common = git.join("commondir");
+    let common = if common.symlink_metadata().is_ok() {
+        let said = common.metadata().ok().filter(std::fs::Metadata::is_file);
+        let said = said.and_then(|_| std::fs::read_to_string(&common).ok())?;
+        if said.is_empty() {
+            return None;
+        }
+        std::fs::canonicalize(git.join(said.trim_end_matches(['\r', '\n']))).ok()?
+    } else {
+        git.to_path_buf()
     };
-    head && common.join("refs").is_dir() && common.join("objects").is_dir()
+    Some(is_open(&common.join("objects")) && is_open(&common.join("refs")))
+}
+
+/// Whether the start of a `HEAD` file is one git accepts: a commit, or
+/// `ref:` and a name. Git reads no further than this.
+fn names_a_commit(head: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = std::fs::File::open(head).and_then(|file| file.take(255).read_to_end(&mut start));
+    if read.is_err() {
+        return false;
+    }
+    if let Some(name) = start.strip_prefix(b"ref:") {
+        let blank = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
+        let from = name.iter().take_while(|byte| blank(byte)).count();
+        return name[from..].starts_with(b"refs/");
+    }
+    // The shorter of git's two kinds of id. What follows does not matter.
+    start.len() >= 40 && start[..40].iter().all(u8::is_ascii_hexdigit)
+}
+
+/// `access(path, X_OK)`, which is all git asks of the two folders.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn is_open(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a valid C string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+}
+
+/// Windows has no such right: git only asks whether it is there.
+#[cfg(not(unix))]
+fn is_open(path: &Path) -> bool {
+    path.exists()
 }
 
 /// Whether `args`, the options of git itself, name the repository.
@@ -426,6 +476,80 @@ mod tests {
         run(&top, &["status"]).unwrap();
         let at = top.to_string_lossy().into_owned();
         run(&top.join("a"), &["ls-remote", "--", &at, "HEAD"]).unwrap();
+    }
+
+    /// A project may well keep files of these names. Git takes the `.git`
+    /// beside them, on every version.
+    #[test]
+    fn a_project_that_looks_like_a_repository_itself_keeps_its_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("top");
+        repository(&top);
+        fs::write(top.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(top.join("commondir"), "x\n").unwrap();
+        for made in ["refs", "objects", "below"] {
+            fs::create_dir(top.join(made)).unwrap();
+        }
+        let real = fs::canonicalize(&top).unwrap();
+        for dir in [&top, &top.join("below")] {
+            assert_eq!(root(dir), Some(real.clone()));
+            assert!(
+                run(dir, &["status", "--porcelain"])
+                    .unwrap()
+                    .contains("HEAD")
+            );
+        }
+        // Without a `.git` git accepts, it is the look-alike again.
+        fs::write(top.join(".git/HEAD"), "nothing\n").unwrap();
+        assert_eq!(root(&top), None);
+        assert_eq!(root(&top.join("below")), None);
+    }
+
+    /// Each kind of `.git`, held against what git itself says of it.
+    #[test]
+    fn a_git_folder_is_accepted_as_git_accepts_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("top");
+        repository(&top);
+        let ceiling = fs::canonicalize(tmp.path()).unwrap();
+        let ceiling = ceiling.to_string_lossy().replace(r"\\?\", "");
+        let git = top.join(".git");
+        let id = "a".repeat(40);
+        let padded = |blanks: usize| format!("ref:{}refs/heads/main\n", " ".repeat(blanks));
+        let check = |what: &str, expected: bool| {
+            let mut said = Command::new("git");
+            said.args(["rev-parse", "--git-dir"]).current_dir(&top);
+            said.env("GIT_CEILING_DIRECTORIES", &ceiling);
+            let said = said.output().unwrap().status.success();
+            assert_eq!(said, expected, "git: {what}");
+            assert_eq!(is_repository(&git) == Some(true), expected, "RMA: {what}");
+        };
+        for (head, expected) in [
+            (padded(1), true),
+            (padded(0), true),
+            (padded(245), true),
+            (padded(247), false),
+            (padded(300), false),
+            ("ref:\t\r\nrefs/x".to_string(), true),
+            ("ref:\u{c}refs/x".to_string(), false),
+            ("ref: heads/main\n".to_string(), false),
+            (format!("{id}\n"), true),
+            (format!("{id} and more"), true),
+            (format!(" {id}"), false),
+            (id[1..].to_string(), false),
+            (String::new(), false),
+        ] {
+            fs::write(git.join("HEAD"), &head).unwrap();
+            check(&format!("{head:?}"), expected);
+        }
+        fs::write(git.join("HEAD"), padded(1)).unwrap();
+        for (common, expected) in [(".\n", true), ("", false)] {
+            fs::write(git.join("commondir"), common).unwrap();
+            check(&format!("commondir {common:?}"), expected);
+        }
+        fs::remove_file(git.join("commondir")).unwrap();
+        fs::remove_dir_all(git.join("refs")).unwrap();
+        check("no refs", false);
     }
 
     #[test]

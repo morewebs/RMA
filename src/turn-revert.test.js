@@ -10,6 +10,7 @@ import {
   listTurnSnapshots,
   parseDirtyConflict,
   promptPreviewForTurn,
+  leftWords,
   revertTurn,
   shortSha,
   sortTurnSnapshots,
@@ -61,6 +62,13 @@ test('parseDirtyConflict extracts dirty_since_turn conflict details from raw pay
   err.body = { code: 'dirty_since_turn', modified_paths: ['README.md'] }
   const fromErr = parseDirtyConflict(err)
   assert.deepEqual(fromErr.modified_paths, ['README.md'])
+})
+
+test('the result says which new files stayed because they are ignored again', () => {
+  assert.equal(leftWords(undefined), '')
+  assert.equal(leftWords([]), '')
+  assert.equal(leftWords(['.env']), ' .env stayed: it is ignored again.')
+  assert.equal(leftWords(['.env', 'node_modules/a.js']), ' 2 files stayed, .env among them: they are ignored again.')
 })
 
 test('listTurnSnapshots, revertTurn (200 + 409 dirty_since_turn), and forkBeforeMessage use exact daemon paths', async () => {
