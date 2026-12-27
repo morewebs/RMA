@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use openremote_cloud::oauth::OAuthError;
 use openremote_cloud::registry::RegistryError;
 use openremote_cloud::{CloudError, MeshError, SignedIn};
 use openremote_core::DeviceId;
@@ -279,9 +280,15 @@ fn json_error(status: StatusCode, message: &str) -> Response {
 fn cloud_error(e: CloudError) -> Response {
     match e {
         CloudError::Registry(e) => registry_error(e),
-        CloudError::SignedOut | CloudError::OAuth(_) => json_error(
+        CloudError::SignedOut | CloudError::OAuth(OAuthError::Refused(_)) => json_error(
             StatusCode::UNAUTHORIZED,
-            "sign in to OpenRemote Cloud again to change your devices",
+            "sign in to RMA Cloud again to change your devices",
+        ),
+        // No answer, or one that says nothing about the sign-in, which may
+        // still be good.
+        CloudError::OAuth(OAuthError::Http(_) | OAuthError::Failed(_)) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "moreweb could not be reached to check your sign-in; try again in a moment",
         ),
         other => json_error(StatusCode::INTERNAL_SERVER_ERROR, &other.to_string()),
     }
@@ -360,7 +367,7 @@ pub async fn teams(
     };
     let token = match app.cloud.account_token().await {
         Ok(token) => token,
-        Err(CloudError::SignedOut | CloudError::OAuth(_)) => {
+        Err(CloudError::SignedOut | CloudError::OAuth(OAuthError::Refused(_))) => {
             return json_error(
                 StatusCode::UNAUTHORIZED,
                 "Sign in to OpenRemote Cloud to use Teams.",
@@ -876,8 +883,10 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{forked_chat, lacks_route, page, team_route_allowed, timeout_for};
+    use super::{cloud_error, forked_chat, lacks_route, page, team_route_allowed, timeout_for};
     use axum::http::{Method, StatusCode};
+    use openremote_cloud::CloudError;
+    use openremote_cloud::oauth::OAuthError;
     use openremote_cloud::rpc::Response;
     use serde_json::json;
 
@@ -972,6 +981,22 @@ mod tests {
         for (method, path) in refused {
             assert!(!team_route_allowed(&method, &path), "{method} {path}");
         }
+    }
+
+    /// Only an ended sign-in asks for a new one. An account service that is
+    /// down for a moment says nothing about it.
+    #[test]
+    fn only_an_ended_sign_in_asks_for_a_new_one() {
+        let status = |e: CloudError| cloud_error(e).status();
+        assert_eq!(status(CloudError::SignedOut), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            status(CloudError::OAuth(OAuthError::Refused("spent".into()))),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status(CloudError::OAuth(OAuthError::Failed("down".into()))),
+            StatusCode::BAD_GATEWAY
+        );
     }
 
     /// The page that ends a sign-in is the studio's last word in the flow, so

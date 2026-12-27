@@ -712,16 +712,21 @@ export class DaemonApi {
   }
 
   setDeviceKind(id, kind) {
-    return this.call('POST', `/cloud/devices/${seg(id)}/kind`, { request_id: newRequestId(), kind }, { timeoutMs: CLOUD_TIMEOUT_MS })
+    return this.accountCall('POST', `/cloud/devices/${seg(id)}/kind`, { request_id: newRequestId(), kind })
   }
 
   removeDevice(id) {
-    return this.call('DELETE', `/cloud/devices/${seg(id)}?request_id=${encodeURIComponent(newRequestId())}`, null, { timeoutMs: CLOUD_TIMEOUT_MS })
+    return this.accountCall('DELETE', `/cloud/devices/${seg(id)}?request_id=${encodeURIComponent(newRequestId())}`, null)
   }
 
-  async createEnrollment() {
+  createEnrollment() {
+    return this.accountCall('POST', '/cloud/enrollments', { request_id: newRequestId() })
+  }
+
+  /** A change to the account, which takes the account's own sign-in. */
+  async accountCall(method, path, body) {
     try {
-      return await this.call('POST', '/cloud/enrollments', { request_id: newRequestId() }, { timeoutMs: CLOUD_TIMEOUT_MS })
+      return await this.call(method, path, body, { timeoutMs: CLOUD_TIMEOUT_MS })
     } catch (error) {
       // The Cloud route returns a JSON error if the account token fails.
       // Daemon authentication fails earlier, with a plain 401 instead.
