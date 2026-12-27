@@ -88,28 +88,18 @@ pub struct ImportReport {
     pub restored_session_files: Vec<PathBuf>,
 }
 
-fn git_command(dir: &Path) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.current_dir(dir)
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.untrackedCache=false",
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            "core.safecrlf=false",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+fn git_command(dir: &Path, args: &[&str]) -> tokio::process::Command {
+    let settings = [
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "core.safecrlf=false",
+    ];
+    let cmd = openremote_machine::git::command("git", dir, &[&settings[..], args].concat());
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         cmd.creation_flags(openremote_harness::creation_flags());
@@ -118,7 +108,7 @@ fn git_command(dir: &Path) -> tokio::process::Command {
 }
 
 async fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output, TeleportHostError> {
-    let output = git_command(dir).args(args).output().await?;
+    let output = git_command(dir, args).output().await?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let detail = if stderr.is_empty() {
@@ -146,8 +136,7 @@ async fn resolve_repo_root(dir: &Path) -> Result<PathBuf, TeleportHostError> {
     if !dir.is_dir() {
         return Err(TeleportHostError::NotAGitRepo(dir.to_path_buf()));
     }
-    let inside = git_command(dir)
-        .args(["rev-parse", "--is-inside-work-tree"])
+    let inside = git_command(dir, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .await?;
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
@@ -298,8 +287,7 @@ pub async fn export_teleport_bundle(
 ) -> Result<TeleportBundle, TeleportHostError> {
     let repo_root = resolve_repo_root(&req.repo_dir).await?;
 
-    let head_out = git_command(&repo_root)
-        .args(["rev-parse", "--verify", "-q", "HEAD"])
+    let head_out = git_command(&repo_root, &["rev-parse", "--verify", "-q", "HEAD"])
         .output()
         .await?;
     if !head_out.status.success() {
@@ -307,8 +295,7 @@ pub async fn export_teleport_bundle(
     }
     let git_base_sha = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
 
-    let branch_out = git_command(&repo_root)
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
+    let branch_out = git_command(&repo_root, &["symbolic-ref", "--short", "-q", "HEAD"])
         .output()
         .await?;
     let git_branch = if branch_out.status.success() {
@@ -395,15 +382,13 @@ async fn probe_target_env(
     installed_harnesses: &[String],
 ) -> Result<TargetEnvironment, TeleportHostError> {
     let commit_spec = format!("{base_sha}^{{commit}}");
-    let commit_ok = git_command(repo_root)
-        .args(["cat-file", "-e", &commit_spec])
+    let commit_ok = git_command(repo_root, &["cat-file", "-e", &commit_spec])
         .output()
         .await?
         .status
         .success();
 
-    let head_out = git_command(repo_root)
-        .args(["rev-parse", "--verify", "-q", "HEAD"])
+    let head_out = git_command(repo_root, &["rev-parse", "--verify", "-q", "HEAD"])
         .output()
         .await?;
     let target_head_sha = if head_out.status.success() {
@@ -441,8 +426,7 @@ pub async fn preflight_teleport_target(
 
 async fn branch_exists(repo_root: &Path, branch: &str) -> Result<bool, TeleportHostError> {
     let full = format!("refs/heads/{branch}");
-    let out = git_command(repo_root)
-        .args(["show-ref", "--verify", "--quiet", &full])
+    let out = git_command(repo_root, &["show-ref", "--verify", "--quiet", &full])
         .output()
         .await?;
     Ok(out.status.success())
@@ -489,7 +473,7 @@ async fn apply_git_patch(dir: &Path, patch: &[u8]) -> Result<(), TeleportHostErr
         &["apply", "--check", "--binary", "--whitespace=nowarn"][..],
         &["apply", "--binary", "--whitespace=nowarn"][..],
     ] {
-        let mut child = git_command(dir).args(args).stdin(Stdio::piped()).spawn()?;
+        let mut child = git_command(dir, args).stdin(Stdio::piped()).spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(patch).await?;
             stdin.shutdown().await?;

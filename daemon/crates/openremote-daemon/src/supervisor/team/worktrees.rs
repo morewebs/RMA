@@ -10,7 +10,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use super::run_git_str;
+use super::run_git_in_main;
 
 /// Git's record of the worktree at `wt_path` in `repo`, if it keeps one.
 ///
@@ -65,7 +65,7 @@ fn record_from_dotgit(wt_path: &Path) -> Option<PathBuf> {
 /// The folder git keeps a repository's shared data in (`.git` of its main
 /// worktree).
 async fn common_dir(repo: &Path) -> Option<PathBuf> {
-    let said = run_git_str(repo, &["rev-parse", "--git-common-dir"])
+    let said = run_git_in_main(repo, &["rev-parse", "--git-common-dir"])
         .await
         .ok()?;
     let said = said.trim();

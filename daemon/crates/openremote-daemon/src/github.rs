@@ -127,6 +127,11 @@ impl GhRunner for SystemGhRunner {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
+            // It runs git in that folder.
+            let cwd = invocation.cwd.clone();
+            let settings = move || openremote_machine::git::environment("git", cwd.as_deref());
+            let settings = tokio::task::spawn_blocking(settings).await;
+            cmd.envs(settings.map_err(std::io::Error::other)?);
             if let Some(cwd) = &invocation.cwd {
                 cmd.current_dir(cwd);
             }

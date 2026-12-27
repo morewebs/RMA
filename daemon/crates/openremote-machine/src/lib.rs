@@ -13,6 +13,7 @@ mod args;
 mod catalog;
 mod engine;
 mod files;
+pub mod git;
 mod observe;
 mod output;
 mod paths;

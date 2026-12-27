@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -283,17 +282,12 @@ fn git_program() -> Option<PathBuf> {
 }
 
 async fn run_git(program: &Path, folder: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = tokio::process::Command::new(program);
+    let args = [&["-c", "core.quotepath=off"][..], args].concat();
+    let command = crate::git::command(program, show(folder), &args);
+    let mut command = tokio::process::Command::from(command);
     command
-        // Settings of the repository must not start programs here.
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=off"])
-        .args(args)
-        .current_dir(show(folder))
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_PAGER", "cat")
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
     // CREATE_NO_WINDOW
