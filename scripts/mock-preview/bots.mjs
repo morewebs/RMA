@@ -101,6 +101,26 @@ export function botsScenario({ session, now }) {
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
+/// Event routines in every state: one that works, one that waits out a limit,
+/// one GitHub is signed out for, one off, and one from before events worked.
+export function eventRoutines({ now }) {
+  const minute = HOUR / 60
+  const on = (id, name, instruction, event, watch, more = {}) => ({
+    id, kind: 'routine', bot_id: 'scout', name, instruction, cron_5: '', timezone: zone, enabled: true,
+    event: { only_tells: false, ...event }, watch: { checked_at_ms: now - minute, waiting: 0, left_out: 0, ...watch }, ...more,
+  })
+  return [
+    on('event-checks', 'Find out why a check failed', 'Find out why the check failed, and open a pull request with the fix.', { kind: 'check_failed', repository: 'acme/rma' }, { started_at_ms: now - 2 * HOUR }),
+    on('event-prs', 'Welcome new pull requests', 'Read the pull request and say what a reviewer should look at first.', { kind: 'pr_opened', repository: 'acme/website' },
+      { started_at_ms: now - 12 * minute, waiting: 3, held: { text: 'It started 6 times within an hour, so the next run waits.', at_ms: now, until_ms: now + 20 * minute } }),
+    on('event-issue', 'Plan my new issues', 'Write a short plan for the issue.', { kind: 'issue_assigned', only_tells: true }, { problem: 'GitHub is signed out on this computer. Run gh auth login in a terminal.' }),
+    on('event-chat', 'Tidy up after a chat', 'Write the changelog line for what the chat did.', { kind: 'chat_finished' }, { checked_at_ms: null }),
+    on('event-backup', 'Check the backup', 'Look at the backup log and tell me what went wrong.', { kind: 'address_called' }, { started_at_ms: now - 26 * HOUR }, { enabled: false }),
+    { id: 'goal-old', kind: 'goal', bot_id: 'scout', name: 'Keep the build green', instruction: 'Find out why the build broke.', enabled: false, status: 'paused', until: null, event: { kind: 'check_failed', only_tells: false },
+      note: 'Open it and pick what starts it.', triggers: [{ id: 't1', source: 'github', event: 'check_run.failed' }] },
+  ]
+}
+
 const freshRoundUp = () => ({
   enabled: false, cadence: 'every4_hours', coverage: {},
   instructions: 'Raise only urgent blockers, security alerts, failed releases, or decisions waiting on the user. Hold back routine chatter and duplicate updates.',
@@ -116,12 +136,17 @@ function readSentence({ sentence = '', bot_id = null, timezone = zone }) {
   const draft = { bot_id, name: sentence.slice(0, 56), what: sentence, does: 'act', starts: 'schedule', cron_5: null, timezone, done_when: null, how_often: null }
   if (/every [1-9] minutes/.test(said)) return { status: 'refused', detail: 'Routines cannot run every 5 minute(s); minimum cadence is every 15 minutes.', fix: null }
   if (/tomorrow at/.test(said)) return { status: 'refused', detail: 'One-shot future timestamps cannot be expressed as a repeating 5-field routine.', fix: null }
+  if (/^when |whenever /.test(said)) {
+    const event = [[/check|build/, 'check_failed'], [/pull request/, 'pr_opened'], [/assigned/, 'issue_assigned'], [/issue/, 'issue_opened'], [/chat/, 'chat_finished'], [/web address/, 'address_called']]
+      .find(([names]) => names.test(said))?.[1]
+    const read = { ...draft, does: /let me know|only tell/.test(said) ? 'only_tell' : 'act', starts: 'event', event }
+    return event ? { status: 'ready', draft: read } : { status: 'needs_more', missing: 'event', draft: read }
+  }
   if (/linear/.test(said)) return { status: 'refused', detail: 'This Bot does not currently have access to linear.', fix: 'connect_app' }
   if (/let me know|only tell|notify me/.test(said)) {
     const how_often = /every 4 hours/.test(said) ? 'every4_hours' : /every hour/.test(said) ? 'every_hour' : /every day|daily/.test(said) ? 'once_daily' : null
     return how_often ? { status: 'ready', draft: { ...draft, does: 'only_tell', how_often } } : { status: 'needs_more', missing: 'time', draft: { ...draft, does: 'only_tell' } }
   }
-  if (/^when |whenever /.test(said)) return { status: 'ready', draft: { ...draft, starts: 'event' } }
   const at = said.match(/at (\d{1,2})(?::(\d\d))?\s*(am|pm)?/)
   const hour = at ? (Number(at[1]) % 12) + (at[3] === 'pm' ? 12 : 0) : 9
   const days = /weekday/.test(said) ? '1-5' : /monday/.test(said) ? '1' : /every (day|morning)|daily/.test(said) ? '*' : null
@@ -142,6 +167,8 @@ export function createMockBots({ startRun }) {
   let boundaries = []
   let secrets = new Set()
   let audit = []
+  let ghNeeds = null
+  let repositories = []
   const ok = (body = { ok: true }, status = 200) => ({ body, status })
   const missing = () => ok({ error: 'No such bot' }, 404)
 
@@ -154,6 +181,8 @@ export function createMockBots({ startRun }) {
     boundaries = []
     secrets = new Set(['openremote/bots/pr-reviewer/github-app_credential'])
     audit = []
+    ghNeeds = next.ghNeeds ?? null
+    repositories = next.repositories ?? ['acme/rma', 'acme/website']
   }
 
   const remember = (bot) => {
@@ -164,17 +193,30 @@ export function createMockBots({ startRun }) {
 
   function handle(method, path, body = {}) {
     if (path === '/routines' && method === 'GET') {
-      return ok({ routines: routines.filter((row) => row.kind === 'routine'), rows: routines.map(({ id, kind, bot_id, name, instruction, enabled, until = null, last_error = null, ...row }) => ({
-        id, kind, bot_id, name, what: instruction, enabled, until, last_error,
-        starts: kind === 'routine' ? `${row.cron_5} (${row.timezone})` : kind === 'goal' ? `${row.triggers.length} trigger(s)` : row.cadence,
-        does: kind === 'check_in' ? 'Only tell you' : 'Act for you',
-        band: !enabled ? 'off_or_done' : last_error ? 'warning' : kind === 'goal' ? 'event_or_manual' : 'scheduled_on',
-        next_fire_at_ms: enabled && kind !== 'goal' ? Date.now() + HOUR : null,
+      return ok({ routines: routines.filter((row) => row.kind === 'routine'), rows: routines.map(({ id, kind, bot_id, name, instruction, enabled, until = null, last_error = null, event, note, watch, ...row }) => ({
+        id, kind, bot_id, name, what: instruction, enabled, until, last_error, event, note, watch,
+        starts: event ? 'when something happens' : kind === 'routine' ? `${row.cron_5} (${row.timezone})` : kind === 'goal' ? `${row.triggers.length} trigger(s)` : row.cadence,
+        does: kind === 'check_in' || event?.only_tells ? 'Only tell you' : 'Act for you',
+        band: !enabled ? 'off_or_done' : last_error ? 'warning' : kind === 'goal' || event ? 'event_or_manual' : 'scheduled_on',
+        next_fire_at_ms: enabled && kind !== 'goal' && !event ? Date.now() + HOUR : null,
       })) })
     }
     if (path === '/goals' && method === 'GET') return ok({ goals: routines.filter((row) => row.kind === 'goal') })
     if (path === '/check-ins' && method === 'GET') return ok({ check_ins: routines.filter((row) => row.kind === 'check_in') })
     if (path === '/routines/read') return ok(readSentence(body))
+    if (path === '/event-routines' && method === 'GET') {
+      const kinds = ['check_failed', 'pr_opened', 'issue_opened', 'issue_assigned', 'chat_finished', 'address_called']
+      return ok({ repositories, events: kinds.map((kind, at) => ({ kind, ready: at > 3 || !ghNeeds, needs: at > 3 ? null : ghNeeds })) })
+    }
+    if (path === '/event-routines' && method === 'POST') {
+      const { replaces, ...rest } = body
+      routines = routines.filter((row) => row.id !== replaces)
+      const row = { id: randomUUID(), kind: 'routine', enabled: true, cron_5: '', timezone: zone, watch: { waiting: 0, left_out: 0 }, ...rest }
+      routines.push(row)
+      return ok({ routine: row }, 201)
+    }
+    const address = path.match(/^\/event-routines\/([^/]+)\/address$/)
+    if (address) return ok({ url: `http://127.0.0.1:51234/routines/${address[1]}?key=${(method === 'POST' ? randomUUID() : 'preview-key-not-real').replaceAll('-', '')}` })
     if (/^\/(routines|goals|check-ins)$/.test(path) && method === 'POST') {
       const kind = path === '/goals' ? 'goal' : path === '/check-ins' ? 'check_in' : 'routine'
       const row = { id: randomUUID(), kind, enabled: true, ...body, name: body.name ?? body.title ?? body.subject }
@@ -193,6 +235,8 @@ export function createMockBots({ startRun }) {
       const { trigger, success_criteria, ...rest } = body
       Object.assign(target, rest, trigger && { triggers: [{ id: randomUUID(), ...trigger }] }, success_criteria !== undefined && { until: success_criteria })
       if (rest.enabled) target.last_error = null
+      if (rest.event) Object.assign(target, { cron_5: '', note: undefined, watch: { waiting: 0, left_out: 0 } })
+      if (rest.cron_5) Object.assign(target, { event: undefined, watch: undefined })
       return ok({ row: target })
     }
     if (one?.[2] === '/triggers') {
