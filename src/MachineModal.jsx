@@ -10,6 +10,8 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import CloudSignInLink from './CloudSignInLink.jsx'
+import { useCloudSignIn } from './use-cloud-sign-in.js'
 import { isPhone, kindLabel, platformLabel, selfLabel } from './cloud.js'
 import { errorCopy } from './error-copy.js'
 
@@ -29,6 +31,16 @@ export default function MachineModal({ device, web = false, activeMachineId = nu
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  // The account's sign-in can end while this computer stays connected. Holds
+  // the count of finished sign-ins at the refusal: the next one settles it.
+  const [refusedAt, setRefusedAt] = useState(null)
+  const signIn = useCloudSignIn()
+  const signInCount = signIn.cloud?.sign_in_revision
+  const needsSignIn = refusedAt !== null && refusedAt.count === signInCount
+  const signInText = signIn.guidance ?? (signIn.signingIn
+    ? 'Finish signing in to your moreweb account in your browser.'
+    : `Your moreweb sign-in on this ${isPhone(signIn.cloud?.device) ? 'phone' : 'computer'} has ended. Sign in again to change your devices.`)
+  const signInAlert = needsSignIn ? signIn.alertFor(signInText) : null
   const isMe = device.id === thisDevice
   const isWeb = device.kind === 'web' || device.platform === 'web'
   const isActive = Boolean(activeMachineId && device.id === activeMachineId)
@@ -46,10 +58,12 @@ export default function MachineModal({ device, web = false, activeMachineId = nu
   const act = async (action) => {
     setBusy(true)
     setError(null)
+    setRefusedAt(null)
     try {
       await action()
     } catch (err) {
-      setError(errorCopy(err))
+      if (err?.code === 'cloud_sign_in_required') setRefusedAt({ count: signInCount })
+      else setError(errorCopy(err))
     } finally {
       setBusy(false)
     }
@@ -112,9 +126,21 @@ export default function MachineModal({ device, web = false, activeMachineId = nu
           </div>
         )}
 
-        {error && <p className="dv-error">{error}</p>}
+        {error && <p className="dv-error" role="alert">{error}</p>}
+        {needsSignIn && <p className="dv-modal-hint" role="status">{signInText}</p>}
+        {signInAlert && <p className="dv-error" role="alert">{signInAlert}</p>}
+        {needsSignIn && signIn.link && <CloudSignInLink link={signIn.link} />}
 
         <div className="dv-actions">
+          {needsSignIn ? (signIn.signingIn ? (
+            <>
+              <button type="button" className="dv-act" onClick={signIn.open} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>Open browser</button>
+              <button type="button" className="dv-act" onClick={signIn.copy} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
+              <button type="button" className="dv-act" onClick={signIn.cancel}>Cancel</button>
+            </>
+          ) : (
+            <button type="button" className="dv-act primary" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>Sign in again</button>
+          )) : <>
           {canChangeKind && !isMe && !isPhone(device) && !isWeb && (
             <button
               className={`dv-act${device.kind === 'machine' ? '' : ' primary'}`}
@@ -160,8 +186,9 @@ export default function MachineModal({ device, web = false, activeMachineId = nu
               {isMe ? `Remove ${selfLabel(device).toLowerCase()}` : 'Remove'}
             </button>
           )}
+          </>}
         </div>
-        {confirmRemove && (
+        {confirmRemove && !needsSignIn && (
           <p className="dv-modal-hint">
             {isMe && isPhone(device)
               ? `This phone leaves your Cloud and deletes its ${chatCount(affectedChats)} here. Its Local chats stay.`
