@@ -37,6 +37,10 @@ pub enum DriverError {
     NotFound(String),
     #[error("harness process is gone")]
     Gone,
+    /// The chat is limited to its folder and the App can't hold it there.
+    /// Whole sentences, shown as they are.
+    #[error("{0}")]
+    Limited(String),
 }
 
 /// A picture as a harness's wire carries it: its type and its bytes in
@@ -235,6 +239,19 @@ pub struct SpawnOptions {
     /// wired per process so the user's own hooks and settings are untouched.
     /// None when no plugin asks; a harness with no such wire ignores it.
     pub tool_hook: Option<ToolHook>,
+    /// Commands and file edits may change files only in `cwd`, whatever the
+    /// permission mode says. An App that can't enforce it never starts: only
+    /// the backends that can are handed one.
+    pub folder_limit: Option<FolderLimit>,
+}
+
+/// What a chat limited to its folder may still write, and may not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderLimit {
+    /// A temporary folder of the chat's own, outside `cwd`.
+    pub tmp: PathBuf,
+    /// Files no command may read: what would let one ask RMA to act for it.
+    pub unreadable: Vec<PathBuf>,
 }
 
 impl SpawnOptions {

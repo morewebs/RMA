@@ -151,6 +151,8 @@ struct Shared {
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
     chatgpt_plan: bool,
+    /// The chat is kept to its folder: nothing may be let out of it.
+    folder_limited: bool,
     chat: ChatState,
 }
 
@@ -254,13 +256,18 @@ impl Driver {
         if let Some(hook) = opts
             .tool_hook
             .as_ref()
-            .filter(|_| opts.codex_plan_token.is_none())
+            .filter(|_| opts.codex_plan_token.is_none() && opts.folder_limit.is_none())
         {
             argv.extend(
                 crate::tool_hook::overrides(hook)
                     .into_iter()
                     .map(Into::into),
             );
+        }
+        let folder_limit = crate::folder_limit::of(&opts).cloned();
+        if let Some(limit) = &folder_limit {
+            let words = crate::folder_limit::overrides(limit, &opts);
+            argv.extend(words.into_iter().map(Into::into));
         }
         argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
 
@@ -315,6 +322,7 @@ impl Driver {
             pending: PendingCalls::new(),
             managed_account,
             chatgpt_plan,
+            folder_limited: folder_limit.is_some(),
             chat: ChatState::default(),
         });
         tokio::spawn(read_stdout(
@@ -374,6 +382,12 @@ impl Driver {
                     )
                     .await?;
                 chatgpt_plan::verify_config(&config)?;
+            } else if folder_limit.is_some() {
+                let cwd = opts.cwd.to_string_lossy();
+                let config = driver
+                    .call_within("config/read", json!({"cwd": cwd}), CONFIG_READ_TIMEOUT)
+                    .await?;
+                crate::folder_limit::turn_off_servers(&mut params, &config, &opts)?;
             } else if asks_before_every_tool(opts.permission_mode.as_deref()) {
                 // An older Codex without `config/read` starts the thread as
                 // it always did.
@@ -388,7 +402,14 @@ impl Driver {
             if !thread_id.is_empty() {
                 shared.chat.threads.lock().unwrap().own = Some(thread_id.clone());
             }
+            if let Some(limit) = &folder_limit {
+                driver.probe_folder_limit(limit, &opts.cwd).await?;
+            }
+            let asked = params.clone();
             let result = race_child_death(&shared, method, driver.call(method, params)).await?;
+            if let Some(limit) = &folder_limit {
+                crate::folder_limit::verify(&result, &asked, limit, &opts.cwd)?;
+            }
             if chatgpt_plan && result["modelProvider"] != chatgpt_plan::PROVIDER {
                 return Err(DriverError::Harness(
                     "Codex did not select the ChatGPT plan provider".into(),
@@ -438,6 +459,30 @@ impl Driver {
             return Err(splice_tail(e, &tail));
         }
         Ok((driver, rx))
+    }
+
+    /// Runs a command that must fail under the limit and one that must not,
+    /// before the App is given anything to do.
+    async fn probe_folder_limit(
+        &mut self,
+        limit: &openremote_harness::FolderLimit,
+        cwd: &std::path::Path,
+    ) -> Result<(), DriverError> {
+        use crate::folder_limit::{Probe, cannot};
+        let probe = Probe::new(limit, cwd)?;
+        let refused = |e: DriverError| match e {
+            DriverError::Harness(why) => cannot(why.trim_end_matches('.')),
+            other => other,
+        };
+        let outside = self
+            .call("command/exec", Probe::call(&probe.outside, cwd))
+            .await
+            .map_err(refused)?;
+        let inside = self
+            .call("command/exec", Probe::call(&probe.inside, cwd))
+            .await
+            .map_err(refused)?;
+        probe.verdict(&outside, &inside)
     }
 
     /// Send one user message as a turn. If a turn is already running, the
@@ -1070,6 +1115,7 @@ fn splice_tail(error: DriverError, tail: &str) -> DriverError {
     }
     let message = match error {
         DriverError::Protocol(message) => message,
+        limited @ DriverError::Limited(_) => return limited,
         other => other.to_string(),
     };
     DriverError::Protocol(format!("{message}; {tail}"))
@@ -1287,6 +1333,9 @@ fn thread_params(opts: &SpawnOptions) -> Value {
     if config.as_object().is_some_and(|c| !c.is_empty()) {
         params["config"] = config;
     }
+    if opts.folder_limit.is_some() {
+        crate::folder_limit::limit_thread(&mut params, opts);
+    }
     params
 }
 
@@ -1348,6 +1397,11 @@ async fn read_stdout(
                     code: CANNOT_ANSWER,
                     message: "Tools are unavailable in the Codex ChatGPT plan preview".into(),
                 }
+            } else if shared.folder_limited && leaves_the_folder(&method) {
+                Incoming::Refuse {
+                    code: CANNOT_ANSWER,
+                    message: "This bot is limited to its folder".into(),
+                }
             } else {
                 server_request(&method, &params, &request_id)
             };
@@ -1392,6 +1446,13 @@ async fn read_stdout(
         }
     }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
+}
+
+/// The requests whose yes runs a command or an edit outside the sandbox. A
+/// limited chat's Codex is told not to make them, and gets no yes if it does.
+fn leaves_the_folder(method: &str) -> bool {
+    method.ends_with("/requestApproval")
+        || matches!(method, "execCommandApproval" | "applyPatchApproval")
 }
 
 /// What Codex asks of the host, by the reader's reckoning.
@@ -2768,6 +2829,60 @@ mod tests {
             assert!(!params.to_string().contains("fake-token-for-tests"));
             opts.resume = Some("saved-thread".into());
         }
+    }
+
+    #[test]
+    fn a_limited_chat_is_limited_on_every_start_and_in_every_mode() {
+        let modes = [
+            None,
+            Some("manual"),
+            Some("accept_edits"),
+            Some("plan"),
+            Some("auto"),
+            Some("bypass_permissions"),
+            Some("never"),
+            Some("on-failure"),
+        ];
+        for mode in modes {
+            for (resume, fork, expected) in [
+                (None, false, "thread/start"),
+                (Some("t"), false, "thread/resume"),
+                (Some("t"), true, "thread/fork"),
+            ] {
+                let (method, params, _) = thread_request(&SpawnOptions {
+                    cwd: PathBuf::from("/w"),
+                    permission_mode: mode.map(String::from),
+                    resume: resume.map(String::from),
+                    fork,
+                    folder_limit: Some(openremote_harness::FolderLimit {
+                        tmp: PathBuf::from("/tmp-of-chat"),
+                        unreadable: vec![],
+                    }),
+                    ..Default::default()
+                });
+                assert_eq!(method, expected);
+                assert!(params.get("sandbox").is_none(), "{mode:?}");
+                assert_eq!(params["permissions"], "rma-folder", "{mode:?}");
+                let policy = &params["approvalPolicy"];
+                assert!(
+                    policy == "never"
+                        || ["sandbox_approval", "rules", "request_permissions"]
+                            .iter()
+                            .all(|ask| policy["granular"][ask] == json!(false)),
+                    "{mode:?}: {policy}"
+                );
+            }
+        }
+        for asks in [
+            "item/commandExecution/requestApproval",
+            "item/fileChange/requestApproval",
+            "item/permissions/requestApproval",
+            "execCommandApproval",
+        ] {
+            assert!(leaves_the_folder(asks), "{asks}");
+        }
+        assert!(!leaves_the_folder("mcpServer/elicitation/request"));
+        assert!(!leaves_the_folder("item/tool/requestUserInput"));
     }
 
     #[test]

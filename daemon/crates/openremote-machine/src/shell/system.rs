@@ -15,6 +15,34 @@ pub(crate) fn name() -> String {
     }
 }
 
+/// Whether this Windows can run a program in process isolation, which Codex's
+/// sandbox needs: 24H2 and 25H2 with the updates that brought it, and later.
+#[cfg(windows)]
+pub fn isolates_processes() -> bool {
+    use super::registry::{HKEY_LOCAL_MACHINE, number, text};
+    let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build = text(HKEY_LOCAL_MACHINE, key, "CurrentBuildNumber")
+        .and_then(|build| build.trim().parse::<u32>().ok());
+    let update = number(HKEY_LOCAL_MACHINE, key, "UBR");
+    build
+        .zip(update)
+        .is_some_and(|(build, update)| new_enough(build, update))
+}
+
+/// Linux and Mac have had what it needs all along.
+#[cfg(not(windows))]
+pub fn isolates_processes() -> bool {
+    cfg!(any(target_os = "linux", target_os = "macos"))
+}
+
+#[cfg(any(windows, test))]
+fn new_enough(build: u32, update: u32) -> bool {
+    match build {
+        26_100 | 26_200 => update >= 9_278,
+        _ => build > 26_200,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn name() -> String {
     let file = "/System/Library/CoreServices/SystemVersion.plist";
@@ -78,4 +106,22 @@ pub(crate) fn today() -> String {
         day.tm_mon + 1,
         day.tm_mday
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn process_isolation_came_with_an_update() {
+        for (build, update, able) in [
+            (19_045, 9_999, false),
+            (22_631, 9_999, false),
+            (26_100, 9_277, false),
+            (26_100, 9_278, true),
+            (26_200, 9_278, true),
+            (26_200, 1, false),
+            (28_000, 1, true),
+        ] {
+            assert_eq!(super::new_enough(build, update), able, "{build}.{update}");
+        }
+    }
 }

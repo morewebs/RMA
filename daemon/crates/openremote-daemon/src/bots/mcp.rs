@@ -1000,6 +1000,14 @@ pub async fn dispatch_tool_async(
                 ));
             };
 
+            // Work it hands on would otherwise be done without its limit.
+            if config.isolated_computer && !target.isolated_computer {
+                return Err(McpToolError::DelegationRefused(format!(
+                    "you are limited to your folder and @{} is not, so you can't hand it work",
+                    target.handle
+                )));
+            }
+
             // How far down a line of handoffs this chat is was written when
             // it was handed its work. The call may only say it is further.
             let handed = parent.as_ref().and_then(|chat| state.loops.hops(chat));
@@ -2029,6 +2037,23 @@ mod tests {
         assert_eq!(handed["dispatched"], true);
         assert_eq!(handed["session_id"], "sess-sec-bot");
         assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
+
+        // A bot kept to its folder hands nothing to one that is not.
+        cfg.isolated_computer = true;
+        state.store.save_bot(&cfg).unwrap();
+        let ask = json!({ "target_bot_id": "sec-bot", "message": "Write it for me" });
+        let refused = dispatch_tool_async(&state, &ctx, "message_bot", ask.clone()).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("limited to your folder"), "{refused}");
+        assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
+        let mut peer = state.store.get_bot("sec-bot").unwrap();
+        peer.isolated_computer = true;
+        state.store.save_bot(&peer).unwrap();
+        let both = dispatch_tool_async(&state, &ctx, "message_bot", ask).await;
+        assert_eq!(both.unwrap()["dispatched"], true);
+        bridge.handoffs.lock().unwrap().pop();
+        cfg.isolated_computer = false;
+        state.store.save_bot(&cfg).unwrap();
 
         // A chat that was handed its work is as far down the line as it was
         // told, whatever its model says, and cannot name another chat.
