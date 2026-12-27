@@ -74,273 +74,203 @@
   padding-top: 6px;
 }
 
+/* New devices is one more row of the sidebar. Its room opens and closes, so
+   New chat under it travels instead of jumping. */
+.cn-sidebar-slot {
+  height: calc(var(--sb-row-height) + var(--sb-row-gap));
+  overflow: clip;
+}
+
 .cn-sidebar-slot:empty {
-  display: none;
+  height: 0;
 }
 
-.cn-card {
-  anchor-name: --cloud-device-card;
-  inline-size: min(100%, 320px);
-  margin-block-end: 4px;
-}
-
-.cn-panel h2,
-.cn-device-name {
-  color: var(--text-1);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.cn-review-trigger,
-.cn-panel-close {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-compact);
-  background: transparent;
-  color: var(--text-2);
-  font: 500 var(--type-ui) var(--font-sans);
-  cursor: pointer;
-}
-
-.cn-review-trigger {
-  width: 100%;
-  min-height: 34px;
-  background: var(--surface-control);
-  color: var(--text-1);
-}
-
-.cn-review-trigger > svg:first-child {
-  color: var(--text-accent);
-}
-
-.cn-count {
-  margin-inline-start: auto;
-  min-width: 18px;
-  padding: 1px 4px;
-  border-radius: var(--radius-compact);
-  background: var(--surface-selected);
-  color: var(--text-accent);
-  font: 600 var(--type-caption) var(--font-sans);
-}
-
-.cn-card:has(:popover-open) .cn-review-trigger,
-.cn-review-trigger:hover,
-.cn-panel-close:hover {
-  color: var(--text-1);
-  background: var(--surface-hover);
-}
-
-.cn-panel {
-  box-sizing: border-box;
-  inset: 96px auto auto 24px;
-  inline-size: min(360px, calc(100vw - 32px));
-  max-block-size: min(440px, 65dvh);
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  color: var(--text-1);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 30%);
-}
-
-.cn-panel::-webkit-scrollbar {
-  width: 8px;
-}
-
-.cn-panel::-webkit-scrollbar-thumb {
-  border-radius: 4px;
-  background: var(--bg-active);
-}
-
-.cn-panel::-webkit-scrollbar-thumb:hover {
-  background: rgb(255 255 255 / 14%);
-}
-
-@supports (position-area: bottom span-right) {
-  .cn-panel {
-    position-anchor: --cloud-device-card;
-    position-area: bottom span-right;
-    position-try-fallbacks: flip-inline, flip-block;
-    inset: auto;
-    margin-block: 6px;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cn-sidebar-slot {
+    transition: height var(--motion-view) var(--motion-out);
   }
 }
 
-.cn-panel-header {
-  position: sticky;
-  z-index: 1;
-  inset-block-start: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 8px 0 16px;
-  background: inherit;
+.cn-review-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
-.cn-prompt {
-  margin: 0 16px 10px;
+/* With the sidebar away, or on a phone, the row stands over the page. */
+.cn-stack .cn-review-trigger {
+  width: auto;
+  height: var(--control-standard);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border-radius: var(--radius-control);
+}
+
+.cn-count {
+  min-width: 16px;
+  margin-inline-start: auto;
+  color: var(--text-accent);
+  font: 600 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The list wears the menu shell (pickermenu.css); only its rows are its own. */
+.cn-review {
+  max-height: 560px;
+  outline: none;
+}
+
+.cn-review-head {
+  flex: none;
+  padding: 6px 8px 8px;
+}
+
+.cn-review-head h2 {
+  margin: 0;
+  color: var(--text-1);
+  font: 600 var(--type-ui) var(--font-sans);
+}
+
+.cn-review-head p,
+.cn-confirm p {
+  margin: 0;
   color: var(--text-2);
   font: 400 var(--type-caption) var(--font-sans);
 }
 
-.cn-panel h2,
-.cn-device-name {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.cn-panel-close {
-  flex: none;
-  height: 30px;
-  justify-content: center;
-}
-
-.cn-device-list {
-  margin: 0;
-  padding: 0 6px 6px;
+.cn-devices {
+  margin-block: 0;
   list-style: none;
 }
 
 .cn-device {
-  border-radius: var(--radius-control);
-  overflow: hidden;
-}
-
-.cn-device-toggle {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline-start: 8px;
 }
 
-.cn-device-toggle:focus-visible {
-  outline-offset: -2px;
-}
-
-.cn-device-toggle:hover:not(:disabled),
-.cn-device-toggle[aria-expanded='true'],
-.cn-device-details {
-  background: var(--bg-hover);
-}
-
-.cn-device-toggle svg {
+.cn-device > svg {
   flex: none;
+  color: var(--text-2);
 }
 
-.cn-device-toggle[aria-expanded='true'] svg:last-child {
-  transform: rotate(180deg);
-}
-
-.cn-device-summary {
+.cn-device-text {
   display: grid;
   flex: 1;
   min-width: 0;
 }
 
-.cn-device-name small {
-  color: var(--text-2);
-  font: 400 11px var(--font-mono);
+.cn-device-name {
+  overflow: hidden;
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cn-device-meta[data-online='true']::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--green);
-}
-
-.cn-device-details {
-  padding: 0 10px 10px 40px;
-}
-
-.cn-device-meta,
-.cn-confirm p {
-  margin: 3px 0 0;
+.cn-remove {
+  flex: none;
+  min-height: var(--control-compact);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  background: none;
   color: var(--text-2);
   font: 400 var(--type-caption) var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  cursor: default;
 }
 
-.cn-device-details > .cn-device-meta {
-  margin-top: 0;
+/* The question under the row has the only Remove while it is asked. */
+.cn-remove[aria-expanded='true'] {
+  visibility: hidden;
 }
 
-.cn-device-actions {
+.cn-remove:hover:not(:disabled) {
+  background: var(--menu-danger-fill);
+  color: var(--red);
+}
+
+.cn-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cn-review button:disabled {
+  opacity: 0.5;
+}
+
+/* In the name's column. */
+.cn-confirm {
+  padding: 0 8px 10px 32px;
+}
+
+.cn-confirm-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
 
-.cn-device-actions .cn-btn {
-  min-height: 32px;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 5px;
-}
-
-.cn-device-actions .cn-recognize {
-  background: var(--surface-selected);
-  color: var(--text-accent);
-}
-
-.cn-device-actions .cn-revoke:hover:not(:disabled) {
-  color: var(--red);
-}
-
-.cn-device-actions .cn-btn:not(:disabled) {
-  cursor: pointer;
-}
-
-.cn-device-actions .cn-btn:disabled {
-  opacity: 0.55;
-}
-
-.cn-device-actions .cn-danger,
 .cn-confirm .cn-device-error {
+  margin-top: 8px;
   color: var(--red);
 }
 
 @media (max-width: 639px) {
-  .cn-panel-close,
-  .cn-review-trigger,
-  .cn-device-actions .cn-btn {
-    min-height: 44px;
-    min-width: 44px;
+  .cn-stack .cn-review-trigger {
+    height: var(--control-touch);
   }
+}
 
-  .cn-device-details {
-    padding-inline: 10px;
-  }
+.cn-review.is-phone .cn-review-head {
+  padding: 0 12px 10px;
+}
 
-  .cn-panel {
-    position-area: none;
-    position-try-fallbacks: none;
-    inset: auto 0 0;
-    inline-size: 100%;
-    max-inline-size: none;
-    max-block-size: 75dvh;
-    margin: 0;
-    padding-bottom: var(--safe-bottom);
-    border-radius: var(--radius) var(--radius) 0 0;
-  }
+.cn-review.is-phone .cn-review-head h2 {
+  font: 600 16px/22px var(--font-sans);
+}
+
+.cn-review.is-phone :is(.cn-review-head p, .cn-confirm p, .cn-remove) {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.cn-review.is-phone .cn-device {
+  gap: 14px;
+  min-height: 60px;
+  padding-inline-start: 12px;
+}
+
+.cn-review.is-phone .cn-device > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.cn-review.is-phone .nc-footer button {
+  gap: 14px;
+}
+
+.cn-review.is-phone .nc-footer svg {
+  width: 20px;
+  height: 20px;
+}
+
+.cn-review.is-phone .cn-device-name {
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.cn-review.is-phone .cn-remove {
+  min-height: var(--control-touch);
+  padding-inline: 12px;
+}
+
+.cn-review.is-phone .cn-confirm {
+  padding: 0 12px 14px 46px;
+}
+
+.cn-review.is-phone .cn-confirm-actions .pn-btn {
+  min-height: var(--control-touch);
+  padding-inline: 16px;
+  font-size: 14px;
 }
