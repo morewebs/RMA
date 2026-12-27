@@ -12,7 +12,7 @@ test('a code block gets a copy button only where its clicks are taken', () => {
   assert.match(copied, /<div class="md-pre-box"><pre class="md-pre" dir="ltr"><code>if \(a &lt; b\) run\(\)<\/code><\/pre><button type="button" class="md-copy" data-copy-code aria-label="Copy code"/)
   assert.match(renderMarkdown('```\nhalf', { live: true, copy: true }), /data-copy-code/, 'a block still being written has its button already')
   const chat = read('ChatView.jsx')
-  assert.match(chat, /renderMarkdown\(text, \{ live, copy \}\)/)
+  assert.match(chat, /renderMarkdown\(text, \{ live, copy, pictures: live && pictures \}\)/)
   assert.match(chat, /onClick=\{copy \? copyCode : undefined\}/)
 })
 

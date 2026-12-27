@@ -667,3 +667,14 @@ test('the search scenario answers a typed search over chats never opened, in par
   await set({ fail: true })
   await assert.rejects(api.searchMessages('lighthouse'))
 })
+
+test('the media scenario answers for every card, file and page its chat names', async t => {
+  const { api, origin } = await fixture(t, { scenario: 'media' })
+  const get = (path) => fetch(`${origin}${path}`, { headers: { Authorization: 'Bearer mock-preview' } })
+  const [chat] = await api.sessions()
+  assert.equal(await (await api.sessionFile(chat.id, 'docs/report.md')).text().then((text) => text.startsWith('# Report')), true)
+  await assert.rejects(api.sessionFile(chat.id, 'docs/none.md'), (err) => err.status === 404)
+  assert.equal((await api.linkPreview('https://example.com/tides')).title, 'How tides work')
+  assert.equal((await api.linkPicture('https://example.com/chart.png')).type, 'image/png')
+  assert.equal((await get('/artifacts/media-page')).status, 200)
+})
