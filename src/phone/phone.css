@@ -193,9 +193,23 @@
 }
 
 .ph-chat-name::after { content: ''; position: absolute; inset: -4px 0; }
+.ph-chat-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* How full the chat is. The number takes colour only when room runs out. */
+.ph-context { --ring: var(--text-2); display: flex; flex: none; align-items: center; gap: 4px; }
+.ph-context[data-level='high'] { --ring: var(--attention); }
+.ph-context[data-level='full'] { --ring: var(--red); }
+.ph-context .nc-ring { width: 13px; height: 13px; }
+.ph-context .nc-ring-count { color: var(--text-2); font-size: 13px; }
+.ph-context[data-level] .nc-ring-count { color: var(--ring); }
+
 .ph-chat .ch-meta { gap: 8px; font-size: 13px; line-height: 17px; overflow: hidden; }
 .ph-chat .ch-meta-item svg { display: none; }
-.ph-chat .ch-meta-folder { max-width: 45%; }
+.ph-chat .ch-meta { flex: 0 1 auto; width: auto; min-width: 0; }
+.ph-chat .ch-meta .ch-meta-item.ch-meta-item { max-width: none; }
+.ph-chat .ch-meta-app { flex: 0 1 auto; }
+.ph-chat .ch-meta .ch-meta-item.ch-meta-folder { flex: none; max-width: 45%; }
+.ph-chat .ch-meta:not(:empty) + .ph-context::before { content: '\00b7'; margin-right: 4px; color: var(--text-3); }
 .ph-chat .ch-meta-item + .ch-meta-item::before { content: '\00b7'; }
 .ph-chat .ch-rule { z-index: 1; }
 

@@ -42,6 +42,7 @@ import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
+import ContextSheet from './ContextSheet.jsx'
 import { useAddedContext } from './added-context.js'
 import { useContextUsage } from './context-usage.js'
 import ChatHeader from './ChatHeader.jsx'
@@ -2162,6 +2163,13 @@ export default function ChatView({
   }
 
   // One line in the box says what went wrong, whatever it was.
+  // Only what the App reported. A phone shows it in the header, not under the box.
+  const contextUse = (usage || chat.context != null || chat.harness === 'claude') ? {
+    used: chat.context?.used ?? null, window: chat.context?.window ?? null, added,
+    app: harnessText, summarized: chat.context?.summarized === true,
+    onSummarize: canSummarize ? summarizeChat : null, wait: summarizeWait,
+    usage, onAutoCompact: setAutoCompact,
+  } : null
   const problem = error ? error.text ?? plainWords(error)
     : runError ? plainWords(runError)
       : bound ?? (connection.state === 'error' && connection.error ? plainWords(connection.error) : null)
@@ -2189,6 +2197,8 @@ export default function ChatView({
           </>}
           toolsSlot={toolsSlot}
           stacked={phone}
+          context={phone ? contextUse : null}
+          onContext={() => setSlashDialog('context')}
           onDetails={() => setSlashDialog('status')}
           onRefresh={handleRefresh}
           canRefresh={canRefresh}
@@ -2709,15 +2719,13 @@ export default function ChatView({
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
           {slashNote && !error && <p className="cv-under-note" role="status" title={slashNote}>{slashNote}</p>}
-          {(usage || chat.context != null || chat.harness === 'claude') && (
+          {contextUse && !phone && (
             <ComponentBoundary label="Context usage" fallback={null}>
-              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
-                app={harnessText} summarized={chat.context?.summarized === true}
-                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait}
-                usage={usage} onAutoCompact={setAutoCompact} />
+              <ContextRing {...contextUse} />
             </ComponentBoundary>
           )}
         </div>
+        {slashDialog === 'context' && phone && contextUse && <ContextSheet {...contextUse} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
           device={where} modelLabel={chatSource ? `${modelName(chat.model)} from ${chatSource.name}` : modelName(chat.model)}

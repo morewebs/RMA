@@ -341,3 +341,36 @@ html[data-theme='light'] .nc-ctx-card {
 }
 
 html[data-reduce-motion] :is(.nc-ctx-card, .nc-ctx-chevron, .nc-ctx-fold) { transition: none; }
+
+/* On a phone the card is a sheet (ContextSheet.jsx). */
+html .nc-ctx-card[data-phone-sheet] {
+  --ring: var(--text-2);
+  --sheet-pad: 20px;
+  overflow: hidden auto;
+  opacity: 1;
+  visibility: visible;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+html .nc-ctx-card[data-phone-sheet][data-level='high'] { --ring: var(--attention); }
+html .nc-ctx-card[data-phone-sheet][data-level='full'] { --ring: var(--red); }
+
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-left { font-size: 20px; line-height: 26px; }
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-bar { height: 8px; margin-top: 14px; }
+html .nc-ctx-card[data-phone-sheet] :is(.nc-ctx-part > button, .nc-ctx-part:not(:has(> button))) { min-height: 44px; font-size: 15px; line-height: 20px; }
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-share { width: 52px; }
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-sizes button { height: 44px; font-size: 14px; }
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-summarize { height: 44px; border-radius: 22px; padding: 0 18px; font-size: 15px; }
+html .nc-ctx-card[data-phone-sheet] :is(.nc-ctx-auto, .nc-ctx-act) p { font-size: 13px; line-height: 18px; }
+html .nc-ctx-card[data-phone-sheet] :is(.nc-ctx-part > button, .nc-ctx-part:not(:has(> button)))::before { top: calc(50% - 4px); }
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-chevron { top: calc(50% - 6px); }
+
+/* A long list scrolls under the one thing to do about it. */
+html .nc-ctx-card[data-phone-sheet] .nc-ctx-act {
+  position: sticky;
+  bottom: calc(-1 * max(var(--safe-bottom), 12px));
+  z-index: 2;
+  padding-bottom: max(var(--safe-bottom), 12px);
+  background: var(--surface-raised);
+}

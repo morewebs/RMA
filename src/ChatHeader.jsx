@@ -4,6 +4,7 @@ import { DotsThree, FolderSimple, GitBranch, PencilSimple, UserCircle } from '@p
 import { chatMenuItems } from './ChatMenu.jsx'
 import ChatTitle from './ChatTitle.jsx'
 import ContextMenu from './ContextMenu.jsx'
+import { ContextMeter, readContext } from './context-card.jsx'
 import RuleLink from './RuleLink.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { requestApp } from './app-requests.js'
@@ -29,7 +30,7 @@ function MetaItem({ item, privacy }) {
     <span className={`ch-meta-item ch-meta-${kind}${device ? ' has-device' : ''}`} title={privacy ? undefined : title}>
       {Icon && <Icon size={13} aria-hidden="true" />}
       {state && <span className={`ch-dot ch-dot--${state}`} aria-hidden="true" />}
-      <span className={`ch-meta-text${Icon ? ' pv' : ''}`}>
+      <span className={`ch-meta-text${Icon || kind === 'machine' ? ' pv' : ''}`}>
         {label}{device && <> on <span className="pv">{device}</span></>}
       </span>
     </span>
@@ -51,7 +52,7 @@ export default function ChatHeader({
   onRefresh, canRefresh, refreshing,
   onSync, onControl, onMakeMachine, error, onClearError,
   onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
-  tools = null, toolsSlot = null, stacked = false,
+  tools = null, toolsSlot = null, stacked = false, context = null, onContext = null,
 }) {
   const paneSlot = useContext(PaneSlotContext)
   const phoneHeader = usePhoneHeader()
@@ -65,6 +66,7 @@ export default function ChatHeader({
   const deletion = useDeleteChat()
   const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
+  const contextFacts = context && readContext(context)
   const rights = chatRights(chat, {
     access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut, ofBot,
   })
@@ -91,6 +93,7 @@ export default function ChatHeader({
     'copy-clean': { disabled: !canCopyChat(chat, { conversationOnly: true }), onSelect: onCopyClean },
     copy: { disabled: !canCopyChat(chat), onSelect: onCopy },
     'copy-title': { onSelect: copyTitle },
+    context: contextFacts && { hint: contextFacts.known && contextFacts.limit ? `${contextFacts.pct}% used` : undefined, onSelect: onContext },
     details: { onSelect: onDetails },
     account: rights.account && { label: accountDisconnected ? 'Reconnect App account' : 'Manage App account', onSelect: onAccount },
     sync: rights.sync && { onSelect: () => ask('sync') },
@@ -177,9 +180,14 @@ export default function ChatHeader({
   // mark beside the name, so its word is only needed to say where it runs.
   const details = metaItems(chat, { app, device, gitPlace, account }).filter(({ kind }) => stacked || kind === 'account'
     || (kind === 'app' ? Boolean(device) : !inPane || kind === 'branch'))
+  // A phone's one line has no room for the App's word beside its machine, and
+  // the message box shows the App anyway.
+  const shown = stacked && phoneHeader
+    ? details.map((item) => (item.kind === 'app' && item.device ? { kind: 'machine', label: item.device, title: item.title } : item))
+    : details
   const meta = (
     <div className="ch-meta">
-      {details.map((item) => <MetaItem key={item.kind} item={item} privacy={privacy} />)}
+      {shown.map((item) => <MetaItem key={item.kind} item={item} privacy={privacy} />)}
       <RuleLink chatId={chat.id} />
     </div>
   )
@@ -202,10 +210,17 @@ export default function ChatHeader({
         <div className="ph-chat">
           <button type="button" className="ph-chat-name pv" dir="auto" aria-haspopup="menu" aria-label={`${title}, chat actions`}
             onClick={(event) => openMenu({ anchor: event.currentTarget })}>{title}</button>
-          {meta}
+          <div className="ph-chat-line">
+            {meta}
+            {contextFacts?.known && (
+              <span className="ph-context" data-level={contextFacts.level} role="img" aria-label={contextFacts.label}>
+                <ContextMeter facts={contextFacts} />
+              </span>
+            )}
+          </div>
         </div>
       ), phoneHeader.title)}
-      {createPortal(actionButtons, phoneHeader.actions)}
+      {createPortal(tools, phoneHeader.actions)}
       {activeNotices.length > 0 && <div className="ch ch--notices-only">{noticeRows}</div>}
       {overlays}
     </>
