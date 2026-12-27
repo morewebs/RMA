@@ -28,6 +28,8 @@ export function useLookingPresence(visible) {
     const read = () => {
       if (document.hidden || !document.hasFocus()) presence.release()
       presence.publish()
+      // Back in front with the same chats: a card about one of them would only cover it.
+      if (!document.hidden) presence.changed()
     }
     window.addEventListener('focus', presence.publish)
     window.addEventListener('blur', presence.release)

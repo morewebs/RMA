@@ -50,6 +50,11 @@ test('a focused window keeps its record fresh', () => {
   assert.match(read('./NotifyWatcher.jsx'), /setInterval\(presence\.publish, BEAT_MS\)[\s\S]*clearInterval/)
 })
 
+test('coming back to a chat takes its card away', () => {
+  assert.match(read('./NotifyWatcher.jsx'), /presence\.publish\(\)\s+\/\/[^\n]*\s+if \(!document\.hidden\) presence\.changed\(\)/)
+  assert.match(read('./notify.js'), /presence\.onShown\(/)
+})
+
 test('a second plugin host, as a phone nests one, draws no second stack', () => {
   assert.match(read('../../plugins-host.jsx'), /const outer = useContext\(PluginContext\)[\s\S]*\{!outer && <Toasts \/>\}/)
 })

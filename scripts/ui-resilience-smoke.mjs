@@ -1026,10 +1026,15 @@ try {
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
         await wait(visible('.cv-stop-button'))
         turnStops = 0
-        const point = await evalPage(`(() => {
-          const { x, y, width, height } = ${stop}.getBoundingClientRect()
-          return { x: x + width / 2, y: y + height / 2 }
-        })()`)
+        // The new width moves the button, and a click where it was misses it.
+        const point = await until(() => evalPage(`(async () => {
+          const at = () => { const { x, y, width, height } = ${stop}.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 } }
+          const before = at()
+          await new Promise((done) => setTimeout(done, 100))
+          const now = at()
+          const there = ${stop}.contains(document.elementFromPoint(now.x, now.y))
+          return there && now.x === before.x && now.y === before.y ? now : null
+        })()`), 'Stop is at rest')
         for (const type of ['mousePressed', 'mouseReleased']) {
           await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
         }

@@ -42,6 +42,18 @@ app bundle: stable package name, Play upload key, no sideload updater.
   production review is running, the run warns and a later one retries; internal
   testing is behind until then.
 
+## Foreground service declaration
+
+Play Console > App content > Foreground service permissions asks why RMA uses
+`FOREGROUND_SERVICE_DATA_SYNC`, and wants a video. The service is
+`phone/WorkService.kt`: it follows a task that the person started, after they
+leave RMA, and stops when the task ends or needs them. The video is
+[foreground-service.mp4](assets/play/foreground-service.mp4), recorded on an
+emulator with a made-up computer and task. GitHub Pages serves it at
+<https://morewebs.github.io/RMA/docs/assets/play/foreground-service.mp4>, and
+the declaration links there, so do not move it. A new foreground service type
+needs its own answer and video before Play takes the build.
+
 ## One-time setup
 
 Already true of the listing: the app is published, and Play App Signing holds
