@@ -2,32 +2,18 @@ package space.moreweb.openremote
 
 import android.graphics.Color
 import android.os.Bundle
-import android.view.View
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    // The console is dark, so the bars' icons are light.
+    // The console fills the whole screen. phone/PhoneShellPlugin.kt tells it
+    // what the system bars and the keyboard cover, and sets the bars' icons
+    // to its theme; until then they are light, for the dark start.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
-    // The webview is laid out clear of the system bars, the camera cutout
-    // and the keyboard, so the console needs no inset arithmetic of its own
-    // and the composer stays above the keyboard while typing.
-    val content = findViewById<View>(android.R.id.content)
-    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-      val safe = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or
-          WindowInsetsCompat.Type.displayCutout() or
-          WindowInsetsCompat.Type.ime()
-      )
-      view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-      WindowInsetsCompat.CONSUMED
-    }
   }
 }

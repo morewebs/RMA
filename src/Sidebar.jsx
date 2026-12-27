@@ -1737,7 +1737,8 @@ export default function Sidebar({
   )
   // Bots stays above the list; the other tools scroll away with it.
   const usable = visibleToolsForMode(tools, capabilities)
-  const { fixed, scrolling: chosen } = splitShortcuts(usable)
+  // A phone keeps every tool together, so its chats start higher up.
+  const { fixed, scrolling: chosen } = phone ? { fixed: [], scrolling: usable } : splitShortcuts(usable)
   const { tools: scrolling, more } = withLoneTool(chosen, moreTools({
     shown: usable,
     offered: (id) => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0,
@@ -1772,18 +1773,20 @@ export default function Sidebar({
   return (
     <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open} {...cutTitle.events}>
       <div className="sb-actions">
-        {modeSwitch}
+        {!phone && modeSwitch}
         {cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
         <div className="sb-start">
-          <button className="side-tile" onClick={() => onSelect('new')} title={hintNew('New chat')}>
+          {/* A phone's New chat is in the footer, where the thumb is. */}
+          {!phone && <button className="side-tile" onClick={() => onSelect('new')} title={hintNew('New chat')}>
             <Plus size={20} weight="bold" />
             New chat
-          </button>
+          </button>}
           {!inlineSearch && (
             <button type="button" className="sb-search-launch" onClick={e => onOpenSearch(projects, e.detail > 0)}
               aria-label="Search everything" aria-haspopup="dialog"
               title={paletteKey ? `Search everything (${paletteKey})` : 'Search everything'}>
               <MagnifyingGlass size={18} weight="bold" aria-hidden="true" />
+              {phone && <span>Search</span>}
             </button>
           )}
         </div>
@@ -1823,6 +1826,7 @@ export default function Sidebar({
             <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={14} aria-hidden="true" /></button>
           </div>
         )}
+        {phone && modeSwitch}
         <SidebarTools active={navigationHighlight} onSelect={onSelect} tools={fixed} label="Bots" paired={paired} web={web} />
       </div>
 
@@ -2270,6 +2274,7 @@ export default function Sidebar({
         paired={paired}
         devices={devices}
         onSelect={onSelect}
+        onNewChat={phone ? () => onSelect('new') : null}
       />
       {cutTitle.tip}
       {menu && (

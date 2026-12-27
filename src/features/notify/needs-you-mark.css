@@ -36,7 +36,7 @@
 }
 
 /* A phone's bar: a full target. */
-:is(.titlebar.is-mobile, .web-titlebar--phone) .ny-mark {
+.ph .ny-mark {
   height: 44px;
   padding: 0 var(--space-3);
 }

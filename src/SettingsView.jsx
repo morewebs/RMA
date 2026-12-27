@@ -1,6 +1,6 @@
 import './settings-list.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CaretLeft, MagnifyingGlass } from '@phosphor-icons/react'
+import { ArrowLeft, CaretLeft, MagnifyingGlass } from '@phosphor-icons/react'
 import SearchResetButton from './SearchResetButton.jsx'
 import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
 import SettingsModelsSection from './SettingsModelsSection.jsx'
@@ -346,7 +346,7 @@ export default function SettingsView({
           {onClose && (
             <button type="button" className="stg-back stg-close" onClick={closeSettings}
               aria-label={phone && query ? 'Clear the search' : 'Close settings'} title={phone ? undefined : 'Back to RMA (Esc)'}>
-              <CaretLeft size={phone ? 20 : 16} weight={phone ? 'regular' : 'bold'} aria-hidden="true" />
+              {phone ? <ArrowLeft size={22} aria-hidden="true" /> : <CaretLeft size={16} weight="bold" aria-hidden="true" />}
             </button>
           )}
           <h1 className="stg-side-title">Settings</h1>

@@ -12,6 +12,7 @@ import App from './App.jsx'
 import RootBoundary from './RootBoundary.jsx'
 import { restoreBootPrefs, watchAppearance } from './settings.js'
 import { openLinksOutside } from './platform.js'
+import { installPhoneShell } from './phone/native.js'
 import { startUpdateChecks } from './updates.js'
 import { isPopoutChatWindow } from './chat-windows.js'
 import { findOverlay, overlayKind } from './overlay-entry.js'
@@ -36,6 +37,7 @@ if (overlay) {
 restoreBootPrefs(document, window.location, { reopen: !overlay && !isPopoutChatWindow() })
 watchAppearance(document)
 openLinksOutside(document)
+installPhoneShell()
 // Sound cues may only start after a gesture.
 installSoundUnlock()
 // The once-a-day look for a newer signed release (desktop main window only;

@@ -376,7 +376,7 @@ export default function MemoryView({
   return (
     <div className="bs-page-view">
       <div className="bs-page">
-        <header className="bs-page-head">
+        <header className="bs-page-head" data-page-head="">
           <div>
             <h1>
               <Brain size={22} aria-hidden="true" />

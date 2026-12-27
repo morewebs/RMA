@@ -163,7 +163,7 @@ test('installVisualViewportKeyboardPin tracks soft keyboard height and resets cl
 
   // Desktop without visualViewport keeps 0px.
   const cleanDesktop = installVisualViewportKeyboardPin({ innerHeight: 900 }, doc)
-  assert.equal(props.get('--vv-keyboard-offset'), '0px')
+  assert.equal(props.get('--keyboard-height'), '0px')
   cleanDesktop()
 
   // Mobile with visualViewport updates on resize and cleans up listeners.
@@ -186,14 +186,14 @@ test('installVisualViewportKeyboardPin tracks soft keyboard height and resets cl
   }
 
   const uninstall = installVisualViewportKeyboardPin(win, doc)
-  assert.equal(props.get('--vv-keyboard-offset'), '0px')
+  assert.equal(props.get('--keyboard-height'), '0px')
 
   vv.height = 520
   listeners.get('resize')()
-  assert.equal(props.get('--vv-keyboard-offset'), '320px')
+  assert.equal(props.get('--keyboard-height'), '320px')
 
   uninstall()
-  assert.equal(props.get('--vv-keyboard-offset'), '0px')
+  assert.equal(props.get('--keyboard-height'), '0px')
   assert.equal(listeners.size, 0)
 })
 
@@ -228,8 +228,8 @@ test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy co
   assert.equal(html.match(/name="theme-color"\s+content="([^"]+)"/)?.[1], canvas)
 
   const css = read('src/web/web-shell.css')
-  assert.match(css, /env\(safe-area-inset-/)
-  assert.match(css, /--vv-keyboard-offset/)
+  assert.match(read('src/palette.css'), /--safe-bottom: env\(safe-area-inset-bottom/)
+  assert.match(read('src/phone/phone.css'), /--keyboard-height/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\]/)
 

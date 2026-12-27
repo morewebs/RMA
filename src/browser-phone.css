@@ -10,6 +10,12 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* The system bars and the keyboard. A border, because the layers inside are
+     placed against the edge it leaves. */
+  border-style: solid;
+  border-width: var(--safe-top) var(--safe-right)
+    max(var(--safe-bottom), var(--keyboard-height, 0px)) var(--safe-left);
+  border-color: var(--bg-side) var(--bg-app) var(--bg-app);
   background: var(--bg-app);
   color: var(--text-1);
   font-family: var(--font-sans);

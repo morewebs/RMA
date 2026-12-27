@@ -237,17 +237,17 @@ try {
   await until(() => tab.eval("document.querySelector('[role=menu]')?.innerText.includes('Save this setup')"), 'More choices did not open')
   await click('.newchat button[aria-label="More choices for this chat"]')
   await until(() => tab.eval("!document.querySelector('[role=menu]')"), 'More choices did not close')
-  const openSidebar = () => click('button[aria-label="Expand the sidebar"]')
+  const openSidebar = () => click('button[aria-label="Open the sidebar"]')
   await openSidebar()
-  await until(() => tab.eval("document.querySelector('.drawer-open .sidebar')?.innerText.includes('Seed QR conversation')"),
+  await until(() => tab.eval("document.querySelector('.app-frame[data-drawer=open] .sidebar')?.innerText.includes('Seed QR conversation')"),
     'The shared sidebar did not list the local chat', 20000)
   assert.equal(await tab.eval("document.querySelector('.app-body').inert"), true)
   await until(() => click('button[aria-label="Close chat sidebar"]'), 'The shifted page could not close the drawer')
-  assert.equal(await tab.eval("!!document.querySelector('.drawer-open')"), false)
+  await until(() => tab.eval("!document.querySelector('.app-frame[data-drawer]')"), 'The drawer did not close')
   await until(() => tab.eval("Math.abs(document.querySelector('.app-sheet').getBoundingClientRect().left) < 1"),
     'The closed drawer did not return the page to its resting position')
   assert.equal(await openSidebar(), true, 'The resting sidebar control must be tappable')
-  await until(() => tab.eval("!!document.querySelector('.drawer-open')"), 'Chat sidebar did not reopen on touch')
+  await until(() => tab.eval("!!document.querySelector('.app-frame[data-drawer=open]')"), 'Chat sidebar did not reopen on touch')
   const row = `.sidebar button[data-chat-row="${chat.id}"]`
   await until(() => tab.eval(`!!document.querySelector(${JSON.stringify(row)})`), 'The chat row is missing')
   await tab.eval(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center'}); true`)
@@ -268,7 +268,7 @@ try {
   await until(() => tab.eval("Math.abs(document.querySelector('.app-sheet').getBoundingClientRect().left) < 1"),
     'The conversation did not settle after the drawer closed')
   assert.equal(await tab.eval('document.documentElement.scrollWidth <= innerWidth'), true)
-  assert.equal(await tab.eval("!document.querySelector('.drawer-open') && !!document.querySelector('.cv-foot.is-compact-composer')"), true)
+  assert.equal(await tab.eval("!document.querySelector('.app-frame[data-drawer]') && !!document.querySelector('.cv-foot.is-compact-composer')"), true)
   await tab.eval("document.querySelector('.main textarea').focus(); true")
   await tab.send('Input.insertText', { text: 'Reply from the shared Web composer' })
   await until(() => click('button[aria-label="Send message"]'), 'The reply button could not be tapped')
@@ -286,7 +286,7 @@ try {
     const { data } = await tab.send('Page.captureScreenshot', { format: 'png' })
     await writeFile(process.env.OPENREMOTE_GUEST_PHONE_SCREENSHOT, Buffer.from(data, 'base64'))
   }
-  await tab.eval("document.querySelector('.web-tb-toggle[aria-label=Back]').click(); true")
+  await tab.eval("document.querySelector('.ph [aria-label=Back]').click(); true")
   await until(() => tab.eval("!!document.querySelector('textarea[placeholder=\"Describe the task\"]')"),
     'Back did not return to the shared New Chat view')
   await tab.eval("document.querySelector('textarea[placeholder=\"Describe the task\"]').focus(); true")

@@ -11,6 +11,7 @@ import './pickermenu.css'
 import './beta-tag.css'
 import { cursorAfterPick } from './composer-cursor.js'
 import { useDialog } from './dialog-focus.js'
+import { usePhoneSheet } from './phone/sheet.js'
 
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
   return (
@@ -128,6 +129,8 @@ export default function PickerMenu({
   const filtered = filterPickerItems(items, query)
 
   useBack(true, onClose)
+  // Before the dialog's own effects, so the page around it is already there.
+  usePhoneSheet(panelRef, onClose, phone, leaving)
   useDialog(panelRef, onClose, { open: actions && phone, esc: false })
 
   // A pick for a message goes on in its box, where the next words belong.
@@ -165,6 +168,8 @@ export default function PickerMenu({
     // chose with Enter had lost their place in the page.
     const close = (e) => {
       if (ref.current && ref.current.contains(e.target)) return
+      // The phone sheet's own dim page closes it on the finished tap.
+      if (e.target.closest?.('.phs-scrim')) return
       // A press on a picker trigger belongs to that trigger's toggle handler.
       if (openerRef.current?.contains(e.target) || e.target.closest?.('[data-picker]')) return
       // In the capture phase, because React delegates its handlers at the root: a
@@ -191,7 +196,7 @@ export default function PickerMenu({
   }, [query])
 
   useLayoutEffect(() => {
-    if (!ref.current) return undefined
+    if (!ref.current || phone) return undefined
     const el = ref.current
     const keepInView = () => {
       if (!el.isConnected) return
@@ -206,11 +211,6 @@ export default function PickerMenu({
       const heightLimit = Math.max(0, Math.min((actions ? 620 : compact ? 280 : 380) + extra, viewport.height - 16))
       el.style.maxHeight = `${heightLimit}px`
       markScrolling(el)
-      if (actions && phone) {
-        el.style.left = '0px'
-        el.style.top = `${viewport.offsetTop + viewport.height - el.getBoundingClientRect().height}px`
-        return
-      }
       el.style.maxWidth = `${Math.max(0, viewport.width - 16)}px`
       const size = el.getBoundingClientRect()
       const rect = openerRef.current?.getBoundingClientRect()
@@ -407,11 +407,12 @@ export default function PickerMenu({
       aria-label={label}
       onKeyDown={onKeyDown}
     >
-      {actions && (phone || onBack) && <div className="ca-add-heading">
-        {onBack ? <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft size={20} /></button> : <span className="ca-add-heading-space" />}
+      {actions && onBack && <div className="ca-add-heading">
+        <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft size={20} /></button>
         <span>{label}</span>
         <button type="button" onClick={onClose} aria-label="Close Add to chat"><X size={20} /></button>
       </div>}
+      {phone && !(actions && onBack) && <div className="nc-title" aria-hidden="true">{label}</div>}
       {hideSearch ? null : (
         <PickerQuery
           inputRef={searchRef}
@@ -480,10 +481,9 @@ export default function PickerMenu({
       {footer && <div className="nc-footer">{footer}</div>}
     </div>
   )
-  // The phone sheet moves over its sidebar. Its popups must escape that
-  // stacking context; desktop menus stay inside their dialog's focus scope.
-  const content = actions && phone ? <><div className="ca-add-backdrop" onMouseDown={onClose} aria-hidden="true" />{menu}</> : menu
+  // The phone's page moves over its sidebar, so a sheet always leaves it.
+  // Desktop menus stay inside their dialog's focus scope.
   // Pane containment keeps content responsive, but also contains fixed-position
   // descendants. Pane pickers escape it so their viewport anchors stay correct.
-  return portal || triggerRef.current?.closest?.('.split-body') ? createPortal(content, document.body) : content
+  return portal || phone || triggerRef.current?.closest?.('.split-body') ? createPortal(menu, document.body) : menu
 }

@@ -41,6 +41,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(crate::mobile_browser::init())
         .plugin(crate::mobile_updates::init())
+        .plugin(crate::phone_shell::init())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
             open_url,
@@ -72,6 +73,8 @@ pub fn run() {
             crate::mobile_browser::browser_share_sheet,
             crate::mobile_browser::browser_download,
             crate::mobile_browser::browser_haptic,
+            crate::phone_shell::phone_haptic,
+            crate::phone_shell::phone_theme,
             // ---- feature commands ----
             // Shell feature blocks (docs/shell-features.md): each mobile or
             // all-platform feature appends its commands here, one per line, as

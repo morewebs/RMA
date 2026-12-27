@@ -2,8 +2,8 @@
    content. Keep each editor's own scrolling body and action placement. */
 html :is(.dv-modal-backdrop, .si-backdrop, .kb-backdrop):has(> [data-phone-screen]),
 .ab-screen[role='region'] {
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    max(env(safe-area-inset-bottom), var(--vv-keyboard-offset, 0px)) env(safe-area-inset-left);
+  padding: var(--safe-top) var(--safe-right)
+    max(var(--safe-bottom), var(--keyboard-height, 0px)) var(--safe-left);
   background: var(--bg-app);
   animation: none;
 }

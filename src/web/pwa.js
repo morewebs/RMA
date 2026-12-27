@@ -282,7 +282,7 @@ export function computeKeyboardOffset(visualViewport, innerHeight, minThresholdP
 
 /**
  * Tracks `window.visualViewport` resize/scroll events and maintains
- * `--vv-keyboard-offset` on `document.documentElement` so the mobile composer
+ * `--keyboard-height` on `document.documentElement` so the mobile composer
  * stays pinned above iOS and Android soft keyboards without shifting desktop
  * layouts. Returns a cleanup function.
  */
@@ -297,9 +297,9 @@ export function installVisualViewportKeyboardPin(
 
   const vv = win?.visualViewport
   if (!vv || typeof vv.addEventListener !== 'function') {
-    rootStyle.setProperty('--vv-keyboard-offset', '0px')
+    rootStyle.setProperty('--keyboard-height', '0px')
     return () => {
-      rootStyle.setProperty('--vv-keyboard-offset', '0px')
+      rootStyle.setProperty('--keyboard-height', '0px')
     }
   }
 
@@ -308,7 +308,7 @@ export function installVisualViewportKeyboardPin(
     const px = computeKeyboardOffset(vv, win.innerHeight)
     const next = `${px}px`
     if (next !== lastApplied) {
-      rootStyle.setProperty('--vv-keyboard-offset', next)
+      rootStyle.setProperty('--keyboard-height', next)
       lastApplied = next
     }
   }
@@ -326,6 +326,6 @@ export function installVisualViewportKeyboardPin(
     if (typeof win.removeEventListener === 'function') {
       win.removeEventListener('orientationchange', sync)
     }
-    rootStyle.setProperty('--vv-keyboard-offset', '0px')
+    rootStyle.setProperty('--keyboard-height', '0px')
   }
 }

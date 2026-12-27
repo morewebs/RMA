@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { DotsThree, PuzzlePiece } from '@phosphor-icons/react'
 import BotsBadge from './BotsBadge.jsx'
+import { usePhoneLayout } from './phone-layout.js'
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
 import { TOOL_ICONS } from './sidebar-tool-icons.js'
@@ -12,6 +13,9 @@ const ICONS = {
   ...FEATURE_ICONS,
 }
 
+// Three tools share a row on a phone, each with its name on one line.
+const PHONE_NAMES = { issues: 'Issues', skills: 'Plugins' }
+
 /** A destination's icon, for the menu behind More. */
 export function ToolIcon({ id }) {
   const Icon = ICONS[id] ?? PuzzlePiece
@@ -22,6 +26,7 @@ export default function SidebarTools({
   active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, web = false, children,
   label = 'Workspace tools', more = [], moreOpen = false, onMore = null,
 }) {
+  const phone = usePhoneLayout()
   if (paired) return children
   const current = active === 'plugins' ? 'skills' : active
   const browser = isMobile ? 'browser' : 'browser pane'
@@ -37,12 +42,13 @@ export default function SidebarTools({
         const selected = toggle ? browserOpen : current === id
         return (
           <button key={id} type="button" className={`side-tile sb-tool-tile${selected ? ' on' : ''}`}
+            aria-label={phone && PHONE_NAMES[id] ? SHORTCUTS[id] : undefined}
             aria-current={!toggle && selected ? 'page' : undefined}
             aria-pressed={toggle ? !!browserOpen : undefined}
             title={toggle ? `${browserOpen ? 'Close' : 'Open'} ${browser}` : undefined}
             onClick={toggle ? onBrowser : () => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
-            {SHORTCUTS[id]}
+            {(phone && PHONE_NAMES[id]) || SHORTCUTS[id]}
             {id === 'skills' && <UpdateBadge />}
             {id === 'bots' && <BotsBadge />}
           </button>

@@ -103,7 +103,7 @@
   width: 100%;
   height: 100%;
   max-height: none;
-  padding: 0 max(var(--space-4), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--space-4), env(safe-area-inset-left));
+  padding: 0 max(var(--space-4), var(--safe-right)) var(--safe-bottom) max(var(--space-4), var(--safe-left));
   border: 0;
   border-radius: 0;
   background: var(--bg-app);
@@ -113,7 +113,7 @@
 }
 .usage-panel[data-fullscreen] header {
   justify-content: start;
-  padding-top: calc(6px + env(safe-area-inset-top));
+  padding-top: calc(6px + var(--safe-top));
   background: var(--bg-app);
   font-size: 16px;
 }

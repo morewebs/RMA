@@ -1498,7 +1498,7 @@ export default function ArtifactPanel({
     return (
       <div className="bs-page-view">
         <div className="bs-page bs-page--wide">
-          <header className="bs-page-head">
+          <header className="bs-page-head" data-page-head="">
             <div>
               <h1>Artifacts</h1>
               <p className="bs-muted">

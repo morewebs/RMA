@@ -35,6 +35,8 @@
     "allow-browser-desktop-site",
     "allow-browser-share-sheet",
     "allow-browser-download",
-    "allow-browser-haptic"
+    "allow-browser-haptic",
+    "allow-phone-haptic",
+    "allow-phone-theme"
   ]
 }

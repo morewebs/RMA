@@ -313,6 +313,9 @@ try {
   const visible = (selector) =>
     `Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`
   const wait = (expression, label = expression) => until(() => evalPage(expression), label)
+  // A window or a phone page has stopped moving, so it can be measured.
+  const settled = (selector) => wait(`document.getAnimations().every((a) =>
+    a.playState === 'finished' || !a.effect?.target?.contains(document.querySelector(${JSON.stringify(selector)})))`, `${selector} at rest`)
   let nav = 0
   const navigate = async (path, hash = '', extra = '') => {
     const search = `?fixture=${++nav}${extra}`
@@ -580,10 +583,10 @@ try {
     })
     try {
       await navigate('/web.html', '#fixture-pane-crash')
-      await wait(`${visible('.web-titlebar')} && ${visible('main .vb')}`)
+      await wait(`${visible('.ph')} && ${visible('main .vb')}`)
       assert.equal(await evalPage("document.querySelector('main .vb-detail-msg')?.textContent"), 'Error: Fixture pane render failed')
       assert.equal(await evalPage(recovery), false)
-      await evalPage('void document.querySelector(\'.web-tb-toggle[aria-label="Expand the sidebar"]\').click()')
+      await evalPage('void document.querySelector(\'[aria-label="Open the sidebar"]\').click()')
       await wait(visible('.sidebar'))
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
@@ -792,8 +795,8 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     try {
       await navigate('/web.html', '#fixture-pane-crash')
-      await wait(visible('.web-tb-toggle'))
-      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.ph-menu'))
+      await evalPage("document.querySelector('.ph-menu').click()")
       await wait(visible('.sb-search-launch'))
       await evalPage("document.querySelector('.sb-search-launch').click()")
       try {
@@ -806,6 +809,7 @@ try {
         })`)
         throw new Error(`${error.message} (${JSON.stringify(state)})`)
       }
+      await settled('.kb-palette')
       assert.equal(await evalPage(`(() => {
         const rect = document.querySelector('.kb-palette').getBoundingClientRect()
         return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0
@@ -829,7 +833,7 @@ try {
         })`)
         throw new Error(`${error.message} (${JSON.stringify(state)})`)
       }
-      assert.equal(await evalPage("Boolean(document.querySelector('.drawer-open, .kb-palette'))"), false)
+      await wait("!document.querySelector('.app-frame[data-drawer], .kb-palette')", 'search and the drawer closed')
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
     }
@@ -837,20 +841,20 @@ try {
   await check('web drawer switch opens Teams and Cloud leaves it, with nothing below it moving', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     const segment = (label) => `[...document.querySelectorAll('.mode-switch button')].find(b => b.textContent.trim() === '${label}')`
-    const newChatTop = "[...document.querySelectorAll('.sb-actions .side-tile')].find(b => b.textContent.includes('New chat')).getBoundingClientRect().top"
+    const toolsTop = "document.querySelector('.sidebar .sb-tool-tile').getBoundingClientRect().top"
     try {
       await navigate('/web.html', '#fixture-pane-crash')
-      await wait(visible('.web-tb-toggle'))
-      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.ph-menu'))
+      await evalPage("document.querySelector('.ph-menu').click()")
       await wait(visible('.mode-switch'))
       assert.deepEqual(await evalPage("[...document.querySelectorAll('.mode-switch button')].map(b => b.textContent.trim())"), ['Cloud', 'Teams'])
       assert.equal(await evalPage("Boolean(document.querySelector('.sb-foot [aria-label=\"Teams\"]'))"), false)
-      const before = await evalPage(newChatTop)
+      const before = await evalPage(toolsTop)
       await evalPage(`${segment('Teams')}.click()`)
       await wait(visible('.teams-panel'), 'the Teams page')
-      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await evalPage("document.querySelector('.ph-menu').click()")
       await wait(`${segment('Teams')}?.getAttribute('aria-pressed') === 'true'`, 'Teams chosen in the switch')
-      assert.equal(await evalPage(newChatTop), before)
+      assert.equal(await evalPage(toolsTop), before)
       await evalPage(`${segment('Cloud')}.click()`)
       await wait("!document.querySelector('.teams-panel')", 'the Teams page closed')
     } finally {
@@ -863,8 +867,8 @@ try {
     const setting = label => `[...${nav}.querySelectorAll('button')].find(button => button.querySelector('strong')?.textContent === '${label}')`
     try {
       await navigate('/web.html', '#fixture-settings')
-      await wait(visible('.web-tb-toggle'))
-      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.ph-menu'))
+      await evalPage("document.querySelector('.ph-menu').click()")
       await wait(visible('.sb-foot [aria-label="Settings"]'))
       await evalPage(`document.querySelector('.sb-foot [aria-label="Settings"]').click()`)
       await wait(visible('.wst nav'))
@@ -932,7 +936,8 @@ try {
         await resize(width, height)
         await open()
         await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent === 'Checking limits…'")
-        await sleep(250) // Let the opening transition finish before measuring the layout.
+        // Let the opening transition finish before measuring the layout.
+        await settled(windowSelector)
         const frame = await bounds(windowSelector)
         const appTitle = await bounds(heading)
         const detailsAnchor = await bounds(disclosure)
@@ -977,6 +982,7 @@ try {
       await wait(visible('.dv-apps[data-phone-screen] .dv-apps-app-picker'))
       await wait(visible('.dv-apps-usage .usage-bar'))
       assert.equal(await evalPage(visible('.dv-apps-nav')), false)
+      await settled('.dv-apps')
       const phone = await bounds('.dv-apps')
       assert.equal(phone.width, 390)
       assert.equal(phone.height, 720)
@@ -1409,7 +1415,7 @@ try {
       await wait(visible('.kb-empty'))
       assert.equal(await evalPage("Boolean(document.querySelector('.kb-item.cursor'))"), false)
       await evalPage("history.back(); void 0")
-      await wait("!document.querySelector('.kb-palette') && document.querySelector('.app-frame').classList.contains('drawer-open')")
+      await wait("!document.querySelector('.kb-palette') && document.querySelector('.app-frame').dataset.drawer === 'open'")
       // The shortcut also has to seed a fresh composer, not just a mounted one.
       await evalPage("void document.querySelector('[data-chat-row=desktop]').click()")
       await wait(visible('[aria-label="Open the sidebar"]'))

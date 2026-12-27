@@ -61,6 +61,9 @@ const COMMANDS: &[&str] = &[
     "browser_download",
     // A small tap the hand feels (a tab swipe, a bookmark kept).
     "browser_haptic",
+    // The phone layout's: haptics, and the system bars' theme.
+    "phone_haptic",
+    "phone_theme",
     "update_check",
     "update_install",
     "update_open_page",

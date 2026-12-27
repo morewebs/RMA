@@ -16,6 +16,8 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { openSurface } from './surface-motion.js'
 import { useEscLayer } from './esc-layer.js'
 import { usePhoneLayout } from './phone-layout.js'
+import { attachPage } from './phone/page.js'
+import { attachSheet } from './phone/sheet.js'
 
 // Editors, browsers and other destinations use the whole phone. Transient
 // confirmations, menus and rename sheets keep their own presentation.
@@ -130,6 +132,8 @@ export function inertOthers(panel, doc = document) {
       // app, never the window: minimize, maximize and close stay live even
       // while a modal is up.
       if (sibling.matches?.('.titlebar')) continue
+      // The dim page around a phone sheet is how a finger closes it.
+      if (sibling === panel.previousElementSibling && sibling.matches?.('.phs-scrim')) continue
       sibling.setAttribute('inert', '')
       touched.push(sibling)
     }
@@ -148,6 +152,8 @@ export function inertOthers(panel, doc = document) {
  */
 export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
   const phone = usePhoneLayout()
+  const latestClose = useRef(onClose)
+  latestClose.current = onClose
   useEscLayer(open && esc, onClose)
 
   // Read the opener while this renders, not from the effect below. By the
@@ -173,8 +179,15 @@ export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
     const panel = panelRef.current
     if (phone && panel?.matches(PHONE_SCREENS)) {
       panel.setAttribute('data-phone-screen', '')
-      return () => panel.removeAttribute('data-phone-screen')
+      // Its backdrop is the page: that is what fills the screen.
+      const page = attachPage(panel.closest('.dv-modal-backdrop, .si-backdrop, .kb-backdrop') ?? panel, () => latestClose.current())
+      return () => {
+        page.detach()
+        panel.removeAttribute('data-phone-screen')
+      }
     }
+    // Every other dialog on a phone is the one sheet.
+    if (phone && panel?.matches('.dv-modal')) return attachSheet(panel, () => latestClose.current()).detach
     const entrance = openSurface(panel, opener.current?.node)
     return () => entrance?.cancel()
   }, [open, panelRef, phone])

@@ -194,14 +194,12 @@ test("a double click on a chat row's name opens the rename dialog, on the deskto
   )
 })
 
-test('the phone sheet escapes the drawer transform and follows the visible keyboard area', () => {
+test('the phone sheet escapes the drawer transform and rides above the keyboard', () => {
   const modal = source('RenameChatModal.jsx')
   assert.match(modal, /isMobile \? createPortal\(dialog, document\.body\) : dialog/)
-  assert.match(modal, /visualViewport/)
   assert.match(modal, /enterKeyHint="done"/)
-  const css = source('rename-chat.css')
-  assert.match(css, /height: var\(--rn-viewport-height, 100dvh\)/)
-  assert.match(css, /overflow-wrap: anywhere/)
+  assert.match(source('phone/sheet.css'), /inset: auto 0 var\(--keyboard-height, 0px\)/)
+  assert.match(source('rename-chat.css'), /overflow-wrap: anywhere/)
 })
 
 test('phone chat actions are visible without hover and have a touch target', () => {

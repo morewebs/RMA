@@ -38,7 +38,7 @@ test('under a finger a list becomes a page, with a way back and the name it had'
   assert.equal(firstChoice(page), 1, 'the keys start past the way back')
   assert.deepEqual(page, [{ label: 'Back', hint: 'Sort chats by', back: true, keepOpen: true, onSelect: noop }, child])
   const source = readFileSync(new URL('./ContextMenu.jsx', import.meta.url), 'utf8')
-  assert.match(source, /isMobile \|\| pressedByTouch\(\) \|\| window\.innerWidth < NARROW/)
+  assert.match(source, /phone \|\| pressedByTouch\(\) \|\| window\.innerWidth < NARROW/)
   assert.match(source, /if \(page != null\) back\(\)\s*else onClose\(\)/, 'Esc goes back before it closes')
 })
 

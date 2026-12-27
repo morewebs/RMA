@@ -63,6 +63,11 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            // A debug build has a key of its own, so it installs beside the
+            // released app instead of being refused in its place.
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["appLabel"] = "RMA Dev"
+            manifestPlaceholders["activityLabel"] = "RMA Dev"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false

@@ -10,6 +10,7 @@ import { useConsole } from './state/console.jsx'
 import { usePrivacyMode } from './privacy.js'
 import { isPhone, kindLabel, platformLabel, selfLabel } from './cloud.js'
 import { list as asList, text } from './shape.js'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import './devices.css'
 import './machines.css'
 import { errorCopy } from './error-copy.js'
@@ -116,7 +117,8 @@ export default function MachinesView({ openDevice = null, web = false, embedded 
   return (
     <div className="machines">
       <div className="machines-content">
-        <header className="machines-head">
+        {!embedded && <PhoneAction icon={Plus} label="Add a machine" aria-haspopup="dialog" onClick={() => setAdding(true)} />}
+        <header className="machines-head" data-page-head={embedded ? undefined : ''}>
           <div>
             {embedded ? <h2>Linked devices</h2> : <h1>Machines</h1>}
             <p>A machine runs chats for your other devices in Cloud.</p>

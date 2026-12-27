@@ -1,0 +1,282 @@
+/* The phone's shell: the drawer, the page over it and the one header.
+   Positions during a move are set by src/phone/mover.js; this sheet only says
+   how things rest. Phone styles take insets from --safe-* (base.css), which
+   the native shell fills in, and never from env(). */
+
+.app-frame.is-mobile {
+  --mobile-drawer-width: min(320px, 84vw);
+  --ph-bar: 52px;
+  --ph-height: calc(var(--safe-top) + var(--ph-bar));
+  display: block;
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow: clip;
+  background: var(--bg-side);
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .app-frame.is-mobile { --ph-bar: 48px; }
+}
+
+.app-frame.is-mobile > .app-sheet {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow: clip;
+  background: var(--bg-app);
+}
+
+/* Vertical scroll stays native. A sideways drag is the drawer's, so the
+   browser must not take it over halfway. */
+.app-frame.is-mobile :is(.app-sheet, .sidebar),
+.app-frame.is-mobile :is(.app-sheet, .sidebar) * {
+  touch-action: pan-y;
+}
+
+/* What scrolls sideways itself keeps both directions. */
+.app-frame.is-mobile :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]),
+.app-frame.is-mobile :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]) * {
+  touch-action: pan-x pan-y;
+}
+
+.app-frame.is-mobile[data-drawer] > .app-sheet {
+  border-radius: 28px;
+  box-shadow: -12px 0 32px rgb(0 0 0 / 28%);
+}
+
+/* The sidebar waits under the page. Shut, it is out of the tap and focus
+   paths; at rest open it stands above the page's layer, because Android can
+   answer a tap with the layer that has just left that spot. */
+.app-frame.is-mobile > .sidebar,
+.app-frame.is-mobile > .sidebar.collapsed,
+.app-frame.is-mobile > .sidebar.collapsed:has(.search:focus-within),
+.app-frame.is-mobile > .sidebar:has(.search:focus-within) {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: var(--mobile-drawer-width);
+  margin: 0;
+  padding-top: var(--safe-top);
+  padding-left: var(--safe-left);
+  padding-bottom: var(--safe-bottom);
+  border-right: 0;
+  box-shadow: none;
+  animation: none;
+  transition: none;
+  visibility: hidden;
+}
+
+.app-frame.is-mobile[data-drawer] > .sidebar { visibility: visible; }
+.app-frame.is-mobile[data-drawer='open'] > .sidebar { z-index: 3; }
+
+.app-frame.is-mobile > .app-sheet > .sb-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  padding: 0;
+  border: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app-frame.is-mobile[data-drawer] > .app-sheet > .sb-backdrop { pointer-events: auto; }
+
+/* ---- the header ---- */
+
+.ph {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ph-height);
+  padding: var(--safe-top) max(10px, var(--safe-right)) 0 max(10px, var(--safe-left));
+  pointer-events: none;
+}
+
+/* The page fades out under the header instead of meeting an edge. */
+.ph::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -24px;
+  z-index: -1;
+  background: linear-gradient(to bottom, var(--bg-app) calc(100% - 40px), rgb(from var(--bg-app) r g b / 0));
+}
+
+.ph > * { pointer-events: auto; }
+
+.ph-btn,
+.ph .ph-own .ch-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-1);
+  transition: scale 90ms ease-out, background-color 90ms ease-out;
+}
+
+.ph-btn:active,
+.ph .ph-own .ch-action:active { scale: .94; background: var(--surface-pressed); }
+
+.ph :is(.ph-btn, .ch-action):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.ph-round,
+.ph-actions:has(button) {
+  background: var(--surface-field);
+}
+
+.ph-menu-glyph path { stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+
+.ph-title {
+  flex: 1;
+  min-width: 0;
+  padding-left: 2px;
+}
+
+.ph-name {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-1);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ph-own:empty { display: none; }
+.ph-title > .ph-own:not(:empty) + .ph-name { display: none; }
+
+.ph-actions,
+.ph-actions > .ph-own {
+  display: flex;
+  align-items: center;
+}
+
+.ph-actions {
+  flex: none;
+  border-radius: 22px;
+}
+
+/* A chat's name and, under it, where it runs. The whole block opens its menu. */
+.ph-chat { position: relative; min-width: 0; }
+
+.ph-chat-name {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  color: var(--text-1);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+  letter-spacing: -.01em;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ph-chat-name::after { content: ''; position: absolute; inset: -4px 0; }
+.ph-chat-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* How full the chat is. The number takes colour only when room runs out. */
+.ph-context { --ring: var(--text-2); display: flex; flex: none; align-items: center; gap: 4px; }
+.ph-context[data-level='high'] { --ring: var(--attention); }
+.ph-context[data-level='full'] { --ring: var(--red); }
+.ph-context .nc-ring { width: 13px; height: 13px; }
+.ph-context .nc-ring-count { color: var(--text-2); font-size: 13px; }
+.ph-context[data-level] .nc-ring-count { color: var(--ring); }
+
+.ph-chat .ch-meta { gap: 8px; font-size: 13px; line-height: 17px; overflow: hidden; }
+.ph-chat .ch-meta-item svg { display: none; }
+.ph-chat .ch-meta { flex: 0 1 auto; width: auto; min-width: 0; }
+.ph-chat .ch-meta .ch-meta-item.ch-meta-item { max-width: none; }
+.ph-chat .ch-meta-app { flex: 0 1 auto; }
+.ph-chat .ch-meta .ch-meta-item.ch-meta-folder { flex: none; max-width: 45%; }
+.ph-chat .ch-meta:not(:empty) + .ph-context::before { content: '\00b7'; margin-right: 4px; color: var(--text-3); }
+.ph-chat .ch-meta-item + .ch-meta-item::before { content: '\00b7'; }
+.ph-chat .ch-rule { z-index: 1; }
+
+/* The header names the page, so a page's own heading would say it twice. */
+.is-mobile > .app-sheet:has(> .ph) [data-page-head] { display: none; }
+.is-mobile .bd-head:not(:has(.bd-sync-label:not(:empty))) { display: none; }
+
+/* Every page starts at the same height under it. */
+.is-mobile > .app-sheet:has(> .ph) :is(.am-workspace, .bd-workspace, .op-wrap, .machines-content, .teams-content, .bs-page, .skills-plugins-head) { padding-top: 8px; }
+
+.ph-btn:disabled { color: var(--text-3); }
+
+/* ---- the page under the header ---- */
+
+.app-frame.is-mobile > .app-sheet > .app-body {
+  padding-top: var(--ph-height);
+}
+
+.app-frame.is-mobile > .app-sheet:not(:has(> .ph)) { --ph-height: 0px; }
+
+.app-frame.is-mobile .main {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  padding-bottom: max(var(--safe-bottom), var(--keyboard-height, 0px));
+}
+
+/* New chat and the way in keep the room for the bars and the keyboard inside
+   themselves, so what travels with the keyboard is not cut off at its edge. */
+.app-frame.is-mobile .main:has(:is(.newchat, .cloudmode)) { padding-bottom: 0; }
+.is-mobile :is(.newchat, .cloudmode) { --under: max(var(--safe-bottom), var(--keyboard-height, 0px)); padding-bottom: var(--under); }
+.is-mobile .nc-welcome { bottom: calc(var(--nc-rest) + var(--under)); overflow: visible; }
+
+/* A conversation runs behind the header and the message box. */
+.app-frame.is-mobile > .app-sheet:has(> .ph) > .app-body:has(.workspace-pane-view > .chatview) { padding-top: 0; }
+.app-frame.is-mobile .main:has(.workspace-pane-view > .chatview) { padding-bottom: 0; }
+
+.is-mobile .chatview { --over-top: var(--ph-height); }
+.is-mobile .chatview .cv-main { position: relative; }
+
+.is-mobile .chatview > :not(.cv-body):first-child,
+.is-mobile .chatview .cv-main > :first-child:not(:empty, .cv-scroll) { margin-top: var(--over-top); }
+.is-mobile .chatview > :not(.cv-body) ~ .cv-body { --over-top: 0px; }
+
+.is-mobile .chatview .cv-scroll { overscroll-behavior: contain; scrollbar-width: none; scrollbar-gutter: auto; }
+.is-mobile .chatview .cv-scroll::-webkit-scrollbar { display: none; }
+
+.is-mobile .chatview .cv-thread {
+  padding-top: calc(var(--over-top) + 20px);
+  padding-bottom: calc(var(--composer-height, 140px) + 20px);
+}
+
+.is-mobile .chatview .cv-main > :first-child:not(:empty, .cv-scroll) ~ .cv-scroll > .cv-thread { padding-top: 20px; }
+
+.is-mobile .chatview .cv-composer {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 5;
+  padding-bottom: calc(max(var(--safe-bottom), var(--keyboard-height, 0px)) + 8px);
+  pointer-events: none;
+}
+
+.is-mobile .chatview .cv-composer > * { pointer-events: auto; }
+
+.is-mobile .chatview .cv-composer::before {
+  content: '';
+  position: absolute;
+  inset: -20px 0 0;
+  z-index: -1;
+  background: linear-gradient(to top, var(--bg-app) calc(100% - 44px), rgb(from var(--bg-app) r g b / 0));
+}
