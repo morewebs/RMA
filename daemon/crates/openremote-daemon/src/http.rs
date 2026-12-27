@@ -4125,11 +4125,11 @@ async fn patch_session_bot(
         Ok(s) => s,
         Err(err) => return supervisor_error(err),
     };
-    let migrated_routine_ids = match app
-        .bots
-        .routines
-        .migrate_session_routines(&session_id.to_string(), &new_bot_id)
-    {
+    let migrated_routine_ids = match app.bots.routines.migrate_session_routines(
+        &session_id.to_string(),
+        previous_bot_id.as_deref(),
+        &new_bot_id,
+    ) {
         Ok(ids) => ids,
         Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     };
@@ -6777,6 +6777,22 @@ mod bot_parity_http_tests {
                 true,
             )
             .unwrap();
+        // Another bot's routine that names this chat.
+        let foreign_rt = app
+            .bots
+            .routines
+            .create_routine(
+                "bot-c",
+                "local",
+                "Foreign routine",
+                "Check prices",
+                "0 11 * * *",
+                "UTC",
+                Some(idle_sid.to_string()),
+                None,
+                true,
+            )
+            .unwrap();
         let goal = app
             .bots
             .routines
@@ -6814,6 +6830,8 @@ mod bot_parity_http_tests {
 
         // Verify unbound routine & goal stayed on bot-a!
         let all_routines = app.bots.routines.list_routines().unwrap();
+        let foreign = all_routines.iter().find(|r| r.id == foreign_rt.id);
+        assert_eq!(foreign.unwrap().bot_id, "bot-c");
         assert_eq!(
             all_routines
                 .iter()

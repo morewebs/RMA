@@ -1922,17 +1922,22 @@ impl RoutinesStore {
     }
 
     /// Migrates chat-bound Routines when a 1:1 conversation moves to another Bot,
-    /// leaving Proactive Checks and Goals on the original Bot.
+    /// leaving Proactive Checks and Goals on the original Bot. Only the
+    /// previous Bot's own: another Bot's Routine that names this chat stays
+    /// with the Bot it was made for.
     pub fn migrate_session_routines(
         &self,
         session_id: &str,
+        previous_bot_id: Option<&str>,
         new_bot_id: &str,
     ) -> Result<Vec<String>, RoutineError> {
         let _guard = self.lock();
         let mut state = self.load()?;
         let mut migrated = Vec::new();
         for r in &mut state.routines {
-            if r.target_session_id.as_deref() == Some(session_id) {
+            if r.target_session_id.as_deref() == Some(session_id)
+                && Some(r.bot_id.as_str()) == previous_bot_id
+            {
                 r.bot_id = new_bot_id.to_string();
                 migrated.push(r.id.clone());
             }
