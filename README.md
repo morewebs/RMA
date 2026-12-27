@@ -120,7 +120,6 @@ When a worker needs permission, it asks you, not the lead. The request shows up 
 | **Chats in Local mode**<br><sub>default, no account</sub> | Their history stays on this computer. |
 | **Synced chats in Cloud mode**<br><sub>free moreweb sign-in</sub> | Between your own devices, end-to-end encrypted (Noise: X25519, ChaChaPoly). |
 | **The moreweb relay** | Forwards ciphertext and stores no chats. Like any relay, it sees connection metadata. |
-| **Push notifications** | No plaintext prompt or code. |
 
 Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (265 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
 
