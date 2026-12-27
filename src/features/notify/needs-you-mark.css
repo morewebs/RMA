@@ -35,11 +35,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A phone's bar: a full target. */
+/* A phone's bar: a full target, and the room goes to the chat's name. */
 .ph .ny-mark {
+  justify-content: center;
+  min-width: 44px;
   height: 44px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
+  border-radius: 22px;
+  font-size: 15px;
 }
+
+.ph .ny-mark-words { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .ny-mark {

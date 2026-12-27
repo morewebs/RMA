@@ -2,13 +2,17 @@
 // draws the rows useComposerMenus.jsx holds, and reports what was pressed.
 
 import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowUUpLeft, At, Copy, Export, Gauge, Lightning, NotePencil, Paperclip, Robot, ShieldCheck,
 } from '@phosphor-icons/react'
 import { EffortTrack } from './EffortPicker.jsx'
+import { useDialog } from './dialog-focus.js'
 import { effortLabel } from './effort-picker.js'
+import { usePhoneSheet } from './phone/sheet.js'
 import { roomAbove } from './room-above.js'
 import { boldRange } from './slash-menu.js'
+import { useBack } from './use-back.js'
 import './effort-panel.css'
 import './slash-menu.css'
 
@@ -90,6 +94,55 @@ export default function SlashMenu({ id, rows, active, query, onPick, onPoint, on
         </Fragment>
       ))}
     </div>
+  )
+}
+
+/// The same rows as a phone's sheet, for the / button. Nothing is written in
+/// the message until a command is picked.
+export function SlashSheet({ rows, onPick, onEffort, onClose }) {
+  const ref = useRef(null)
+  useBack(true, onClose)
+  usePhoneSheet(ref, onClose, true)
+  useDialog(ref, onClose)
+  return createPortal((
+    <div className="sm-sheet" ref={ref} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1}>
+      {rows.map((row, index) => row.note ? <p key={row.key} className="sm-note">{row.detail}</p> : (
+        <Fragment key={row.key}>
+          {row.group !== rows[index - 1]?.group && <div className="sm-group" role="presentation">{row.group}</div>}
+          <SheetRow row={row} onPick={() => onPick(row)} onEffort={(tier) => onEffort(row, tier)} />
+        </Fragment>
+      ))}
+    </div>
+  ), document.body)
+}
+
+function SheetRow({ row, onPick, onEffort }) {
+  const Icon = ICONS[row.id]
+  const command = row.kind === 'command'
+  const state = command ? null : rowState(row)
+  const words = <>
+    {Icon && <Icon className="sm-icon" size={22} aria-hidden="true" />}
+    <span className="sm-words">
+      <span>{row.label}{command && row.hint && !row.disabled && <span className="sm-also"> {row.hint}</span>}</span>
+      {command && <span className="sm-detail">{row.disabled ? row.why : row.detail}</span>}
+    </span>
+    {row.origin && <span className="sm-origin">{row.origin}</span>}
+    {state && row.kind !== 'switch' && <span className="sm-state">{state}</span>}
+    {row.kind === 'switch' && <span className="sm-switch" data-on={row.on || undefined} aria-hidden="true" />}
+  </>
+  if (row.kind === 'slider') {
+    return (
+      <div className="sm-sheet-effort">
+        <div className="sm-sheet-row">{words}</div>
+        <EffortTrack quiet tiers={row.tiers} value={row.value} onEffort={onEffort} />
+      </div>
+    )
+  }
+  return (
+    <button type="button" className="sm-sheet-row" disabled={row.disabled} onClick={onPick}
+      role={row.kind === 'switch' ? 'switch' : undefined} aria-checked={row.kind === 'switch' ? Boolean(row.on) : undefined}>
+      {words}
+    </button>
   )
 }
 

@@ -113,6 +113,53 @@
   color: var(--text-primary);
 }
 
+/* A phone's cards come in under the header, where they cover neither the
+   question being asked nor the message box. A tap anywhere opens the chat. */
+.tst-stack.is-phone {
+  inset: calc(var(--safe-top) + 56px) 12px auto;
+  width: auto;
+}
+
+/* The two newest. Older ones are counted in the header. */
+.tst-stack.is-phone > .tst-slot:nth-last-child(n + 3) { display: none; }
+
+.is-phone .tst-clip { overflow: visible; }
+
+.is-phone .tst-card {
+  position: relative;
+  align-items: center;
+  margin: 0 0 var(--space-2);
+  padding: 8px 4px 8px 16px;
+  border-radius: 20px;
+  box-shadow: var(--menu-shadow);
+  touch-action: none;
+}
+
+.is-phone .tst-title { font-size: 15px; line-height: 20px; -webkit-line-clamp: 1; }
+.is-phone .tst-from { display: none; }
+.is-phone .tst-body { font-size: 13px; line-height: 18px; -webkit-line-clamp: 2; }
+.is-phone .tst-action { min-height: 40px; border-radius: 20px; font-size: 14px; }
+.is-phone .tst-actions:has(> [data-opens]:only-child) { margin: 0; }
+
+.is-phone .tst-action[data-opens] {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  font-size: 0;
+}
+
+.is-phone .tst-action[data-opens]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+}
+
+.is-phone .tst-action[data-opens]:focus-visible { outline: none; }
+.is-phone .tst-action[data-opens]:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.is-phone :is(.tst-close, .tst-action:not([data-opens])) { z-index: 1; }
+.is-phone .tst-close { width: 44px; height: 44px; border-radius: 22px; background: none; }
+
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .tst-slot {
     transition:
@@ -125,9 +172,13 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .is-phone .tst-card { --tst-from: translateY(-24px); }
+}
+
 @keyframes tst-arrive {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: var(--tst-from, translateY(6px));
   }
 }

@@ -1,10 +1,12 @@
 // The cards in the corner of a console window. It draws the queue in
 // toasts.js over the page, so a card arriving moves nothing underneath.
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { X } from '@phosphor-icons/react'
 import { canOpenChat, openChat } from './features/notify/notify.js'
 import { t } from './i18n/index.js'
+import { usePhoneLayout } from './phone-layout.js'
+import { createDrag } from './phone/drag.js'
 import { toastPlace } from './toast-place.js'
 import { toastStore } from './toasts.js'
 import './toasts.css'
@@ -47,11 +49,36 @@ function usePlace(stack, shown) {
   }, [stack, shown])
 }
 
-function Card({ toast }) {
+// A card on a phone follows a finger up and is gone when it is let go there.
+function useFlick(phone, id) {
+  return useMemo(() => {
+    if (!phone) return null
+    let card = null
+    let at = 0
+    const drag = createDrag({
+      axis: 'y',
+      may: (event) => { card = event.currentTarget; return true },
+      start: (dy) => dy < 0,
+      move(dy) {
+        at = Math.min(0, dy)
+        card.style.transform = `translateY(${at}px)`
+      },
+      end({ velocity, cancelled }) {
+        if (!cancelled && (at < -28 || velocity < -0.3)) return toastStore.dismiss(id)
+        card.style.transform = ''
+      },
+    })
+    const { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture } = drag
+    return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture }
+  }, [phone, id])
+}
+
+function Card({ toast, phone }) {
   const dismiss = () => {
     toastStore.release('focus')
     toastStore.dismiss(toast.id)
   }
+  const flick = useFlick(phone, toast.id)
   const Body = toast.render
   const act = (run) => () => {
     dismiss()
@@ -60,7 +87,7 @@ function Card({ toast }) {
   return (
     <div className={toast.leaving ? 'tst-slot is-leaving' : 'tst-slot'} inert={toast.leaving}>
       <div className="tst-clip">
-        <div className="tst-card" data-tone={toast.tone ?? undefined}>
+        <div className="tst-card" data-tone={toast.tone ?? undefined} {...flick}>
           {Body ? <Body toast={toast} dismiss={dismiss} /> : (
             <>
               <div className="tst-text">
@@ -70,7 +97,7 @@ function Card({ toast }) {
                 {(toast.actions || (toast.chatId && canOpenChat())) && (
                   <span className="tst-actions">
                     {toast.chatId && canOpenChat() && (
-                      <button type="button" className="tst-action" onClick={act(() => openChat(toast.chatId))}>{t('Open chat')}</button>
+                      <button type="button" className="tst-action" data-opens="" onClick={act(() => openChat(toast.chatId))}>{t('Open chat')}</button>
                     )}
                     {toast.actions?.map((action) => (
                       <button type="button" className="tst-action" key={action.label} onClick={act(action.run)}>{action.label}</button>
@@ -92,7 +119,8 @@ function Card({ toast }) {
 export default function Toasts() {
   const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.read, toastStore.read)
   const stack = useRef(null)
-  usePlace(stack, toasts.length > 0)
+  const phone = usePhoneLayout()
+  usePlace(stack, toasts.length > 0 && !phone)
 
   useEffect(() => {
     const read = () => (document.hidden ? toastStore.hold('hidden') : toastStore.release('hidden'))
@@ -104,7 +132,7 @@ export default function Toasts() {
   // Always in the document, so a screen reader hears what is added to it.
   return (
     <div
-      className="tst-stack"
+      className={phone ? 'tst-stack is-phone' : 'tst-stack'}
       ref={stack}
       role="status"
       aria-live="polite"
@@ -113,7 +141,7 @@ export default function Toasts() {
       onFocus={() => toastStore.hold('focus')}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) toastStore.release('focus') }}
     >
-      {toasts.map((toast) => <Card key={toast.id} toast={toast} />)}
+      {toasts.map((toast) => <Card key={toast.id} toast={toast} phone={phone} />)}
     </div>
   )
 }

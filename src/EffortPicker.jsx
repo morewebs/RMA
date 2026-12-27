@@ -5,6 +5,7 @@ import { fitTriggerPicker } from './picker-anchor.js'
 import { menuEdge } from './surface-motion.js'
 import { effortChoice, effortPanelLabel, nextEffortIndex } from './effort-picker.js'
 import { usePhoneLayout } from './phone-layout.js'
+import { usePhoneSheet } from './phone/sheet.js'
 import { useBack } from './use-back.js'
 import './effort-panel.css'
 
@@ -174,7 +175,8 @@ export function EffortSlider({
   const showClose = useRef(onClose)
   showClose.current = onClose
   useBack(true, () => showClose.current?.())
-  useEffortAnchor(panelRef, button)
+  useEffortAnchor(panelRef, phone ? null : button)
+  usePhoneSheet(panelRef, onClose, phone, leaving)
 
   useEffect(() => {
     rangeRef.current?.focus({ preventScroll: true })
@@ -188,6 +190,8 @@ export function EffortSlider({
       button?.focus?.({ preventScroll: true })
     }
     const outside = ({ target }) => {
+      // The sheet's own dim page closes it on the finished tap.
+      if (target.closest?.('.phs-scrim')) return
       if (panelRef.current?.contains(target) || button?.closest('.nc-effort-wrap')?.contains(target)) return
       if (button?.contains(target)) return
       showClose.current?.()

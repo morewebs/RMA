@@ -1,0 +1,88 @@
+/* A conversation on a phone: what the App asks, and what a message offers. */
+
+.app-frame.is-mobile .chatview .cv-thread { padding-inline: 16px; }
+
+/* ---- an approval: the command, then answers a thumb can hit ---- */
+
+.app-frame.is-mobile .cv-input-panel.is-pending {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+
+.app-frame.is-mobile .cv-input-panel.is-pending :is(.cv-tool-name, .cv-tool-state) { font-size: 15px; line-height: 21px; }
+.app-frame.is-mobile .cv-decision .cv-cmd { border: 0; border-radius: 14px; background: var(--surface-field); }
+.app-frame.is-mobile .cv-decision .cv-cmd-desc { padding: 10px 14px 0; border: 0; color: var(--text-2); font-size: 13px; line-height: 18px; }
+.app-frame.is-mobile .cv-decision .cv-cmd-text { padding: 10px 14px 12px; font-size: 14px; line-height: 21px; }
+.app-frame.is-mobile .cv-decision :is(.cv-bt, .cv-bt-detail, .cv-decision-nochoice) { font-size: 15px; line-height: 21px; }
+
+.app-frame.is-mobile .cv-decision .cv-tool-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.app-frame.is-mobile :is(.cv-decision .cv-tool-actions, .cv-question-actions) button {
+  min-height: 48px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 24px;
+  font-size: 16px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.app-frame.is-mobile :is(.cv-decision .cv-tool-actions, .cv-question-actions) button:not(.primary, .cv-question-submit) { background: var(--surface-field); }
+.app-frame.is-mobile :is(.cv-decision .cv-tool-actions, .cv-question-actions) button:not(:disabled):active { scale: .97; }
+
+/* ---- a question ---- */
+
+.app-frame.is-mobile .cv-question-form { padding: 0; background: none; }
+.app-frame.is-mobile :is(.cv-question-status, .cv-question-progress) { font-size: 13px; line-height: 18px; }
+.app-frame.is-mobile .cv-question-text { margin-bottom: 8px; font-size: 17px; font-weight: 600; line-height: 24px; }
+
+.app-frame.is-mobile .cv-question-option {
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  margin-inline: -12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.app-frame.is-mobile .cv-question-option input { width: 22px; height: 22px; margin: 0; }
+.app-frame.is-mobile .cv-question-option input:checked::before { width: 12px; height: 12px; }
+.app-frame.is-mobile .cv-question-option small { margin-top: 0; font-size: 13px; line-height: 18px; }
+.app-frame.is-mobile .cv-question-custom { padding: 12px 14px; border-radius: 14px; font-size: 16px; line-height: 22px; }
+.app-frame.is-mobile :is(.cv-question-free-text, .cv-question-hint, .cv-question-error) { font-size: 13px; line-height: 18px; }
+.app-frame.is-mobile .cv-question-actions .cv-question-submit { flex: 1 1 132px; }
+
+@media (hover: none) {
+  .app-frame.is-mobile .cv-question-option:hover:not(:active, :has(input:checked)) { background: none; }
+}
+
+/* ---- under your own message: the pencil alone ---- */
+
+.app-frame.is-mobile .cv-user { margin-block: 14px 44px; }
+.app-frame.is-mobile .cv-user-actions { padding-top: 0; }
+.app-frame.is-mobile .cv-user-action { justify-content: center; min-width: 44px; min-height: 44px; padding: 0; }
+
+.app-frame.is-mobile .cv-user-action > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- the line under the chat's name: what it waits for comes before where it runs ---- */
+
+.ph-chat .ch-meta:has(.ch-meta-status) :is(.ch-meta-app, .ch-meta-machine) { display: none; }
+.ph-chat .ch-meta .ch-meta-item.ch-meta-status { flex: none; }
+.ph-chat .ch-meta:has(.ch-meta-status) .ch-meta-item.ch-meta-folder { flex: 0 1 auto; }
+.ph-chat .ch-meta:has(.ch-meta-status):has(+ .ph-context) .ch-meta-item.ch-meta-folder { display: none; }
+.ph-chat .ch-meta:has(+ .ph-context) .ch-meta-item.ch-meta-status::before { content: none; }

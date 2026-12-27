@@ -119,6 +119,8 @@ import TaskStrip from './TaskStrip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
 import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
+import { haptic } from './haptics.js'
+import { useChatHaptics } from './phone/use-chat-haptics.js'
 import { useRowGlide } from './use-row-glide.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
@@ -999,6 +1001,7 @@ export default function ChatView({
   const wakeEarly = useEarlyWake(chat.id, !alive && canCompose && reachable, wakeChat)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
+  useChatHaptics({ id: chat.id, open: turnOpen, asks: pendingDecision?.id ?? null, failed: chat.status === 'failed' })
   // A turn can ask for calls, and make ones that were still asked for.
   const turnWasOpen = useRef(false)
   useEffect(() => {
@@ -1798,6 +1801,7 @@ export default function ChatView({
       setError({ text: sendProblem(err) })
       return
     }
+    haptic('confirm')
     advanceComposerDraft(composerKey)
     const { id } = outbox.take(composerKey, { way: chosen })
     await goOut(outbox.send(id, work))
@@ -1832,6 +1836,7 @@ export default function ChatView({
   })
 
   const answer = async (decisionId, choice) => {
+    haptic('confirm')
     setBusy(true)
     setError(null)
     try {
@@ -2082,7 +2087,7 @@ export default function ChatView({
               onClick={() => editInNewChat(item)}
             >
               <PencilSimple size={16} aria-hidden="true" />
-              {rewindingId === item.id ? 'Opening…' : 'Edit in a new chat'}
+              <span>{rewindingId === item.id ? 'Opening…' : 'Edit in a new chat'}</span>
             </button>
           </div>
         ) : null

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useConsole } from './state/console.jsx'
 import ComposerMenu from './ComposerMenu.jsx'
-import SlashMenu from './SlashMenu.jsx'
+import SlashMenu, { SlashSheet } from './SlashMenu.jsx'
 import {
   applyPick,
   argItems,
@@ -24,6 +24,7 @@ import {
 } from './composer-menus.js'
 import { createBotsClient } from './bots.js'
 import { beginCompletion } from './composer-actions.js'
+import { usePhoneLayout } from './phone-layout.js'
 import { consoleCommands, pendingHint } from './slash-actions.js'
 import { effortStep, slashRows, withoutSlash } from './slash-menu.js'
 
@@ -66,6 +67,9 @@ export function useComposerMenus({
   const [wanted, setWanted] = useState(null)
   // Where the / button put a slash. Closing the panel takes that one back.
   const placed = useRef(null)
+  // On a phone the / button opens a sheet and writes nothing in the message.
+  const phone = usePhoneLayout()
+  const [sheet, setSheet] = useState(false)
 
   // /effort is offered with the values it takes, as its row in the panel is.
   const canRun = (c) => {
@@ -91,7 +95,7 @@ export function useComposerMenus({
   // the ask changes.
   const target = `${deviceId ?? ''}|${sessionId ?? ''}|${harness ?? ''}|${workspace ?? ''}`
   const [shownTarget, setShownTarget] = useState(target)
-  const opened = Boolean(menu) && (menu.kind === '/' || menu.kind === '@')
+  const opened = sheet || (Boolean(menu) && (menu.kind === '/' || menu.kind === '@'))
   useEffect(() => {
     // A new chat is not the last one: drop the previous answer while this ask
     // is in flight, so a rejection leaves an honest empty menu rather than
@@ -191,20 +195,21 @@ export function useComposerMenus({
     [chats, sessionId],
   )
 
+  const commandRows = (query) => slashRows(query, {
+    commands: listed,
+    own: ownCommands({ inChat, cloud: cloudReady }).filter(canRun),
+    inChat,
+    panel: {
+      mention: () => begin('@'),
+      ...panel,
+      effort: panel?.effort && { ...panel.effort, value: wanted ?? panel.effort.value },
+    },
+    unavailable: unavailableLine,
+  })
   let items = []
   if (open) {
     if (menu.kind === '/') {
-      items = slashRows(menu.query, {
-        commands: listed,
-        own: ownCommands({ inChat, cloud: cloudReady }).filter(canRun),
-        inChat,
-        panel: {
-          mention: () => begin('@'),
-          ...panel,
-          effort: panel?.effort && { ...panel.effort, value: wanted ?? panel.effort.value },
-        },
-        unavailable: unavailableLine,
-      })
+      items = commandRows(menu.query)
     } else if (menu.kind === '@') {
       items = mentionItems(menu.query, {
         bots: bots && named.place === place ? named.bots : [],
@@ -239,6 +244,26 @@ export function useComposerMenus({
     Promise.resolve(row.set(tier)).catch(() => {}).finally(() => setWanted((held) => (held === tier ? null : held)))
   }, [])
 
+  const write = (next) => {
+    setText(next.text)
+    setCaret(next.caret)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(next.caret, next.caret)
+    })
+  }
+
+  const pickFromSheet = (item) => {
+    if (item.kind === 'switch') return item.set(!item.on)
+    setSheet(false)
+    if (item.kind === 'action') return item.run()
+    const field = inputRef.current
+    const at = beginCompletion(field?.value ?? text, field?.selectionStart, field?.selectionEnd, '/')
+    write(applyPick(at.text, { start: at.caret - 1, end: at.caret }, item.insertion, { space: item.space !== false }))
+  }
+
   const pick = (item) => {
     if (!item || item.disabled || !menu) return
     // A value changes in place, and the panel stays for the next one.
@@ -261,15 +286,7 @@ export function useComposerMenus({
       item.run()
       return
     }
-    const next = applyPick(text, menu, item.insertion, { space: item.space !== false })
-    setText(next.text)
-    setCaret(next.caret)
-    requestAnimationFrame(() => {
-      const el = inputRef.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(next.caret, next.caret)
-    })
+    write(applyPick(text, menu, item.insertion, { space: item.space !== false }))
   }
 
   // Runs before the composer's own keys; true means it took the key.
@@ -349,6 +366,7 @@ export function useComposerMenus({
     ) : null)
 
   const begin = (marker) => {
+    if (phone && marker === '/') return setSheet(true)
     const field = inputRef.current
     const next = beginCompletion(field?.value ?? text, field?.selectionStart, field?.selectionEnd, marker)
     setDismissed(null)
@@ -363,13 +381,16 @@ export function useComposerMenus({
 
   const slashOpen = Boolean(menuElement) && menu?.kind === '/'
   return {
-    element,
+    element: <>
+      {element}
+      {sheet && <SlashSheet rows={commandRows('')} onPick={pickFromSheet} onEffort={pickEffort} onClose={() => setSheet(false)} />}
+    </>,
     onKeyDown,
     track,
     dismiss,
     begin,
     open: Boolean(menuElement),
-    slashOpen,
+    slashOpen: slashOpen || sheet,
     // The / button: opens the panel, and closes it again.
     toggleSlash: () => (slashOpen ? dismiss() : begin('/')),
     // For the message field, so a screen reader hears the row the arrows are on.

@@ -89,6 +89,7 @@ import { chatMade, tellDaemon } from './browser-share.js'
 import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
 import { useCompactComposer, usePhoneLayout, useShortView } from './phone-layout.js'
 import { useComposerGrow } from './use-composer-grow.js'
+import { haptic } from './haptics.js'
 import { useRowGlide } from './use-row-glide.js'
 import { setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
@@ -1974,6 +1975,7 @@ function NewChatPage({
       setError(sendProblem(err))
       return
     }
+    haptic('confirm')
     advanceComposerDraft(composerKey)
     const { id } = outbox.take(composerKey)
     await goOut(outbox.send(id, work), id)

@@ -111,6 +111,10 @@
   inline-size: var(--control-touch);
 }
 
+html .effort-panel--phone[data-phone-sheet] { padding-bottom: calc(max(var(--safe-bottom), 12px) + 12px); }
+.effort-panel--phone .effort-panel-summary strong { font-size: 20px; line-height: 26px; }
+.effort-panel--phone :is(.effort-panel-model, .effort-panel-caption) { font-size: 15px; line-height: 20px; }
+
 @media (hover: hover) {
   :is(.effort-panel-fast, .effort-panel-model):hover {
     background: var(--surface-hover);
