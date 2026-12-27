@@ -49,6 +49,7 @@ export function usePhoneDrawer(frameRef, { enabled, swipe = true, open, setOpen 
         // At rest nothing needs a layer of its own, and a transform would
         // hold everything fixed inside the sheet.
         if (!value && sheet) sheet.style.transform = ''
+        if (value && sidebar) sidebar.style.transform = ''
       },
     })
     const go = (next, velocity) => {
@@ -58,7 +59,8 @@ export function usePhoneDrawer(frameRef, { enabled, swipe = true, open, setOpen 
       mover.to(next, velocity)
     }
     const drag = createDrag({
-      may: () => latest.current.swipe && measure(),
+      // A page or a sheet over the app has its own drag.
+      may: (event) => latest.current.swipe && !event.target.closest('[data-phone-page], [data-phone-sheet]') && measure(),
       start(delta) {
         const at = mover.value
         if (delta < 0 ? at <= 0 : at >= 1) return false

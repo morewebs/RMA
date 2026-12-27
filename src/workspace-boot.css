@@ -73,7 +73,7 @@ html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
 }
 .startup-bar-left, .startup-bar-right { display: flex; gap: 26px; color: var(--startup-quiet); }
 .startup-bar-right { justify-content: flex-end; }
-.startup-bar :is(.startup-menu, .startup-phone-new, .startup-phone-about) { display: none; }
+.startup-bar :is(.startup-menu, .startup-phone-new) { display: none; }
 .startup-off { color: var(--text-muted, #adadad); opacity: .55; }
 .startup-brand { display: flex; align-items: center; gap: 8px; color: var(--startup-quiet); font-size: 12px; line-height: 16px; font-weight: 500; }
 .startup-info { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-muted, #adadad); }
@@ -81,8 +81,6 @@ html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
 /* The console draws its own info icon filled; the app only on a phone. */
 html:not([data-boot='web']) .startup-info svg + svg,
 html[data-boot='web'] .startup-info svg:first-child,
-html[data-boot='web'] .startup-phone-about svg + svg,
-html:not([data-boot='web']) .startup-phone-about svg:first-child { display: none; }
 html[data-boot='desktop'] .startup-bar { padding-inline: 13px; }
 html[data-boot='desktop'] .startup-bar-right { padding-right: 132px; }
 html[data-boot='web'] .startup-bar { padding-right: 12px; }
@@ -99,10 +97,9 @@ html[data-boot='web'] .startup-info svg { width: 14px; height: 14px; }
    keeps the places of the buttons that arrive with the workspace. */
 #root:not(:empty) + #ui-recovery[data-desktop-boot] { background: none; pointer-events: none; }
 #root:not(:empty) + #ui-recovery[data-desktop-boot] .startup-bar { background: none; }
-#root:not(:empty) + #ui-recovery[data-desktop-boot] :is(.startup-brand, .startup-back, .startup-phone-about) { visibility: hidden; }
+#root:not(:empty) + #ui-recovery[data-desktop-boot] :is(.startup-brand, .startup-back) { visibility: hidden; }
 #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar:not(.is-mac) .tb-left { padding-left: 44px; }
 #root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar.is-mac .tb-left { padding-left: 120px; }
-#root:has(+ #ui-recovery[data-desktop-boot][data-workspace-pending]) .titlebar.is-mobile { padding-left: 52px; }
 #root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar { padding-left: 89px; }
 #root:has(> .app .titlebar.is-mac) + #ui-recovery .startup-bar-right { padding-right: 0; }
 
@@ -350,21 +347,18 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
 @media (max-width: 639px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px) {
   .startup-workspace { --startup-foot: 178px; }
   .startup-sidebar { display: none; }
-  html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(56px + var(--safe-top)); }
-  html[data-boot='phone'] .startup-workspace { --startup-bar: 52px; }
-  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: var(--safe-top) 8px 0; background: var(--surface-canvas, #191919); }
-  html[data-boot='phone'] .startup-bar { padding-top: 0; }
+  /* The phone's one header: see phone/phone.css. */
+  html:not([data-boot='desktop']) .startup-workspace { --startup-bar: calc(52px + var(--safe-top)); }
+  html:not([data-boot='desktop']) .startup-bar { grid-template-columns: 44px 1fr auto; padding: var(--safe-top) 10px 0; background: var(--surface-canvas, #191919); }
   html:not([data-boot='desktop']) :is(.startup-bar-left, .startup-bar-right) { gap: 0; padding: 0; }
-  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-about),
-  html[data-boot='web'] .startup-bar .startup-phone-new { display: grid; place-items: center; width: 44px; height: 44px; }
-  html[data-boot='web'] .startup-bar .startup-menu svg { width: 23px; height: 23px; }
-  html[data-boot='web'] .startup-bar .startup-menu .startup-menu-app,
-  html[data-boot='phone'] .startup-bar .startup-menu-app + svg,
-  html:not([data-boot='desktop']) .startup-bar :is(.startup-info, .startup-back, .startup-toggle, .startup-layout) { display: none; }
-  .startup-phone-new svg { width: 23px; height: 23px; }
-  .startup-phone-about svg { width: 21px; height: 21px; }
-  html[data-boot='phone'] .startup-phone-about svg { width: 18px; height: 18px; }
-  html:not([data-boot='desktop']) .startup-brand { margin: 0; padding-left: 6px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: inherit; }
+  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu, .startup-phone-new) { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 22px; background: var(--surface-field, #242424); }
+  html:not([data-boot='desktop']) .startup-bar .startup-menu-app { width: 20px; height: 14px; }
+  html:not([data-boot='desktop']) .startup-bar :is(.startup-menu-app + svg, .startup-info, .startup-back, .startup-toggle, .startup-layout) { display: none; }
+  .startup-phone-new svg { width: 21px; height: 21px; }
+  /* New chat does not offer itself. */
+  html:not([data-boot='desktop'], [data-boot-pane]) .startup-bar .startup-phone-new { visibility: hidden; }
+  /* The page's own name comes with the page. */
+  html:not([data-boot='desktop']) .startup-brand { visibility: hidden; }
   html[data-boot='web'] .startup-home { padding-bottom: var(--safe-bottom); }
   .startup-heading { flex-wrap: wrap; align-content: center; padding: 0 16px; font-weight: 500; letter-spacing: -.035em; }
   .startup-heading > * { min-height: 44px; }

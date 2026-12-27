@@ -40,8 +40,8 @@ test('Settings has a Notifications tab with only the kinds that are sent', () =>
 
 test('a card that leaves by itself leaves its count in the bar', () => {
   assert.match(read('./NotifyWatcher.jsx'), /request && counted\.current && \{ sticky: false, duration: REQUEST_CARD_MS \}/)
-  for (const bar of ['../../TitleBar.jsx', '../../web/WebTitleBar.jsx']) {
-    assert.equal(read(bar).match(/<NeedsYouMark visible=\{chatsInView\} \/>/g)?.length, 2, `${bar}: phone and desktop`)
+  for (const bar of ['../../TitleBar.jsx', '../../web/WebTitleBar.jsx', '../../phone/PhoneHeader.jsx']) {
+    assert.equal(read(bar).match(/<NeedsYouMark visible=\{chatsInView\} \/>/g)?.length, 1, bar)
   }
   assert.match(read('../../Sidebar.jsx'), /dockedChats\.set\(open && !botSlot \?/)
 })

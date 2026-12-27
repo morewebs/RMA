@@ -1,0 +1,104 @@
+// How the phone's surfaces move: springs a finger can catch, drags that are
+// told apart from taps and scrolls, and the layers the drawer passes through.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { createDrag, dragAxis } from './drag.js'
+import { scrolledInside } from './sheet.js'
+import { SPRINGS, createSpeedometer, resist, restFor, samples, settleTime, spring } from './spring.js'
+
+const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const css = read('./phone.css')
+const rule = (selector) => {
+  const at = css.indexOf(`\n${selector} {`)
+  assert.notEqual(at, -1, `${selector} has a rule`)
+  return css.slice(at, css.indexOf('}', at))
+}
+const layer = (selector) => Number(rule(selector).match(/z-index:\s*(\d+)/)?.[1])
+
+test('every surface is nearly there after 200 ms and never overshoots visibly', () => {
+  for (const [name, physics] of Object.entries(SPRINGS)) {
+    const move = spring({ from: 0, to: 1, ...physics })
+    assert.equal(move.at(0), 0)
+    assert.ok(move.at(200) > 0.85, name)
+    for (let t = 0; t < 900; t += 10) assert.ok(move.at(t) < 1.01, `${name} at ${t}`)
+    assert.ok(settleTime(move, 0.0015) < 600, name)
+  }
+})
+
+test('a move starts at the speed it was given and ends exactly at its end', () => {
+  const move = spring({ from: 0.4, to: 1, velocity: 3, ...SPRINGS.drawer })
+  assert.ok(Math.abs(move.speed(0) - 3) < 0.1)
+  const frames = samples(move, 300)
+  assert.equal(frames[0], 0.4)
+  assert.equal(frames.at(-1), 1)
+})
+
+test('a release goes where the finger was going', () => {
+  assert.equal(restFor([0, 1], 0.1, 0, 320), 0)
+  assert.equal(restFor([0, 1], 0.6, 0, 320), 1)
+  assert.equal(restFor([0, 1], 0.1, 500 / 320, 320), 1, 'a short flick opens')
+  assert.equal(restFor([0, 1], 0.9, -500 / 320, 320), 0, 'a short flick back closes')
+  assert.equal(restFor([0, 1], 0.45, 0.5, 320), 1, 'a slow push past the middle')
+})
+
+test('a pause before letting go is not a flick', () => {
+  const meter = createSpeedometer()
+  meter.add(0, 0)
+  meter.add(16, 20)
+  assert.ok(Math.abs(meter.read(16) - 1250) < 1)
+  assert.equal(meter.read(300), 0)
+})
+
+test('past its end a surface answers less and less', () => {
+  assert.equal(resist(0.5, 0, 1), 0.5)
+  assert.equal(resist(2, 0, 1, 0.5), 1.5)
+  assert.equal(resist(-1, 0, 1, 0), 0)
+})
+
+test('a drag is claimed after 8 px and only when it is clearly sideways', () => {
+  assert.equal(dragAxis(6, 0), null)
+  assert.equal(dragAxis(10, 2), 'x')
+  assert.equal(dragAxis(10, 9), 'y')
+})
+
+test('a claimed drag starts from where it was claimed, and a cancel has no speed', () => {
+  const seen = []
+  const frame = { contains: () => true, setPointerCapture() {} }
+  const target = { closest: () => null, parentElement: null, scrollWidth: 0, clientWidth: 0 }
+  const drag = createDrag({ may: () => true, start: () => true, move: (d) => seen.push(d), end: (e) => seen.push(e) })
+  const event = (x, at) => ({ pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: x, clientY: 0, timeStamp: at, target, currentTarget: frame })
+  drag.onPointerDown(event(0, 0))
+  drag.onPointerMove(event(5, 8))
+  assert.deepEqual(seen, [])
+  drag.onPointerMove(event(10, 16))
+  drag.onPointerMove(event(30, 32))
+  drag.onPointerCancel(event(30, 33))
+  assert.deepEqual(seen, [0, 20, { velocity: 0, cancelled: true }])
+})
+
+test('pulling down inside a scrolled list scrolls it instead of the sheet', () => {
+  const panel = { scrollTop: 0, scrollHeight: 100, clientHeight: 100, parentElement: null }
+  const list = { scrollTop: 0, scrollHeight: 400, clientHeight: 80, parentElement: panel }
+  const row = { scrollTop: 0, scrollHeight: 20, clientHeight: 20, parentElement: list }
+  assert.equal(scrolledInside(row, panel), false)
+  list.scrollTop = 40
+  assert.equal(scrolledInside(row, panel), true)
+})
+
+test('the sidebar waits under the page, and takes the taps once the drawer rests open', () => {
+  const page = layer('.app-frame.is-mobile > .app-sheet')
+  assert.match(css, /\.app-frame\.is-mobile > \.sidebar:has\(\.search:focus-within\) \{[^}]*z-index: 1;[^}]*visibility: hidden;/)
+  assert.ok(page > 1)
+  assert.match(css, /\.app-frame\.is-mobile\[data-drawer\] > \.sidebar \{ visibility: visible; \}/)
+  const open = Number(css.match(/\[data-drawer='open'\] > \.sidebar \{ z-index: (\d+); \}/)?.[1])
+  assert.ok(open > page)
+  assert.match(css, /:is\(\.app-sheet, \.sidebar\) \* \{\s*touch-action: pan-y;/)
+})
+
+test('menus, pickers and dialogs are the one sheet on a phone', () => {
+  for (const file of ['../PickerMenu.jsx', '../ContextMenu.jsx']) assert.match(read(file), /usePhoneSheet\(/, file)
+  assert.match(read('../dialog-focus.js'), /panel\?\.matches\('\.dv-modal'\)\) return attachSheet\(/)
+  assert.match(read('../dialog-focus.js'), /attachPage\(/)
+  assert.match(read('../ViewPopup.jsx'), /attachPage\(/)
+})

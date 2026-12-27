@@ -228,7 +228,7 @@ test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy co
   assert.equal(html.match(/name="theme-color"\s+content="([^"]+)"/)?.[1], canvas)
 
   const css = read('src/web/web-shell.css')
-  assert.match(css, /env\(safe-area-inset-/)
+  assert.match(read('src/palette.css'), /--safe-bottom: env\(safe-area-inset-bottom/)
   assert.match(css, /--keyboard-height/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\]/)

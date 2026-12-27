@@ -1,10 +1,10 @@
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretLeft, X } from '@phosphor-icons/react'
-import { isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import { attachPage } from './phone/page.js'
 import { dismissSurface, followSelection } from './surface-motion.js'
 import './view-popup.css'
 
@@ -17,6 +17,10 @@ export default function ViewPopup({ label, onClose, children, bare = false, full
   const phone = usePhoneLayout()
   useBack(true, onClose)
   const panelRef = useRef(null)
+  const pageRef = useRef(null)
+  const latest = useRef(onClose)
+  latest.current = onClose
+  useLayoutEffect(() => (phone ? attachPage(pageRef.current, () => latest.current()).detach : undefined), [phone])
   // Esc closes this window unless a layer on top of it takes the key: a
   // dialog the view opened (a delete confirm, the endpoint manager) answers
   // its own Esc and leaves the window behind it open. A view's own use of
@@ -28,7 +32,7 @@ export default function ViewPopup({ label, onClose, children, bare = false, full
   const popup = (
     <div
       className={phone ? 'vp-page' : full ? 'vp-backdrop vp-backdrop--full' : 'vp-backdrop'}
-      data-swipe-ignore={phone || undefined}
+      ref={pageRef}
       onMouseDown={phone ? undefined : (e) => {
         if (e.target === e.currentTarget) dismiss(e)
       }}
@@ -50,5 +54,5 @@ export default function ViewPopup({ label, onClose, children, bare = false, full
       </div>
     </div>
   )
-  return isMobile ? createPortal(popup, document.body) : popup
+  return phone ? createPortal(popup, document.body) : popup
 }

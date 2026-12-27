@@ -2,7 +2,7 @@
    with icons and a trailing hint; on a phone it is a bottom sheet with a
    header, icon tiles and touch spacing, all scoped to .is-phone below. */
 .ca-add-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 4px 12px; color: var(--text-1); font-size: 14px; font-weight: 600; }
-.ca-add-heading button, .ca-add-heading-space { display: grid; place-items: center; width: 32px; height: 32px; flex: none; }
+.ca-add-heading button { display: grid; place-items: center; width: 32px; height: 32px; flex: none; }
 .ca-add-heading button { background: none; border: 0; border-radius: 50%; color: var(--text-2); cursor: pointer; }
 .ca-add-heading button:hover { background: var(--bg-hover); }
 .ca-add-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; background: rgb(var(--ink-rgb) / 6.5%); color: var(--text-1); }
@@ -27,10 +27,7 @@
 .ca-add-menu.is-phone .nc-item-main { width: 100%; gap: 12px; }
 .ca-add-menu.is-phone .nc-item-name { flex: 1; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
 .ca-add-menu.is-phone .nc-footer { margin: 4px 0 0; border-top: 0; padding: 7px 0 0; }
-.ca-add-backdrop { position: fixed; inset: 0; z-index: 119; background: rgba(0,0,0,.48); }
-.nc-menu.ca-add-menu.is-phone { width: 100%; max-width: none; padding: 10px 16px max(18px, var(--safe-bottom)); border-radius: 28px 28px 0 0; background: var(--surface-menu); border: 1px solid rgb(var(--ink-rgb) / 5%); transform: none;}
-.ca-add-menu.is-phone .ca-add-heading { position: relative; padding: 10px 0 18px; font-size: 18px; }
-.ca-add-menu.is-phone .ca-add-heading::before { content: ''; position: absolute; width: 38px; height: 4px; border-radius: 4px; background: var(--dot-idle); top: -2px; left: calc(50% - 19px); }
+.ca-add-menu.is-phone .ca-add-heading { padding: 0 0 10px; font-size: 16px; }
 .ca-add-menu.is-phone .ca-add-heading button { width: 44px; height: 44px; }
 .ca-add-menu.is-phone .ca-add-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px,1fr)); gap: 9px; padding-bottom: 8px; }
 .ca-add-menu.is-phone .ca-add-tiles .nc-item { min-height: 106px; padding: 14px 6px; background: var(--surface-field); border-radius: 18px; }
