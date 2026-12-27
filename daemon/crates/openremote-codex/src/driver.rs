@@ -266,7 +266,7 @@ impl Driver {
         }
         let folder_limit = crate::folder_limit::of(&opts).cloned();
         if let Some(limit) = &folder_limit {
-            let words = crate::folder_limit::overrides(limit, &opts);
+            let words = crate::folder_limit::overrides(limit, &opts)?;
             argv.extend(words.into_iter().map(Into::into));
         }
         argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);

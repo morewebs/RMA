@@ -55,6 +55,10 @@ const RUN_LATER: &[&str] = &[
     ".pi",
 ];
 
+/// How much of a folder is looked through for other repositories.
+const MOST_FOLDERS: usize = 50_000;
+const MOST_FOUND: usize = 64;
+
 /// The limit this chat runs under. A ChatGPT plan chat needs none of it: it
 /// is read-only and has no tools.
 pub(crate) fn of(opts: &SpawnOptions) -> Option<&FolderLimit> {
@@ -70,18 +74,23 @@ fn quoted(path: &Path) -> String {
 
 /// The git data of the repositories inside `folder`, as paths from it: a
 /// repository's settings and hooks name programs. Only near the top, so that a
-/// large folder does not hold up the start.
-fn nested_git(folder: &Path) -> Vec<String> {
+/// large folder does not hold up the start. One it can't look through that far
+/// is refused: a repository left out would be open to the bot.
+fn nested_git(
+    folder: &Path,
+    most_folders: usize,
+    most_found: usize,
+) -> Result<Vec<String>, DriverError> {
     const DEEPEST: usize = 4;
-    const MOST_FOLDERS: usize = 5_000;
-    const MOST_FOUND: usize = 64;
     let mut found = Vec::new();
     let mut ahead = std::collections::VecDeque::from([(folder.to_path_buf(), String::new(), 0)]);
     let mut seen = 0;
     while let Some((dir, from, depth)) = ahead.pop_front() {
         seen += 1;
-        if seen > MOST_FOLDERS || found.len() >= MOST_FOUND {
-            break;
+        if seen > most_folders {
+            return Err(unfit(
+                "it is too large to look through for other Git repositories",
+            ));
         }
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let Ok(name) = entry.file_name().into_string() else {
@@ -97,13 +106,27 @@ fn nested_git(folder: &Path) -> Vec<String> {
             }
         }
     }
+    if found.len() > most_found {
+        return Err(unfit(&format!(
+            "it holds more than {most_found} other Git repositories"
+        )));
+    }
     found.sort();
-    found.truncate(MOST_FOUND);
-    found
+    Ok(found)
+}
+
+/// The start ends here over the folder, not over Codex.
+fn unfit(why: &str) -> DriverError {
+    DriverError::Limited(format!(
+        "This bot can't be kept to its folder: {why}. Choose another folder, or turn its limit off."
+    ))
 }
 
 /// The `-c` words that define the profile and turn the rest off.
-pub(crate) fn overrides(limit: &FolderLimit, opts: &SpawnOptions) -> Vec<String> {
+pub(crate) fn overrides(
+    limit: &FolderLimit,
+    opts: &SpawnOptions,
+) -> Result<Vec<String>, DriverError> {
     // Plan reads and changes nothing.
     let folder = if opts.permission_mode.as_deref() == Some("plan") {
         "read"
@@ -119,7 +142,7 @@ pub(crate) fn overrides(limit: &FolderLimit, opts: &SpawnOptions) -> Vec<String>
     let kept: String = RUN_LATER
         .iter()
         .map(ToString::to_string)
-        .chain(nested_git(&opts.cwd))
+        .chain(nested_git(&opts.cwd, MOST_FOLDERS, MOST_FOUND)?)
         .map(|path| format!(",{}=\"read\"", json!(path)))
         .collect();
     let mut words = vec![
@@ -141,10 +164,10 @@ pub(crate) fn overrides(limit: &FolderLimit, opts: &SpawnOptions) -> Vec<String>
         OFF.iter()
             .map(|feature| format!("features.{feature}=false")),
     );
-    words
+    Ok(words
         .into_iter()
         .flat_map(|word| ["-c".to_string(), word])
-        .collect()
+        .collect())
 }
 
 /// Puts the limit on a thread call, whatever the chat's permission is.
@@ -326,7 +349,7 @@ mod tests {
     }
 
     fn words(opts: &SpawnOptions) -> Vec<String> {
-        let words = overrides(of(opts).expect("limited"), opts);
+        let words = overrides(of(opts).expect("limited"), opts).unwrap();
         assert!(words.chunks(2).all(|pair| pair[0] == "-c"));
         words.into_iter().skip(1).step_by(2).collect()
     }
@@ -394,6 +417,14 @@ mod tests {
         // Named twice, Codex would not start.
         assert_eq!(profile.matches("\".git\"=").count(), 1, "{profile}");
         assert!(!profile.contains("1/2"), "{profile}");
+        // One left out would be open to the bot, so the start ends instead.
+        assert_eq!(nested_git(&dir, 100, 3).unwrap().len(), 3);
+        for (most_folders, most_found, why) in [(3, 3, "too large"), (100, 2, "more than 2")] {
+            let refused = nested_git(&dir, most_folders, most_found).unwrap_err();
+            let refused = refused.to_string();
+            assert!(refused.contains(why), "{refused}");
+            assert!(refused.contains("Choose another folder"), "{refused}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
