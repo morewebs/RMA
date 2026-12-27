@@ -13,8 +13,8 @@ pub struct PhoneShell(PluginHandle<Wry>);
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("phone-shell")
         .setup(|app, api| {
-            let handle = api
-                .register_android_plugin("space.moreweb.openremote.phone", "PhoneShellPlugin")?;
+            let handle =
+                api.register_android_plugin("space.moreweb.openremote.phone", "PhoneShellPlugin")?;
             app.manage(PhoneShell(handle));
             Ok(())
         })
