@@ -80,7 +80,7 @@ html[data-density='compact'] .startup-workspace { --startup-row: 26px; }
 .startup-info svg { width: 16px; height: 16px; }
 /* The console draws its own info icon filled; the app only on a phone. */
 html:not([data-boot='web']) .startup-info svg + svg,
-html[data-boot='web'] .startup-info svg:first-child,
+html[data-boot='web'] .startup-info svg:first-child { display: none; }
 html[data-boot='desktop'] .startup-bar { padding-inline: 13px; }
 html[data-boot='desktop'] .startup-bar-right { padding-right: 132px; }
 html[data-boot='web'] .startup-bar { padding-right: 12px; }
