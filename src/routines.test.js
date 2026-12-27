@@ -139,6 +139,17 @@ test('an event routine says what it waits for, what it did and why it cannot wor
   assert.equal(whenWords({ ...EVENT_ROW, event: { kind: 'comet_seen' } }), 'When something happens')
 })
 
+test('an event says what does not start it, and what two computers do', () => {
+  const github = EVENTS.filter((each) => each.github)
+  assert.equal(github.length, 4)
+  for (const { id, note } of github) {
+    assert.match(note, /two computers, it runs on both/)
+    assert.equal(/not ones you opened yourself/i.test(note), id !== 'check_failed', id)
+    // Two lines are kept for it on a phone.
+    assert.ok(note.length <= 110, id)
+  }
+})
+
 test('no event is shown by its engineer name', () => {
   for (const { name, note } of EVENTS) assert.doesNotMatch(`${name} ${note}`, /_|\w\.\w|webhook/i)
   for (const { short, line } of Object.values(EVENT_NEEDS)) assert.ok(short && line)

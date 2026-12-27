@@ -34,12 +34,15 @@ export const SCHEDULES = [
 /// The same list for a routine that only tells.
 export const TELL_SCHEDULES = [...CADENCES, SCHEDULES.at(-1)]
 
+/// Computers do not tell each other what they have started.
+const ON_BOTH = 'Set up on two computers, it runs on both.'
+
 /// What can start a routine. `github`: RMA asks GitHub for it.
 export const EVENTS = [
-  { id: 'check_failed', name: 'A check fails', github: true, repository: true, note: 'RMA looks every two minutes. It sees GitHub Actions, not checks from other services.' },
-  { id: 'pr_opened', name: 'Someone opens a pull request', github: true, repository: true, note: 'RMA looks every two minutes.' },
-  { id: 'issue_opened', name: 'Someone opens an issue', github: true, repository: true, note: 'RMA looks every two minutes.' },
-  { id: 'issue_assigned', name: 'An issue is assigned to me', github: true, note: 'In any repository on GitHub. RMA looks every two minutes.' },
+  { id: 'check_failed', name: 'A check fails', github: true, repository: true, note: `RMA looks every two minutes. It sees GitHub Actions only. ${ON_BOTH}` },
+  { id: 'pr_opened', name: 'Someone opens a pull request', github: true, repository: true, note: `Not ones you opened yourself. RMA looks every two minutes. ${ON_BOTH}` },
+  { id: 'issue_opened', name: 'Someone opens an issue', github: true, repository: true, note: `Not ones you opened yourself. RMA looks every two minutes. ${ON_BOTH}` },
+  { id: 'issue_assigned', name: 'An issue is assigned to me', github: true, note: `In any repository, but not ones you opened yourself. ${ON_BOTH}` },
   { id: 'chat_finished', name: 'A chat finishes', note: 'A chat you started, once it has been quiet for two minutes. Chats of bots do not count.' },
   { id: 'address_called', name: 'Something calls a web address', note: 'Only programs on the bot\'s own computer can call it.' },
 ]
