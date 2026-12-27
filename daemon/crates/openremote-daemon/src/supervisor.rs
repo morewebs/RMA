@@ -290,6 +290,7 @@ fn backend_resolution(
         crate::registry::Backend::Pi(r) => Some(r),
         crate::registry::Backend::Opencode(r) => Some(r),
         crate::registry::Backend::Agy(r) => Some(r),
+        crate::registry::Backend::Muse(r) => Some(r),
         crate::registry::Backend::Freehand(_)
         | crate::registry::Backend::Plugin(_)
         | crate::registry::Backend::Acp(_) => None,
@@ -430,7 +431,11 @@ pub struct Supervisor {
 /// Whether plugins hear of the tool calls in an App's chats. Codex on a
 /// ChatGPT plan runs without RMA's tools, and without this.
 pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
-    !on_plan && matches!(harness, "claude" | "codex" | "grok" | "opencode" | "pi")
+    !on_plan
+        && matches!(
+            harness,
+            "claude" | "codex" | "grok" | "opencode" | "pi" | "muse"
+        )
 }
 
 /// Whether the App's own word for its model is the chat's. On a connection the
@@ -1545,7 +1550,8 @@ impl Supervisor {
                 | Backend::Grok(res)
                 | Backend::Pi(res)
                 | Backend::Opencode(res)
-                | Backend::Agy(res) => crate::app_updates::UpdateTarget::Resolution(res.clone()),
+                | Backend::Agy(res)
+                | Backend::Muse(res) => crate::app_updates::UpdateTarget::Resolution(res.clone()),
                 Backend::Acp(acp) if acp.config.id == crate::kilo::ID => {
                     crate::app_updates::UpdateTarget::Resolution(acp.resolution.clone())
                 }

@@ -137,7 +137,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                 json!({
                     "type": "object",
                     "properties": {
-                        "harness": { "type": "string", "description": "Agent App ID (e.g. claude, codex, grok, pi, opencode, agy, or ACP id)." },
+                        "harness": { "type": "string", "description": "Agent App ID (e.g. claude, codex, grok, pi, opencode, agy, muse, or ACP id)." },
                         "workspace": { "type": "string", "description": "Optional absolute directory path." },
                         "title": { "type": "string" },
                         "prompt": { "type": "string", "description": "Optional initial message." },

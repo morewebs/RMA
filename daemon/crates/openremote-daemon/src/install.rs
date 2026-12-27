@@ -83,6 +83,7 @@ const HARNESSES: &[(&str, &str)] = &[
     ("opencode", "OpenCode"),
     ("agy", "Antigravity"),
     (crate::kilo::ID, crate::kilo::NAME),
+    ("muse", "Muse Code"),
     (crate::freehand::ID, crate::freehand::NAME),
 ];
 
@@ -122,6 +123,11 @@ const OFFICIAL_COMMANDS: &[(&str, &str, &str)] = &[
         crate::kilo::ID,
         "curl -fsSL https://kilo.ai/cli/install | bash",
         "",
+    ),
+    (
+        "muse",
+        "curl -fsSL https://dev.meta.ai/install.sh | bash",
+        "irm https://dev.meta.ai/install.ps1 | iex",
     ),
     (
         crate::freehand::ID,
@@ -636,8 +642,8 @@ fn strip_ansi(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [&str; 8] = [
-        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "freehand",
+    const ALL: [&str; 9] = [
+        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "muse", "freehand",
     ];
 
     #[test]
@@ -669,6 +675,10 @@ mod tests {
         assert_eq!(
             win("agy").command,
             "irm https://antigravity.google/cli/install.ps1 | iex"
+        );
+        assert_eq!(
+            win("muse").command,
+            "irm https://dev.meta.ai/install.ps1 | iex"
         );
         // An official installer runs exactly what's shown.
         for id in ALL {
@@ -735,7 +745,10 @@ mod tests {
             false,
         );
         let ids: Vec<&str> = rows.iter().map(|r| r.harness_id.as_str()).collect();
-        assert_eq!(ids, ["codex", "pi", "opencode", "agy", "kilo", "freehand"]);
+        assert_eq!(
+            ids,
+            ["codex", "pi", "opencode", "agy", "kilo", "muse", "freehand"]
+        );
         for row in &rows {
             assert_eq!(row.needs_runtime, row.harness_id == "pi");
         }

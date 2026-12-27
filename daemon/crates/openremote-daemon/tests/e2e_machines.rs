@@ -292,6 +292,11 @@ async fn kilo_is_a_builtin_installable_app_without_an_acp_config() {
     check_install_materializes("kilo", "Kilo Code", source).await;
 }
 
+#[tokio::test]
+async fn muse_is_a_builtin_installable_app() {
+    check_install_materializes("muse", "Muse Code", "https://dev.meta.ai/install.").await;
+}
+
 async fn check_install_materializes(id: &str, name: &str, source: &str) {
     // The override points at a path that doesn't exist until the install
     // command creates it. Every other App is already available.
@@ -317,6 +322,14 @@ async fn check_install_materializes(id: &str, name: &str, source: &str) {
         (
             "OPENREMOTE_KILO_PATH",
             if id == "kilo" {
+                staged.display().to_string()
+            } else {
+                fixture_str.clone()
+            },
+        ),
+        (
+            "OPENREMOTE_MUSE_PATH",
+            if id == "muse" {
                 staged.display().to_string()
             } else {
                 fixture_str.clone()

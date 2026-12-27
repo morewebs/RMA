@@ -348,7 +348,7 @@ async fn start_daemon_in(
     let fixture = fixture_agent();
     let mut filled: Vec<(&str, PathBuf)> = Vec::new();
     for id in [
-        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "freehand",
+        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "muse", "freehand",
     ] {
         if !overrides.iter().any(|(k, _)| *k == id) {
             filled.push((id, fixture.clone()));

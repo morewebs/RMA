@@ -45,7 +45,9 @@ pub const NODE: &str = "node";
 /// The order Apps are checked in, after the one the user last chatted with.
 /// Anything not named here comes next, and the two at the end last: Freehand
 /// may have to be looked for inside WSL.
-const FIRST: &[&str] = &["claude", "codex", "opencode", "pi", "grok", "agy", "kilo"];
+const FIRST: &[&str] = &[
+    "claude", "codex", "opencode", "pi", "grok", "agy", "kilo", "muse",
+];
 const LAST: &[&str] = &[NODE, crate::freehand::ID];
 
 /// What one program said about itself when it was last asked.
@@ -186,6 +188,7 @@ pub struct Found {
     pub(crate) pi: Resolution,
     pub(crate) agy: Resolution,
     pub(crate) kilo: Resolution,
+    pub(crate) muse: Resolution,
     pub(crate) node: Resolution,
     opencode: Vec<PathBuf>,
     freehand: FreehandTarget,
@@ -215,6 +218,7 @@ impl Found {
             pi: openremote_pi::resolve_pi(forced("pi")),
             agy: openremote_agy::resolve_agy(forced("agy")),
             kilo: crate::kilo::resolve(forced(crate::kilo::ID)),
+            muse: openremote_muse::resolve_muse(forced("muse")),
             node: crate::install::node_for_pi()
                 .map_or(Resolution::Unavailable, Resolution::Executable),
             opencode: openremote_opencode::installs(forced("opencode")),
@@ -222,12 +226,14 @@ impl Found {
             wsl,
             start_wsl: false,
             plugins: plugins.to_vec(),
-            // Existing config files may already use Kilo's or Freehand's id.
+            // Existing config files may already use one of these ids.
             // Preserve those files and their other entries without shadowing
             // built-in Apps.
             acp: acp
                 .iter()
-                .filter(|config| config.id != crate::kilo::ID && config.id != crate::freehand::ID)
+                .filter(|config| {
+                    ![crate::kilo::ID, crate::freehand::ID, "muse"].contains(&config.id.as_str())
+                })
                 .map(|config| {
                     let valid = config.validate().map_err(|err| err.to_string());
                     let resolution = match valid {
@@ -373,6 +379,7 @@ fn asks(found: &Found) -> Vec<Ask<'_>> {
         ("pi", &found.pi),
         ("agy", &found.agy),
         (crate::kilo::ID, &found.kilo),
+        ("muse", &found.muse),
         (NODE, &found.node),
     ] {
         if resolution.is_available() {
@@ -435,6 +442,21 @@ async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -
         "pi" => {
             facts.version = probe_version(resolution).await;
             facts.signed_in = probe_pi_signed_in(resolution, fixture);
+        }
+        "muse" => {
+            let account = async {
+                if fixture {
+                    return None;
+                }
+                openremote_muse::account(resolution, None).await.ok()
+            };
+            let (version, account) = tokio::join!(probe_version(resolution), account);
+            facts.version = version;
+            if let Some(account) = account {
+                use openremote_muse::SignIn;
+                facts.signed_in = Some(account.sign_in != SignIn::Out);
+                facts.using_api_key = matches!(account.sign_in, SignIn::Key | SignIn::EnvKey);
+            }
         }
         // Antigravity and Kilo have no status command: unknown, not a
         // guessed sign-in.
@@ -544,6 +566,7 @@ mod tests {
             pi: Resolution::Unavailable,
             agy: Resolution::Unavailable,
             kilo: Resolution::Unavailable,
+            muse: Resolution::Unavailable,
             node: Resolution::Unavailable,
             opencode: opencode.iter().map(PathBuf::from).collect(),
             freehand: FreehandTarget::Unavailable,

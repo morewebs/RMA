@@ -382,7 +382,9 @@ pub(super) fn one_time_yes(decision: &Decision) -> Option<String> {
         .into_iter()
         .flatten()
         .find(|option| option["kind"] == "allow_once")
-        .and_then(|option| option["optionId"].as_str());
+        .and_then(|option| option["optionId"].as_str())
+        // Muse numbers its choices and says beside them what each allows.
+        .or_else(|| openremote_muse::one_time_yes(&decision.harness_request));
     decision
         .options
         .iter()

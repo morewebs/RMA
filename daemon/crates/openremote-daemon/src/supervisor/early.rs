@@ -11,7 +11,7 @@ use super::*;
 
 /// The Apps that keep one process for the whole chat. The others start one
 /// for each message, so there is nothing to start ahead.
-const STAYS_UP: [&str; 4] = ["claude", "codex", "opencode", "pi"];
+const STAYS_UP: [&str; 5] = ["claude", "codex", "opencode", "pi", "muse"];
 
 /// How long an App nobody has written to is kept.
 const KEPT: Duration = Duration::from_secs(5 * 60);

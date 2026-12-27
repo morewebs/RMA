@@ -19,7 +19,7 @@ pub const ACP_HARNESSES_FILE: &str = "acp-harnesses.json";
 
 /// Built-in harness ids that an ACP config entry may never claim.
 pub const RESERVED_HARNESS_IDS: &[&str] = &[
-    "claude", "codex", "grok", "pi", "opencode", "agy", "freehand",
+    "claude", "codex", "grok", "pi", "opencode", "agy", "muse", "freehand",
 ];
 
 /// Hard cap on `acp-harnesses.json` size so a corrupt file cannot exhaust memory.

@@ -1,7 +1,7 @@
 //! Upstream version checks and one-click CLI updates for built-in Apps.
 //!
 //! Each built-in App (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`,
-//! `kilo`, `freehand`) publishes its stable release metadata at the same
+//! `kilo`, `muse`, `freehand`) publishes its stable release metadata at the same
 //! upstream endpoint its own installer reads. Checking never mutates user
 //! config or credentials, and running an update invokes the App's own update
 //! command detached with stdin closed (plus a Windows release-zip fallback
@@ -25,7 +25,7 @@ use crate::install::{self, Arch, InstallOptions, Os};
 pub const AUTO_CHECK_TTL_MS: i64 = 2 * 60 * 60 * 1000;
 
 const BUILTIN_IDS: &[&str] = &[
-    "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "freehand",
+    "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "muse", "freehand",
 ];
 
 #[derive(Default)]
@@ -80,6 +80,12 @@ pub fn update_command_display(harness_id: &str, is_windows: bool) -> Option<&'st
         "opencode" => Some("opencode upgrade"),
         "agy" => Some("agy update"),
         "kilo" => Some("kilo upgrade"),
+        // Muse has no update command: its launcher updates what it starts.
+        "muse" => Some(if is_windows {
+            "irm https://dev.meta.ai/install.ps1 | iex"
+        } else {
+            "curl -fsSL https://dev.meta.ai/install.sh | bash"
+        }),
         "freehand" => Some(if is_windows {
             "wsl.exe -- freehand update"
         } else {
@@ -179,6 +185,13 @@ pub fn extract_latest_for(harness_id: &str, body: &str) -> Option<String> {
                 .and_then(Value::as_str)
                 .and_then(parse_stable_version)
         }
+        // `1.5.5-R11585.1`: the part after the dash counts Meta's builds, and
+        // is no pre-release.
+        "muse" => {
+            let v: Value = serde_json::from_str(body).ok()?;
+            let (version, _build) = v.get("version")?.as_str()?.split_once("-R")?;
+            parse_stable_version(version)
+        }
         "kilo" => {
             let v: Value = serde_json::from_str(body).ok()?;
             v.get("latest")
@@ -232,6 +245,7 @@ fn candidate_urls(harness_id: &str) -> Vec<String> {
         "kilo" => {
             vec!["https://registry.npmjs.org/-/package/%40kilocode%2Fcli/dist-tags".to_string()]
         }
+        "muse" => vec!["https://api.meta.ai/muse-code/channels/muse-stable".to_string()],
         "freehand" => vec![
             "https://raw.githubusercontent.com/microsoft/FreeHand/main/src/freehand/__init__.py"
                 .to_string(),
@@ -320,6 +334,27 @@ fn command_for_resolution(
     Ok(cmd)
 }
 
+/// Muse's launcher, told to fetch the newest version and stop. It cannot ask
+/// for a login here, so a download that needs one fails and says so.
+fn muse_update_command(target: &UpdateTarget) -> Result<tokio::process::Command, String> {
+    let UpdateTarget::Resolution(Resolution::Executable(program)) = target else {
+        return Err("App executable is not available".into());
+    };
+    let launcher = openremote_muse::resolve::launcher(program).ok_or(
+        "This Muse Code did not come from Meta's installer. Update it the way it was installed.",
+    )?;
+    let mut cmd = if cfg!(windows) {
+        let mut cmd = tokio::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(launcher);
+        cmd
+    } else {
+        tokio::process::Command::new(launcher)
+    };
+    cmd.env("MUSE_LAUNCHER_INSTALL", "1").env("MUSE_LOGIN", "0");
+    Ok(cmd)
+}
+
 fn is_standalone_windows_bin(harness_id: &str, target: &UpdateTarget) -> bool {
     if !cfg!(windows) {
         return false;
@@ -369,6 +404,8 @@ pub async fn run_update_with(
         let mut cmd = tokio::process::Command::new(program);
         cmd.args(parts);
         cmd
+    } else if harness_id == "muse" {
+        muse_update_command(target)?
     } else {
         let args = update_args(harness_id)
             .ok_or_else(|| format!("'{harness_id}' does not support automatic updates"))?;
@@ -458,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_latest_for_handles_all_eight_apps() {
+    fn extract_latest_for_handles_every_app() {
         assert_eq!(
             extract_latest_for("claude", "2.1.346\n"),
             Some("2.1.346".into())
@@ -499,6 +536,9 @@ mod tests {
             extract_latest_for("freehand", "__version__ = \"0.1.5\"\n"),
             Some("0.1.5".into())
         );
+        let muse = extract_latest_for("muse", r#"{"version":"1.5.5-R11585.1"}"#).unwrap();
+        assert_eq!(muse, "1.5.5");
+        assert!(is_newer_version("1.5.4", &muse) && !is_newer_version("1.5.5", &muse));
         assert_eq!(extract_latest_for("unknown", "1.0.0"), None);
     }
 

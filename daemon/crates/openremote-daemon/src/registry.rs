@@ -32,6 +32,7 @@ pub enum Backend {
     Pi(openremote_pi::Resolution),
     Opencode(openremote_opencode::Resolution),
     Agy(openremote_agy::Resolution),
+    Muse(openremote_muse::Resolution),
     Freehand(crate::freehand::FreehandTarget),
     /// A harness an installed plugin provides. Its spec names the driver to
     /// spawn; the plugin owns everything the driver does.
@@ -62,6 +63,7 @@ pub enum SessionDriver {
     Pi(openremote_pi::Driver),
     Opencode(openremote_opencode::Driver),
     Agy(openremote_agy::Driver),
+    Muse(openremote_muse::Driver),
     Freehand(openremote_acp::Driver),
     Plugin(PluginDriver),
     Acp(openremote_acp::Driver),
@@ -76,6 +78,7 @@ impl SessionDriver {
             SessionDriver::Claude(_)
             | SessionDriver::Codex(_)
             | SessionDriver::Opencode(_)
+            | SessionDriver::Muse(_)
             | SessionDriver::Freehand(_)
             | SessionDriver::Acp(_) => true,
             // Pi says so itself at start: an older one has no MCP.
@@ -99,6 +102,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Opencode(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Agy(driver) => driver.send_prompt(prompt).await,
+            SessionDriver::Muse(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Freehand(driver) => driver.send_prompt(prompt).await,
             // A plugin's prompt carries pictures only when its manifest
             // says the driver reads them; the driver refuses them otherwise.
@@ -135,6 +139,7 @@ impl SessionDriver {
                 "this harness applies model and effort when the chat starts - stop it and resume to change them".into(),
             )),
             SessionDriver::Pi(driver) => driver.apply_settings(settings).await,
+            SessionDriver::Muse(driver) => driver.apply_settings(settings).await,
             // The seam has no live-settings wire in v1: a plugin applies its
             // stored facts when the chat starts, and the supervisor restarts
             // a stopped chat onto a changed word.
@@ -155,6 +160,7 @@ impl SessionDriver {
             SessionDriver::Codex(driver) => driver.run_command(action, args).await,
             SessionDriver::Opencode(driver) => driver.run_command(action, args).await,
             SessionDriver::Pi(driver) => driver.run_command(action, args).await,
+            SessionDriver::Muse(driver) => driver.run_command(action, args).await,
             _ => Err(DriverError::Harness(format!(
                 "this App has no call for /{action} here"
             ))),
@@ -185,6 +191,7 @@ impl SessionDriver {
             SessionDriver::Claude(driver) => driver.ask_task_output(task).await.ok(),
             SessionDriver::Codex(driver) => driver.task_output(task),
             SessionDriver::Opencode(driver) => driver.ask_task_output(task),
+            SessionDriver::Muse(driver) => driver.task_output(task),
             _ => None,
         }
     }
@@ -199,6 +206,7 @@ impl SessionDriver {
             SessionDriver::Claude(driver) => driver.stop_task(task).await.map(Some),
             SessionDriver::Codex(driver) => driver.stop_task(task).await.map(|()| None),
             SessionDriver::Opencode(driver) => driver.stop_task(task).await.map(|()| None),
+            SessionDriver::Muse(driver) => driver.stop_task(task).await.map(|()| None),
             _ => Err(DriverError::Harness(
                 "this App has no call that stops one task".into(),
             )),
@@ -223,6 +231,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.interrupt().await,
             SessionDriver::Opencode(driver) => driver.interrupt().await,
             SessionDriver::Agy(driver) => driver.interrupt().await,
+            SessionDriver::Muse(driver) => driver.interrupt().await,
             SessionDriver::Freehand(driver) => driver.interrupt().await,
             SessionDriver::Plugin(driver) => driver.interrupt().await,
             SessionDriver::Acp(driver) => driver.interrupt().await,
@@ -275,6 +284,14 @@ impl SessionDriver {
                 driver.answer(harness_ref, choice, request).await?;
                 Ok(AnswerOutcome::default())
             }
+            SessionDriver::Muse(driver) => {
+                driver.answer(harness_ref, choice, request).await?;
+                Ok(AnswerOutcome {
+                    interrupts_turn: false,
+                    session_grant: openremote_muse::grants_more(choice, request)
+                        .then(|| tool_name.unwrap_or("tool").to_string()),
+                })
+            }
             SessionDriver::Freehand(driver) => {
                 driver.answer(harness_ref, choice, request).await?;
                 Ok(openremote_acp::answer_outcome(choice, request, tool_name))
@@ -307,6 +324,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.shutdown().await,
             SessionDriver::Opencode(driver) => driver.shutdown().await,
             SessionDriver::Agy(driver) => driver.shutdown().await,
+            SessionDriver::Muse(driver) => driver.shutdown().await,
             SessionDriver::Freehand(driver) => driver.shutdown().await,
             SessionDriver::Plugin(driver) => driver.shutdown().await,
             SessionDriver::Acp(driver) => driver.shutdown().await,
@@ -347,13 +365,17 @@ impl SessionDriver {
     /// codex does by design (`turn/steer`); pi does with the
     /// `streamingBehavior: "steer"` its driver puts on every prompt, which
     /// queues the message into the run, and the run settles once (read in
-    /// pi 1.4.0's rpc docs and its own prompt code, not yet on a live run).
+    /// pi 1.4.0's rpc docs and its own prompt code, not yet on a live run);
+    /// Muse does by design (`turn/steer`).
     /// The supervisor files such a message under the running turn instead
     /// of opening a new one that would never complete. Opencode stays out
     /// until its own mid-turn behavior is verified on a real install.
     pub fn steers_mid_turn(&self) -> bool {
         match self {
-            SessionDriver::Claude(_) | SessionDriver::Codex(_) | SessionDriver::Pi(_) => true,
+            SessionDriver::Claude(_)
+            | SessionDriver::Codex(_)
+            | SessionDriver::Pi(_)
+            | SessionDriver::Muse(_) => true,
             SessionDriver::Plugin(driver) => driver.steers_mid_turn(),
             _ => false,
         }
@@ -372,7 +394,7 @@ impl Backend {
             // App other than Kilo Code refuses them all.
             let refuses = matches!(
                 self,
-                Backend::Grok(_) | Backend::Agy(_) | Backend::Plugin(_)
+                Backend::Grok(_) | Backend::Agy(_) | Backend::Muse(_) | Backend::Plugin(_)
             );
             if refuses {
                 return Err(DriverError::Harness(format!(
@@ -405,6 +427,10 @@ impl Backend {
             Backend::Agy(resolution) => {
                 let (driver, rx) = openremote_agy::Driver::spawn(resolution, opts)?;
                 Ok((SessionDriver::Agy(driver), rx))
+            }
+            Backend::Muse(resolution) => {
+                let (driver, rx) = openremote_muse::Driver::spawn(resolution, opts).await?;
+                Ok((SessionDriver::Muse(driver), rx))
             }
             Backend::Freehand(target) => {
                 let (driver, rx) = crate::freehand::spawn(target, opts).await?;
@@ -460,6 +486,8 @@ impl Backend {
             Backend::Opencode(resolution) => openremote_opencode::commands(resolution, cwd)
                 .await
                 .map(Some),
+            // Muse's skill/list.
+            Backend::Muse(resolution) => openremote_muse::commands(resolution, cwd).await.map(Some),
             // A plugin driver that declares `"commands": true` answers
             // `--commands <folder>`; any other lists nothing through us.
             Backend::Plugin(plugin) => crate::plugin_driver::commands(&plugin.spec, cwd).await,
@@ -504,11 +532,12 @@ impl Backend {
             // `--session-dir`), OpenCode files them by project, and grok's,
             // Antigravity's and a plugin harness's own storage is unknown
             // here: none of them is known to find a conversation from
-            // another folder.
+            // another folder. Muse resumes one only in the folder it began in.
             Backend::Pi(_)
             | Backend::Opencode(_)
             | Backend::Grok(_)
             | Backend::Agy(_)
+            | Backend::Muse(_)
             | Backend::Freehand(_)
             | Backend::Plugin(_)
             | Backend::Acp(_) => false,
@@ -539,6 +568,10 @@ impl Backend {
             }
             // Antigravity's `agy models` prints its own catalog (TSV).
             Backend::Agy(resolution) => openremote_agy::driver::models(resolution).await.map(Some),
+            // Muse's model/list, for the login it runs on.
+            Backend::Muse(resolution) => {
+                openremote_muse::models_on(resolution, None).await.map(Some)
+            }
             // Microsoft Freehand: `freehand models` (empty list until a provider is ready).
             Backend::Freehand(target) => crate::freehand::models(target).await.map(Some),
             // A plugin declares its catalog in the manifest, in the harness's
@@ -582,6 +615,8 @@ impl Backend {
             // answer (observed live) - nothing pre-send; the first
             // step-start reports the model.
             Backend::Opencode(_) => None,
+            // Muse says so when the chat starts.
+            Backend::Muse(_) => None,
             // Antigravity's own settings file - the same source its
             // banner shows, verbatim (the effort rides inside the name).
             Backend::Agy(_) => openremote_agy::config::default_model().map(|m| (m, None)),
@@ -691,6 +726,13 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
         // Antigravity's effort rides in the model id; prompt images travel as
         // base64 blocks over stream-json stdin.
         "agy" => openremote_core::HarnessHonors {
+            attachments: true,
+            ..Default::default()
+        },
+        "muse" => openremote_core::HarnessHonors {
+            effort: true,
+            mcp: true,
+            tools: true,
             attachments: true,
             ..Default::default()
         },
@@ -912,6 +954,7 @@ impl HarnessRegistry {
                     "pi" => Backend::Pi(resolution.clone()),
                     "opencode" => Backend::Opencode(resolution.clone()),
                     "agy" => Backend::Agy(resolution.clone()),
+                    "muse" => Backend::Muse(resolution.clone()),
                     crate::kilo::ID => Backend::Acp(Box::new(AcpBackend {
                         config: crate::kilo::config(),
                         resolution: resolution.clone(),
@@ -933,6 +976,7 @@ impl HarnessRegistry {
         push("opencode", "OpenCode", &opencode);
         push("agy", "Antigravity", &found.agy);
         push(crate::kilo::ID, crate::kilo::NAME, &found.kilo);
+        push("muse", "Muse Code", &found.muse);
         {
             let path = freehand.display_path();
             let facts = path
@@ -1282,7 +1326,7 @@ fn custom_endpoint_supported(id: &str) -> bool {
 /// Canonical OpenRemote permission modes exposed for every built-in App
 /// that supports permission controls. Each driver translates these canonical
 /// ids into the underlying App's native CLI flags or protocol fields.
-/// Apps with an AI-reviewed Auto mode (Claude Code, Codex, Grok, Antigravity)
+/// Apps with an AI-reviewed Auto mode (Claude Code, Codex, Grok, Antigravity, Muse)
 /// also expose `auto`; OpenCode exposes the four base modes; Pi has no
 /// interactive approval system and stays empty.
 static CANONICAL_MODES_BASE: std::sync::LazyLock<Vec<PermissionWord>> =
@@ -1308,11 +1352,30 @@ static MODES_THAT_CANNOT_ASK: std::sync::LazyLock<Vec<PermissionWord>> =
         modes
     });
 
+/// Muse Code edits the project's files in every mode that may write, so there
+/// is no Accept edits to pick and Manual does not promise more than it does.
+static MUSE_MODES: std::sync::LazyLock<Vec<PermissionWord>> = std::sync::LazyLock::new(|| {
+    use openremote_core::model::{PERMISSION_ACCEPT_EDITS, PERMISSION_AUTO, PERMISSION_MANUAL};
+    let mut modes = openremote_core::model::canonical_permission_modes(true);
+    modes.retain(|mode| mode.word != PERMISSION_ACCEPT_EDITS);
+    for mode in &mut modes {
+        let says = match mode.word.as_str() {
+            PERMISSION_MANUAL => "Asks before commands. Muse edits project files without asking.",
+            PERMISSION_AUTO => "Muse reviews each step",
+            _ => continue,
+        };
+        mode.description = Some(says.into());
+    }
+    modes
+});
+
 /// The canonical permission mode each App runs when none is explicitly picked.
 /// `None` where the App has no permission controls at all (Pi).
 fn default_permission(id: &str) -> Option<&'static str> {
     match id {
-        "claude" | "grok" | "agy" | "opencode" => Some(openremote_core::model::PERMISSION_MANUAL),
+        "claude" | "grok" | "agy" | "opencode" | "muse" => {
+            Some(openremote_core::model::PERMISSION_MANUAL)
+        }
         "codex" => Some(openremote_core::model::PERMISSION_ACCEPT_EDITS),
         _ => None,
     }
@@ -1503,6 +1566,7 @@ fn permission_modes(id: &str) -> &'static [PermissionWord] {
         "claude" | "codex" => CANONICAL_MODES_WITH_AUTO.as_slice(),
         "grok" | "agy" => MODES_THAT_CANNOT_ASK.as_slice(),
         "opencode" => CANONICAL_MODES_BASE.as_slice(),
+        "muse" => MUSE_MODES.as_slice(),
         _ => &[],
     }
 }
@@ -1579,6 +1643,10 @@ mod tests {
         assert_eq!(
             parse_version("opencode v0.14.105\n"),
             Some("0.14.105".to_string())
+        );
+        assert_eq!(
+            parse_version("muse 1.5.5-R11585.1"),
+            Some("1.5.5".to_string())
         );
         assert_eq!(parse_version("no digits here"), None);
         assert_eq!(parse_version("1.2"), None);
@@ -1675,12 +1743,22 @@ mod tests {
         );
         assert_eq!(default_permission("opencode"), Some("manual"));
 
+        let muse: Vec<_> = permission_modes("muse").iter().collect();
+        assert_eq!(
+            muse.iter().map(|m| m.word.as_str()).collect::<Vec<_>>(),
+            ["manual", "plan", "auto", "bypass_permissions"]
+        );
+        assert_eq!(
+            muse[0].description.as_deref(),
+            Some("Asks before commands. Muse edits project files without asking.")
+        );
+
         // Pi has no interactive permission prompt system.
         assert_eq!(permission_modes("pi").len(), 0, "pi has no words");
         assert_eq!(default_permission("pi"), None);
 
         // Every default must be one of its own advertised modes.
-        for id in ["claude", "codex", "grok", "agy", "opencode"] {
+        for id in ["claude", "codex", "grok", "agy", "opencode", "muse"] {
             let default = default_permission(id).expect("words but no default");
             assert!(
                 permission_modes(id).iter().any(|w| w.word == default),
@@ -1728,6 +1806,9 @@ mod tests {
             agy.attachments && !agy.effort && !agy.fast && !agy.mcp && !agy.plugins && !agy.tools,
             "agy honors attachments and no unsupported flags: {agy:?}"
         );
+        let muse = honors("muse", None);
+        assert!(muse.effort && muse.mcp && muse.tools && muse.attachments);
+        assert!(!muse.fast && !muse.plugins);
         assert!(honors("opencode", Some("2.0.0")).attachments);
         assert!(honors("opencode", Some("2.0.0")).mcp);
         assert!(!honors("opencode", Some("1.16.0")).attachments);
@@ -1789,7 +1870,7 @@ mod tests {
         let missing = std::env::temp_dir().join("or-acp-registry-test-absent");
         let mut overrides = HashMap::new();
         // Override all built-ins so the test never probes real machine CLIs.
-        for id in ["codex", "grok", "pi", "opencode", "agy"] {
+        for id in ["codex", "grok", "pi", "opencode", "agy", "muse"] {
             overrides.insert(id.to_string(), missing.clone());
         }
         overrides.insert("claude".to_string(), exe.clone());

@@ -56,7 +56,7 @@ pub enum ChatCommand {
     },
     /// Create a new chat (optionally sending an initial prompt and waiting for its reply).
     New {
-        /// App / harness ID (e.g. claude, codex, grok, pi, opencode, agy, or an ACP id).
+        /// App / harness ID (e.g. claude, codex, grok, pi, opencode, agy, muse, or an ACP id).
         #[arg(long, alias = "harness")]
         app: String,
         /// Absolute workspace directory path.

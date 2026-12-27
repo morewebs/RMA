@@ -66,8 +66,8 @@ pub fn kind_of(name: &str) -> &'static str {
         "read" | "read_file" => "read",
         "grep" | "glob" | "grep_search" | "find" | "ls" | "list" | "list_dir" => "search",
         "webfetch" | "web_fetch" | "fetch" => "fetch",
-        "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "patch"
-        | "search_replace" => "edit",
+        "edit" | "write" | "edit_file" | "write_file" | "multiedit" | "notebookedit"
+        | "apply_patch" | "patch" | "search_replace" => "edit",
         "use_tool" => "mcp",
         _ => "other",
     }
@@ -282,7 +282,10 @@ fn is_picture(input: &Value) -> bool {
 
 /// Read an App's hook input. None for an event or an App this does not know.
 pub fn read(app: &str, raw: &Value) -> Option<Call> {
-    if !matches!(app, "claude" | "codex" | "grok" | "opencode" | "pi") {
+    if !matches!(
+        app,
+        "claude" | "codex" | "grok" | "opencode" | "pi" | "muse"
+    ) {
         return None;
     }
     let event = text(raw, &["hook_event_name"])?;
@@ -335,7 +338,9 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
             let shown = app == "grok" && kind == "read" && is_picture(&input);
             // Codex would make the agent's own script fail at this call.
             let scripted = app == "codex" && id.starts_with("exec-");
-            (Some(words), whole && !shown && !scripted)
+            // Muse rejects an answer that carries words for the result.
+            let fixed = app == "muse";
+            (Some(words), whole && !shown && !scripted && !fixed)
         }
     };
     // Grok names a subagent by its type and its own session.
@@ -791,6 +796,40 @@ mod tests {
         );
         let both = json!({"output": "N", "context": "note"});
         assert_eq!(answer("pi", &raw, &call, &both).unwrap(), both);
+    }
+
+    /// Muse drops an answer that holds one field it does not know.
+    #[test]
+    fn muse_is_told_a_stop_and_a_note_and_nothing_else() {
+        let before = json!({"hook_event_name": "PreToolUse", "tool_name": "write_file",
+                            "tool_input": {"path": "a"}, "tool_use_id": "c1"});
+        let call = read("muse", &before).unwrap();
+        assert_eq!(call.kind, "edit");
+        assert_eq!(
+            answer("muse", &before, &call, &json!({"deny": "no"})).unwrap(),
+            json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "no",
+            }})
+        );
+        let after = end("bash", json!("a"));
+        let call = read("muse", &after).unwrap();
+        assert!(!call.can_replace);
+        assert_eq!(answer("muse", &after, &call, &json!({"output": "N"})), None);
+        assert_eq!(
+            answer(
+                "muse",
+                &after,
+                &call,
+                &json!({"output": "N", "context": "note"})
+            )
+            .unwrap(),
+            json!({"hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": "note",
+            }})
+        );
     }
 
     #[test]

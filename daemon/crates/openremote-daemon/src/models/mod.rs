@@ -33,7 +33,7 @@ const APPS: [(&str, &str); 6] = [
     ("freehand", "Freehand"),
 ];
 /// The other built-in Apps. Nothing RMA knows of points them at a model source.
-const NOT_YET_APPS: [&str; 2] = ["grok", "agy"];
+const NOT_YET_APPS: [&str; 3] = ["grok", "agy", "muse"];
 const NOT_YET: &str = "Not supported yet";
 const NOT_TESTED: &str = "Not tested yet";
 /// How often the background loop looks whether a day has passed.

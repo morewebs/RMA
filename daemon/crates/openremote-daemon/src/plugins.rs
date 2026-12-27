@@ -63,6 +63,7 @@ const HARNESS_IDS: &[&str] = &[
     "opencode",
     "agy",
     crate::kilo::ID,
+    "muse",
 ];
 
 #[derive(Debug, thiserror::Error)]

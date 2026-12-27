@@ -46,6 +46,7 @@ pub fn workspace_interests(workspace: &Path) -> Vec<PathBuf> {
         ".agents/workflows",
         ".agent/workflows",
         ".agent/skills",
+        ".muse/skills",
     ]
     .iter()
     .map(|rel| workspace.join(rel))
@@ -72,6 +73,7 @@ pub fn home_interests(home: &Path) -> Vec<PathBuf> {
         ".pi/agent/extensions",
         ".grok/commands",
         ".grok/skills",
+        ".config/muse/skills",
         ".gemini/antigravity/global_workflows",
         ".gemini/antigravity/skills",
     ]

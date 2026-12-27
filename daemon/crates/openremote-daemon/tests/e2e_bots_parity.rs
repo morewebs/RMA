@@ -486,7 +486,9 @@ async fn e2e_live_handoff_bridge_hop_cap_and_needs_you_inbox() {
     ));
     let mut overrides = std::collections::HashMap::new();
     let fixture = common::fixture_agent();
-    for id in ["claude", "codex", "grok", "pi", "opencode", "agy", "kilo"] {
+    for id in [
+        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "muse",
+    ] {
         overrides.insert(id.to_string(), fixture.clone());
     }
     let supervisor = Supervisor::new(store.clone(), HarnessRegistry::probe(&overrides, &[]).await);

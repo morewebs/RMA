@@ -25,6 +25,7 @@ openremote-grok = { path = "../openremote-grok" }
 openremote-pi = { path = "../openremote-pi" }
 openremote-opencode = { path = "../openremote-opencode" }
 openremote-agy = { path = "../openremote-agy" }
+openremote-muse = { path = "../openremote-muse" }
 openremote-acp = { path = "../openremote-acp" }
 openremote-cloud = { path = "../openremote-cloud" }
 openremote-browser = { path = "../openremote-browser" }

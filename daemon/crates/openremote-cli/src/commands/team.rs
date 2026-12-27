@@ -38,7 +38,7 @@ pub enum TeamCommand {
     },
     /// Spawn a child worker on any installed harness (supports isolated git worktrees & --wait).
     Spawn {
-        /// Target harness id (e.g. claude, codex, opencode, pi, grok, agy).
+        /// Target harness id (e.g. claude, codex, opencode, pi, grok, agy, muse).
         #[arg(long, alias = "app")]
         harness: String,
         /// Task brief for the worker (pass '-' to read from stdin).

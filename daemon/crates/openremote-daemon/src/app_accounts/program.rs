@@ -49,7 +49,8 @@ impl Program {
             | Backend::Grok(found)
             | Backend::Pi(found)
             | Backend::Opencode(found)
-            | Backend::Agy(found) => Self::Cli(found.clone()),
+            | Backend::Agy(found)
+            | Backend::Muse(found) => Self::Cli(found.clone()),
             Backend::Freehand(target) => Self::Freehand(target.clone()),
             Backend::Acp(app) => Self::Acp {
                 resolution: app.resolution.clone(),

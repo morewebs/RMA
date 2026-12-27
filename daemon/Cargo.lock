@@ -1611,6 +1611,7 @@ dependencies = [
  "openremote-grok",
  "openremote-harness",
  "openremote-machine",
+ "openremote-muse",
  "openremote-opencode",
  "openremote-pi",
  "openremote-recap",

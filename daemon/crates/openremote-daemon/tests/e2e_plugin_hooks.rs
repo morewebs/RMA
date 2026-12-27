@@ -394,6 +394,28 @@ async fn a_plugin_stops_a_tool_call_and_changes_what_the_agent_reads() {
     assert_eq!(heard[2]["params"]["output"], "BIG", "{}", heard[2]);
 }
 
+/// How Muse takes a hook on its command line is not written down, so one that
+/// refuses it still runs the chat, and the chat says what is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_muse_that_takes_no_hook_still_answers() {
+    let daemon = start_daemon(&[("muse", fixture_agent())]).await;
+    let folder = hook_plugin(json!(["tool_start"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(Some("no-hook"));
+    let id = chat_in(&daemon, &ws, "muse").await;
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    let path = format!("/sessions/{id}/events");
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    assert!(
+        dump(&events).contains("plugins that do are off in this chat"),
+        "{}",
+        dump(&events)
+    );
+    let runs = std::fs::read_to_string(ws.path().join("fixture-muse-argv")).unwrap();
+    let hooked: Vec<bool> = runs.lines().map(|run| run.contains("hooks.")).collect();
+    assert_eq!(hooked, [true, false], "{runs}");
+}
+
 /// Grok ends the turn at a call it would ask about. Tools marked read-only run
 /// there without a question; the others are answered, so the turn goes on.
 #[tokio::test(flavor = "multi_thread")]

@@ -1092,7 +1092,7 @@ mod tests {
     #[test]
     fn only_an_app_that_relists_on_a_change_is_listed_tools_in_stages() {
         assert!(stages_tools("claude"));
-        for harness in ["codex", "freebuff", "opencode", "pi", "grok", "agy"] {
+        for harness in ["codex", "freebuff", "opencode", "pi", "grok", "agy", "muse"] {
             assert!(!stages_tools(harness), "{harness}");
         }
     }

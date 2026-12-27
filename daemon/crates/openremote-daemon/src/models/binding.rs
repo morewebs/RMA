@@ -317,7 +317,7 @@ mod tests {
         // Not checked yet.
         assert_eq!(to("claude", &[]), Ok((Messages, None)));
         assert_eq!(to("pi", &[]), Ok((Chat, None)));
-        for app in ["grok", "agy", "hermes"] {
+        for app in ["grok", "agy", "muse", "hermes"] {
             assert!(to(app, &[Chat]).is_err());
         }
     }

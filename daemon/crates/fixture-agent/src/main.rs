@@ -26,6 +26,7 @@ mod agy;
 mod codex;
 mod grok;
 mod mcp_server;
+mod muse;
 mod opencode;
 mod pi;
 mod sidecar;
@@ -50,20 +51,30 @@ pub fn record(file: impl AsRef<std::path::Path>, line: &str) {
 /// the machine's own keys came along.
 fn record_account(argv: &[String]) {
     let homes = std::ffi::OsStr::new("homes");
-    let home = ["GROK_HOME", "PI_CODING_AGENT_DIR", "OPENCODE_DB"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .find_map(|path| {
-            std::path::Path::new(&path)
-                .ancestors()
-                .find(|folder| folder.parent().and_then(|all| all.file_name()) == Some(homes))
-                .map(std::path::Path::to_path_buf)
-        });
+    let home = [
+        "GROK_HOME",
+        "PI_CODING_AGENT_DIR",
+        "OPENCODE_DB",
+        "XDG_CONFIG_HOME",
+    ]
+    .into_iter()
+    .filter_map(std::env::var_os)
+    .find_map(|path| {
+        std::path::Path::new(&path)
+            .ancestors()
+            .find(|folder| folder.parent().and_then(|all| all.file_name()) == Some(homes))
+            .map(std::path::Path::to_path_buf)
+    });
     let Some(home) = home else { return };
-    let keys = ["XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
-        .into_iter()
-        .filter(|name| std::env::var_os(name).is_some())
-        .collect::<Vec<_>>();
+    let keys = [
+        "XAI_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "META_API_KEY",
+    ]
+    .into_iter()
+    .filter(|name| std::env::var_os(name).is_some())
+    .collect::<Vec<_>>();
     let run = serde_json::json!({
         "argv": argv, "keys": keys, "config": std::env::var("OPENCODE_CONFIG_CONTENT").ok(),
     });
@@ -76,7 +87,7 @@ fn record_account(argv: &[String]) {
 /// `cargo test` never rebuilds this binary: an old one turns a scenario it has
 /// not heard of into a plain turn, the event the test waits for never arrives,
 /// and half a minute later the report blames the daemon. A scenario added to a
-/// match below or in `codex.rs`, `grok.rs`, `pi.rs`, `opencode.rs` or `agy.rs`
+/// match below or in `codex.rs`, `grok.rs`, `pi.rs`, `opencode.rs`, `muse.rs` or `agy.rs`
 /// belongs here too; forgetting refuses a valid run with this list in the
 /// message, which is the loud direction to be wrong in.
 pub const SCENARIOS: &[&str] = &[
@@ -127,6 +138,11 @@ pub const SCENARIOS: &[&str] = &[
     "noisy-start",
     "late-init",
     "model",
+    "tools",
+    "approve-parts",
+    "signed-out",
+    "in-use",
+    "no-hook",
 ];
 
 /// One whole Messages request over plain HTTP, and the text of its answer.
@@ -289,6 +305,10 @@ fn main() {
     }
     if argv.iter().any(|a| a == "--mode") {
         pi::main_pi();
+        return;
+    }
+    if muse::is_muse(&argv) {
+        muse::main_muse(&argv);
         return;
     }
     if argv.iter().any(|a| a == "serve") {

@@ -132,6 +132,7 @@ pub fn builtins(harness: &str) -> &'static [Builtin] {
         "pi" => PI,
         "grok" => GROK,
         "agy" => AGY,
+        "muse" => MUSE,
         _ => &[],
     }
 }
@@ -236,7 +237,7 @@ mod tests {
 
     #[test]
     fn every_table_is_well_formed() {
-        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
+        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy", "muse"] {
             let mut seen = std::collections::BTreeSet::new();
             for b in builtins(harness) {
                 for word in std::iter::once(&b.name).chain(b.aliases.iter()) {
@@ -268,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_side_question_runs_where_the_app_has_it_and_is_refused_elsewhere() {
-        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
+        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy", "muse"] {
             let row = builtins(harness).iter().find(|b| b.answers_to("btw"));
             let route = row.map(|b| b.route);
             let wanted = if harness == "claude" {
@@ -282,7 +283,7 @@ mod tests {
 
     #[test]
     fn every_console_row_names_an_action_the_console_runs() {
-        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
+        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy", "muse"] {
             for b in builtins(harness)
                 .iter()
                 .filter(|b| b.route == Route::Console)
@@ -364,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_console_command_with_no_native_word_is_refused_from_elsewhere() {
-        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy"] {
+        for harness in ["claude", "codex", "opencode", "pi", "grok", "agy", "muse"] {
             for b in builtins(harness)
                 .iter()
                 .filter(|b| b.route == Route::Console)
