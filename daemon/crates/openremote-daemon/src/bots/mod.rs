@@ -4,8 +4,11 @@
 //! background routine/cron/webhook scheduler, SSRF-checked AG-UI client,
 //! Teach-a-Bot learning store, and immutable per-bot activity logs.
 
+pub(crate) mod address;
 pub mod agui;
 pub mod connectors;
+pub(crate) mod events;
+pub(crate) mod github_events;
 pub(crate) mod loops;
 pub mod mcp;
 pub(crate) mod memory_view;
@@ -24,8 +27,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use futures_util::future::BoxFuture;
 use openremote_bots::{
     ArtifactStore, BotBackend, BotError, BotStore, BriefMode, ConnectorKind, DemonstrationStep,
-    FATIGUE_FAILURE_LIMIT, FatigueAlert, GuardRule, InitiatorKind, MemoryStore, PolicyStore,
-    PreferencesStore, Routine, RoutineError, RoutinesStore, RunOutcome, now_ms,
+    EventsStore, FATIGUE_FAILURE_LIMIT, FatigueAlert, GuardRule, InitiatorKind, MemoryStore,
+    PolicyStore, PreferencesStore, Routine, RoutineError, RoutinesStore, RunOutcome, now_ms,
     redact_pii_and_tokens, sanitize_demonstration_step,
 };
 use openremote_core::{SessionId, fsx};
@@ -33,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use events::FinishedChat;
 pub use routes::router;
 use secrets::{
     FileSecretStore, SavedLoginStore, SecretRedactor, SecretStore, VaultCredentialStore,
@@ -313,6 +317,17 @@ pub trait BotRuntimeBridge: Send + Sync {
     /// last did.
     fn heard_since_a_person(&self, _chat: &SessionId) -> Vec<SessionId> {
         Vec::new()
+    }
+
+    /// A chat after its last turn. None for one no person drives: a bot's, a
+    /// worker's, a rule's, or one an agent wrote to last.
+    fn finished_chat(&self, _chat: &SessionId) -> Option<FinishedChat> {
+        None
+    }
+
+    /// The GitHub repositories of this computer's projects, `owner/name`.
+    fn repositories<'a>(&'a self) -> BoxFuture<'a, Vec<String>> {
+        events::no_repositories()
     }
 }
 
@@ -649,6 +664,8 @@ pub struct BotsState {
     pub runtime_bridge: Arc<RwLock<Option<Arc<dyn BotRuntimeBridge>>>>,
     /// What the bots wait to hear.
     pub(crate) loops: loops::LoopStore,
+    /// What starts routines besides the clock.
+    pub(crate) events: Arc<events::Events>,
     /// How much of its bot's memory each chat has seen.
     pub(crate) memory_views: memory_view::MemoryViews,
     data_dir: PathBuf,
@@ -686,6 +703,7 @@ impl BotsState {
             redactor,
             runtime_bridge: Arc::new(RwLock::new(None)),
             loops: loops::LoopStore::in_data_dir(&dir),
+            events: Arc::new(events::Events::new(EventsStore::in_data_dir(&dir))),
             memory_views: memory_view::MemoryViews::in_data_dir(&dir),
             data_dir: dir,
             io_lock: Arc::new(Mutex::new(())),

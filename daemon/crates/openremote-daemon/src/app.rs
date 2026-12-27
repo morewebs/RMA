@@ -8,16 +8,16 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use openremote_bots::BriefMode;
-use openremote_core::{SessionId, SessionStatus, Store};
+use openremote_core::{EventPayload, SessionId, SessionStatus, Store};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::app_checks::{Checks, Found};
-use crate::bots::loops::{Hops, On, Wait};
+use crate::bots::loops::{self, Hops, On, Wait};
 use crate::bots::{
-    BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult, RunOf,
-    ScheduledTurnRequest, WebhookTurnRequest,
+    BotActivityEntry, BotRuntimeBridge, FinishedChat, HandoffDispatchRequest,
+    HandoffDispatchResult, RunOf, ScheduledTurnRequest, WebhookTurnRequest,
 };
 use crate::http;
 use crate::ledger::{Fresh, Kind, Sources};
@@ -730,6 +730,62 @@ impl BotRuntimeBridge for DaemonBotBridge {
         app.map(|app| app.supervisor.heard_since_a_person(chat))
             .unwrap_or_default()
     }
+
+    fn finished_chat(&self, chat: &SessionId) -> Option<FinishedChat> {
+        let app = self.app.upgrade()?;
+        let supervisor = &app.supervisor;
+        let session = supervisor.session(chat).ok()?;
+        let on_its_own = session.bot_id.is_some()
+            || session.parent.is_some()
+            || session.rule_id.is_some()
+            || session.started_by.is_some();
+        if on_its_own || !supervisor.heard_since_a_person(chat).is_empty() {
+            return None;
+        }
+        let events = supervisor.turn_events(chat);
+        let turn = events.iter().rev().find_map(|event| match &event.payload {
+            EventPayload::MessageAdded { message } => Some(message.turn),
+            _ => None,
+        })?;
+        let quiet = matches!(session.status, SessionStatus::Idle | SessionStatus::Stopped);
+        let reply = loops::said_in(&events, turn).pop();
+        let folder = session.workspace.map(|folder| folder.display().to_string());
+        let facts = [
+            ("title", session.title),
+            ("app", Some(session.harness)),
+            ("folder", folder),
+            ("last_reply", reply),
+        ];
+        Some(FinishedChat {
+            at_rest: quiet && !supervisor.with_store(|s| s.goes_on(chat)),
+            turn,
+            facts: facts
+                .into_iter()
+                .filter_map(|(name, said)| Some((name.to_string(), cut_short(&said?))))
+                .collect(),
+        })
+    }
+
+    fn repositories<'a>(&'a self) -> BoxFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let Some(app) = self.app.upgrade() else {
+                return Vec::new();
+            };
+            let projects = app.supervisor.projects();
+            let folders = projects.into_iter().flat_map(|project| project.folders);
+            crate::chat_git::github_repositories(folders.collect()).await
+        })
+    }
+}
+
+/// So much of a chat's own words goes to a routine that waits for its end.
+fn cut_short(said: &str) -> String {
+    const MOST: usize = 4_000;
+    let mut short: String = said.chars().take(MOST).collect();
+    if short.len() < said.len() {
+        short.push_str(" [...]");
+    }
+    short
 }
 
 fn emit_data_changed(

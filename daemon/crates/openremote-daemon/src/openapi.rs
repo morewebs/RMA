@@ -849,6 +849,42 @@ fn bot_parity_paths() -> Value {
                 }
             }
         },
+        "/event-routines": {
+            "get": {
+                "operationId": "listRoutineEvents",
+                "summary": "List what can start a routine besides the clock, what each needs, and the GitHub repositories of this computer's projects",
+                "responses": {
+                    "200": json_response("Events and repositories", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createEventRoutine",
+                "summary": "Create a routine that starts when something happens",
+                "responses": {
+                    "201": json_response("Created routine", json!({ "type": "object" })),
+                    "400": json_response("An event that is not known or lacks its repository", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/event-routines/{id}/address": {
+            "parameters": [path_id_param("id", "Routine id")],
+            "get": {
+                "operationId": "getRoutineAddress",
+                "summary": "Read the web address that starts a routine, its secret included (this computer only)",
+                "responses": {
+                    "200": json_response("The address", json!({ "type": "object" })),
+                    "404": json_response("Routine without an address", ref_schema("ErrorResponse"))
+                }
+            },
+            "post": {
+                "operationId": "renewRoutineAddress",
+                "summary": "Make a new web address for a routine and end the old one (this computer only)",
+                "responses": {
+                    "200": json_response("The new address", json!({ "type": "object" })),
+                    "404": json_response("Routine without an address", ref_schema("ErrorResponse"))
+                }
+            }
+        },
         "/goals": {
             "get": {
                 "operationId": "listGoals",

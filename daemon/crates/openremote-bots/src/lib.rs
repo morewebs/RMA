@@ -47,8 +47,8 @@ pub use brief::{
     build_bot_brief_with_tools, format_attributed_message, format_memory_context_envelope,
 };
 pub use events::{
-    EventBatch, EventKind, EventMemory, EventsStore, Happening, Held, HeldReason, RoutineEvent,
-    event_prompt, is_repository,
+    EVENT_CATCH_UP_MS, EventBatch, EventKind, EventMemory, EventsStore, Happening, Held,
+    HeldReason, RoutineEvent, event_prompt, is_repository,
 };
 pub use guard::{
     GuardAction, GuardAuditEntry, GuardDecision, GuardRequest, GuardRule, GuardRuleKind,

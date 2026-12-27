@@ -615,6 +615,44 @@ pub fn is_github(url: &str) -> bool {
     lower.contains("github.com/") || lower.contains("github.com:")
 }
 
+/// `owner/name` of a remote on github.com.
+fn github_name(url: &str) -> Option<String> {
+    const HOST: &str = "github.com";
+    let url = safe_url(url);
+    let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+    let rest = rest.strip_prefix("git@").unwrap_or(rest);
+    let host = rest.get(..HOST.len())?;
+    let path = rest[HOST.len()..].strip_prefix(['/', ':'])?;
+    let path = path.trim_end_matches('/');
+    let name = path.strip_suffix(".git").unwrap_or(path);
+    let known = host.eq_ignore_ascii_case(HOST) && openremote_bots::is_repository(name);
+    known.then(|| name.to_string())
+}
+
+/// The GitHub repositories these folders are copies of, in their order.
+pub(crate) async fn github_repositories(folders: Vec<PathBuf>) -> Vec<String> {
+    use futures_util::StreamExt as _;
+    const MOST_FOLDERS: usize = 60;
+    const AT_ONCE: usize = 8;
+    let remotes = futures_util::stream::iter(folders.into_iter().take(MOST_FOLDERS))
+        .map(|folder| async move { git_text(&folder, &["remote", "-v"]).await })
+        .buffered(AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+    let mut names: Vec<String> = Vec::new();
+    // A folder that is no repository has none.
+    for line in remotes.iter().flatten().flat_map(|said| said.lines()) {
+        let url = line.split_whitespace().nth(1);
+        let Some(name) = url.and_then(github_name) else {
+            continue;
+        };
+        if !names.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 #[derive(Serialize)]
 struct Commit {
     sha: String,
@@ -1440,6 +1478,28 @@ pub fn routes() -> Router<Arc<App>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remote_on_github_names_its_repository() {
+        for url in [
+            "https://github.com/acme/app.git",
+            "https://me:token@github.com/acme/app",
+            "git@github.com:acme/app.git",
+            "ssh://git@github.com/acme/app.git",
+            "https://GitHub.com/acme/app/",
+        ] {
+            assert_eq!(github_name(url).as_deref(), Some("acme/app"), "{url}");
+        }
+        for url in [
+            "https://gitlab.com/acme/app.git",
+            "https://github.com.evil.example/acme/app",
+            "https://github.com/acme",
+            "../app",
+            "",
+        ] {
+            assert_eq!(github_name(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn porcelain_v2_reads_the_branch_line_and_every_kind_of_file() {

@@ -452,7 +452,7 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
             }));
             tools.push(json!({
                 "name": "complete_goal",
-                "description": "Complete one of your goals. Pauses routines made only for it.",
+                "description": "Complete one of your goals. Pauses routines made only for it. Also ends a routine of yours that says when it ends.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1196,7 +1196,18 @@ pub async fn dispatch_tool_async(
         "complete_goal" => {
             require_write(tool_name, ctx.mode, constraints)?;
             let parsed: CompleteGoalArgs = parse_args(tool_name, args)?;
-            // Enforce self-scoping: a Bot can only complete its own goal.
+            // Enforce self-scoping: a Bot can only complete its own goal, or a
+            // routine of its own that has an end.
+            let ends = state.routines.list_routines()?.into_iter().any(|r| {
+                let has_end = r.event.is_some_and(|event| event.until.is_some());
+                r.id == parsed.goal_id && r.bot_id == ctx.bot_id && has_end
+            });
+            if ends {
+                let routine = state.routines.complete_routine(&parsed.goal_id)?;
+                let said = format!("Ended routine '{}'", routine.id);
+                log_mcp_activity(state, ctx, "mcp.complete_goal", said)?;
+                return Ok(json!({ "ok": true, "routine": routine }));
+            }
             let owns_goal = state
                 .routines
                 .list_goals()?
@@ -2124,6 +2135,40 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(completed["disabled_routines"], json!([rt_id]));
+
+        // A routine that says when it ends is ended the same way, one that
+        // does not say so is no goal.
+        let event = |until: Option<&str>| {
+            state
+                .routines
+                .create_event_routine(openremote_bots::NewEventRoutine {
+                    bot_id: "review-bot".into(),
+                    owner_id: "local".into(),
+                    name: "Checks".into(),
+                    instruction: "Fix it".into(),
+                    event: openremote_bots::RoutineEvent {
+                        kind: openremote_bots::EventKind::ChatFinished,
+                        repository: None,
+                        only_tells: false,
+                        until: until.map(str::to_string),
+                    },
+                    enabled: true,
+                    replaces: None,
+                })
+                .unwrap()
+                .id
+        };
+        let (ends, stays) = (event(Some("three green runs")), event(None));
+        let end = |id: &str| json!({ "goal_id": id });
+        let ended = dispatch_tool_async(&state, &ctx, "complete_goal", end(&ends))
+            .await
+            .unwrap();
+        assert_eq!(ended["routine"]["enabled"], false);
+        assert!(
+            dispatch_tool_async(&state, &ctx, "complete_goal", end(&stays))
+                .await
+                .is_err()
+        );
 
         // 6. Artifacts create, read, edit, patch, list.
         let created = dispatch_tool_async(

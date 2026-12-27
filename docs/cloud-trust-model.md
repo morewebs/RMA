@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-269 rows: 5 Sync, 218 Machine, 42 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+271 rows: 5 Sync, 220 Machine, 42 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (217)
+### Machine tier (220)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -208,6 +208,8 @@ sessions.
 | `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
 | `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks, or learn the id of a private chat it ran in |
 | `GET /routines/{id}/runs` | Machine | list execution history records for a routine | learn the id of a private chat a run was in |
+| `GET /event-routines` | Machine | see what can start a routine on this machine besides the clock, whether its GitHub sign-in works, and the GitHub repositories of its projects | learn who is signed in or read a credential |
+| `POST /event-routines` | Machine | create a routine that starts when something happens, or put one in the place of an older record | read or renew the web address of one, or exceed the per-user cap |
 | `GET /goals` | Machine | list outcome goals across bots on this machine | - |
 | `POST /goals` | Machine | create a goal for a bot on this machine | mix conflicting ends_when_met and recurring flags |
 | `POST /goals/{id}/pause` | Machine | pause an active goal | - |

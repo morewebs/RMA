@@ -8,6 +8,9 @@
 //! 3. Checks and the Chief of Staff's sweeps.
 //! 4. Webhook deliveries that wait in the queue, past the bot's access rules.
 //!
+//! Routines that start when something happens have a loop of their own beside
+//! this one (`events.rs`), so a slow answer from outside holds up no clock.
+//!
 //! A run is started here and followed to its end in `settle.rs`. Nothing is
 //! started again while its last run is still at work.
 
@@ -20,7 +23,8 @@ use chrono_tz::Tz;
 use futures_util::StreamExt;
 use openremote_bots::{
     AuditEvent, BotConfig, BotJob, BriefMode, CheckIn, ConnectorKind, CredentialKind, CronSchedule,
-    FatigueAlert, InitiatorKind, MAX_UNATTENDED_STEPS, Routine, local_zone, now_ms,
+    EventBatch, FatigueAlert, InitiatorKind, MAX_UNATTENDED_STEPS, Routine, event_prompt,
+    local_zone, now_ms,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -165,14 +169,25 @@ pub fn spawn_bot_scheduler(state: BotsState) -> tokio::task::JoinHandle<()> {
         if let Err(e) = state.routines.refresh_next_fires(now_ms()) {
             eprintln!("warning: routines: {e}");
         }
-        let mut tracker = SchedulerTracker::in_data_dir(&state.data_dir);
-        let mut ticker = tokio::time::interval(interval_dur);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticker.tick().await;
-            let _ = run_scheduler_tick(&state, &mut tracker, now_ms()).await;
+        if let Err(e) = state.routines.set_aside_old_events() {
+            eprintln!("warning: routines that wait for an event: {e}");
         }
+        // One task for both, so whoever stops the clock stops them.
+        tokio::join!(
+            keep_time(&state, interval_dur),
+            super::events::run(state.clone())
+        );
     })
+}
+
+async fn keep_time(state: &BotsState, every: Duration) {
+    let mut tracker = SchedulerTracker::in_data_dir(&state.data_dir);
+    let mut ticker = tokio::time::interval(every);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticker.tick().await;
+        let _ = run_scheduler_tick(state, &mut tracker, now_ms()).await;
+    }
 }
 
 /// Something to start now.
@@ -470,11 +485,36 @@ pub(crate) async fn start_routine(
     bridge: &dyn BotRuntimeBridge,
     routine: &Routine,
 ) -> Result<String, (String, FatigueAlert)> {
+    // By hand or by the clock: nothing has happened.
+    start_for(state, bridge, routine, &EventBatch::by_hand(now_ms())).await
+}
+
+/// As `start_routine`, for what happened. A routine without an event has no use
+/// for it. What others wrote goes into the prompt and nowhere else.
+pub(crate) async fn start_for(
+    state: &BotsState,
+    bridge: &dyn BotRuntimeBridge,
+    routine: &Routine,
+    batch: &EventBatch,
+) -> Result<String, (String, FatigueAlert)> {
     let bot = &routine.bot_id;
+    let (prompt, mode) = match &routine.event {
+        None => (routine.instruction.clone(), BriefMode::Interactive),
+        Some(event) => {
+            let tell_only = event.only_tells.then_some(TELL_ONLY);
+            let said = &routine.instruction;
+            let prompt = event_prompt(said, &routine.id, event, batch, tell_only);
+            let mode = match event.only_tells {
+                true => BriefMode::LookAround,
+                false => BriefMode::Interactive,
+            };
+            (prompt, mode)
+        }
+    };
     let req = ScheduledTurnRequest {
         bot_id: bot.clone(),
-        prompt: routine.instruction.clone(),
-        mode: BriefMode::Interactive,
+        prompt,
+        mode,
         initiator_kind: InitiatorKind::Routine,
         initiator_id: Some(routine.id.clone()),
         target_session_id: routine.target_session_id.clone(),

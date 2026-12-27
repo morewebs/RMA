@@ -229,7 +229,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (217)
+    // Machine tier (220)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -404,6 +404,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/routines/{id}/resume", Tier::Machine),
     ("POST", "/routines/{id}/run", Tier::Machine),
     ("GET", "/routines/{id}/runs", Tier::Machine),
+    ("GET", "/event-routines", Tier::Machine),
+    ("POST", "/event-routines", Tier::Machine),
     ("GET", "/goals", Tier::Machine),
     ("POST", "/goals", Tier::Machine),
     ("POST", "/goals/{id}/pause", Tier::Machine),
@@ -6447,6 +6449,7 @@ mod bot_parity_http_tests {
                     && !path.contains("/callback-token")
                     && !path.starts_with("/bots/callbacks/")
                     && !path.contains("/webhooks/")
+                    && !path.contains("/event-routines/")
                     && *path != "/assistant-imports",
                 "{method} {path} must stay strictly local-only"
             );
