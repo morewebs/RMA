@@ -5,6 +5,7 @@ import AutomationReview, { useRunReview } from './AutomationReview.jsx'
 import AutomationRule from './AutomationRule.jsx'
 import AutomationStarter from './AutomationStarter.jsx'
 import BotRoutines from './BotRoutines.jsx'
+import LimitRules from './LimitRules.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import { useConsole } from './state/console.jsx'
 import { RULE_EMPTY_NONE, machineNotice, ruleCountLine, ruleEmptyLine, searchRules } from './automation.js'
@@ -13,6 +14,7 @@ import { onJobRequest, takeJobRequest } from './chat-to-job.js'
 import { useKeyboard } from './keyboard.jsx'
 import { signedIn } from './cloud.js'
 import { errorCopy } from './error-copy.js'
+import { useLimitRules } from './use-limit-rules.js'
 import { nextRunLabel, nextScheduledRule } from './next-run.js'
 import { routinesRequest } from './routines.js'
 import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl, ruleRequest } from './rule-run.js'
@@ -37,6 +39,9 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const [showAllRuns, setShowAllRuns] = useState(false)
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
+  const [editingLimit, setEditingLimit] = useState(null)
+  const limits = useLimitRules(api)
+  const hasLimits = Boolean(limits.saved && (limits.saved.rules.length || Object.keys(limits.saved.switches).length))
   const [starting, setStarting] = useState(false)
   const [addingRoutine, setAddingRoutine] = useState(false)
   const [query, setQuery] = useState('')
@@ -171,7 +176,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         <header className="am-head" data-page-head="">
           <div>
             <h1>Automations</h1>
-            <p>{view === 'routines' ? 'What your bots do without being asked.' : 'Start chats on a schedule or when a webhook arrives.'}</p>
+            <p>{view === 'routines' ? 'What your bots do without being asked.' : 'Start chats on a schedule or from a webhook, and let them go on after a limit.'}</p>
           </div>
           <button type="button" className="am-button am-button--primary" onClick={() => (view === 'routines' ? setAddingRoutine(true) : setStarting(true))}>
             <Plus size={16} aria-hidden="true" /> {view === 'routines' ? 'New routine' : 'New rule'}
@@ -234,7 +239,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
                 </div>
               )}
 
-              {rules.length === 0 ? (
+              {rules.length === 0 ? !hasLimits && (
                 <div className="am-empty">
                   <CalendarDots size={30} aria-hidden="true" />
                   <h2>{RULE_EMPTY_NONE}</h2>
@@ -294,6 +299,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
                   </div>
                 </>
               )}
+              {hasLimits && <LimitRules limits={limits} harnesses={harnesses} projects={projects ?? []}
+                sessionIds={sessionIds} onOpenChat={onOpenChat} onEdit={setEditingLimit} />}
             </>
           )}
         </section>
@@ -309,12 +316,13 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
       </div>
 
       {starting && (
-        <AutomationStarter onClose={() => setStarting(false)} onDraft={(draft) => {
+        <AutomationStarter limits={limits.saved !== null} onClose={() => setStarting(false)} onDraft={(draft) => {
           setStarting(false)
           setEditing(draft)
         }} />
       )}
-      {editing != null && <AutomationForm key={editing.id ?? 'new'} rule={editing} onClose={() => setEditing(null)} />}
+      {editing != null && <AutomationForm key={editing.id ?? 'new'} rule={editing} limits={limits} onClose={() => setEditing(null)} />}
+      {editingLimit && <AutomationForm key={editingLimit.id} rule={null} limits={limits} limitRule={editingLimit} onClose={() => setEditingLimit(null)} />}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowRight, CaretDown, ChatCircle, FileText, Plus, TextAa, X } from '@phosphor-icons/react'
+import { ArrowRight, CaretDown, ChatCircle, FileText, HourglassMedium, Plus, TextAa, X } from '@phosphor-icons/react'
 import { automationPresets, presetDraft, suggestPresets } from './automation-presets.js'
 import { newChatStart, startRule } from './defaults.js'
 import { useDialog } from './dialog-focus.js'
@@ -12,7 +12,7 @@ import { useBack } from './use-back.js'
 
 const PRESETS = automationPresets()
 
-export default function AutomationStarter({ onClose, onDraft }) {
+export default function AutomationStarter({ onClose, onDraft, limits = false }) {
   const { automations, capabilities, machines, projects, sessions } = useConsole()
   const panelRef = useRef(null)
   const [description, setDescription] = useState('')
@@ -64,6 +64,14 @@ export default function AutomationStarter({ onClose, onDraft }) {
             <span><strong>Start from scratch</strong><small>Set the trigger, project, and task yourself.</small></span>
             <ArrowRight size={16} aria-hidden="true" />
           </button>
+
+          {limits && (
+            <button type="button" className="am-starter-row" onClick={() => onDraft({ trigger: { kind: 'limit' } })}>
+              <HourglassMedium size={19} aria-hidden="true" />
+              <span><strong>When an App hits a limit</strong><small>Send a request, wait, and let the chat go on.</small></span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          )}
 
           <section className="am-starter-section">
             <h3><TextAa size={17} aria-hidden="true" /> Describe a rule</h3>

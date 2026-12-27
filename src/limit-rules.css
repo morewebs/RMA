@@ -1,0 +1,75 @@
+/* What happens by itself when an App hits a limit: its part of the form, and
+   its rows on the Automations page. Only fields and buttons have a surface. */
+.lr-field {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-app);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+}
+.lr-field::placeholder { color: var(--text-3); }
+
+.lr-fields { display: grid; gap: 8px; }
+.af-trigger-row + .lr-fields { margin-top: 10px; }
+.lr-address { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 7px; }
+.lr-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 30px; align-items: center; gap: 7px; }
+.lr-body { min-height: 58px; }
+.lr-then { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 10px; }
+.lr-wait, .lr-say { display: grid; gap: 5px; min-width: 0; }
+
+.lr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lr-tested { flex: 1 1 180px; min-width: 0; min-height: 18px; margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.lr-tested[data-ok='true'] { color: var(--green); }
+.lr-tested[data-ok='false'] { color: var(--red); }
+
+.lr { margin-top: 34px; }
+.lr h2 { margin: 0 0 10px; color: var(--text-1); font-size: 14px; font-weight: 650; }
+.lr-main { grid-template-columns: minmax(0, 1fr) minmax(125px, 0.42fr); }
+.lr-icon { display: grid; place-items: center; width: 35px; color: var(--accent); }
+.lr-detail { display: grid; gap: 12px; padding: 8px 0 4px 66px; }
+.lr-steps { margin: 0; color: var(--text-1); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+
+.lr-runs, .lr-switches { margin: 0; padding: 0; list-style: none; }
+.lr-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.lr-run { cursor: pointer; }
+button.lr-run:hover { color: var(--text-1); }
+button.lr-run:hover .lr-run-state { text-decoration: underline; text-underline-offset: 3px; }
+.lr-run time { font-variant-numeric: tabular-nums; }
+.lr-run-state { color: var(--text-1); }
+.lr-run-state[data-state='failed'] { color: var(--red); }
+
+.lr-switches { margin-top: 12px; }
+.lr-switch { display: flex; align-items: center; gap: 14px; min-height: 40px; }
+.lr-switch p { flex: 1; min-width: 0; margin: 0; color: var(--text-1); font-size: 12.5px; line-height: 1.45; }
+
+@container automations (max-width: 570px) {
+  .lr-main { grid-template-columns: minmax(0, 1fr); }
+  .lr-detail { padding-inline-start: 22px; }
+}
+
+@media (pointer: coarse) {
+  .lr-field { height: 44px; }
+  .lr-header { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 44px; }
+  .lr-run { min-height: 44px; }
+}

@@ -6,7 +6,7 @@ import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, githubAnswer } from './github.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
-import { createMockRules, rulesScenario } from './rules.mjs'
+import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
 import { createMockTasks } from './tasks.mjs'
 import { createMockReplies } from './replies.mjs'
@@ -95,7 +95,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'issues', 'outside', 'search', 'usage', 'media']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'limits', 'issues', 'outside', 'search', 'usage', 'media']
 
 const sampleMedia = await createMockMedia()
 
@@ -150,6 +150,21 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         status(chat, 'idle')
       }
       return chat
+    },
+  })
+  const mockLimits = createMockLimits({
+    chatOf: (id) => sessions.find((chat) => chat.id === id),
+    changed(chat, limit) {
+      chat.limit = limit
+      tellSession(chat)
+    },
+    goOn(chat, app) {
+      delete chat.limit
+      if (app !== chat.harness) changeApp(chat, apps.find((row) => row.id === app))
+      tellSession(chat)
+      say(chat, 'user', 'continue')
+      say(chat, 'assistant', 'Going on where the last reply stopped.')
+      status(chat, 'idle')
     },
   })
   // The account the web console signs in to: how many computers it has, how
@@ -334,6 +349,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     const saved = next === 'automations' ? rulesScenario({ session, now }) : null
     if (saved) sessions = saved.chats.map(({ asks: _asks, ...chat }) => chat)
     mockRules.reset(saved?.rules)
+    const atLimit = next === 'limits' ? limitsScenario({ session, now }) : null
+    if (atLimit) sessions = atLimit.chats
+    mockLimits.reset(atLimit?.saved)
     // Listed newest first, an hour apart, so every sort has something to sort.
     sessions.forEach((chat, i) => { chat.created_at = now - i * 3_600_000 })
     acpApps = []
@@ -1035,6 +1053,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/marketplaces/catalog') return reply(res, { entries: [], errors: [] })
       const rules = mockRules.handle(method, path, body)
       if (rules) return reply(res, rules.body, rules.status)
+      const limits = mockLimits.handle(method, path, body)
+      if (limits) return reply(res, limits.body, limits.status)
       if (/^\/harnesses\/[^/]+\/models$/.test(path)) {
         const id = path.split('/')[2]
         if (scenario === 'models' && sampleModels[id]) return reply(res, sampleModels[id].map(([model, display_name, more], i) => ({

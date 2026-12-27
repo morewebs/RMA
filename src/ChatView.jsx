@@ -58,6 +58,7 @@ import { activeQuestions, chatQuestion, submitQuestion } from './chat-question.j
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import { acceptsText, answerWith } from './composer-answer.js'
 import { BoxNotice, HeldMessages, ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
+import LimitNotice from './LimitNotice.jsx'
 import { plainWords, sendProblem } from './send-problem.js'
 import { questionDrafts } from './question-drafts.js'
 import { splitReferences } from './document-reference.js'
@@ -689,6 +690,7 @@ export default function ChatView({
     steerQueued,
     steerMessage,
     resumeQueue,
+    goOnAfterLimit,
     renameChat,
     chats,
     sessions,
@@ -2481,6 +2483,8 @@ export default function ChatView({
             actions={<button type="button" className="cv-notice-act" onClick={() => setChatArchived(chat.id, false)}>Unarchive</button>}>
             This chat is archived.
           </BoxNotice>
+          <LimitNotice chat={chat} api={chatApi?.ready ? chatApi : null} appName={harnessText}
+            canSwitch={!bot && !activeBotId} onGoOn={goOnAfterLimit} onProblem={setError} />
           <ProblemNotice text={problem} />
           <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
             onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />

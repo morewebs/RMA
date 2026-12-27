@@ -321,6 +321,28 @@
   font: 400 11.5px/16px var(--font-sans);
 }
 
+/* What is left of an App's limit, quiet, at the end of its row. */
+.nc-item-room {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nc-footer-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--menu-row-radius);
+  color: var(--text-2);
+  font: 400 var(--type-ui)/1.35 var(--font-sans);
+}
+.nc-footer-toggle:hover { background: var(--menu-fill); color: var(--text-1); }
+.nc-footer-toggle input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.nc-menu.is-phone .nc-footer-toggle { min-height: var(--control-touch); padding: 12px; font-size: 14.5px; }
+
 /* ---- the pinned footer row: stays visible while the item list scrolls,
    and in the empty state it is the one affordance left ---- */
 

@@ -899,6 +899,50 @@ export class DaemonApi {
     return receipt.result
   }
 
+  // ---- limits ----
+
+  /** The limit that stopped a chat, and the Apps it could go on in: `{ limit, apps, always }`. */
+  chatLimit(id, { signal = null } = {}) {
+    return this.call('GET', `/sessions/${seg(id)}/limit`, null, { signal, timeoutMs: 25_000 })
+  }
+
+  /** `action`: "switch" goes on in `app` now, "later" when the limit resets, "cancel" forgets the plan. */
+  async goOnAfterLimit(id, action, app = null) {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/limit`, {
+      request_id: newRequestId(), action, ...(app ? { app } : {}),
+    }, { timeoutMs: BOOT_TIMEOUT_MS })
+    return receipt?.result
+  }
+
+  /** What is done at a limit by itself: `{ rules, switches }`. */
+  limitRules({ signal = null } = {}) {
+    return this.call('GET', '/limits/rules', null, { signal })
+  }
+
+  // `id` on the rule edits; its absence creates. A header without a value
+  // keeps the one this computer has.
+  async saveLimitRule(rule) {
+    return (await this.call('POST', '/limits/rules', { request_id: newRequestId(), ...rule }))?.result
+  }
+
+  /** Sends the rule's request alone: `{ ok, status }` or `{ ok, error }`. */
+  async testLimitRule(rule) {
+    return (await this.call('POST', '/limits/rules/test', { request_id: newRequestId(), ...rule }, { timeoutMs: 20_000 }))?.result
+  }
+
+  removeLimitRule(id) {
+    return this.call('DELETE', `/limits/rules/${seg(id)}?request_id=${encodeURIComponent(newRequestId())}`)
+  }
+
+  setLimitRuleEnabled(id, enabled) {
+    return this.call('POST', `/limits/rules/${seg(id)}/enabled`, { request_id: newRequestId(), enabled })
+  }
+
+  /** The App a chat always goes on in when `from` hits a limit. Null: none. */
+  setLimitSwitch(from, to) {
+    return this.call('PUT', `/limits/switches/${seg(from)}`, { request_id: newRequestId(), to })
+  }
+
   // What the chat goes on with after the reply it is writing: an App, its
   // account, a model there, and that model's connection. Null forgets the pick.
   async setNextApp(id, next) {

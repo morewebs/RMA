@@ -59,6 +59,8 @@ function appBinding(session) {
           model: session.next_app.model ?? null,
         }
       : null,
+    // The App's limit that stopped the chat, until a reply completes again.
+    limit: session.limit ?? null,
     approvedTools: session.approved_tools ?? [],
     resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null,
     freshAppStart: !session.harness_session_ref && session.carry_transcript != null,
@@ -69,7 +71,7 @@ const APP_BINDING_FIELDS = Object.keys(appBinding({}))
 // Session fields the daemon leaves out when they are empty (`skip_serializing_if`).
 const OMITTED_WHEN_EMPTY = ['app_account_id', 'endpoint_id', 'model', 'effort', 'permission_mode',
   'harness_session_ref', 'last_error', 'approved_tools', 'queue', 'queue_paused', 'carry_transcript',
-  'next_app']
+  'next_app', 'limit']
 
 /// A list row after the daemon answers with the whole session. A field it left
 /// out is empty now, so the row's old value goes: a chat that switched Apps

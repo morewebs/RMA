@@ -1017,6 +1017,11 @@ export function ConsoleProvider({ children }) {
     if (stillCurrent(api)) takeSession(id, session)
   }, [api, stillCurrent, takeSession])
 
+  const goOnAfterLimit = useCallback(async (id, action, app) => {
+    const session = await api.goOnAfterLimit(id, action, app)
+    if (stillCurrent(api)) takeSession(id, session)
+  }, [api, stillCurrent, takeSession])
+
   // Move a chat into one of its machine's projects (null: out of every
   // project). The sidebar regroups at once from the daemon's answer; the
   // open chat and the user's other devices hear it from session.updated.
@@ -1904,6 +1909,7 @@ export function ConsoleProvider({ children }) {
       moveChat,
       switchChatApp,
       setNextApp,
+      goOnAfterLimit,
       firstNameFor,
       capabilitiesFor,
       lastCapabilities,
@@ -2015,6 +2021,7 @@ export function ConsoleProvider({ children }) {
       moveChat,
       switchChatApp,
       setNextApp,
+      goOnAfterLimit,
       firstNameFor,
       capabilitiesFor,
       lastCapabilities,

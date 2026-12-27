@@ -9,6 +9,10 @@
 .cv-notice-act:disabled { color: var(--text-3); cursor: default; }
 .cv-notice-act:disabled:hover { background: none; }
 
+/* The caret of the button before it. */
+.cv-notice-more { margin-left: -4px; padding-inline: 4px; }
+.is-mobile .cv-notice-more { min-width: 32px; }
+
 /* A message that is held: its own words, then what became of it. */
 .cv-held { display: grid; min-width: min(100%, 12em); flex-basis: 0; }
 .cv-held-words { overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }

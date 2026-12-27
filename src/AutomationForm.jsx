@@ -4,7 +4,7 @@
 // its folder is the chat's own working folder.
 
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDots, CaretDown, Desktop, LinkSimple, NotePencil, ShieldCheck, WarningCircle, X } from '@phosphor-icons/react'
+import { CalendarDots, CaretDown, Desktop, HourglassMedium, LinkSimple, NotePencil, ShieldCheck, WarningCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -35,11 +35,15 @@ import MotionFold from './MotionFold.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { errorCopy } from './error-copy.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
+import { LimitSteps, LimitTrigger } from './LimitRuleFields.jsx'
+import { limitDraft, limitProblem, limitRuleBody, limitTitle } from './limit-rule.js'
 
 const TRIGGERS = [
   { id: 'schedule', name: 'Schedule' },
   { id: 'webhook', name: 'Webhook' },
+  { id: 'limit', name: 'An App hits a limit' },
 ]
+const TRIGGER_ICONS = { schedule: CalendarDots, webhook: LinkSimple, limit: HourglassMedium }
 
 const HOURS = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'))
 const MINUTES = Array.from({ length: 60 }, (_, m) => String(m).padStart(2, '0'))
@@ -68,7 +72,8 @@ function localDateTime(at) {
   return new Date(at - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-export default function AutomationForm({ rule, onClose }) {
+/** `limits` keeps what is done at an App's limit, and `limitRule` is a saved one of those: it is a record of its own. */
+export default function AutomationForm({ rule, limits = null, limitRule = null, onClose }) {
   const panelRef = useRef(null)
   const nameRef = useRef(null)
   const saving = useRef(false)
@@ -84,7 +89,7 @@ export default function AutomationForm({ rule, onClose }) {
   } = useConsole()
   // A saved rule carries its id (an edit); a prefilled draft from the
   // starter, the pill or a chat carries only fields.
-  const editing = rule?.id != null
+  const editing = (limitRule ?? rule)?.id != null
   // A draft read off a chat: its time and project are the two things a chat
   // cannot know, so both start empty and the source line asks for them
   // instead of the form guessing a schedule nobody chose.
@@ -97,8 +102,8 @@ export default function AutomationForm({ rule, onClose }) {
   // person makes in the picker, never something a save does by itself.
   const savedMachine = rule?.machine ? ruleMachineState(rule, machines) : null
 
-  const [name, setName] = useState(rule?.name ?? '')
-  const [kind, setKind] = useState(rule?.trigger?.kind ?? 'schedule')
+  const [name, setName] = useState((limitRule ?? rule)?.name ?? '')
+  const [kind, setKind] = useState(limitRule ? 'limit' : rule?.trigger?.kind ?? 'schedule')
   // A schedule runs at a time on its days, once, or on an interval. They are
   // exclusive in the body; the form shows one at a time. A description that
   // named none a rule can have opens it with no choice made.
@@ -127,6 +132,9 @@ export default function AutomationForm({ rule, onClose }) {
   // The rule's permission word - the harness's own vocabulary, carried to
   // the chat the rule fires. Unset means the harness's default holds.
   const [permission, setPermission] = useState(rule?.permission_mode ?? starts?.permission ?? null)
+  const [limit, setLimit] = useState(() => limitDraft(limitRule, harness))
+  // A saved one keeps its kind: the two are not the same record.
+  const triggers = TRIGGERS.filter(({ id }) => id !== 'limit' || (limits?.saved && !editing))
   // A saved rule keeps the machine it names, online or not: preselecting the
   // first online one here used to move the rule as a side effect of any edit.
   // A new rule or a draft still starts on the first machine that can run it.
@@ -261,7 +269,7 @@ export default function AutomationForm({ rule, onClose }) {
   // render. `dirty` is then a comparison, not a flag each setter has to
   // remember to raise: a field added later is covered by adding it here.
   const opened = useRef(null)
-  const fields = { name, kind, time, cadence, days: cadence === 'weekly' ? days.join() : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures, quiet }
+  const fields = { name, kind, time, cadence, days: cadence === 'weekly' ? days.join() : '', once, harness, accountId, model, effort, permission, machineId, workspace, task, enabled, priority, pauseOnFailures, quiet, limit: JSON.stringify(limit) }
   if (opened.current === null) opened.current = fields
   const dirty = formDiffers(fields, opened.current)
   const [closeHint, setCloseHint] = useState(false)
@@ -344,7 +352,8 @@ export default function AutomationForm({ rule, onClose }) {
   const onceAt = opening.onceAt != null && once === localDateTime(opening.onceAt) ? opening.onceAt : Date.parse(once)
   const validTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
   const validOnce = Number.isFinite(onceAt) && (onceAt === rule?.trigger?.once_at || onceAt > Date.now())
-  const ready =
+  const limitMissing = kind === 'limit' ? limitProblem(limit) : null
+  const ready = kind === 'limit' ? !limitMissing :
     name.trim() &&
     task.trim() &&
     workspace.trim() &&
@@ -359,12 +368,25 @@ export default function AutomationForm({ rule, onClose }) {
 
   const openPicker = (kind_) => (e) => setPicker({ kind: kind_, x: e.clientX, y: e.clientY })
 
+  const limitFields = {
+    draft: limit,
+    onChange: (part) => setLimit((current) => ({ ...current, ...part })),
+    picker,
+    openPicker,
+    closePicker: () => setPicker(null),
+  }
+
   const save = async () => {
     if (!ready || saving.current) return
     saving.current = true
     setBusy(true)
     setError(null)
     try {
+      if (kind === 'limit') {
+        await limits.save(limitRuleBody(limit, { id: limitRule?.id, name }))
+        onClose()
+        return
+      }
       await saveAutomation({
         ...(editing ? { id: rule.id } : {}),
         ...(editing && enabled !== opened.current.enabled ? { enabled } : {}),
@@ -401,7 +423,7 @@ export default function AutomationForm({ rule, onClose }) {
   }
 
   const hasHook = kind === 'webhook' && rule?.trigger?.key && api?.url
-  const missing = !name.trim() ? 'Give the rule a name.'
+  const missing = limitMissing ?? (!name.trim() ? 'Give the rule a name.'
     : !task.trim() ? 'Write the task for the chat.'
     : !workspace.trim() ? 'Choose a project.'
     : !harness ? 'Choose an App.'
@@ -409,7 +431,7 @@ export default function AutomationForm({ rule, onClose }) {
     : accountChoice?.lost ? 'Choose an App account.'
     : cadence === null ? 'Choose a schedule.'
     : cadence === 'once' ? 'Choose a future date and time.'
-    : cadence === 'weekly' && !days.length ? 'Choose at least one day.' : 'Choose a time.'
+    : cadence === 'weekly' && !days.length ? 'Choose at least one day.' : 'Choose a time.')
   const notes = rule?.notes ?? []
 
   return (
@@ -424,7 +446,7 @@ export default function AutomationForm({ rule, onClose }) {
         <header className="am-modal-head">
           <div>
             <h2 id="af-title">{editing ? 'Edit rule' : 'Create rule'}</h2>
-            <p>Choose what starts the chat, where it runs, and what it does.</p>
+            <p>{kind === 'limit' ? 'Choose the App, the request, and how the chat goes on.' : 'Choose what starts the chat, where it runs, and what it does.'}</p>
           </div>
           <button type="button" className="dv-modal-close" onClick={requestClose} disabled={busy} aria-label="Close editor">
             <X size={16} aria-hidden="true" />
@@ -435,7 +457,7 @@ export default function AutomationForm({ rule, onClose }) {
           <label className="af-name">
             <span>Rule name</span>
             <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Morning project digest" spellCheck={false} autoFocus />
+              placeholder={kind === 'limit' ? limitTitle(harnessLabel(limit.harness, available) ?? 'an App') : 'e.g. Morning project digest'} spellCheck={false} autoFocus />
           </label>
 
           {/* Where the values came from, and what is still the person's to
@@ -463,20 +485,24 @@ export default function AutomationForm({ rule, onClose }) {
           )}
 
           <section className="af-section" aria-labelledby="af-trigger-title">
-            <h3 id="af-trigger-title"><CalendarDots size={17} aria-hidden="true" /> Trigger</h3>
-            <div className="af-trigger-row">
+            <h3 id="af-trigger-title">
+              {limitRule ? <><HourglassMedium size={17} aria-hidden="true" /> An App hits a limit</> : <><CalendarDots size={17} aria-hidden="true" /> Trigger</>}
+            </h3>
+            {!limitRule && <div className="af-trigger-row">
               <div className="af-chips" role="group" aria-label="Trigger type">
-                {TRIGGERS.map((t) => (
-                  <button
+                {triggers.map((t) => {
+                  const Icon = TRIGGER_ICONS[t.id]
+                  return <button
                     key={t.id}
+                    type="button"
                     className={`af-chip${kind === t.id ? ' on' : ''}`}
                     aria-pressed={kind === t.id}
                     onClick={() => setKind(t.id)}
                   >
-                    {t.id === 'schedule' ? <CalendarDots size={15} aria-hidden="true" /> : <LinkSimple size={15} aria-hidden="true" />}
+                    <Icon size={15} aria-hidden="true" />
                     {t.name}
                   </button>
-                ))}
+                })}
               </div>
               {kind === 'schedule' && (
                 <div className="af-then-cell">
@@ -594,7 +620,7 @@ export default function AutomationForm({ rule, onClose }) {
                   onChange={(event) => setOnce(event.target.value)}
                 />
               )}
-            </div>
+            </div>}
             <MotionFold open={kind === 'schedule' && cadence === 'weekly'}>
               <div className="af-days" role="group" aria-label="Days of the week">
                 {WEEK_ORDER.map((day) => (
@@ -627,7 +653,10 @@ export default function AutomationForm({ rule, onClose }) {
                   : 'Save the rule to get a local webhook URL.'}
               </p>
             )}
+            {kind === 'limit' && <LimitTrigger {...limitFields} apps={available} projects={projects ?? []} />}
           </section>
+
+          {kind === 'limit' ? <LimitSteps {...limitFields} ruleId={limitRule?.id} onTest={limits.test} /> : <>
 
           <section className="af-section" aria-labelledby="af-destination-title">
             <h3 id="af-destination-title"><Desktop size={17} aria-hidden="true" /> Destination</h3>
@@ -981,6 +1010,7 @@ export default function AutomationForm({ rule, onClose }) {
               )}
             </div>
           </details>
+          </>}
         </div>
 
         {managingModels && currentHarness && (

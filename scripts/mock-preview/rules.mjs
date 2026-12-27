@@ -57,6 +57,73 @@ export function createMockRules({ startRun, chatOf }) {
   }
 }
 
+/** What is done at an App's limit. `limitOf` finds a chat, `goOn` lets one go on. */
+export function createMockLimits({ chatOf, goOn, changed }) {
+  let saved = { rules: [], switches: {} }
+  const receipt = (result) => ({ body: { receipt: { id: randomUUID() }, result } })
+  const apps = (own) => [
+    { id: 'codex', name: 'Codex', left: 59, reset: Date.now() + 3 * DAY, full: false, used: true },
+    { id: 'grok', name: 'Grok', left: 0, reset: Date.now() + 5 * HOUR, full: true, used: true },
+    { id: 'opencode', name: 'OpenCode', left: null, reset: null, full: false, used: false },
+  ].filter((app) => app.id !== own)
+  return {
+    reset(next = { rules: [], switches: {} }) { saved = next },
+    handle(method, path, body) {
+      const chat = path.match(/^\/sessions\/([^/]+)\/limit$/)?.[1]
+      if (chat) {
+        const session = chatOf(chat)
+        if (!session) return { status: 404, body: { error: 'No such preview chat' } }
+        if (method === 'GET') return { body: { limit: session.limit ?? null, apps: apps(session.harness), always: saved.switches[session.harness] ?? null } }
+        if (body.action === 'switch') goOn(session, body.app)
+        else changed(session, { ...session.limit, next: body.action === 'later' ? { at: session.limit.reset + 10_000, text: 'continue' } : undefined })
+        const { events: _events, ...row } = session
+        return receipt(row)
+      }
+      if (path === '/limits/rules' && method === 'GET') return { body: saved }
+      if (path === '/limits/rules/test') return receipt(body.url.includes('down') ? { ok: false, error: 'Nothing answered at this address.' } : { ok: true, status: 200 })
+      if (path === '/limits/rules' && method === 'POST') {
+        const { request_id: _request, ...fields } = body
+        const old = saved.rules.find((rule) => rule.id === fields.id)
+        const rule = { runs: [], enabled: true, ...old, ...fields, id: old?.id ?? randomUUID(), name: fields.name || `When ${fields.harness} hits a limit`,
+          text: fields.text || 'continue', headers: fields.headers.map((header) => header.name) }
+        saved.rules = old ? saved.rules.map((row) => (row === old ? rule : row)) : [...saved.rules, rule]
+        return receipt(rule)
+      }
+      const [, id, enabled] = path.match(/^\/limits\/rules\/([^/]+?)(\/enabled)?$/) ?? []
+      if (id && method === 'DELETE') saved.rules = saved.rules.filter((rule) => rule.id !== id)
+      else if (id && enabled) saved.rules = saved.rules.map((rule) => (rule.id === id ? { ...rule, enabled: body.enabled } : rule))
+      const from = path.match(/^\/limits\/switches\/([^/]+)$/)?.[1]
+      if (from) {
+        const { [from]: _old, ...others } = saved.switches
+        saved.switches = body.to ? { ...others, [from]: body.to } : others
+      }
+      return id || from ? receipt(saved) : null
+    },
+  }
+}
+
+/** Two chats at a limit, one with a plan, and one automation that has run. */
+export function limitsScenario({ session, now }) {
+  const stopped = (id, title, app, limit) => ({ ...session(id, title, app, '/preview/rma'), harness_session_ref: id,
+    limit: { harness: app, since: now - 60_000, ...limit } })
+  return {
+    chats: [
+      stopped('limit-known', 'Tidy the release notes', 'claude', { reset: now + 2 * HOUR }),
+      stopped('limit-planned', 'Check the installer', 'claude', { reset: now + 2 * HOUR, next: { at: now + 2 * HOUR + 10_000, text: 'continue' } }),
+      stopped('limit-unknown', 'Port the settings page', 'opencode', {}),
+      session('limit-none', 'Explain the failing check', 'codex', '/preview/website'),
+    ],
+    saved: {
+      switches: { grok: 'codex' },
+      rules: [{ id: 'limit-rule', name: 'When OpenCode hits a limit', harness: 'opencode', method: 'POST', url: 'http://localhost:3000/limit',
+        headers: ['Authorization'], wait_seconds: 15, text: 'continue', enabled: true, runs: [
+          { at: now - HOUR, chat: 'limit-unknown', state: 'continued', status: 200 },
+          { at: now - 3 * HOUR, chat: 'limit-gone', state: 'failed', status: 503, error: 'The address answered 503.' },
+        ] }],
+    },
+  }
+}
+
 /** Rules of every kind of schedule, and runs in every state. The first is from
  *  before a run's chat named its rule. */
 export function rulesScenario({ session, now }) {

@@ -914,6 +914,12 @@ export function WebConsoleProvider({
     [apiForChat, catchUpChat, takeSession],
   )
 
+  const goOnAfterLimit = useCallback(async (chatId, action, app) => {
+    const session = await apiForChat(chatId).goOnAfterLimit(chatId, action, app)
+    if (alive.current) takeSession(chatId, session)
+    catchUpChat(chatId)
+  }, [apiForChat, catchUpChat, takeSession])
+
   const answerDecision = useCallback(
     async (decisionId, choice) => {
       const chat = Object.values(chatsRef.current).find(
@@ -1647,6 +1653,7 @@ export function WebConsoleProvider({
       steerQueued,
       steerMessage,
       resumeQueue,
+      goOnAfterLimit,
       resumeChat,
       wakeChat,
       refreshChat,
@@ -1765,6 +1772,7 @@ export function WebConsoleProvider({
       steerQueued,
       steerMessage,
       resumeQueue,
+      goOnAfterLimit,
       resumeChat,
       wakeChat,
       refreshChat,
