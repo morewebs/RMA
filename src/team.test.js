@@ -94,6 +94,12 @@ test('a held-back clean says what would be lost and what the branch keeps', () =
     discardCopy({ session: { title: 'Add mul' }, changes: 0 }),
     'Add mul has changes it never committed. Cleaning deletes them: its branch keeps only what was committed.',
   )
+  // Repositories inside it, on their own and beside changes.
+  assert.equal(
+    discardCopy({ session, changes: 0, inside: ['lib', 'docs'] }),
+    'Add mul has other Git repositories in its folder (lib, docs). They may hold unsaved work, and cleaning deletes them.',
+  )
+  assert.match(discardCopy({ session, changes: 1, inside: ['lib'] }), /committed\. Other Git repositories in its folder \(lib\) go too\.$/)
 })
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')

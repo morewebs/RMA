@@ -212,7 +212,10 @@ export function nameOf(session) {
  * What cleaning a worker's worktree would delete, when the daemon held the
  * clean back over work the worker never committed.
  */
-export function discardCopy({ session, changes }) {
+export function discardCopy({ session, changes, inside = [] }) {
+  if (inside.length && !changes) {
+    return `${nameOf(session)} has other Git repositories in its folder (${inside.join(', ')}). They may hold unsaved work, and cleaning deletes them.`
+  }
   const branch = session?.parent?.worktree_branch
   const kept = branch ? `branch ${branch} keeps` : 'its branch keeps'
   const what =
@@ -221,7 +224,8 @@ export function discardCopy({ session, changes }) {
       : changes > 1
         ? `${changes} changes it never committed`
         : 'changes it never committed'
-  return `${nameOf(session)} has ${what}. Cleaning deletes them: ${kept} only what was committed.`
+  const also = inside.length ? ` Other Git repositories in its folder (${inside.join(', ')}) go too.` : ''
+  return `${nameOf(session)} has ${what}. Cleaning deletes them: ${kept} only what was committed.${also}`
 }
 
 /** An agent named by its id or the start of it, found on the list. */

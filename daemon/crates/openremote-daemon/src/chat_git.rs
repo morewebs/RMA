@@ -1254,6 +1254,18 @@ async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Valu
             "error": format!("the worktree has {changed} uncommitted change(s) - commit them, or discard them, first"),
         })));
     }
+    // The status above says nothing of what changed inside these.
+    let links = Links::read(wt, &git_text(wt, Links::LIST).await?)?;
+    let inside = links.filled(wt);
+    if !inside.is_empty() {
+        return Ok(Some(json!({
+            "code": "repositories",
+            "error": format!(
+                "the worktree has other git repositories inside it ({}), and they may hold unsaved work - save what you need there, then remove the worktree yourself with git worktree remove --force",
+                inside.iter().take(5).copied().collect::<Vec<_>>().join(", ")
+            ),
+        })));
+    }
     let git_dir = PathBuf::from(
         git_text(wt, &["rev-parse", "--absolute-git-dir"])
             .await?
@@ -1704,6 +1716,28 @@ mod tests {
         let err = create_worktree(&data, &src).await.err().unwrap();
         assert!(err.contains("not in a git repository"), "{err}");
         assert!(create_worktree(&data, &repo).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_with_a_repository_inside_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let made = create_worktree(&tmp.path().join("data"), &repo)
+            .await
+            .unwrap();
+        let wt = made.record.path.clone();
+        assert_eq!(removal_blocker(&wt, true).await.unwrap(), None);
+        let sub = wt.join("lib");
+        std::fs::create_dir(&sub).unwrap();
+        sh(&sub, &["init", "-q", "-b", "main"]).await;
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "lib"];
+        sh(&sub, &[&who[..], &commit].concat()).await;
+        sh(&wt, &["add", "lib"]).await;
+        sh(&wt, &["commit", "-q", "-m", "with lib"]).await;
+        let blocked = removal_blocker(&wt, true).await.unwrap().unwrap();
+        assert_eq!(blocked["code"], "repositories");
+        assert!(blocked["error"].as_str().unwrap().contains("(lib)"));
     }
 
     #[tokio::test]

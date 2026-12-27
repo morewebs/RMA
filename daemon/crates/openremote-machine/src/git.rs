@@ -274,6 +274,18 @@ impl Links {
         Ok(links)
     }
 
+    /// The ones with something in their folder. `git status` as RMA runs it
+    /// says nothing of what changed in there, so whoever is about to delete
+    /// the folder has to take it for work that is nowhere else.
+    pub fn filled(&self, dir: &Path) -> Vec<&str> {
+        let filled = |path: &&String| {
+            let full = dir.join(path);
+            full.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        };
+        let links = self.kept.iter().chain(&self.gone);
+        links.filter(filled).map(String::as_str).collect()
+    }
+
     /// The calls that do what `git add <options> -- .` does, in their order.
     pub fn add(&self, options: &[&str]) -> Vec<Vec<String>> {
         let owned = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -478,6 +490,11 @@ mod tests {
         plain(&sub, &["config", "filter.x.clean", "cat"]);
         plain(&sub, &["commit", "-qam", "two"]);
         let head = plain(&sub, &["rev-parse", "HEAD"]);
+        let filled = || {
+            let links = Links::read(&dir, &run(&dir, Links::LIST).unwrap()).unwrap();
+            links.filled(&dir).join(" ")
+        };
+        assert_eq!(filled(), "sub");
         stage(&dir);
         assert!(
             run(&dir, &["ls-files", "-s", "sub"])
@@ -485,7 +502,9 @@ mod tests {
                 .contains(&head)
         );
         fs::remove_dir_all(&sub).unwrap();
+        assert_eq!(filled(), "");
         fs::create_dir(&sub).unwrap();
+        assert_eq!(filled(), "");
         stage(&dir);
         assert!(
             run(&dir, &["ls-files", "-s", "sub"])
@@ -493,6 +512,7 @@ mod tests {
                 .contains(&head)
         );
         fs::write(sub.join("b.txt"), "plain\n").unwrap();
+        assert_eq!(filled(), "sub");
         stage(&dir);
         assert_eq!(run(&dir, &["ls-files", "sub"]).unwrap(), "sub/b.txt");
     }

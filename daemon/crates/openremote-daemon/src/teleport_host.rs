@@ -96,6 +96,10 @@ fn git_command(dir: &Path, args: &[&str]) -> tokio::process::Command {
         "core.autocrlf=false",
         "-c",
         "core.safecrlf=false",
+        // A person can have it on. A forced checkout would then discard what
+        // is not committed in the repositories inside this one.
+        "-c",
+        "submodule.recurse=false",
     ];
     let cmd = openremote_machine::git::command("git", dir, &[&settings[..], args].concat());
     let mut cmd = tokio::process::Command::from(cmd);
@@ -1100,5 +1104,60 @@ mod tests {
             branches.trim().is_empty(),
             "failed import must delete newly created branch; found: {branches}"
         );
+    }
+
+    /// Taking a failed import back forces a checkout, which would reach into
+    /// submodules for a person who has `submodule.recurse` on.
+    #[tokio::test]
+    async fn a_failed_import_leaves_unsaved_work_in_a_submodule_alone() {
+        let (tmp, src, dst) = init_pair();
+        let lib = tmp.path().join("lib");
+        fs::create_dir(&lib).unwrap();
+        run_git_sync(&lib, &["init"]);
+        fs::write(lib.join("a.txt"), "one\n").unwrap();
+        run_git_sync(&lib, &["add", "."]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        run_git_sync(&lib, &[&who[..], &["commit", "-m", "lib"]].concat());
+        let from = lib.to_string_lossy().replace('\\', "/");
+        let add = [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &from,
+        ];
+        run_git_sync(&dst, &[&add[..], &["lib"]].concat());
+        run_git_sync(&dst, &[&who[..], &["commit", "-m", "with lib"]].concat());
+        run_git_sync(&dst, &["config", "submodule.recurse", "true"]);
+        let unsaved = dst.join("lib/a.txt");
+        fs::write(&unsaved, "unsaved\n").unwrap();
+
+        let mut bundle = export_teleport_bundle(ExportRequest {
+            repo_dir: src,
+            chat_id: SessionId::new(),
+            harness_id: "claude".into(),
+            model: None,
+            effort: None,
+            permission_mode: None,
+            native_session_dir: None,
+            limits: ArchiveLimits::default(),
+        })
+        .await
+        .unwrap();
+        bundle.git_patch_gz = Some(gzip_compress(b"not a patch\n").unwrap());
+        bundle.bundle_sha256 = bundle.compute_sha256();
+        let import = ImportRequest {
+            repo_dir: dst.clone(),
+            installed_harnesses: vec!["claude".into()],
+            native_session_dest: None,
+            create_branch_if_dirty: false,
+            branch_name: Some("teleport/failed".into()),
+            worktree_dir: None,
+            limits: ArchiveLimits::default(),
+        };
+        assert!(import_teleport_bundle(&bundle, import).await.is_err());
+        let branches = run_git_sync(&dst, &["branch", "--list", "teleport/failed"]);
+        assert_eq!(branches.trim(), "");
+        assert_eq!(fs::read_to_string(&unsaved).unwrap(), "unsaved\n");
     }
 }

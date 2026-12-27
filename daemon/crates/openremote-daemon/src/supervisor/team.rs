@@ -2611,6 +2611,12 @@ impl Supervisor {
                         unsaved.unreachable, unsaved.head
                     ));
                 }
+                if !unsaved.inside.is_empty() {
+                    notes.push(format!(
+                        "the Git repositories inside it went too: {}",
+                        one_line(&unsaved.inside.join(", "), 200)
+                    ));
+                }
             }
             Err(_) => notes.push("git could not read it, so whatever it held was discarded".into()),
         }
@@ -4913,6 +4919,8 @@ pub enum CleanError {
         uncommitted: Option<usize>,
         /// Commits on a detached HEAD that no branch, tag or remote holds.
         unreachable: usize,
+        /// Repositories inside the worktree, which may hold unsaved work.
+        inside: Vec<String>,
     },
     Refused(String),
 }
@@ -4946,6 +4954,14 @@ impl CleanError {
         match self {
             CleanError::Unsaved { unreachable, .. } if *unreachable > 0 => Some(*unreachable),
             _ => None,
+        }
+    }
+
+    /// The repositories inside the worktree that stood in the way.
+    pub fn inside(&self) -> &[String] {
+        match self {
+            CleanError::Unsaved { inside, .. } => inside,
+            CleanError::Refused(_) => &[],
         }
     }
 }
@@ -4992,11 +5008,14 @@ struct Unsaved {
     head: String,
     /// The branch HEAD is on; none when it is detached.
     branch: Option<String>,
+    /// Repositories inside this one. RMA does not look into them, and a
+    /// submodule's own commits can go with the worktree.
+    inside: Vec<String>,
 }
 
 impl Unsaved {
     fn nothing(&self) -> bool {
-        self.uncommitted == 0 && self.unreachable == 0
+        self.uncommitted == 0 && self.unreachable == 0 && self.inside.is_empty()
     }
 }
 
@@ -5036,7 +5055,10 @@ async fn unsaved_work(top: &Path) -> Result<Unsaved, String> {
     )
     .await?;
     let branch = run_git_in_worktree(top, &["branch", "--show-current"]).await?;
+    let links = Links::read(top, &run_git_in_worktree(top, Links::LIST).await?)?;
+    let inside = links.filled(top).into_iter().map(String::from).collect();
     Ok(Unsaved {
+        inside,
         uncommitted: status.lines().filter(|l| !l.trim().is_empty()).count(),
         unreachable: unreachable
             .trim()
@@ -5071,11 +5093,17 @@ fn unsaved_refusal(
                 ),
                 uncommitted: None,
                 unreachable: 0,
+                inside: Vec::new(),
             });
         }
     };
     let (n, m, head) = (unsaved.uncommitted, unsaved.unreachable, &unsaved.head);
-    let message = if m == 0 {
+    let inside = one_line(&unsaved.inside.join(", "), 200);
+    let message = if n == 0 && m == 0 {
+        format!(
+            "\"{name}\" has other Git repositories inside its worktree ({inside}). They may hold unsaved work, and removing the worktree would remove them too. Commit and push what you need there first, then clean again with force.{then}"
+        )
+    } else if m == 0 {
         format!(
             "\"{name}\" has {n} uncommitted change(s) in its worktree, and removing it would discard them: {recorded} holds only what was committed. Commit them first, or clean again with force to discard them.{then}"
         )
@@ -5088,10 +5116,16 @@ fn unsaved_refusal(
             "\"{name}\" has {n} uncommitted change(s) and {m} commit(s) that no branch holds (HEAD is detached at {head}) in its worktree, and removing it would discard them. Commit them and put them on a branch first, or clean again with force to discard them.{then}"
         )
     };
+    let message = if inside.is_empty() || (n == 0 && m == 0) {
+        message
+    } else {
+        format!("{message} Other Git repositories inside it ({inside}) may hold unsaved work too.")
+    };
     Err(CleanError::Unsaved {
         message,
         uncommitted: Some(n),
         unreachable: m,
+        inside: unsaved.inside.clone(),
     })
 }
 
@@ -5474,6 +5508,37 @@ Do the thing."
         assert_eq!(unsaved_work(&top).await.unwrap().uncommitted, 1);
         let summary = git_worktree_summary(&top, "HEAD", "").await.unwrap();
         assert!(summary.is_some_and(|s| s.contains("new.txt")));
+    }
+
+    /// Work in a submodule shows in no status RMA reads, and the submodule's
+    /// commits are kept with the worktree: it stays unless someone insists.
+    #[tokio::test]
+    async fn a_worktree_with_a_repository_inside_is_not_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, top) = a_repository_with_a_worktree(root.path());
+        let sub = top.join("lib");
+        std::fs::create_dir(&sub).unwrap();
+        git_sync(&sub, &["init", "-b", "main"]);
+        git_sync(&sub, &["config", "user.email", "test@example.com"]);
+        git_sync(&sub, &["config", "user.name", "Test"]);
+        std::fs::write(sub.join("a.txt"), "one\n").unwrap();
+        git_sync(&sub, &["add", "-A"]);
+        git_sync(&sub, &["commit", "-m", "lib"]);
+        git_sync(&top, &["add", "lib"]);
+        git_sync(&top, &["commit", "-m", "with lib"]);
+        std::fs::write(sub.join("a.txt"), "unsaved\n").unwrap();
+        let unsaved = unsaved_work(&top).await.unwrap();
+        assert_eq!((unsaved.uncommitted, unsaved.unreachable), (0, 0));
+        assert_eq!(unsaved.inside, ["lib"]);
+        assert!(!unsaved.nothing());
+        let refused = unsaved_refusal("Ada", "branch rma/w-1", &Ok(unsaved), false);
+        let refused = refused.err().unwrap();
+        assert!(refused.message().contains("may hold unsaved work"));
+        assert_eq!(refused.inside(), ["lib"]);
+        // A submodule nobody checked out is an empty folder.
+        std::fs::remove_dir_all(&sub).unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        assert!(unsaved_work(&top).await.unwrap().nothing());
     }
 
     /// A worktree whose own record is gone is not read as part of a
