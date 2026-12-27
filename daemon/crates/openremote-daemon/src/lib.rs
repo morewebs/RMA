@@ -32,6 +32,7 @@ pub mod github;
 pub mod guest;
 pub mod host;
 pub mod http;
+mod idle_sleep;
 pub mod images;
 pub mod install;
 pub mod instance;

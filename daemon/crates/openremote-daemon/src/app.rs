@@ -1048,6 +1048,7 @@ impl App {
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
             crate::bots::settle::start(&app);
+            crate::idle_sleep::start(&app);
             crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }

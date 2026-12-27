@@ -44,6 +44,8 @@ pub(super) enum StopFor {
     Restart,
     /// The chat goes on in another App.
     AppSwitch,
+    /// Nobody has used the chat for a while.
+    Idle,
 }
 
 /// A chat that is being moved stays put until the move ends: a resume or a

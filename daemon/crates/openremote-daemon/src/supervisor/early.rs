@@ -380,6 +380,42 @@ impl Up {
     }
 }
 
+impl Supervisor {
+    /// Whether the chat has nothing to do, can go on later, and is no part of
+    /// a team: agents write only to those that are up.
+    pub(crate) fn is_at_rest(&self, id: &SessionId) -> bool {
+        self.session(id).is_ok_and(|session| {
+            STAYS_UP.contains(&session.harness.as_str())
+                && session.parent.is_none()
+                && crate::idle_sleep::at_rest(&session)
+        }) && !self.sessions().iter().any(|other| {
+            other.status.is_alive() && other.parent.as_ref().is_some_and(|p| p.chat == *id)
+        })
+    }
+
+    /// End the App of a chat nobody uses. Its next message starts it again.
+    pub(crate) async fn sleep(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        self.stop_driver(id, StopFor::Idle).await
+    }
+
+    /// RMA ended this App by itself, so whoever writes to the chat need not
+    /// know. One a person stopped stays stopped.
+    pub(super) async fn wake_if_asleep(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        let asleep = self.lifecycle.get().is_some_and(|tracker| {
+            lock_recovering(tracker)
+                .get(*id)
+                .is_some_and(|chat| chat.state == crate::lifecycle::SleepState::Sleeping)
+        });
+        if !asleep || self.session(id)?.status.is_alive() {
+            return Ok(());
+        }
+        match self.this.upgrade() {
+            Some(this) => Box::pin(async move { this.resume(id).await.map(|_| ()) }).await,
+            None => Ok(()),
+        }
+    }
+}
+
 /// Whether two starts are the same to the App. A chat on RMA's own gateway
 /// gets a new address and key each time, for the same connection.
 fn same_start(

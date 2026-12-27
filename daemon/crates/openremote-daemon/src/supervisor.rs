@@ -3543,6 +3543,7 @@ impl Supervisor {
         images: &[ImageRef],
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
+        self.wake_if_asleep(id).await?;
         // The App picked during the last reply answers this one.
         self.settle_next_app(id).await?;
         let entry = self.entry(id).await?;
@@ -4548,6 +4549,17 @@ impl Supervisor {
                 return Err(SupervisorError::Conflict(
                     "The chat is already stopping.".into(),
                 ));
+            }
+            if why == StopFor::Idle {
+                // Looked at again now that no message can come in between.
+                self.ensure_app_switch_is_quiet(id, true)?;
+                if !crate::idle_sleep::at_rest(&self.session(id)?) {
+                    return Err(SupervisorError::Conflict("The chat is in use.".into()));
+                }
+                // Said before the stop, which would forget the chat.
+                if let Some(tracker) = self.lifecycle.get() {
+                    lock_recovering(tracker).mark_sleeping(*id, None, now_ms());
+                }
             }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);
