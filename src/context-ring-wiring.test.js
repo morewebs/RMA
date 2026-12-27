@@ -35,7 +35,7 @@ test('a phone shows the number in its header and the card as a sheet', () => {
   assert.match(read('./ChatView.jsx'), /contextUse && !phone && \(/)
   assert.match(read('./ChatView.jsx'), /slashDialog === 'context' && phone && contextUse && <ContextSheet/)
   assert.match(read('./ChatHeader.jsx'), /<ContextMeter facts=\{contextFacts\} \/>/)
-  assert.match(read('./ContextSheet.jsx'), /usePhoneSheet\(panel, onClose, true\)/)
+  assert.match(read('./ContextSheet.jsx'), /usePhoneSheet\(panelRef, onClose, true\)/)
 })
 
 test('Compact sends the App its own command and leaves the draft alone', () => {
