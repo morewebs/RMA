@@ -2,25 +2,26 @@
 // picture, sound, film or document it showed, a link, an artifact, and the
 // preview a file reference opens. The plain half is chat-shown.js.
 //
-// A card keeps the room its content will take from the start, so nothing
-// below it moves while the content loads. Pictures load when they come near
-// the screen; sound and film only when the user presses play.
+// A file, sound or link is one line; pictures and films are tiles in one grid
+// that open large. A tile has its size before its picture arrives, so nothing
+// moves. They load near the screen; sound and large films only when asked for.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowSquareOut, CaretRight, File, FileHtml, FilePdf, FileText, Globe, ImageBroken, ImageSquare, Play, SpeakerHigh, SquaresFour, X,
+  CaretLeft, CaretRight, File, FileHtml, FilePdf, FileText, Globe, ImageSquare, Play, SquaresFour, X,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
-import MotionFold from './MotionFold.jsx'
+import LinkCard, { useLinkHover } from './link-card.jsx'
+import { BLOB_PART } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
 import { renderMarkdown } from './markdown.js'
-import { ChatImages, ImageViewer, useChatImage } from './chat-images.jsx'
+import { useChatImage } from './chat-images.jsx'
 import { ARTIFACT_KINDS, ArtifactView, PAGE_SANDBOX_ATTR, PAGE_STRICT_CSP, buildSandboxedPageSrcDoc } from './ArtifactPanel.jsx'
-import { fileAddress, linesAround, mediaKind, mediaWord, sizeLabel, stripOf } from './chat-shown.js'
-import { siteOf } from './chat-sources.js'
+import { fileAddress, linesAround, mediaKind, mediaWord, picturesOf, runsOf, sizeLabel } from './chat-shown.js'
+import { pathOf, siteOf } from './chat-sources.js'
 import './devices.css'
 import './composer-add.css'
 import './chat-media.css'
@@ -50,7 +51,7 @@ function useNear(ref) {
   return near
 }
 
-/** An object URL for a blob, given back when the card goes. */
+/** An object URL for a blob, given back when its holder goes. */
 function useBlobUrl(blob) {
   const [held, setHeld] = useState(null)
   useEffect(() => {
@@ -65,44 +66,181 @@ function useBlobUrl(blob) {
   return held
 }
 
-function Caption({ text }) {
-  return text ? <figcaption className="cm-caption pv" dir="auto">{text}</figcaption> : null
+/** A kept sound or film, fetched once `wanted`: its URL, how far along it is
+ *  (0 to 1, null when not loading), and why it could not be had. */
+function useKept(media, chat, wanted) {
+  const { api, elsewhere } = useChatApi(chat)
+  const [state, setState] = useState({ blob: null, part: 0, failed: null })
+  const session = elsewhere ? chat.id : null
+  useEffect(() => {
+    if (!wanted) return undefined
+    const asked = new AbortController()
+    setState({ blob: null, part: 0, failed: null })
+    api.blob(media.blob, {
+      session, mime: media.mime, size: media.size, signal: asked.signal,
+      onPart: (part) => !asked.signal.aborted && setState((was) => ({ ...was, part })),
+    }).then(
+      (blob) => !asked.signal.aborted && setState({ blob, part: 1, failed: null }),
+      (err) => !asked.signal.aborted && setState({ blob: null, part: 0, failed: errorCopy(err) }),
+    )
+    return () => asked.abort()
+  }, [wanted, api, session, media.blob, media.mime, media.size])
+  return { url: useBlobUrl(state.blob), part: state.part, failed: state.failed }
 }
 
-// ---- Pictures ----
+const UNPLAYABLE = 'This device can’t play this file.'
+const labelOf = (media) => media.caption || media.name || 'Picture'
+const detailOf = (media) => [mediaWord(media.mime), sizeLabel(media.size)].filter(Boolean).join(' · ')
 
-function LoadedPicture({ media, chat, label, onOpen }) {
-  const { url, failed } = useChatImage(media, chat)
-  if (failed) return <span className="cm-missing"><ImageBroken size={18} aria-hidden="true" />{failed}</span>
+// ---- One line: a file, a sound, a link ----
+
+function Line({ icon: Icon, name, detail, caption, as: Tag = 'button', children = null, ...rest }) {
   return (
-    <button type="button" className="cm-picture-open" onClick={onOpen} disabled={!url} aria-label={`${label}. See it large`}>
-      {url && <img className="pv" src={url} alt="" draggable={false} />}
-    </button>
+    <div className="cm-entry">
+      <Tag {...(Tag === 'button' ? { type: 'button' } : {})} className="cm-line-item" {...rest}>
+        <Icon size={16} aria-hidden="true" />
+        <span className="cm-name pv" dir="auto">{name}</span>
+        <span className="cm-quiet">{detail}</span>
+      </Tag>
+      {children}
+      {caption && <p className="cm-caption pv" dir="auto">{caption}</p>}
+    </div>
   )
 }
 
-function PictureCard({ media, chat }) {
-  const frame = useRef(null)
-  const near = useNear(frame)
-  const [open, setOpen] = useState(false)
-  const label = media.caption || media.name
-  return (
-    <figure className="cm-card">
-      <div className="cm-picture" ref={frame}>
-        {near && <LoadedPicture media={media} chat={chat} label={label} onOpen={() => setOpen(true)} />}
+function SoundLine({ media, chat }) {
+  const [wanted, setWanted] = useState(false)
+  const [broken, setBroken] = useState(false)
+  const { url, part, failed } = useKept(media, chat, wanted)
+  if (url && !broken) {
+    return (
+      <div className="cm-entry">
+        <audio className="cm-sound" src={url} controls autoPlay aria-label={labelOf(media)} onError={() => setBroken(true)} />
+        {media.caption && <p className="cm-caption pv" dir="auto">{media.caption}</p>}
       </div>
-      <Caption text={media.caption} />
-      {open && createPortal(
-        <ImageViewer image={media} chat={chat} label={label} onClose={() => setOpen(false)} />,
-        document.body,
-      )}
-    </figure>
+    )
+  }
+  const why = broken ? UNPLAYABLE : failed
+  return (
+    <Line icon={Play} name={media.name} caption={media.caption} disabled={broken || (wanted && !why)} aria-label={`Play ${labelOf(media)}`}
+      detail={why ? <span role="alert">{why}</span> : wanted ? `Loading ${Math.round(part * 100)}%` : detailOf(media)}
+      onClick={() => {
+        // A second press after a failure asks again.
+        if (failed) { setWanted(false); requestAnimationFrame(() => setWanted(true)) } else setWanted(true)
+      }} />
+  )
+}
+
+// ---- Tiles: pictures and films, side by side ----
+
+function PictureTile({ media, chat }) {
+  const { url, failed } = useChatImage(media, chat)
+  if (failed) return <span className="cm-quiet" title={failed}>Picture unavailable</span>
+  // A picture smaller than its tile is shown as it is, never blown up.
+  return url && <img className="pv" src={url} alt="" draggable={false}
+    onLoad={(e) => { if (e.target.naturalWidth < e.target.clientWidth / 2) e.target.dataset.small = '' }} />
+}
+
+function FilmTile({ media, chat }) {
+  const { url, failed } = useKept(media, chat, true)
+  if (failed) return <span className="cm-quiet" title={failed}>Video unavailable</span>
+  return url && (
+    <>
+      <video className="pv" src={url} muted playsInline preload="metadata" tabIndex={-1} />
+      <Play className="cm-tile-mark" size={28} weight="fill" aria-hidden="true" />
+    </>
+  )
+}
+
+/** Pictures and films in one grid; each opens large, with the others a step
+ *  away. `most` caps the tiles, and the last one says how many more there are. */
+export function Tiles({ items, chat, large = false, most = Infinity }) {
+  const grid = useRef(null)
+  const near = useNear(grid)
+  const [open, setOpen] = useState(null)
+  const drawn = items.slice(0, most)
+  const more = items.length - drawn.length
+  return (
+    <div className="cm-tiles" data-count={large ? Math.min(drawn.length, 3) : 3} ref={grid}>
+      {drawn.map((media, i) => {
+        const Tile = mediaKind(media.mime) === 'video' ? FilmTile : PictureTile
+        const last = more > 0 && i === drawn.length - 1
+        return (
+          <button key={`${media.blob}-${i}`} type="button" className="cm-tile" onClick={() => setOpen(i)}
+            aria-label={`Open ${labelOf(media)}${last ? `, and ${more} more` : ''}`} title={media.caption || undefined}>
+            {near && <Tile media={media} chat={chat} />}
+            {last && <span className="cm-tile-more">+{more}</span>}
+          </button>
+        )
+      })}
+      {open != null && <Viewer items={items} at={open} onStep={setOpen} chat={chat} onClose={() => setOpen(null)} />}
+    </div>
+  )
+}
+
+function LargePicture({ media, chat }) {
+  const { url, failed } = useChatImage(media, chat)
+  if (failed) return <p role="alert">{failed}</p>
+  return url && <img className="pv" src={url} alt={labelOf(media)} />
+}
+
+function LargeFilm({ media, chat }) {
+  const [broken, setBroken] = useState(false)
+  const { url, part, failed } = useKept(media, chat, true)
+  if (broken || failed) return <p role="alert">{broken ? UNPLAYABLE : failed}</p>
+  if (!url) return <p role="status">Loading {Math.round(part * 100)}%</p>
+  return <video className="pv" src={url} controls autoPlay playsInline aria-label={labelOf(media)} onError={() => setBroken(true)} />
+}
+
+function Viewer({ items, at, onStep, chat, onClose }) {
+  const panelRef = useRef(null)
+  useDialog(panelRef, onClose)
+  useBack(true, onClose)
+  const media = items[at]
+  const film = mediaKind(media.mime) === 'video'
+  const Large = film ? LargeFilm : LargePicture
+  const step = (by) => { if (items[at + by]) onStep(at + by) }
+  const onKeyDown = (e) => {
+    // A film's own arrows seek.
+    if (film && e.target.tagName === 'VIDEO') return
+    if (e.key === 'ArrowLeft') step(-1)
+    else if (e.key === 'ArrowRight') step(1)
+  }
+  return createPortal(
+    <div className="dv-modal-backdrop cm-viewer-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="cm-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={labelOf(media)} onKeyDown={onKeyDown}>
+        <div className="cm-viewer-stage"><Large key={media.blob} media={media} chat={chat} /></div>
+        <div className="cm-viewer-foot">
+          <span className="cm-viewer-words pv" dir="auto">{media.caption || media.name}</span>
+          {items.length > 1 && (
+            <>
+              <button type="button" onClick={() => step(-1)} disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
+              <span aria-live="polite">{at + 1} of {items.length}</span>
+              <button type="button" onClick={() => step(1)} disabled={at === items.length - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
+            </>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/** A film too large to fetch unasked: a line that opens it. */
+function FilmLine({ media, chat }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Line icon={Play} name={media.name} detail={detailOf(media)} caption={media.caption} onClick={() => setOpen(true)} />
+      {open && <Viewer items={[media]} at={0} onStep={() => {}} chat={chat} onClose={() => setOpen(false)} />}
+    </>
   )
 }
 
 /** A picture on the web that a reply names. The site is asked, by the
- *  daemon, only when the user presses the card. */
-export function WebPictureCard({ url, alt, chat }) {
+ *  daemon, only when the user presses the line. */
+export function WebPicture({ url, alt, chat }) {
   const { api } = useChatApi(chat)
   const [state, setState] = useState({ blob: null, busy: false, failed: null })
   const picture = useBlobUrl(state.blob)
@@ -114,86 +252,24 @@ export function WebPictureCard({ url, alt, chat }) {
       setState({ blob: null, busy: false, failed: errorCopy(err) })
     }
   }
-  return (
-    <figure className="cm-card">
-      <div className="cm-picture">
-        {picture ? (
-          <a className="cm-picture-open" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
-            <img className="pv" src={picture} alt="" draggable={false} />
-          </a>
-        ) : (
-          <button type="button" className="cm-load" onClick={load} disabled={state.busy}>
-            <ImageSquare size={20} aria-hidden="true" />
-            <span>{state.busy ? 'Loading picture' : state.failed ? 'Try again' : 'Load picture'}</span>
-            <small role={state.failed ? 'alert' : undefined}>{state.failed ?? `From ${siteOf(url)}`}</small>
-          </button>
-        )}
+  if (picture) {
+    return (
+      <div className="cm-tiles" data-count={1}>
+        <a className="cm-tile" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
+          <img className="pv" src={picture} alt="" draggable={false} />
+        </a>
       </div>
-      <Caption text={alt} />
-    </figure>
-  )
-}
-
-// ---- Sound and film ----
-
-function PlayCard({ media, chat }) {
-  const film = mediaKind(media.mime) === 'video'
-  const { api, elsewhere } = useChatApi(chat)
-  const [state, setState] = useState({ blob: null, part: null, failed: null })
-  const url = useBlobUrl(state.blob)
-  const stop = useRef(null)
-  useEffect(() => () => stop.current?.abort(), [])
-  const load = async () => {
-    const asked = new AbortController()
-    stop.current = asked
-    setState({ blob: null, part: 0, failed: null })
-    try {
-      const blob = await api.blob(media.blob, {
-        session: elsewhere ? chat.id : null,
-        mime: media.mime,
-        size: media.size,
-        signal: asked.signal,
-        onPart: (part) => !asked.signal.aborted && setState((was) => ({ ...was, part })),
-      })
-      if (!asked.signal.aborted) setState({ blob, part: null, failed: null })
-    } catch (err) {
-      if (!asked.signal.aborted) setState({ blob: null, part: null, failed: errorCopy(err) })
-    }
-  }
-  const unplayable = () => setState({ blob: null, part: null, failed: 'This device can’t play this file.' })
-  const busy = state.part != null
-  const label = media.caption || media.name
-  let stage
-  if (url) {
-    stage = film
-      ? <video className="pv" src={url} controls autoPlay playsInline aria-label={label} onError={unplayable} />
-      : <audio src={url} controls autoPlay aria-label={label} onError={unplayable} />
-  } else {
-    stage = (
-      <button type="button" className="cm-play" onClick={load} disabled={busy} aria-label={`Play ${label}`}>
-        <span className="cm-play-mark">{film || busy || state.failed ? <Play size={18} weight="fill" aria-hidden="true" /> : <SpeakerHigh size={18} aria-hidden="true" />}</span>
-        <span className="cm-play-words">
-          <span className="cm-name pv">{media.name}</span>
-          <small role={state.failed ? 'alert' : undefined}>
-            {state.failed ?? (busy ? `Loading ${Math.round(state.part * 100)}%` : [mediaWord(media.mime), sizeLabel(media.size)].filter(Boolean).join(' · '))}
-          </small>
-        </span>
-      </button>
     )
   }
-  return (
-    <figure className="cm-card">
-      <div className={film ? 'cm-film' : 'cm-sound'}>{stage}</div>
-      <Caption text={media.caption} />
-    </figure>
-  )
+  return <Line icon={ImageSquare} name={alt || 'Picture'} onClick={load} disabled={state.busy}
+    detail={state.failed ? <span role="alert">{state.failed}</span> : state.busy ? 'Loading' : `Load from ${siteOf(url)}`} />
 }
 
 // ---- Documents and the file preview ----
 
 const DOCUMENT_ICONS = { 'application/pdf': FilePdf, 'text/html': FileHtml, 'text/markdown': FileText, 'text/plain': FileText }
 
-function DocumentCard({ media, chat }) {
+function DocumentLine({ media, chat }) {
   const { api, elsewhere } = useChatApi(chat)
   const [open, setOpen] = useState(false)
   const Icon = DOCUMENT_ICONS[media.mime] ?? File
@@ -202,18 +278,10 @@ function DocumentCard({ media, chat }) {
     [api, elsewhere, chat.id, media.blob, media.mime, media.size],
   )
   return (
-    <figure className="cm-card">
-      <button type="button" className="cm-row" onClick={() => setOpen(true)}>
-        <Icon size={20} aria-hidden="true" />
-        <span className="cm-row-words">
-          <span className="cm-name pv">{media.name}</span>
-          <small>{[mediaWord(media.mime), sizeLabel(media.size)].filter(Boolean).join(' · ')}</small>
-        </span>
-        <CaretRight size={14} aria-hidden="true" />
-      </button>
-      <Caption text={media.caption} />
+    <>
+      <Line icon={Icon} name={media.name} detail={detailOf(media)} caption={media.caption} onClick={() => setOpen(true)} />
       {open && <PreviewDialog title={media.name} load={load} onClose={() => setOpen(false)} />}
-    </figure>
+    </>
   )
 }
 
@@ -313,38 +381,23 @@ function StrictPage({ html, title, className }) {
 
 // ---- Links ----
 
-function LinkCard({ card, chat }) {
+function LinkLine({ card, chat }) {
   const { api } = useChatApi(chat)
-  const [state, setState] = useState({ page: null, busy: false, failed: null })
-  const look = async () => {
-    setState({ page: null, busy: true, failed: null })
-    try {
-      setState({ page: await api.linkPreview(card.url), busy: false, failed: null })
-    } catch (err) {
-      setState({ page: null, busy: false, failed: errorCopy(err) })
-    }
-  }
-  const { page } = state
+  const row = useRef(null)
+  const hover = useLinkHover(row)
   return (
-    <figure className="cm-card">
-      <div className="cm-row cm-link">
-        <Globe size={20} aria-hidden="true" />
-        <a className="cm-row-words" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
-          <span className="cm-name pv" dir="auto">{page?.title ?? siteOf(card.url)}</span>
-          <small className="pv" dir="ltr">{card.url.replace(/^https?:\/\//, '')}</small>
-        </a>
-        {!page && <button type="button" className="cm-look" onClick={look} disabled={state.busy}>{state.busy ? 'Loading' : 'Preview'}</button>}
-        <ArrowSquareOut size={14} aria-hidden="true" />
-      </div>
-      {page?.picture && <img className="cm-link-picture pv" src={page.picture} alt="" />}
-      {page?.description && <p className="cm-link-words pv" dir="auto">{page.description}</p>}
-      {state.failed && <p className="cm-link-words" role="alert">{state.failed}</p>}
-      <Caption text={card.caption} />
-    </figure>
+    <div ref={row} {...hover.on}>
+      <Line as="a" icon={Globe} name={siteOf(card.url)} detail={<span dir="ltr">{pathOf(card.url)}</span>} caption={card.caption}
+        href={card.url} target="_blank" rel="noopener noreferrer" data-cite="" />
+      {hover.link && <LinkCard hover={hover} api={api} />}
+    </div>
   )
 }
 
 // ---- Artifacts ----
+
+// These are something to look at. A document or a sheet is something to open.
+const LOOKED_AT = new Set(['page', 'slides', 'dashboard', 'diagram'])
 
 function ArtifactFace({ bundle }) {
   const { meta, content } = bundle
@@ -353,23 +406,24 @@ function ArtifactFace({ bundle }) {
   return <ArtifactView meta={meta} content={content} />
 }
 
-function ArtifactCard({ card, chat, onArtifact }) {
+function ArtifactEntry({ card, chat, onArtifact }) {
   const { api, elsewhere } = useChatApi(chat)
-  const frame = useRef(null)
-  const near = useNear(frame)
+  const entry = useRef(null)
+  const near = useNear(entry)
   const [bundle, setBundle] = useState(null)
   const [failed, setFailed] = useState(null)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (!near) return undefined
     const asked = new AbortController()
+    const gone = 'No longer kept'
     api.call('GET', `/artifacts/${encodeURIComponent(card.id)}`, null, { signal: asked.signal }).then(
       (answer) => {
         if (asked.signal.aborted) return
         setBundle(answer?.artifact ?? null)
-        setFailed(answer?.artifact ? null : 'This artifact is no longer kept.')
+        setFailed(answer?.artifact ? null : gone)
       },
-      (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? 'This artifact is no longer kept.' : errorCopy(err)),
+      (err) => !asked.signal.aborted && setFailed(err?.status === 404 ? gone : errorCopy(err)),
     )
     return () => asked.abort()
     // A new version is a new look at the same artifact.
@@ -379,58 +433,66 @@ function ArtifactCard({ card, chat, onArtifact }) {
   // The canvas works on this device's artifacts; another device's is read here.
   const openIt = () => (elsewhere || !onArtifact ? setOpen(true) : onArtifact(card))
   return (
-    <figure className="cm-card" ref={frame}>
-      <button type="button" className="cm-artifact" onClick={openIt} disabled={Boolean(failed)} aria-label={`Open ${title}`}>
-        <span className="cm-artifact-head">
-          <SquaresFour size={18} aria-hidden="true" />
-          <span className="cm-name pv" dir="auto">{title}</span>
-          <small>{kind}</small>
-        </span>
-      </button>
-      <div className="cm-artifact-face" inert aria-hidden="true">
-        {failed ? <span className="cm-missing">{failed}</span> : bundle && <div className="cm-artifact-scale pv"><ArtifactFace bundle={bundle} /></div>}
-      </div>
-      <Caption text={card.caption} />
-      {open && bundle && <Dialog title={title} onClose={() => setOpen(false)}><ArtifactFace bundle={bundle} /></Dialog>}
-    </figure>
-  )
-}
-
-/** One kept file as the card its type asks for. */
-export function MediaCard({ media, chat }) {
-  const kind = mediaKind(media.mime)
-  if (kind === 'picture') return <PictureCard media={media} chat={chat} />
-  if (kind === 'document') return <DocumentCard media={media} chat={chat} />
-  return <PlayCard media={media} chat={chat} />
-}
-
-/** The last pictures a run of steps came back with, under its closed row. */
-export function WorkStrip({ items, chat, shown }) {
-  const row = useRef(null)
-  const near = useNear(row)
-  const { pictures, more } = stripOf(items)
-  return (
-    <div ref={row}>
-      {pictures.length > 0 && (
-        <MotionFold open={shown}>
-          <div className="cm-strip">
-            {near && <ChatImages images={pictures} chat={chat} label="Screenshot from this work" />}
-            {more > 0 && <span className="cm-strip-more">{more} more</span>}
+    <div ref={entry}>
+      <Line icon={SquaresFour} name={title} detail={failed ?? kind} caption={card.caption} onClick={openIt} disabled={Boolean(failed)}>
+        {LOOKED_AT.has(card.kind) && !failed && (
+          <div className="cm-tiles" data-count={1}>
+            <button type="button" className="cm-tile" onClick={openIt} aria-label={`Open ${title}`} tabIndex={-1}>
+              <span className="cm-artifact-scale pv" inert aria-hidden="true">{bundle && <ArtifactFace bundle={bundle} />}</span>
+            </button>
           </div>
-        </MotionFold>
-      )}
+        )}
+      </Line>
+      {open && bundle && <Dialog title={title} onClose={() => setOpen(false)}><ArtifactFace bundle={bundle} /></Dialog>}
     </div>
   )
 }
 
-/** What one step put in front of the user, in the conversation itself. */
+// ---- Everything together ----
+
+/** Whether a kept file is a tile: a picture, or a film small enough to fetch
+ *  before anyone asks to see it. */
+export function isTile(media) {
+  const kind = mediaKind(media.mime)
+  return kind === 'picture' || (kind === 'video' && media.size <= BLOB_PART)
+}
+
+/** Kept files in the order given, neighbours that are tiles in one grid. */
+export function MediaEntries({ items, chat }) {
+  return runsOf(items, isTile).map((run, i) => {
+    if (run.tiles) {
+      return (
+        <div key={i} className="cm-entry">
+          <Tiles items={run.items} chat={chat} large />
+          {run.items.length === 1 && run.items[0].caption && <p className="cm-caption pv" dir="auto">{run.items[0].caption}</p>}
+        </div>
+      )
+    }
+    const media = run.items[0]
+    const Entry = { audio: SoundLine, video: FilmLine }[mediaKind(media.mime)] ?? DocumentLine
+    return <Entry key={i} media={media} chat={chat} />
+  })
+}
+
+/// How many tiles a work row shows before it counts the rest.
+const WORK_TILES = 6
+
+/** The pictures a run of steps came back with, under its row. */
+export function WorkTiles({ items, chat }) {
+  const pictures = picturesOf(items)
+  if (!pictures.length) return null
+  return <Tiles items={pictures} chat={chat} most={WORK_TILES} />
+}
+
+/** What the agent put in front of the user, in the conversation itself. */
 export function ShownCards({ cards, chat, onArtifact }) {
   return (
-    <div className="cv-node cm-cards">
-      {cards.map((card, i) => {
-        if (card.type === 'media') return <MediaCard key={i} media={card} chat={chat} />
-        if (card.type === 'link') return <LinkCard key={i} card={card} chat={chat} />
-        return <ArtifactCard key={card.id} card={card} chat={chat} onArtifact={onArtifact} />
+    <div className="cv-node cm-shown">
+      {runsOf(cards, (card) => card.type === 'media').map((run, i) => {
+        if (run.tiles) return <MediaEntries key={i} items={run.items} chat={chat} />
+        const card = run.items[0]
+        return card.type === 'link' ? <LinkLine key={i} card={card} chat={chat} />
+          : <ArtifactEntry key={card.id} card={card} chat={chat} onArtifact={onArtifact} />
       })}
     </div>
   )

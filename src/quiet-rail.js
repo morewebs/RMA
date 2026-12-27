@@ -8,7 +8,7 @@ import { isFileChangeTool } from './file-change-card.js'
 import { repairMojibake } from './text-repair.js'
 import { canonical } from './status-words.js'
 import { chatQuestion } from './chat-question.js'
-import { cardPlacer, cardsOf, isShowTool } from './chat-shown.js'
+import { cardPlacer, cardsOf, isArtifactTool, isShowTool } from './chat-shown.js'
 
 /// Codex names its shell tool after the protocol item it comes from. A person
 /// reads that step as the command it ran, never as the protocol's word.
@@ -136,11 +136,14 @@ export function workRail(items) {
   for (const item of withApprovals(withoutQuestionCalls(items))) {
     if (item.kind === 'tool' || item.kind === 'reasoning' || item.kind === 'reasoning-stream') {
       const cards = place(item)
-      // The card says all there is to say of a `show` that worked.
-      if (!cards.length || !isShowTool(item.name)) run.push(item)
+      // The card says all there is to say of a `show` that worked, or of an
+      // artifact made here.
+      if (!cards.length || !(isShowTool(item.name) || isArtifactTool(item.name))) run.push(item)
       if (!cards.length) continue
       flush()
-      out.push({ kind: 'shown', id: `shown-${item.id}`, cards })
+      // Things shown one after another stand together.
+      if (out.at(-1)?.kind === 'shown') out.at(-1).cards.push(...cards)
+      else out.push({ kind: 'shown', id: `shown-${item.id}`, cards })
     } else {
       flush()
       if (item.kind === 'message' && item.role === 'user') place(null)

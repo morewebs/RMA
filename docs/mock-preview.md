@@ -41,7 +41,7 @@ location.reload()
 ```
 
 Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`, `showcase`, `team`,
-`models`, `sidebar`, `automations`, `usage`. In `questions`,
+`models`, `sidebar`, `automations`, `usage`, `media`. In `questions`,
 open **Polish the chat composer** to try a radio question, a checkbox
 question, a custom answer, and an existing queued message. They affect sample API data,
 not the real app's behavior. Use `attention` to compare a chat with two
@@ -60,6 +60,9 @@ Use `automations` for saved rules of every kind and their runs: one waiting for 
 approval, one failed, and one from before a run's chat named its rule. **Run now**
 opens a chat that asks for an approval, unless the rule's permission is Bypass
 permissions; answering it ends the run and frees the rule.
+Use `media` for **Polish the chat composer** with every card an agent can put in a
+chat (picture, sound, video, PDF, page, link, artifacts), a reply that names local
+and web files, and sources with their marks.
 Use `sidebar` for a full sidebar: four projects, one of them empty, a chat with
 two workers, a failed chat, a right-to-left title and loose chats. To have a chat
 ask for an approval while you watch, in any scenario,

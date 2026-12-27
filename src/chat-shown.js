@@ -37,6 +37,11 @@ export function isShowTool(name) {
   return /^(?:mcp__openremote__|openremote[_.:/-]+)?show$/.test(name ?? '')
 }
 
+/** A step that makes or changes an artifact, by any App's name for it. */
+export function isArtifactTool(name) {
+  return /^(?:mcp__openremote__|openremote[_.:/-]+)?artifact_(create|edit|patch)$/.exec(name ?? '')?.[1] ?? null
+}
+
 /** The cards of one step: kinds this build does not know are left out. */
 export function cardsOf(item) {
   if (item?.kind !== 'tool' || !Array.isArray(item.shown)) return []
@@ -106,13 +111,9 @@ export function linesAround(text, line = null, most = MOST_LINES) {
   return { lines: all.slice(start, start + most), from: start + 1, total: all.length }
 }
 
-/// How many pictures a closed work row shows.
-const STRIP = 3
-
-/** The pictures a run of steps answered with, for its closed row: the last
- *  few, and how many came before them. A picture that has a card of its own
- *  in the conversation is not repeated. */
-export function stripOf(items) {
+/** The pictures a run of steps answered with, oldest first, each once. One
+ *  that was shown to the user stands in the conversation and is left out. */
+export function picturesOf(items) {
   const pictures = []
   for (const item of items ?? []) {
     if (item?.kind !== 'tool' || cardsOf(item).length) continue
@@ -120,5 +121,17 @@ export function stripOf(items) {
       if (!pictures.some((seen) => seen.blob === image.blob)) pictures.push(image)
     }
   }
-  return { pictures: pictures.slice(-STRIP), more: Math.max(0, pictures.length - STRIP) }
+  return pictures
+}
+
+/** A list cut into runs: neighbours for which `joins` holds stay together
+ *  (`tiles: true`), every other item is a run of its own. */
+export function runsOf(items, joins) {
+  const runs = []
+  for (const item of items) {
+    const tiles = joins(item)
+    if (tiles && runs.at(-1)?.tiles) runs.at(-1).items.push(item)
+    else runs.push({ tiles, items: [item] })
+  }
+  return runs
 }

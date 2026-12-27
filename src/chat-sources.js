@@ -13,6 +13,16 @@ export function siteOf(url) {
   }
 }
 
+/** The rest of a link after its site, readable. */
+export function pathOf(url) {
+  try {
+    const { pathname, search } = new URL(url)
+    return pathname === '/' && !search ? '' : decodeURI(`${pathname}${search}`)
+  } catch {
+    return ''
+  }
+}
+
 /** Whether an address is a page others can read: not this computer's own. */
 export function isSource(url) {
   const site = siteOf(url)

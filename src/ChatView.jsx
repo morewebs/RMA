@@ -105,7 +105,7 @@ import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import { ChatImages, HeldPictures, chatImageDataUrl } from './chat-images.jsx'
-import { ShownCards, WorkStrip } from './chat-media.jsx'
+import { ShownCards, WorkTiles } from './chat-media.jsx'
 import RichReply from './RichReply.jsx'
 import { consoleError, errorCopy } from './error-copy.js'
 import { isTeamTool, teamTool, workersOf } from './team.js'
@@ -361,7 +361,7 @@ function WorkCluster({ items, active, atWork, chat }) {
           {items.map((item) => <WorkStepRow key={item.id} item={item} live={active || atWork} chat={chat} />)}
         </ol>}
       </MotionFold>
-      <WorkStrip items={items} chat={chat} shown={!open} />
+      <WorkTiles items={items} chat={chat} />
     </div>
   )
 }

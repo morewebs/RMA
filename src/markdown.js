@@ -95,6 +95,13 @@ function pictureHtml(match, alt, address, rich, whole, at) {
   return `<span class="md-ref" title="${address}">${words}</span>`
 }
 
+const ENDS_IN_PLACE = /<span class="md-media[^<]*(?:<span class="md-picture-words">[^<]*<\/span>)?<\/span>\s*$/
+
+/// A picture's place ends its own line; a break after it would draw an empty one.
+function joinLines(lines) {
+  return lines.reduce((said, line) => said + (ENDS_IN_PLACE.test(said) ? '\n' : '<br />') + line)
+}
+
 /// A web link. In a settled reply it ends in a mark where its source's number
 /// goes; the numbers are given once the whole reply is read, in its order.
 function webLink(href, label, rich, dir = '') {
@@ -353,7 +360,7 @@ export function renderMarkdown(text, { live = false, copy = false, pictures = fa
       if (buffer.length === 1 && /^\s*([-*_])(\s*\1){2,}\s*$/.test(buffer[0].raw ?? '')) {
         out.push('<hr class="md-hr" />')
       } else {
-        out.push(`<p dir="auto">${buffer.map((l) => l.html).join('<br />')}</p>`)
+        out.push(`<p dir="auto">${joinLines(buffer.map((l) => l.html))}</p>`)
       }
       buffer = []
     }

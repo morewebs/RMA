@@ -71,7 +71,7 @@ function Thumb({ image, chat, label, onOpen }) {
 }
 
 /** The large view: Esc, the backdrop or X closes it, like the other modals. */
-export function ImageViewer({ image, chat, label, onClose }) {
+function ImageViewer({ image, chat, label, onClose }) {
   const { url } = useChatImage(image, chat)
   const panelRef = useRef(null)
   useBack(true, onClose)
