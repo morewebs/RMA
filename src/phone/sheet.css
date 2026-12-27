@@ -1,0 +1,161 @@
+/* The phone's one sheet. src/phone/sheet.js turns a menu, a picker or a dialog
+   into it and moves it; this says how it looks. The selectors carry `html` so
+   they win over each surface's own desktop look, wherever that is loaded. */
+
+.phs-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 129;
+  background: #000;
+  opacity: 0;
+  touch-action: none;
+}
+
+html [data-phone-sheet][data-phone-sheet] {
+  --sheet-pad: 12px;
+  position: fixed;
+  inset: auto 0 var(--keyboard-height, 0px);
+  z-index: 130;
+  width: 100%;
+  min-width: 0;
+  max-width: 560px;
+  max-height: calc(100dvh - var(--safe-top) - var(--keyboard-height, 0px) - 40px);
+  margin: 0 auto;
+  padding: 0 var(--sheet-pad) max(calc(var(--safe-bottom) - var(--keyboard-height, 0px)), 12px);
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--surface-raised);
+  /* The second shadow is the sheet's own colour under it, for the moment it
+     sits a little above its place. */
+  box-shadow: 0 80px 0 var(--surface-raised);
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  outline: none;
+  animation: none;
+  transition: none;
+}
+
+html [data-phone-sheet]::-webkit-scrollbar { display: none; }
+
+/* The handle. It stays while a long sheet scrolls under it. */
+html [data-phone-sheet]::before {
+  content: '';
+  position: sticky;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: block;
+  flex: none;
+  grid-column: 1 / -1;
+  height: 24px;
+  margin-inline: calc(-1 * var(--sheet-pad));
+  background:
+    radial-gradient(circle at 2px 2px, var(--dot-idle) 2px, transparent 2.5px) calc(50% - 16px) 10px / 4px 4px no-repeat,
+    linear-gradient(var(--dot-idle), var(--dot-idle)) 50% 10px / 32px 4px no-repeat,
+    var(--surface-raised);
+}
+
+html :is(.dv-modal-backdrop, .si-backdrop):has(> [data-phone-sheet]) {
+  background: none;
+  animation: none;
+}
+
+html [data-leaving],
+html [data-leaving] * { pointer-events: none; }
+
+/* ---- a dialog ---- */
+
+html .dv-modal[data-phone-sheet] { --sheet-pad: 20px; }
+html .dv-modal[data-phone-sheet] .dv-modal-head { min-height: 32px; }
+html .dv-modal[data-phone-sheet] .dv-modal-title { font-size: 20px; line-height: 26px; letter-spacing: -.015em; }
+html .dv-modal[data-phone-sheet] .dv-modal-hint { margin: 8px 0 16px; font-size: 15px; line-height: 21px; }
+
+/* The handle, the dim page and Back all close it. The button stays for a
+   screen reader, and shows when a keyboard reaches it. */
+html .dv-modal[data-phone-sheet] .dv-modal-head > .dv-modal-close:not(:focus-visible) {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html .dv-modal[data-phone-sheet] .ctx-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+html .dv-modal[data-phone-sheet] .ctx-modal-actions .pn-btn {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 24px;
+  font-size: 16px;
+}
+
+/* ---- a menu or a picker ---- */
+
+html .nc-menu[data-phone-sheet] .nc-title {
+  flex: none;
+  padding: 0 12px 10px;
+  color: var(--text-1);
+  font: 600 16px/22px var(--font-sans);
+}
+
+html .nc-menu[data-phone-sheet] :is(.nc-item, .nc-footer button) {
+  min-height: 52px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+html .nc-menu[data-phone-sheet] .nc-item-main { gap: 14px; min-height: 24px; }
+html .nc-menu[data-phone-sheet] :is(.nc-item-sub, .nc-item-detail, .nc-item-path, .nc-note, .ctx-hint) { font-size: 13px; line-height: 18px; }
+html .nc-menu[data-phone-sheet] :is(.nc-group-label, .nc-section, .nc-subgroup) { padding-inline: 12px; font-size: 13px; line-height: 18px; }
+html .nc-menu[data-phone-sheet] .nc-check { width: 20px; height: 20px; }
+html .nc-menu[data-phone-sheet] .nc-empty { padding: 24px 12px; font-size: 15px; line-height: 21px; }
+
+/* A finger leaves no cursor behind; only the press shows. */
+@media (hover: none) {
+  html .nc-menu[data-phone-sheet] .nc-item.cursor:not(:active, :focus-visible) { background: none; }
+}
+
+html .nc-menu[data-phone-sheet] .nc-search {
+  height: 44px;
+  margin: 0 0 8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--surface-field);
+}
+
+html .nc-menu[data-phone-sheet] .nc-search > svg { width: 18px; height: 18px; }
+html .nc-menu[data-phone-sheet] .nc-items { margin-inline: 0; padding-inline: 0; overscroll-behavior: contain; }
+html .nc-menu[data-phone-sheet] .ctx-sep { margin: 6px 12px; }
+html .nc-menu[data-phone-sheet] .ctx-icon,
+html .nc-menu[data-phone-sheet] .ctx-icon > svg { width: 22px; height: 22px; }
+
+html .nc-menu[data-phone-sheet] .ctx-inline-action {
+  min-height: 56px;
+  padding: 0;
+}
+
+/* ---- a surface on its way out, and the page that slides in from the right ---- */
+
+/* The copy that leaves keeps its parent's class for its styles, not its box. */
+html [data-leaving] { display: contents; }
+
+.php-scrim {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html [data-phone-page] { box-shadow: -12px 0 32px rgb(0 0 0 / 22%); }
+
+/* Vertical scroll stays native; a drag to the right goes back. */
+html [data-phone-page],
+html [data-phone-page] * { touch-action: pan-y; }
+
+html [data-phone-page] :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]),
+html [data-phone-page] :is(pre, .md-table-wrap, .mm-scope-pills, .bd-cols, [data-swipe-ignore]) * { touch-action: pan-x pan-y; }

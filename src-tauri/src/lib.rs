@@ -33,6 +33,9 @@ mod overlays;
 mod mobile_browser;
 #[cfg(target_os = "android")]
 mod mobile_updates;
+// The system's side of the phone layout: haptics, bars, insets, keyboard, back.
+#[cfg(target_os = "android")]
+mod phone_shell;
 // Its rules that need no phone, so the desktop's test build checks them too.
 #[cfg(any(target_os = "android", test))]
 mod phone_browser;

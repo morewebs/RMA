@@ -29,6 +29,14 @@
 }
 -keep class space.moreweb.openremote.browser.StartArgs { *; }
 
+# The phone shell, the same way.
+-keep class space.moreweb.openremote.phone.PhoneShellPlugin {
+  public <init>(...);
+  @app.tauri.annotation.Command public <methods>;
+}
+-keep class space.moreweb.openremote.phone.HapticArgs { *; }
+-keep class space.moreweb.openremote.phone.ThemeArgs { *; }
+
 -keep class space.moreweb.openremote.NightlyUpdatePlugin {
   public <init>(...);
   @app.tauri.annotation.Command public <methods>;

@@ -153,13 +153,13 @@ html[data-reduce-motion] .kb-sheet {
 
 @media (max-width: 639px) {
   .kb-backdrop:has(.kb-palette) {
-    padding-top: max(12px, env(safe-area-inset-top));
+    padding-top: max(12px, var(--safe-top));
     background: rgba(5, 7, 12, 0.72);
   }
 
   .kb-palette {
     width: calc(100vw - 20px);
-    max-height: min(72dvh, calc(100dvh - var(--vv-keyboard-offset, 0px) - 24px));
+    max-height: min(72dvh, calc(100dvh - var(--keyboard-height, 0px) - 24px));
   }
 
   .kb-palette .kb-search input {

@@ -9,16 +9,16 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 
 test('no limit is guessed for an App that reported none', () => {
   const view = read('./ChatView.jsx')
-  assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{added\}/)
+  assert.match(view, /used: chat\.context\?\.used \?\? null, window: chat\.context\?\.window \?\? null, added,/)
   assert.doesNotMatch(view, /200_000/)
   assert.match(view, /<div className="cv-under">(?:(?!<\/div>)[\s\S])*?<ContextRing/, 'it sits under the box, off the row')
-  const ring = read('./ContextRing.jsx')
+  const ring = read('./context-card.jsx')
   assert.match(ring, /const frac = known && limit \?/)
   assert.match(ring, /known && !limit \? <span className="nc-ring-count">/)
 })
 
 test('the ring reads as a meter: a number beside it, colour only when room runs out', () => {
-  assert.match(read('./ContextRing.jsx'), /\{known && <span className="nc-ring-count">\{pct\}%<\/span>\}/)
+  assert.match(read('./context-card.jsx'), /\{known && <span className="nc-ring-count">\{pct\}%<\/span>\}/)
   const css = read('./contextring.css')
   assert.match(css, /--ring: var\(--text-2\);/)
   assert.doesNotMatch(css, /rgba\(255, 255, 255/, 'it shows in the light theme too')
@@ -29,6 +29,13 @@ test('the card opens from a button, not from a passing pointer', () => {
   const css = read('./contextring.css')
   assert.match(css, /\.nc-ring-wrap\[data-open\] \.nc-ctx-card/)
   assert.doesNotMatch(css, /:hover \.nc-ctx-card/)
+})
+
+test('a phone shows the number in its header and the card as a sheet', () => {
+  assert.match(read('./ChatView.jsx'), /contextUse && !phone && \(/)
+  assert.match(read('./ChatView.jsx'), /slashDialog === 'context' && phone && contextUse && <ContextSheet/)
+  assert.match(read('./ChatHeader.jsx'), /<ContextMeter facts=\{contextFacts\} \/>/)
+  assert.match(read('./ContextSheet.jsx'), /usePhoneSheet\(panelRef, onClose, true\)/)
 })
 
 test('Compact sends the App its own command and leaves the draft alone', () => {

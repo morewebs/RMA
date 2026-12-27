@@ -47,7 +47,8 @@ test('the reused views know they are on the web', () => {
 
 test('narrow browsers reuse the native phone layout without becoming a native app', () => {
   const shell = read('WebShell.jsx')
-  assert.match(shell, /useMobileDrawer\(phone, sidebarOpen, setSidebarOpen\)/)
+  assert.match(shell, /usePhoneDrawer\(frameRef, \{\s*enabled: phone\b/)
+  assert.match(shell, /<PhoneHeader\b/)
   assert.match(shell, /<PhoneLayoutContext\.Provider value=\{phone\}>/)
   assert.match(shell, /className="app-sheet"/)
   assert.match(shell, /inert=\{phone && sidebarOpen\}/)

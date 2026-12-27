@@ -42,6 +42,7 @@ import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
+import ContextSheet from './ContextSheet.jsx'
 import { useAddedContext } from './added-context.js'
 import { useContextUsage } from './context-usage.js'
 import ChatHeader from './ChatHeader.jsx'
@@ -78,6 +79,8 @@ import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
+import { KEYBOARD_EVENT } from './phone/native.js'
+import { useComposerRoom } from './phone/use-composer-room.js'
 import { findDevServers } from './devservers.js'
 import { isBrowsing, requestBrowser } from './browser-placement.js'
 import { usePrivacyMode } from './privacy.js'
@@ -643,6 +646,7 @@ export default function ChatView({
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
+  useComposerRoom(viewRef, phone)
   const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH, true)
   const compactControls = phone || narrowComposer
   const {
@@ -1649,8 +1653,13 @@ export default function ChatView({
     keepLatest()
     const ro = new ResizeObserver(keepLatest)
     ro.observe(el)
-    if (threadRef.current) ro.observe(threadRef.current)
-    return () => ro.disconnect()
+    // Its padding too: on a phone that is the room the message box takes.
+    if (threadRef.current) ro.observe(threadRef.current, { box: 'border-box' })
+    window.addEventListener(KEYBOARD_EVENT, keepLatest)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener(KEYBOARD_EVENT, keepLatest)
+    }
   }, [chat.id])
 
   const launch = useRef(null)
@@ -2177,6 +2186,13 @@ export default function ChatView({
   }
 
   // One line in the box says what went wrong, whatever it was.
+  // Only what the App reported. A phone shows it in the header, not under the box.
+  const contextUse = (usage || chat.context != null || chat.harness === 'claude') ? {
+    used: chat.context?.used ?? null, window: chat.context?.window ?? null, added,
+    app: harnessText, summarized: chat.context?.summarized === true,
+    onSummarize: canSummarize ? summarizeChat : null, wait: summarizeWait,
+    usage, onAutoCompact: setAutoCompact,
+  } : null
   const problem = error ? error.text ?? plainWords(error)
     : runError ? plainWords(runError)
       : bound ?? (connection.state === 'error' && connection.error ? plainWords(connection.error) : null)
@@ -2204,6 +2220,8 @@ export default function ChatView({
           </>}
           toolsSlot={toolsSlot}
           stacked={phone}
+          context={phone ? contextUse : null}
+          onContext={() => setSlashDialog('context')}
           onDetails={() => setSlashDialog('status')}
           onRefresh={handleRefresh}
           canRefresh={canRefresh}
@@ -2724,15 +2742,13 @@ export default function ChatView({
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
           {slashNote && !error && <p className="cv-under-note" role="status" title={slashNote}>{slashNote}</p>}
-          {(usage || chat.context != null || chat.harness === 'claude') && (
+          {contextUse && !phone && (
             <ComponentBoundary label="Context usage" fallback={null}>
-              <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} added={added}
-                app={harnessText} summarized={chat.context?.summarized === true}
-                onSummarize={canSummarize ? summarizeChat : null} wait={summarizeWait}
-                usage={usage} onAutoCompact={setAutoCompact} />
+              <ContextRing {...contextUse} />
             </ComponentBoundary>
           )}
         </div>
+        {slashDialog === 'context' && phone && contextUse && <ContextSheet {...contextUse} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
           device={where} modelLabel={chatSource ? `${modelName(chat.model)} from ${chatSource.name}` : modelName(chat.model)}

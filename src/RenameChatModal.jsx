@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { isMobile } from './platform.js'
 import { X } from '@phosphor-icons/react'
@@ -27,7 +27,6 @@ import { errorCopy } from './error-copy.js'
 // name, so "no name" means the chat's own one).
 export default function RenameChatModal({ title, original = null, synced = false, onRename, onClose }) {
   useBack(true, onClose)
-  const backdropRef = useRef(null)
   const panelRef = useRef(null)
   const noteId = useId()
   useDialog(panelRef, onClose)
@@ -50,27 +49,6 @@ export default function RenameChatModal({ title, original = null, synced = false
     if (isMobile || !input) return
     input.focus()
     input.select()
-  }, [])
-
-  // Some mobile browsers resize only the visual viewport for the keyboard.
-  // Keep the sheet in that viewport instead of under the keys.
-  useLayoutEffect(() => {
-    const viewport = window.visualViewport
-    const backdrop = backdropRef.current
-    if (!isMobile || !viewport || !backdrop) return
-    const fit = () => {
-      backdrop.style.setProperty('--rn-viewport-height', viewport.height + 'px')
-      backdrop.style.setProperty('--rn-viewport-width', viewport.width + 'px')
-      backdrop.style.setProperty('--rn-viewport-top', viewport.offsetTop + 'px')
-      backdrop.style.setProperty('--rn-viewport-left', viewport.offsetLeft + 'px')
-    }
-    fit()
-    viewport.addEventListener('resize', fit)
-    viewport.addEventListener('scroll', fit)
-    return () => {
-      viewport.removeEventListener('resize', fit)
-      viewport.removeEventListener('scroll', fit)
-    }
   }, [])
 
   const save = async () => {
@@ -96,8 +74,6 @@ export default function RenameChatModal({ title, original = null, synced = false
   const dialog = (
     <div
       className="dv-modal-backdrop"
-      data-rename-sheet={isMobile ? '' : undefined}
-      ref={backdropRef}
       onPointerDown={isMobile ? (e) => e.stopPropagation() : undefined}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()

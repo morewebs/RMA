@@ -455,7 +455,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 
 /* ---- the phone: one screen at a time ---- */
 
-.bp-list.is-screen { padding-bottom: env(safe-area-inset-bottom); background: var(--surface-rail); }
+.bp-list.is-screen { padding-bottom: var(--safe-bottom); background: var(--surface-rail); }
 .is-screen .bp-list-head { height: 52px; padding: 0 8px; }
 .is-screen .bp-list-head h1 { font-size: 17px; }
 .is-screen .bp-icon { width: 44px; height: 44px; }
@@ -477,12 +477,12 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
   .bp-conv { --bp-panel: 100%; }
   .bp-panel { border: 0; background: var(--bg-app); }
   .bp-panel-head { height: 52px; padding: 0 4px; }
-  .bp-panel-body { padding: 0 12px calc(20px + env(safe-area-inset-bottom)); font-size: 15px; }
+  .bp-panel-body { padding: 0 12px calc(20px + var(--safe-bottom)); font-size: 15px; }
   .bp-nav button { min-height: 48px; }
   .bp-items li, .bp-items li > button:first-child { min-height: 54px; }
   .bp-section .bt-btn, .bp-fresh .bt-btn, .bp-once .bt-btn { min-height: 40px; }
   .bp-editor textarea, .bp-card input, .bp-group-form input { font-size: 16px; }
-  .bp-screen { padding: 20px 20px calc(28px + env(safe-area-inset-bottom)); }
+  .bp-screen { padding: 20px 20px calc(28px + var(--safe-bottom)); }
   .bp-create { justify-content: flex-start; }
   .bp-create-other button, .bp-pick { min-height: 44px; }
   .bp-starters { flex-direction: column; align-self: stretch; justify-self: stretch; }

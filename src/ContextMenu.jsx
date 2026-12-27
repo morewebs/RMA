@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { CaretLeft, CaretRight, Check } from '@phosphor-icons/react'
 import { captureOpener, focusOpener } from './dialog-focus.js'
 import { useBack } from './use-back.js'
-import { isMobile } from './platform.js'
+import { usePhoneLayout } from './phone-layout.js'
+import { usePhoneSheet } from './phone/sheet.js'
 import { dismissesOnResize, pressedByTouch } from './touch.js'
 import { fitPointerMenu, fitTriggerPicker } from './picker-anchor.js'
 import { SUBMENU_LINGER_MS, firstChoice, menuActions, menuPage, stepCursor, submenuPlace } from './context-menu.js'
@@ -30,6 +31,7 @@ const NARROW = 600
 
 export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below', anchorAlign = 'right', items: given, onClose, compact = false, label = null }) {
   const menuId = useId()
+  const phone = usePhoneLayout()
   const ref = useRef(null)
   const subRef = useRef(null)
   const rows = useRef([])
@@ -40,7 +42,8 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
   close.current = onClose
   // On a phone, where a long press opens it, back closes it.
   useBack(true, onClose)
-  const [paged] = useState(() => isMobile || pressedByTouch() || window.innerWidth < NARROW)
+  usePhoneSheet(ref, onClose, phone)
+  const [paged] = useState(() => phone || pressedByTouch() || window.innerWidth < NARROW)
   const [page, setPage] = useState(null)
   const back = () => {
     setPage(null)
@@ -76,6 +79,8 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
   useEffect(() => {
     const inside = (target) => ref.current?.contains(target) || subRef.current?.contains(target)
     const away = (e) => {
+      // The phone sheet's own dim page closes it on the finished tap.
+      if (e.target.closest?.('.phs-scrim')) return
       if (!inside(e.target) && !anchor?.contains(e.target)) close.current()
     }
     const shut = () => close.current()
@@ -93,7 +98,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     const listeners = [
       ['mousedown', away],
       ['contextmenu', away],
-      ...(!isMobile ? [['resize', resized]] : []),
+      ...(!phone ? [['resize', resized]] : []),
       ['blur', shut],
       ['wheel', wheel, { passive: true }],
       // Scrolled by any other means, the button leaves its menu behind.
@@ -107,12 +112,12 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       clearTimeout(linger.current)
       for (const [type, fn, opts] of listeners) window.removeEventListener(type, fn, opts)
     }
-  }, [anchor])
+  }, [anchor, phone])
 
   // Button menus stay beside their trigger; right-click menus stay at the pointer.
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || phone) return
     const list = subRef.current
     const fit = () => {
       const viewport = window.visualViewport
@@ -162,7 +167,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       window.visualViewport?.removeEventListener('resize', fit)
       window.visualViewport?.removeEventListener('scroll', fit)
     }
-  }, [x, y, anchor, anchorSide, anchorAlign, open, page])
+  }, [x, y, anchor, anchorSide, anchorAlign, open, page, phone])
 
   const run = (item) => {
     if (item.disabled) return
@@ -295,27 +300,15 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
   // In the body, so no ancestor's transform or clipping can displace it.
   return (
     <>
-      {isMobile && createPortal(
-        <div
-          className="ctx-backdrop"
-          aria-hidden="true"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation()
-            onClose()
-          }}
-        />,
-        document.body,
-      )}
       {createPortal(
         <div
           ref={ref}
-          className={`nc-menu ctx-menu${compact ? ' is-compact' : ''}${isMobile ? ' is-phone' : ''}${hasInlineActions ? ' ctx-inline-actions' : ''}`}
+          className={`nc-menu ctx-menu${compact ? ' is-compact' : ''}${phone ? ' is-phone' : ''}${hasInlineActions ? ' ctx-inline-actions' : ''}`}
           role="menu"
           aria-label={label}
           aria-activedescendant={hasInlineActions && cursor >= 0 ? `${menuId}-${cursor}` : undefined}
           tabIndex={-1}
-          style={{ left: x, top: y }}
+          style={phone ? undefined : { left: x, top: y }}
           onKeyDown={onKeyDown}
           onPointerDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
@@ -356,7 +349,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
         createPortal(
           <div
             ref={subRef}
-            className={`nc-menu ctx-menu ctx-sub${compact ? ' is-compact' : ''}${isMobile ? ' is-phone' : ''}`}
+            className={`nc-menu ctx-menu ctx-sub${compact ? ' is-compact' : ''}${phone ? ' is-phone' : ''}`}
             role="menu"
             aria-label={items[open]?.label}
             tabIndex={-1}

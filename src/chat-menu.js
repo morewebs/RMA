@@ -15,6 +15,7 @@ const GROUPS = [
     ['copy-clean', 'Copy conversation'],
     ['copy', 'Copy with tool output'],
     ['copy-title', 'Copy title'],
+    ['context', 'Context'],
     ['details', 'Details'],
     ['account', 'Manage App account'],
   ],

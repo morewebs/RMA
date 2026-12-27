@@ -61,7 +61,11 @@ export function useShortView(viewRef) {
   useLayoutEffect(() => {
     const view = viewRef.current
     if (!view || typeof ResizeObserver === 'undefined') return undefined
-    const measure = () => setShort(view.clientHeight > 0 && view.clientHeight < SHORT_VIEW_HEIGHT)
+    // A phone keeps the keyboard's room as padding.
+    const measure = () => {
+      const height = view.clientHeight - (parseFloat(getComputedStyle(view).paddingBottom) || 0)
+      setShort(view.clientHeight > 0 && height < SHORT_VIEW_HEIGHT)
+    }
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(view)

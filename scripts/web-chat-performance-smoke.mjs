@@ -221,10 +221,10 @@ try {
       assert.deepEqual(await evaluate(composerAnchor), composerBefore, `${width}×${height}: background lists do not move the composer`)
       assert.ok(await evaluate('Boolean(document.querySelector(".web-shell--ready"))'))
 
-      if (width < 600) await evaluate('document.querySelector(\'button[aria-label="Expand the sidebar"]\')?.click()')
+      if (width < 600) await evaluate('document.querySelector(\'button[aria-label="Open the sidebar"]\')?.click()')
       await waitFor('document.querySelector(".chat-row") && release["chat-page"]', 'the chat can open before its transcript answers')
       await evaluate('document.querySelector(".chat-row").click()')
-      await waitFor('!document.querySelector(".app-frame.drawer-open")', 'the chat takes over the viewport')
+      await waitFor('!document.querySelector(".app-frame[data-drawer]")', 'the chat takes over the viewport')
       await waitFor('document.querySelector(\'[data-skeleton="chat"]\')', 'pending history is represented by a chat skeleton')
       assert.equal(await evaluate('document.querySelector(\'[data-skeleton="chat"]\').querySelectorAll("button, textarea, a, [tabindex]").length'), 0)
       const chatAnchor = `Array.from(document.querySelectorAll('.chatview .ch, .chatview .cv-box'), (node) => {

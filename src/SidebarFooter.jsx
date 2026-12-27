@@ -1,4 +1,4 @@
-import { DeviceMobile, Gear, User } from '@phosphor-icons/react'
+import { DeviceMobile, Gear, NotePencil, User } from '@phosphor-icons/react'
 import { isPhone } from './cloud.js'
 import AppUsage from './AppUsage.jsx'
 
@@ -45,7 +45,7 @@ function MobileShortcut({ devices, open, onClick }) {
 // Teams is a place, not a utility: it lives in the switch at the top of the
 // sidebar, which keeps this row to Account and three controls.
 export default function SidebarFooter({
-  active, chat, web, paired = false, devices, onSelect,
+  active, chat, web, paired = false, devices, onSelect, onNewChat = null,
 }) {
   return (
     <footer className="sb-foot">
@@ -53,13 +53,14 @@ export default function SidebarFooter({
         <Shortcut
           icon={User}
           label="Account"
-          showLabel
+          showLabel={!onNewChat}
           aria-current={active === 'account' ? 'page' : undefined}
           onClick={() => onSelect('account')}
         />
         <div className="sb-foot-tools">
           {!paired && <AppUsage chat={chat} onMetrics={() => onSelect('metrics')} />}
-          {!web && (
+          {/* On a phone this would only be about the phone in hand. */}
+          {!web && !onNewChat && (
             <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
           )}
           <Shortcut
@@ -71,6 +72,11 @@ export default function SidebarFooter({
             onClick={() => onSelect('settings')}
           />
         </div>
+        {onNewChat && (
+          <button type="button" className="sb-foot-new" onClick={onNewChat} aria-label="New chat">
+            <NotePencil size={22} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </footer>
   )

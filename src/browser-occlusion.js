@@ -8,13 +8,16 @@
 // over the page's picture).
 export const FLOATING = [
   '.nc-menu',
-  '.ca-add-backdrop',
+  '.phs-scrim',
+  '[data-leaving] > *',
   '.cm-menu',
   '.dv-modal-backdrop',
   '.kb-backdrop',
   '.si-backdrop',
   '.ab-backdrop',
-  '.sb-backdrop',
+  // On a phone it is always there, and only covers the page with the drawer out.
+  '[data-drawer] .sb-backdrop',
+  '.app-frame:not(.is-mobile) .sb-backdrop',
   '.vp-backdrop',
   '.vp-page',
   '.bw-region',
