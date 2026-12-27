@@ -1244,7 +1244,6 @@ function Shell({
             else openPaneResult(leaf.id, id)
           }}
           onOpenPlugins={paired ? null : () => goView('plugins')}
-          topRight={null}
         />
       )
     }

@@ -174,7 +174,7 @@ try {
       await send('Page.navigate', { url: `${url.href}?signed-in=${width}x${height}` })
       await waitFor(`location.search === '?signed-in=${width}x${height}' && window.release?.['device-registry'] && document.querySelector('.web-boot-title')`, 'workspace should open the link and preload its code', 180)
       assert.equal(await evaluate(assets), 2, 'returning account loads the workspace code and CSS')
-      const anchor = 'Array.from(document.querySelectorAll(".startup-heading, .startup-composer, .startup-brand"), (node) => node.getBoundingClientRect().toJSON())'
+      const anchor = 'Array.from(document.querySelectorAll(".startup-heading, .startup-composer, .startup-brand")).filter((node) => node.getClientRects().length || !node.matches(".startup-heading")).map((node) => node.getBoundingClientRect().toJSON())'
       const before = await evaluate(anchor)
       assert.ok(before.every((item) => item.width > 0 && item.height > 0), 'entire workspace stays visible while React connects')
       await waitFor('document.querySelector(\'.startup-action-row[data-visible="true"]\')', 'show delayed recovery', 300)

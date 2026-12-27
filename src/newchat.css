@@ -2,8 +2,6 @@
    a chat has it. The box is the chat's own (chatview.css), so the first message
    leaves it standing still. */
 .newchat {
-  /* What a resting message box takes of the page, with the line on top of it. */
-  --nc-rest: 168px;
   position: relative;
   z-index: 0;
   flex: 1;
@@ -19,10 +17,11 @@
 
 .newchat > .cv-composer { margin-top: auto; }
 
-/* Out of the flow: a box that grows covers this space, and moves nothing in it. */
+/* It ends where the message box starts, so the headline stands on the box and
+   rises with a long draft instead of being cut by it. */
 .nc-welcome {
-  position: absolute;
-  inset: 0 0 var(--nc-rest);
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -382,10 +381,17 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 /* ---- phones ---- */
 
+/* What a resting message box takes of the page, with the line on top of it. */
 .newchat.is-phone { --nc-rest: 178px; }
 
-/* The box is at a thumb's height, so here the headline has the middle. */
-.is-phone .nc-welcome { align-items: center; padding: 0 16px; }
+/* The box is at a thumb's height, so here the words have the middle, and a box
+   that grows covers them and moves nothing. */
+.is-phone .nc-welcome {
+  position: absolute;
+  inset: 0 0 var(--nc-rest);
+  align-items: center;
+  padding: 0 16px;
+}
 .is-phone .nc-beneath { inset: 100% 0 auto; justify-content: center; padding: 14px 0 0; }
 
 .is-phone .nc-greeting {
@@ -421,7 +427,14 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   .is-phone[data-home-state] .nc-welcome { align-items: flex-start; padding-top: 12px; }
 }
 
+/* With nothing to say in the middle, the saved setups stand on the box. */
+.newchat.is-phone .nc-welcome:has(.nc-said) {
+  position: static;
+  align-items: flex-end;
+  padding: 0 12px;
+}
+.is-phone .nc-headline:has(> .nc-said) .nc-beneath { inset: auto 0 0; justify-content: flex-start; padding: 0; }
+
 /* ---- split panes ---- */
 
-.split-area.is-split .newchat:not(.is-phone) { --nc-rest: 116px; }
 .split-area.is-split .nc-greeting { font-size: 20px; line-height: 30px; }

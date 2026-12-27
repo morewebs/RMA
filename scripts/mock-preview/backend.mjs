@@ -809,7 +809,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       // The account the web console signs in to, with this computer in it.
       if (path === '/devices') return reply(res, {
         account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
-        devices: computers(),
+        devices: [...computers(), ...joined],
       })
       if (path === '/oauth/userinfo') return reply(res, { sub: 'preview-account', email: 'alex@example.test' })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map((chat) => fromPhone(req) ? { ...sessionIndexRow(chat), executor: chat.machine ?? DEVICE } : sessionIndexRow(chat)))
@@ -870,7 +870,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: PHONE,
         account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
       })
-      if (path === '/cloud/devices' && fromPhone(req) && scenario !== 'empty') return reply(res, { devices: [...computers(), PHONE] })
+      if (path === '/cloud/devices' && fromPhone(req) && scenario !== 'empty') return reply(res, { devices: [...computers(), PHONE, ...joined] })
       if (path === '/cloud') return reply(res, scenario === 'cloud'
         ? { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
         : { state: cloudSigningIn ? 'signing_in' : 'signed_out' })

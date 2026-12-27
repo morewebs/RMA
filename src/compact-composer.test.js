@@ -68,7 +68,7 @@ test('New chat has the chat\'s own message box, so the first message leaves it i
     assert.doesNotMatch(read(file), /\.nc-box|\.nc-foot/, `${file} gives New chat no box of its own`)
   }
   // Nothing in the space over the box is in its flow, so neither moves the other.
-  assert.match(read('./newchat.css'), /\.nc-welcome \{\s*position: absolute;\s*inset: 0 0 var\(--nc-rest\);/)
+  assert.match(read('./newchat.css'), /\n\.nc-welcome \{\s*flex: 1 1 0;\s*min-height: 0;/)
 })
 
 test('a message takes its own row once it wraps, and keeps it until it is cleared', () => {

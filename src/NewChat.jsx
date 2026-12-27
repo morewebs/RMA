@@ -2014,7 +2014,7 @@ function NewChatPage({
     setPicker(null)
   }
 
-  // The setups the person saved, under the headline. They keep to one line and
+  // The setups the person saved, over the headline. They keep to one line and
   // scroll sideways. Every control is a real button (or an input while
   // naming), so the row is Tab-reachable.
   // New chats already start with the starred setup, so alone it offers nothing
