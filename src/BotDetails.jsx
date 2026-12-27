@@ -19,7 +19,7 @@ import PickerMenu from './PickerMenu.jsx'
 import RoutineEditor from './RoutineEditor.jsx'
 import RoutineList, { RoutineFindings, useRoutines } from './RoutineList.jsx'
 import Toggle from './Toggle.jsx'
-import { FOLDER_LIMIT, FOLDER_LIMIT_DETAIL, folderLimit } from './bot-folder-limit.js'
+import { FOLDER_LIMIT, folderLimit } from './bot-folder-limit.js'
 import { BotRunNotice, BotRunPickers, useBotRun } from './BotRun.jsx'
 import { PanelPick, PanelRow } from './bot-panel-parts.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -358,13 +358,12 @@ export default function BotDetails({
               items={[{ id: '', name: 'Its own folder' }, ...projects.filter((each) => each.folders?.[0]).map((each) => ({ id: each.folders[0], name: projectName(each) }))]}
               onChoose={(id) => { setPicker(null); void save({ config: { works_in: id || null } }) }} onClose={() => setPicker(null)} />
           )}
-          {(limit.offer || limit.on) && <div className="bp-switch">
-            <span>{FOLDER_LIMIT}<small>{limit.stops ?? (limit.offer ? FOLDER_LIMIT_DETAIL : 'Update RMA on the computer this bot runs on to use this.')}</small></span>
+          {(limit.offer || limit.on) && <div className="bp-switch-row">
+            <span>{FOLDER_LIMIT}<small>{limit.detail}</small></span>
             <Toggle checked={limit.on} label={FOLDER_LIMIT} onChange={() => save({ config: { isolated_computer: !limit.on } })} />
           </div>}
         </div>}
         {section === 'app' && <div className="bp-section">
-          {limit.stops && <button type="button" className="bp-link" data-step="works-in" onClick={() => onSection('works-in')}>It won't run here while it is kept to its folder</button>}
           {server ? <>
             <p className="bp-hint">Its agent runs on a server, which chooses its own model.</p>
             <PanelRow icon={Globe} step="app/server" label={aguiFrameworkLabel(config.backend.kind === 'remote_mastra' ? 'mastra' : config.backend.framework)}
@@ -377,6 +376,7 @@ export default function BotDetails({
           </> : <>
             <BotRunPickers run={run} value={config} onChange={(patch) => save({ config: patch })} />
             <BotRunNotice run={run} />
+            {limit.stops && <button type="button" className="bp-link" data-step="works-in" onClick={() => onSection('works-in')}>It won't run here while it is kept to its folder</button>}
             <p className="bp-hint">New conversations and routines use this. An open conversation keeps its own until you change it there.</p>
             <button type="button" className="bp-link" data-step="app/server" onClick={() => onSection('app/server')}>Use an agent on a server instead</button>
           </>}

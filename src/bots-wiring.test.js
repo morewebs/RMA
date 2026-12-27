@@ -177,7 +177,7 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /onResetMemory/)
   assert.match(details, /Confirm reset memory/)
   // The folder limit shows where it is held, and where it is on so it can be turned off.
-  assert.match(details, /\(limit\.offer \|\| limit\.on\) && <div className="bp-switch">/)
+  assert.match(details, /\(limit\.offer \|\| limit\.on\) && <div className="bp-switch-row">/)
   assert.match(details, /isolated_computer: !limit\.on/)
 
   const guard = source('BotGuard.jsx')

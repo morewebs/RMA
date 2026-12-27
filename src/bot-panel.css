@@ -4,12 +4,12 @@
 .bp-steps > .bp-panel-body:focus-visible { outline: none; }
 .bp-form { gap: 16px; }
 .bp-section.bp-form > *, .bp-import > * { width: 100%; box-sizing: border-box; }
-.bp-section > :is(.bp-step, .bp-choice, .bp-switch, .bp-notice, .bt-schedule) { width: 100%; box-sizing: border-box; }
+.bp-section > :is(.bp-step, .bp-choice, .bp-switch-row, .bp-notice, .bt-schedule) { width: 100%; box-sizing: border-box; }
 .bp-section.bp-form > :is(.bt-btn, .bp-remove) { width: auto; }
 .bp-form > h4 { margin-bottom: -8px; }
 .bp-form-field { display: grid; gap: 6px; width: 100%; min-width: 0; }
 .bp-form-field > span:first-child, .bp-choice > span { color: var(--text-3); font-size: 12px; line-height: 16px; }
-.bp-form-field > small, .bp-switch small { color: var(--text-3); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; text-wrap: pretty; }
+.bp-form-field > small, .bp-switch-row small { color: var(--text-3); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; text-wrap: pretty; }
 .bp-form-field > small.is-error, .bp-outcome.is-error { color: var(--red); }
 .bp-form-field :is(input, textarea) {
   box-sizing: border-box;
@@ -62,8 +62,8 @@
 .bp-choice button:hover { color: var(--text-1); }
 .bp-choice button[aria-checked='true'] { background: var(--surface-selected); color: var(--text-1); }
 html[data-theme='light'] .bp-choice button[aria-checked='true'] { background: var(--surface-raised); }
-.bp-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; }
-.bp-switch > span { display: grid; gap: 2px; min-width: 0; }
+.bp-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; }
+.bp-switch-row > span { display: grid; gap: 2px; min-width: 0; }
 
 .bp-items .bp-item-bot { display: flex; align-items: center; gap: 10px; }
 .bp-item-bot > .bt-face { --face-size: 28px; flex: none; }

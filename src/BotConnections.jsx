@@ -255,7 +255,7 @@ export function BotAccess({ bot, onSave, onDone }) {
             <legend>{name}</legend>
             <button type="button" className="bp-icon" aria-label={`Remove the rules for ${name}`} title="Remove" onClick={() => change(removeConnectorAcl(acl, rule.connector))}><TrashSimple size={14} aria-hidden="true" /></button>
             {works(rule.connector) && <>
-            <div className="bp-switch"><span>Anyone with the signing secret</span><Toggle checked={Boolean(rule.allow_all_authenticated)} label={`Anyone with the signing secret, ${name}`} onChange={() => patch({ allow_all_authenticated: !rule.allow_all_authenticated })} /></div>
+            <div className="bp-switch-row"><span>Anyone with the signing secret</span><Toggle checked={Boolean(rule.allow_all_authenticated)} label={`Anyone with the signing secret, ${name}`} onChange={() => patch({ allow_all_authenticated: !rule.allow_all_authenticated })} /></div>
             <ListField label="These people" value={rule.allowed_requesters} placeholder="@alice, @bob" onChange={(list) => patch({ allowed_requesters: list })} />
             <ListField label="Never these people" value={rule.denied_requesters} placeholder="@spam-bot" note="This wins over everything else here." onChange={(list) => patch({ denied_requesters: list })} />
             <ListField label="Only from" value={rule.allowed_channels} placeholder="org/repo" note="Repositories or channels named in the request. Empty means anywhere." onChange={(list) => patch({ allowed_channels: list })} />
