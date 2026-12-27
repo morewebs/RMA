@@ -17,6 +17,11 @@ import {
   X,
   ArrowBendUpLeft,
   ImageSquare,
+  Copy,
+  CursorText,
+  DotsThree,
+  LinkSimple,
+  Trash,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
@@ -121,6 +126,8 @@ import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from 
 import { useComposerGrow } from './use-composer-grow.js'
 import { haptic } from './haptics.js'
 import { useChatHaptics } from './phone/use-chat-haptics.js'
+import { selectWords, useMessagePress } from './phone/message-press.js'
+import ContextMenu from './ContextMenu.jsx'
 import { useRowGlide } from './use-row-glide.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
@@ -137,6 +144,7 @@ import './team.css'
 
 // The harnesses that run one process per prompt cannot take a message
 // mid-turn: Steer interrupts the turn and runs the message next there.
+const SELECT_HINT = 'Hold a word to select it. Tap elsewhere when you are done.'
 const INTERRUPT_STEER = new Set(['grok', 'agy'])
 
 /// Who a message came from when it was another agent's word, not the
@@ -695,6 +703,10 @@ export default function ChatView({
   // what they did on the line under the composer.
   const [slashDialog, setSlashDialog] = useState(null)
   const [slashNote, setSlashNote] = useState(null)
+  const [pressed, setPressed] = useState(null)
+  const endSelecting = useRef(null)
+  useEffect(() => () => endSelecting.current?.(), [])
+  const [queuedMenu, setQueuedMenu] = useState(null)
   // A synced chat may run on another device: what can be done from here.
   const access = chatAccess(chat, devices, thisDevice, cloud)
   const reachable = (access === 'here' || access === 'remote') && !bot?.deleted
@@ -2020,6 +2032,43 @@ export default function ChatView({
   )
 
   // A paired phone gets a chat's words only, so there is nothing to fill in.
+  // Held under a finger, a message offers what can be done with it.
+  const messagePress = useMessagePress(isMobile, ({ id, element, link }) => {
+    const item = chat.timeline.find((entry) => entry.id === id && entry.kind === 'message')
+    if (!item?.text) return false
+    setPressed({ item, element, link })
+  })
+  const copyWords = (words, said) => headerControl(async () => {
+    if (!navigator.clipboard?.writeText) throw new Error('Could not copy: this window has no clipboard.')
+    await navigator.clipboard.writeText(words)
+    setSlashNote(said)
+    setTimeout(() => setSlashNote((now) => (now === said ? null : now)), 2000)
+  })
+  const startSelecting = (element) => {
+    endSelecting.current?.()
+    setSlashNote(SELECT_HINT)
+    endSelecting.current = selectWords(element, () => {
+      endSelecting.current = null
+      setSlashNote((now) => (now === SELECT_HINT ? null : now))
+    })
+  }
+  const pressedItems = () => {
+    const { item, element, link } = pressed
+    const mine = item.role === 'user' && !item.origin && !paired
+    const edit = mine ? canRewindMessage(chat, item, { thisDevice, allowRemote: reachable }) : null
+    return [
+      { label: 'Copy', icon: <Copy size={20} />, onSelect: () => copyWords(item.text, 'Copied the message.') },
+      ...(link ? [{ label: 'Copy link', icon: <LinkSimple size={20} />, onSelect: () => copyWords(link, 'Copied the link.') }] : []),
+      // After the menu has given the focus back, which would open the keyboard.
+      { label: 'Select text', icon: <CursorText size={20} />, onSelect: () => setTimeout(() => startSelecting(element), 0) },
+      ...(edit?.allowed ? [{ label: 'Edit in a new chat', icon: <PencilSimple size={20} />, disabled: Boolean(rewindingId), onSelect: () => editInNewChat(item) }] : []),
+    ]
+  }
+  const queuedItems = (message) => [
+    { label: 'Edit', icon: <PencilSimple size={20} />, disabled: busy || !reachable, onSelect: () => pullBack(message) },
+    { label: 'Remove', icon: <Trash size={20} />, danger: true, disabled: busy || !reachable, onSelect: () => control(() => removeQueued(chat.id, message.id)) },
+  ]
+
   const replyBody = (item) => (paired
     ? <MarkdownBody text={item.text} className="cv-agent pv" messageId={item.id} />
     : <RichReply item={item} chat={chat} className="cv-agent pv" />)
@@ -2364,7 +2413,7 @@ export default function ChatView({
             if (el.scrollTop < from) jumpingTo.current = null
             else if (jumpingTo.current != null && el.scrollTop >= jumpingTo.current - 2) settleAtLatest(el)
           }}>
-            <div className="cv-thread" ref={threadRef}>
+            <div className="cv-thread" ref={threadRef} data-press={messagePress ? '' : undefined} {...messagePress}>
               {rail.length === 0 && !bot && !toChat.length && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
                 {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
               </p>}
@@ -2504,7 +2553,7 @@ export default function ChatView({
                     </span>
                   )}
                   <span className="cv-queue-actions">
-                    <button
+                    {!phone && <><button
                       type="button"
                       className="cv-queue-icon"
                       title="Edit - back to the composer"
@@ -2523,7 +2572,7 @@ export default function ChatView({
                       onClick={() => control(() => removeQueued(chat.id, message.id))}
                     >
                       <X size={16} />
-                    </button>
+                    </button></>}
                     <button
                       type="button"
                       className="cv-queue-steer"
@@ -2531,9 +2580,15 @@ export default function ChatView({
                       disabled={!reachable || Boolean(blockingQuestion)}
                       onClick={() => control(() => steerQueued(chat.id, message.id))}
                     >
-                      <ArrowUpRight size={14} weight="bold" />
-                      {steerButton}
+                      {!phone && <ArrowUpRight size={14} weight="bold" />}
+                      {phone && turnOpen && INTERRUPT_STEER.has(chat.harness) ? 'Send now' : steerButton}
                     </button>
+                    {phone && (
+                      <button type="button" className="cv-queue-icon" aria-label="More for this queued message" aria-haspopup="menu"
+                        onClick={(e) => setQueuedMenu({ id: message.id, anchor: e.currentTarget })}>
+                        <DotsThree size={22} weight="bold" />
+                      </button>
+                    )}
                   </span>
                 </div>
               ))}
@@ -2544,6 +2599,11 @@ export default function ChatView({
               ))}
             </div>
           )}
+          {queuedMenu && queue.some(({ id }) => id === queuedMenu.id) && (
+            <ContextMenu anchor={queuedMenu.anchor} label="Queued message" onClose={() => setQueuedMenu(null)}
+              items={queuedItems(queue.find(({ id }) => id === queuedMenu.id))} />
+          )}
+          {pressed && <ContextMenu x={0} y={0} label="Message" items={pressedItems()} onClose={() => setPressed(null)} />}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
           <div className={`cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
             <ComposerStart menus={menus} disabled={!canCompose || !reachable}>{attachInput.button}</ComposerStart>

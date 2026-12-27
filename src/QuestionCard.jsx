@@ -3,6 +3,7 @@ import { CaretRight, ChatDots } from '@phosphor-icons/react'
 import { questionOutcome, submitQuestion } from './chat-question.js'
 import { questionDrafts } from './question-drafts.js'
 import { errorCopy } from './error-copy.js'
+import { haptic } from './haptics.js'
 import './question-card.css'
 
 function QuestionHistory({ item, model }) {
@@ -79,6 +80,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
       goTo(step + 1)
       return
     }
+    haptic('confirm')
     inFlight.current = true
     setSending(true)
     setError(null)

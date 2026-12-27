@@ -4,14 +4,14 @@
 
 /* ---- an approval: the command, then answers a thumb can hit ---- */
 
-.app-frame.is-mobile .cv-input-panel.is-pending {
+.app-frame.is-mobile .cv-input-panel {
   padding: 0;
   border: 0;
   box-shadow: none;
   background: none;
 }
 
-.app-frame.is-mobile .cv-input-panel.is-pending :is(.cv-tool-name, .cv-tool-state) { font-size: 15px; line-height: 21px; }
+.app-frame.is-mobile .cv-input-panel :is(.cv-tool-name, .cv-tool-state) { font-size: 15px; line-height: 21px; }
 .app-frame.is-mobile .cv-decision .cv-cmd { border: 0; border-radius: 14px; background: var(--surface-field); }
 .app-frame.is-mobile .cv-decision .cv-cmd-desc { padding: 10px 14px 0; border: 0; color: var(--text-2); font-size: 13px; line-height: 18px; }
 .app-frame.is-mobile .cv-decision .cv-cmd-text { padding: 10px 14px 12px; font-size: 14px; line-height: 21px; }
@@ -86,3 +86,57 @@
 .ph-chat .ch-meta:has(.ch-meta-status) .ch-meta-item.ch-meta-folder { flex: 0 1 auto; }
 .ph-chat .ch-meta:has(.ch-meta-status):has(+ .ph-context) .ch-meta-item.ch-meta-folder { display: none; }
 .ph-chat .ch-meta:has(+ .ph-context) .ch-meta-item.ch-meta-status::before { content: none; }
+
+/* ---- a held message opens its menu; its words are selected from there ---- */
+
+.app-frame.is-mobile .cv-thread[data-press] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.app-frame.is-mobile .cv-thread[data-press] :is([data-selecting], [data-selecting] *, input, textarea) { user-select: text; -webkit-user-select: text; }
+
+/* The rest steps back while one message's words are being selected. */
+.app-frame.is-mobile .cv-thread[data-press]:has([data-selecting]) > :not([data-selecting], :has([data-selecting])) { opacity: .35; }
+
+/* ---- messages waiting their turn ---- */
+
+.app-frame.is-mobile .cv-queue { padding: 8px 4px 4px 16px; border: 0; }
+.app-frame.is-mobile .cv-queue-head { font-size: 13px; line-height: 18px; letter-spacing: 0; }
+.app-frame.is-mobile .cv-queue-row { min-height: 48px; padding: 0; font-size: 16px; line-height: 22px; color: var(--text-1); }
+.app-frame.is-mobile .cv-queue-actions { gap: 0; }
+.app-frame.is-mobile .cv-queue-icon { width: 44px; height: 44px; border-radius: 22px; }
+
+.app-frame.is-mobile :is(.cv-queue-steer, .cv-queue-resume) {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.app-frame.is-mobile :is(.cv-queue-steer, .cv-queue-resume, .cv-queue-icon):active:not(:disabled) { background: var(--bg-hover); }
+
+@media (hover: none) {
+  .app-frame.is-mobile :is(.cv-queue-row, .cv-queue-icon, .cv-queue-steer):hover:not(:active) { background: none; }
+}
+
+/* ---- a line over the message box: its dot stays beside its first words ---- */
+
+.app-frame.is-mobile .cv-notice { font-size: 13px; line-height: 18px; }
+.app-frame.is-mobile .cv-notice-act { font-size: 13px; }
+.app-frame.is-mobile .cv-notice::before { content: none; }
+.app-frame.is-mobile .cv-notice-text { position: relative; flex-basis: 11em; }
+
+.app-frame.is-mobile .cv-notice-text::before {
+  content: '';
+  position: absolute;
+  top: 11px;
+  left: -15px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-attention);
+}
+
+.app-frame.is-mobile .cv-strip[data-kind='problem'] .cv-notice-text::before { background: var(--red); }
+.app-frame.is-mobile .cv-strip[data-kind='note'] .cv-notice-text::before { background: var(--text-3); }
