@@ -367,7 +367,10 @@ impl Server {
 
     async fn list(&self) -> Value {
         let (config, token) = (&self.config, self.token.as_str());
-        let mut tools = vec![tool(), show_tool()];
+        let mut tools = vec![tool()];
+        if !config.bot_tools_only {
+            tools.push(show_tool());
+        }
         let gate = async {
             if config.staged {
                 gates(config, token).await
@@ -1001,7 +1004,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let outside = matches!(
         route(name),
-        Route::Plugin | Route::Browser | Route::Agents | Route::Unknown
+        Route::Plugin | Route::Browser | Route::Agents | Route::Show | Route::Unknown
     );
     if config.bot_tools_only && outside {
         return failure(&format!(
@@ -1588,7 +1591,14 @@ mod tests {
                 );
             }
             // Asked for by name, it is refused before the daemon hears of it.
-            for name in ["agents_act", "agents_spawn", "browser_click", "x__run", "y"] {
+            for name in [
+                "agents_act",
+                "agents_spawn",
+                "browser_click",
+                "show",
+                "x__run",
+                "y",
+            ] {
                 let answer = call(&server.config, "t", &json!({"name": name})).await;
                 assert_eq!(answer["isError"], true, "{name}");
                 let text = answer["content"][0]["text"].as_str().unwrap();
