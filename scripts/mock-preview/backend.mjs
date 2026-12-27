@@ -520,6 +520,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       .filter(event => event.type === 'decision.requested' && !resolved.has(event.decision.id))
       .map(event => event.decision)
   }
+  // A page opened with `?mobile` is the account's phone: it runs no chats, so
+  // every chat it lists belongs to one of the account's computers.
+  const fromPhone = (req) => /[?&]mobile\b/.test(req.headers?.referer ?? '')
+  const PHONE = { id: 'preview-phone', name: 'Preview phone', kind: 'phone', platform: 'android', app_version: '0.6.24', online: true }
+  const computers = () => cloud.machines.map((id, i) => ({
+    id, name: ['Preview desktop', 'Studio server', 'Travel laptop'][i], kind: 'machine', platform: i ? 'linux' : 'windows', app_version: '0.6.24', online: true,
+  }))
   function sessionIndexRow(chat) {
     const pending = chat.status === 'waiting'
       ? pendingDecisions(chat).filter(d => d.harness_request.openremote_nonblocking_question !== true)
@@ -763,10 +770,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       // The account the web console signs in to, with this computer in it.
       if (path === '/devices') return reply(res, {
         account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
-        devices: cloud.machines.map((id, i) => ({ id, name: ['Preview desktop', 'Studio server', 'Travel laptop'][i], kind: 'machine', platform: i ? 'linux' : 'windows', app_version: '0.6.24', online: true })),
+        devices: computers(),
       })
       if (path === '/oauth/userinfo') return reply(res, { sub: 'preview-account', email: 'alex@example.test' })
-      if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
+      if (path === '/sessions' && method === 'GET') return reply(res, sessions.map((chat) => fromPhone(req) ? { ...sessionIndexRow(chat), executor: chat.machine ?? DEVICE } : sessionIndexRow(chat)))
       if (['/sessions', '/sessions/with-app-account'].includes(path) && method === 'POST') {
         // No source takes the App's default; "app" is always the App's own.
         const source = body.app_account_id ? { endpoint_id: null, model: body.model }
@@ -820,6 +827,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         machine: { id: 'preview-desktop', name: 'Preview desktop', platform: 'windows', status: 'online', this_machine: true },
         harnesses: apps, sessions: [], presence: [], installable: [],
       }])
+      if (path === '/cloud' && fromPhone(req) && scenario !== 'empty') return reply(res, {
+        state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: PHONE,
+        account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
+      })
+      if (path === '/cloud/devices' && fromPhone(req) && scenario !== 'empty') return reply(res, { devices: [...computers(), PHONE] })
       if (path === '/cloud') return reply(res, scenario === 'cloud'
         ? { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
         : { state: cloudSigningIn ? 'signing_in' : 'signed_out' })
