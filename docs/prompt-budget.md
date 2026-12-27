@@ -122,7 +122,10 @@ is started with `--staged` for Claude Code only
   (`POST /sessions/{id}/browser/shared`, the console's own call, kept in the
   same set; a share with the home screen's composer reaches the chat it
   becomes), or the user turned on Settings > Browser > Give every chat my
-  tabs and browser tools (`agent_tabs`).
+  tabs and browser tools (`agent_tabs`). They are in full where Claude Code
+  keeps a tool from the model until it is needed, and in the short form below,
+  with `rma_tool_schema`, where it sends them all (another provider's model,
+  an older version; `loads_tools_on_demand`, and `short` in the gates).
 - `agents_query` and `agents_act` when the chat can start or manage workers
   (when `compact_tools` is on, the default); leaf workers that cannot spawn
   receive only `agents_report`, and a worker that can also start workers gets
@@ -364,7 +367,14 @@ App.
 **Bot tools answer briefly.** A question returns its id, a write to an artifact
 its id, kind, title and version. `artifact_read` gives at most 32,000 characters
 at a time, and lists versions and comments only with `history`. The old names
-`bot_ask_user` and `bot_handoff` still work but are not listed.
+`bot_ask_user` and `bot_handoff` still work but are not listed, nor is
+`bot_schedule_list`: `list_routines` answers with all that is scheduled.
+
+**An artifact is right the first time.** A refused `artifact_create` makes the
+bot send the whole content again, so its listing says what `content` holds for
+each kind, and a refusal gives the full shape of that kind
+(`ArtifactKind::shape`). The text of a page or a document on its own, or a
+page as `{html}`, is taken as what it is.
 
 **A webhook is a short form of its body**, about 8,000 bytes at most. The whole
 body is saved in the bot's workspace and named; if it cannot be saved the
@@ -449,16 +459,17 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 |---|---|---|---|---|
 | Plain chat (never browses, no workers) | 3,725 (30 tools) | 682 | 633 | 1,502 (22 tools with `rma_tool_schema`) |
 | Chat that browses | 3,725 | 2,199 | 2,149 | 1,502 |
+| Chat that browses, every tool sent | 3,725 | - | 1,487 | 1,502 |
 | Team lead (has workers, no browser) | 3,725 | 1,250 | 633 | 1,502 |
 | Worker (reports up, no browser) | - | 431 | 372 | - |
 | Worker with sibling messaging | - | 621 | 699 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 1,603 | 2,407 |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,620 | 2,424 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 The compact columns are what the test printed on GitHub on 2026-12-27. The
-classic column and the last bot figure were computed from the source, counted
-as the test counts. The bot row is every tool such a chat lists: the 633 of a plain chat
-and 970 for the bot's own 16 and `rma_tool_schema`. Before its
+classic column, the bot row and the row where every tool is sent were computed
+from the source, counted as the test counts. The bot row is every tool such a chat lists: the 633 of a plain chat
+and 987 for the bot's own 15 and `rma_tool_schema`. Before its
 long tools were listed in short and the wording was tightened, it was 2,246.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,337

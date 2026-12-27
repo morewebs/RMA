@@ -941,6 +941,27 @@ async fn sharing_a_page_with_a_chat_opens_its_browser_tools() {
     assert_eq!(shared.status, 200, "{}", shared.raw);
     let after = call(daemon, "GET", &gates, None).await;
     assert_eq!(after.body["browser"], true, "{}", after.raw);
+    // Claude Code keeps tools from this model until it needs them.
+    assert!(after.body["short"].is_null(), "{}", after.raw);
+
+    // With a model that has no tool search it sends them all every time.
+    let created = call(
+        daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "s-old", "harness": "claude", "workspace": ws.path(), "model": "claude-3-5-haiku-20241022"})),
+    )
+    .await;
+    let old = created.body["id"].as_str().unwrap().to_string();
+    call(
+        daemon,
+        "POST",
+        &format!("/sessions/{old}/browser/shared"),
+        Some(json!({})),
+    )
+    .await;
+    let short = call(daemon, "GET", &format!("/sessions/{old}/tools/gates"), None).await;
+    assert_eq!(short.body["short"], true, "{}", short.raw);
 
     let stranger = openremote_core::SessionId::new().to_string();
     let refused = call(

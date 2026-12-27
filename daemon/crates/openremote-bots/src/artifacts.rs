@@ -41,6 +41,41 @@ impl ArtifactKind {
             Self::Page => "page",
         }
     }
+
+    /// What `content` holds for this kind, in the words a refusal gives: an
+    /// agent that guessed wrong has it right the next time.
+    pub fn shape(self) -> &'static str {
+        match self {
+            Self::Document => "{markdown}",
+            Self::Slides => {
+                "{slides: [{layout: title|section|content|two-column|comparison|metrics|chart|image|quote|blank, title?, subtitle?, body?, bullets?: [text], metrics?: [{label, value}], chart?: {labels, series: [{name, values}]}, notes?}]}"
+            }
+            Self::Dashboard => {
+                "{datasets: {name: [{label, value}]}, widgets: [{title, kind: chart|table|metric, dataset?, value?, columns?, chart?: {labels, series: [{name, values}]}}]}"
+            }
+            Self::Sheet => "{sheets: [{name, columns: [text], rows: [[cell]]}]}",
+            Self::Diagram => "{format: mermaid|svg, source}",
+            Self::Page => "{files: {\"index.html\": text}, entry?}",
+        }
+    }
+
+    /// The content as this kind holds it, where what was given can only mean
+    /// one thing: a document's or a page's text on its own.
+    pub fn content_from(self, content: Value) -> Value {
+        match (self, content) {
+            (Self::Document, Value::String(text)) => serde_json::json!({ "markdown": text }),
+            (Self::Page, Value::String(text)) => {
+                serde_json::json!({ "files": { "index.html": text } })
+            }
+            (Self::Page, Value::Object(mut fields))
+                if fields.len() == 1 && fields.get("html").is_some_and(Value::is_string) =>
+            {
+                let text = fields.remove("html");
+                serde_json::json!({ "files": { "index.html": text } })
+            }
+            (_, content) => content,
+        }
+    }
 }
 
 /// Strict validation diagnostic carrying both human JSON-path and RFC 6901 pointer.
@@ -587,9 +622,15 @@ impl ArtifactStore {
         session_id: Option<String>,
         content: Value,
     ) -> Result<ArtifactBundle, ArtifactError> {
+        let content = kind.content_from(content);
         let issues = validate_artifact_content(kind, &content);
         if !issues.is_empty() {
-            return Err(ArtifactError::Validation(format_issues(&issues)));
+            return Err(ArtifactError::Validation(format!(
+                "{}\nThe content of a {} is {}.",
+                format_issues(&issues),
+                kind.as_str(),
+                kind.shape()
+            )));
         }
         let id = format!("art-{}", Uuid::new_v4().simple());
         let dir = self.artifact_dir(&id)?;

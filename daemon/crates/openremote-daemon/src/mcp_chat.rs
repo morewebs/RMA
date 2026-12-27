@@ -14,8 +14,10 @@
 //! browser's two entry tools until the chat uses the browser, then all of
 //! them; `agents_spawn` until the chat has workers, then the tools that
 //! manage them. What is listed only ever grows, so a tool the chat has used
-//! is never taken away. Without `--staged` everything is listed at once,
-//! the browser's and plugins' tools in short. Where the App itself loads a
+//! is never taken away. The browser's are in full where Claude Code itself
+//! keeps a tool from the model until it is needed, and in short where it sends
+//! them all. Without `--staged` everything is listed at once, the browser's
+//! and plugins' tools in short. Where the App itself loads a
 //! tool only when it is needed (`OPENREMOTE_MCP_ON_DEMAND=1`), everything is
 //! listed at once and in full.
 
@@ -122,6 +124,9 @@ struct Gates {
     team: bool,
     /// List and message siblings, without the child management tools.
     sideways: bool,
+    /// The browser's tools in short: the App sends all it is listed with
+    /// every request.
+    short: bool,
 }
 
 impl Gates {
@@ -130,6 +135,7 @@ impl Gates {
             browser: self.browser || other.browser,
             team: self.team || other.team,
             sideways: self.sideways || other.sideways,
+            short: self.short || other.short,
         }
     }
 
@@ -372,20 +378,25 @@ impl Server {
             gate,
         );
         if config.staged {
-            tools.extend(browser);
-            tools.extend(agents);
-            tools.extend(plugins);
-            let (bots, compressed) = compact_bot_tools(bots);
-            tools.extend(bots);
-            if compressed {
-                tools.push(schema_tool());
-            }
             let open = {
                 let mut seen = self.seen();
                 seen.open = seen.open.with(current);
                 seen.listed = Some(seen.open);
                 seen.open
             };
+            let (browser, short_browser) = if open.browser && open.short {
+                compact_browser_tools(browser)
+            } else {
+                (browser, false)
+            };
+            tools.extend(browser);
+            tools.extend(agents);
+            tools.extend(plugins);
+            let (bots, short_bots) = compact_bot_tools(bots);
+            tools.extend(bots);
+            if short_browser || short_bots {
+                tools.push(schema_tool());
+            }
             tools = staged(tools, open);
         } else if config.on_demand {
             tools.extend(browser);
@@ -570,6 +581,7 @@ fn parse_gates(body: &Value) -> Gates {
         browser: body.get("browser").and_then(Value::as_bool) == Some(true),
         team: body.get("team").and_then(Value::as_bool) == Some(true),
         sideways: body.get("sideways").and_then(Value::as_bool) == Some(true),
+        short: body.get("short").and_then(Value::as_bool) == Some(true),
     }
 }
 
@@ -620,6 +632,10 @@ fn choices(prop: &Value) -> String {
     }
     if prop["items"]["properties"].is_object() {
         return format!(": [{}]", shape(&prop["items"]));
+    }
+    // An object's own fields, where its tool says them in words.
+    if let (Some("object"), Some(said)) = (prop["type"].as_str(), prop["description"].as_str()) {
+        return format!(": {said}");
     }
     String::new()
 }
@@ -1310,6 +1326,18 @@ mod tests {
             ),
             Some(true),
         );
+        // Claude Code where it sends every tool it is listed.
+        let browsing_short = cost(
+            staged(
+                unstaged_compact(all.clone()),
+                Gates {
+                    browser: true,
+                    short: true,
+                    ..Gates::default()
+                },
+            ),
+            Some(true),
+        );
         let lead = cost(
             staged(
                 all.clone(),
@@ -1392,12 +1420,13 @@ mod tests {
         assert_eq!(in_full.len(), 6);
         let on_demand = cost(in_full, Some(false));
         println!(
-            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
+            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} browsing_short={browsing_short} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
         assert!(unstaged <= 1_527, "{unstaged}");
         assert!(plain <= 645, "{plain}");
         assert!(browsing <= 2_192, "{browsing}");
+        assert!(browsing_short <= 1_512, "{browsing_short}");
         assert!(lead <= 645, "{lead}");
         assert!(worker <= 379, "{worker}");
         assert!(worker_sideways <= 712, "{worker_sideways}");
@@ -1569,6 +1598,29 @@ mod tests {
             "/sessions/s1/plugins/tools?full=true",
         ] {
             assert!(asked.iter().any(|p| p == path), "{path} in {asked:?}");
+        }
+    }
+
+    /// A staged chat is listed the browser in full, and in short where the
+    /// daemon says that its App sends every tool with every request.
+    #[tokio::test]
+    async fn a_staged_chat_is_listed_the_browser_in_short_where_every_tool_is_sent() {
+        for short in [false, true] {
+            let (port, _) = a_daemon_that_lists().await;
+            let (server, _dir) = server_at(port, true, false);
+            server.seen().open = Gates {
+                browser: true,
+                short,
+                ..Gates::default()
+            };
+            let listed = server.list().await;
+            let tools = listed["tools"].as_array().unwrap();
+            let named = |name: &str| tools.iter().filter(|t| t["name"] == name).count();
+            // The bot tools of this daemon are in short either way.
+            assert_eq!(named(SCHEMA_TOOL), 1);
+            assert_eq!(named("browser_click"), 1);
+            let click = tools.iter().find(|t| t["name"] == "browser_click").unwrap();
+            assert_eq!(click["inputSchema"]["properties"].is_null(), short);
         }
     }
 
@@ -1884,7 +1936,18 @@ mod tests {
             about("artifact_edit")
                 .ends_with("(artifact_id, if_version, edits: [{old_text, new_text}])")
         );
-        assert!(about("artifact_create").contains("kind: document|slides|"));
+        // A refused call sends the whole content again: every kind is listed
+        // with what it holds.
+        for kind in [
+            "document",
+            "slides",
+            "dashboard",
+            "sheet",
+            "diagram",
+            "page",
+        ] {
+            assert!(about("artifact_create").contains(&format!("{kind} {{")));
+        }
         // Without the owner's words a fact they asked for waits for a review.
         assert!(about("manage_memory").contains("unless user_message quotes their request"));
         assert!(!compact_bot_tools(Vec::new()).1);
