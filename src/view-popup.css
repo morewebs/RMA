@@ -109,10 +109,9 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   height: 52px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 10px;
   background: var(--bg-app);
 }
 
@@ -121,13 +120,14 @@
   width: 44px;
   height: 44px;
   border-radius: 999px;
+  background: var(--surface-field);
   color: var(--text-1);
 }
 
 .vp-phone-title {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   color: var(--text-1);
 }
 

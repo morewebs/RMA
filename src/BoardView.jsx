@@ -57,6 +57,7 @@ import { relativeTime } from './relative-time.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { useConsole } from './state/console.jsx'
 import { loadSeen } from './unread.js'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import './board.css'
 
 const NO_TITLES = {}
@@ -425,15 +426,17 @@ export default function BoardView({
   return (
     <div className="board">
       <div className="bd-workspace">
+        <PhoneAction icon={Plus} label="New task" buttonRef={newTaskRef} onClick={openNewTask} />
         <header className="bd-head">
-          <h1>Board</h1>
+          <h1 data-page-head="">Board</h1>
           <p className="bd-sync-status" role="status" title={syncDetail || undefined}>
             <span className="bd-sync-label" aria-hidden="true">{syncNotice}</span>
             <span className="bd-sync-label bd-sync-label--compact" aria-hidden="true">{compactSyncNotice}</span>
             <span className="bd-sr-only">{syncDetail}</span>
           </p>
           <button
-            ref={newTaskRef}
+            ref={phone ? undefined : newTaskRef}
+            data-page-head=""
             type="button"
             className="bd-btn bd-btn--primary"
             onClick={openNewTask}

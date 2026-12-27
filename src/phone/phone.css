@@ -213,6 +213,15 @@
 .ph-chat .ch-meta-item + .ch-meta-item::before { content: '\00b7'; }
 .ph-chat .ch-rule { z-index: 1; }
 
+/* The header names the page, so a page's own heading would say it twice. */
+.is-mobile > .app-sheet:has(> .ph) [data-page-head] { display: none; }
+.is-mobile .bd-head:not(:has(.bd-sync-label:not(:empty))) { display: none; }
+
+/* Every page starts at the same height under it. */
+.is-mobile > .app-sheet:has(> .ph) :is(.am-workspace, .bd-workspace, .op-wrap, .machines-content, .teams-content, .bs-page, .skills-plugins-head) { padding-top: 8px; }
+
+.ph-btn:disabled { color: var(--text-3); }
+
 /* ---- the page under the header ---- */
 
 .app-frame.is-mobile > .app-sheet > .app-body {

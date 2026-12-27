@@ -16,6 +16,7 @@ import { errorCopy } from './error-copy.js'
 import { nextRunLabel, nextScheduledRule } from './next-run.js'
 import { routinesRequest } from './routines.js'
 import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl, ruleRequest } from './rule-run.js'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import './devices.css'
 import './automations.css'
 
@@ -166,7 +167,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   return (
     <div className="automations">
       <div className="am-workspace">
-        <header className="am-head">
+        <PhoneAction icon={Plus} label={view === 'routines' ? 'New routine' : 'New rule'} onClick={() => (view === 'routines' ? setAddingRoutine(true) : setStarting(true))} />
+        <header className="am-head" data-page-head="">
           <div>
             <h1>Automations</h1>
             <p>{view === 'routines' ? 'What your bots do without being asked.' : 'Start chats on a schedule or when a webhook arrives.'}</p>

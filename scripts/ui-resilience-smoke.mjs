@@ -833,8 +833,7 @@ try {
         })`)
         throw new Error(`${error.message} (${JSON.stringify(state)})`)
       }
-      assert.equal(await evalPage("Boolean(document.querySelector('.kb-palette'))"), false)
-      await wait("!document.querySelector('.app-frame[data-drawer]')", 'the drawer closed')
+      await wait("!document.querySelector('.app-frame[data-drawer], .kb-palette')", 'search and the drawer closed')
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
     }

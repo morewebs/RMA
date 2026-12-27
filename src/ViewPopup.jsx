@@ -4,6 +4,7 @@ import { CaretLeft, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import { OwnHeader } from './phone/PhoneHeader.jsx'
 import { attachPage } from './phone/page.js'
 import { dismissSurface, followSelection } from './surface-motion.js'
 import './view-popup.css'
@@ -50,7 +51,7 @@ export default function ViewPopup({ label, onClose, children, bare = false, full
             <X size={14} weight="bold" />
           </button>
         ))}
-        <div className="vp-body">{children}</div>
+        <div className="vp-body"><OwnHeader>{children}</OwnHeader></div>
       </div>
     </div>
   )

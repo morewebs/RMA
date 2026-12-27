@@ -39,6 +39,7 @@ import {
 import { defaultIssueProject, issueProjects, readIssueProject, rememberIssueProject } from './issues-project.js'
 import { machinePickerItems } from './cloud.js'
 import { useConsole } from './state/console.jsx'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import './overhaul-panels.css'
 import MotionFold from './MotionFold.jsx'
 
@@ -277,9 +278,10 @@ export default function IssuesView({
   return (
     <div className="op-page">
       <div className="op-wrap">
+        <PhoneAction icon={ArrowsClockwise} label="Refresh" onClick={refresh} disabled={loading || !project || !online} />
         <header className="op-head">
           <div>
-            <h1>Issues &amp; pull requests</h1>
+            <h1 data-page-head="">Issues &amp; pull requests</h1>
             <div className="op-picker-anchor op-project">
               <button
                 ref={projectBtnRef}
@@ -322,6 +324,7 @@ export default function IssuesView({
           <button
             type="button"
             className="op-btn op-btn--sm"
+            data-page-head=""
             onClick={refresh}
             disabled={loading || !project || !online}
           >

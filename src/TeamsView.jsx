@@ -14,6 +14,7 @@ import { useCloudSignIn } from './use-cloud-sign-in.js'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { isMobile } from './platform.js'
 import { followSelection } from './surface-motion.js'
+import { PhoneAction } from './phone/PhoneHeader.jsx'
 import './cloud-teams.css'
 import './panels.css'
 
@@ -447,7 +448,11 @@ export default function TeamsView({ directory, email, signedIn, headingId, harne
   return (
     <div className="panel teams-panel">
       <div className="teams-content">
-        <header className="teams-head">
+        {signedIn && <>
+          <PhoneAction icon={Ticket} label="Join with code" aria-expanded={form === 'join'} disabled={pending || !ready} onClick={() => toggle('join')} />
+          <PhoneAction icon={Plus} label="New team" aria-expanded={creating} disabled={pending || !ready} onClick={() => toggle('create')} />
+        </>}
+        <header className="teams-head" data-page-head="">
           <div>
             <h1 id={headingId}>Teams</h1>
             <p>Who is on your teams, how they sign in to Apps, and who can join.</p>

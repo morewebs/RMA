@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, Globe, NotePencil } from '@phosphor-icons/react'
 import NeedsYouMark from '../features/notify/NeedsYouMark.jsx'
 import { usePhoneLayout } from '../phone-layout.js'
@@ -18,6 +19,24 @@ export function usePhoneHeader() {
   const slots = useContext(Slots)
   const phone = usePhoneLayout()
   return phone && slots?.actions ? slots : null
+}
+
+/** A page over the page has a bar of its own: nothing in it reaches the header behind. */
+export function OwnHeader({ children }) {
+  return <Slots.Provider value={null}>{children}</Slots.Provider>
+}
+
+/**
+ * A page's main action, as an icon in the phone's header. Off a phone it is
+ * nothing: the page's own heading (`data-page-head`, hidden on phones) has it.
+ */
+export function PhoneAction({ icon: Icon, label, buttonRef, ...button }) {
+  const header = usePhoneHeader()
+  if (!header) return null
+  return createPortal(
+    <button type="button" className="ph-btn" aria-label={label} ref={buttonRef} {...button}><Icon size={21} aria-hidden="true" /></button>,
+    header.actions,
+  )
 }
 
 // Two bars, not three: the shorter menu mark, drawn a little heavier than
