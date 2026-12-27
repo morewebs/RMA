@@ -75,7 +75,9 @@ function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSug
   const { config } = bot
   const [editing, setEditing] = useState(null)
   const automations = bot.automations ?? []
-  const suggestions = bot.suggestions ?? []
+  // Bots made from a template used to get a hint to connect services RMA does
+  // not read.
+  const suggestions = (bot.suggestions ?? []).filter((item) => item.action_kind !== 'connectors')
   const { active } = partitionBotThreads(bot.threads)
   return (
     <div className="bp-section">
@@ -112,9 +114,7 @@ function Routines({ bot, api, list, onSchedule, onToggleAutomation, onPromoteSug
           {suggestions.map((item) => (
             <li key={item.id}>
               <span><b>{item.title}</b>{item.detail && <small>{item.detail}</small>}</span>
-              {item.action_kind === 'connectors'
-                ? <button type="button" className="bt-btn bt-btn--sm" onClick={onConnect}>Connect</button>
-                : <button type="button" className="bt-btn bt-btn--sm" onClick={() => onPromoteSuggestion(config.id, item.id)}>Add paused</button>}
+              <button type="button" className="bt-btn bt-btn--sm" onClick={() => onPromoteSuggestion(config.id, item.id)}>Add paused</button>
               <button type="button" className="bp-icon" aria-label={`Dismiss ${item.title}`} title="Dismiss" onClick={() => onDismissSuggestion(config.id, item.id)}>
                 <X size={12} aria-hidden="true" />
               </button>
@@ -224,7 +224,7 @@ export default function BotDetails({
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const server = config.backend && config.backend.kind !== 'local_app'
   const run = useBotRun(config, machine)
-  const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled)
+  const connected = (bot.connectors?.connectors ?? []).filter((entry) => entry.enabled && connectorSpec(entry.kind)?.delivers)
   const working = routines.rows.filter((row) => row.enabled !== false).length + (bot.automations ?? []).filter((auto) => !auto.paused).length
   const rules = (bot.guard_rules ?? []).length
   const project = projects.find((each) => each.folders?.includes(config.works_in))
@@ -339,7 +339,7 @@ export default function BotDetails({
         {section === 'memory/history' && <BotMemoryHistory bot={bot} onRestore={onUndoMemory} onDone={back} />}
         {section === 'connections' && <BotConnections bot={bot} allBots={allBots} onSave={onSave} onSection={onSection} />}
         {section === 'connections/who' && <BotAccess bot={bot} onSave={onSave} onDone={back} />}
-        {top === 'connections' && inner && inner !== 'who' && <BotConnection bot={bot} at={inner} vault={vault} onSave={onSave} onDone={back} />}
+        {top === 'connections' && inner && inner !== 'who' && <BotConnection bot={bot} at={inner} allBots={allBots} vault={vault} onSave={onSave} onDone={back} />}
         {section === 'app/server' && <BotServer bot={bot} vault={vault} onTest={onTestServer} onSave={onSave} onDone={back} />}
         {top === 'guard' && <BotGuard bot={bot} view={inner} onSection={onSection} {...guard} />}
         {section === 'works-in' && <div className="bp-section">
@@ -356,10 +356,6 @@ export default function BotDetails({
               items={[{ id: '', name: 'Its own folder' }, ...projects.filter((each) => each.folders?.[0]).map((each) => ({ id: each.folders[0], name: projectName(each) }))]}
               onChoose={(id) => { setPicker(null); void save({ config: { works_in: id || null } }) }} onClose={() => setPicker(null)} />
           )}
-          <div className="bp-switch">
-            <span>Run commands only in its own folder<small>RMA remembers this, but does not hold the bot to it yet.</small></span>
-            <Toggle checked={Boolean(config.isolated_computer)} label="Run commands only in its own folder" onChange={() => save({ config: { isolated_computer: !config.isolated_computer } })} />
-          </div>
         </div>}
         {section === 'app' && <div className="bp-section">
           {server ? <>

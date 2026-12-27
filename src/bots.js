@@ -273,6 +273,9 @@ export function sanitizeDelegationIds(ids, selfBotId = '') {
   return out
 }
 
+/// `delivers` marks what the daemon reads: today only signed web requests. The
+/// other places are kept so a bot saved with one still loads, shows and can be
+/// cleaned up; nothing offers them.
 export const CONNECTOR_SPECS = [
   {
     kind: 'telegram',
@@ -347,6 +350,22 @@ export const CONNECTOR_KINDS = CONNECTOR_SPECS.map((spec) => spec.kind)
 
 export function connectorSpec(kind) {
   return CONNECTOR_MAP.get(kind) ?? null
+}
+
+/** The keychain refs of one connection that nothing else on this machine uses. */
+export function refsOnlyUsedBy(bots, botId, at) {
+  const refsOf = (entry) => (connectorSpec(entry?.kind)?.refFields ?? []).map(({ key }) => entry[key]?.trim()).filter(Boolean)
+  const elsewhere = new Set()
+  let own = []
+  for (const bot of bots) {
+    const header = bot.config.backend?.auth_header_secret_ref?.trim()
+    if (header) elsewhere.add(header)
+    for (const [n, entry] of (bot.connectors?.connectors ?? []).entries()) {
+      if (bot.config.id === botId && n === at) own = refsOf(entry)
+      else refsOf(entry).forEach((ref) => elsewhere.add(ref))
+    }
+  }
+  return [...new Set(own)].filter((ref) => !elsewhere.has(ref))
 }
 
 export function connectorLabel(kind) {
@@ -1374,7 +1393,6 @@ export function filterTemplates(templates = STARTER_TEMPLATES, { category = 'all
       template.default_handle,
       template.summary,
       categoryLabel(template.category),
-      ...(template.recommended_connectors ?? []).map(connectorLabel),
     ]
     return haystack.some((text) => String(text ?? '').toLowerCase().includes(needle))
   })
@@ -1428,16 +1446,7 @@ export function createBotFromTemplate(
     acl: emptyAcl(owner ?? ''),
     automations: [],
     threads: [],
-    suggestions: tpl
-      ? [
-          {
-            id: `${botId}-connect-hint`,
-            title: `Connect ${(tpl.recommended_connectors ?? []).map(connectorLabel).join(' or ') || 'a platform'}`,
-            detail: 'Store credentials in the OS keychain and enter only the reference id under Connectors.',
-            action_kind: 'connectors',
-          },
-        ]
-      : [],
+    suggestions: [],
     preferences: defaultBotPreferences(),
     guard_rules: [],
     questions: [],

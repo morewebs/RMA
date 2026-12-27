@@ -161,6 +161,11 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(connections, /type="password"/)
   assert.match(connections, /vault\.set\(entry\[key\], secrets\[key\]\)/)
   assert.match(connections, /vault\.remove\(/)
+  // Only what the daemon reads is offered; a dead one can only be deleted.
+  assert.match(connections, /const PLACES = CONNECTOR_SPECS\.filter\(\(spec\) => spec\.delivers\)/)
+  assert.match(connections, /'Not working yet'/)
+  assert.match(connections, /const refs = refsOnlyUsedBy\(allBots, bot\.config\.id, at\)[\s\S]*for \(const ref of refs\) await vault\.remove\(ref\)\s+await onSave/)
+  assert.doesNotMatch(source('BotTemplateGallery.jsx'), /recommended_connectors|Works with/)
 
   const questions = source('BotQuestions.jsx')
   assert.match(questions, /onRespondQuestion/)
@@ -171,7 +176,8 @@ test('v2 backend, Vault, delegation, daemon questions, lifecycle, Guard/Boundari
   assert.match(details, /onToggleHide/)
   assert.match(details, /onResetMemory/)
   assert.match(details, /Confirm reset memory/)
-  assert.match(details, /isolated_computer: !config\.isolated_computer/)
+  // Nothing holds a bot to its folder, so nothing says it does. A saved value stays.
+  assert.doesNotMatch(details, /isolated_computer|Run commands only/)
 
   const guard = source('BotGuard.jsx')
   assert.match(guard, /onSaveGuardRules/)

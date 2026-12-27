@@ -9,34 +9,23 @@ import Toggle from './Toggle.jsx'
 import { PanelField, PanelFold, PanelFoot, PanelPick, PanelRow, submitted, useSaving } from './bot-panel-parts.jsx'
 import {
   CONNECTOR_SPECS, SCHEMA_VERSION, aclOwnerHint, addOwnerIdentity, checkBotAccess, cleanConnector, connectorLabel, connectorSpec, createConnectorAcl,
-  parseTokenList, removeConnectorAcl, removeOwnerIdentity, requiresExternalExposureWarning, sanitizeDelegationIds, slugifyBotId, upsertConnectorAcl,
+  parseTokenList, refsOnlyUsedBy, removeConnectorAcl, removeOwnerIdentity, requiresExternalExposureWarning, sanitizeDelegationIds, slugifyBotId, upsertConnectorAcl,
   validateConnector, validateConnectorsConfig, validateKeychainRef,
 } from './bots.js'
 
-const PLACES = CONNECTOR_SPECS.map(({ kind, label, summary }) => ({ id: kind, name: label, detail: summary }))
+// Only what the daemon reads is offered. A place saved before that stays in
+// sight, so it can be deleted.
+const PLACES = CONNECTOR_SPECS.filter((spec) => spec.delivers).map(({ kind, label, summary }) => ({ id: kind, name: label, detail: summary }))
 const PLACE_NAMES = PLACES.map(({ id, name }) => ({ id, name }))
+const works = (kind) => Boolean(connectorSpec(kind)?.delivers)
+const placeName = (kind) => (works(kind) ? connectorLabel(kind) : `${connectorLabel(kind)}, not working yet`)
 const listOf = (bot) => bot.connectors?.connectors ?? []
 const written = (connectors) => ({ connectors: { version: SCHEMA_VERSION, connectors } })
 const joined = (list) => (Array.isArray(list) ? list.join(', ') : '')
 
 /// What a connection is called: a webhook goes by its own name.
 export const connectionName = (entry) => (entry.kind === 'webhook' && entry.id ? `Webhook ${entry.id}` : connectorLabel(entry.kind))
-/// Only signed web requests are read today; the other places keep their details.
-const stateOf = (entry) => (!entry.enabled ? 'Off' : connectorSpec(entry.kind)?.delivers ? 'On' : 'Saved, not read yet')
-
-/// The lists a place takes, as one line of text each.
-const LISTS = {
-  telegram: [{ key: 'allowed_chat_ids', label: 'Chats', placeholder: '-1001234567890' }],
-  slack: [{ key: 'channels', label: 'Channels', placeholder: 'C01234567, #eng-triage' }],
-  discord: [{ key: 'channel_ids', label: 'Channels', placeholder: '123456789012345678' }],
-  github: [
-    { key: 'repositories', label: 'Repositories', placeholder: 'org/repo-a, org/repo-b' },
-    { key: 'events', label: 'What wakes it', placeholder: 'pull_request, issue_comment' },
-  ],
-  linear: [{ key: 'team_keys', label: 'Teams', placeholder: 'ENG, OPS' }],
-  webhook: [{ key: 'event_filters', label: 'What wakes it', placeholder: 'deploy.*, check_run.completed' }],
-}
-const GOOGLE = [['gmail_enabled', 'Gmail'], ['calendar_enabled', 'Calendar'], ['drive_enabled', 'Drive']]
+const stateOf = (entry) => (!works(entry.kind) ? 'Not working yet' : entry.enabled ? 'On' : 'Off')
 
 /// A list typed with commas, kept as typed until it is saved.
 function ListField({ label, value, placeholder, note, onChange }) {
@@ -63,30 +52,34 @@ export function BotConnections({ bot, allBots, onSave, onSection }) {
   const entries = listOf(bot)
   const [opener, setOpener] = useState(null)
   const saving = useSaving()
-  const open = requiresExternalExposureWarning(config.permission_mode) && entries.some((entry) => entry.enabled)
+  const reachable = entries.some((entry) => entry.enabled && works(entry.kind))
+  const open = requiresExternalExposureWarning(config.permission_mode) && reachable
   const asks = sanitizeDelegationIds(config.delegation_bot_ids, config.id)
   const others = allBots.filter((each) => each.config.id !== config.id && each.config.deleted_at == null && (each.config.enabled !== false || asks.includes(each.config.id)))
   const switchEntry = (at) => saving.run(() => onSave(written(entries.map((entry, n) => (n === at ? { ...entry, enabled: !entry.enabled } : entry)))))
   const switchBot = (id) => saving.run(() => onSave({ config: {
     delegation_bot_ids: asks.includes(id) ? asks.filter((each) => each !== id) : [...asks, id],
   } }))
-  const people = (bot.acl?.owner_identities ?? []).length + (bot.acl?.rules ?? []).length
+  const people = [...(bot.acl?.owner_identities ?? []), ...(bot.acl?.rules ?? [])].filter((each) => works(each.connector)).length
   return (
     <div className="bp-section">
       {saving.error && <p className="bp-error" role="alert">{saving.error}</p>}
       {open && <p className="bp-notice">Its permission is Bypass permissions, so whoever may use it from outside can do a lot here. Check who that is below.</p>}
-      {entries.length > 0 ? (
+      {!reachable && <p className="bp-hint">Nothing outside RMA can reach {config.name}.</p>}
+      {entries.length > 0 && (
         <ul className="bp-items">
           {entries.map((entry, at) => (
             <li key={`${entry.kind}-${at}`}>
               <button type="button" data-step={`connections/${at}`} onClick={() => onSection(`connections/${at}`)}><span><b>{connectionName(entry)}</b><small>{stateOf(entry)}</small></span></button>
-              <Toggle checked={entry.enabled} disabled={saving.busy} label={`${connectionName(entry)} connection`} onChange={() => switchEntry(at)} />
+              {works(entry.kind) && <Toggle checked={entry.enabled} disabled={saving.busy} label={`${connectionName(entry)} connection`} onChange={() => switchEntry(at)} />}
             </li>
           ))}
         </ul>
-      ) : <p className="bp-hint">Nothing outside RMA can reach {config.name}.</p>}
-      <button type="button" className="bt-btn bt-btn--sm" data-picker="bot-add-connector" aria-haspopup="listbox" aria-expanded={Boolean(opener)}
-        onClick={(event) => setOpener(opener ? null : event.currentTarget)}><Plus size={12} aria-hidden="true" />Add a connection</button>
+      )}
+      {PLACES.length === 1
+        ? <button type="button" className="bt-btn bt-btn--sm" onClick={() => onSection(`connections/add-${PLACES[0].id}`)}><Plus size={12} aria-hidden="true" />Add a {PLACES[0].name.toLowerCase()}</button>
+        : <button type="button" className="bt-btn bt-btn--sm" data-picker="bot-add-connector" aria-haspopup="listbox" aria-expanded={Boolean(opener)}
+            onClick={(event) => setOpener(opener ? null : event.currentTarget)}><Plus size={12} aria-hidden="true" />Add a connection</button>}
       {opener && <PickerMenu label="Add a connection" portal wide hideSearch opener={opener} items={PLACES} onClose={() => setOpener(null)}
         onChoose={(kind) => { setOpener(null); onSection(`connections/add-${kind}`) }} />}
       <PanelRow icon={LockSimple} label="Who may use it" step="connections/who" detail={people ? 'Only the people and places you listed' : 'Nobody from outside yet'} onClick={() => onSection('connections/who')} />
@@ -105,7 +98,37 @@ export function BotConnections({ bot, allBots, onSave, onSection }) {
   )
 }
 
-export function BotConnection({ bot, at, vault, onSave, onDone }) {
+/// A connection saved for a place RMA does not read. It can only be deleted,
+/// and what it kept on this machine goes with it unless something else uses it.
+function DeadConnection({ bot, at, allBots, entry, vault, onSave, onDone }) {
+  const saving = useSaving()
+  const refs = refsOnlyUsedBy(allBots, bot.config.id, at)
+  const remove = async () => {
+    const done = await saving.run(async () => {
+      // The secret first: if that fails, the connection is still here to retry.
+      for (const ref of refs) await vault.remove(ref)
+      await onSave(written(listOf(bot).filter((_, n) => n !== at)))
+    })
+    if (done) onDone()
+  }
+  return (
+    <div className="bp-section bp-form">
+      <p className="bp-notice">{connectorLabel(entry.kind)} is not working yet. RMA kept these details, but nothing from there reaches {bot.config.name}.</p>
+      {saving.error && <p className="bp-error" role="alert">{saving.error}</p>}
+      <button type="button" className="bp-remove" disabled={saving.busy} onClick={remove}><TrashSimple size={14} aria-hidden="true" />{refs.length ? 'Delete it and its saved secret' : 'Delete it'}</button>
+    </div>
+  )
+}
+
+export function BotConnection(props) {
+  const { bot, at } = props
+  const entry = at.startsWith('add-') ? null : listOf(bot)[Number(at)]
+  if (entry && !works(entry.kind)) return <DeadConnection {...props} at={Number(at)} entry={entry} />
+  if (!entry && !(at.startsWith('add-') && works(at.slice(4)))) return <div className="bp-section"><p className="bp-hint">This connection is gone.</p></div>
+  return <ConnectionForm {...props} />
+}
+
+function ConnectionForm({ bot, at, vault, onSave, onDone }) {
   const entries = listOf(bot)
   const isNew = at.startsWith('add-')
   const before = isNew ? null : entries[Number(at)]
@@ -119,7 +142,6 @@ export function BotConnection({ bot, at, vault, onSave, onDone }) {
     return () => { gone = true }
   }, [vault])
   const spec = connectorSpec(draft?.kind)
-  if (!spec) return <div className="bp-section"><p className="bp-hint">This connection is gone.</p></div>
   const change = (patch) => { saving.setError(null); setDraft({ ...draft, ...patch }) }
   const changed = isNew || Object.values(secrets).some(Boolean) || JSON.stringify(cleanConnector(draft)) !== JSON.stringify(cleanConnector(before))
   const usual = (key) => `openremote/bots/${slugifyBotId(bot.config.id)}/${spec.kind}${spec.kind === 'webhook' ? `-${draft.id}` : ''}-${key.replace(/_ref$/, '')}`
@@ -147,7 +169,6 @@ export function BotConnection({ bot, at, vault, onSave, onDone }) {
   const remove = async () => { if (await saving.run(() => onSave(written(entries.filter((_, n) => n !== Number(at)))))) onDone() }
   return (
     <form className="bp-section bp-form" onSubmit={submitted(save)}>
-      {!spec.delivers && <p className="bp-notice">RMA keeps these details but does not read {spec.label} yet. For now, only a webhook can start this bot.</p>}
       {draft.kind === 'webhook' && (
         <PanelField label="Name" note="Part of its address, so small letters, digits and dashes.">
           <input type="text" value={draft.id ?? ''} placeholder="ci-alerts" autoComplete="off" spellCheck={false} onChange={(event) => change({ id: event.target.value.toLowerCase() })} />
@@ -170,21 +191,7 @@ export function BotConnection({ bot, at, vault, onSave, onDone }) {
           </div>
         )
       })}
-      {(LISTS[draft.kind] ?? []).map(({ key, label, placeholder }) => (
-        <ListField key={key} label={label} value={draft[key]} placeholder={placeholder} note="Separate them with commas. Empty means any." onChange={(list) => change({ [key]: list })} />
-      ))}
-      {draft.kind === 'linear' && (
-        <PanelField label="Label that wakes it">
-          <input type="text" value={draft.trigger_label ?? ''} placeholder="triage-bot" autoComplete="off" spellCheck={false} onChange={(event) => change({ trigger_label: event.target.value })} />
-        </PanelField>
-      )}
-      {draft.kind === 'google' && (
-        <ul className="bp-items">
-          {GOOGLE.map(([key, label]) => (
-            <li key={key}><span><b>{label}</b></span><Toggle checked={Boolean(draft[key])} label={label} onChange={() => change({ [key]: !draft[key] })} /></li>
-          ))}
-        </ul>
-      )}
+      <ListField label="What wakes it" value={draft.event_filters} placeholder="deploy, check_run" note="Separate them with commas. Empty means any." onChange={(list) => change({ event_filters: list })} />
       <PanelFoot saving={saving} changed={changed} onCancel={onDone} label={isNew ? 'Connect' : 'Save'} />
       {!isNew && <button type="button" className="bp-remove" disabled={saving.busy} onClick={remove}><TrashSimple size={14} aria-hidden="true" />Remove this connection</button>}
     </form>
@@ -203,8 +210,8 @@ const REFUSED = {
 export function BotAccess({ bot, onSave, onDone }) {
   const saved = bot.acl
   const [acl, setAcl] = useState(saved)
-  const [who, setWho] = useState({ place: 'github', name: '' })
-  const [ask, setAsk] = useState({ connector: 'github', requester_id: '', channel_id: '', event: '' })
+  const [who, setWho] = useState({ place: PLACES[0].id, name: '' })
+  const [ask, setAsk] = useState({ connector: PLACES[0].id, requester_id: '', channel_id: '', event: '' })
   const [opener, setOpener] = useState(null)
   const saving = useSaving()
   const change = (next) => { saving.setError(null); setAcl(next) }
@@ -225,39 +232,41 @@ export function BotAccess({ bot, onSave, onDone }) {
         <ul className="bp-items">
           {people.map((entry) => (
             <li key={`${entry.connector}:${entry.requester_id}`}>
-              <span><b className="pv">{entry.requester_id}</b><small>{connectorLabel(entry.connector)}</small></span>
+              <span><b className="pv">{entry.requester_id}</b><small>{placeName(entry.connector)}</small></span>
               <button type="button" className="bp-icon" aria-label={`Remove ${entry.requester_id}`} title="Remove" onClick={() => change(removeOwnerIdentity(acl, entry.connector, entry.requester_id))}><X size={12} aria-hidden="true" /></button>
             </li>
           ))}
         </ul>
       )}
-      <PanelPick label="Where" value={who.place} items={PLACE_NAMES} picker="bot-owner-conn" onChange={(place) => setWho({ ...who, place })} />
-      <PanelField label="Their name there">
+      {PLACES.length > 1 && <PanelPick label="Where" value={who.place} items={PLACE_NAMES} picker="bot-owner-conn" onChange={(place) => setWho({ ...who, place })} />}
+      <PanelField label="Their name in the request">
         <span className="bp-with">
           <input type="text" className="pv" value={who.name} placeholder="@handle or user id" autoComplete="off" spellCheck={false} onChange={(event) => setWho({ ...who, name: event.target.value })}
             onKeyDown={(event) => { if (event.key === 'Enter' && who.name.trim()) { event.preventDefault(); addPerson() } }} />
           <button type="button" className="bt-btn" disabled={!who.name.trim()} onClick={addPerson}>Add</button>
         </span>
       </PanelField>
-      <h4>Rules for a place</h4>
+      <h4>Rules</h4>
       {rules.map((rule) => {
         const patch = (next) => change(upsertConnectorAcl(acl, { ...rule, ...next }))
-        const name = connectorLabel(rule.connector)
+        const name = placeName(rule.connector)
         return (
           <fieldset className="bp-rule" key={rule.connector}>
             <legend>{name}</legend>
             <button type="button" className="bp-icon" aria-label={`Remove the rules for ${name}`} title="Remove" onClick={() => change(removeConnectorAcl(acl, rule.connector))}><TrashSimple size={14} aria-hidden="true" /></button>
-            <div className="bp-switch"><span>Anyone signed in there</span><Toggle checked={Boolean(rule.allow_all_authenticated)} label={`Anyone signed in to ${name}`} onChange={() => patch({ allow_all_authenticated: !rule.allow_all_authenticated })} /></div>
+            {works(rule.connector) && <>
+            <div className="bp-switch"><span>Anyone with the signing secret</span><Toggle checked={Boolean(rule.allow_all_authenticated)} label={`Anyone with the signing secret, ${name}`} onChange={() => patch({ allow_all_authenticated: !rule.allow_all_authenticated })} /></div>
             <ListField label="These people" value={rule.allowed_requesters} placeholder="@alice, @bob" onChange={(list) => patch({ allowed_requesters: list })} />
             <ListField label="Never these people" value={rule.denied_requesters} placeholder="@spam-bot" note="This wins over everything else here." onChange={(list) => patch({ denied_requesters: list })} />
-            <ListField label="Only from" value={rule.allowed_channels} placeholder="org/repo, #eng" note="Channels or repositories. Empty means anywhere." onChange={(list) => patch({ allowed_channels: list })} />
+            <ListField label="Only from" value={rule.allowed_channels} placeholder="org/repo" note="Repositories or channels named in the request. Empty means anywhere." onChange={(list) => patch({ allowed_channels: list })} />
             <ListField label="Only for" value={rule.allowed_events} placeholder="pull_request.*, issues.opened" note="Kinds of event. Empty means any." onChange={(list) => patch({ allowed_events: list })} />
+            </>}
           </fieldset>
         )
       })}
       {free.length > 0 && (
-        <button type="button" className="bt-btn bt-btn--sm" data-picker="bot-add-acl" aria-haspopup="listbox" aria-expanded={Boolean(opener)}
-          onClick={(event) => setOpener(opener ? null : event.currentTarget)}><Plus size={12} aria-hidden="true" />Add rules for a place</button>
+        <button type="button" className="bt-btn bt-btn--sm" data-picker="bot-add-acl" aria-haspopup={free.length > 1 ? 'listbox' : undefined} aria-expanded={free.length > 1 ? Boolean(opener) : undefined}
+          onClick={(event) => (free.length === 1 ? change(upsertConnectorAcl(acl, createConnectorAcl(free[0].id))) : setOpener(opener ? null : event.currentTarget))}><Plus size={12} aria-hidden="true" />{free.length === 1 ? `Add rules for ${free[0].name.toLowerCase()}s` : 'Add rules for a place'}</button>
       )}
       {opener && <PickerMenu label="Add rules for a place" portal hideSearch opener={opener} items={free} onClose={() => setOpener(null)}
         onChoose={(kind) => { setOpener(null); change(upsertConnectorAcl(acl, createConnectorAcl(kind))) }} />}
@@ -267,7 +276,7 @@ export function BotAccess({ bot, onSave, onDone }) {
         </PanelField>
       </PanelFold>
       <PanelFold label="Try it: may this person use it?">
-        <PanelPick label="Where" value={ask.connector} items={PLACE_NAMES} picker="bot-test-conn" onChange={(connector) => setAsk({ ...ask, connector })} />
+        {PLACES.length > 1 && <PanelPick label="Where" value={ask.connector} items={PLACE_NAMES} picker="bot-test-conn" onChange={(connector) => setAsk({ ...ask, connector })} />}
         {[['requester_id', 'Who', '@teammate'], ['channel_id', 'From', 'org/repo'], ['event', 'For', 'pull_request.opened']].map(([key, label, placeholder]) => (
           <PanelField key={key} label={label}>
             <input type="text" value={ask[key]} placeholder={placeholder} autoComplete="off" spellCheck={false} onChange={(event) => setAsk({ ...ask, [key]: event.target.value })} />

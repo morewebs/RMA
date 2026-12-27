@@ -197,7 +197,7 @@ export const scheduleChoice = (draft) => (draft.onEvent ? 'event' : SCHEDULES.fi
 export const kindOf = (draft) => (draft.tells ? 'check_in' : draft.onEvent ? 'goal' : 'routine')
 
 /// What a sentence said about time, as a change to the draft and one line about
-/// it. `connect` is a service the bot has to be connected to first.
+/// it.
 export function readAnswer(outcome, botName = 'This bot') {
   const said = String(outcome?.detail ?? '')
   const draft = outcome?.draft
@@ -216,8 +216,9 @@ export function readAnswer(outcome, botName = 'This bot') {
   if (outcome?.status !== 'refused') return { patch: null, line: '' }
   const service = /access to (\w+)/i.exec(said)?.[1]
   if (outcome.fix === 'connect_app') {
+    // RMA has no such connection to offer: what a bot can open is up to its App.
     const name = EVENT_SOURCES.find((each) => each.id === service?.toLowerCase())?.name ?? (service ? service.charAt(0).toUpperCase() + service.slice(1) : 'this service')
-    return { patch: null, line: `${botName} is not connected to ${name} yet.`, connect: true }
+    return { patch: null, line: `RMA cannot give ${botName} access to ${name}, but its App may have it. Pick when, below.` }
   }
   if (/one-shot/i.test(said)) return { patch: null, line: 'A routine repeats. For something once, ask the bot in its conversation, or pick how often below.' }
   if (/support every hour/i.test(said)) return { patch: { tells: true }, line: 'It can look every hour, every 4 hours, twice a day or once a day.' }
