@@ -336,7 +336,21 @@ pub struct PrReviewComment {
     pub created_at: Option<String>,
     #[serde(default)]
     pub is_review_summary: bool,
+    /// Its thread on the code was marked resolved.
+    #[serde(default)]
+    pub resolved: bool,
+    /// The code it is about has changed since.
+    #[serde(default)]
+    pub outdated: bool,
 }
+
+/// The threads on a pull request's lines of code. `gh pr view` has only the
+/// reviews' own texts and the general comments, so these are asked for apart.
+const REVIEW_THREADS_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){\
+repository(owner:$owner,name:$name){pullRequest(number:$number){\
+reviewThreads(first:50,after:$endCursor){pageInfo{hasNextPage endCursor} \
+nodes{isResolved isOutdated path line originalLine \
+comments(first:50){nodes{id body url createdAt author{login}}}}}}}}";
 
 /// Inputs for drafting a commit message and pull request description for an App.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -573,7 +587,8 @@ impl GithubClient {
         Some(tail_utf8(trimmed, self.log_tail_bytes))
     }
 
-    /// Returns review summaries and comments on a pull request.
+    /// Returns the comments on a pull request's lines of code, thread by
+    /// thread, then its review summaries and general comments.
     pub async fn pr_review_comments(
         &self,
         repo: Option<&str>,
@@ -588,17 +603,24 @@ impl GithubClient {
             "pr".into(),
             "view".into(),
             "--json".into(),
-            "reviews,comments".into(),
+            "reviews,comments,url".into(),
         ];
         push_repo_flag(&mut args, repo.as_deref());
         args.push("--".into());
         args.push(number.to_string());
 
-        let out = self.exec_checked(args, cwd, None).await?;
+        let out = self.exec_checked(args, cwd.clone(), None).await?;
         let raw: Value =
             serde_json::from_str(&out.stdout).map_err(|e| GithubError::Parse(e.to_string()))?;
 
-        let mut comments = Vec::new();
+        // The pull request's own address says where it is, on GitHub
+        // Enterprise too, and in a folder that names several remotes.
+        let place = raw
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(pr_place)
+            .ok_or_else(|| GithubError::Parse("the pull request has no address".into()))?;
+        let mut comments = self.review_threads(&place, cwd, number).await?;
         if let Some(list) = raw.get("reviews").and_then(Value::as_array) {
             for (idx, item) in list.iter().enumerate() {
                 if let Some(comment) = parse_review_entry(item, idx, true) {
@@ -611,6 +633,43 @@ impl GithubClient {
                 if let Some(comment) = parse_review_entry(item, idx, false) {
                     comments.push(comment);
                 }
+            }
+        }
+        Ok(comments)
+    }
+
+    async fn review_threads(
+        &self,
+        place: &PrPlace,
+        cwd: Option<PathBuf>,
+        number: u64,
+    ) -> Result<Vec<PrReviewComment>, GithubError> {
+        let args = vec![
+            "api".into(),
+            "graphql".into(),
+            "--hostname".into(),
+            place.host.clone(),
+            "--paginate".into(),
+            "-f".into(),
+            format!("query={REVIEW_THREADS_QUERY}"),
+            "-f".into(),
+            format!("owner={}", place.owner),
+            "-f".into(),
+            format!("name={}", place.name),
+            "-F".into(),
+            format!("number={number}"),
+        ];
+        let out = self.exec_checked(args, cwd, None).await?;
+        // `--paginate` prints one document per page, one after the other.
+        let mut comments = Vec::new();
+        for page in serde_json::Deserializer::from_str(&out.stdout).into_iter::<Value>() {
+            let page = page.map_err(|e| GithubError::Parse(e.to_string()))?;
+            let threads = page
+                .pointer("/data/repository/pullRequest/reviewThreads/nodes")
+                .and_then(Value::as_array)
+                .ok_or_else(|| GithubError::Parse("no review threads in the answer".into()))?;
+            for thread in threads {
+                comments.extend(parse_review_thread(thread));
             }
         }
         Ok(comments)
@@ -797,7 +856,12 @@ pub fn format_review_comment_prompt(
             (Some(path), None) => format!(" on `{path}`"),
             _ => String::new(),
         };
-        out.push_str(&format!("\n{}. **@{who}**{anchor}:\n", idx + 1));
+        let since = if comment.outdated {
+            " (the code has changed since)"
+        } else {
+            ""
+        };
+        out.push_str(&format!("\n{}. **@{who}**{anchor}{since}:\n", idx + 1));
         let fence = safe_fence(&comment.body);
         out.push_str(&format!(
             "{fence}markdown\n{}\n{fence}\n",
@@ -1012,7 +1076,8 @@ async fn handle_pr_fix_prompt(
             .pr_review_comments(body.repo.as_deref(), cwd, number)
             .await
         {
-            Ok(comments) => {
+            Ok(mut comments) => {
+                comments.retain(|comment| !comment.resolved);
                 comments_count = comments.len();
                 if comments_count > 0 || body.kind == FixPromptKind::ReviewComments {
                     sections.push(format_review_comment_prompt(
@@ -1345,6 +1410,55 @@ fn parse_check(value: &Value) -> Option<PrCheck> {
     })
 }
 
+/// Where a pull request is.
+#[derive(Debug, PartialEq, Eq)]
+struct PrPlace {
+    host: String,
+    owner: String,
+    name: String,
+}
+
+/// Reads `https://host/owner/name/pull/12`.
+fn pr_place(url: &str) -> Option<PrPlace> {
+    let mut parts = url.strip_prefix("https://")?.split('/');
+    let (host, owner, name) = (parts.next()?, parts.next()?, parts.next()?);
+    let is_host = !host.is_empty()
+        && !host.starts_with('-')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    (is_host && is_repo_segment(owner) && is_repo_segment(name)).then(|| PrPlace {
+        host: host.to_owned(),
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+/// The comments of one thread, each with the thread's place in the code.
+fn parse_review_thread(thread: &Value) -> Vec<PrReviewComment> {
+    let flag = |key: &str| thread.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let path = thread.get("path").and_then(Value::as_str);
+    // An outdated thread has no line in the code as it is now.
+    let line = ["line", "originalLine"]
+        .iter()
+        .find_map(|key| thread.get(*key).and_then(Value::as_u64));
+    thread
+        .pointer("/comments/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(idx, item)| parse_review_entry(item, idx, false))
+        .map(|comment| PrReviewComment {
+            path: path.map(str::to_owned),
+            line,
+            resolved: flag("isResolved"),
+            outdated: flag("isOutdated"),
+            ..comment
+        })
+        .collect()
+}
+
 fn parse_review_entry(
     value: &Value,
     index: usize,
@@ -1393,6 +1507,8 @@ fn parse_review_entry(
         url,
         created_at,
         is_review_summary,
+        resolved: false,
+        outdated: false,
     })
 }
 
@@ -1591,6 +1707,83 @@ mod tests {
         assert!(calls[2].args.contains(&"112233".to_string()));
     }
 
+    fn threads_page(nodes: Value) -> String {
+        json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "pageInfo": {"hasNextPage": false, "endCursor": "x"},
+            "nodes": nodes,
+        }}}}})
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn reads_the_comments_on_lines_of_code_from_every_page() {
+        let view = json!({
+            "reviews": [{"id": "r", "author": {"login": "bob"}, "body": "Two things."}],
+            "comments": [{"id": "g", "author": {"login": "eve"}, "body": "Nice."}],
+            "url": "https://ghe.example.com/acme/app/pull/7"
+        })
+        .to_string();
+        let thread = |path: &str, line: Value, resolved: bool, outdated: bool, bodies: &[&str]| {
+            json!({
+                "isResolved": resolved, "isOutdated": outdated,
+                "path": path, "line": line, "originalLine": 9,
+                "comments": {"nodes": bodies.iter().map(|body| json!({
+                    "id": body, "body": body, "author": {"login": "carol"},
+                })).collect::<Vec<_>>()}
+            })
+        };
+        let first = threads_page(json!([thread(
+            "a.rs",
+            json!(3),
+            false,
+            false,
+            &["one", "two"]
+        )]));
+        let second = threads_page(json!([
+            thread("b.rs", Value::Null, false, true, &["three"]),
+            thread("c.rs", json!(5), true, false, &["four"]),
+        ]));
+        let runner =
+            MockGhRunner::with_responses(vec![ok_out(&view), ok_out(&format!("{first}{second}"))]);
+        let client = GithubClient::new(runner.clone());
+
+        let comments = client.pr_review_comments(None, None, 7).await.unwrap();
+        let seen: Vec<_> = comments
+            .iter()
+            .map(|c| (c.path.as_deref(), c.line, c.resolved, c.outdated, &*c.body))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Some("a.rs"), Some(3), false, false, "one"),
+                (Some("a.rs"), Some(3), false, false, "two"),
+                (Some("b.rs"), Some(9), false, true, "three"),
+                (Some("c.rs"), Some(5), true, false, "four"),
+                (None, None, false, false, "Two things."),
+                (None, None, false, false, "Nice."),
+            ]
+        );
+        // Asked where the pull request is, not where gh is signed in first.
+        let asked = &runner.recorded()[1].args;
+        for word in ["ghe.example.com", "owner=acme", "name=app", "number=7"] {
+            assert!(asked.iter().any(|arg| arg == word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_pull_requests_address_is_read_only_when_it_is_one() {
+        assert!(pr_place("https://github.com/acme/app/pull/7").is_some());
+        for bad in [
+            "http://github.com/a/b/pull/1",
+            "https:///a/b",
+            "https://-x/a/b",
+            "https://h/--a/b",
+            "https://h/a",
+        ] {
+            assert_eq!(pr_place(bad), None, "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn create_pr_passes_body_via_stdin_and_rejects_flag_title() {
         let runner = MockGhRunner::with_responses(vec![ok_out(
@@ -1643,19 +1836,31 @@ mod tests {
                 "author": {"login": "bob"},
                 "body": "Please avoid cloning inside the hot loop."
             }],
-            "comments": [{
-                "id": "c_2",
-                "author": {"login": "carol"},
-                "path": "src/main.rs",
-                "line": 42,
-                "body": "Use ```rust\n&str\n``` here."
-            }]
+            "comments": [],
+            "url": "https://github.com/morewebs/OpenRemote/pull/12"
         })
         .to_string();
+        let threads_json = threads_page(json!([
+            {
+                "isResolved": false, "isOutdated": false,
+                "path": "src/main.rs", "line": 42, "originalLine": 40,
+                "comments": {"nodes": [{
+                    "id": "c_2",
+                    "author": {"login": "carol"},
+                    "body": "Use ```rust\n&str\n``` here."
+                }]}
+            },
+            {
+                "isResolved": true, "isOutdated": false,
+                "path": "src/done.rs", "line": 1, "originalLine": 1,
+                "comments": {"nodes": [{"id": "c_3", "body": "Already dealt with."}]}
+            }
+        ]));
 
         let runner = MockGhRunner::with_responses(vec![
             ok_out(&checks_json),
             ok_out(&reviews_json),
+            ok_out(&threads_json),
             Err(GithubError::GhNotInstalled),
         ]);
         let app = router(GithubState::new(GithubClient::new(runner)));
@@ -1681,6 +1886,7 @@ mod tests {
         assert!(prompt.contains("clippy"));
         assert!(prompt.contains("src/main.rs:L42"));
         assert!(prompt.contains("````markdown"));
+        assert!(!prompt.contains("Already dealt with"), "resolved is done");
 
         // Next call simulates `gh` not installed -> 503 with available: false.
         let req2 = Request::builder()

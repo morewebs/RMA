@@ -105,6 +105,21 @@ test('prompt formatters produce actionable prompts with zero em dashes and prese
   assert.doesNotMatch(reviewPrompt, /\u2014/)
 })
 
+test('a resolved review thread is not asked for again, and an outdated one says so', () => {
+  const pr = normalizePr({
+    number: 20,
+    title: 'Threads',
+    comments: [
+      { author: 'alice', path: 'a.js', line: 1, body: 'Done already.', resolved: true },
+      { author: 'bob', path: 'b.js', line: 2, body: 'Still open.', outdated: true },
+    ],
+  })
+  const prompt = formatReviewCommentsPrompt(pr)
+  assert.doesNotMatch(prompt, /Done already/)
+  assert.match(prompt, /b\.js:L2 \(@bob, the code has changed since\): Still open\./)
+  assert.match(formatReviewCommentsPrompt(pr, [pr.comments[0]]), /No review comments were returned/)
+})
+
 const answering = (answer) => {
   const calls = []
   return {

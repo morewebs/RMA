@@ -108,8 +108,13 @@ export function normalizeReviewComment(raw, index = 0) {
     body,
     createdAt: cleanString(raw.created_at || raw.createdAt || raw.updated_at || raw.updatedAt),
     url: safeExternalUrl(raw.url || raw.html_url),
+    resolved: raw.resolved === true,
+    outdated: raw.outdated === true,
   }
 }
+
+/** The comments that still ask for something: a resolved thread does not. */
+export const openComments = (comments) => (comments ?? []).filter((comment) => !comment.resolved)
 
 export function normalizeIssue(raw) {
   if (!raw || typeof raw !== 'object') return null
@@ -274,7 +279,7 @@ export function formatFailingCheckPrompt(pr, checks = null) {
 
 export function formatReviewCommentsPrompt(pr, comments = null) {
   if (!pr) return ''
-  const list = Array.isArray(comments) ? comments : pr.comments ?? []
+  const list = openComments(Array.isArray(comments) ? comments : pr.comments)
   const lines = [`Address review comments on PR ${pr.key}: ${pr.title}`]
   const meta = []
   if (pr.branch) meta.push(`Branch: ${pr.branch}${pr.baseBranch ? ` -> ${pr.baseBranch}` : ''}`)
@@ -289,7 +294,8 @@ export function formatReviewCommentsPrompt(pr, comments = null) {
       const anchor = comment.path
         ? `${comment.path}${comment.line ? `:L${comment.line}` : ''}`
         : 'General'
-      lines.push(`- ${anchor} (@${comment.author}): ${comment.body}`)
+      const since = comment.outdated ? ', the code has changed since' : ''
+      lines.push(`- ${anchor} (@${comment.author}${since}): ${comment.body}`)
     }
   }
   lines.push('', 'Address each comment cleanly, keep existing tests green, and summarize what changed.')

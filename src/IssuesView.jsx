@@ -31,6 +31,7 @@ import {
   filterIssues,
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
+  openComments,
   githubNotice,
   githubSaid,
   safeExternalUrl,
@@ -226,7 +227,7 @@ export default function IssuesView({
     setRowNote({ id: pr.id, part, busy: true })
     try {
       const found = await readPr(pr, part)
-      const work = part === 'checks' ? found.filter((check) => check.status === 'failing') : found
+      const work = part === 'checks' ? found.filter((check) => check.status === 'failing') : openComments(found)
       const row = { ...pr, [part]: found }
       const prompt = !work.length ? null
         : part === 'checks' ? await client.getChecksPrompt(row, { cwd }) : formatReviewCommentsPrompt(row)
@@ -235,7 +236,7 @@ export default function IssuesView({
         setRowNote(null)
         return startChat(prompt)
       }
-      setRowNote({ id: pr.id, part, text: part === 'checks' ? 'No failing checks' : 'No review comments' })
+      setRowNote({ id: pr.id, part, text: part === 'checks' ? 'No failing checks' : found.length ? 'All comments are resolved' : 'No review comments' })
     } catch (err) {
       if (run.current !== asked) return
       setRowNote(null)
@@ -677,7 +678,7 @@ export default function IssuesView({
                           <section className="op-subpanel">
                             <h3>Review Comments ({pr.comments.length})</h3>
                             {pr.comments.length === 0 ? (
-                              <p className="op-hint">No inline review comments.</p>
+                              <p className="op-hint">No review comments.</p>
                             ) : (
                               <ul className="op-sublist">
                                 {pr.comments.map((comment) => (
@@ -689,6 +690,8 @@ export default function IssuesView({
                                           : 'General'}
                                       </span>
                                       <span className="pv">@{comment.author}</span>
+                                      {comment.resolved && <span>Resolved</span>}
+                                      {comment.outdated && <span>Outdated</span>}
                                     </div>
                                     <p className="op-comment-body pv">{comment.body}</p>
                                   </li>
