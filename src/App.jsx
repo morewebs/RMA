@@ -371,6 +371,7 @@ function Shell() {
   const canBrowse = hasTauri && !isIOS
   const toggleBrowser = () => {
     if (!canBrowse) return
+    if (isMobile) setSidebarOpen(false)
     setBrowserOpen((v) => !v)
   }
   // A chat asking for the browser, and this shell answering: the panes are the shell's,

@@ -215,7 +215,19 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
   const parked = useRef(false)
   const findingRef = useRef(false)
   findingRef.current = finding
-  const covered = Boolean(surface || editing || clearing)
+  // Opened from the drawer, the app is still sliding home: the page waits for
+  // it to rest, since a native view cannot follow the slide.
+  const [sliding, setSliding] = useState(() => Boolean(document.querySelector('.app-frame[data-drawer]')))
+  useEffect(() => {
+    if (!sliding) return undefined
+    const frame = document.querySelector('.app-frame')
+    const settled = () => { if (!frame?.dataset.drawer) setSliding(false) }
+    settled()
+    const watch = new MutationObserver(settled)
+    if (frame) watch.observe(frame, { attributes: true, attributeFilter: ['data-drawer'] })
+    return () => watch.disconnect()
+  }, [sliding])
+  const covered = Boolean(surface || editing || clearing || sliding)
   const coveredRef = useRef(covered)
   coveredRef.current = covered
 

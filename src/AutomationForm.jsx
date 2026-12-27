@@ -266,12 +266,13 @@ export default function AutomationForm({ rule, onClose }) {
   // Incidental dismissal must not discard a half-written rule. Cancel is
   // the explicit way out.
   const requestClose = () => {
-    if (saving.current) return
+    if (saving.current) return false
     if (dirty) {
       setCloseHint(true)
-      return
+      return false
     }
     onClose()
+    return true
   }
 
   // Esc closes the form, unless a picker is open over it - that layer answers
@@ -279,7 +280,7 @@ export default function AutomationForm({ rule, onClose }) {
   // so the half-written rule is never closed by the key that closed it. Every
   // dialog shares the plumbing in dialog-focus.js: focus in, Tab kept inside,
   // the app inert behind, focus back on the opener.
-  useBack(true, () => { if (!saving.current) onClose() })
+  useBack(true, requestClose)
   useDialog(panelRef, requestClose, { esc: !picker })
   useEffect(() => { nameRef.current?.focus({ preventScroll: true }) }, [])
 

@@ -281,3 +281,40 @@ test('a spent entry below a live one is stepped over without closing it', () => 
   history.back()
   assert.equal(history.left, true, 'and the press after that leaves the app')
 })
+
+test('a layer that refuses to close answers the next press too', () => {
+  const { history, bind } = fakeHistory()
+  const stack = createBackStack(history)
+  bind(stack)
+  const heard = []
+  stack.push(() => { heard.push('view') })
+  let written = true
+  const release = stack.push(() => {
+    heard.push('form')
+    if (written) return false
+    release()
+    return true
+  })
+
+  history.back()
+  history.back()
+  assert.deepEqual(heard, ['form', 'form'], 'the view behind it is left alone')
+  written = false
+  history.back()
+  history.back()
+  assert.deepEqual(heard, ['form', 'form', 'form', 'view'])
+  assert.equal(history.left, false)
+})
+
+test('a refusing layer that closes afterwards takes its entry with it', () => {
+  const { history, bind } = fakeHistory({ async: true })
+  const stack = createBackStack(history)
+  bind(stack)
+  const release = stack.push(() => false)
+  history.back()
+  history.flush()
+  assert.equal(history.state.backDepth, 1)
+  release()
+  history.flush()
+  assert.equal(history.state, null)
+})

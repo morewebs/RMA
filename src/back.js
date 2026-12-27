@@ -67,13 +67,15 @@ export function createBackStack(history, { enabled = true } = {}) {
    * Holds a history entry while something back should close is open.
    * Returns the release to call when it closes some other way (its X, a
    * choice, Esc): the entry goes with it, so back lands on the thing the
-   * user was looking at rather than on a gone one.
+   * user was looking at rather than on a gone one. A handler that answers
+   * `false` has stayed open and keeps its entry.
    */
   function push(handler) {
     const entry = { handler, depth: null }
     layers.add(entry)
     if (enabled && !pendingPops) register(entry)
     return () => {
+      entry.released = true
       layers.delete(entry)
       const depth = entry.depth
       if (registered.get(depth) !== entry) return
@@ -119,6 +121,7 @@ export function createBackStack(history, { enabled = true } = {}) {
     }
     if (!enabled || !registered.size) return
     let ran = false
+    let refused = null
     for (const depth of [...registered.keys()].sort((a, b) => b - a)) {
       if (depth <= landed) continue
       const entry = registered.get(depth)
@@ -127,8 +130,15 @@ export function createBackStack(history, { enabled = true } = {}) {
       layers.delete(entry)
       if (!ran) {
         ran = true
-        entry.handler()
+        if (entry.handler() === false) refused = entry
       }
+    }
+    // It stayed open (a form with unsaved words), so it answers the next
+    // press too, instead of what lies behind it.
+    if (refused && !refused.released) {
+      refused.depth = null
+      layers.add(refused)
+      registerPending()
     }
     // Only spent entries were popped: one back press is one visible step,
     // so walk down to the entry the user is actually on.
