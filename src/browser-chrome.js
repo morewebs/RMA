@@ -80,6 +80,7 @@ const ASKS = {
   'clipboard-read': 'see what you copy',
   midi: 'use your MIDI devices',
   'protected-media': 'play protected content',
+  screen: 'share your screen',
 }
 
 export function permissionAsk(kind, label) {
@@ -101,6 +102,7 @@ const NAMES = {
   'clipboard-read': 'Clipboard',
   midi: 'MIDI devices',
   'protected-media': 'Protected content',
+  screen: 'Screen sharing',
 }
 
 export function permissionName(kind) {

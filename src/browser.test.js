@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { omnibox, security } from './browser-omnibox.js'
-import { closeTab, canUse, cycle, extrasMissing, insertAfter, newTab, openBelongs, popupBelongs, tabTitle } from './browser-tabs.js'
+import { closeTab, canUse, cycle, extrasMissing, matchesText, insertAfter, newTab, openBelongs, popupBelongs, tabTitle } from './browser-tabs.js'
 import { covered } from './browser-occlusion.js'
 import { DEVICES, fileName, fitDevice, nextZoom, zoomLabel } from './browser-chrome.js'
 
@@ -135,9 +135,20 @@ test('a capability that was never answered reads as unavailable, not as availabl
   assert.equal(canUse({ find: true }, 'devtools'), false, 'a key that is absent is not a yes')
 })
 
-test('the extras line is for an answer with no extras, not for a missing answer', () => {
-  assert.equal(extrasMissing(null), false, 'nothing to say before the shell has answered')
-  assert.equal(extrasMissing({}), true, 'a failed ask is exactly when the line is owed')
-  assert.equal(extrasMissing({ find: false, devtools: false }), true)
-  assert.equal(extrasMissing({ find: true, devtools: false }), false)
+test('find in page says which match only where the engine does', () => {
+  assert.equal(matchesText({ count: 12, active: 3 }), '3 of 12')
+  assert.equal(matchesText({ count: 12, active: 0 }), '12 matches')
+  assert.equal(matchesText({ count: 1, active: 0 }), '1 match')
+})
+
+test('the extras line names what this platform lacks, once the shell has answered', () => {
+  assert.equal(extrasMissing(null), null, 'nothing to say before the shell has answered')
+  assert.match(extrasMissing({}), /^Find in page, selecting an element, device view and clearing site data are not/, 'a failed ask is exactly when the line is owed')
+  // Linux: printing and find work, and the rest is still said.
+  assert.equal(
+    extrasMissing({ find: true, capture: true, print: true }),
+    'Selecting an element, device view and clearing site data are not available on this platform.',
+  )
+  assert.equal(extrasMissing({ find: true, cdp: true, viewport: true }), 'Clearing site data is not available on this platform.')
+  assert.equal(extrasMissing({ find: true, cdp: true, viewport: true, clear_site: true, devtools: false }), null)
 })

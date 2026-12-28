@@ -43,7 +43,7 @@ import { inserterKey, composerTarget } from './composer-insert.js'
 import { sharedWith, tellDaemon } from './browser-share.js'
 import { SEARCH_ENGINES, inlineFor, omnibox, security, shownAddress, suggest } from './browser-omnibox.js'
 import { browserSetting, setSitePermission, useBrowserPrefs } from './browser-prefs.js'
-import { closeOthers, closeTab, closeToRight, cycle, canUse, extrasMissing, isDormant, newTab, openBelongs, rememberClosed, stripPlan, takeClosed, tabTitle } from './browser-tabs.js'
+import { closeOthers, closeTab, closeToRight, cycle, canUse, extrasMissing, matchesText, isDormant, newTab, openBelongs, rememberClosed, stripPlan, takeClosed, tabTitle } from './browser-tabs.js'
 import { adopt, answerPrompt, browserCall, call, closePage, recordTab, recording, stopRecording, subscribeRecording, dropPromptsFor, focusTab, onFullscreen, startSession, clearHistory, getState, onKey, patchTab, recordVisit, registerReopen, removeBookmark, saveBookmark, setState, subscribe, updateBookmark } from './browser-store.js'
 import { FLOATING, covered } from './browser-occlusion.js'
 import { DEVICES, browserHasFocus, fitDevice, fileName, nextZoom, permissionName, permissionRows, recordingClock, zoomLabel } from './browser-chrome.js'
@@ -254,23 +254,22 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
   // the state for the build that will: the button's activity is the console
   // half of that pairing, not a guess at whether anything is downloading.
   const busy = downloads.some((d) => d.state === 'started')
-  // Whether this build's shell implements a browser feature: find, element
+  // Whether this build's shell implements a browser feature: element
   // picking, device view and forgetting a site are Windows-only in the
   // shell, which reports what it has. An answer that never landed is not
   // optimism: the control reads as unavailable and says so, because a button
   // that draws as working and then does nothing is the worse half of the pair.
   // `canUse` and `extrasMissing` live in browser-tabs.js so the rule is tested.
   const can = (name) => canUse(features, name)
-  // Said once per visit to the pane, and only when the shell answered with
-  // none of the extras: the controls each name their own refusal, and this is
-  // the one place that says what the missing set is.
+  // Said once per visit to the pane, and only where something is missing: the
+  // controls each name their own refusal, and this is the one place that says
+  // what the missing set is.
   const saidExtras = useRef(false)
   useEffect(() => {
-    if (saidExtras.current || !extrasMissing(features)) return
+    const missing = isMobile ? null : extrasMissing(features)
+    if (saidExtras.current || !missing) return
     saidExtras.current = true
-    notify(
-      'Find in page, selecting an element, device view and clearing site data are not available on this platform.',
-    )
+    notify(missing)
   }, [features])
 
   // The address bar follows the tab unless the user is typing in it.
@@ -337,7 +336,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
   }
   const precapture = () => {
     const tab = shownNative.current
-    if (tab && !parked.current && can('cdp')) picture$(tab, 400)
+    if (tab && !parked.current && can('capture')) picture$(tab, 400)
   }
 
   // Show the active tab's page over the placeholder, hide the one before.
@@ -464,11 +463,13 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
         leaving = 0
         if (swapped) return
         swapped = tab
-        const shot = await picture$(tab, 600)
+        const late = new Promise((done) => setTimeout(done, 800, null))
+        const shot = await Promise.race([picture$(tab, 600), late])
         if (swapped !== tab) return
-        // No picture, no swap: the menu stays behind the page rather
-        // than the page going blank.
-        if (!shot || !(await showPicture(shot)) || swapped !== tab) return
+        // The page steps away with or without a picture: a menu that can't
+        // be seen is worse than an empty page behind it.
+        if (shot) await showPicture(shot)
+        if (swapped !== tab) return
         parked.current = true
         syncBounds()
       } else if (swapped && !leaving) {
@@ -968,7 +969,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
     const tab = activeTab()
     const target = composerTarget(focusedComposer())
     if (!tab?.native) return
-    if (!can('cdp')) {
+    if (!can('capture')) {
       notify('Screenshots are not available on this platform')
       return
     }
@@ -985,7 +986,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
     const tab = activeTab()
     if (!tab?.native || region) return
     const target = recipient?.isLive ? recipient : composerTarget(focusedComposer())
-    if (!can('cdp')) {
+    if (!can('capture')) {
       notify('Screenshots are not available on this platform')
       return
     }
@@ -1198,15 +1199,15 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
         {
           label: 'Screenshot to chat',
           icon: <Camera size={14} />,
-          hint: can('cdp') ? '' : 'Not available on this platform',
-          disabled: !live || !can('cdp'),
+          hint: can('capture') ? '' : 'Not available on this platform',
+          disabled: !live || !can('capture'),
           onSelect: screenshot,
         },
         {
           label: 'Screenshot a region',
           icon: <Selection size={14} />,
-          hint: can('cdp') ? '' : 'Not available on this platform',
-          disabled: !live || !can('cdp'),
+          hint: can('capture') ? '' : 'Not available on this platform',
+          disabled: !live || !can('capture'),
           onSelect: startRegion,
         },
         rec
@@ -1584,8 +1585,8 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
         <button
           type="button"
           className="bw-btn"
-          title={can('cdp') ? 'Screenshot to chat' : 'Screenshots are not available on this platform'}
-          disabled={!live || !can('cdp')}
+          title={can('capture') ? 'Screenshot to chat' : 'Screenshots are not available on this platform'}
+          disabled={!live || !can('capture')}
           onClick={screenshot}
         >
           <Camera size={17} />
@@ -1687,7 +1688,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
             {find.term
               ? findState
                 ? findState.count
-                  ? `${findState.active} of ${findState.count}`
+                  ? matchesText(findState)
                   : 'No matches'
                 : ''
               : ''}

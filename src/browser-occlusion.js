@@ -21,6 +21,7 @@ export const FLOATING = [
   '.vp-backdrop',
   '.vp-page',
   '.bw-region',
+  '.bw-suggest',
 ].join(',')
 
 export function overlaps(a, b) {

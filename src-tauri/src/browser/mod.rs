@@ -28,6 +28,8 @@ use tauri::{
 mod adblock;
 mod agent;
 mod downloads;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod pipe;
 #[cfg(all(windows, debug_assertions))]
 pub mod selftest;
@@ -118,15 +120,73 @@ pub struct Bounds {
 /// A browser key pressed while a page had focus: the page never sees it
 /// and the console acts on it (`Mod+T`, the app's own `Mod+K`...).
 ///
-/// Built only by the Windows backend, where WebView2's accelerator handler is
-/// what reports the key; the other platforms let the console's own listener
-/// see it, so on Linux this type is declared and never constructed, which
-/// `-D warnings` reads as dead code. The allow is that fact, not a silence.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Built only where the engine reports keys (WebView2 and WebKitGTK).
+#[cfg(any(windows, target_os = "linux"))]
 #[derive(Clone, Debug, Serialize)]
 pub struct KeyPress {
     pub tab: String,
     pub chord: String,
+}
+
+/// Keys the browser takes while a page has focus, in the console's own
+/// chord form (shortcuts.js). The browser's (Chrome's) and the app's
+/// global ones; the console decides what each does.
+#[cfg(any(windows, target_os = "linux"))]
+const TAKEN: &[&str] = &[
+    "Mod+T",
+    "Mod+W",
+    "Mod+L",
+    "Mod+F",
+    "Mod+R",
+    "F5",
+    "Mod+D",
+    "Mod+H",
+    "Mod+J",
+    "Mod+Tab",
+    "Mod+Shift+Tab",
+    "Mod+Shift+T",
+    "Mod+Shift+N",
+    "Mod+Shift+B",
+    "Alt+Left",
+    "Alt+Right",
+    "F12",
+    "Mod+K",
+    "Mod+/",
+    "Mod+N",
+    "Mod+B",
+    "Mod+,",
+    "Mod+=",
+    "Mod+-",
+    "Mod+0",
+];
+
+/// A link's address under the pointer (empty when it leaves).
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Serialize)]
+struct Status {
+    tab: String,
+    text: String,
+}
+
+/// Find-in-page matches. `active` is 0 where the engine doesn't say which
+/// match is shown.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Serialize)]
+struct FindState {
+    tab: String,
+    count: i32,
+    active: i32,
+}
+
+/// A site's permission request, as the console shows it.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone, Serialize)]
+pub struct PermissionAsk {
+    pub tab: String,
+    pub id: u64,
+    pub origin: String,
+    pub kind: &'static str,
+    pub label: String,
 }
 
 /// The names Tauri answers on `<name>.localhost` in every webview of the
@@ -220,10 +280,8 @@ fn update(app: &AppHandle, id: &str, change: impl FnOnce(&mut Tab)) {
 /// A page went fullscreen (a video's button) or came back: the whole
 /// window follows, and the console hides its chrome.
 ///
-/// Only the Windows engine reports it, so on the other platforms nothing calls
-/// this. The allow says that, rather than hiding a function that became dead
-/// on Windows too.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// WebView2 and WebKitGTK report it; on macOS nothing calls this.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn fullscreen_changed(app: &AppHandle, tab: &str, on: bool) {
     update(app, tab, |t| t.fullscreen = on);
     if let Some(window) = app.get_window(CONSOLE) {
@@ -377,6 +435,14 @@ pub fn open_tab(
         // Hooks only while ad blocking is on; off, this does nothing.
         adblock::attach(&app, &webview);
     }
+    #[cfg(target_os = "linux")]
+    {
+        // A private tab writes nothing down, its pages' icons included.
+        let icons = (!private).then(|| profile_dir(&app).map(|d| d.join("icons")));
+        linux::attach(&app, &webview, icons.and_then(Result::ok));
+        // A tab can reach the window's right and bottom edges.
+        crate::linux_window::resize_from_edges(&webview);
+    }
     update(&app, &id, |_| {});
     Ok(id)
 }
@@ -505,7 +571,9 @@ pub fn browser_forward(app: AppHandle, tab: String) -> Result<(), String> {
 fn history(webview: &Webview, step: i32) -> Result<(), String> {
     #[cfg(windows)]
     return win::history(webview, step);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::history(webview, step);
+    #[cfg(target_os = "macos")]
     webview
         .eval(format!("history.go({step})"))
         .map_err(|e| e.to_string())
@@ -518,12 +586,9 @@ pub fn browser_reload(app: AppHandle, tab: String) -> Result<(), String> {
 
 /// A part of a page, in its own CSS pixels (relative to what's in view).
 ///
-/// Its fields are read only where a picture can be taken, which is the Windows
-/// engine; the other platforms accept the argument and answer that a picture is
-/// not available yet, so the four numbers are never read there. The allow says
-/// that, and it is scoped so that a field becoming unread on Windows still
-/// fails the lint.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Its fields are read only where a picture can be taken: on macOS the
+/// argument is accepted and the answer is that there is no picture yet.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Clip {
     pub x: f64,
@@ -569,7 +634,9 @@ pub async fn browser_capture(
         let data = shot["data"].as_str().ok_or("no picture came back")?;
         Ok(format!("data:image/jpeg;base64,{data}"))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::capture(&webview, clip).await;
+    #[cfg(target_os = "macos")]
     {
         let _ = (webview, clip);
         Err("not on this platform yet".into())
@@ -601,7 +668,9 @@ pub fn browser_stop(app: AppHandle, tab: String) -> Result<(), String> {
     let webview = self::tab(&app, &tab)?;
     #[cfg(windows)]
     return win::stop(&webview);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::stop(&webview);
+    #[cfg(target_os = "macos")]
     webview.eval("window.stop()").map_err(|e| e.to_string())
 }
 
@@ -621,7 +690,9 @@ pub fn browser_find(app: AppHandle, tab: String, term: String, step: i32) -> Res
     let webview = self::tab(&app, &tab)?;
     #[cfg(windows)]
     return win::find(&app, &webview, term, step);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::find(&webview, term, step);
+    #[cfg(target_os = "macos")]
     {
         let _ = (app, webview, term, step);
         Err("not on this platform yet".into())
@@ -816,7 +887,9 @@ pub fn browser_permission(app: AppHandle, tab: String, id: u64, allow: bool) -> 
     let webview = self::tab(&app, &tab)?;
     #[cfg(windows)]
     return win::answer_permission(&webview, id, allow);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::answer_permission(&webview, id, allow);
+    #[cfg(target_os = "macos")]
     {
         let _ = (webview, id, allow);
         Err("not on this platform yet".into())
@@ -1040,7 +1113,10 @@ mod tests {
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Features {
     pub find: bool,
-    /// Screenshots and the DevTools protocol: element picking.
+    /// A picture of the page: screenshots, and what stands in for the page
+    /// while a menu covers it.
+    pub capture: bool,
+    /// The DevTools protocol: reading the page, element picking, recording.
     pub cdp: bool,
     /// Device view, which drives the page's emulation over the bridge.
     pub viewport: bool,
@@ -1054,6 +1130,7 @@ pub fn browser_features() -> Features {
     #[cfg(windows)]
     return Features {
         find: true,
+        capture: true,
         cdp: true,
         viewport: true,
         clear_site: true,
@@ -1062,7 +1139,8 @@ pub fn browser_features() -> Features {
     };
     #[cfg(not(windows))]
     Features {
-        find: false,
+        find: cfg!(target_os = "linux"),
+        capture: cfg!(target_os = "linux"),
         cdp: false,
         viewport: false,
         clear_site: false,
