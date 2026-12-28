@@ -206,11 +206,12 @@ export interface SkillListResponse {
   [key: string]: unknown;
 }
 
-export interface Receipt {
+/** What became of a change, under its request id. */
+export interface Receipt<T = unknown> {
   request_id: string;
   session_id?: string | null;
   status: 'accepted' | 'completed' | 'failed' | 'unknown';
-  result?: unknown;
+  result?: T;
   error?: string | null;
 }
 
@@ -251,17 +252,17 @@ export class OpenRemoteClient {
     list(): Promise<Session[]>;
     create(options: CreateChatOptions): Promise<Session>;
     get(id: string): Promise<Session>;
-    delete(id: string): Promise<Record<string, unknown>>;
-    send(id: string, text: string, options?: SendChatOptions): Promise<Record<string, unknown>>;
-    queue(id: string, text: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
-    steer(id: string, text: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    delete(id: string): Promise<null>;
+    send(id: string, text: string, options?: SendChatOptions): Promise<Receipt>;
+    queue(id: string, text: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
+    steer(id: string, text: string, options?: RequestIdOptions): Promise<Receipt>;
     interrupt(id: string, options?: RequestIdOptions): Promise<Receipt>;
     stop(id: string, options?: StopChatOptions): Promise<Session>;
     resume(id: string, options?: RequestIdOptions): Promise<Session>;
     setSettings(id: string, settings: ChatSettingsPatch, options?: RequestIdOptions): Promise<Session>;
-    rename(id: string, title: string, options?: RequestIdOptions): Promise<Session>;
+    rename(id: string, title: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
     fork(id: string, options: ForkChatOptions): Promise<Session>;
-    snapshots(id: string): Promise<TurnSnapshot[]>;
+    snapshots(id: string): Promise<{ session_id: string; snapshots: TurnSnapshot[] }>;
     revert(
       id: string,
       turnId: string,
@@ -296,11 +297,18 @@ export class OpenRemoteClient {
     stage(
       source: PluginSource | { request_id?: string; source: PluginSource },
       options?: RequestIdOptions,
-    ): Promise<Record<string, unknown>>;
-    installStaged(stageId: string, options?: InstallStagedOptions): Promise<InstalledPlugin>;
-    cancelStaged(stageId: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
-    setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<InstalledPlugin>;
-    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    ): Promise<Receipt<{ stage_id: string; manifest: Record<string, unknown>; [key: string]: unknown }>>;
+    installStaged(
+      stageId: string,
+      options?: InstallStagedOptions,
+    ): Promise<Receipt<InstalledPlugin>>;
+    cancelStaged(stageId: string, options?: RequestIdOptions): Promise<Receipt>;
+    setEnabled(
+      id: string,
+      enabled: boolean,
+      options?: RequestIdOptions,
+    ): Promise<Receipt<InstalledPlugin>>;
+    remove(id: string, options?: RequestIdOptions): Promise<Receipt<{ removed: string }>>;
     getSettings(id: string): Promise<Record<string, unknown>>;
     /** `settings` is `{ values: { key: value } }`. A null puts a value back to its default. */
     saveSettings(
