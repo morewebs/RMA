@@ -4,7 +4,7 @@ import './splash.css'
 // The RMA icon: four pieces around one centre, on its own dark tile. Only the
 // centre moves - it grows into place, then the splash leaves. Plays once per
 // launch. The same geometry is in public/app-icon.svg.
-export const PIECE = 'M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z'
+const PIECE = 'M100 94H174Q178 94 181 97L229 145Q232 148 232 152V188Q232 192 229 195L195 229Q192 232 188 232H152Q148 232 145 229L97 181Q94 178 94 174V100Q94 94 100 94Z'
 const CENTRE = 'M250 188Q256 182 262 188L324 250Q330 256 324 262L262 324Q256 330 250 324L188 262Q182 256 188 250Z'
 
 // The whole splash is 239ms: held fully opaque, then a quick fade. The

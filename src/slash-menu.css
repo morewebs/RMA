@@ -146,14 +146,8 @@
 
 /* The + and the / of a message box. */
 .ca-start { display: flex; flex: none; align-items: center; }
-/* The + turns whole into a close mark. Here the piece stays and its slash opens. */
+/* The + turns into a close mark while its menu is open. The key stays a key. */
 .ca-attach.ca-slash[aria-expanded='true'] > svg { rotate: none; }
-.slash-key > path { transform-origin: 163px 157px; }
-.ca-slash[aria-expanded='true'] .slash-key-line { transform: rotate(18.4deg); }
-.ca-slash[aria-expanded='true'] .slash-key-cross { transform: rotate(-71.6deg); }
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .slash-key > path { transition: transform var(--motion-view) var(--motion-land); }
-}
 
 @container slash-menu (max-width: 420px) {
   .sm-row[data-kind='command'] { flex-wrap: wrap; gap: 0 8px; }
