@@ -40,6 +40,7 @@ pub(crate) fn read(body: &[u8]) -> Option<Vec<ConnectionModel>> {
             context: context(item),
             tools: tools(item),
             images: images(item),
+            reasoning_efforts: Vec::new(),
             tested: false,
         });
     }
@@ -55,6 +56,7 @@ pub(crate) fn unlisted(id: &str) -> ConnectionModel {
         context: None,
         tools: None,
         images: None,
+        reasoning_efforts: Vec::new(),
         tested: false,
     }
 }

@@ -95,7 +95,8 @@ An App that is not in this table has its own sign-in only.
 
 ### Worth knowing
 
-- **Codex.** A ChatGPT plan account talks to the model without Codex's tools. Codex
+- **Codex.** A ChatGPT plan account runs with Codex's tools and Fast mode, through a
+  gateway on this computer that keeps the plan's token away from Codex. Codex
   has to support device sign-in, or RMA asks you to update it.
 - **Claude Code** needs 2.1.326 or later. It signs in and out by itself. RMA
   passes on its prompts, asks it who is signed in, and never opens, copies or

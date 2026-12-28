@@ -77,11 +77,11 @@ import { rememberPermission } from './last-permission.js'
 import ModelButton from './models/ModelButton.jsx'
 import ModelPicker from './models/ModelPicker.jsx'
 import {
-  APP_SOURCE, connectedModelName, connectionOf, modelChoices, modelSections,
+  APP_SOURCE, connectedModel, connectedModelName, connectionOf, modelChoices, modelSections,
   sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
 import AddModels from './models/AddModels.jsx'
-import { actionWords, hitPlanLimit, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
+import { actionWords, hitPlanLimit, isChatGpt, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
 import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
@@ -1133,8 +1133,8 @@ export default function ChatView({
   // The catalog row for the chat's model, matched by pick word or by the
   // resolved id a running session reports back - the row either way, so
   // the chip's name never changes when the first turn resolves the id.
-  // A connected model has no row there, and none of the App's efforts.
-  const currentModel = sourceId ? null : findModel(models, chat.model)
+  // A connected model has its connection's row, with the efforts it lists.
+  const currentModel = sourceId ? connectedModel(connections, sourceId, chat.model) : findModel(models, chat.model)
   const efforts = currentModel?.reasoning_efforts ?? []
   const appModelItems = ownModelRows(models, chat.harness)
   const { items: modelItems } = modelSections({
@@ -2266,7 +2266,7 @@ export default function ChatView({
           access={access}
           web={web}
           paired={paired}
-          cloudReady={cloudReady && !planAccount && !waitingForBoundAccount}
+          cloudReady={cloudReady && !planAccount && !isChatGpt(chatSource) && !waitingForBoundAccount}
           error={headerError}
           onClearError={() => setHeaderError(null)}
           onRename={onRename}

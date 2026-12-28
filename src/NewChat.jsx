@@ -21,7 +21,7 @@ import ModelPicker from './models/ModelPicker.jsx'
 import AddModels from './models/AddModels.jsx'
 import { isChatGpt, openingModel, startingApp, voiceOnly } from './models/connections.js'
 import {
-  APP_SOURCE, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
+  APP_SOURCE, connectedModel, connectedModelName, connectionOf, chatStart, defaultConnection, modelChoices, modelSections,
   sourceProblem, startOffer, takesConnections, typedModel,
 } from './models/model-sections.js'
 import { NEEDS_NEWER_RMA } from './models/connections-cache.js'
@@ -707,6 +707,9 @@ function NewChatPage({
     : null
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
+  // The machine runs a plan chat with Codex's tools, unless using ChatGPT
+  // through RMA was turned off. Then it only talks.
+  const planOnlyTalks = planSelected && sharing?.on === false
   const accountCatalogKey = managedAccountId ? JSON.stringify([accountKey, managedAccountId]) : null
   const currentAccountCatalog = managedAccountId && accountCatalog?.key === accountCatalogKey ? accountCatalog : null
   const waitingForAccount = providerAccounts && accountState.loading
@@ -1056,7 +1059,7 @@ function NewChatPage({
   // The chat's workspace is the project's folder; no project, no
   // workspace - the chat runs in the home folder on its machine.
   const workspace = chosenProject?.folders[0] ?? null
-  const unresolvedProject = !planSelected && Boolean(projectId) && !workspace
+  const unresolvedProject = !planOnlyTalks && Boolean(projectId) && !workspace
   // Whether the chosen folder is in a git repository, read from git's own
   // files on the machine the chat runs on.
   useEffect(() => {
@@ -1073,7 +1076,7 @@ function NewChatPage({
       .catch(() => { if (!cancelled) setInGit(false) })
     return () => { cancelled = true }
   }, [apiFor, target, workspace, connection.state, missingMachine, targetOffline])
-  const startInWorktree = !planSelected && worktree && inGit && Boolean(workspace) && !botTarget
+  const startInWorktree = !planOnlyTalks && worktree && inGit && Boolean(workspace) && !botTarget
   const projectUnavailable = Boolean(projectRead?.rows || projectsFailed)
   const projectLabel = unresolvedProject
     ? projectUnavailable ? 'Project unavailable' : 'Loading project…'
@@ -1148,7 +1151,7 @@ function NewChatPage({
   // The effort slot follows the model slot's rule: only where the active
   // model advertises tiers. An effort the active model doesn't offer is
   // dropped, not rendered - never a dead selection.
-  const activeModel = model && !sourceId ? models.find((m) => m.model === model) : null
+  const activeModel = !model ? null : sourceId ? connectedModel(connections, sourceId, model) : models.find((m) => m.model === model)
   const effortTiers = activeModel?.reasoning_efforts ?? []
   const [effort, setEffort] = useState(opening.effort)
   const chosenEffort = effortTiers.includes(effort) ? effort : null
@@ -1157,7 +1160,7 @@ function NewChatPage({
   // harness's own default row is marked. Unset sends nothing - the
   // harness's default holds. A word that the harness no longer offers is
   // dropped, like the effort slot's.
-  const permissionWords = planSelected ? [] : currentHarness?.permission_modes ?? []
+  const permissionWords = planOnlyTalks ? [] : currentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
@@ -1579,7 +1582,7 @@ function NewChatPage({
   }, [bootDraft, text])
   const tall = useComposerGrow(inputRef, text, compactControls)
   const effortChoice = model && effortTiers.length ? { tiers: effortTiers, value: chosenEffort, set: setEffort } : null
-  const fastChoice = !planSelected && currentHarness?.fast_supported === true ? { on: fast, set: () => toggleFast() } : null
+  const fastChoice = !planOnlyTalks && currentHarness?.fast_supported === true ? { on: fast, set: () => toggleFast() } : null
   const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
   // The placeholder for a model is as wide as the last one, so what follows it stays.
   const modelWidth = useRef(null)
@@ -1600,7 +1603,7 @@ function NewChatPage({
     deviceId: target,
     inChat: false,
     // A bot named here takes the message into Bots.
-    bots: !paired && !planSelected && !botTarget,
+    bots: !paired && !planOnlyTalks && !botTarget,
     cloudReady,
     choicesFor: (arg) => {
       if (arg === 'model') return modelChoices(modelItems)
@@ -1799,10 +1802,11 @@ function NewChatPage({
     if (typed?.problem) throw consoleError(typed.problem)
     if (typed) picked.model = typed.model
     if ('effort' in picked) {
-      const row = connectionOf(typed ? typed.source : source) ? null : models.find((each) => each.model === (typed?.model ?? model))
-      picked.effort = typedEffort(picked.effort, row?.reasoning_efforts, row ? row.display_name ?? row.model : typed?.model ?? shownModelName ?? 'The default model')
+      const from = connectionOf(typed ? typed.source : source)
+      const row = from ? connectedModel(connections, from, typed?.model ?? model) : models.find((each) => each.model === (typed?.model ?? model))
+      picked.effort = typedEffort(picked.effort, row?.reasoning_efforts, row ? row.display_name ?? row.name ?? row.model : typed?.model ?? shownModelName ?? 'The default model')
     }
-    if (planSelected && connectionOf(typed?.source)) {
+    if (planOnlyTalks && connectionOf(typed?.source)) {
       // The plan's rules shaped this screen (no folder, no pictures), so the
       // source moves first and the message waits for a second look.
       setModel(typed.model)
@@ -1818,7 +1822,7 @@ function NewChatPage({
       else openPopup('settings', { section: target.settings })
     }
     if (picked.permissions) rememberPermission(currentHarness.id, picked.permissions, permissionWords)
-    const fastPicked = !planSelected && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
+    const fastPicked = !planOnlyTalks && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
     if (!payload.text && !payload.attachments.length) {
       // Only commands: they set this screen's pickers.
       if (typed) {
@@ -1833,11 +1837,11 @@ function NewChatPage({
     // Optional Home @Bot routing: when sending without an explicit Bot target
     // on a prompt mentioning `@handle` or untargeted Bot intent, resolve
     // gracefully via POST /sessions/route while preserving the App-direct flow.
-    let resolvedBotId = !paired && !planSelected ? botTarget?.id ?? null : null
-    let resolvedParticipants = !paired && !planSelected && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
+    let resolvedBotId = !paired && !planOnlyTalks ? botTarget?.id ?? null : null
+    let resolvedParticipants = !paired && !planOnlyTalks && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
       ? botTarget.participantBotIds
       : null
-    if (!paired && !planSelected && !resolvedBotId && payload.text) {
+    if (!paired && !planOnlyTalks && !resolvedBotId && payload.text) {
       const hasBotMention = /(?:^|\s)@[a-z0-9][a-z0-9_-]{0,47}\b/i.test(payload.text)
       const hasBotIntent = /\b(?:ask|tell|have)\s+(?:my\s+)?bot\b/i.test(payload.text)
       if (hasBotMention || hasBotIntent) {
@@ -1881,6 +1885,11 @@ function NewChatPage({
       })
     }
     const startEndpoint = start.source
+    if (planSelected && !connections?.some((entry) => entry.id === managedAccountId)) {
+      // Reading the list gives an account signed in just now its connection,
+      // which is what its tools run through.
+      await refreshConnections(target).catch(() => {})
+    }
     const requestedModel = picked.model ?? (start.model !== undefined ? start.model : managedAccountId ? model : startModel)
     if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
       throw new Error('That model isn’t available with this ChatGPT plan.')
@@ -1898,12 +1907,12 @@ function NewChatPage({
       effort: picked.effort ?? chosenEffort,
     }
     const setup = [
-      planSelected ? null : workspace,
+      planOnlyTalks ? null : workspace,
       currentHarness.id,
       selectedModel ?? undefined,
       fastPicked || undefined,
       picked.effort ?? chosenEffort ?? undefined,
-      planSelected ? undefined : picked.permissions ?? chosenPermission ?? undefined,
+      planOnlyTalks ? undefined : picked.permissions ?? chosenPermission ?? undefined,
     ]
     const place = {
       deviceId: planSelected ? null : target,
@@ -2306,7 +2315,7 @@ function NewChatPage({
     </>
   )
 
-  const offersWorktree = !planSelected && inGit && Boolean(workspace) && !botTarget
+  const offersWorktree = !planOnlyTalks && inGit && Boolean(workspace) && !botTarget
   const toggleWorktree = () => setWorktree((on) => saveWorktreeChoice(!on))
   const moreItems = [
     ...(offersWorktree ? [{
@@ -2371,7 +2380,7 @@ function NewChatPage({
           : `${harnessLabel(currentHarness)} isn’t signed in - it signs in through its own setup.`}
       </BoxNotice>
       <BoxNotice open={planSelected} kind="note" actions={<ChatGPTUsageLink className="cv-notice-act" />}>
-        ChatGPT plan preview: chats stay on this computer. Coding tools and plugins are unavailable.
+        Using your ChatGPT plan. Chats stay on this computer.{planOnlyTalks ? ' Coding tools and plugins are off right now.' : ''}
       </BoxNotice>
       <BoxNotice open={providerAccounts && Boolean(accountState.error)} actions={(
         <button type="button" className="cv-notice-act" onClick={accountState.refresh}>Try again</button>

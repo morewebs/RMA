@@ -22,6 +22,8 @@ use crate::supervisor::{SupervisorError, lock_recovering};
 
 const PLAN_API: &str = "https://api.openai.com/v1";
 const RETRY_MS: i64 = 60 * 1000;
+/// How long a plan's model list holds before it is asked for again.
+const LISTED_MS: i64 = 60 * 60 * 1000;
 
 /// The Apps a plan works in. Codex signs in with the plan itself. Another App
 /// joins this list once its tools were seen to work through the gateway.
@@ -75,14 +77,14 @@ pub(super) fn sync(app: &Arc<App>) {
     let Some(accounts) = accounts(app) else {
         return;
     };
-    let mut without_models = Vec::new();
+    let now = openremote_core::now_ms();
+    let mut to_list = Vec::new();
     {
         let mut store = lock_recovering(&app.store);
         for (id, account) in accounts.iter().filter(|(_, account)| account.ready) {
             let known = store.connection(id).ok();
-            if known.is_none_or(|connection| connection.models.is_empty()) {
-                without_models.push(id.clone());
-            }
+            let unlisted = known.is_none_or(|connection| connection.models.is_empty());
+            to_list.push((id.clone(), if unlisted { RETRY_MS } else { LISTED_MS }));
             if known.is_none() {
                 if let Err(e) = store.put_connection(connection(id, &account.label), None) {
                     eprintln!("warning: a ChatGPT connection could not be saved: {e}");
@@ -90,19 +92,44 @@ pub(super) fn sync(app: &Arc<App>) {
             }
         }
     }
-    for id in without_models {
-        let now = openremote_core::now_ms();
-        let asked = lock_recovering(&app.models.plans.0).insert(id.clone(), now);
-        if asked.is_some_and(|at| now - at < RETRY_MS) {
-            lock_recovering(&app.models.plans.0).insert(id, asked.unwrap_or(now));
-            continue;
+    for (id, holds) in to_list {
+        {
+            let mut asked = lock_recovering(&app.models.plans.0);
+            if asked.get(&id).is_some_and(|at| now - at < holds) {
+                continue;
+            }
+            asked.insert(id.clone(), now);
         }
         let app = Arc::clone(app);
         tokio::spawn(async move {
-            if let Ok(models) = list(&app, &id).await {
+            let Ok(mut models) = list(&app, &id).await else {
+                return;
+            };
+            let same = {
+                let store = lock_recovering(&app.store);
+                store.connection(&id).is_ok_and(|connection| {
+                    keep_known(&connection.models, &mut models);
+                    connection.models == models
+                })
+            };
+            // Saying it changed makes every console ask again.
+            if !models.is_empty() && !same {
                 change(&app, &id, |connection| connection.models = models);
             }
         });
+    }
+}
+
+/// What was found out about a model stays when the list is read again.
+fn keep_known(old: &[ConnectionModel], models: &mut [ConnectionModel]) {
+    for model in models {
+        if let Some(old) = old.iter().find(|old| old.id == model.id) {
+            model.model_type = old.model_type;
+            if !model.tested {
+                model.tested = old.tested;
+                model.tools = old.tools;
+            }
+        }
     }
 }
 
@@ -159,6 +186,7 @@ async fn list(app: &App, id: &str) -> Result<Vec<ConnectionModel>, SupervisorErr
         .into_iter()
         .map(|model| ConnectionModel {
             name: model.display_name.unwrap_or_else(|| model.model.clone()),
+            reasoning_efforts: model.reasoning_efforts,
             ..super::listing::unlisted(&model.model)
         })
         .collect())
@@ -234,15 +262,7 @@ pub(super) async fn run(app: Arc<App>, check: Arc<Check>, id: String, picked: Op
     let failure = result.err();
     check.close(failure.as_ref());
     change(&app, &id, |connection| {
-        for model in &mut models {
-            if let Some(old) = connection.models.iter().find(|old| old.id == model.id) {
-                model.model_type = old.model_type;
-                if !model.tested {
-                    model.tested = old.tested;
-                    model.tools = old.tools;
-                }
-            }
-        }
+        keep_known(&connection.models, &mut models);
         if !models.is_empty() {
             connection.models = models;
         }
@@ -286,6 +306,7 @@ async fn examine(
         .into_iter()
         .map(|model| ConnectionModel {
             name: model.display_name,
+            reasoning_efforts: model.reasoning_efforts,
             ..super::listing::unlisted(&model.slug)
         })
         .collect();

@@ -822,6 +822,17 @@ fn a_plan_request_keeps_to_the_preview_limits() {
 }
 
 #[test]
+fn fast_mode_reaches_a_plan_and_no_other_tier_does() {
+    let mut body = codex();
+    body["service_tier"] = json!("priority");
+    let out = plan::prepare(body.clone()).unwrap().body;
+    assert_eq!(out["service_tier"], "priority");
+    body["service_tier"] = json!("flex");
+    let out = plan::prepare(body).unwrap().body;
+    assert!(out.get("service_tier").is_none());
+}
+
+#[test]
 fn a_chosen_tool_is_the_only_one_a_plan_is_offered() {
     let mut body = codex();
     body["tool_choice"] = json!({"type":"function","name":"shell"});

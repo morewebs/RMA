@@ -158,11 +158,16 @@ export function pickedModel(items, id) {
   return { model: row.model ?? row.id, source: row.source ?? APP_SOURCE }
 }
 
+/// A connection's own row for a model, or null where it lists none.
+export function connectedModel(connections, source, model) {
+  return connections?.find((entry) => entry.id === connectionOf(source))
+    ?.models?.find((entry) => entry.id === model) ?? null
+}
+
 /// The name a chat shows for a model that comes from a connection.
 export function connectedModelName(connections, source, model) {
   if (!model) return null
-  const found = connections?.find((entry) => entry.id === connectionOf(source))
-    ?.models?.find((entry) => entry.id === model)
+  const found = connectedModel(connections, source, model)
   return found ? modelName(found) : prettyModelName(model)
 }
 

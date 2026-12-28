@@ -60,6 +60,10 @@ pub struct ConnectionModel {
     pub tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
+    /// The thinking levels it lists, in its own words. Only a ChatGPT plan
+    /// says them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_efforts: Vec<String>,
     /// The model has answered a real request.
     #[serde(default)]
     pub tested: bool,
@@ -331,6 +335,7 @@ mod tests {
                 context: None,
                 tools: None,
                 images: None,
+                reasoning_efforts: Vec::new(),
                 tested: false,
             }],
             apps: BTreeMap::from([("claude".into(), AppUse::default())]),

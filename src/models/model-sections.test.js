@@ -3,7 +3,7 @@ import test from 'node:test'
 import { filterPickerItems, pickerRows, pickerSections } from '../picker-filter.js'
 import { argItems, takeCommands } from '../composer-menus.js'
 import {
-  APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, chatStart, connectedModelName, connectionRowId, defaultConnection,
+  APP_SECTION, APP_SOURCE, CONNECT_ROW, YOUR_SECTION, chatStart, connectedModel, connectedModelName, connectionRowId, defaultConnection,
   loadCollapsed, modelChoices, modelFromWord, modelSections, openingSections, pickedModel, saveCollapsed,
   sourceProblem, startChange, startOffer, startRows, takesConnections, typedModel,
 } from './model-sections.js'
@@ -252,6 +252,13 @@ test('a connected model is named as its server names it', () => {
   assert.equal(connectedModelName([server()], 'c1', 'qwen-coder'), 'qwen-coder')
   assert.equal(connectedModelName([], 'c1', 'gone'), 'gone')
   assert.equal(connectedModelName([server()], 'c1', null), null)
+})
+
+test('a connected model says its thinking levels, and one nobody listed says none', () => {
+  const plan = server({ models: [{ id: 'astra', name: 'Astra', type: 'chat', reasoning_efforts: ['low', 'max'] }] })
+  assert.deepEqual(connectedModel([plan], 'c1', 'astra').reasoning_efforts, ['low', 'max'])
+  assert.equal(connectedModel([plan], 'c1', 'gone'), null)
+  assert.equal(connectedModel(null, 'c1', 'astra'), null)
 })
 
 test('each App says what its new chats run on, and what else they could', () => {

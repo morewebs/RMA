@@ -223,7 +223,7 @@ test('with the panel open, the text beside the workers counts the panel\'s width
 
 test('the @ list in New chat offers bots, and only where one can take the message', () => {
   const chat = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
-  assert.match(chat, /useComposerMenus\(\{[\s\S]{0,400}bots: !paired && !planSelected && !botTarget/)
+  assert.match(chat, /useComposerMenus\(\{[\s\S]{0,400}bots: !paired && !planOnlyTalks && !botTarget/)
 })
 
 test('routines have one list and one editor, in the panel and in Automations', () => {

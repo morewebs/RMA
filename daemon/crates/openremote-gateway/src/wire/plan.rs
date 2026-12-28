@@ -13,7 +13,7 @@ use super::{Reply, SseEvent, ToolNames, Translated, Translator, UpstreamError, W
 const GROUP: &str = "client";
 
 /// Hints and limits the plan refuses. None of them changes what is asked.
-const NOT_ACCEPTED: [&str; 17] = [
+const NOT_ACCEPTED: [&str; 16] = [
     "background",
     "conversation",
     "max_output_tokens",
@@ -25,7 +25,6 @@ const NOT_ACCEPTED: [&str; 17] = [
     "prompt",
     "prompt_cache_retention",
     "safety_identifier",
-    "service_tier",
     "temperature",
     "top_logprobs",
     "top_p",
@@ -43,6 +42,13 @@ pub fn prepare(mut body: Value) -> Result<Translated, WireError> {
     };
     for field in NOT_ACCEPTED {
         fields.remove(field);
+    }
+    // Fast mode. The plan has no other tier to choose.
+    if fields
+        .get("service_tier")
+        .is_some_and(|tier| tier != "priority")
+    {
+        fields.remove("service_tier");
     }
     fields.insert("store".into(), json!(false));
     fields.insert("stream".into(), json!(true));

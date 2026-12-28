@@ -169,6 +169,7 @@ pub fn fixture_binding(harness: &str, wire: WireFormat) -> EndpointBinding {
             context: Some(32_000),
             tools: Some(true),
             images: Some(false),
+            reasoning_efforts: Vec::new(),
             tested: true,
         }),
     }

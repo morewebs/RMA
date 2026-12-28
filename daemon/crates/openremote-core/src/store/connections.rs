@@ -132,6 +132,7 @@ fn unlisted_model(id: &str) -> ConnectionModel {
         context: None,
         tools: None,
         images: None,
+        reasoning_efforts: Vec::new(),
         tested: false,
     }
 }

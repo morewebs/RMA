@@ -6,10 +6,13 @@ In the desktop console, open **Apps Manager → Codex → Sign in → Continue w
 ChatGPT**. This adds a named, local ChatGPT plan account instead of replacing
 the Codex CLI's login. Only granted plan usage enables the account's model
 catalog and inference. The daemon keeps renewable credentials on the machine
-(DPAPI on Windows, private owner-only files on macOS/Linux); Codex gets only
-the current access token in its isolated app-server process. It sends
-inference directly to the public Responses API, not through an RMA router.
-Plan preview chats do not sync and do not have coding tools or plugins.
+(DPAPI on Windows, private owner-only files on macOS/Linux). Codex runs with its
+tools, permissions and Fast mode and sends inference to a gateway in the daemon
+on this machine, which adds the access token and passes the request to the
+public Responses API. Codex and the commands it runs get a key for that one
+chat, never the token. With `chatgpt_sharing` off, a new chat gets the token in
+an isolated app-server process instead, and has no tools. Plan chats do not
+sync.
 
 The local suites cover the loopback and token contract, profile isolation,
 serialized refresh, cancellation, and pinned app-server configuration. For
