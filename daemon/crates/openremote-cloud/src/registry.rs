@@ -182,6 +182,34 @@ impl Registry {
         )
     }
 
+    /// Lets a team read one chat of this device. `id` is the share's own.
+    pub async fn share_chat(
+        &self,
+        credential: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value, RegistryError> {
+        let url = self.url(&format!("/shares/{id}"));
+        check(
+            self.http
+                .json("PUT", &url, Some(credential), Some(body))
+                .await?,
+        )
+    }
+
+    /// Ends a share. One that is gone already has ended.
+    pub async fn stop_sharing(&self, credential: &str, id: &str) -> Result<(), RegistryError> {
+        let url = self.url(&format!("/shares/{id}"));
+        match check(
+            self.http
+                .json("DELETE", &url, Some(credential), None)
+                .await?,
+        ) {
+            Ok(_) | Err(RegistryError::Refused { status: 404, .. }) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// The account's preferences, the privacy mode among them. Any device of
     /// the account may read them.
     pub async fn prefs(&self, bearer: &str) -> Result<Value, RegistryError> {

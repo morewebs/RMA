@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { DotsThree, FolderSimple, GitBranch, PencilSimple, UserCircle } from '@phosphor-icons/react'
+import { DotsThree, FolderSimple, GitBranch, PencilSimple, UserCircle, UsersThree } from '@phosphor-icons/react'
 import { chatMenuItems } from './ChatMenu.jsx'
 import ChatTitle from './ChatTitle.jsx'
 import ContextMenu from './ContextMenu.jsx'
@@ -21,11 +21,12 @@ import { chatTitle } from './shape.js'
 import { useConsole } from './state/console.jsx'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
+import { useChatShare, useShareChat } from './useShareChat.jsx'
 import './chathead.css'
 
 function MetaItem({ item, privacy }) {
   const { kind, label, title, state, device } = item
-  const Icon = kind === 'folder' ? FolderSimple : kind === 'branch' ? GitBranch : kind === 'account' ? UserCircle : null
+  const Icon = kind === 'folder' ? FolderSimple : kind === 'branch' ? GitBranch : kind === 'account' ? UserCircle : kind === 'shared' ? UsersThree : null
   return (
     <span className={`ch-meta-item ch-meta-${kind}${device ? ' has-device' : ''}`} title={privacy ? undefined : title}>
       {Icon && <Icon size={13} aria-hidden="true" />}
@@ -64,12 +65,15 @@ export default function ChatHeader({
   const { archived, setChatArchived } = useConsole()
   const move = useMoveChat()
   const deletion = useDeleteChat()
+  const sharing = useShareChat()
   const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
   const contextFacts = context && readContext(context)
   const rights = chatRights(chat, {
     access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut, ofBot,
   })
+  const canShare = sharing.allowed(chat, rights.share)
+  const shared = useChatShare(chat, canShare)
   const ask = (kind) => {
     onClearError()
     setConfirmation(kind)
@@ -96,6 +100,9 @@ export default function ChatHeader({
     context: contextFacts && { hint: contextFacts.known && contextFacts.limit ? `${contextFacts.pct}% used` : undefined, onSelect: onContext },
     details: { onSelect: onDetails },
     account: rights.account && { label: accountDisconnected ? 'Reconnect App account' : 'Manage App account', onSelect: onAccount },
+    share: canShare && (shared
+      ? { label: 'Stop sharing', onSelect: () => onControl(() => sharing.stop(chat)) }
+      : { onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor }) }),
     sync: rights.sync && { onSelect: () => ask('sync') },
     archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
     delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
@@ -165,6 +172,7 @@ export default function ChatHeader({
     )}
     {move.modal}
     {deletion.modal}
+    {sharing.modal}
   </>
 
   if (noticesOnly) {
@@ -178,12 +186,13 @@ export default function ChatHeader({
   const inPane = paneSlot !== undefined
   // The bar of a pane says the project and the status itself. The App has its
   // mark beside the name, so its word is only needed to say where it runs.
-  const details = metaItems(chat, { app, device, gitPlace, account }).filter(({ kind }) => stacked || kind === 'account'
+  const details = metaItems(chat, { app, device, gitPlace, account, shared: shared?.team_name }).filter(({ kind }) => stacked || kind === 'account' || kind === 'shared'
     || (kind === 'app' ? Boolean(device) : !inPane || kind === 'branch'))
   // A phone's one line has no room for the App's word beside its machine, and
   // the message box shows the App anyway.
   const shown = stacked && phoneHeader
-    ? details.map((item) => (item.kind === 'app' && item.device ? { kind: 'machine', label: item.device, title: item.title } : item))
+    ? details.map((item) => (item.kind === 'app' && item.device ? { kind: 'machine', label: item.device, title: item.title }
+      : item.kind === 'shared' ? { ...item, label: 'Shared' } : item))
     : details
   const meta = (
     <div className="ch-meta">

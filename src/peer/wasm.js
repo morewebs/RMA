@@ -15,17 +15,6 @@ export const ERRORS = {
   5: 'a panic was caught at the boundary',
 }
 
-/** Source of the module's one random byte call: the page's own crypto. */
-function randomFill(ptr, len) {
-  const bytes = new Uint8Array(len)
-  globalThis.crypto.getRandomValues(bytes)
-  // `wasm` is closed over when the module is instantiated; see loadWasm.
-  const heap = new Uint8Array(wasm.exports.memory.buffer, ptr, len)
-  heap.set(bytes)
-}
-
-let wasm = null
-
 /**
  * Loads the module from bytes or a URL. `source` is an ArrayBuffer, a
  * Uint8Array, or a URL string (the page fetches the file).
@@ -37,10 +26,16 @@ export async function loadWasm(source) {
     if (!response.ok) throw new Error(`the web peer module did not load: HTTP ${response.status}`)
     bytes = await response.arrayBuffer()
   }
+  // The module's one random byte call: the page's own crypto, written into the
+  // memory of the instance that asked. A page may load more than one.
+  let loaded = null
+  const randomFill = (ptr, len) => {
+    globalThis.crypto.getRandomValues(new Uint8Array(loaded.exports.memory.buffer, ptr, len))
+  }
   const { instance } = await WebAssembly.instantiate(bytes, {
     env: { wp_random_fill: randomFill },
   })
-  wasm = instance
+  loaded = instance
   return wrap(instance)
 }
 
@@ -104,6 +99,19 @@ function wrap(instance) {
         if (!ptr && api.error() !== 0) throw new Error(api.errorText())
         return api.take(ptr)
       })
+    },
+    /** Seals a question about a chat a teammate shares. The handle is for this
+     *  question alone; `openShare` or `dropShare` lets it go. */
+    askShare(handle, ownerPublic, share, question) {
+      return api.withBufs([ownerPublic, share, question], (ownerPtr, sharePtr, ptrIn) =>
+        checked(api, e.wp_share_ask(handle, ownerPtr, sharePtr, ptrIn, question.length)),
+      )
+    },
+    openShare(handle, sealed) {
+      return api.withBufs([sealed], (ptrIn) => checked(api, e.wp_share_open(handle, ptrIn, sealed.length)))
+    },
+    dropShare(handle) {
+      e.wp_share_open(handle, 0, 0)
     },
     /** Opens one relay payload. Throws rather than answering empty. */
     open(handle, frame) {

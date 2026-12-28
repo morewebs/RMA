@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 pub mod mcp;
 pub mod relay;
+pub mod shares;
 
 pub const CLIENT_ID: &str = "openremote-desktop";
 
@@ -99,6 +100,7 @@ pub struct FakeCloud {
     pub base: String,
     world: Arc<Mutex<World>>,
     pub hub: Arc<relay::Hub>,
+    pub shares: Arc<shares::Shares>,
 }
 
 fn token(prefix: &str) -> String {
@@ -128,6 +130,7 @@ impl FakeCloud {
                 ..World::default()
             })),
             hub: Arc::new(relay::Hub::default()),
+            shares: Arc::default(),
         };
         let app = router(cloud.clone());
         tokio::spawn(async move {
@@ -346,6 +349,16 @@ fn router(cloud: FakeCloud) -> Router {
         .route("/v1/openremote/enrollments/redeem", post(redeem))
         .route("/v1/openremote/prefs", get(get_prefs).put(put_prefs))
         .route("/v1/openremote/relay", get(relay::relay_ws))
+        .route("/v1/openremote/shares/host", get(shares::host))
+        .route(
+            "/v1/openremote/shares/{id}",
+            axum::routing::put(shares::put).delete(shares::end),
+        )
+        .route("/v1/openremote/teams/{team}/shares", get(shares::list))
+        .route(
+            "/v1/openremote/teams/{team}/shares/{id}/read",
+            post(shares::read),
+        )
         .merge(mcp::router())
         .layer(axum::middleware::from_fn(cors))
         .with_state(cloud)

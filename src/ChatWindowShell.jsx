@@ -29,6 +29,8 @@ import { PhoneLayoutContext } from './phone-layout.js'
 import { hasTauri, isMobile } from './platform.js'
 import { onPopup } from './popups.js'
 import { usePrivacyMode } from './privacy.js'
+import { signedIn } from './cloud.js'
+import { TeamsContext } from './use-team.js'
 import { overlayStale, shownTitle } from './rename-chat.js'
 import { chatTitle } from './shape.js'
 import { useConsole } from './state/console.jsx'
@@ -72,6 +74,8 @@ export default function ChatWindowShell({ initialChatId }) {
     retryDaemon,
     reconnecting,
     refreshChat,
+    api,
+    cloud,
   } = useConsole()
   const privacy = usePrivacyMode()
   const [activeChatId, setActiveChatId] = useState(initialChatId)
@@ -85,6 +89,12 @@ export default function ChatWindowShell({ initialChatId }) {
   const [renamed, setRenamed] = useState({})
   const [everConnected, setEverConnected] = useState(false)
   const popoutActionsRef = useRef(null)
+  // Sharing asks for the teams when it is used: this window keeps no list.
+  const account = signedIn(cloud) ? cloud.account?.id : null
+  const teamsForChats = useMemo(() => (account ? {
+    accountId: account, teams: null, openTeams: null,
+    request: (method, path, body, signal) => api.call(method, '/cloud/teams' + path, body, { signal }),
+  } : null), [account, api])
   const [toolsSlot, setToolsSlot] = useState(null)
   const [accountName, setAccountName] = useState(null)
 
@@ -302,7 +312,7 @@ export default function ChatWindowShell({ initialChatId }) {
   const metaHint = [folderHint, branchHint, accountName].filter(Boolean).join(' · ')
 
   return (
-    <PhoneLayoutContext.Provider value={false}>
+    <TeamsContext.Provider value={teamsForChats}><PhoneLayoutContext.Provider value={false}>
       <div
         className={`cw-frame${maximized ? ' is-maximized' : ''}${MAC ? ' is-mac' : ''}`}
         onContextMenu={onContextMenu}
@@ -456,6 +466,6 @@ export default function ChatWindowShell({ initialChatId }) {
           />
         )}
       </div>
-    </PhoneLayoutContext.Provider>
+    </PhoneLayoutContext.Provider></TeamsContext.Provider>
   )
 }

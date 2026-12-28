@@ -3,29 +3,31 @@ import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { featureViews } from '../vite.features.js'
 
 const directory = {
   state: null, teams: [], invites: [], joinable: [], request: async () => ({}),
-  reload() {}, selected: null, selectTeam() {},
+  reload() {}, selected: null, selectTeam() {}, news: [], sawShared() {},
 }
 const invites = ['Design', 'Platform'].map((name, i) => ({ id: 'i' + i, team_id: 't' + i, team_name: name, role: 'member', member_count: 3 }))
 
-let vite, TeamsView, Offers, ConsoleContext
+let vite, TeamsView, Offers, ConsoleContext, TeamsContext
 before(async () => {
-  vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  vite = await createServer({ configFile: false, plugins: [featureViews()], server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true }, oxc: { jsx: { runtime: 'automatic' } } })
   ;({ default: TeamsView, Offers } = await vite.ssrLoadModule('/src/TeamsView.jsx'))
   ;({ ConsoleContext } = await vite.ssrLoadModule('/src/state/console.jsx'))
+  ;({ TeamsContext } = await vite.ssrLoadModule('/src/use-team.js'))
 })
 after(() => vite?.close())
 
-function signedOut(cloud, props = { signedIn: false }) {
+function signedOut(cloud, props = { signedIn: false }, sessions = []) {
   const value = {
-    cloud, connection: { state: 'connected' },
+    cloud, connection: { state: 'connected' }, sessions, devices: [],
     signInCloud: async () => ({ opened: true }), cancelCloudSignIn: async () => {},
   }
   return renderToStaticMarkup(createElement(ConsoleContext.Provider, { value },
-    createElement(TeamsView, { directory, ...props })))
+    createElement(TeamsContext.Provider, { value: { teams: directory.teams } }, createElement(TeamsView, { directory, ...props }))))
 }
 
 test('signed out, Teams starts the Cloud sign-in itself instead of sending the person to Account', () => {
@@ -53,7 +55,7 @@ test('a connected computer whose account sign-in ended gets a sign-in button, no
   assert.match(waiting, />Cancel</)
 })
 
-const signedIn = (extra) => signedOut({ state: 'online' }, { directory: { ...directory, state: {}, ...extra }, signedIn: true })
+const signedIn = (extra, sessions) => signedOut({ state: 'online' }, { directory: { ...directory, state: {}, ...extra }, signedIn: true }, sessions)
 
 test('someone on no team names one straight away, or joins with a code', () => {
   const html = signedIn()
@@ -68,6 +70,18 @@ test('the team is the page: its name is the heading and opens the other teams', 
   assert.match(html, /<h1[^>]*><button[^>]*aria-haspopup="listbox"[^>]*><span class="pv">Atlas<\/span>/)
   assert.doesNotMatch(html, /<h1[^>]*>Teams</)
   assert.match(html, /People<span class="teams-count">3<\/span>/)
+})
+
+test('what the team shares comes first, and only a team of one opens on its people', () => {
+  const chat = { id: 'c', harness: 'claude', title: 'Mine', updated_at: 1 }
+  const tabs = (team, sessions = [chat]) => signedIn({ teams: [team], selected: team }, sessions)
+  const team = { id: 'a', name: 'Atlas', role: 'owner', member_count: 3 }
+  assert.match(tabs(team), /aria-selected="true"[^>]*>Chats/)
+  assert.match(tabs({ ...team, member_count: 1 }), /aria-selected="true"[^>]*>People/)
+  assert.match(tabs(team), />Share a chat</)
+  // With no chat of your own there is nothing to share yet.
+  assert.doesNotMatch(tabs(team, []), />Share a chat</)
+  assert.doesNotMatch(tabs({ ...team, role: 'viewer' }), />Share a chat</)
 })
 
 test('only an account whose email is unproven is asked to verify it', () => {

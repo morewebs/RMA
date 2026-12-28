@@ -16,7 +16,7 @@ import './devices.css'
 const urls = new Map()
 
 function objectUrl(api, image, session) {
-  const key = pictureKey(api.prefix, session, image.blob)
+  const key = pictureKey(api.pictures ?? api.prefix, session, image.blob)
   let url = urls.get(key)
   if (!url) {
     url = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => URL.createObjectURL(bytes))

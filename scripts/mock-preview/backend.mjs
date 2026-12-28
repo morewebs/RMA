@@ -7,6 +7,7 @@ import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createConnectedAppsMock } from './connected-apps.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
+import { createSharedChats } from './shared-chats.mjs'
 import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
 import { createMockTasks } from './tasks.mjs'
@@ -188,6 +189,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     sessions.forEach((chat, i) => { chat.machine = cloud.machines[i % cloud.machines.length] })
   }
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
+  const sharedChats = createSharedChats({ self: previewSelf })
   // OPENREMOTE_MOCK_UNVERIFIED=1 shows an account that never proved its email.
   const proof = { asked: process.env.OPENREMOTE_MOCK_UNVERIFIED === '1' }
   const streams = new Map()
@@ -229,6 +231,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       decisions: [{ app: 'codex', date: at(0, 11), decision: 'allow' }],
       prefs: { enabled: true, hide_projects: false, last_shown_week: '' },
     }
+    sharedChats.reset()
     teams = next === 'cloud' ? [
       { id: 'product', name: 'Product Team', domain: 'example.test', link: { url: 'https://rma.sh/join#orl_preview', role: 'member' }, join_role: 'member', ...previewCrowd(previewSelf, 299, 40), apps: [
         { app: 'claude', method: 'company_plan', note: 'Sign in with your work Google account. The company plan covers everyone on the team.', url: 'https://claude.ai/login', recommended: true, updated_at: stamp - 3 * DAY },
@@ -964,6 +967,20 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         cloudSigningIn = false
         return reply(res, { ok: true })
       }
+      if (path === '/cloud/shared-chats/ask' && method === 'POST') {
+        const answer = await sharedChats.ask(body)
+        return reply(res, answer.body, answer.status)
+      }
+      if (path === '/sessions/from-shared' && method === 'POST') {
+        const chat = session(randomUUID(), body.title, body.harness, null)
+        chat.machine = device
+        Object.assign(chat, { status: 'stopped', carry_transcript: body.messages.length + 1, model: body.model, effort: body.effort, permission_mode: body.permission_mode ?? 'default',
+          events: body.messages.map(({ role, text }, at) => ({ type: 'message.added', seq: at + 1, at: Date.now(), message: { id: `shared-${at}`, role, turn: at, text } })) })
+        addEvent(chat, { type: 'note.added', text: body.from ? `Continued from a chat ${body.from} shared with your team.` : 'Continued from a chat shared with your team.' })
+        sessions.unshift(chat)
+        const { events: _history, ...made } = chat
+        return reply(res, made, 201)
+      }
       if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
         const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)
         const now = Date.now() / 1000
@@ -971,7 +988,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const roleIn = (team) => team.members.find(({ account_id }) => account_id === previewSelf.account_id)?.role ?? null
         const owners = (team) => team.members.filter(({ role }) => role === 'owner').length
         const manages = (actor, target) => actor === 'owner' || (actor === 'admin' && ['member', 'viewer'].includes(target))
-        const summary = (team) => ({ id: team.id, name: team.name, role: roleIn(team), member_count: team.members.length })
+        const summary = (team) => ({ id: team.id, name: team.name, role: roleIn(team), member_count: team.members.length, shared_at: sharedChats.sharedAt(team.id) })
         const joined = () => teams.filter(roleIn)
         const offerFor = (team) => team.invites.find(({ email }) => email === previewSelf.email)
         const join = (team, role) => {
@@ -1024,6 +1041,17 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (!own) return refuse(404, 'team_not_found', 'This team is not available to you.')
         const editor = own === 'owner' || own === 'admin'
         const forbidden = () => refuse(403, 'forbidden', 'Your role cannot make this change.')
+        if (second === 'shares') {
+          const rows = sharedChats.listed(team.id, own)
+          if (!third && method === 'GET') return reply(res, { shares: rows })
+          const row = rows.find(({ id }) => id === third)
+          if (!row) return refuse(404, 'share_not_found', 'This chat is not shared any more.')
+          // The web page seals its questions, and nothing here can open them.
+          if (method === 'POST') return refuse(503, 'share_offline', 'The computer that runs this chat is offline.')
+          if (!row.can_stop) return forbidden()
+          sharedChats.stop(third)
+          return reply(res, null, 204)
+        }
         const removeMember = (id) => {
           const row = team.members.find(({ account_id }) => account_id === id)
           if (!row) return 'not_found'
@@ -1256,6 +1284,17 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (named && !body.app_account_id) return reply(res, { error: 'choose an App account' }, 400)
         const chat = sessions.find(s => s.id === id)
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        if (action === 'share') {
+          if (method === 'GET') return reply(res, { share: sharedChats.view(sharedChats.of(id)) })
+          if (method === 'DELETE') {
+            const row = sharedChats.of(id)
+            if (row) sharedChats.stop(row.id)
+            return reply(res, null, 204)
+          }
+          const team = teams.find((entry) => entry.id === body.team_id)
+          if (!team) return reply(res, { error: 'This team is not available to you.', code: 'team_not_found' }, 404)
+          return reply(res, { share: sharedChats.view(sharedChats.share(chat, team)) }, 201)
+        }
         if (action === 'context') {
           if (chat.harness !== 'claude' || chat.status === 'stopped') return reply(res, null)
           if (method === 'POST') autoCompact = body.auto_compact ?? null

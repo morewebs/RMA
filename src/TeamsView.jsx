@@ -1,6 +1,8 @@
 import LoadingIndicator from './LoadingIndicator.jsx'
 import MotionFold from './MotionFold.jsx'
 import PickerMenu from './PickerMenu.jsx'
+import SharedChat from './SharedChat.jsx'
+import TeamChats from './TeamChats.jsx'
 import TeamPeople from './TeamPeople.jsx'
 import TeamApps from './TeamApps.jsx'
 import TeamSettings from './TeamSettings.jsx'
@@ -8,7 +10,9 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretDown, Plus, Ticket } from '@phosphor-icons/react'
 import { changeProblem, joinCode, teamsProblem } from './cloud-teams.js'
-import { useTeamDetail } from './use-team.js'
+import { useTeamDetail, useTeamShares } from './use-team.js'
+import { seg } from './shape.js'
+import { sharedChatsChanged } from './share-chat.js'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { isMobile } from './platform.js'
@@ -227,7 +231,7 @@ function RosterSkeleton() {
 // On a phone it stands in the one header.
 const SEARCH_TEAMS = 8
 
-function TeamSwitcher({ team, name, teams, onSelect, onStart, headingId }) {
+function TeamSwitcher({ team, name, teams, news, onSelect, onStart, headingId }) {
   const phone = usePhoneHeader()
   const [open, setOpen] = useState(false)
   const opener = useRef(null)
@@ -247,7 +251,7 @@ function TeamSwitcher({ team, name, teams, onSelect, onStart, headingId }) {
         : <h1 id={headingId} className="teams-title">{button}</h1>}
       {open && (
         <PickerMenu label="Teams" searchPlaceholder={`Search ${teams.length} teams`} portal selectedId={team.id} opener={opener.current}
-          items={teams.map((row) => ({ ...row, veiled: true }))} hideSearch={teams.length <= SEARCH_TEAMS}
+          items={teams.map((row) => ({ ...row, veiled: true, detail: news.includes(row.id) ? 'New chat' : undefined }))} hideSearch={teams.length <= SEARCH_TEAMS}
           footer={<>
             <button type="button" onClick={() => start('create')}><Plus size={14} aria-hidden="true" />New team</button>
             <button type="button" onClick={() => start('join')}><Ticket size={14} aria-hidden="true" />Join with a code</button>
@@ -261,12 +265,14 @@ function TeamSwitcher({ team, name, teams, onSelect, onStart, headingId }) {
   )
 }
 
-const TABS = [['people', 'People'], ['apps', 'Apps'], ['settings', 'Settings']]
+const TABS = [['chats', 'Chats'], ['people', 'People'], ['apps', 'Apps'], ['settings', 'Settings']]
 
-function Team({ team, fresh, request, self, reload, harnesses, renderApps }) {
+// A team opens on its chats. One with nobody else on it yet opens on inviting.
+const firstTab = (team, fresh) => fresh || (team.member_count === 1 && !team.shared_at) ? 'people' : 'chats'
+
+function Team({ team, fresh, request, self, reload, harnesses, renderApps, tab, setTab, shares, news, onOpen, onStop }) {
   const id = useId()
   const { path, detail, problem, refresh, retry } = useTeamDetail(request, team.id, `${team.role}:${team.member_count ?? ''}`)
-  const [tab, setTab] = useState('people')
   const tabRefs = useRef({})
   const body = useRef(null)
   const held = useRef(0)
@@ -276,7 +282,6 @@ function Team({ team, fresh, request, self, reload, harnesses, renderApps }) {
   if (shown !== path) {
     held.current = body.current?.offsetHeight ?? 0
     setShown(path)
-    if (fresh) setTab('people')
   }
   if (detail) held.current = 0
   const name = detail?.name ?? team.name
@@ -297,13 +302,16 @@ function Team({ team, fresh, request, self, reload, harnesses, renderApps }) {
             aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} ref={(node) => { tabRefs.current[key] = node }}
             onClick={() => setTab(key)} onKeyDown={(event) => move(event, index)}>
             {label}
+            {key === 'chats' && news && tab !== 'chats' && <span className="teams-new" role="img" aria-label="New" />}
             {key === 'people' && count > 1 && <span className="teams-count">{count}</span>}
           </button>
         ))}
       </div>
       <div ref={body} className="teams-tabpanel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`}
-        aria-busy={!detail && !problem} style={!detail && held.current ? { minHeight: held.current } : undefined}>
-        {problem ? (
+        aria-busy={tab !== 'chats' && !detail && !problem} style={!detail && held.current ? { minHeight: held.current } : undefined}>
+        {tab === 'chats' ? (
+          <TeamChats key={path} team={team} shares={shares} onOpen={onOpen} onStop={onStop} />
+        ) : problem ? (
           <div className="teams-problem" role="alert">
             <p>{problem}</p>
             <button type="button" className="teams-btn" onClick={retry}>Retry</button>
@@ -365,12 +373,29 @@ function TeamsSignIn({ headingId, ended = false }) {
  * waiting for you come first. `renderApps` draws this machine's App manager
  * where the host has one; the web door has none.
  */
-export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null }) {
+export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null, askShared = null, onOpenChat = null, synced = false, computer = null }) {
   const id = useId()
   const [form, setForm] = useState(null)
   // The team just made here opens on inviting.
   const [made, setMade] = useState(null)
-  const { state, teams, invites, joinable, unverified, request, reload, selected, selectTeam } = directory
+  const { state, teams, invites, joinable, unverified, request, reload, selected, selectTeam, news, sawShared } = directory
+  const [tabs, setTabs] = useState({})
+  const tab = selected ? tabs[selected.id] ?? firstTab(selected, made === selected.id) : null
+  // Opening on inviting is a start, not a rule: it stays where it was when the first person joins.
+  useEffect(() => {
+    if (tab && !tabs[selected.id]) setTabs((old) => ({ ...old, [selected.id]: tab }))
+  }, [tab, tabs, selected?.id])
+  const shares = useTeamShares(request, inCloud && !signInEnded ? selected?.id : null, selected?.shared_at)
+  // The list on screen is a list seen, whatever is new in it.
+  useEffect(() => { if (tab === 'chats' && shares.rows) sawShared(selected) }, [tab, shares.rows, selected, sawShared])
+  // The chat being read, as the list last had it: one that is not shared any more is still the one on screen.
+  const [reading, setReading] = useState(null)
+  const read = reading && reading.team === selected?.id ? shares.rows?.find((row) => row.id === reading.row.id) ?? reading.row : null
+  const stopShare = async (row) => {
+    await request('DELETE', `/${seg(selected.id)}/shares/${seg(row.id)}`)
+    shares.refresh()
+    sharedChatsChanged()
+  }
   const joined = (teamId, kind) => {
     if (kind === 'create') setMade(teamId)
     if (teamId) selectTeam(teamId)
@@ -390,11 +415,17 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
       </div></div>
     )
   }
+  if (read && askShared) {
+    return (
+      <SharedChat key={read.id} team={selected} row={read} ask={askShared} computer={computer} synced={synced}
+        onBack={() => setReading(null)} onStop={stopShare} onOpenChat={onOpenChat} />
+    )
+  }
   return (
     <div className="panel teams-panel">
       <div className="teams-content">
         {ready && selected
-          ? <TeamSwitcher team={selected} name={selected.name} teams={teams} onSelect={selectTeam} onStart={setForm} headingId={heading} />
+          ? <TeamSwitcher team={selected} name={selected.name} teams={teams} news={news} onSelect={selectTeam} onStart={setForm} headingId={heading} />
           : <h1 id={heading} className="teams-title" data-page-head="">Teams</h1>}
 
         {ready && selected && (
@@ -425,7 +456,8 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
           </div>
         ) : (
           <Team team={selected} fresh={made === selected.id} request={request} self={email} reload={reload}
-            harnesses={harnesses} renderApps={renderApps} />
+            harnesses={harnesses} renderApps={renderApps} tab={tab} setTab={(next) => setTabs((old) => ({ ...old, [selected.id]: next }))}
+            shares={shares} news={news.includes(selected.id)} onStop={stopShare} onOpen={(row) => setReading({ team: selected.id, row })} />
         )}
       </div>
     </div>

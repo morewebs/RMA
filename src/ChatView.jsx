@@ -2150,7 +2150,7 @@ export default function ChatView({
         }
         // The words, then the pictures sent with them, plus the way to edit them.
         const rewindCheck = !paired ? canRewindMessage(chat, item, { thisDevice, allowRemote: reachable }) : null
-        const userActions = !paired && item.id ? (
+        const userActions = !paired && !chat.shared && item.id ? (
           <div className="cv-user-actions">
             <button
               type="button"

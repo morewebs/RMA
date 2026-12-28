@@ -313,7 +313,8 @@ fn registry_error(e: RegistryError) -> Response {
 
 /// The closed set of Teams routes the signed-in account's bearer may reach:
 /// the directory, proof of the account's email, and one team's settings,
-/// people, invites, join link, and App guidance.
+/// people, invites, join link, App guidance and shared chats. What is said in
+/// a shared chat is read through `/cloud/shared-chats/ask`.
 fn team_route_allowed(method: &Method, path: &str) -> bool {
     let parts: Vec<_> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
     let id = |value: &str| uuid::Uuid::parse_str(value).is_ok() && value.len() == 36;
@@ -332,10 +333,25 @@ fn team_route_allowed(method: &Method, path: &str) -> bool {
         (&Method::POST, [team, "invites", target, "resend"]) => id(team) && id(target),
         (&Method::PUT | &Method::DELETE, [team, "link"]) => id(team),
         (&Method::PATCH, [team, "members"]) => id(team),
-        (&Method::DELETE, [team, "invites" | "members", target]) => id(team) && id(target),
+        (&Method::GET, [team, "shares"]) => id(team),
+        (&Method::DELETE, [team, "invites" | "members" | "shares", target]) => {
+            id(team) && id(target)
+        }
         (&Method::PATCH, [team, "members", target]) => id(team) && id(target),
         (&Method::PUT | &Method::DELETE, [team, "apps", slug]) => id(team) && app(slug),
         _ => false,
+    }
+}
+
+/// Why there is no account to use Teams with.
+pub(crate) fn teams_sign_in(err: CloudError) -> Response {
+    match err {
+        CloudError::SignedOut | CloudError::OAuth(OAuthError::Refused(_)) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Sign in to RMA Cloud to use Teams.", "code": "signed_out"})),
+        )
+            .into_response(),
+        err => cloud_error(err),
     }
 }
 
@@ -373,14 +389,7 @@ pub async fn teams(
     };
     let token = match app.cloud.account_token().await {
         Ok(token) => token,
-        Err(CloudError::SignedOut | CloudError::OAuth(OAuthError::Refused(_))) => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "Sign in to RMA Cloud to use Teams.", "code": "signed_out"})),
-            )
-                .into_response();
-        }
-        Err(err) => return cloud_error(err),
+        Err(err) => return teams_sign_in(err),
     };
     match app
         .cloud
@@ -972,6 +981,8 @@ mod tests {
             (Method::DELETE, format!("{team}/link")),
             (Method::DELETE, format!("{team}/members/{person}")),
             (Method::PATCH, format!("{team}/members/{person}")),
+            (Method::GET, format!("{team}/shares")),
+            (Method::DELETE, format!("{team}/shares/{person}")),
             (Method::PUT, format!("{team}/apps/claude")),
             (Method::DELETE, format!("{team}/apps/my-plugin_2")),
         ];
@@ -989,6 +1000,8 @@ mod tests {
             (Method::POST, format!("{team}/members/{person}")),
             (Method::DELETE, format!("{team}/members")),
             (Method::GET, format!("{team}/activity")),
+            (Method::POST, format!("{team}/shares/{person}/read")),
+            (Method::PUT, format!("{team}/shares/{person}")),
             (Method::GET, "/email".into()),
             (Method::POST, "/email/other".into()),
             (Method::GET, format!("{team}/link")),

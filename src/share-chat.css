@@ -1,0 +1,8 @@
+/* The question before a chat is shared: a team, and what its people see. */
+.sh-words { margin: 10px 0 16px; color: var(--text-2); font: 13px/1.55 var(--font-sans); }
+.sh-words p { margin: 0 0 10px; }
+.sh-words strong { color: var(--text-1); font-weight: 500; }
+.sh-words .sh-mind { margin-bottom: 0; color: var(--text-1); }
+.sh-team { display: flex; align-items: center; gap: 12px; }
+.sh-team .pn-btn { display: inline-flex; min-width: 0; align-items: center; gap: 8px; }
+.sh-team .pn-btn > .pv { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

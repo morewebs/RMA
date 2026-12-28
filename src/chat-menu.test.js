@@ -12,6 +12,7 @@ test('the list keeps its order and drops what a place cannot do, without empty s
   assert.deepEqual(ids({ delete: run, archive: run, copy: run, rename: run, popout: run }),
     ['popout', 'rename', '|', 'copy', '|', 'archive', 'delete'])
   assert.deepEqual(ids({ rename: null, move: false, details: run }), ['details'])
+  assert.deepEqual(ids({ archive: run, share: run, copy: run }), ['copy', '|', 'share', 'archive'])
   assert.deepEqual(ids({}), [])
 })
 
