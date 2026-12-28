@@ -1,6 +1,6 @@
 // The browser's keys in the shortcut catalog: a Browser group, its own
 // scope (a key moves only between actions of one scope), every default one
-// the shell hands over from a page (TAKEN in src-tauri/src/browser/win.rs),
+// the shell hands over from a page (TAKEN in src-tauri/src/browser/mod.rs),
 // and listed only where there is a browser.
 
 import assert from 'node:assert/strict'
@@ -21,6 +21,7 @@ import {
   shownActions,
   staleOverrides,
 } from './shortcuts.js'
+import { leavesPage } from './browser-chrome.js'
 import { SETTINGS_ENTRIES, searchSettings } from './settings-search.js'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -88,9 +89,9 @@ test('the Mac gets Chrome\'s Mac keys where Cmd+Tab or Option+arrows would clash
 })
 
 test('every default browser key is one the shell takes from a page (TAKEN)', () => {
-  const win = read('../src-tauri/src/browser/win.rs')
-  const block = /const TAKEN: &\[&str\] = &\[([\s\S]*?)\];/.exec(win)
-  assert.ok(block, 'win.rs declares TAKEN')
+  const shell = read('../src-tauri/src/browser/mod.rs')
+  const block = /const TAKEN: &\[&str\] = &\[([\s\S]*?)\];/.exec(shell)
+  assert.ok(block, 'mod.rs declares TAKEN')
   const taken = new Set([...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]))
   for (const a of BROWSER_ACTIONS) {
     assert.ok(taken.has(a.keys), `${a.id} (${a.keys}) is in TAKEN`)
@@ -102,6 +103,15 @@ test('every default browser key is one the shell takes from a page (TAKEN)', () 
   for (const [, chord] of appKeys.matchAll(/'([^']+)':/g)) {
     assert.equal(actionForCombo(browserBindings({}), chord), null, `${chord} is not a browser default`)
   }
+})
+
+test('a key pressed in a page moves the keyboard only when it opens or switches something', () => {
+  for (const id of ['browser-find', 'browser-address', 'browser-new-tab', 'browser-next-tab', null]) {
+    assert.equal(leavesPage(id), true, `${id}`)
+  }
+  for (const id of ['browser-back', 'browser-reload', 'browser-zoom-in']) assert.equal(leavesPage(id), false, id)
+  const known = new Set(BROWSER_ACTIONS.map((a) => a.id))
+  assert.equal([...known].filter((id) => !leavesPage(id)).length, 8, 'every name in the list is a real action')
 })
 
 test('Settings finds the browser keys by name', () => {

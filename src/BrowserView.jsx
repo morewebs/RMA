@@ -46,7 +46,7 @@ import { browserSetting, setSitePermission, useBrowserPrefs } from './browser-pr
 import { closeOthers, closeTab, closeToRight, cycle, canUse, extrasMissing, matchesText, isDormant, newTab, openBelongs, rememberClosed, stripPlan, takeClosed, tabTitle } from './browser-tabs.js'
 import { adopt, answerPrompt, browserCall, call, closePage, recordTab, recording, stopRecording, subscribeRecording, dropPromptsFor, focusTab, onFullscreen, startSession, clearHistory, getState, onKey, patchTab, recordVisit, registerReopen, removeBookmark, saveBookmark, setState, subscribe, updateBookmark } from './browser-store.js'
 import { FLOATING, covered } from './browser-occlusion.js'
-import { DEVICES, browserHasFocus, fitDevice, fileName, nextZoom, permissionName, permissionRows, recordingClock, zoomLabel } from './browser-chrome.js'
+import { DEVICES, browserHasFocus, fitDevice, fileName, leavesPage, nextZoom, permissionName, permissionRows, recordingClock, zoomLabel } from './browser-chrome.js'
 import { canRecord } from './browser-record.js'
 import { AgentBadge, AgentBar, PermissionBar } from './BrowserInfobar.jsx'
 import { consoleError, errorCopy } from './error-copy.js'
@@ -1122,12 +1122,26 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
   }
   const runKeyRef = useRef(runKey)
   runKeyRef.current = runKey
+  // Where the engine leaves the keyboard with the page, the console takes it
+  // first, so what the key opens can be typed in. The browser holds the focus
+  // until something in it does.
+  const takeKeyboard = (chord) => {
+    const action = actionForCombo(bound.current, chord)
+    if (!can('asks_for_focus') || !leavesPage(action) || (!action && !APP_KEYS[chord])) return
+    rootRef.current?.focus({ preventScroll: true })
+    import('@tauri-apps/api/webview')
+      .then(({ getCurrentWebview }) => getCurrentWebview().setFocus())
+      .catch(() => {})
+  }
+  const takeKeyboardRef = useRef(takeKeyboard)
+  takeKeyboardRef.current = takeKeyboard
   const anchorFor = (name) => {
     const el = document.querySelector(`[data-bw-anchor="${name}"]`)
     return el ? anchorOf(el) : { x: 0, y: 0 }
   }
   useEffect(() => {
     const fromPage = (chord) => {
+      takeKeyboardRef.current(chord)
       if (replayAppKey(chord)) return
       runKeyRef.current(chord)
     }

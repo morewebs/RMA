@@ -1120,6 +1120,9 @@ pub struct Features {
     pub cdp: bool,
     /// Device view, which drives the page's emulation over the bridge.
     pub viewport: bool,
+    /// The console asks for the keyboard after a key that a page handed over.
+    /// Elsewhere the engine moves it when a field of the console is focused.
+    pub asks_for_focus: bool,
     pub clear_site: bool,
     pub print: bool,
     pub devtools: bool,
@@ -1133,6 +1136,7 @@ pub fn browser_features() -> Features {
         capture: true,
         cdp: true,
         viewport: true,
+        asks_for_focus: false,
         clear_site: true,
         print: true,
         devtools: cfg!(debug_assertions),
@@ -1143,6 +1147,7 @@ pub fn browser_features() -> Features {
         capture: cfg!(target_os = "linux"),
         cdp: false,
         viewport: false,
+        asks_for_focus: cfg!(target_os = "linux"),
         clear_site: false,
         // Printing is not a Windows-only feature: wry implements it as the
         // system's own dialog on WebKitGTK and WKWebView too, and this crate
