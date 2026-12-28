@@ -1,30 +1,30 @@
 {
-  "version": "0.6.28-nightly.202612282050",
+  "version": "0.6.29-nightly.202612282112",
   "notes": "",
-  "pub_date": "2026-12-28T21:09:29.412Z",
+  "pub_date": "2026-12-28T21:35:06.721Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHZ2a3pxdFJ1eCtHN1IzUTY2cU9kMVR6d0kweHBoZXNxUml1KzhublorQTdPMUZRVzk4MEp1RnU3eERWMEtRTHJZc09KS0Yvb0pwUkJKTTUzUUs3bGdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkxNzk2CWZpbGU6Uk1BIE5pZ2h0bHlfMC42LjI4LW5pZ2h0bHkuMjAyNjEyMjgyMDUwX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMjgtbmlnaHRseS4yMDI2MTIyODIwNTAKeHNkdG9FdlBubUt6dVpBak1SbjlCUXcycDBVVlRpNjB3MytOQkdGaFkrNUJSVGkzd21odFZtMUxySnkyeThvSXlzUnBNN1JjaEJEUEw1ekIrM3BNQ3c9PQo=",
-      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282050/OpenRemote-Nightly-Setup-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNGpYbVF6UHpSN2Y3QVRFdHgyOFkxekd0aU01RmpIOGdhclJ2QklVUjV2Z1I0eHl3dCtDek5RR1BPbHJHc24zbkFuYzVVanQrKy91VFRiZTNTT3FhSndRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkyODgxCWZpbGU6Uk1BIE5pZ2h0bHlfMC42LjI5LW5pZ2h0bHkuMjAyNjEyMjgyMTEyX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMjktbmlnaHRseS4yMDI2MTIyODIxMTIKZE54eS84ZW83TC83NmNZdk12RzlqNS9ST0UzMXJhc3BTSC9jcXFxUkFvR2VzV1V1V2VKUHplMnlsV09GdVloNXUxQjc2ajVnOVNBRTJ2OVo1c09oQ3c9PQo=",
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282112/OpenRemote-Nightly-Setup-x64.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNGdyc2p1Ly9GeVJjenJ3NGZwTHBveEhQR2lzaFVkSlh0bXNEc3JEQjgxZGhRVDdEQnBlRkVBZ0dJdUhKSzR5UVQ2VnpBeDA0QU5teWV6eGRVZ0pnUVFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkxNjI3CWZpbGU6Uk1BIE5pZ2h0bHlfMC42LjI4LW5pZ2h0bHkuMjAyNjEyMjgyMDUwX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC42LjI4LW5pZ2h0bHkuMjAyNjEyMjgyMDUwCk56TXl2Nk5FZVQvb29kbUsrc2I3UzFTQXFDZUs4d1pkd0ZkNHV5dzRrNHoyamJUdUI4TVRwd2QwVmd5TTNpanRoeTNVNGJrYmFtZUZjM3NGV3BwM0JBPT0K",
-      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282050/OpenRemote-Nightly-x86_64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHRwOXIvS0Y2SkFYS1JxRWZaclZWT2FXUDRQZ0QxNzFuS0luaENWS1lsSytDZkJjYVVuMVNsWHEyV2tTMWJNUzQ2OFhHSWVRSHpOMTc1MTNMaktMcEFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkyODk1CWZpbGU6Uk1BIE5pZ2h0bHlfMC42LjI5LW5pZ2h0bHkuMjAyNjEyMjgyMTEyX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC42LjI5LW5pZ2h0bHkuMjAyNjEyMjgyMTEyCi9FT3lUbnJvV3F5Z1hHNW1DSmFkb2VkK25lWEhZVEdSTFd2UVB5bzdNbml6UkNLUWRudEpuN2Fub0NWaWNmYWlqVm5XT1JRemk3S3diVkFuQ0tORUFnPT0K",
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282112/OpenRemote-Nightly-x86_64.AppImage"
     }
   },
-  "page": "https://github.com/morewebs/RMA/releases/tag/nightly-202612282050",
+  "page": "https://github.com/morewebs/RMA/releases/tag/nightly-202612282112",
   "delta": {
     "installer": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNGtmM2VHdWxLVVdEUkVHV3pnMWliUzRrTjRjODZkdVRZSGMxaSt1cnk1dVVJNGtnTkJnOW5nQkRYTEcycHJZdGFMOU4rZ1YvUXlPQ1VWamxaVmJWUEFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkxOTc2CWZpbGU6aW5zdGFsbGVyLmV4ZQl2ZXJzaW9uOjAuNi4yOC1uaWdodGx5LjIwMjYxMjI4MjA1MApWaDhERzI3V1pxTEVFdXZ3UnZTWUNWUnppUUtrK3hjamVMT0toMnc5bERrS2hGQXQrMTNWa3BaZ3FPZ2FEOHFRNU90ODN5NEpxRFoxOU0yV21qSWxDUT09Cg=="
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHV3Z1I0YWVrLzN4STRDeGUwMXN3N0xVZGYzZFhxcExBSU9MYWNVNUtlb3VSRTl1U2JuSHRhQXRtUFM0eng3LzRxOUJoWkRMZ2VjRnE4T3NNNVhMdUF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkzMDM1CWZpbGU6aW5zdGFsbGVyLmV4ZQl2ZXJzaW9uOjAuNi4yOS1uaWdodGx5LjIwMjYxMjI4MjExMgp0UWdwOHFieUk1SGJaSzJmaXpOYzdPRFp1bHFGSEJVTGRtNHhPTU1zcDVMLzliVjRNNTRwQ3Y0dWtKZWlKQ3BIMXlORDQ4U1J4TDNYSUtpTzlNcjBBZz09Cg=="
     },
     "full": {
-      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282050/OpenRemote-Nightly-Setup-x64.update.zst",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNGp4bjZ6RDVYZ25ldGFTQ055YTRDQmNZTVdnWjBKUFpkWkEwdDlOSWNZWW42bUc3Z0FBYS84dHBXbGtBaFpzNXpCamowc1FrcDRXeGdzeU9jakZKT1FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkxOTc2CWZpbGU6T3BlblJlbW90ZS1OaWdodGx5LVNldHVwLXg2NC51cGRhdGUuenN0CXZlcnNpb246MC42LjI4LW5pZ2h0bHkuMjAyNjEyMjgyMDUwClVYNHNIaERxTFAyeXVHYk55MC95ZmVVbkFlTVdKSVZFRXFkSXVJZkFYbG5qY3hseWttZDdYaVhTa1AwYW1xYks4RlRFSnBEZXoyamdnNDdRY1BtK0N3PT0K"
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282112/OpenRemote-Nightly-Setup-x64.update.zst",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHQyY3AzZ3lwZHBhWnBhb1lsTjJkY0dlbkhhcmNTbzArdzFWekZ3UzVaNjZOdW9YT29CZGYyanYreUk0UEVMaGRvbC9iUFFOWFF3R1RkcFJqNGhoNkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkzMDM1CWZpbGU6T3BlblJlbW90ZS1OaWdodGx5LVNldHVwLXg2NC51cGRhdGUuenN0CXZlcnNpb246MC42LjI5LW5pZ2h0bHkuMjAyNjEyMjgyMTEyCnVHdVdreVN3d2JtUzlNcDVxRnVuODFITnNUOEd3dmV6ZVhBeTFJQlRzT3RQV01XOEc5aTBJSGFFczE0SFR0VTcvU0FwODRHdDVYaWU2VGQwc2ZwaERnPT0K"
     },
-    "from": "0.6.28-nightly.202612282020",
+    "from": "0.6.28-nightly.202612282050",
     "patch": {
-      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282050/OpenRemote-Nightly-Setup-x64.patch.zst",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHQvRm1McXlDQkQ3aHI2WXROekkwNzFZa0M1eFM3UkJ4QjZSaE92VUF2RkxsNVYza3oydjZuYkU5eklEZDlPaE1pSEthdkZiNHJ1SEE2UndRQnNiRUFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkxOTc3CWZpbGU6T3BlblJlbW90ZS1OaWdodGx5LVNldHVwLXg2NC5wYXRjaC56c3QJdmVyc2lvbjowLjYuMjgtbmlnaHRseS4yMDI2MTIyODIwNTAKdjNmeDR3bXdBMG5ZOHMxZXVsS09UU0R6OU4zM2J3RVZQYUJiMk1uK0haSlc5L1VMSnlhUVJUR2s0L1MwbVl5TlliVnB2bjJTTmFiU0N4ZHlMRTQ5Q1E9PQo="
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612282112/OpenRemote-Nightly-Setup-x64.patch.zst",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHJxTElmZW9ZUGp2WjhvcmNQVjUxbE4vQmJlMjFhK2RDbjZ0d3BzQTJnUDhjRmFHbTlUOUFOb2d6QUNzVDRKZGNmQXpzdHVybExNMGozK0ZCb0J2eHdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkzMDM2CWZpbGU6T3BlblJlbW90ZS1OaWdodGx5LVNldHVwLXg2NC5wYXRjaC56c3QJdmVyc2lvbjowLjYuMjktbmlnaHRseS4yMDI2MTIyODIxMTIKeVpUd2pra1ZwMWIwbkRJMTE0a3RYTFkyWFBIZVozd3l4cHBWN1RqOEhFS1FvYmE0RWtadUl3U2VERnErT01SVU9ScnZYK0NkUWNpQXhrKytMankzQkE9PQo="
     }
   }
 }
