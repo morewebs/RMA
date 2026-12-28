@@ -8,6 +8,7 @@ import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount
 import { readCodexSignIn } from '../src/signin-words.js'
 import { forkBeforeMessage } from '../src/turn-revert.js'
 import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
+import { sharesAnswer, wholeShared } from '../src/state/shared-chat.js'
 import { parseDiff } from '../src/features/machine-mcp/diff.js'
 
 async function fixture(t, options) {
@@ -87,6 +88,32 @@ test('unsupported routes fail explicitly and scenarios recover cleanly', async t
   await assert.rejects(api.health(), /Simulated/)
   await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'default' }) })
   assert.equal((await api.health()).ok, true)
+})
+
+test('the Cloud scenario shares chats: a list, live pages, a computer that is off, and a copy to carry on with', async t => {
+  const { api, origin } = await fixture(t)
+  await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud' }) })
+  const list = async () => sharesAnswer(await api.call('GET', '/cloud/teams/product/shares'))
+  const ask = (share) => (question) => api.call('POST', '/cloud/shared-chats/ask', { team: 'product', share: share.id, key: share.key, question })
+  const [busy, , off] = await list()
+  assert.equal(busy.working, true)
+  const live = await ask(busy)({ q: 'read' })
+  assert.ok(live.before > 0)
+  assert.equal((await wholeShared(ask(busy), live))[0].seq, 1)
+  assert.ok((await ask(busy)({ q: 'read', from: live.next, wait: true, working: true })).events.length)
+  await assert.rejects(ask(off)({ q: 'read' }), (error) => error.status === 503 && error.code === 'share_offline')
+
+  const [chat] = await api.sessions()
+  assert.equal((await api.call('GET', `/sessions/${chat.id}/share`)).share, null)
+  const { share } = await api.call('POST', `/sessions/${chat.id}/share`, { team_id: 'product' })
+  assert.equal(share.team_name, 'Product Team')
+  assert.ok((await list()).find(({ id }) => id === share.id).mine)
+  await api.call('DELETE', `/sessions/${chat.id}/share`)
+  assert.ok(!(await list()).some(({ id }) => id === share.id))
+
+  const copy = await api.call('POST', '/sessions/from-shared', { harness: 'claude', title: busy.title, from: busy.email, messages: [{ role: 'user', text: 'Hello' }] })
+  assert.equal(copy.status, 'stopped')
+  assert.ok((await api.sessions()).some(({ id }) => id === copy.id))
 })
 
 test('the Cloud scenario carries a large team and every Teams route the page uses', async t => {

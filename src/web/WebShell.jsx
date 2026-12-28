@@ -96,9 +96,12 @@ import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
 import { workspaceMachine } from './workspace-route.js'
 import DeviceScopePicker from './DeviceScopePicker.jsx'
+import { defaultMachine, machinePickerItems } from '../cloud.js'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
+import { webAskShare } from './shared-chats.js'
+import { TeamsContext, useTeamsForChats } from '../use-team.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
 import NotifyWatcher from '../features/notify/NotifyWatcher.jsx'
@@ -261,6 +264,18 @@ function Shell({
     [target?.api, target?.issuer],
   )
   const directory = useTeams(requestTeams, paired ? null : cloud?.account?.id)
+  const teamsForChats = useTeamsForChats(directory, paired ? null : cloud?.account?.id, () => go('teams'))
+  // The page seals the question and opens the answer.
+  const askShared = useCallback(
+    (team, row, question, signal) => webAskShare(target, team, row, question, signal),
+    [target?.api, target?.issuer],
+  )
+  // A chat carried on from Teams runs on one of the account's computers: the
+  // one in use, unless the person picks another.
+  const [pickedComputer, setPickedComputer] = useState(null)
+  const computers = machinePickerItems(devices, thisDevice, { phone: true })
+  const continueComputer = computers.find(({ id }) => id === pickedComputer) ?? computers.find(({ id }) => id === machineId) ?? defaultMachine(computers)
+  const continueOn = { id: continueComputer?.id, name: continueComputer?.name, items: computers, choose: setPickedComputer }
   const teamEntry = useRef(initialTeam)
   useEffect(() => {
     if (!teamEntry.current || !directory.teams.some((team) => team.id === teamEntry.current)) return
@@ -1155,6 +1170,10 @@ function Shell({
           onAccount={() => goView('account')}
           harnesses={paired ? null : (capabilities?.harnesses ?? null)}
           renderApps={paired ? undefined : renderTeamApps}
+          askShared={askShared}
+          onOpenChat={openInFocus}
+          synced
+          computer={continueOn}
         />
       )
     }
@@ -1294,6 +1313,7 @@ function Shell({
         web
         paired={paired}
         teamOffers={directory.offers}
+        teamNews={directory.news.length > 0}
         // Cloud is the web console's only connection, so its switch is Cloud
         // or Teams: Teams opens the Teams page, Cloud leaves it.
         onMode={(next) => {
@@ -1345,7 +1365,7 @@ function Shell({
   const recentChatIds = [...new Set(history.slice().reverse().filter(isChatView))]
 
   return (
-    <PhoneLayoutContext.Provider value={phone}><PhoneHeaderProvider>
+    <PhoneLayoutContext.Provider value={phone}><TeamsContext.Provider value={teamsForChats}><PhoneHeaderProvider>
       <div className="web-shell web-shell--ready">
         <div
           ref={frameRef}
@@ -1599,7 +1619,7 @@ function Shell({
           )}
         </div>
       </div>
-    </PhoneHeaderProvider></PhoneLayoutContext.Provider>
+    </PhoneHeaderProvider></TeamsContext.Provider></PhoneLayoutContext.Provider>
   )
 }
 

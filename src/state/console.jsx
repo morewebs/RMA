@@ -24,6 +24,7 @@ import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } fro
 import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { connectedApps } from '../features/connected-apps/apps.js'
+import { sharedChatsChanged } from '../share-chat.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -645,6 +646,7 @@ export function ConsoleProvider({ children }) {
       onChanged: (kinds) => {
         if (kinds.includes('connections') || kinds.includes('all')) connectionsChanged()
         if (kinds.includes('mcp_apps') || kinds.includes('all')) void connectedApps.refresh()
+        if (kinds.includes('shared_chats') || kinds.includes('all')) sharedChatsChanged()
       },
     })
     return () => {

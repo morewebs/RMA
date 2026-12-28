@@ -30,6 +30,7 @@ import MachinesView from './MachinesView.jsx'
 import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
 import { voiceWindow } from './models/voice.js'
 import TeamsView, { useTeams } from './TeamsView.jsx'
+import { TeamsContext, useTeamsForChats } from './use-team.js'
 import MobileView from './MobileView.jsx'
 import MetricsView from './MetricsView.jsx'
 import BrowserPane, { BrowserPhoneView } from './BrowserPane.jsx'
@@ -123,6 +124,8 @@ const OB_KEY = 'openremote-onboarded'
 const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
+// Where a chat carried on from Teams runs, unless this is a phone.
+const HERE = Object.freeze({ id: null })
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
 // Feature views (src/features/<id>/) are routes too, listed by the registry.
 const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
@@ -254,6 +257,10 @@ function Shell() {
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
   const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount, cloud?.sign_in_revision)
+  const teamsForChats = useTeamsForChats(directory, teamsAccount, () => openInFocus('teams'))
+  // This computer seals the question and opens the answer.
+  const askShared = useCallback((team, row, question, signal) =>
+    api.call('POST', '/cloud/shared-chats/ask', { team, share: row.id, key: row.key, question }, { signal, timeoutMs: 45_000 }), [api])
   // Teams shows this machine's App manager under the team's own guidance,
   // so every sign-in is one press from the team that asks for it.
   const renderTeamApps = useCallback(({ appId, nonce }) => (
@@ -1605,7 +1612,10 @@ function Shell() {
       featureContent(view)
     ) : view === 'teams' ? (
       <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} signInEnded={directory.state?.signInEnded}
-        harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
+        harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} askShared={askShared} onOpenChat={openInFocus} synced={mode === 'cloud'}
+        computer={isMobile ? {
+          id: activeMobileMachine ?? undefined, name: mobileMachines.find((m) => m.id === activeMobileMachine)?.name, items: mobileMachines, choose: chooseMobileMachine,
+        } : HERE} />
     ) : view === 'mobile' ? (
       <MobileView />
     ) : view === 'metrics' ? (
@@ -1885,6 +1895,7 @@ function Shell() {
       nativeLinks={mode === 'local' ? nativeIndex.links : null}
       mode={mode}
       teamOffers={directory.offers}
+      teamNews={directory.news.length > 0}
       onMode={switchMode}
       onOpenBotChat={openBotChat}
       onSelect={(id) => (opensPopup(id) ? showPopup(id) : openInFocus(id))}
@@ -2275,7 +2286,9 @@ function Shell() {
 
   return (
     <PhoneLayoutContext.Provider value={isMobile || narrow}>
-      <PhoneHeaderProvider>{body()}</PhoneHeaderProvider>
+      <TeamsContext.Provider value={teamsForChats}>
+        <PhoneHeaderProvider>{body()}</PhoneHeaderProvider>
+      </TeamsContext.Provider>
     </PhoneLayoutContext.Provider>
   )
 }

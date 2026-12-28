@@ -172,13 +172,12 @@ export function inviteState(row, now = Date.now()) {
 
 export const inviteStuck = (row) => Boolean(row.expired || row.mail in NOT_MAILED)
 
-// What each role may do, from the rules the Cloud enforces today. Member and
-// viewer have the same rights in Teams, so the words do not invent one.
+// What each role may do, from the rules the Cloud enforces.
 export const ROLE_DETAIL = {
   owner: 'Everything, including the domain and deleting the team',
   admin: 'Invites people, manages members and viewers, edits team Apps',
-  member: 'Sees everyone on the team and how it signs in to Apps',
-  viewer: 'Sees everyone on the team. Same access as a member for now',
+  member: 'Shares chats, and reads and continues the ones others share',
+  viewer: 'Reads the chats others share',
 }
 
 // The roster's order. People on the team come first, then invitations, and

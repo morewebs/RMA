@@ -20,6 +20,7 @@ const GROUPS = [
     ['account', 'Manage App account'],
   ],
   [
+    ['share', 'Share with team'],
     ['sync', 'Sync to Cloud'],
     ['archive', 'Archive'],
     ['delete', 'Delete chat'],

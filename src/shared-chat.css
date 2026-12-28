@@ -1,0 +1,82 @@
+/* A teammate's chat: RMA's chat view between one line that says whose it is
+   and the way to carry on, which stands where a message box would. */
+.sc {
+  --tm-control: var(--surface-control);
+  --tm-line-strong: var(--line-control);
+  --tm-text: var(--text-1);
+  --tm-btn-radius: var(--radius-control);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container: shared / inline-size;
+}
+.sc > .chatview { flex: 1 1 auto; min-height: 0; }
+/* RMA keeps the reader's place itself when older messages come in. */
+.sc .cv-scroll { overflow-anchor: none; }
+/* Only the way back to the newest message stays of the message box. */
+.sc .cv-composer { padding-block: 0; }
+.sc .cv-composer > :not(.cv-latest) { display: none; }
+
+.sc-head { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 0 16px 0 8px; color: var(--text-2); }
+.sc-head[data-phone] { min-height: 44px; }
+.sc-back, .sc-stop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-2);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.sc-back > span { max-width: 48vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-stop { margin-left: auto; }
+:is(.sc-back, .sc-stop):hover:not(:disabled) { background: var(--bg-hover); color: var(--text-1); }
+:is(.sc-back, .sc-stop):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.sc-stop:disabled { opacity: .6; cursor: default; }
+.sc-about { display: flex; min-width: 0; align-items: baseline; gap: 12px; }
+.sc-name { flex: 0 100 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--text-1); font: 600 14px/20px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.sc-line { display: flex; flex: 0 1 auto; min-width: 0; gap: 12px; margin: 0; overflow: hidden; color: var(--text-2); font: 12px/18px var(--font-sans); white-space: nowrap; }
+.sc-line > span { flex: none; }
+.sc-line > .pv { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.sc-none { display: grid; flex: 1; place-items: center; margin: 0; padding: 24px; color: var(--text-2); font: 14px/21px var(--font-sans); text-align: center; text-wrap: balance; }
+
+.sc-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 812px;
+  min-height: 64px;
+  margin: 0 auto;
+  padding: 10px 36px 16px;
+}
+.sc-said { min-width: 0; margin: 0; color: var(--text-3); font: 13px/1.5 var(--font-sans); text-wrap: pretty; }
+.sc-said[data-problem] { color: var(--attention); }
+.sc-go { display: flex; flex: none; gap: 6px; min-width: 0; }
+.sc-go .teams-btn:first-child { gap: 0.3em; min-width: 0; min-height: 40px; }
+.sc-go .teams-btn:first-child > .pv { overflow: hidden; text-overflow: ellipsis; }
+.sc-go .teams-btn + .teams-btn { min-height: 40px; padding: 0 11px; }
+
+/* The mark says which App it is where the line is short of room. */
+@container shared (width <= 900px) { .sc-app { display: none; } }
+.ph-chat-line > .sc-app { display: none; }
+
+@container shared (width <= 640px) {
+  .sc-about { flex-direction: column; align-items: stretch; gap: 0; }
+  .sc-head:not([data-phone]) { min-height: 56px; }
+  .sc-foot { flex-direction: column; align-items: stretch; padding-inline: 20px; }
+  .sc-go .teams-btn:first-child { flex: 1; min-height: 48px; }
+  .sc-go .teams-btn + .teams-btn { min-height: 48px; padding: 0 15px; }
+}

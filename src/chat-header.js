@@ -22,7 +22,7 @@ export function folderName(path) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
-export function metaItems(chat, { app, device = null, gitPlace = null, account = null }) {
+export function metaItems(chat, { app, device = null, gitPlace = null, account = null, shared = null }) {
   return [
     { kind: 'folder', label: folderName(chat.workspace), title: chat.workspace ?? undefined },
     ...(gitPlace ? [{ kind: 'branch', label: gitPlace.branch, title: gitPlace.title }] : []),
@@ -30,6 +30,7 @@ export function metaItems(chat, { app, device = null, gitPlace = null, account =
     chat.status === 'stopped' && chat.freshAppStart ? null : statusLine(chat.status),
     // Its name arrives last, so it stands last and moves nothing.
     account && { kind: 'account', label: account, title: `App account: ${account}` },
+    shared && { kind: 'shared', label: shared, title: `Everyone on ${shared} can read this chat` },
   ].filter(Boolean)
 }
 
@@ -45,6 +46,7 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
     sync: !web && !ofBot && !chat.executor && Boolean(cloudReady),
     move: own,
+    share: own,
     archive: kept,
     delete: own,
     machine: !paired && access === 'not-machine',

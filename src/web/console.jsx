@@ -803,6 +803,13 @@ export function WebConsoleProvider({
     return executor ? apiFor(executor) : offlineWebApi()
   }, [apiFor, executorOf])
 
+  // A chat this console just made, before any list carries it.
+  const takeNewChat = useCallback((session) => {
+    ensureChat(session)
+    madeChats.current.add(session.id)
+    setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
+  }, [ensureChat])
+
   const createChat = useCallback(
     async (
       text,
@@ -846,9 +853,7 @@ export function WebConsoleProvider({
         requestId,
       })
       const session = pairedMachine ? created : { ...created, executor: created.executor ?? machine }
-      ensureChat(session)
-      madeChats.current.add(session.id)
-      setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
+      takeNewChat(session)
       const delivery = firstMessageDelivery(client, session.id, text, mentionedChats, attachments, () => {
         // The caller holds the message, and says it in its own box.
         if (returnDelivery) return
@@ -873,7 +878,7 @@ export function WebConsoleProvider({
       delivery.catch(() => {})
       return session.id
     },
-    [apiFor, catchUpChat, ensureChat, pairedMachine, deviceScope, scopeUsable],
+    [apiFor, catchUpChat, takeNewChat, pairedMachine, deviceScope, scopeUsable],
   )
 
   const sendPrompt = useCallback(
@@ -1605,6 +1610,7 @@ export function WebConsoleProvider({
       connect: NOOP,
       disconnect: NOOP,
       ensureChat,
+      takeNewChat,
       createChat,
       modelsFor,
       refreshModels,
@@ -1727,6 +1733,7 @@ export function WebConsoleProvider({
       chats,
       watchChats,
       ensureChat,
+      takeNewChat,
       createChat,
       modelsFor,
       refreshModels,

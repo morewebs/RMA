@@ -70,6 +70,15 @@ test('the team is the page: its name is the heading and opens the other teams', 
   assert.match(html, /People<span class="teams-count">3<\/span>/)
 })
 
+test('what the team shares comes first, and only a team of one opens on its people', () => {
+  const tabs = (team) => signedIn({ teams: [team], selected: team })
+  const team = { id: 'a', name: 'Atlas', role: 'owner', member_count: 3 }
+  assert.match(tabs(team), /aria-selected="true"[^>]*>Chats/)
+  assert.match(tabs({ ...team, member_count: 1 }), /aria-selected="true"[^>]*>People/)
+  assert.match(tabs(team), />Share a chat</)
+  assert.doesNotMatch(tabs({ ...team, role: 'viewer' }), />Share a chat</)
+})
+
 test('only an account whose email is unproven is asked to verify it', () => {
   assert.match(signedIn({ unverified: true, email: 'a@x.dev' }), /Verify <span class="pv">a@x\.dev<\/span> to send invitations/)
   assert.doesNotMatch(signedIn(), /Verify/)

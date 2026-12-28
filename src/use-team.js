@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { seg } from './shape.js'
 import { changeProblem, directoryAnswer, offerCount, signInRefused, teamChoice, teamsProblem } from './cloud-teams.js'
+import { sharesAnswer } from './state/shared-chat.js'
+import { sawChats, seenChats, teamsWithNews } from './team-news.js'
+
+/** What a chat's menu needs to share it: `{ request, teams, accountId, openTeams }`, or null. */
+export const TeamsContext = createContext(null)
 
 const activeKey = (accountId) => `openremote.teams.active.${accountId}`
 
@@ -59,6 +64,12 @@ export function useTeams(request, accountId, signIns = null) {
   // With no account, nothing was remembered: an unloaded account (undefined)
   // must not match a missing choice (null).
   const selected = teamChoice(teams, accountId && active?.accountId === accountId ? active.id : null)
+  const [seen, setSeen] = useState(null)
+  const mine = seen?.accountId === accountId ? seen.teams : accountId ? seenChats(accountId) : {}
+  const sawShared = useCallback((team) => {
+    const next = sawChats(accountId, team, seenChats(accountId))
+    if (next) setSeen({ accountId, teams: next })
+  }, [accountId])
   return {
     request,
     reload,
@@ -69,6 +80,9 @@ export function useTeams(request, accountId, signIns = null) {
     email: current?.email ?? null,
     unverified: current?.unverified === true,
     offers: offerCount(current),
+    // The teams with a chat that is new to this person.
+    news: teamsWithNews(teams, mine),
+    sawShared,
     selected,
     selectTeam: (id) => {
       setActive({ accountId, id })
@@ -79,6 +93,52 @@ export function useTeams(request, accountId, signIns = null) {
       }
     },
   }
+}
+
+/** The directory as a chat's menu reads it. */
+export function useTeamsForChats(directory, accountId, openTeams) {
+  const teams = directory.state && !directory.state.error ? directory.state.teams : null
+  const open = useRef(openTeams)
+  open.current = openTeams
+  const { request } = directory
+  return useMemo(
+    () => (accountId ? { request, teams, accountId, openTeams: () => open.current?.() } : null),
+    [request, teams, accountId],
+  )
+}
+
+const SHARES_EVERY = 10_000
+
+// The chats a team shares, asked again while they are on screen. A refresh
+// that fails keeps the last answer.
+export function useTeamShares(request, teamId, stamp) {
+  const [answer, setAnswer] = useState(null)
+  const [version, setVersion] = useState(0)
+  const refresh = useCallback(() => setVersion((n) => n + 1), [])
+  useEffect(() => {
+    if (!teamId) return undefined
+    const controller = new AbortController()
+    const { signal } = controller
+    const look = () => {
+      if (document.visibilityState === 'hidden') return
+      request('GET', `/${seg(teamId)}/shares`, null, signal).then(sharesAnswer).then((rows) => {
+        if (!signal.aborted) setAnswer({ teamId, rows, problem: null })
+      }).catch((reason) => {
+        if (signal.aborted) return
+        setAnswer((old) => old?.teamId === teamId && old.rows ? old : { teamId, rows: null, problem: changeProblem(reason) })
+      })
+    }
+    look()
+    const timer = setInterval(look, SHARES_EVERY)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [request, teamId, stamp, version])
+  const current = answer?.teamId === teamId ? answer : null
+  return { rows: current?.rows ?? null, problem: current?.problem ?? null, refresh }
 }
 
 const MAIL_ASKS = 12

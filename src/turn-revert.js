@@ -140,6 +140,9 @@ export function canRewindMessage(chat, message, { thisDevice = null, allowRemote
   if (!chat?.id) {
     return { allowed: false, reason: 'No chat is open.' }
   }
+  if (chat.shared) {
+    return { allowed: false, reason: 'Continue this chat to change what was asked.' }
+  }
   if (!message || message.kind !== 'message' || message.role !== 'user' || !message.id) {
     return { allowed: false, reason: 'Only a message you sent can be edited in a new chat.' }
   }

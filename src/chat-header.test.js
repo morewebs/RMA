@@ -28,6 +28,7 @@ test('meta names an added account last, and leaves the existing sign-in out', ()
   const kinds = (options) => metaItems({ workspace: '/a', status: 'running' }, { app: 'Pi', ...options }).map(({ kind }) => kind)
   assert.deepEqual(kinds(), ['folder', 'app', 'status'])
   assert.deepEqual(kinds({ account: 'Work' }), ['folder', 'app', 'status', 'account'])
+  assert.ok(kinds({ shared: 'Atlas' }).includes('shared'))
 })
 
 test('a chat can be filed away where it is RMA\'s own to file', () => {

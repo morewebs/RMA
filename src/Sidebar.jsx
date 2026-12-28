@@ -75,6 +75,7 @@ import { openChatActions } from './chat-menu-host.js'
 import { machineMarks } from './machine-marks.js'
 import { aroundMenu } from './chat-menu.js'
 import { useDeleteChat } from './useDeleteChat.jsx'
+import { useShareChat } from './useShareChat.jsx'
 import { shownTitle } from './rename-chat.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
@@ -175,6 +176,7 @@ export default function Sidebar({
   active,
   mode,
   teamOffers = 0,
+  teamNews = false,
   web = false,
   paired = false,
   onMode,
@@ -355,6 +357,7 @@ export default function Sidebar({
   // drop on a project head both ask first, and what a move did, or the
   // daemon's own words for why it didn't, lands on the copy's status line.
   const move = useMoveChat({ onNote: setCopyNote })
+  const sharing = useShareChat({ onNote: setCopyNote })
   // The chat row being dragged, and the place a drop would move it into (a
   // project's id, or 'flat' for the Chats section): lit only where a drop
   // would actually move it.
@@ -1385,6 +1388,7 @@ export default function Sidebar({
     ]
     const copyable = (options) => canCopyChat(chats?.[row.id], options)
     return aroundMenu(before, chatMenuItems({
+      share: sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) },
       ...openChatActions(row.id),
       popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },
       rename: onRenameChat && !row.native && { onSelect: () => onRenameChat(row.id) },
@@ -1711,7 +1715,7 @@ export default function Sidebar({
   const selectedMode = active === 'teams' ? 'teams' : mode
   const waiting = teamOffers > 0
     ? `${teamOffers} ${teamOffers === 1 ? 'team is' : 'teams are'} waiting for you`
-    : null
+    : teamNews ? 'a chat was shared with you' : null
   const modeSwitch = modes.length > 1 && (
     <div
       className="mode-switch"
@@ -2302,6 +2306,7 @@ export default function Sidebar({
       )}
       {move.modal}
       {deletion.modal}
+      {sharing.modal}
     </aside>
   )
 }

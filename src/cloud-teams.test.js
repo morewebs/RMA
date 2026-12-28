@@ -214,7 +214,8 @@ test('dates read as a column: when someone joined, and when an invite ends', () 
 
 test('role descriptions say only what the Cloud enforces', () => {
   assert.deepEqual(Object.keys(ROLE_DETAIL), ['owner', 'admin', 'member', 'viewer'])
-  assert.match(ROLE_DETAIL.viewer, /same access as a member/i)
+  assert.match(ROLE_DETAIL.member, /shares chats/i)
+  assert.match(ROLE_DETAIL.viewer, /^reads the chats others share$/i)
 })
 
 test('an export lists everyone, and a cell never reads as a formula', () => {
