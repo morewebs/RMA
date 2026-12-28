@@ -54,6 +54,7 @@ my-harness/
     ],
     "default_permission": "ask",
     "fast": false,
+    "prompt_suggestions": false,
     "mcp": true,
     "commands": true,
     "one_prompt_at_a_time": true,
@@ -319,6 +320,7 @@ Events from the driver:
 | `approval_requested` | `harness_ref`, `request`, `kind`, `options`, `tool_name`, `summary`, `interrupts_turn`, `session_grant` |
 | `decision_closed` | `harness_ref` |
 | `turn_completed` | `subtype`, `coarse`, `is_error`, `error_message` |
+| `prompt_suggested` | `text` |
 | `context_used` | `used`, `window` |
 | `turn_cost` | `cost_usd` |
 | `compacted` | none |
@@ -347,6 +349,12 @@ Rules:
   message carries pictures, so a prompt of words alone is the same
   `{"type":"prompt","text":"..."}` line it always was. Hand the pictures to
   your CLI in its own image form.
+- `prompt_suggested` is the harness's guess at the user's next message, shown
+  in the empty message box and never sent by itself. Send it after that turn's
+  `turn_completed`, at most once a turn, and only when `spawn.prompt_suggestions`
+  is true: the user can turn it off. It needs `"prompt_suggestions": true` in
+  the manifest, which is what puts the switch on the App's page. A guess that
+  arrives once another turn has started is dropped.
 - `thinking_tokens.tokens` is the turn's thinking-token count, as the harness
   reported it. Send it once a turn, before that turn's `turn_completed`; the
   console shows it beside the turn. It is optional.

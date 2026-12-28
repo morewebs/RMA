@@ -162,6 +162,11 @@ pub enum DriverEvent {
         reason: String,
         wait_ms: Option<u64>,
     },
+    /// The App's guess at what the user writes next, after its turn is over.
+    /// Only an offer: nothing is ever sent because of it.
+    PromptSuggested {
+        text: String,
+    },
     /// The harness compacted the conversation (claude's own
     /// `compact_boundary` marker, codex `thread/compacted`).
     Compacted,

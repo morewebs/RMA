@@ -218,6 +218,10 @@ pub struct Harness {
     /// `fastMode` headless ≥ 2.1.205, codex service tier `fast` ≥ 0.110.0).
     #[serde(default)]
     pub fast_supported: bool,
+    /// Whether the App's guesses at the user's next message are on here.
+    /// `None`: this App, or this version of it, has none to give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_suggestions: Option<bool>,
     /// What this driver actually honors. A missing object means an older
     /// daemon did not say, which is unknown rather than false.
     #[serde(default)]

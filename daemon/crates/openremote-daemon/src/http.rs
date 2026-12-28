@@ -10,7 +10,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
 use openremote_core::{DecisionId, MachineId, Receipt, ReceiptStatus, SessionId};
 use serde::Deserialize;
@@ -233,7 +233,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (220)
+    // Machine tier (223)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -241,6 +241,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
     ("GET", "/harnesses/{id}/settings", Tier::Machine),
     ("PUT", "/harnesses/{id}/settings", Tier::Machine),
+    ("PATCH", "/harnesses/{id}/preferences", Tier::Machine),
     ("POST", "/harnesses/{id}/provider-auth", Tier::Machine),
     ("GET", "/fs/dirs", Tier::Machine),
     // What a composer's / and @ menus offer for a chat on this machine.
@@ -864,6 +865,10 @@ fn api_routes() -> Router<Arc<App>> {
         .route(
             "/harnesses/{id}/settings",
             get(get_harness_settings).put(put_harness_settings),
+        )
+        .route(
+            "/harnesses/{id}/preferences",
+            patch(patch_harness_preferences),
         )
         .route(
             "/harnesses/{id}/provider-auth",
@@ -1739,6 +1744,29 @@ async fn put_harness_settings(
             }
         }
         Err(err) => settings_error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HarnessPreferences {
+    prompt_suggestions: bool,
+}
+
+/// What the user wants of an App in RMA only: its own files stay as they are.
+/// `/capabilities` says what is chosen.
+async fn patch_harness_preferences(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<HarnessPreferences>,
+) -> Response {
+    match app
+        .supervisor
+        .set_prompt_suggestions(&id, body.prompt_suggestions)
+        .await
+    {
+        Ok(()) => Json(json!({ "prompt_suggestions": body.prompt_suggestions })).into_response(),
+        Err(err) => error(StatusCode::BAD_REQUEST, &err.to_string()),
     }
 }
 

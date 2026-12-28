@@ -145,6 +145,11 @@ pub enum EventPayload {
     /// console renders it like its other notes.
     #[serde(rename = "note.added")]
     NoteAdded { text: String },
+    /// The App's guess at what the user writes next, offered in the empty
+    /// message box until the next turn starts. Nobody said it, so it is no
+    /// part of the transcript and does not count as something new in the chat.
+    #[serde(rename = "prompt.suggested")]
+    PromptSuggested { turn: u64, text: String },
     #[serde(rename = "decision.requested")]
     DecisionRequested { decision: Decision },
     #[serde(rename = "decision.responded")]
@@ -193,6 +198,7 @@ impl Event {
             EventPayload::ReasoningDelta { .. } => "reasoning.delta",
             EventPayload::ThinkingTokens { .. } => "thinking.tokens",
             EventPayload::NoteAdded { .. } => "note.added",
+            EventPayload::PromptSuggested { .. } => "prompt.suggested",
             EventPayload::DecisionRequested { .. } => "decision.requested",
             EventPayload::DecisionResponded { .. } => "decision.responded",
             EventPayload::DecisionRetired { .. } => "decision.retired",

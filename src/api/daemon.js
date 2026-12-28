@@ -1554,6 +1554,11 @@ export class DaemonApi {
     return this.call('GET', `/harnesses/${seg(harnessId)}/settings`)
   }
 
+  /** What the user wants of an App in RMA only; its own files stay as they are. */
+  setHarnessPreferences(harnessId, preferences) {
+    return this.call('PATCH', `/harnesses/${seg(harnessId)}/preferences`, preferences)
+  }
+
   async saveHarnessSettings(harnessId, body) {
     const reply = await this.call('PUT', `/harnesses/${seg(harnessId)}/settings`, {
       request_id: newRequestId(),

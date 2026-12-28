@@ -109,6 +109,15 @@ test('every App that can have accounts manages them, and one that cannot says wh
   assert.equal(grok.accounts.reason, 'Update Grok to add accounts.')
 })
 
+test('only an App that can suggest the next message has a switch for it', () => {
+  const [claude, codex] = harnessRows(cap([
+    { id: 'claude', available: true, prompt_suggestions: false },
+    { id: 'codex', available: true },
+  ]), [])
+  assert.equal(claude.suggestions, false)
+  assert.equal(codex.suggestions, null)
+})
+
 test('a signed-out harness offers sign-in only where the daemon can relay it', () => {
   const rows = harnessRows(
     cap([

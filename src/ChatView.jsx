@@ -106,6 +106,7 @@ import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
 import { useEarlyWake } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
+import { offeredSuggestion, suggestionKey } from './prompt-suggestion.js'
 import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
@@ -1223,6 +1224,24 @@ export default function ChatView({
       permission: !changesApp && canPickPermission ? { value: permissionLabel, open: () => togglePicker('permission')() } : null,
     },
   })
+
+  // The App's guess at the next message, in the empty box until a turn starts.
+  const [dismissedSuggestion, setDismissedSuggestion] = useState(null)
+  const suggestion = offeredSuggestion({
+    suggestion: chat.suggestion, dismissed: dismissedSuggestion, app: harness, text,
+    attachments: attached.length, queued: queue.length + (held?.length ?? 0),
+    busy: replying, writable: canCompose && reachable && !blocked && !bot?.deleted,
+  })
+  const takeSuggestion = () => {
+    if (!suggestion) return
+    setText(suggestion.text)
+    // At once: iOS opens its keyboard only from inside the tap.
+    inputRef.current?.focus()
+    requestAnimationFrame(() => {
+      const field = inputRef.current
+      field?.setSelectionRange(field.value.length, field.value.length)
+    })
+  }
 
   // The browser pane's "attach to the chat" lands here: appended to the
   // draft, then the focus comes back so the user keeps writing. Claimed
@@ -2636,6 +2655,14 @@ export default function ChatView({
               onKeyDown={(e) => {
                 // The / and @ menus take their keys first.
                 if (menus.onKeyDown(e)) return
+                const offered = suggestion && suggestionKey(e.nativeEvent)
+                if (offered) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  if (offered === 'use') takeSuggestion()
+                  else setDismissedSuggestion(suggestion.id)
+                  return
+                }
                 // A phone's keyboard Enter is a new line; the send button sends.
                 // Ctrl/Cmd+Enter is Steer's (the keyboard catalog's).
                 if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone && !e.nativeEvent.isComposing) {
@@ -2649,7 +2676,7 @@ export default function ChatView({
                 }
               }}
               placeholder={
-                bot?.deleted ? '' : blocked ??
+                bot?.deleted ? '' : suggestion ? suggestion.text : blocked ??
                 (canCompose
                   ? bot && !pendingDecision && !turnOpen ? `Message ${bot.name}` : delivery.send === 'answer'
                     ? 'Type an answer' : delivery.send == null ? 'Choose an answer above'
@@ -2660,9 +2687,13 @@ export default function ChatView({
                       : 'Send a message'
                   : 'This chat never started. Start a new chat to try again.')
               }
+              aria-describedby={suggestion && !phone ? `suggestion-${chat.id}` : undefined}
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
+            {suggestion && (
+              <button type="button" className="cv-suggest" onClick={takeSuggestion} aria-label={`Use the suggestion: ${suggestion.text}`}>Use</button>
+            )}
             {/* The App, the model with its effort and the permission are always
                 in sight. A folded box shows the App and the permission as
                 their marks. */}
@@ -2814,6 +2845,7 @@ export default function ChatView({
         {/* Only what the App reported: a limit it never named is not guessed.
             The line keeps its height without it, so the box never moves. */}
         <div className="cv-under">
+          {suggestion && !(slashNote && !error) && <p className="cv-under-note cv-suggest-keys" id={`suggestion-${chat.id}`}>Tab to use, Esc to dismiss</p>}
           {slashNote && !error && <p className="cv-under-note" role="status" title={slashNote}>{slashNote}</p>}
           {contextUse && !phone && (
             <ComponentBoundary label="Context usage" fallback={null}>

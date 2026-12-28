@@ -94,6 +94,8 @@ export function harnessRows(capabilities, installable) {
         chatGptSignIn,
         nativeSettings,
         providerSetup: h.id === 'kilo',
+        // On or off where the App can suggest the next message, else null.
+        suggestions: h.prompt_suggestions ?? null,
         // A harness the daemon cannot sign in for says how its own sign-in works,
         // in the note slot the missing rows use: the row states a fault, and it used
         // to offer nothing at all beside it.

@@ -1686,6 +1686,47 @@ fn turn_ends() -> DriverEvent {
     }
 }
 
+fn suggests(text: &str) -> DriverEvent {
+    DriverEvent::PromptSuggested { text: text.into() }
+}
+
+/// What an App guesses is offered only in a chat that rests, and offering it
+/// is nothing new in the chat: it keeps its place in the list.
+#[tokio::test]
+async fn a_suggestion_is_kept_only_while_the_chat_rests() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let offered = || {
+        let events = supervisor.turn_events(&id).into_iter();
+        events
+            .filter_map(|event| match event.payload {
+                EventPayload::PromptSuggested { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    let working = EventPayload::SessionStatusChanged {
+        status: SessionStatus::Working,
+        reason: None,
+    };
+    supervisor
+        .emit_all(&id, vec![working, EventPayload::TurnStarted { turn }])
+        .expect("open turn");
+    let late = supervisor.pump_one(&id, suggests("too late"));
+    late.await.expect("dropped");
+    assert!(offered().is_empty(), "a turn runs");
+
+    supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+    let before = supervisor.session(&id).expect("session").updated_at;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let guess = supervisor.pump_one(&id, suggests("run the\ntests"));
+    guess.await.expect("offered");
+    assert_eq!(offered(), ["run the tests"]);
+    let session = supervisor.session(&id).expect("session");
+    assert_eq!(session.updated_at, before);
+    assert_eq!(session.status, SessionStatus::Idle);
+}
+
 fn closed(harness_ref: &str) -> DriverEvent {
     DriverEvent::DecisionClosed {
         harness_ref: harness_ref.into(),

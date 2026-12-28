@@ -571,6 +571,7 @@ mod tests {
             available: true,
             enabled: true,
             fast_supported: true,
+            prompt_suggestions: None,
             honors: Default::default(),
             signed_in: Some(true),
             app_accounts_supported: true,

@@ -140,6 +140,10 @@ fn core_schemas() -> Value {
                 "available": { "type": "boolean" },
                 "enabled": { "type": "boolean" },
                 "fast_supported": { "type": "boolean" },
+                "prompt_suggestions": {
+                    "type": "boolean",
+                    "description": "Whether the App's suggestions for the next message are on. Absent when it has none."
+                },
                 "signed_in": { "type": ["boolean", "null"] },
                 "sign_in_methods": {
                     "type": "array",
@@ -682,6 +686,24 @@ fn harness_settings_paths() -> Value {
                     "200": json_response("Updated App native settings view", ref_schema("Receipt")),
                     "400": json_response("Invalid settings payload", ref_schema("ErrorResponse")),
                     "409": json_response("Invalid existing JSON on disk without force overwrite", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/harnesses/{id}/preferences": {
+            "parameters": [path_id_param("id", "App id")],
+            "patch": {
+                "operationId": "changeHarnessPreferences",
+                "summary": "Turn an App's suggestions for the next message on or off in RMA",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                    "type": "object",
+                    "required": ["prompt_suggestions"],
+                    "properties": { "prompt_suggestions": { "type": "boolean" } }
+                }}}},
+                "responses": {
+                    "200": json_response("The choice as kept", json!({ "type": "object", "properties": {
+                        "prompt_suggestions": { "type": "boolean" }
+                    }})),
+                    "400": json_response("The App has no suggestions", ref_schema("ErrorResponse"))
                 }
             }
         },

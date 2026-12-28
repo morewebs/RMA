@@ -121,6 +121,8 @@ export function chatFromSession(session, { statusSnapshot = true } = {}) {
     queuePaused: Boolean(session.queue_paused) && (session.queue ?? []).length > 0,
     timeline: [],
     pendingDecisionId: null,
+    // The App's guess at the next message, until a turn starts: { id, text }.
+    suggestion: null,
     // The highest event seq already folded into the timeline - reopening
     // a chat replays only from here, so the transcript never doubles.
     foldedSeq: null,
@@ -194,6 +196,7 @@ export function mergeSessionIntoChat(existing, session) {
     foldedSeq: existing.foldedSeq,
     pendingDecisionId: existing.pendingDecisionId,
     context: appChanged ? null : existing.context,
+    suggestion: appChanged ? null : existing.suggestion ?? null,
     decisionsList: existing.decisionsList,
     costUsd: existing.costUsd ?? 0,
     thinkingTokens: existing.thinkingTokens ?? 0,
@@ -452,6 +455,7 @@ export function foldEvent(chat, event) {
     }
     case 'session.status_changed': {
       const status = chatStatus(payload.status)
+      if (status === 'running' || status === 'failed') chat.suggestion = null
       if (status === 'idle') {
         chat.lastIdlePromptId = chat.timeline.findLast(item => item.kind === 'message' && item.role === 'user')?.id
       } else if (isActive(payload.status)) {
@@ -496,7 +500,10 @@ export function foldEvent(chat, event) {
       // the session is healthy and reports no error.
       if (!historicalStatus) {
         if (session.harness) {
-          if (chat.harness && chat.harness !== session.harness) chat.context = null
+          if (chat.harness && chat.harness !== session.harness) {
+            chat.context = null
+            chat.suggestion = null
+          }
           Object.assign(chat, appBinding(session))
         }
         chat.status = chatStatus(session.status)
@@ -735,6 +742,7 @@ export function foldEvent(chat, event) {
         pendingDecisionId: null,
         lastIdlePromptId: null,
         context: null,
+        suggestion: null,
         costUsd: 0,
         costBase: 0,
         costTurns: {},
@@ -777,6 +785,10 @@ export function foldEvent(chat, event) {
       break
     }
     case 'turn.started':
+      chat.suggestion = null
+      break
+    case 'prompt.suggested':
+      chat.suggestion = payload.text ? { id: event.seq ?? null, text: payload.text } : null
       break
     case 'turn.completed': {
       // Stop showing a live reply even if the final message is late or
@@ -808,7 +820,9 @@ export function foldEvent(chat, event) {
   // When it happened, by the daemon's own clock, so the next poll beat can tell whether
   // its snapshot predates this event. Same millisecond unit as the session's
   // `updated_at`, which is what makes the comparison meaningful.
-  if (event.at != null) chat.foldedAt = Math.max(chat.foldedAt ?? 0, event.at)
+  // The daemon leaves the session's own stamp alone for a guess. Counting its
+  // time here would make every later beat look older than the chat.
+  if (event.at != null && event.type !== 'prompt.suggested') chat.foldedAt = Math.max(chat.foldedAt ?? 0, event.at)
   return chat
 }
 

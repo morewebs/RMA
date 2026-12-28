@@ -50,6 +50,7 @@ mod next_app;
 pub(crate) mod outside;
 mod permissions;
 mod reading;
+mod suggestions;
 mod switch_harness;
 mod tasks;
 mod undelivered;
@@ -412,6 +413,8 @@ pub struct Supervisor {
     plugin_changed: std::sync::OnceLock<PluginChanged>,
     /// Agent teams: the user's limits and the reports in flight.
     team: team::Team,
+    /// Which Apps may guess the user's next message.
+    suggestions: suggestions::Suggestions,
     /// Fsynced JSONL WAL for `request_id` mutation receipts.
     receipts: StdMutex<crate::receipts::ReceiptStore>,
     /// Per-repository async locks serializing pre-turn/post-turn git shadow
@@ -748,6 +751,7 @@ impl Supervisor {
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
+            suggestions: suggestions::Suggestions::open(&data_dir),
             receipts: StdMutex::new(receipts),
             repo_snapshot_locks: StdMutex::new(HashMap::new()),
             snapshot_indexes: data_dir.join("snapshot-index"),
@@ -868,6 +872,7 @@ impl Supervisor {
             }
         });
         self.enrich_harnesses(&mut list);
+        self.suggestions.mark(&mut list);
         list
     }
 
@@ -1106,6 +1111,8 @@ impl Supervisor {
                 EventPayload::TurnCompleted { .. } => {
                     tracker.set_busy(*id, false, now);
                 }
+                // An offer to the user keeps no chat awake.
+                EventPayload::PromptSuggested { .. } => {}
                 _ => {
                     tracker.record_activity(*id, now);
                 }
@@ -1170,6 +1177,7 @@ impl Supervisor {
                 EventPayload::MessageDelta { .. }
                     | EventPayload::ReasoningDelta { .. }
                     | EventPayload::ThinkingTokens { .. }
+                    | EventPayload::PromptSuggested { .. }
             ) {
                 structural = true;
             }
@@ -3315,6 +3323,7 @@ impl Supervisor {
             extra_env: self.session_env_for(id, depth),
             tool_hook: self.tool_hook_for(id, harness, plan.is_some()),
             folder_limit: None,
+            prompt_suggestions: self.wants_suggestions(session),
         };
         self.limit_to_folder(session, opts)
     }
@@ -5245,6 +5254,7 @@ impl Supervisor {
                 extra_env: self.session_env_for(&session.id, depth),
                 tool_hook: self.tool_hook_for(&session.id, &session.harness, plan.is_some()),
                 folder_limit: None,
+                prompt_suggestions: self.wants_suggestions(session),
             },
         )?;
         Ok((backend, opts, grant))
@@ -6812,6 +6822,7 @@ impl Supervisor {
                 self.emit_all(id, vec![EventPayload::UsageCost { cost_usd, turn }])?;
             }
             DriverEvent::SignedOut => self.chat_signed_out(id).await?,
+            DriverEvent::PromptSuggested { text } => self.suggested(id, &text)?,
             DriverEvent::Problem { message } => {
                 self.emit_all(id, vec![EventPayload::DaemonError { message }])?;
             }

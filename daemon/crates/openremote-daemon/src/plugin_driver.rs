@@ -431,6 +431,7 @@ pub fn spawn_line(opts: &SpawnOptions, traits: &HarnessTraits) -> Value {
         "effort": opts.effort,
         "resume": opts.resume,
         "fast": opts.fast,
+        "prompt_suggestions": opts.prompt_suggestions,
         // The chat's MCP servers this driver may hand to its CLI.
         "mcp_servers": mcp_servers
             .iter()
@@ -912,6 +913,8 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
                 },
             },
         },
+        // Its guess at what the user writes next, after `turn_completed`.
+        "prompt_suggested" => DriverEvent::PromptSuggested { text: text("text") },
         // The harness settled an ask without the console's answer (it timed
         // out, or the user answered in the harness's own window): the card
         // is retired and a waiting turn goes back to working.
@@ -1310,6 +1313,7 @@ mod tests {
             extra_env: Vec::new(),
             tool_hook: None,
             folder_limit: None,
+            prompt_suggestions: false,
         };
         let ids = |line: &Value| -> Vec<String> {
             line["mcp_servers"]

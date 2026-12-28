@@ -43,6 +43,16 @@ fn model_of(
         .or_else(|| set("ANTHROPIC_DEFAULT_MODEL"))
 }
 
+/// Whether the user left Claude Code's own next-message suggestions on. It
+/// has them on until its settings say otherwise.
+pub fn suggests_prompts() -> bool {
+    suggests(settings(None).as_ref())
+}
+
+fn suggests(settings: Option<&Value>) -> bool {
+    settings.and_then(|s| s.get("promptSuggestionEnabled")?.as_bool()) != Some(false)
+}
+
 /// The first version whose tool search is known to be as documented now,
 /// Google Cloud included (it was off there from 2.1.119 to 2.1.220).
 const TOOL_SEARCH: &[u64] = &[2, 1, 221];
@@ -191,6 +201,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn suggestions_are_on_until_claudes_settings_turn_them_off() {
+        assert!(suggests(None));
+        assert!(suggests(Some(&json!({"model": "opus"}))));
+        assert!(!suggests(Some(&json!({"promptSuggestionEnabled": false}))));
+    }
 
     #[test]
     fn the_pick_wins_over_every_rung_below() {

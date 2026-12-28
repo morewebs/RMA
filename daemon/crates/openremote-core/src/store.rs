@@ -2895,6 +2895,8 @@ impl Store {
                     session.updated_at = now;
                 }
             }
+            // The chat did nothing, so it stays where it is in the list.
+            EventPayload::PromptSuggested { .. } => {}
             EventPayload::TurnStarted { .. }
             | EventPayload::MessageDelta { .. }
             | EventPayload::ToolStarted { .. }

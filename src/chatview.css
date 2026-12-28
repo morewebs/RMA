@@ -631,6 +631,33 @@
 .cv-foot.is-full > .nc-pickers { flex: 1 1 0; }
 .cv-foot.is-stacked > textarea { min-height: 48px; }
 
+/* What takes the App's guess at the next message where there is no Tab key. It
+   shares the message's row, at its end; the text comes back to full width as
+   the box fills. With a keyboard, the line under the box names the keys. */
+.cv-suggest {
+  display: none;
+  flex: none;
+  inline-size: 52px;
+  min-block-size: 44px;
+  margin-block: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: 500 14px var(--font-sans);
+}
+.cv-foot:is(.is-tall, .is-stacked, .is-full) > .cv-suggest { order: -1; }
+/* A guess longer than the row fades out: a text area draws no ellipsis. */
+.cv-foot:has(> .cv-suggest) > textarea { mask-image: linear-gradient(to left, transparent, #000 32px); }
+.is-mobile .cv-suggest { display: block; }
+.is-mobile .cv-suggest-keys { display: none; }
+.is-mobile .cv-foot:is(.is-tall, .is-stacked, .is-full):has(> .cv-suggest) > textarea { flex-basis: calc(100% - 60px); }
+@media (pointer: coarse) {
+  .cv-suggest { display: block; }
+  .cv-suggest-keys { display: none; }
+  .cv-foot:is(.is-tall, .is-stacked, .is-full):has(> .cv-suggest) > textarea { flex-basis: calc(100% - 60px); }
+}
+
 /* Counter-scaling a moving frame keeps each control on its own edge. */
 .cv-box textarea,
 .cv-foot > :is(.nc-pickers, .ca-start) {

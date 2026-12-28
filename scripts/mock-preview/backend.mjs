@@ -66,6 +66,7 @@ const previewApp = ([id, name]) => ({
   custom_endpoint_supported: CHAT_APPS.some(([app]) => app === id),
   honors: { attachments: true, effort: true, model: true, folder_limit: id === 'codex' },
   fast_supported: id === 'claude',
+  ...(id === 'claude' ? { prompt_suggestions: true } : {}),
   // The daemon's own rows (canonical_permission_modes in openremote-core).
   permission_modes: [{ w: 'manual', l: 'Manual' }, { w: 'accept_edits', l: 'Accept edits' }, { w: 'plan', l: 'Plan' },
     { w: 'auto', l: 'Auto' }, { w: 'bypass_permissions', l: 'Bypass permissions' }],
@@ -508,7 +509,22 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   function status(chat, value) {
     chat.status = value
     addEvent(chat, { type: 'session.status_changed', status: value })
-    if (value === 'idle') moveToNextApp(chat)
+    if (value === 'idle') {
+      moveToNextApp(chat)
+      suggest(chat)
+    }
+  }
+  // Claude Code guesses the next message a moment after a reply.
+  function suggest(chat) {
+    if (!apps.find((row) => row.id === chat.harness)?.prompt_suggestions || !chat.events.some((e) => e.type === 'message.added')) return
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      if (chat.status !== 'idle' || !sessions.includes(chat)) return
+      const said = chat.events.filter((e) => e.type === 'message.added').length
+      const text = ['run the tests and fix what fails', 'now write a test that covers the empty state, the error state and the slow connection, then commit it'][Math.floor(said / 2) % 2]
+      addEvent(chat, { type: 'prompt.suggested', turn: chat.events.length, text })
+    }, 1200)
+    timers.add(timer)
   }
   function tellSession(chat) {
     const { events: _history, ...session } = chat
@@ -666,6 +682,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         items: [{ id: 1, role: 'user', text: 'Tidy the release script', limited: false }, { id: 2, role: 'assistant', text: 'Reading the script, then I will split the upload step out.', limited: false }],
         before: null, next: 'a:2:0', more: false, gaps: 0,
       })
+      const preferences = path.match(/^\/harnesses\/([^/]+)\/preferences$/)
+      if (preferences && method === 'PATCH') {
+        const app = apps.find((row) => row.id === preferences[1])
+        if (app?.prompt_suggestions == null) return reply(res, { error: 'this App has no suggestions for the next message' }, 400)
+        app.prompt_suggestions = body.prompt_suggestions === true
+        return reply(res, { prompt_suggestions: app.prompt_suggestions })
+      }
       if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses: apps })
       if (path === '/acp/harnesses' && (method === 'GET' || method === 'PUT')) {
         if (method === 'PUT') acpApps = body.harnesses

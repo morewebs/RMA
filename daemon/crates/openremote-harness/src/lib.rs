@@ -247,6 +247,11 @@ pub struct SpawnOptions {
     /// permission mode says. An App that can't enforce it never starts: only
     /// the backends that can are handed one.
     pub folder_limit: Option<FolderLimit>,
+    /// Ask the App to guess the user's next message after each turn (claude
+    /// `--prompt-suggestions`). The guess costs the user a small model call,
+    /// so it is asked for only where somebody can use it. An App without one
+    /// ignores it.
+    pub prompt_suggestions: bool,
 }
 
 /// What a chat limited to its folder may still write, and may not read.

@@ -166,6 +166,10 @@ pub struct HarnessManifest {
     /// The harness has a fast mode of its own, and the driver reads `fast`.
     #[serde(default)]
     pub fast: bool,
+    /// The driver can guess the user's next message after a turn, and reads
+    /// `prompt_suggestions` to know whether to.
+    #[serde(default)]
+    pub prompt_suggestions: bool,
     /// The driver hands the spawn's `mcp_servers` (OpenRemote's own per-chat
     /// server among them) and `allowed_tools` to its CLI. Without it the
     /// lists still arrive, but nothing tells the agent the tools exist.
@@ -278,6 +282,8 @@ pub struct HarnessTraits {
     pub steers_mid_turn: bool,
     /// The driver reads the pictures a message carries.
     pub attachments: bool,
+    /// The driver can guess the user's next message (`prompt_suggested`).
+    pub prompt_suggestions: bool,
     /// The powers the user approved for the plugin at install (the
     /// top-level `powers` of openremote.json, not the harness block). They
     /// decide which of OpenRemote's own tools a driver with `mcp` is handed.
@@ -320,6 +326,7 @@ impl Default for HarnessTraits {
             prompt_on_command_line: true,
             steers_mid_turn: false,
             attachments: false,
+            prompt_suggestions: false,
             powers: Vec::new(),
             accounts: None,
         }
@@ -339,6 +346,7 @@ impl HarnessManifest {
                 .collect(),
             default_permission: self.default_permission.clone(),
             fast: self.fast,
+            prompt_suggestions: self.prompt_suggestions,
             mcp: self.mcp,
             commands: self.commands,
             one_prompt_at_a_time: one_at_a_time,

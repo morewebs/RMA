@@ -223,6 +223,15 @@ impl SessionDriver {
         }
     }
 
+    /// Stop or go on guessing the user's next message in the running process.
+    /// An App that takes no such word follows the choice at its next start.
+    pub async fn set_prompt_suggestions(&mut self, on: bool) -> Result<(), DriverError> {
+        match self {
+            SessionDriver::Claude(driver) => driver.set_prompt_suggestions(on).await,
+            _ => Ok(()),
+        }
+    }
+
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
         match self {
             SessionDriver::Claude(driver) => driver.interrupt().await,
@@ -827,6 +836,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         available: resolution.is_available(),
         enabled: true,
         fast_supported: fast_supported(id, version),
+        prompt_suggestions: prompt_suggestions_supported(id, version).then_some(true),
         honors: honors(id, version),
         signed_in: None,
         app_accounts_supported: false,
@@ -1074,6 +1084,7 @@ impl HarnessRegistry {
                     available,
                     enabled: spec.enabled,
                     fast_supported: spec.traits.fast,
+                    prompt_suggestions: spec.traits.prompt_suggestions.then_some(true),
                     honors: plugin_honors(spec),
                     signed_in: answer.signed_in,
                     app_accounts_supported: false,
@@ -1135,6 +1146,7 @@ impl HarnessRegistry {
                     available,
                     enabled: true,
                     fast_supported: false,
+                    prompt_suggestions: None,
                     honors: acp_honors(),
                     signed_in: None,
                     app_accounts_supported: false,
@@ -1371,6 +1383,14 @@ fn fast_supported(id: &str, version: Option<&str>) -> bool {
         ("codex", Some(v)) => version_at_least(v, (0, 110, 0)),
         _ => false,
     }
+}
+
+/// Whether the App can be asked to guess the user's next message. An older
+/// Claude Code refuses to start on a flag it does not know, so this is the
+/// first version the flag was tried on, and an unread version counts as older.
+/// Grok Build has a call for it too, only in an agent mode RMA does not run.
+fn prompt_suggestions_supported(id: &str, version: Option<&str>) -> bool {
+    id == "claude" && version.is_some_and(|v| version_at_least(v, (2, 1, 357)))
 }
 
 /// Custom endpoints ship behind verified per-chat bindings. Claude's child
@@ -1751,6 +1771,10 @@ mod tests {
         assert!(fast_supported("claude", Some("2.1.287")));
         assert!(!fast_supported("claude", Some("2.1.204")));
         assert!(!fast_supported("claude", None));
+        assert!(prompt_suggestions_supported("claude", Some("2.1.357")));
+        assert!(!prompt_suggestions_supported("claude", Some("2.1.356")));
+        assert!(!prompt_suggestions_supported("claude", None));
+        assert!(!prompt_suggestions_supported("codex", Some("9.9.9")));
         // codex: the fast service tier needs 0.110.0+
         assert!(fast_supported("codex", Some("0.110.0")));
         assert!(fast_supported("codex", Some("0.160.0")));

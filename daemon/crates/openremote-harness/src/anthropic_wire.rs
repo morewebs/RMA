@@ -463,6 +463,16 @@ pub fn stop_task_envelope(request_id: &str, task_id: &str) -> String {
     task_envelope(request_id, "stop_task", task_id)
 }
 
+/// Stop guessing the user's next message in a running process, or go on.
+pub fn pause_suggestions_envelope(request_id: &str, paused: bool) -> String {
+    let envelope = serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "set_prompt_suggestions_paused", "paused": paused}
+    });
+    envelope.to_string()
+}
+
 /// Read the end of what a background command wrote.
 pub fn task_output_envelope(request_id: &str, task_id: &str) -> String {
     task_envelope(request_id, "get_task_output", task_id)

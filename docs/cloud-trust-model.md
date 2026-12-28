@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-286 rows: 5 Sync, 232 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+287 rows: 5 Sync, 233 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (232)
+### Machine tier (233)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -83,6 +83,7 @@ sessions.
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |
 | `PUT /harnesses/{id}/settings` | Machine | update an App's native configuration on this machine, preserving existing redacted secrets | overwrite corrupt config files without `force_overwrite_invalid`, or read secrets back |
+| `PATCH /harnesses/{id}/preferences` | Machine | turn an App's suggestions for the next message on or off in RMA on this machine | change the App's own files, or read what an App suggested |
 | `POST /harnesses/{id}/provider-auth` | Machine | save or remove a write-only provider API key, switch credential, or sign out of ChatGPT for an App | read stored API keys or OAuth tokens back |
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |

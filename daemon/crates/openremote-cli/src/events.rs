@@ -155,6 +155,7 @@ pub fn describe_event(event: &Value) -> EventLine {
         ),
         "decision.retired" => text_at(event, "/decision_id").to_string(),
         "daemon.error" => text_at(event, "/message").to_string(),
+        "prompt.suggested" => text_at(event, "/text").to_string(),
         "context.used" => {
             let used = event.get("used").and_then(Value::as_u64).unwrap_or(0);
             match event.get("window").and_then(Value::as_u64) {

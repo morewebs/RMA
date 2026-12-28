@@ -18,6 +18,7 @@ import { ManagerUsage, UsagePlan, UsageRefresh, useAppUsage } from './UsageDetai
 import { accountUsage, USAGE_APPS } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
 import { LinkRow, RowGroup } from './AppSettingRows.jsx'
+import Toggle from './Toggle.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
 import ModelsManager from './models/ModelsManager.jsx'
 import { CONNECTABLE_APPS } from './models/connections.js'
@@ -647,6 +648,41 @@ function AppStatus({ row, installing, updating }) {
   return <p className="dv-apps-status" role="status">{status}</p>
 }
 
+/** Whether the App suggests the next message in its chats. Kept by RMA on that
+    computer, so the App's own settings file stays as it is. */
+function SuggestionSetting({ row, api, onSaved }) {
+  // What was just chosen, until the App's row says the same.
+  const [chosen, setChosen] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
+  const on = chosen ?? row.suggestions
+  const change = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      await api.setHarnessPreferences(row.id, { prompt_suggestions: !on })
+      setChosen(!on)
+      onSaved?.()
+    } catch (err) {
+      setError(errorCopy(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <RowGroup title="Chats">
+      <div className="as-row">
+        <span className="as-label">
+          <span>Suggest your next message</span>
+          <small>Uses a little of your plan after each reply.</small>
+        </span>
+        <Toggle checked={on} pending={saving} label="Suggest your next message" onChange={change} />
+      </div>
+      {error && <p className="dv-as-error-line" role="alert">{error}</p>}
+    </RowGroup>
+  )
+}
+
 function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels, loadModels, saveSlot, onPageChange }) {
   // The page of the App's own settings that is open, with the rest put away.
   const [page, setPage] = useState(null)
@@ -724,6 +760,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           <ManagerUsage usage={usage} app={row.id} />
         </section>
       )}
+      {row.suggestions != null && <SuggestionSetting key={`${deviceId}:${row.id}`} row={row} api={apiFor(deviceId)} onSaved={onSaved} />}
       {modelsLink && !row.nativeSettings && (
         <RowGroup title="Models">
           <LinkRow label={row.id === 'codex' ? 'Use a ChatGPT plan or your own server' : 'Use your own server'} onOpen={onOpenModels} />

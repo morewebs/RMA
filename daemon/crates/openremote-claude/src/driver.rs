@@ -50,7 +50,13 @@ pub struct Driver {
     stopping: Arc<AtomicBool>,
     context_asks: ContextAsks,
     task_asks: TaskAsks,
+    /// The process was started to guess the user's next message.
+    suggests: bool,
 }
+
+/// What the ids of requests start with whose answer says nothing. The reader
+/// passes over it: any other answer can end a stopped turn.
+const UNHEARD: &str = "or-unheard-";
 
 impl Driver {
     /// Spawn the harness process and start its reader loops. Returns the
@@ -133,6 +139,7 @@ impl Driver {
                 stopping,
                 context_asks,
                 task_asks,
+                suggests: opts.prompt_suggestions,
             },
             rx,
         ))
@@ -192,6 +199,18 @@ impl Driver {
     pub async fn set_auto_compact(&mut self, size: Option<u64>) -> Result<(), DriverError> {
         let word = size.map_or_else(|| "auto".to_string(), |size| size.to_string());
         self.send_text(&format!("/autocompact {word}")).await
+    }
+
+    /// Stop or go on guessing the user's next message. A process started
+    /// without the guesses has none to pause; its next start decides.
+    pub async fn set_prompt_suggestions(&mut self, on: bool) -> Result<(), DriverError> {
+        if !self.suggests {
+            return Ok(());
+        }
+        let request_id = format!("{UNHEARD}{}", self.next_request_id);
+        self.next_request_id += 1;
+        self.write_line(frames::pause_suggestions_envelope(&request_id, !on))
+            .await
     }
 
     /// Ask what fills the context. The CLI answers beside whatever it is
@@ -1064,6 +1083,10 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
     if opts.include_deltas {
         argv.push("--include-partial-messages".into());
     }
+    if opts.prompt_suggestions {
+        argv.push("--prompt-suggestions".into());
+        argv.push("true".into());
+    }
     Ok(argv)
 }
 
@@ -1441,7 +1464,12 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
             // An answer about the context, or the response to an interrupt,
             // where the result frame is the truth if a run was under way.
             Frame::ControlResponse { response } => {
-                if answer_context_ask(&context_asks, &response)
+                let unheard = response
+                    .get("request_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with(UNHEARD));
+                if unheard
+                    || answer_context_ask(&context_asks, &response)
                     || answer_task_ask(&task_asks, &response)
                 {
                     None
@@ -1462,8 +1490,16 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                         return;
                     }
                 }
+                // Its guess at the next message, a moment after the result.
+                // It is no work, so it says nothing to the gate.
+                if kind == "prompt_suggestion" {
+                    raw.get("suggestion").and_then(Value::as_str).map(|text| {
+                        DriverEvent::PromptSuggested {
+                            text: text.to_string(),
+                        }
+                    })
                 // The CLI no longer wants an answer it asked for.
-                if kind == "control_cancel_request" {
+                } else if kind == "control_cancel_request" {
                     raw.get("request_id").and_then(Value::as_str).map(|id| {
                         DriverEvent::DecisionClosed {
                             harness_ref: id.to_string(),
@@ -1534,6 +1570,7 @@ mod tests {
             extra_env: Vec::new(),
             tool_hook: None,
             folder_limit: None,
+            prompt_suggestions: false,
         };
         let argv = build_argv(&opts).expect("argv builds");
         let joined = argv
@@ -1680,6 +1717,44 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    #[test]
+    fn suggestions_are_asked_for_only_when_wanted() {
+        let argv = |on| {
+            let opts = SpawnOptions {
+                prompt_suggestions: on,
+                ..Default::default()
+            };
+            build_argv(&opts).expect("argv builds")
+        };
+        let flag = std::ffi::OsString::from("--prompt-suggestions");
+        assert!(!argv(false).contains(&flag));
+        let on = argv(true);
+        let at = on.iter().position(|word| *word == flag).expect("the flag");
+        assert_eq!(on[at + 1], "true");
+    }
+
+    /// The frames of Claude Code 2.1.357, in the order it sends them.
+    #[tokio::test]
+    async fn a_suggestion_follows_the_end_of_the_turn_and_opens_no_other() {
+        let lines = [
+            json!({"type": "result", "subtype": "success", "num_turns": 1}),
+            json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": format!("{UNHEARD}1")}}),
+            json!({"type": "prompt_suggestion", "suggestion": "write these as unit tests",
+                "uuid": "32e12819", "session_id": "cbb14292"}),
+        ];
+        let stdout: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let events = events_of(&stdout).await;
+        let turn_end = events
+            .iter()
+            .position(|e| matches!(e, DriverEvent::TurnCompleted { .. }));
+        let guess = events.iter().position(|e| {
+            matches!(e, DriverEvent::PromptSuggested { text } if text == "write these as unit tests")
+        });
+        assert!(turn_end.is_some() && turn_end < guess, "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, DriverEvent::WentOn)));
     }
 
     #[tokio::test]
