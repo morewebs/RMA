@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { appFor, continueShared } from './continue-shared.js'
 
-const newChats = { start: null, setups: [], permissions: 'default' }
+const newChats = { start: { mode: 'last' }, setups: [], permissions: 'default' }
 const apps = [{ id: 'codex', available: true }, { id: 'claude', available: true }, { id: 'pi', available: false }]
 const said = (seq, role, text) => ({ type: 'message.added', seq, message: { id: 'm' + seq, role, turn: 0, text } })
 const row = { id: 's', app: 'claude', title: 'Listed', email: 'a@x.dev', mine: false }
@@ -21,7 +21,7 @@ test('the copy carries the whole conversation, whose it was, and none of the ste
     return { events: [said(1, 'user', 'first'), { type: 'tool.started', seq: 2, name: 'Read', call_id: 's2' }], before: null }
   }
   const live = { app: 'claude', title: 'Now', events: [said(3, 'assistant', 'second')], before: 3 }
-  assert.deepEqual(await continueShared({ ask, row, live, api, apps, synced: true, newChats }), { id: 'new' })
+  assert.deepEqual(await continueShared({ ask, row, live, api, apps, synced: true, newChats }), { session: { id: 'new' } })
   const [method, path, body] = sent[0]
   assert.deepEqual([method, path], ['POST', '/sessions/from-shared'])
   assert.deepEqual([body.harness, body.title, body.from, body.synced], ['claude', 'Now', 'a@x.dev', true])
@@ -31,6 +31,6 @@ test('the copy carries the whole conversation, whose it was, and none of the ste
 test('it says so when there is no App, or nothing was said yet', async () => {
   const api = { call: () => assert.fail('nothing is made') }
   const live = { app: 'claude', title: 'Now', events: [], before: null }
-  await assert.rejects(continueShared({ ask: null, row, live, api, apps: [], newChats }), /No App is set up/)
-  await assert.rejects(continueShared({ ask: null, row, live, api, apps, newChats }), /nothing in this chat to continue/)
+  assert.match((await continueShared({ ask: null, row, live, api, apps: [], newChats })).refused, /No App is set up/)
+  assert.match((await continueShared({ ask: null, row, live, api, apps, newChats })).refused, /nothing in this chat to continue/)
 })

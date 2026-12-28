@@ -142,18 +142,22 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
 
   const canContinue = !row.mine && !viewer
   const go = async () => {
-    if (busy || !live) return
+    if (busy || !live) return undefined
     setBusy('continue')
     setFailure(null)
+    const refuse = (words) => {
+      setFailure(words)
+      setBusy('')
+    }
     try {
       const apps = (await capabilitiesFor(computer.id))?.harnesses
-      if (!apps) throw new Error(`${computer.id ? computer.name : 'This computer'} did not answer. Try again.`)
-      const session = await continueShared({ ask: question, row, live: now.current, api: shell.apiFor(computer.id), apps, synced })
+      if (!apps) return refuse(`${computer.id ? computer.name : 'This computer'} did not answer. Try again.`)
+      const { session, refused } = await continueShared({ ask: question, row, live: now.current, api: shell.apiFor(computer.id), apps, synced })
+      if (refused) return refuse(refused)
       shell.takeNewChat?.(session)
-      onOpenChat(session.id, session)
+      return onOpenChat(session.id, session)
     } catch (error) {
-      setFailure(error?.status ? errorCopy(error) : error.message)
-      setBusy('')
+      return refuse(errorCopy(error))
     }
   }
   const stop = async () => {

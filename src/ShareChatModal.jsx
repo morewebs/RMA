@@ -21,8 +21,8 @@ import './share-chat.css'
  */
 export default function ShareChatModal({ chat, api, where, teams: directory, asked = null, onDone, onClose }) {
   useBack(true, onClose)
-  const panel = useRef(null)
-  useDialog(panel, onClose)
+  const panelRef = useRef(null)
+  useDialog(panelRef, onClose)
   const { accountId, request, openTeams } = directory
   const [listed, setListed] = useState(directory.teams)
   const [shared, setShared] = useState(undefined)
@@ -83,7 +83,7 @@ export default function ShareChatModal({ chat, api, where, teams: directory, ask
   const none = listed && !teams.length && !stopping
   return createPortal(
     <div className="dv-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div className="dv-modal" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Share with team">
+      <div className="dv-modal" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Share with team">
         <div className="dv-modal-head">
           <h2 className="dv-modal-title">
             {none ? 'Share with team' : stopping ? <>Shared with <span className="pv">{name}</span></> : 'Share with team'}

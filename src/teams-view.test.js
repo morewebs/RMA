@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { featureViews } from '../vite.features.js'
 
 const directory = {
   state: null, teams: [], invites: [], joinable: [], request: async () => ({}),
@@ -12,7 +13,7 @@ const invites = ['Design', 'Platform'].map((name, i) => ({ id: 'i' + i, team_id:
 
 let vite, TeamsView, Offers, ConsoleContext
 before(async () => {
-  vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  vite = await createServer({ configFile: false, plugins: [featureViews()], server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true }, oxc: { jsx: { runtime: 'automatic' } } })
   ;({ default: TeamsView, Offers } = await vite.ssrLoadModule('/src/TeamsView.jsx'))
   ;({ ConsoleContext } = await vite.ssrLoadModule('/src/state/console.jsx'))

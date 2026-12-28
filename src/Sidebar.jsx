@@ -1388,8 +1388,9 @@ export default function Sidebar({
     ]
     const copyable = (options) => canCopyChat(chats?.[row.id], options)
     return aroundMenu(before, chatMenuItems({
-      share: sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) },
       ...openChatActions(row.id),
+      // An open chat knows whether it is shared, and brings Stop sharing.
+      share: openChatActions(row.id).share ?? (sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) }),
       popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },
       rename: onRenameChat && !row.native && { onSelect: () => onRenameChat(row.id) },
       // Only once the projects list has answered: before that the picker could
